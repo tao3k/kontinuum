@@ -36,6 +36,8 @@
         "epistemic-wire-codec"
         "epistemic-short-circuit-adapter"
         "http-five-tier-router"
+        "metal-span-wave-actuator"
+        "metal-graph-span-bridge"
         "metrics-routes"
         "agent-context-shield"
         "emmu-resumable-silicon-serving"

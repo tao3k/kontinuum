@@ -55,8 +55,10 @@
 
   ;; 4. Compile-Time Certified Effect Manifests & Installed Handlers
   +tail-span-effects-manifest+
+  +fast-span-effects-manifest+
   +full-span-effects-manifest+
   with-tail-span-effects
+  with-fast-span-serving-effects
   with-full-span-serving-effects
 
   ;; 5. 128B `still` Telemetry Sink & Collector
@@ -310,6 +312,20 @@
      (entropy-gate  (req k) (resume-effect-k! k (on-entropy req)))
      (acquire-lease (req k) (resume-effect-k! k (on-lease req))))))
 
+;; Compile-time proof manifest: single-choice (`n <= 1`) serving handler
+;; certifies ALL 5 hot effects (`emit-span`, `resolve-span`, `entropy-gate`,
+;; `acquire-lease`, `await-gpu-wave`) as zero-capture `'tail-resumptive` and
+;; `abort-turn` as zero-capture `'abort-only`, lowering the entire prompt to
+;; `'fast-abort` (0 continuation captures per GPU wave!).
+(def +fast-span-effects-manifest+
+  (certified-effects-manifest
+    ((emit-span      (req k) (resume-effect-k! k (on-emit req)))
+     (resolve-span   (req k) (resume-effect-k! k (on-resolve req)))
+     (entropy-gate   (req k) (resume-effect-k! k (on-entropy req)))
+     (acquire-lease  (req k) (resume-effect-k! k (on-lease req)))
+     (await-gpu-wave (req k) (resume-effect-k! k (on-wave req #f)))
+     (abort-turn     (req k) (on-abort req)))))
+
 ;; Compile-time proof manifest: full serving handler classifies the 4 hot
 ;; effects as `'tail-resumptive` (zero capture!), `abort-turn` as `'abort-only`
 ;; (zero capture!), `await-gpu-wave` as `'one-shot`, and `fork-actor` as `'multi-shot`!
@@ -334,6 +350,26 @@
      (resolve-span  (req k) (resume-effect-k! k (on-resolve req)))
      (entropy-gate  (req k) (resume-effect-k! k (on-entropy req)))
      (acquire-lease (req k) (resume-effect-k! k (on-lease req))))
+    (thunk)))
+
+;; Compile-time `'fast-abort` serving effect bus for single-choice turns (`n <= 1`):
+;;   - Zero-capture `'tail-resumptive`: `emit-span`, `resolve-span`, `entropy-gate`,
+;;     `acquire-lease`, AND `await-gpu-wave` (0 continuation captures per Metal wave!)
+;;   - Zero-capture `'abort-only`:      `abort-turn` (fails closed, never resumes `k`)
+(def (with-fast-span-serving-effects (on-emit    : :procedure)
+                                     (on-resolve : :procedure)
+                                     (on-entropy : :procedure)
+                                     (on-lease   : :procedure)
+                                     (on-wave    : :procedure)
+                                     (on-abort   : :procedure)
+                                     (thunk      : :procedure))
+  (with-certified-effects
+    ((emit-span      (req k) (resume-effect-k! k (on-emit req)))
+     (resolve-span   (req k) (resume-effect-k! k (on-resolve req)))
+     (entropy-gate   (req k) (resume-effect-k! k (on-entropy req)))
+     (acquire-lease  (req k) (resume-effect-k! k (on-lease req)))
+     (await-gpu-wave (req k) (resume-effect-k! k (on-wave req #f)))
+     (abort-turn     (req k) (on-abort req)))
     (thunk)))
 
 ;; Full compile-time certified serving effect bus uniting:

@@ -253,7 +253,9 @@
                                     (batched-actuator #f)
                                     (decode-piece-fn #f)
                                     (begin-sse-fn : :procedure := begin-sse-stream!)
-                                    (write-json-fn : :procedure := write-json-response!)) => :boolean
+                                    (write-json-fn : :procedure := write-json-response!)
+                                    (eos-ids : :list := '(-1))
+                                    (on-distill-fn #f)) => :boolean
   (if (fx<= (string-length template-str) 0)
     #f
     (let* ((dred-ep (epistemic-backbone-dred-epoch (mcone-hole-supervisor-backbone mcone-sup)))
@@ -278,7 +280,7 @@
                   (let* ((mreq (make-mcone-turn-request
                                  req-id model-name is-chat? dag mreg em-iface act
                                  (make-msb-bitplane-interval-oracle-iface)
-                                 dec-f '(-1) lvec 4096 #f #f #f))
+                                 dec-f eos-ids lvec 4096 #f #f #f))
                          (mrec (execute-mcone-turn-actor! mcone-sup mreq))
                          (st   (mcone-turn-receipt-status mrec))
                          (ok?  (or (eq? st 'ok) (eq? st 'pure-skeleton)))
@@ -292,13 +294,15 @@
                       (:- (mcone-turn-receipt-dram-bytes-saved mrec) :fixnum)
                       wm (eq? st 'dred-invalidated))
                     (when (and ok? (fx> (string-length txt) 0))
+                      (when (procedure? on-distill-fn)
+                        (with-catch void (lambda () (on-distill-fn 'stop txt))))
                       (live-convergence-observe-completion-async!
                         conv-sup regime-sym prompt-str txt cone-mask start-wep start-pep start-rep))
                     #t)))
               (let* ((mreq (make-mcone-turn-request
                              req-id model-name is-chat? dag mreg (%make-sync-emitter-iface) act
                              (make-msb-bitplane-interval-oracle-iface)
-                             dec-f '(-1) lvec 4096 #f #f #f))
+                             dec-f eos-ids lvec 4096 #f #f #f))
                      (mrec (execute-mcone-turn-actor! mcone-sup mreq))
                      (st   (mcone-turn-receipt-status mrec))
                      (ok?  (or (eq? st 'ok) (eq? st 'pure-skeleton)))
@@ -316,6 +320,8 @@
                       (:- (mcone-turn-receipt-dram-bytes-saved mrec) :fixnum)
                       0 #f)
                     (when (fx> (string-length txt) 0)
+                      (when (procedure? on-distill-fn)
+                        (with-catch void (lambda () (on-distill-fn 'stop txt))))
                       (live-convergence-observe-completion-async!
                         conv-sup regime-sym prompt-str txt cone-mask start-wep start-pep start-rep))
                     #t))))))))))
@@ -339,7 +345,11 @@
                                        (max-tokens : :fixnum := 64)
                                        (dense-turn-bytes : :fixnum := 20000000)
                                        (begin-sse-fn : :procedure := begin-sse-stream!)
-                                       (write-json-fn : :procedure := write-json-response!)) => :boolean
+                                       (write-json-fn : :procedure := write-json-response!)
+                                       (first-tok : :fixnum := 0)
+                                       (eos-ids : :list := '(-1))
+                                       (stop-seqs : :list := '())
+                                       (on-distill-fn #f)) => :boolean
   (if (or (not wave-actuator)
           (not (residency-wave-budget-admit-gpu-wave? (residency-wave-guard-snapshot-budget))))
     #f
@@ -352,8 +362,8 @@
           (let ((writer (begin-sse-fn resp)))
             (let-values (((em-iface raw-em) (make-sse-emitter-fn writer 0)))
               (let* ((sreq  (make-span-turn-request
-                              req-id model-name is-chat? (fxmax 1 max-tokens) 1 0 plan
-                              em-iface wave-actuator dec-f #f #f #f '(-1) '()
+                              req-id model-name is-chat? (fxmax 1 max-tokens) 1 first-tok plan
+                              em-iface wave-actuator dec-f #f on-distill-fn #f eos-ids stop-seqs
                               dense-turn-bytes 0 32 16 10.0 2.0 0.5))
                      (srcpt (execute-span-turn-actor! span-sup sreq))
                      (txt   (span-turn-receipt-output-text srcpt))
@@ -371,8 +381,8 @@
                     conv-sup reg-sym prompt-str txt cmask start-wep start-pep start-rep))
                 #t)))
           (let* ((sreq  (make-span-turn-request
-                          req-id model-name is-chat? (fxmax 1 max-tokens) 1 0 plan
-                          (%make-sync-emitter-iface) wave-actuator dec-f #f #f #f '(-1) '()
+                          req-id model-name is-chat? (fxmax 1 max-tokens) 1 first-tok plan
+                          (%make-sync-emitter-iface) wave-actuator dec-f #f on-distill-fn #f eos-ids stop-seqs
                           dense-turn-bytes 0 32 16 10.0 2.0 0.5))
                  (srcpt (execute-span-turn-actor! span-sup sreq))
                  (txt   (span-turn-receipt-output-text srcpt)))
@@ -380,7 +390,9 @@
               #f
               (begin
                 (write-json-fn
-                  resp OK (make-openai-completion-json-payload req-id model-name is-chat? txt "stop"))
+                  resp OK (make-openai-completion-json-payload
+                            req-id model-name is-chat? txt
+                            (symbol->string (span-turn-receipt-finish-reason srcpt))))
                 (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 3 1)
                 (record-http-five-tier-metrics!
                   3 (fxmax (span-turn-receipt-total-tokens srcpt) (%estimate-tokens txt))

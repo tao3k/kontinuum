@@ -39,46 +39,22 @@
         "http-json.ss"
         "epistemic-wire-codec.ss"
         "epistemic-short-circuit-adapter.ss"
-        "http-five-tier-router.ss")
+        "http-five-tier-router.ss"
+        "metal-span-wave-actuator.ss")
 
 (export
-  ;; 1. Zero-Alloc Live SSE `SpanEmitterIface` Wrapper
   (struct-out live-sse-span-emitter)
-  make-live-sse-span-emitter-iface
-  live-sse-emitter-done-count
-  live-sse-emitter-flushed-watermark
-
-  ;; 2. Zero-Config OpenAI 52-Bit Causal Cone Decomposer & Suffix Cache
-  decompose-openai-messages-cones
-  default-workspace-suffix-cache
-  WorkspaceSuffixCacheCollector.
-  workspace-suffix-drafter-for-turn!
-  compile-turn-span-plan-from-openai
-
-  ;; 3. Supervised HTTP Span-First Actor Kernel Singleton & Unified Entrypoint
-  default-http-span-kernel-supervisor
-  reset-default-http-span-kernel-supervisor!
-  serve-openai-span-turn-actor!
-  try-serve-openai-span-fast-path!
-  try-serve-openai-zero-gpu-under-pressure!
-
-  ;; 4. Supervised HTTP Space-Like M-Cone Hole-Filling Actor Entrypoint
-  default-http-mcone-hole-supervisor
-  reset-default-http-mcone-hole-supervisor!
-  compile-mcone-hole-dag-from-openai
-  serve-openai-mcone-turn-actor!
-
-  ;; 5. Supervised HTTP Progressive Bit-Plane & Symbolic Fast-Weights Entrypoint
-  default-http-wave-f-supervisor
-  reset-default-http-wave-f-supervisor!
-  serve-openai-wave-f-turn-actor!
-  try-match-openai-symbolic-fastweight
-
-  ;; 6. Supervised HTTP 5-Tier Live Convergence Coordinator & Auto-Distiller
-  ensure-http-live-convergence-armed!
-  default-http-live-convergence-supervisor
-  reset-default-http-live-convergence-supervisor!
-  serve-openai-live-convergence-turn!
+  make-live-sse-span-emitter-iface live-sse-emitter-done-count live-sse-emitter-flushed-watermark
+  decompose-openai-messages-cones default-workspace-suffix-cache WorkspaceSuffixCacheCollector.
+  workspace-suffix-drafter-for-turn! compile-turn-span-plan-from-openai
+  default-http-span-kernel-supervisor reset-default-http-span-kernel-supervisor!
+  serve-openai-span-turn-actor! try-serve-openai-span-fast-path! try-serve-openai-zero-gpu-under-pressure!
+  default-http-mcone-hole-supervisor reset-default-http-mcone-hole-supervisor!
+  compile-mcone-hole-dag-from-openai serve-openai-mcone-turn-actor!
+  default-http-wave-f-supervisor reset-default-http-wave-f-supervisor!
+  serve-openai-wave-f-turn-actor! try-match-openai-symbolic-fastweight
+  ensure-http-live-convergence-armed! default-http-live-convergence-supervisor
+  reset-default-http-live-convergence-supervisor! serve-openai-live-convergence-turn!
   (import: "http-five-tier-router.ss"))
 
 ;; ============================================================================
@@ -407,7 +383,8 @@
                            (%ingest-str-bytes-into-drafter! sd ch 2048)))
                        chunks))
            sd)))
-    (if (and (fx= sys-h 0) (fx= file-h 0))
+    ;; Always isolate real BPE token-ID drafters per turn (zero cross-request tail mutation race!).
+    (if (or (pair? prompt-tokens) (and (fx= sys-h 0) (fx= file-h 0)))
       (populate! (make-suffix-drafter 2 8 8192))
       (let* ((key (fxior (fxarithmetic-shift-left (fxand sys-h #xFFFFFF) 24)
                          (fxand file-h #xFFFFFF)))
@@ -472,18 +449,10 @@
 
 (def (reset-default-http-span-kernel-supervisor!) => :void
   (let ((old (with-owned-mutex-wait %http-span-sup-mu
-               (let ((cur (unbox %http-span-sup)))
-                 (set-box! %http-span-sup #f)
-                 cur))))
-    (when (span-kernel-supervisor? old)
-      (stop-span-kernel-supervisor! old)))
+               (let ((cur (unbox %http-span-sup))) (set-box! %http-span-sup #f) cur))))
+    (when (span-kernel-supervisor? old) (stop-span-kernel-supervisor! old)))
   (void))
-
-;; Run one complete OpenAI request through the supervised `:std/actor`
-;; Entropy-Driven Span-First Continuation Kernel!
-(def (serve-openai-span-turn-actor! (sup : span-kernel-supervisor)
-                                    (treq : span-turn-request))
-  => span-turn-receipt
+(def (serve-openai-span-turn-actor! (sup : span-kernel-supervisor) (treq : span-turn-request)) => span-turn-receipt
   (serve-span-turn-via-actor! sup treq))
 
 ;; Unified zero-config HTTP 5-Tier fast-path entrypoint for `/v1/chat/completions`
@@ -513,7 +482,11 @@
                                        (batched-actuator-opt #f)
                                        (wave-actuator-opt #f)
                                        (kbp-decoder-opt #f)
-                                       (decode-piece-fn-opt #f))
+                                       (decode-piece-fn-opt #f)
+                                       (max-tokens : :fixnum := 64)
+                                       (stop-seqs : :list := '())
+                                       (on-distill-fn #f)
+                                       (metal-session-opener-opt #f))
   (let* ((dfa-oracle (if (and dfa-opt tok-opt (fx> vocab-size-opt 0))
                        (let-values (((o _r) (make-live-dfa-substrate-oracle-iface
                                               dfa-opt tok-opt vocab-size-opt 0 -1 16 4)))
@@ -582,21 +555,63 @@
                   (let* ((tpl (if (and fw-ok? (fx> fw-rem 0))
                                 (fastweight-match-result-instantiated-text (:- fw-hit fastweight-match-result))
                                 (:- (json-get obj "hole_template") :string)))
-                         (ok? (try-serve-openai-tier2-mcone!
-                                resp is-chat? stream? req-id model-name prompt-str
-                                reg cmask tpl (default-http-mcone-hole-supervisor) csup
-                                make-live-sse-span-emitter-iface live-sse-emitter-flushed-watermark
-                                batched-actuator-opt decode-piece-fn-opt)))
+                         (ok? (cond
+                               ((or batched-actuator-opt (not (procedure? metal-session-opener-opt)))
+                                (try-serve-openai-tier2-mcone!
+                                  resp is-chat? stream? req-id model-name prompt-str
+                                  reg cmask tpl (default-http-mcone-hole-supervisor) csup
+                                  make-live-sse-span-emitter-iface live-sse-emitter-flushed-watermark
+                                  batched-actuator-opt decode-piece-fn-opt
+                                  begin-sse-stream! write-json-response! '(-1) on-distill-fn))
+                               (else
+                                (and (metal-session-opener-opt
+                                       prompt-str
+                                       (lambda (msess)
+                                         (try-serve-openai-tier2-mcone!
+                                           resp is-chat? stream? req-id model-name prompt-str
+                                           reg cmask tpl (default-http-mcone-hole-supervisor) csup
+                                           make-live-sse-span-emitter-iface live-sse-emitter-flushed-watermark
+                                           (metal-span-session-batched-actuator msess)
+                                           (metal-span-session-decode-piece-fn msess)
+                                           begin-sse-stream! write-json-response!
+                                           (list (metal-span-session-eos-id msess)) on-distill-fn)))
+                                     #t)))))
                     (unless ok? (telemetry-sink-record-slot! default-http-five-tier-telemetry-sink 11 1))
                     (values ok? plan summary)))
-                 ;; Tier 3: Live Byte-DFA Forced-Span + Workspace Suffix Drafter
-                 ((and wave-actuator-opt
+                 ;; Tier 3: Live Byte-DFA Forced-Span + Real-BPE Suffix Drafter -> Coalesced Metal Wave
+                 ((and (or wave-actuator-opt (procedure? metal-session-opener-opt))
                        (or dfa-oracle (turn-span-plan-r2-draft-enabled? plan)))
-                  (let ((ok? (try-serve-openai-tier3-dfa-span!
-                               resp is-chat? stream? req-id model-name prompt-str
-                               plan (default-http-span-kernel-supervisor) csup
-                               make-live-sse-span-emitter-iface live-sse-emitter-flushed-watermark
-                               wave-actuator-opt decode-piece-fn-opt)))
+                  (let ((ok? (if wave-actuator-opt
+                               (try-serve-openai-tier3-dfa-span!
+                                 resp is-chat? stream? req-id model-name prompt-str
+                                 plan (default-http-span-kernel-supervisor) csup
+                                 make-live-sse-span-emitter-iface live-sse-emitter-flushed-watermark
+                                 wave-actuator-opt decode-piece-fn-opt max-tokens 20000000
+                                 begin-sse-stream! write-json-response! 0 '(-1) stop-seqs on-distill-fn)
+                               (and (metal-session-opener-opt
+                                      prompt-str
+                                      (lambda (msess)
+                                        (let-values (((bpe-plan _bpe-sum)
+                                                      (compile-turn-span-plan-from-openai
+                                                        obj prompt-str
+                                                        enable-thinking?: enable-thinking?
+                                                        temperature: temperature
+                                                        n-choices: n-choices
+                                                        recurrent-model?: recurrent?
+                                                        span-oracle: dfa-oracle
+                                                        prompt-tokens: (metal-span-session-prompt-tokens msess))))
+                                          (try-serve-openai-tier3-dfa-span!
+                                            resp is-chat? stream? req-id model-name prompt-str
+                                            bpe-plan (default-http-span-kernel-supervisor) csup
+                                            make-live-sse-span-emitter-iface live-sse-emitter-flushed-watermark
+                                            (metal-span-session-wave-actuator msess)
+                                            (metal-span-session-decode-piece-fn msess)
+                                            max-tokens 20000000
+                                            begin-sse-stream! write-json-response!
+                                            (metal-span-session-first-tok msess)
+                                            (list (metal-span-session-eos-id msess))
+                                            stop-seqs on-distill-fn))))
+                                    #t))))
                     (unless ok? (telemetry-sink-record-slot! default-http-five-tier-telemetry-sink 11 1))
                     (values ok? plan summary)))
                  ;; Tier 4: Progressive `.kbp` Bit-Plane Zero-ULP Decoding
@@ -635,11 +650,8 @@
 
 (def (reset-default-http-mcone-hole-supervisor!) => :void
   (let ((old (with-owned-mutex-wait %http-mcone-sup-mu
-               (let ((cur (unbox %http-mcone-sup)))
-                 (set-box! %http-mcone-sup #f)
-                 cur))))
-    (when (mcone-hole-supervisor? old)
-      (stop-mcone-hole-supervisor! old)))
+               (let ((cur (unbox %http-mcone-sup))) (set-box! %http-mcone-sup #f) cur))))
+    (when (mcone-hole-supervisor? old) (stop-mcone-hole-supervisor! old)))
   (void))
 
 ;; Compiles an OpenAI request carrying a structured template (or explicit
@@ -692,11 +704,8 @@
 
 (def (reset-default-http-wave-f-supervisor!) => :void
   (let ((old (with-owned-mutex-wait %http-wave-f-sup-mu
-               (let ((cur (unbox %http-wave-f-sup)))
-                 (set-box! %http-wave-f-sup #f)
-                 cur))))
-    (when (wave-f-kernel-supervisor? old)
-      (stop-wave-f-kernel-supervisor! old)))
+               (let ((cur (unbox %http-wave-f-sup))) (set-box! %http-wave-f-sup #f) cur))))
+    (when (wave-f-kernel-supervisor? old) (stop-wave-f-kernel-supervisor! old)))
   (void))
 
 ;; Zero-overhead Lane-A probe: only checks if the HTTP Wave F supervisor is already
@@ -762,16 +771,11 @@
 (def (reset-default-http-live-convergence-supervisor!) => :void
   (unregister-epistemic-lane-b-observer! 'http-live-convergence-lane-b)
   (let ((old (with-owned-mutex-wait %http-live-conv-sup-mu
-               (let ((cur (unbox %http-live-conv-sup)))
-                 (set-box! %http-live-conv-sup #f)
-                 cur))))
-    (when (live-convergence-supervisor? old)
-      (stop-live-convergence-supervisor! old)))
+               (let ((cur (unbox %http-live-conv-sup))) (set-box! %http-live-conv-sup #f) cur))))
+    (when (live-convergence-supervisor? old) (stop-live-convergence-supervisor! old)))
   (void))
-
 (def (serve-openai-live-convergence-turn! (sup : live-convergence-supervisor)
-                                          (treq : live-convergence-turn-request))
-  => live-convergence-turn-receipt
+                                          (treq : live-convergence-turn-request)) => live-convergence-turn-receipt
   (serve-live-convergence-turn! sup treq))
 
 (def (try-serve-openai-zero-gpu-under-pressure! (req : Request)

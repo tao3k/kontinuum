@@ -441,177 +441,181 @@
             (with-continuation-epoch
               dred-ep
               (lambda ()
-                (with-full-span-serving-effects
-                  on-emit on-resolve on-entropy on-lease on-wave on-fork on-abort
-                  (lambda ()
-                    (when (or (span-kernel-supervisor-closed? sup)
-                              (not (epistemic-backbone-all-engines-safe? sp.backbone)))
-                      (perform-abort-turn!
-                        (make-turn-abort-effect 'backbone-closed "supervisor or epistemic backbone closed")))
-                    (let ((sync-s32    (make-s32vector (fxmax 4 sync-cap) 0))
-                          (draft-s32   (make-s32vector (fxmax 4 (fxmax 1 gamma)) 0))
-                          (closed-s32  (make-s32vector 16 0))
-                          (sync-n      0)
-                          (forked-once? #f))
-                      ;; Phase A: Optional R0 Sub-Turn Causal Cone Short-Circuit (skipped on ColdNovelty)
-                      (let ((r0-res (if (and (not cold?)
-                                             (turn-span-plan-r0-enabled? plan)
-                                             (procedure? rq.r0-probe-fn))
-                                      (perform-resolve-span!
-                                        (make-span-resolve-effect
-                                          plan rq.first-tok 0 rq.max-tokens dred-ep draft-s32 closed-s32))
-                                      #f)))
-                        (if (and r0-res (eq? (span-resolve-result-tier r0-res) 'r0-hit))
-                          (begin
-                            (perform-emit-span!
-                              (make-span-emit-effect
-                                rq.req-id rq.model-name rq.is-chat?
-                                (:- (span-resolve-result-r0-text r0-res) :string)
-                                (span-resolve-result-token-count r0-res)
-                                'r0-tlb 0))
-                            (set! status 'r0-short-circuit)
-                            (set! reason 'stop)
-                            (emit-done-once! 'stop))
-                          ;; Phase B: Entropy-Driven Span-First Loop (R1 Forced -> R2 Draft -> R3 Coalesced Wave)
-                          (let lp ((cur-tok rq.first-tok :- :fixnum)
-                                   (last-ecb 200 :- :fixnum)
-                                   (did-r1-probe? #f))
-                            (cond
-                             ((and rq.cancel-flag-b
-                                   (not (fx= (atomic-fxbox-ref rq.cancel-flag-b (memory-order acquire)) 0)))
-                              (perform-abort-turn!
-                                (make-turn-abort-effect 'client-disconnect "client cancelled turn")))
-                             ((fx>= tot-toks rq.max-tokens)
-                              (set! reason 'length)
-                              (emit-done-once! 'length))
-                             (else
-                              (let* ((rem (fx- rq.max-tokens tot-toks))
-                                     (res (if (or cold? (fx>= sync-n sync-cap))
-                                            (make-span-resolve-result 'r3-cold-bypass 0 #f 0 last-ecb 0)
-                                            (perform-resolve-span!
-                                              (make-span-resolve-effect
-                                                plan cur-tok (fxmax 1 tot-toks) rem dred-ep draft-s32 closed-s32))))
-                                     (rtier (span-resolve-result-tier res))
-                                     (rcnt  (span-resolve-result-token-count res)))
-                                (cond
-                                 ;; R1 Forced Span (|O(C)| = 1): emit immediately at 0 B DRAM & enqueue lazy KV sync!
-                                 ((and (eq? rtier 'r1-forced) (fx> rcnt 0))
-                                  (let* ((take-n (fxmin rcnt (fxmin rem (fx- sync-cap sync-n))))
-                                         (span-txt (%decode-s32-span rq.decode-piece-fn draft-s32 0 take-n))
-                                         (sidx (%find-stop-in-str span-txt rq.stop-seqs))
-                                         (emit-txt (if sidx (substring span-txt 0 sidx) span-txt)))
-                                    (let copy-lp ((i 0 :- :fixnum))
-                                      (when (fx< i take-n)
-                                        (let ((tid (s32vector-ref draft-s32 i)))
-                                          (s32vector-set! sync-s32 (fx+ sync-n i) tid)
-                                          (using (dr drafter :- SpanDrafterIface)
-                                            (dr.ingest-token! tid)))
-                                        (copy-lp (fx+ i 1))))
-                                    (set! sync-n (fx+ sync-n take-n))
-                                    (perform-emit-span!
-                                      (make-span-emit-effect
-                                        rq.req-id rq.model-name rq.is-chat?
-                                        emit-txt take-n 'r1-forced 0))
-                                    (let ((next-cur (s32vector-ref draft-s32 (fx- take-n 1))))
-                                      (if sidx
-                                        (begin (set! reason 'stop) (emit-done-once! 'stop))
-                                        (lp next-cur 0 #t)))))
-                                 ;; R2 / R3 Bifurcation -> Entropy Gate -> 4D Lease -> Coalesced GPU Wave
-                                 (else
-                                  (let* ((draft-n (if (and (eq? rtier 'r2-draft) (fx> rcnt 0))
-                                                    (fxmin rcnt rem)
-                                                    0))
-                                         (eg-dec  (perform-entropy-gate!
-                                                    (make-entropy-gate-effect
-                                                      reg-name cold? (turn-span-plan-mcde-enabled? plan)
-                                                      (fxmax 1 (span-resolve-result-entropy-cb res))
-                                                      rq.top1-logit rq.top2-logit rq.rem-bound
-                                                      rq.layer-hint rq.total-layers
-                                                      (turn-span-plan-recurrent-model? plan)
-                                                      rq.min-rec-layer 0 rq.n-choices draft-n)))
-                                         (_fork   (when (and (entropy-gate-decision-allow-actor-fork? eg-dec)
-                                                             (not forked-once?))
-                                                    (set! forked-once? #t)
-                                                    (perform-fork-actor!
-                                                      (make-actor-fork-effect rq.n-choices '(1 2) cur-tok))))
-                                         (lh      (let try-l ((attempt 0 :- :fixnum))
-                                                    (let ((h (perform-acquire-lease!
-                                                               (make-wave-lease-effect
-                                                                 rq.req-id
-                                                                 (s64vector-ref lvec 0)
-                                                                 (s64vector-ref lvec 1)
-                                                                 (s64vector-ref lvec 2)
-                                                                 (s64vector-ref lvec 3)))))
-                                                      (cond
-                                                       ((lease-handle? h) h)
-                                                       ((fx= attempt 0)
-                                                        (set! parks (fx+ parks 1))
-                                                        (thread-yield!)
-                                                        (try-l 1))
-                                                       (else
-                                                        (set! parks (fx+ parks 1))
-                                                        (perform-abort-turn!
-                                                          (make-turn-abort-effect
-                                                            'pressure-abort
-                                                            "4D conserved lease saturated; fail-closed abort"))))))))
-                                    (let* ((wres (perform-await-gpu-wave!
-                                                   (make-gpu-wave-effect
-                                                     sync-s32 sync-n draft-s32 draft-n
-                                                     (entropy-gate-decision-mcde-certified? eg-dec)
-                                                     lh)))
-                                           (acc  (gpu-wave-result-accepted-draft wres))
-                                           (ntok (gpu-wave-result-next-tok wres))
-                                           (necb (gpu-wave-result-entropy-cb wres)))
-                                      (set! sync-n 0)
-                                      (when (fx> draft-n 0)
-                                        (using (dr drafter :- SpanDrafterIface)
-                                          (dr.record-accept! draft-n acc)))
-                                      ;; Emit accepted R2 draft span (0 extra GPU waves!)
-                                      (let ((stopped-r2? #f))
-                                        (when (fx> acc 0)
-                                          (let* ((take-a (fxmin acc (fx- rq.max-tokens tot-toks)))
-                                                 (txt-a  (%decode-s32-span rq.decode-piece-fn draft-s32 0 take-a))
-                                                 (sidx   (%find-stop-in-str txt-a rq.stop-seqs))
-                                                 (emit-a (if sidx (substring txt-a 0 sidx) txt-a)))
-                                            (let adv ((i 0 :- :fixnum))
-                                              (when (fx< i take-a)
-                                                (let ((tid (s32vector-ref draft-s32 i)))
-                                                  (using (orcl oracle :- SpanOracleIface)
-                                                    (orcl.advance-token! tid))
-                                                  (using (dr drafter :- SpanDrafterIface)
-                                                    (dr.ingest-token! tid)))
-                                                (adv (fx+ i 1))))
-                                            (perform-emit-span!
-                                              (make-span-emit-effect
-                                                rq.req-id rq.model-name rq.is-chat?
-                                                emit-a take-a 'r2-draft 100))
-                                            (when sidx
-                                              (set! stopped-r2? #t))))
-                                        (cond
-                                         (stopped-r2?
-                                          (set! reason 'stop)
-                                          (emit-done-once! 'stop))
-                                         ((fx>= tot-toks rq.max-tokens)
-                                          (set! reason 'length)
-                                          (emit-done-once! 'length))
-                                         ((%tok-in-eos? ntok rq.eos-ids)
-                                          (set! reason 'stop)
-                                          (emit-done-once! 'stop))
-                                         (else
-                                          (let* ((piece (:- (rq.decode-piece-fn ntok) :string))
-                                                 (sidx  (%find-stop-in-str piece rq.stop-seqs))
-                                                 (em-p  (if sidx (substring piece 0 sidx) piece)))
-                                            (using (orcl oracle :- SpanOracleIface)
-                                              (orcl.advance-token! ntok))
-                                            (using (dr drafter :- SpanDrafterIface)
-                                              (dr.ingest-token! ntok))
-                                            (perform-emit-span!
-                                              (make-span-emit-effect
-                                                rq.req-id rq.model-name rq.is-chat?
-                                                em-p 1 'r3-neural necb))
-                                            (if sidx
-                                              (begin (set! reason 'stop) (emit-done-once! 'stop))
-                                              (lp ntok necb #f))))))))))))))))))))))))
+                (let ((run-body
+                       (lambda ()
+                         (when (or (span-kernel-supervisor-closed? sup)
+                                   (not (epistemic-backbone-all-engines-safe? sp.backbone)))
+                           (perform-abort-turn!
+                             (make-turn-abort-effect 'backbone-closed "supervisor or epistemic backbone closed")))
+                         (let ((sync-s32    (make-s32vector (fxmax 4 sync-cap) 0))
+                               (draft-s32   (make-s32vector (fxmax 4 (fxmax 1 gamma)) 0))
+                               (closed-s32  (make-s32vector 16 0))
+                               (sync-n      0)
+                               (forked-once? #f))
+                           ;; Phase A: Optional R0 Sub-Turn Causal Cone Short-Circuit (skipped on ColdNovelty)
+                           (let ((r0-res (if (and (not cold?)
+                                                  (turn-span-plan-r0-enabled? plan)
+                                                  (procedure? rq.r0-probe-fn))
+                                           (perform-resolve-span!
+                                             (make-span-resolve-effect
+                                               plan rq.first-tok 0 rq.max-tokens dred-ep draft-s32 closed-s32))
+                                           #f)))
+                             (if (and r0-res (eq? (span-resolve-result-tier r0-res) 'r0-hit))
+                               (begin
+                                 (perform-emit-span!
+                                   (make-span-emit-effect
+                                     rq.req-id rq.model-name rq.is-chat?
+                                     (:- (span-resolve-result-r0-text r0-res) :string)
+                                     (span-resolve-result-token-count r0-res)
+                                     'r0-tlb 0))
+                                 (set! status 'r0-short-circuit)
+                                 (set! reason 'stop)
+                                 (emit-done-once! 'stop))
+                               ;; Phase B: Entropy-Driven Span-First Loop (R1 Forced -> R2 Draft -> R3 Coalesced Wave)
+                               (let lp ((cur-tok rq.first-tok :- :fixnum)
+                                        (last-ecb 200 :- :fixnum)
+                                        (did-r1-probe? #f))
+                                 (cond
+                                  ((and rq.cancel-flag-b
+                                        (not (fx= (atomic-fxbox-ref rq.cancel-flag-b (memory-order acquire)) 0)))
+                                   (perform-abort-turn!
+                                     (make-turn-abort-effect 'client-disconnect "client cancelled turn")))
+                                  ((fx>= tot-toks rq.max-tokens)
+                                   (set! reason 'length)
+                                   (emit-done-once! 'length))
+                                  (else
+                                   (let* ((rem (fx- rq.max-tokens tot-toks))
+                                          (res (if (or cold? (fx>= sync-n sync-cap))
+                                                 (make-span-resolve-result 'r3-cold-bypass 0 #f 0 last-ecb 0)
+                                                 (perform-resolve-span!
+                                                   (make-span-resolve-effect
+                                                     plan cur-tok (fxmax 1 tot-toks) rem dred-ep draft-s32 closed-s32))))
+                                          (rtier (span-resolve-result-tier res))
+                                          (rcnt  (span-resolve-result-token-count res)))
+                                     (cond
+                                      ;; R1 Forced Span (|O(C)| = 1): emit immediately at 0 B DRAM & enqueue lazy KV sync!
+                                      ((and (eq? rtier 'r1-forced) (fx> rcnt 0))
+                                       (let* ((take-n (fxmin rcnt (fxmin rem (fx- sync-cap sync-n))))
+                                              (span-txt (%decode-s32-span rq.decode-piece-fn draft-s32 0 take-n))
+                                              (sidx (%find-stop-in-str span-txt rq.stop-seqs))
+                                              (emit-txt (if sidx (substring span-txt 0 sidx) span-txt)))
+                                         (let copy-lp ((i 0 :- :fixnum))
+                                           (when (fx< i take-n)
+                                             (let ((tid (s32vector-ref draft-s32 i)))
+                                               (s32vector-set! sync-s32 (fx+ sync-n i) tid)
+                                               (using (dr drafter :- SpanDrafterIface)
+                                                 (dr.ingest-token! tid)))
+                                             (copy-lp (fx+ i 1))))
+                                         (set! sync-n (fx+ sync-n take-n))
+                                         (perform-emit-span!
+                                           (make-span-emit-effect
+                                             rq.req-id rq.model-name rq.is-chat?
+                                             emit-txt take-n 'r1-forced 0))
+                                         (let ((next-cur (s32vector-ref draft-s32 (fx- take-n 1))))
+                                           (if sidx
+                                             (begin (set! reason 'stop) (emit-done-once! 'stop))
+                                             (lp next-cur 0 #t)))))
+                                      ;; R2 / R3 Bifurcation -> Entropy Gate -> 4D Lease -> Coalesced GPU Wave
+                                      (else
+                                       (let* ((draft-n (if (and (eq? rtier 'r2-draft) (fx> rcnt 0))
+                                                         (fxmin rcnt rem)
+                                                         0))
+                                              (eg-dec  (perform-entropy-gate!
+                                                         (make-entropy-gate-effect
+                                                           reg-name cold? (turn-span-plan-mcde-enabled? plan)
+                                                           (fxmax 1 (span-resolve-result-entropy-cb res))
+                                                           rq.top1-logit rq.top2-logit rq.rem-bound
+                                                           rq.layer-hint rq.total-layers
+                                                           (turn-span-plan-recurrent-model? plan)
+                                                           rq.min-rec-layer 0 rq.n-choices draft-n)))
+                                              (_fork   (when (and (entropy-gate-decision-allow-actor-fork? eg-dec)
+                                                                  (not forked-once?))
+                                                         (set! forked-once? #t)
+                                                         (perform-fork-actor!
+                                                           (make-actor-fork-effect rq.n-choices '(1 2) cur-tok))))
+                                              (lh      (let try-l ((attempt 0 :- :fixnum))
+                                                         (let ((h (perform-acquire-lease!
+                                                                    (make-wave-lease-effect
+                                                                      rq.req-id
+                                                                      (s64vector-ref lvec 0)
+                                                                      (s64vector-ref lvec 1)
+                                                                      (s64vector-ref lvec 2)
+                                                                      (s64vector-ref lvec 3)))))
+                                                           (cond
+                                                            ((lease-handle? h) h)
+                                                            ((fx= attempt 0)
+                                                             (set! parks (fx+ parks 1))
+                                                             (thread-yield!)
+                                                             (try-l 1))
+                                                            (else
+                                                             (set! parks (fx+ parks 1))
+                                                             (perform-abort-turn!
+                                                               (make-turn-abort-effect
+                                                                 'pressure-abort
+                                                                 "4D conserved lease saturated; fail-closed abort"))))))))
+                                         (let* ((wres (perform-await-gpu-wave!
+                                                        (make-gpu-wave-effect
+                                                          sync-s32 sync-n draft-s32 draft-n
+                                                          (entropy-gate-decision-mcde-certified? eg-dec)
+                                                          lh)))
+                                                (acc  (gpu-wave-result-accepted-draft wres))
+                                                (ntok (gpu-wave-result-next-tok wres))
+                                                (necb (gpu-wave-result-entropy-cb wres)))
+                                           (set! sync-n 0)
+                                           (when (fx> draft-n 0)
+                                             (using (dr drafter :- SpanDrafterIface)
+                                               (dr.record-accept! draft-n acc)))
+                                           ;; Emit accepted R2 draft span (0 extra GPU waves!)
+                                           (let ((stopped-r2? #f))
+                                             (when (fx> acc 0)
+                                               (let* ((take-a (fxmin acc (fx- rq.max-tokens tot-toks)))
+                                                      (txt-a  (%decode-s32-span rq.decode-piece-fn draft-s32 0 take-a))
+                                                      (sidx   (%find-stop-in-str txt-a rq.stop-seqs))
+                                                      (emit-a (if sidx (substring txt-a 0 sidx) txt-a)))
+                                                 (let adv ((i 0 :- :fixnum))
+                                                   (when (fx< i take-a)
+                                                     (let ((tid (s32vector-ref draft-s32 i)))
+                                                       (using (orcl oracle :- SpanOracleIface)
+                                                         (orcl.advance-token! tid))
+                                                       (using (dr drafter :- SpanDrafterIface)
+                                                         (dr.ingest-token! tid)))
+                                                     (adv (fx+ i 1))))
+                                                 (perform-emit-span!
+                                                   (make-span-emit-effect
+                                                     rq.req-id rq.model-name rq.is-chat?
+                                                     emit-a take-a 'r2-draft 100))
+                                                 (when sidx
+                                                   (set! stopped-r2? #t))))
+                                             (cond
+                                              (stopped-r2?
+                                               (set! reason 'stop)
+                                               (emit-done-once! 'stop))
+                                              ((fx>= tot-toks rq.max-tokens)
+                                               (set! reason 'length)
+                                               (emit-done-once! 'length))
+                                              ((%tok-in-eos? ntok rq.eos-ids)
+                                               (set! reason 'stop)
+                                               (emit-done-once! 'stop))
+                                              (else
+                                               (let* ((piece (:- (rq.decode-piece-fn ntok) :string))
+                                                      (sidx  (%find-stop-in-str piece rq.stop-seqs))
+                                                      (em-p  (if sidx (substring piece 0 sidx) piece)))
+                                                 (using (orcl oracle :- SpanOracleIface)
+                                                   (orcl.advance-token! ntok))
+                                                 (using (dr drafter :- SpanDrafterIface)
+                                                   (dr.ingest-token! ntok))
+                                                 (perform-emit-span!
+                                                   (make-span-emit-effect
+                                                     rq.req-id rq.model-name rq.is-chat?
+                                                     em-p 1 'r3-neural necb))
+                                                 (if sidx
+                                                   (begin (set! reason 'stop) (emit-done-once! 'stop))
+                                                   (lp ntok necb #f))))))))))))))))))))
+                  (if (fx<= rq.n-choices 1)
+                    (with-fast-span-serving-effects
+                      on-emit on-resolve on-entropy on-lease on-wave on-abort run-body)
+                    (with-full-span-serving-effects
+                      on-emit on-resolve on-entropy on-lease on-wave on-fork on-abort run-body))))))))
       ;; Record 128B still-slab telemetry & build honest post-bandwidth receipt
       (let* ((full-text (if (null? out-rev) "" (apply string-append (reverse out-rev))))
              (skip-toks (fx+ r0-toks r1-toks r2-acc))

@@ -24,22 +24,13 @@
         :tao3k/kontinuum/server/epistemic-plane/serving-regime-mop
         :tao3k/kontinuum/server/epistemic-plane/mcone-hole-mop)
 
-(export
-  proto:/kontinuum-mcone-hole
-  (struct-out mcone-hole-supervisor)
-  (struct-out mcone-turn-request)
-  start-mcone-hole-supervisor!
-  stop-mcone-hole-supervisor!
-  mcone-hole-supervisor-closed?
-  mcone-hole-supervisor-stats
-  mcone-supervisor-trigger-dred-invalidation!
-  mcone-hole-call
-  execute-mcone-turn-actor!
-  serve-mcone-turn-via-actor!
-  default-mcone-actor-telemetry-sink
-  MConeHoleActorTelemetryCollector.
-  mcone-actor-telemetry-snapshot
-  reset-mcone-actor-telemetry!)
+(export proto:/kontinuum-mcone-hole (struct-out mcone-hole-supervisor) (struct-out mcone-turn-request)
+        start-mcone-hole-supervisor! stop-mcone-hole-supervisor!
+        mcone-hole-supervisor-closed? mcone-hole-supervisor-stats
+        mcone-supervisor-trigger-dred-invalidation! mcone-hole-call
+        execute-mcone-turn-actor! serve-mcone-turn-via-actor!
+        default-mcone-actor-telemetry-sink MConeHoleActorTelemetryCollector.
+        mcone-actor-telemetry-snapshot reset-mcone-actor-telemetry!)
 
 (def proto:/kontinuum-mcone-hole "/tao3k/kontinuum/mcone-hole/v1")
 
@@ -108,6 +99,7 @@
    (active-holes-b     : :t)                       ;; atomic-fxbox
    (closed-b           : :t)                       ;; atomic-fxbox exact-once
    (resources-closed-b : :t)                       ;; atomic-fxbox exact-once ledger+backbone close
+   (drain-comp         : :t)                       ;; `:std/sync/completion` zero-sleep drain barrier
    (peer               : :t))                      ;; `:std/actor` `LocalActor` Peer
   final: #t)
 
@@ -270,7 +262,10 @@
       (atomic-fxbox-fetch-add! sp.active-turns-b 1 (memory-order acquire-release))
       (record-mcone-trace-event! trace-r 'start-turn n-holes dred-ep0 ni?)
       (with-cleanup-fast
-        (atomic-fxbox-fetch-add! sp.active-turns-b -1 (memory-order acquire-release))
+        (let ((prev (atomic-fxbox-fetch-add! sp.active-turns-b -1 (memory-order acquire-release))))
+          (when (and (fx<= prev 1)
+                     (not (fx= (atomic-fxbox-ref sp.closed-b (memory-order acquire)) 0)))
+            (completion-try-post! sp.drain-comp #t)))
         (with-actor-context
           actor-ctx
           (lambda ()
@@ -717,13 +712,11 @@
           (cons 'dred-epoch          (epistemic-backbone-dred-epoch sp.backbone)))))
 
 (def (%mcone-supervisor-close-resources! (sup : mcone-hole-supervisor)) => :void
-  ;; RT-54b: Bounded drain of inflight turns + unified exact-once close of BOTH ledger & backbone!
+  ;; Event-driven zero-sleep drain via `:std/sync/completion` + exact-once close!
   (using (sp sup :- mcone-hole-supervisor)
-    (let wait ((tries 0 :- :fixnum))
-      (when (and (fx< tries 200)
-                 (fx> (atomic-fxbox-ref sp.active-turns-b (memory-order acquire)) 0))
-        (thread-sleep! 0.001)
-        (wait (fx+ tries 1))))
+    (when (fx= (atomic-fxbox-ref sp.active-turns-b (memory-order acquire)) 0)
+      (completion-try-post! sp.drain-comp #t))
+    (completion-wait! sp.drain-comp)
     (when (fx= (atomic-fxbox-swap! sp.resources-closed-b 1 (memory-order acquire-release)) 0)
       (lease-ledger-close! sp.lease-ledger)
       (epistemic-backbone-close! sp.backbone)))
@@ -745,6 +738,7 @@
                      ledger l-iface bb pol creg
                      (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                      (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                     (make-completion 'mcone-hole-drain)
                      #f))
          (ready    (make-completion 'mcone-hole-supervisor-ready))
          (th       (spawn/name 'kontinuum-mcone-hole-supervisor
