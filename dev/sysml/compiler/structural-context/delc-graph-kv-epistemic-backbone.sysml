@@ -1081,6 +1081,46 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             ((creditFree + creditLeased) == creditTotal);
     }
 
+    requirement def <'REQ-DELC-26'> SingleMachineDualTrackResidencySafetyRequirement {
+        doc /* Single-Machine Low-Memory Floor Residency Guard & Safe Dual-Track Orchestration (RT-64..RT-69):
+             * (1) RT-64: `kontinuum-serve.ss` & `single-machine-residency-bootstrap.ss` instantiate a single-authority
+             *     host-probed `MemoryFloorGovernor`, admit `primary-gen`, attach `memory-governor` & `delc-session`,
+             *     gate `aux-decision` and `aux-draft` mounting strictly BEFORE Metal allocation, and tick
+             *     `memory-governor-tick!` whenever `floor-governor` is attached (even with `budget == 0`).
+             * (2) RT-65: `causal-ir-serving-metal.ss` guards ALL 4 Metal GPU operators (Lifter, Abductor, Residual
+             *     Scorer, Metal Renderer) behind `memory-governor-admit-allowed?` and RAII `MemoryFloorGovernor`
+             *     wave borrows, failing closed (or falling back to 0-GPU Proof-AST CNL) when hibernated/critical.
+             * (3) RT-66: `host-os-probe.ss` eliminates all 4 raw mutexes and fails closed to `(0, critical)` on
+             *     probe failure; `memory-governor-tick!` uses `min(real-host-avail, total - proc-unified)` and
+             *     worst-case OS+process pressure so other single-machine desktop apps are never blind-sided.
+             * (4) RT-67: `memory-floor-governor.ss` + `memory-floor-reclaim.ss` replace raw locks with native
+             *     `:std/sync/mutex-guard`, latch closure via SRFI-230 atomic `closed-box`, execute physical
+             *     hibernate/evict actuators outside `fg.mu` (zero ABBA deadlock), credit 0 MiB on actuator failure,
+             *     and forbid synthetic `live-avail` credit while under `'critical` pressure / probe failure.
+             * (5) RT-68: `decision-head-runtime.ss` implements real physical `hibernate!` (closing Metal session &
+             *     GDN pool while keeping 0-GPU L0 collapse slab alive) and nominal-only `rehydrate!` with rollback.
+             * (6) RT-69: `decision-head-eval.ss` checks closure, hibernation, and `memory-governor-admit-allowed?`
+             *     at every 4-token VSync slice boundary so long chat decode never starves hibernation or host RAM. */
+    }
+
+    requirement <'REQ-DELC-26'> reqDelc26 : SingleMachineDualTrackResidencySafetyRequirement;
+
+    calc def SingleMachineDualTrackResidencySafe {
+        in serverBootstrapGatesDualTrackAndDraft : Boolean;
+        in cirMetalOperatorsBorrowAndPressureGated : Boolean;
+        in realHostAvailConservativeAndProbeFailClosed : Boolean;
+        in twoPhaseActuatorNoPhantomAndClosedLatch : Boolean;
+        in decisionHeadPhysicalHibernateAndNominalRehydrate : Boolean;
+        in vsyncSlicePreemptsOnHibernateOrCritical : Boolean;
+        return ok : Boolean =
+            serverBootstrapGatesDualTrackAndDraft and
+            cirMetalOperatorsBorrowAndPressureGated and
+            realHostAvailConservativeAndProbeFailClosed and
+            twoPhaseActuatorNoPhantomAndClosedLatch and
+            decisionHeadPhysicalHibernateAndNominalRehydrate and
+            vsyncSlicePreemptsOnHibernateOrCritical;
+    }
+
     // =========================================================================
     // Strict Positive + Adversarial Negative Audit Suite
     // =========================================================================
@@ -1141,6 +1181,8 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             FederatedEvolutionCapacityChampionWireGossipSafe(true, true, true, true, true, true);
         attribute p25SingleAuthorityConcurrencyCoordination : Boolean =
             SingleAuthorityConcurrencyCoordinationSafe(0, 0, true, true, true, true, true, true, 0, 0, 0, 0, 0, 0, 1024, 640, 384);
+        attribute p26SingleMachineDualTrackResidency : Boolean =
+            SingleMachineDualTrackResidencySafe(true, true, true, true, true, true);
 
         // Adversarial negative witnesses (MUST REJECT 1D Radix, keyword hardcoding, & Red-Team exploits!)
         attribute n1Reject1DRadix : Boolean =
@@ -1249,6 +1291,10 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             not SingleAuthorityConcurrencyCoordinationSafe(0, 0, true, false, false, true, true, true, 1, 1, 0, 0, 0, 0, 1024, 640, 384);
         attribute n53RejectOrphanPinOrTopicDriftOrCreditLeak : Boolean =
             not SingleAuthorityConcurrencyCoordinationSafe(0, 0, true, true, true, false, false, false, 0, 0, 1, 1, 1, 1, 1024, 600, 384);
+        attribute n54RejectUnguardedDualMountCirBypassOrHallucinatedHostRam : Boolean =
+            not SingleMachineDualTrackResidencySafe(false, false, false, true, true, true);
+        attribute n55RejectPhantomCreditPostCloseOrStarvedHibernateSlice : Boolean =
+            not SingleMachineDualTrackResidencySafe(true, true, true, false, false, false);
 
         return passed : Boolean =
             p1GraphNoRadix and p2AstBridge and p3Superposition and p3DriftRepair and
@@ -1264,6 +1310,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             p23CausalIrThinkMconeProofServingSpan and
             p24FederatedEvolutionCapacityChampionWireGossip and
             p25SingleAuthorityConcurrencyCoordination and
+            p26SingleMachineDualTrackResidency and
             n1Reject1DRadix and n2RejectFullCascadeFlush and n3RejectExcessBridge and
             n4RejectUnrepairedDrift and n5RejectNonZeroSymbolicFlops and
             n6RejectTokenExhaustZeroEntropy and n7RejectCrossTenantAlias and
@@ -1291,6 +1338,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             n47RejectTombstoneOverrideWedgeOrPartialMconeClose and n48RejectForgedProofBypassFirewallOrZeroKeyLeak and
             n49RejectStreamHijackSuppressedResurrectOrSovereignEscape and n50RejectPullSpoofUnquarantineOrOutlierQueueDos and
             n51RejectRawConcurrencyMutexOrParallelEngine and n52RejectWsPoolUafOrTornRacePayload and
-            n53RejectOrphanPinOrTopicDriftOrCreditLeak;
+            n53RejectOrphanPinOrTopicDriftOrCreditLeak and
+            n54RejectUnguardedDualMountCirBypassOrHallucinatedHostRam and n55RejectPhantomCreditPostCloseOrStarvedHibernateSlice;
     }
 }

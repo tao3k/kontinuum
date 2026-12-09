@@ -64,4 +64,11 @@
       (lean-proof "dev/proofs/lean/FederatedEvolutionCapacityChampionWireGossipSafety.lean")
       (quint-spec "dev/proofs/quint/federated_evolution_capacity_champion_wire_gossip_spec.qnt")
       (case-file "t/integration/server/fixtures/adversarial-closure/cases/federated-evolution-capacity-champion-wire-gossip.ss")
-      (suite-export federated-evolution-capacity-champion-wire-gossip-test))))
+      (suite-export federated-evolution-capacity-champion-wire-gossip-test))
+    (fixture "single-machine-dual-track-residency"
+      (requirement "REQ-DELC-26")
+      (domain "emmu-kv/host-os-probe, residency-guard/memory-floor-governor, residency-guard/dual-track-residency-plan, kv-tiering-plane/memory-governor, http-plane/causal-ir-serving-metal, http-plane/decision-head-runtime, http-plane/single-machine-residency-bootstrap")
+      (lean-proof "dev/proofs/lean/SingleMachineDualTrackResidencySafety.lean")
+      (quint-spec "dev/proofs/quint/single_machine_dual_track_residency_spec.qnt")
+      (case-file "t/integration/server/fixtures/adversarial-closure/cases/single-machine-dual-track-residency.ss")
+      (suite-export single-machine-dual-track-residency-test))))

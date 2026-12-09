@@ -54,6 +54,7 @@
         :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
         :tao3k/kontinuum/server/http-plane/turn-span-compiler
         :tao3k/kontinuum/server/http-plane/decision-head-adapter
+        :tao3k/kontinuum/server/http-plane/single-machine-residency-bootstrap
         :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
         :tao3k/kontinuum/server/scheduler-plane/scheduler-core
         :tao3k/kontinuum/server/compute-plane/worker-executor
@@ -653,6 +654,13 @@
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)))
            (_ (configure-memory-governor! max-mem-mb))
+           (residency-bind
+            (bootstrap-single-machine-residency!
+              (c-kont-model-mmap-bytes model) (fxmax 128 min-commit-mb)
+              (c-kont-model-n-layers model) (memory-governor-rolling-cold-layers) max-mem-mb
+              (lambda (take-mib)
+                (let ((ev-b (c-kont-engine-advise-cold-weights engine 2)))
+                  (if (> ev-b 0) (fxmin take-mib (quotient ev-b 1024)) 0)))))
            (_ (start-smp-post-worker! st))
            (_ (configure-kv-dram-pool! st))
            (_ (let ((disk-dir (getenv "KONTINUUM_KV_DISK_DIR" #f))
@@ -671,24 +679,26 @@
            (_ (set-ascent-think-effect-dispatcher! try-perform!))
            (_ (install-live-ascent-think-coprocessor!))
            (decision-head (decision-head-load-dir model-dir))
-           (dh-live-rt (install-live-decision-head-runtime! model-dir decision-head dtype-req max-seq-len))
+           (dh-live-rt
+            (let-values (((rt _ad _rsn) (admit-and-install-aux-decision-track!
+                                          residency-bind model-dir decision-head dtype-req max-seq-len)))
+              rt))
            (_ (ensure-default-dual-slot-pipeline!))
            (_ (ensure-default-moe-strata! model (memory-governor-budget-mb)))
            (_ (when has-draft-dir?
-                (unless (attach-external-draft-model!
-                          (:- draft-model-dir :string) draft-format draft-dtype
-                          active-backend tpb
-                          (c-kont-model-vocab-size model)
-                          (c-kont-tok-eos-id tok)
-                          draft-arena-blks max-seq-len
-                          (fxmax 64 prefill-chunk) draft-k det-flag)
-                  (shutdown-default-moe-strata! model)
-                  (shutdown-default-dual-slot-pipeline!)
-                  (shutdown-live-ascent-think-coprocessor!)
-                  (shutdown-live-server-cadence-evolution!)
-                  (shutdown-live-pareto-kdt-governor!)
-                  (error "Fail-closed KONTINUUM_DRAFT_MODEL_DIR rejected (load failed or vocab/EOS incompatible with target)"
-                         draft-model-dir))))
+                (let-values (((d-ok? d-rsn) (admit-external-draft-track! residency-bind (:- draft-model-dir :string) draft-dtype max-seq-len)))
+                  (unless (and d-ok?
+                               (attach-external-draft-model!
+                                 (:- draft-model-dir :string) draft-format draft-dtype active-backend tpb
+                                 (c-kont-model-vocab-size model) (c-kont-tok-eos-id tok)
+                                 draft-arena-blks max-seq-len (fxmax 64 prefill-chunk) draft-k det-flag))
+                    (for-each (lambda (f) (f))
+                              (list (lambda () (shutdown-single-machine-residency! residency-bind))
+                                    (lambda () (shutdown-default-moe-strata! model))
+                                    shutdown-default-dual-slot-pipeline! shutdown-live-ascent-think-coprocessor!
+                                    shutdown-live-server-cadence-evolution! shutdown-live-pareto-kdt-governor!))
+                    (error "Fail-closed KONTINUUM_DRAFT_MODEL_DIR rejected (residency guard or vocab/EOS incompatible)"
+                           draft-model-dir d-rsn)))))
            (_ (calibrate-hardware-wave-curve! st))
            (_ (unless (fx= (hw-b-ridge) 16)
                 (hotswap-server-dag! st 'mixed (hw-b-ridge))))
@@ -707,47 +717,34 @@
       (add-signal-handler! SIGINT (lambda () (request-server-shutdown! st)))
       (add-signal-handler! SIGTERM (lambda () (request-server-shutdown! st)))
       (Server-start! httpd)
-      (displayln "  READY on http://127.0.0.1:" port-num
-                 " (Gerbil :std/net/http/server + v0.19 Typed MOP)"
-                 " | Model: " model-name
-                 " | Backend: " (c-kont-engine-backend-name engine)
-                 " | Device: " (c-kont-engine-device-name engine)
-                 " | Dtype: " (dtype-name (c-kont-model-weight-dtype model))
+      (displayln "  READY on http://127.0.0.1:" port-num " (Gerbil :std/net/http/server + v0.19 Typed MOP)"
+                 " | Model: " model-name " | Backend: " (c-kont-engine-backend-name engine)
+                 " | Device: " (c-kont-engine-device-name engine) " | Dtype: " (dtype-name (c-kont-model-weight-dtype model))
                  " | KV: " (dtype-name (c-kont-model-kv-dtype model))
-                 " | Plan: " (c-kont-engine-active-plan-id engine)
-                 " (" (c-kont-engine-active-plan-op-count engine) " ops)"
+                 " | Plan: " (c-kont-engine-active-plan-id engine) " (" (c-kont-engine-active-plan-op-count engine) " ops)"
                  " | DAG: " (number->string (c-kont-engine-active-dag-digest engine) 16)
                  (if (fx> (or (hash-get staged-info "promoted") 0) 0)
                    (string-append " | StagedMSL: " (number->string (hash-get staged-info "promoted"))
-                                  " (pso_gen=" (number->string (c-kont-metal-pso-generation)) ")")
-                   "")
+                                  " (pso_gen=" (number->string (c-kont-metal-pso-generation)) ")") "")
                  " | Footprint: " (quotient (host-process-rss-kb) 1024) " MB"
                  " | MmapRes: " (quotient (c-kont-engine-mmap-resident-kb engine) 1024) "/"
                  (quotient (c-kont-model-mmap-bytes model) (* 1024 1024)) " MB"
-                 (if (fx> max-mem-mb 0)
-                   (string-append " | MemGov: " (number->string max-mem-mb) " MB")
-                   "")
+                 (if (fx> max-mem-mb 0) (string-append " | MemGov: " (number->string max-mem-mb) " MB") "")
+                 " | FloorGuard: " (if (single-machine-residency-binding-primary-admitted? residency-bind) "active" "denied")
                  (if (fx= (c-kont-model-ssm-decoupled model) 1)
                    (string-append " | DecoupledSSM: "
                                   (cond ((fx= (c-kont-model-ssm-state-mode model) 2) "q8_0")
-                                        ((fx= (c-kont-model-ssm-state-mode model) 1) "f16")
-                                        (else "f32"))
-                                  "x" (number->string (emmu-arena-ssm-capacity arena)))
-                   "")
-                 (if (not (string=? (self-spec-mode) "off"))
-                   (string-append " | SelfSpec: " (self-spec-mode))
-                   "")
+                                        ((fx= (c-kont-model-ssm-state-mode model) 1) "f16") (else "f32"))
+                                  "x" (number->string (emmu-arena-ssm-capacity arena))) "")
+                 (if (not (string=? (self-spec-mode) "off")) (string-append " | SelfSpec: " (self-spec-mode)) "")
                  (if (decision-head? decision-head)
-                   (string-append " | DecisionHead: loaded (metal="
-                                  (if (live-decision-head-runtime? dh-live-rt) "mounted" "cpu-only")
-                                  " mode="
-                                  (symbol->string (active-serve-fact-projection-mode 'dfa-constrained)) ")")
-                   "")
+                   (string-append " | DecisionHead: "
+                                  (if (live-decision-head-runtime? dh-live-rt) "mounted"
+                                      (symbol->string (single-machine-residency-binding-aux-reason residency-bind)))
+                                  " (mode=" (symbol->string (active-serve-fact-projection-mode 'dfa-constrained)) ")") "")
                  " | Loaded in " (inexact->exact (round (* (- (now-s) t0) 1000.0))) " ms"
                  (if (serve-ensemble-handle? ens-hdl)
-                   (string-append " | Ensemble: " (serve-ensemble-handle-did ens-hdl)
-                                  " @ " (serve-ensemble-handle-listen-addr ens-hdl))
-                   ""))
+                   (string-append " | Ensemble: " (serve-ensemble-handle-did ens-hdl) " @ " (serve-ensemble-handle-listen-addr ens-hdl)) ""))
       (force-output)
       (scheduler-loop! st)
       ;; Graceful SIGINT/SIGTERM drain completed: stop HTTP listener, close Ensemble
@@ -761,6 +758,7 @@
       (shutdown-default-dual-slot-pipeline!)
       (shutdown-live-ascent-think-coprocessor!)
       (shutdown-live-decision-head-runtime!)
+      (shutdown-single-machine-residency! residency-bind)
       (shutdown-live-pareto-kdt-governor!)
       (shutdown-spec-actor-pool!)
       (smp-exec-shutdown!)

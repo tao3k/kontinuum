@@ -70,6 +70,11 @@
                floor-governor-acquire-wave-borrow!: [(.cc Function. inputs: [StructRecordType Symbol Symbol] outputs: [Bool])]
                floor-governor-release-wave-borrow!: [(.cc Function. inputs: [StructRecordType Symbol Symbol] outputs: [Bool])]
                floor-governor-admit-allowed?: [(.cc Function. inputs: [StructRecordType] outputs: [Bool])]
+               floor-governor-closed?: [(.cc Function. inputs: [StructRecordType] outputs: [Bool])]
+               floor-governor-register-model-actuator!: [(.cc Function. inputs: [StructRecordType Symbol] outputs: [Bool])]
+               floor-governor-request-aux-hibernate!: [(.cc Function. inputs: [StructRecordType Symbol] outputs: [Bool])]
+               make-host-probed-memory-floor-governor: [(.cc Function. inputs: [] optional: [Integer Object] outputs: [Object])]
+               dual-track-co-residency-feasible?: [(.cc Function. inputs: [StructRecordType StructRecordType StructRecordType] outputs: [Bool])]
                prototypes: [ResidencyGuardPrototypesType]
                contracts: [ResidencyGuardContractsType])
        identity: 'kontinuum.residency-guard.exports

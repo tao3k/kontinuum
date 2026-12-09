@@ -285,8 +285,7 @@
             (%build-fast-hit-openai-hash rt req-id model-name is-chat? hkind hinfo flabels sid
                                          t-req0 l0-win l0-p l0-txt l0-lvec l0-cone l0-wep l0-pol)
             (with-owned-mutex-wait (live-decision-head-runtime-mu rt)
-              (when (or (live-decision-head-runtime-closed? rt)
-                        (not (live-decision-head-runtime-sess rt)))
+              (when (live-decision-head-runtime-closed? rt)
                 (error "live-decision-head-runtime is shut down"))
               (decision-head-runtime-sync-policy-epoch! rt)
               (let* ((sess    (live-decision-head-runtime-sess rt))
@@ -301,7 +300,11 @@
                   (if l0-hit2?
                     (%build-fast-hit-openai-hash rt req-id model-name is-chat? hkind hinfo flabels sid
                                                  t-req0 l0-win2 l0-p2 l0-txt2 l0-lvec2 l0-cone2 l0-wep2 l0-pol2)
-                    (%with-dh-gpu-admission!
+                    (if (or (live-decision-head-runtime-hibernated? rt) (not sess))
+                      (begin
+                        (decision-head-runtime-record-rejection! rt)
+                        (error "memory_budget_exceeded: aux DecisionHead track is hibernated"))
+                      (%with-dh-gpu-admission!
                       (lambda ()
                         (decision-head-runtime-record-rejection! rt)
                         (error "memory_budget_exceeded: DecisionHead GPU evaluation rejected by MemoryGovernor/FloorGovernor"))
@@ -382,7 +385,7 @@
                                   (hash ("id" req-id) ("object" (if is-chat? "chat.completion" "text_completion"))
                                         ("created" (now-epoch-s)) ("model" model-name) ("choices" (list choice))
                                         ("usage" (hash ("prompt_tokens" l2-ptoks) ("completion_tokens" l2-gen) ("total_tokens" (fx+ l2-ptoks l2-gen))))
-                                        ("kontinuum" (hash ("decision_head" dh-meta)))))))))))))))))))))
+                                        ("kontinuum" (hash ("decision_head" dh-meta))))))))))))))))))))))
 
 (def (%messages->wire msgs)
   (apply string-append
@@ -401,13 +404,21 @@
                                    (resp : ResponseHandler)
                                    obj)
   (with-owned-mutex-wait (live-decision-head-runtime-mu rt)
-    (if (or (live-decision-head-runtime-closed? rt)
-            (not (live-decision-head-runtime-sess rt)))
-      (write-openai-error! resp Service-Unavailable
-        "DecisionHead runtime is shut down"
-        "server_error"
-        "decision_head_shut_down")
-      (let* ((_sync (decision-head-runtime-sync-policy-epoch! rt))
+    (cond
+      ((live-decision-head-runtime-closed? rt)
+       (write-openai-error! resp Service-Unavailable
+         "DecisionHead runtime is shut down"
+         "server_error"
+         "decision_head_shut_down"))
+      ((or (live-decision-head-runtime-hibernated? rt)
+           (not (live-decision-head-runtime-sess rt)))
+       (decision-head-runtime-record-rejection! rt)
+       (write-openai-error! resp Service-Unavailable
+         "Aux DecisionHead track is hibernated under single-machine memory floor; failing closed"
+         "server_error"
+         "aux_track_hibernated"))
+      (else
+       (let* ((_sync (decision-head-runtime-sync-policy-epoch! rt))
              (sess (live-decision-head-runtime-sess rt))
              (msgs (json-get obj "messages"))
              (et-raw (json-get obj "enable_thinking"))
@@ -475,7 +486,9 @@
                     (let-values (((deecho-step! deecho-flush! _deecho-st) (make-sse-m19-deecho-filter (not enable-thinking?))))
                       (let lp ((step 0))
                         (when (and (fx< step max-toks)
-                                   (not (live-decision-head-runtime-closed? rt)))
+                                   (not (live-decision-head-runtime-closed? rt))
+                                   (not (live-decision-head-runtime-hibernated? rt))
+                                   (memory-governor-admit-allowed?))
                           (when (and (fx> step 0) (fx= (fxmodulo step +dh-vsync-chat-check-stride+) 0))
                             (let* ((now-t    (now-s))
                                    (elap-us  (fxmax 1 (inexact->exact (flround (fl* (fl- now-t slice-t0) 1000000.0)))))
@@ -500,4 +513,4 @@
                         (when (fx> (string-length tail) 0)
                           (set! parts (cons tail parts))
                           (when writer (write-sse-chunk! writer req-id tail model-name 0 is-chat?))))
-                      (emit-reply! writer (apply string-append (reverse parts)) ptoks n-gen proj #f))))))))))))
+                      (emit-reply! writer (apply string-append (reverse parts)) ptoks n-gen proj #f)))))))))))))

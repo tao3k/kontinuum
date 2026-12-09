@@ -15,6 +15,7 @@
         :std/sync/atomic
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/layer-slice-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/host-os-probe
         :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
         :tao3k/kontinuum/profiles/inference/concurrency-core
         :tao3k/kontinuum/server/http-plane/http-json
@@ -394,16 +395,31 @@
               (let-values (((phys-mb mmap-mb unified-mb) (probe-unified-memory-mb! s.engine #f hard-only?)))
                 (let ((lvl (evaluate-memory-pressure-level unified-mb budget soft-p hard-p crit-p))
                       (fg  (atomic-box-ref %gov-floor-gov (memory-order acquire))))
-                  ;; RT-18: Push live unified telemetry into attached `MemoryFloorGovernor`
-                  ;; and trigger its 4-stage reclaim ladder under hard/critical pressure.
+                  ;; RT-18 & RT-66a: Combine REAL host OS available RAM (including all other
+                  ;; single-machine apps) with process unified footprint so desktop apps are
+                  ;; NEVER blind-sided by `total_ram - this_process_mb` hallucination.
                   (when (and fg (memory-floor-governor? fg))
-                    (let* ((tot-r  (memory-floor-gov-total-ram-mib fg))
-                           (est-av (fxmax 0 (fx- tot-r unified-mb)))
-                           (p-sym  (cond ((fx>= lvl 3) 'critical) ((fx= lvl 2) 'warn) (else 'nominal))))
-                      (floor-governor-update-live-telemetry! fg est-av p-sym)
-                      (when (and (fx>= lvl 2) (fx> budget 0))
-                        (let ((def-mb (fxmax 1 (fx- unified-mb (memory-governor-watermark-threshold-mb budget hard-p)))))
-                          (floor-governor-run-reclaim-ladder! fg def-mb (fx>= lvl 3))))))
+                    (let-values (((_h-tot host-av host-pres) (host-os-memory-headroom-snapshot)))
+                      (let* ((tot-r    (memory-floor-gov-total-ram-mib fg))
+                             (os-rsv   (memory-floor-gov-os-reserve-mib fg))
+                             (proc-av  (fxmax 0 (fx- tot-r unified-mb)))
+                             (real-av  (if (and (fixnum? host-av) (fx>= host-av 0))
+                                         (fxmin host-av proc-av)
+                                         proc-av))
+                             (p-sym    (cond
+                                         ((or (fx>= lvl 3) (eq? host-pres 'critical) (fx< real-av os-rsv)) 'critical)
+                                         ((or (fx= lvl 2)  (eq? host-pres 'warn)) 'warn)
+                                         (else 'nominal)))
+                             (bud-def  (if (and (fx>= lvl 2) (fx> budget 0))
+                                         (fxmax 0 (fx- unified-mb (memory-governor-watermark-threshold-mb budget hard-p)))
+                                         0))
+                             (os-def   (fxmax 0 (fx- os-rsv real-av)))
+                             (def-mb   (fxmax bud-def os-def)))
+                        (floor-governor-update-live-telemetry! fg real-av p-sym)
+                        (when (or (fx>= lvl 2) (not (eq? p-sym 'nominal)))
+                          (when (fx> def-mb 0)
+                            (floor-governor-run-reclaim-ladder!
+                              fg def-mb (or (fx>= lvl 3) (eq? p-sym 'critical))))))))
                   ;; Proactive cold-tail sizing and idle eviction before waves begin.
                   (let ((mmap-b0 (c-kont-model-mmap-bytes s.model)))
                     (when (and (fx> budget 0) (> mmap-b0 0))
@@ -507,6 +523,8 @@
                                     (let ((fg (atomic-box-ref %gov-floor-gov (memory-order acquire))))
                                       (or (not fg) (floor-governor-admit-allowed? fg)))))
               ("floor_governor_attached" (if (atomic-box-ref %gov-floor-gov (memory-order acquire)) #t #f))
+              ("floor_governor" (let ((fg (atomic-box-ref %gov-floor-gov (memory-order acquire))))
+                                  (and fg (floor-governor-snapshot fg))))
               ("soft_triggers" (atomic-fxbox-ref %gov-soft-triggers (memory-order acquire)))
               ("hard_triggers" (atomic-fxbox-ref %gov-hard-triggers (memory-order acquire)))
               ("critical_triggers" (atomic-fxbox-ref %gov-crit-triggers (memory-order acquire)))

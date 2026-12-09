@@ -152,7 +152,8 @@
   => :list
   (using (s st :- server-state)
     (let ((now (if (>= now-opt 0) now-opt (now-ms))))
-      (when (fx> (memory-governor-budget-mb) 0)
+      (when (or (fx> (memory-governor-budget-mb) 0)
+                (memory-governor-floor-governor))
         ;; Stage XVII-3: Preserve the tiny (~512 KiB) CPU Lineage bigram pool across
         ;; Tier-2 hard memory reclaims so warm requests retain 0-ms Lineage drafting.
         (memory-governor-tick! s active now

@@ -17,7 +17,8 @@
         ./fixtures/adversarial-closure/cases/graceful-drain-quorum-rollback-epistemic-guard
         ./fixtures/adversarial-closure/cases/bitemporal-evidence-lineage-audit-mesh-quota
         ./fixtures/adversarial-closure/cases/causal-ir-think-mcone-proof-serving-span
-        ./fixtures/adversarial-closure/cases/federated-evolution-capacity-champion-wire-gossip)
+        ./fixtures/adversarial-closure/cases/federated-evolution-capacity-champion-wire-gossip
+        ./fixtures/adversarial-closure/cases/single-machine-dual-track-residency)
 
 (export adversarial-closure-suite-test)
 
@@ -41,7 +42,9 @@
     (cons 'causal-ir-think-mcone-proof-serving-span-test
           causal-ir-think-mcone-proof-serving-span-test)
     (cons 'federated-evolution-capacity-champion-wire-gossip-test
-          federated-evolution-capacity-champion-wire-gossip-test)))
+          federated-evolution-capacity-champion-wire-gossip-test)
+    (cons 'single-machine-dual-track-residency-test
+          single-machine-dual-track-residency-test)))
 
 (def (%field-ref fields key)
   (let ((entry (assq key fields)))

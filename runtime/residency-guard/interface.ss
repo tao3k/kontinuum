@@ -8,7 +8,8 @@
 (import (only-in :clan/poo/object .def .o)
         "types.ss"
         (prefix-in "objects.ss" impl.)
-        (prefix-in "memory-floor-governor.ss" floor.))
+        (prefix-in "memory-floor-governor.ss" floor.)
+        (prefix-in "dual-track-residency-plan.ss" plan.))
 
 (export ResidencyGuard)
 
@@ -41,6 +42,11 @@
           floor-governor-acquire-wave-borrow!: floor.floor-governor-acquire-wave-borrow!
           floor-governor-release-wave-borrow!: floor.floor-governor-release-wave-borrow!
           floor-governor-admit-allowed?: floor.floor-governor-admit-allowed?
+          floor-governor-closed?: floor.floor-governor-closed?
+          floor-governor-register-model-actuator!: floor.floor-governor-register-model-actuator!
+          floor-governor-request-aux-hibernate!: floor.floor-governor-request-aux-hibernate!
+          make-host-probed-memory-floor-governor: plan.make-host-probed-memory-floor-governor
+          dual-track-co-residency-feasible?: plan.dual-track-co-residency-feasible?
           prototypes: (.o base-policy: impl.PlatformHeadroomPolicy.
                           desktop-unified: impl.DesktopUnifiedMemoryPolicy.
                           server-discrete-vram: impl.DedicatedVramServerPolicy.

@@ -60,6 +60,7 @@
         "decision-head-runtime"
         "decision-head-eval"
         "decision-head-adapter"
+        "single-machine-residency-bootstrap"
         "kontinuum-serve"
         (exe: "kontinuum" bin: "kontinuum"
               "-cc-options" ,%exe-cc-opts

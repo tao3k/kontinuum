@@ -17,6 +17,16 @@
         :std/sync/mutex-guard
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
+        (only-in :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
+                 memory-floor-gov?
+                 floor-governor-aux-track-binding
+                 floor-governor-acquire-wave-borrow!
+                 floor-governor-release-wave-borrow!)
+        (only-in :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
+                 memory-governor-admit-allowed?
+                 memory-governor-record-reject!
+                 memory-governor-budget-mb
+                 memory-governor-pressure-level)
         :tao3k/kontinuum/reasoning/temporal-causality/causal-ir-kernel
         :tao3k/kontinuum/reasoning/temporal-causality/causal-dag-planner
         :tao3k/kontinuum/reasoning/temporal-causality/causal-abduction-loop
@@ -39,6 +49,27 @@
 (declare (block) (standard-bindings) (extended-bindings))
 
 (def (%now-ms) (* (time->seconds (current-time)) 1000.0))
+
+;; RT-65: Guard EVERY Causal-IR Metal GPU operator (Lifter, Abductor, Residual Scorer,
+;; Metal-Hybrid Renderer) behind `memory-governor-admit-allowed?` AND RAII
+;; `MemoryFloorGovernor` `'model` wave-borrow so hibernated or OOM-saturated GPU tracks
+;; NEVER receive Metal commands. Pure symbolic Tier-0 / Proof-AST paths remain 0-GPU!
+(def (%with-cir-gpu-admission! (on-deny : :procedure) (thunk : :procedure))
+  (if (not (memory-governor-admit-allowed?))
+    (begin
+      (memory-governor-record-reject!)
+      (on-deny))
+    (let* ((bind (floor-governor-aux-track-binding))
+           (fg   (and (pair? bind) (memory-floor-gov? (car bind)) (car bind)))
+           (mid  (and fg (symbol? (cdr bind)) (cdr bind)))
+           (ok?  (if fg (floor-governor-acquire-wave-borrow! fg 'model mid) #t)))
+      (if (not ok?)
+        (begin
+          (memory-governor-record-reject!)
+          (on-deny))
+        (unwind-protect
+          (thunk)
+          (when fg (floor-governor-release-wave-borrow! fg 'model mid)))))))
 
 ;; Unified monotonic root system prompt shared by Lifter, Abductor, and Renderer
 ;; so Full-Attention KV prefix `[0..|root-toks|)` stays coherent across operators.
@@ -264,7 +295,7 @@
                    (head       (head-fn rt))
                    (mu         (mu-fn rt))
                    (mc         (causal-ir-metal-cache-for-runtime rt sess))
-                   (gpu-used?  #f) (ptoks 0) (gtoks 0)
+                   (gpu-used?  #f) (gpu-denied? #f) (ptoks 0) (gtoks 0)
                    (lifter-raw #f) (lifter-ms 0.0) (lifter-saved 0) (lifter-sc? #f)
                    (render-ms 0.0) (render-saved 0) (ttft-ms 0.0)
                    (residual-ms 0.0) (residual-sel #f) (residual-probs '()) (residual-phits 0) (residual-psaved 0)
@@ -277,69 +308,107 @@
                       (set! lifter-sc? #t)
                       (causal-ir-record-lifter-short-circuit!))
                     (when sess
-                      (set! gpu-used? #t)
-                      (let-values (((raw lrep rspoof lp lsv lg lms)
-                                    (cir-lift-nl-prose-via-metal! sess mu mc user-prose w vt)))
-                        (set! lifter-raw raw) (set! lifter-rep lrep)
-                        (set! res-spoofs (fx+ res-spoofs rspoof))
-                        (set! lifter-ms lms) (set! lifter-saved lsv)
-                        (set! ptoks (fx+ ptoks lp)) (set! gtoks (fx+ gtoks lg))))))
-                (let* ((raw-acts (json-get cir "actions"))
-                       (actions  (if (list? raw-acts) (filter causal-action? (map cir-parse-action raw-acts)) '()))
-                       (bws      (causal-ir-parse-belief-worlds (json-get cir "belief_worlds")))
-                       (t-ir0    (%now-ms))
-                       (plan     (causal-plan-action-dag w actions vt egress-cap))
-                       (_bw      (when (pair? bws)
-                                   (set! belief-rep (causal-solve-belief-worlds w bws actions vt egress-cap))))
-                       (ir-ms    (- (%now-ms) t-ir0)))
-                  (when (and (eq? abduct-mode 'metal) sess (pair? (causal-dag-plan-conflict-set plan)))
-                    (set! gpu-used? #t)
-                    (let-values (((arep araw ap asv ag ams)
-                                  (with-owned-mutex-wait mu
-                                    (causal-run-metal-abduction-ping-pong!
-                                      w plan actions vt egress-cap +cir-unified-root-sys+
-                                      (lambda (wire) (cir-begin-chat-root-slot-locked! sess mc wire))
-                                      (lambda (lim sp) (cir-decode-short-locked! sess lim sp))
-                                      2))))
-                      (set! abduct-rep arep) (set! abduct-raw araw)
-                      (set! abduct-ms ams) (set! abduct-saved asv)
-                      (set! ptoks (fx+ ptoks ap)) (set! gtoks (fx+ gtoks ag))))
-                  (when (and (eq? res-mode 'decision-head) head sess (pair? actions))
-                    (let-values (((feas _confs) (causal-feasible-quotient w actions vt egress-cap)))
-                      (when (fx>= (length feas) 2)
-                        (set! gpu-used? #t)
-                        (let* ((r-anc (json-get cir "residual_anchor"))
-                               (r-del (json-get cir "residual_delta"))
-                               (r-st  (if (and (string? r-anc) (string? r-del))
-                                        (cons r-anc r-del)
-                                        (or (and (string? (json-get cir "residual_state")) (json-get cir "residual_state"))
-                                            (cir-compact-proof-digest plan))))
-                               (r-q   (or (and (string? (json-get cir "residual_question")) (json-get cir "residual_question"))
-                                          user-prose)))
-                          (let-values (((sel _hms gms probs ph ps)
-                                        (cir-run-metal-residual-scorer!
-                                          head sess mu mc w actions vt egress-cap r-st r-q)))
-                            (set! residual-sel sel) (set! residual-ms gms)
-                            (set! residual-probs probs) (set! residual-phits ph) (set! residual-psaved ps))))))
-                  (let* ((writer (and stream? (begin-sse-stream! resp)))
-                         (sse-finished? #f))
-                    (unwind-protect
-                      (let* ((out-text
-                              (if (and (eq? render-mode 'metal-hybrid) sess)
-                                (begin
-                                  (set! gpu-used? #t)
-                                  (let-values (((rtxt rp rsv rg rttft rms)
-                                                (cir-render-proof-via-metal!
-                                                  sess mu mc plan max-toks writer req-id model-name is-chat?)))
-                                    (set! render-ms rms) (set! render-saved rsv) (set! ttft-ms rttft)
-                                    (set! ptoks (fx+ ptoks rp)) (set! gtoks (fx+ gtoks rg))
-                                    rtxt))
-                                (let* ((tr0 (%now-ms))
-                                       (cnl (causal-plan-render-cnl plan belief-rep abduct-rep)))
-                                  (when writer (write-sse-chunk! writer req-id cnl model-name 0 is-chat?))
-                                  (set! render-ms (- (%now-ms) tr0))
-                                  (set! ttft-ms (- (%now-ms) t0))
-                                  cnl)))
+                      (%with-cir-gpu-admission!
+                        (lambda () (set! gpu-denied? #t))
+                        (lambda ()
+                          (set! gpu-used? #t)
+                          (let-values (((raw lrep rspoof lp lsv lg lms)
+                                        (cir-lift-nl-prose-via-metal! sess mu mc user-prose w vt)))
+                            (set! lifter-raw raw) (set! lifter-rep lrep)
+                            (set! res-spoofs (fx+ res-spoofs rspoof))
+                            (set! lifter-ms lms) (set! lifter-saved lsv)
+                            (set! ptoks (fx+ ptoks lp)) (set! gtoks (fx+ gtoks lg))))))))
+                (if gpu-denied?
+                  (begin
+                    (write-openai-error! resp Service-Unavailable
+                      "Unified memory budget saturated or aux decision track hibernated; failing closed before Metal Lifter"
+                      "server_error"
+                      "memory_budget_exceeded"
+                      #f
+                      `(("budget_mb" . ,(memory-governor-budget-mb))
+                        ("pressure_level" . ,(memory-governor-pressure-level))))
+                    #t)
+                  (let* ((raw-acts (json-get cir "actions"))
+                         (actions  (if (list? raw-acts) (filter causal-action? (map cir-parse-action raw-acts)) '()))
+                         (bws      (causal-ir-parse-belief-worlds (json-get cir "belief_worlds")))
+                         (t-ir0    (%now-ms))
+                         (plan     (causal-plan-action-dag w actions vt egress-cap))
+                         (_bw      (when (pair? bws)
+                                     (set! belief-rep (causal-solve-belief-worlds w bws actions vt egress-cap))))
+                         (ir-ms    (- (%now-ms) t-ir0)))
+                    (when (and (eq? abduct-mode 'metal) sess (pair? (causal-dag-plan-conflict-set plan)))
+                      (%with-cir-gpu-admission!
+                        (lambda () (set! gpu-denied? #t))
+                        (lambda ()
+                          (set! gpu-used? #t)
+                          (let-values (((arep araw ap asv ag ams)
+                                        (with-owned-mutex-wait mu
+                                          (causal-run-metal-abduction-ping-pong!
+                                            w plan actions vt egress-cap +cir-unified-root-sys+
+                                            (lambda (wire) (cir-begin-chat-root-slot-locked! sess mc wire))
+                                            (lambda (lim sp) (cir-decode-short-locked! sess lim sp))
+                                            2))))
+                            (set! abduct-rep arep) (set! abduct-raw araw)
+                            (set! abduct-ms ams) (set! abduct-saved asv)
+                            (set! ptoks (fx+ ptoks ap)) (set! gtoks (fx+ gtoks ag))))))
+                    (when (and (not gpu-denied?) (eq? res-mode 'decision-head) head sess (pair? actions))
+                      (let-values (((feas _confs) (causal-feasible-quotient w actions vt egress-cap)))
+                        (when (fx>= (length feas) 2)
+                          (%with-cir-gpu-admission!
+                            (lambda () (set! gpu-denied? #t))
+                            (lambda ()
+                              (set! gpu-used? #t)
+                              (let* ((r-anc (json-get cir "residual_anchor"))
+                                     (r-del (json-get cir "residual_delta"))
+                                     (r-st  (if (and (string? r-anc) (string? r-del))
+                                              (cons r-anc r-del)
+                                              (or (and (string? (json-get cir "residual_state")) (json-get cir "residual_state"))
+                                                  (cir-compact-proof-digest plan))))
+                                     (r-q   (or (and (string? (json-get cir "residual_question")) (json-get cir "residual_question"))
+                                                user-prose)))
+                                (let-values (((sel _hms gms probs ph ps)
+                                              (cir-run-metal-residual-scorer!
+                                                head sess mu mc w actions vt egress-cap r-st r-q)))
+                                  (set! residual-sel sel) (set! residual-ms gms)
+                                  (set! residual-probs probs) (set! residual-phits ph) (set! residual-psaved ps))))))))
+                    (if gpu-denied?
+                      (begin
+                        (write-openai-error! resp Service-Unavailable
+                          "Unified memory budget saturated or aux decision track hibernated; failing closed before Metal operator"
+                          "server_error"
+                          "memory_budget_exceeded"
+                          #f
+                          `(("budget_mb" . ,(memory-governor-budget-mb))
+                            ("pressure_level" . ,(memory-governor-pressure-level))))
+                        #t)
+                      (let* ((writer (and stream? (begin-sse-stream! resp)))
+                             (sse-finished? #f))
+                        (unwind-protect
+                          (let* ((out-text
+                                  (if (and (eq? render-mode 'metal-hybrid) sess)
+                                    (%with-cir-gpu-admission!
+                                      (lambda ()
+                                        ;; Graceful 0-GPU Proof-AST CNL fallback when Metal renderer is denied!
+                                        (let* ((tr0 (%now-ms))
+                                               (cnl (causal-plan-render-cnl plan belief-rep abduct-rep)))
+                                          (when writer (write-sse-chunk! writer req-id cnl model-name 0 is-chat?))
+                                          (set! render-ms (- (%now-ms) tr0))
+                                          (set! ttft-ms (- (%now-ms) t0))
+                                          cnl))
+                                      (lambda ()
+                                        (set! gpu-used? #t)
+                                        (let-values (((rtxt rp rsv rg rttft rms)
+                                                      (cir-render-proof-via-metal!
+                                                        sess mu mc plan max-toks writer req-id model-name is-chat?)))
+                                          (set! render-ms rms) (set! render-saved rsv) (set! ttft-ms rttft)
+                                          (set! ptoks (fx+ ptoks rp)) (set! gtoks (fx+ gtoks rg))
+                                          rtxt)))
+                                    (let* ((tr0 (%now-ms))
+                                           (cnl (causal-plan-render-cnl plan belief-rep abduct-rep)))
+                                      (when writer (write-sse-chunk! writer req-id cnl model-name 0 is-chat?))
+                                      (set! render-ms (- (%now-ms) tr0))
+                                      (set! ttft-ms (- (%now-ms) t0))
+                                      cnl)))
                              (total-ms (- (%now-ms) t0))
                              (cir-meta
                               (hash ("engine" "bitemporal-causal-ir")
@@ -416,4 +485,4 @@
                                       ("kontinuum" kont)))))
                           #t))
                       (when (and writer (not sse-finished?))
-                        (with-catch void (lambda () (write-sse-done! writer)))))))))))))))
+                        (with-catch void (lambda () (write-sse-done! writer)))))))))))))))))

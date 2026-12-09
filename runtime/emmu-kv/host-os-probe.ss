@@ -15,13 +15,17 @@
 ;;;   - Thread lane QoS (`hot-p-core` / `all-async` / `bg-e-core`) backed by
 ;;;     native Gambit-SMP `thread-base-priority-set!` + thread-local QoS class.
 
-(import (only-in :std/misc/process run-process)
+(import :std/sync/atomic
+        :std/sync/mutex-guard
+        (only-in :std/misc/process run-process)
         (only-in :std/os/pid getpid)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-trim str-find-sub str-prefix?))
 
 (export host-os-telemetry-u64!
         host-os-process-rss-bytes
-        host-os-silicon-lane-qos)
+        host-os-silicon-lane-qos
+        host-os-set-memory-probe-override!
+        host-os-memory-headroom-snapshot)
 
 (def +macos?+ (file-exists? "/System/Library/Frameworks/Metal.framework"))
 (def +linux?+ (and (not +macos?+) (file-exists? "/proc/meminfo")))
@@ -128,16 +132,13 @@
 
 (def (%get-static-topo)
   (or %static-topo
-      (begin
-        (mutex-lock! %static-mu)
+      (with-owned-mutex-wait %static-mu
         (unless %static-topo
           (set! %static-topo
                 (cond (+macos?+ (%probe-static-macos))
                       (+linux?+ (%probe-static-linux))
                       (else (vector 0 4 4 4 0 4 0 (* 4096 1048576) 64 4096 (* 1024 1024) 0 32768 0)))))
-        (let ((t %static-topo))
-          (mutex-unlock! %static-mu)
-          t))))
+        %static-topo)))
 
 ;; Dynamic telemetry cache (200ms TTL): `#(avail-b pres rss-kb peak-kb majflt)`
 (def %dyn-mu      (make-mutex 'host-os-dyn))
@@ -173,9 +174,15 @@
           ((eq? sec 'ps)
            (let ((v (%parse-int-or ln 0))) (when (> v 0) (set! rss-kb v))))))
       ls)
+    ;; RT-66b: Fail closed on vm_stat probe failure (0 avail, critical=2) rather than
+    ;; hallucinating 50% available RAM as nominal.
     (let* ((avail-raw (* (+ free-p inact-p spec-p purg-p) page-b))
-           (avail-b   (if (> avail-raw 0) avail-raw (quotient mem-b 2)))
-           (pres      (cond ((>= pres-raw 4) 2) ((>= pres-raw 2) 1) (else 0))))
+           (probe-ok? (> avail-raw 0))
+           (avail-b   (if probe-ok? avail-raw 0))
+           (pres      (cond ((not probe-ok?) 2)
+                            ((>= pres-raw 4) 2)
+                            ((>= pres-raw 2) 1)
+                            (else 0))))
       (when (> rss-kb %dyn-peak-kb) (set! %dyn-peak-kb rss-kb))
       (vector avail-b pres rss-kb (max rss-kb %dyn-peak-kb) majflt))))
 
@@ -189,22 +196,51 @@
          (statm   (%split-ws (%read-file-str "/proc/self/statm")))
          (rss-pg  (if (and (pair? statm) (pair? (cdr statm))) (%parse-int-or (cadr statm) 0) 0))
          (rss-kb  (quotient (* rss-pg page-b) 1024))
-         (avail-b (if (> avail-kb 0) (* avail-kb 1024) (quotient mem-b 2))))
+         (probe-ok? (> avail-kb 0))
+         (avail-b (if probe-ok? (* avail-kb 1024) 0))
+         (pres    (if probe-ok? 0 2)))
     (when (> rss-kb %dyn-peak-kb) (set! %dyn-peak-kb rss-kb))
-    (vector avail-b 0 rss-kb (max rss-kb %dyn-peak-kb) 0)))
+    (vector avail-b pres rss-kb (max rss-kb %dyn-peak-kb) 0)))
 
 (def (%get-dyn-telemetry page-b mem-b)
   (let ((now (time->seconds (current-time))))
-    (mutex-lock! %dyn-mu)
-    (when (or (not %dyn-cache) (> (- now %dyn-ts) 0.2))
-      (set! %dyn-cache
-            (cond (+macos?+ (%probe-dyn-macos page-b mem-b))
-                  (+linux?+ (%probe-dyn-linux page-b mem-b))
-                  (else (vector (quotient mem-b 2) 0 32768 32768 0))))
-      (set! %dyn-ts now))
-    (let ((d %dyn-cache))
-      (mutex-unlock! %dyn-mu)
-      d)))
+    (with-owned-mutex-wait %dyn-mu
+      (when (or (not %dyn-cache) (> (- now %dyn-ts) 0.2))
+        (set! %dyn-cache
+              (cond (+macos?+ (%probe-dyn-macos page-b mem-b))
+                    (+linux?+ (%probe-dyn-linux page-b mem-b))
+                    ;; Fail-closed unknown-OS fallback: 0 avail, critical=2.
+                    (else (vector 0 2 32768 32768 0))))
+        (set! %dyn-ts now))
+      %dyn-cache)))
+
+;; Optional deterministic probe override for single-machine headroom tests:
+;; `(fn)` returns `(values total-ram-mib avail-ram-mib pressure-sym)` or `#f`.
+(def %mem-probe-override-box (make-atomic-box #f))
+
+(def (host-os-set-memory-probe-override! fn) => :void
+  (atomic-box-set! %mem-probe-override-box (and (procedure? fn) fn) 'release)
+  (void))
+
+;; Real cross-platform host memory headroom snapshot returning
+;; `(values total-ram-mib live-avail-mib pressure-sym)` (`'nominal | 'warn | 'critical`).
+(def (host-os-memory-headroom-snapshot)
+  (let ((ov (atomic-box-ref %mem-probe-override-box 'acquire)))
+    (if (procedure? ov)
+      (ov)
+      (let* ((buf (make-u64vector 12 0))
+             (ok  (host-os-telemetry-u64! buf)))
+        (if (not (fx= ok 1))
+          (values 0 0 'critical)
+          (let* ((tot-mb   (u64vector-ref buf 4))
+                 (avail-mb (quotient (u64vector-ref buf 5) 1048576))
+                 (os-lvl   (u64vector-ref buf 6))
+                 (pct      (if (> tot-mb 0) (quotient (* avail-mb 100) tot-mb) 0))
+                 (p-sym    (cond
+                             ((or (<= tot-mb 0) (>= os-lvl 2) (< pct 15)) 'critical)
+                             ((or (= os-lvl 1) (< pct 25))                'warn)
+                             (else                                        'nominal))))
+            (values tot-mb avail-mb p-sym)))))))
 
 ;; Populates 12..19 slots matching the canonical telemetry ABI layout. Returns `1 | 0`.
 (def (host-os-telemetry-u64! (outv : :u64vector))
@@ -260,16 +296,14 @@
 (def (host-os-silicon-lane-qos (op : :fixnum)) => :fixnum
   (let ((th (current-thread)))
     (if (fx< op 0)
-      (begin
-        (mutex-lock! %qos-mu)
-        (let ((v (hash-get %qos-tbl th)))
-          (mutex-unlock! %qos-mu)
-          (if (fixnum? v) v #x19)))
+      (:- (with-owned-mutex-wait %qos-mu
+            (let ((v (hash-get %qos-tbl th)))
+              (if (fixnum? v) v #x19)))
+          :fixnum)
       (let* ((qc   (cond ((fx= op 0) #x21) ((fx= op 1) #x09) (else #x19)))
              (prio (cond ((fx= op 0) 10)   ((fx= op 1) 1)    (else 5))))
         (with-catch (lambda (_) (void))
                     (lambda () (thread-base-priority-set! th prio)))
-        (mutex-lock! %qos-mu)
-        (hash-put! %qos-tbl th qc)
-        (mutex-unlock! %qos-mu)
+        (with-owned-mutex-wait %qos-mu
+          (hash-put! %qos-tbl th qc))
         1))))

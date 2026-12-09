@@ -18,6 +18,16 @@
         :tao3k/kontinuum/models/qwen/module
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
         :tao3k/kontinuum/runtime/emmu-kv/delc-graph-session
+        (only-in :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
+                 memory-floor-gov?
+                 floor-model-spec?
+                 floor-model-spec-model-id
+                 floor-admission-verdict-admitted?
+                 floor-governor-admit-model!
+                 floor-governor-release-model!
+                 floor-governor-register-model-actuator!
+                 floor-governor-bind-aux-track!
+                 floor-governor-aux-track-binding)
         :tao3k/kontinuum/runtime/config/cli-bridge
         :tao3k/kontinuum/std/algorithms/epistemic-decision-collapse
         :tao3k/kontinuum/std/algorithms/epistemic-decision-packstore
@@ -42,6 +52,9 @@
   live-decision-head-runtime-l2-auto-escalated-count
   live-decision-head-runtime-cross-plane-retracts
   live-decision-head-runtime-closed?
+  live-decision-head-runtime-hibernated?
+  live-decision-head-runtime-hibernate!
+  live-decision-head-runtime-rehydrate!
   live-decision-head-runtime-vsync-slice-yields
   live-decision-head-runtime-last-chat-slice-us
   decision-head-runtime-policy-state-encode
@@ -128,6 +141,24 @@
    vsync-slice-yields-box last-chat-slice-us-box)
   final: #t)
 
+;; Side-table preserving exact 26-field `live-decision-head-runtime` struct ABI
+;; while binding per-runtime physical hibernation/rehydration state (`RT-68`).
+(defstruct %dh-hib-state
+  (hibernated-box gguf-path tok-path max-seq gdn-slots backend-profile)
+  final: #t)
+
+(def %dh-hib-mu  (make-mutex 'kont-dh-hib-meta))
+(def %dh-hib-tbl (make-hash-table-eq weak-keys: #t))
+
+(def (%dh-hib-state-for rt)
+  (with-owned-mutex-wait %dh-hib-mu
+    (hash-get %dh-hib-tbl rt)))
+
+(def (%dh-hib-register! rt gguf tokp max-seq gdn-slots backend-profile)
+  (with-owned-mutex-wait %dh-hib-mu
+    (hash-put! %dh-hib-tbl rt
+      (make-%dh-hib-state (make-atomic-fxbox 0) gguf tokp max-seq gdn-slots backend-profile))))
+
 ;; Lock-free atomic telemetry accessors preserving 100% legacy field API.
 (def (live-decision-head-runtime-req-count (rt : live-decision-head-runtime)) => :fixnum
   (atomic-fxbox-ref (live-decision-head-runtime-req-count-box rt) 'acquire))
@@ -158,6 +189,10 @@
 
 (def (live-decision-head-runtime-closed? (rt : live-decision-head-runtime)) => :boolean
   (not (fx= (atomic-fxbox-ref (live-decision-head-runtime-closed-box rt) 'acquire) 0)))
+
+(def (live-decision-head-runtime-hibernated? (rt : live-decision-head-runtime)) => :boolean
+  (let ((hs (%dh-hib-state-for rt)))
+    (and hs (not (fx= (atomic-fxbox-ref (%dh-hib-state-hibernated-box hs) 'acquire) 0)))))
 
 (def (live-decision-head-runtime-vsync-slice-yields (rt : live-decision-head-runtime)) => :fixnum
   (atomic-fxbox-ref (live-decision-head-runtime-vsync-slice-yields-box rt) 'acquire))
@@ -241,14 +276,16 @@
   (atomic-box-set! %default-dh-runtime-box rt 'release)
   (void))
 
-;; RT-32a: Attach `(cons fg model-id)` (or `#f` to clear) so DecisionHead GPU eval/chat paths
-;; acquire/release RAII `MemoryFloorGovernor` wave-borrows on `'model model-id`.
+;; RT-32a & RT-65: Single-authority atomic binding shared by DecisionHead & Causal-IR GPU gates.
 (def (decision-head-runtime-attach-floor-governor! fg (model-id : :symbol := 'aux-decision)) => :void
-  (atomic-box-set! %dh-floor-gov-box (if fg (cons fg model-id) #f) 'release)
+  (let ((b (if (memory-floor-gov? fg) (cons fg model-id) #f)))
+    (atomic-box-set! %dh-floor-gov-box b 'release)
+    (floor-governor-bind-aux-track! (and b fg) model-id))
   (void))
 
 (def (decision-head-runtime-floor-governor-binding)
-  (atomic-box-ref %dh-floor-gov-box 'acquire))
+  (or (atomic-box-ref %dh-floor-gov-box 'acquire)
+      (floor-governor-aux-track-binding)))
 
 ;; Mount any model directory's `DecisionHeadProfile.` onto Apple Silicon Metal UMA.
 (def (open-live-decision-head-runtime (model-dir : :string)
@@ -290,6 +327,7 @@
                             obsid (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                             0 0 (make-atomic-fxbox 0)
                             (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
+              (%dh-hib-register! rt gguf tokp max-seq (fxmax 4 (fxmin 32 gdn-slots)) backend-profile)
               (decision-collapse-attach-bridge-observer!
                 obsid mu dc
                 (lambda () (live-decision-head-runtime-closed? rt))
@@ -298,6 +336,76 @@
                     (atomic-fxbox-fetch-add!
                       (live-decision-head-runtime-cross-plane-retracts-box rt) 1 'acquire-release))))
               rt)))))))
+
+;; RT-68: Physical UMA hibernation releasing Metal GGUF session & GDN pool while
+;; preserving L0 zero-GPU collapse slab, PackStore state, and telemetry.
+(def (live-decision-head-runtime-hibernate! rt) => :boolean
+  (if (or (not (live-decision-head-runtime? rt))
+          (live-decision-head-runtime-closed? rt))
+    #f
+    (:- (with-owned-mutex-wait (live-decision-head-runtime-mu rt)
+          (cond
+            ((live-decision-head-runtime-closed? rt) #f)
+            ((live-decision-head-runtime-hibernated? rt) #t)
+            (else
+             (let ((ht (live-decision-head-runtime-session-caches rt)))
+               (hash-for-each
+                 (lambda (_k c)
+                   (%run-isolated! (lambda () (decision-head-prefix-cache-release! c))))
+                 ht)
+               (hash-clear! ht))
+             (set! (live-decision-head-runtime-session-order rt) '())
+             (let ((sess (live-decision-head-runtime-sess rt)))
+               (when sess
+                 (%run-isolated!
+                   (lambda ()
+                     (let ((pool (model-session-gdn-pool sess)))
+                       (when pool (gdn-pool-drain-tickets! pool)))))
+                 (%run-isolated! (lambda () (causal-ir-shutdown-runtime! rt sess)))
+                 (%run-isolated! (lambda () (model-session-close! sess)))
+                 (set! (live-decision-head-runtime-sess rt) #f)))
+             (let ((hs (or (%dh-hib-state-for rt)
+                           (begin (%dh-hib-register! rt #f #f 4096 12 #f)
+                                  (%dh-hib-state-for rt)))))
+               (atomic-fxbox-set! (%dh-hib-state-hibernated-box hs) 1 'release))
+             #t)))
+        :boolean)))
+
+;; RT-68b: Physical Metal rehydration invoked ONLY under `MemoryFloorGovernor`
+;; nominal-pressure two-phase grant. Fails closed without mutating state on error.
+(def (live-decision-head-runtime-rehydrate! rt) => :boolean
+  (if (or (not (live-decision-head-runtime? rt))
+          (live-decision-head-runtime-closed? rt))
+    #f
+    (:- (with-owned-mutex-wait (live-decision-head-runtime-mu rt)
+          (cond
+            ((live-decision-head-runtime-closed? rt) #f)
+            ((not (live-decision-head-runtime-hibernated? rt))
+             (if (live-decision-head-runtime-sess rt) #t #f))
+            (else
+             (let* ((hs   (%dh-hib-state-for rt))
+                    (gguf (and hs (%dh-hib-state-gguf-path hs))))
+               (if (not (and (string? gguf) (file-exists? gguf)))
+                 #f
+                 (with-catch
+                   (lambda (_e) #f)
+                   (lambda ()
+                     (let* ((sess  (open-model-session gguf
+                                     (%dh-hib-state-max-seq hs)
+                                     (%dh-hib-state-tok-path hs)))
+                            (_pool (model-session-attach-gdn-pool!
+                                     sess (%dh-hib-state-gdn-slots hs)))
+                            (mnt   (decision-head-mount-backend!
+                                     (live-decision-head-runtime-head rt)
+                                     sess
+                                     (%dh-hib-state-backend-profile hs))))
+                       (set! (live-decision-head-runtime-sess rt) sess)
+                       (set! (live-decision-head-runtime-device-mount rt) mnt)
+                       (atomic-fxbox-fetch-add!
+                         (live-decision-head-runtime-weight-reloads-box rt) 1 'acquire-release)
+                       (atomic-fxbox-set! (%dh-hib-state-hibernated-box hs) 0 'release)
+                       #t))))))))
+        :boolean)))
 
 ;; Exact-once, fault-isolated teardown under native `:std/sync/mutex-guard`.
 ;; Sets atomic `closed-box` immediately so in-flight chat slices and lock-free
@@ -365,6 +473,8 @@
              (ct-ref (lambda (k d) (if ctel (let ((p (assq k ctel))) (if p (cdr p) d)) d))))
         (let-values (((phits ppromos psaved) (%rt-aggregate-prefix-stats rt)))
           (hash ("mounted" (not closed))
+                ("hibernated" (live-decision-head-runtime-hibernated? rt))
+                ("floor_governor_bound" (if (decision-head-runtime-floor-governor-binding) #t #f))
                 ("head_kind" (symbol->string (cdr (assq 'head-kind info))))
                 ("head_profile_id" (symbol->string (cdr (assq 'head-profile-id info))))
                 ("backend" (symbol->string (cdr (assq 'backend info))))
@@ -411,17 +521,46 @@
                 ("vsync_chat_slice_yields" (live-decision-head-runtime-vsync-slice-yields rt))
                 ("last_chat_slice_us" (live-decision-head-runtime-last-chat-slice-us rt))))))))
 
+;; RT-64 & RT-68: When `floor-gov` + `model-spec` are supplied, strictly admit through
+;; `MemoryFloorGovernor` BEFORE opening the Metal GGUF session, roll back lease on open
+;; failure, and bind real physical `hibernate!` / `rehydrate!` actuators on success.
 (def (install-live-decision-head-runtime! (model-dir : :string)
                                           head-opt
                                           (dtype-req : :string := "q4_0")
-                                          (max-seq : :fixnum := 4096))
-  (let ((rt (with-catch
-              (lambda (_e) #f)
-              (lambda () (open-live-decision-head-runtime model-dir head-opt dtype-req max-seq)))))
-    (set-default-live-decision-head-runtime! rt)
-    (register-decision-head-telemetry-provider!
-      (lambda () (live-decision-head-runtime-telemetry (default-live-decision-head-runtime))))
-    rt))
+                                          (max-seq : :fixnum := 4096)
+                                          floor-gov: (fg #f)
+                                          model-spec: (mspec #f))
+  (let* ((guarded? (and (memory-floor-gov? fg) (floor-model-spec? mspec)))
+         (mid      (and guarded? (floor-model-spec-model-id mspec)))
+         (verdict  (and guarded? (floor-governor-admit-model! fg mspec))))
+    (if (and guarded? (not (floor-admission-verdict-admitted? verdict)))
+      (begin
+        (set-default-live-decision-head-runtime! #f)
+        (register-decision-head-telemetry-provider!
+          (lambda () (live-decision-head-runtime-telemetry (default-live-decision-head-runtime))))
+        #f)
+      (let ((rt (with-catch
+                  (lambda (_e) #f)
+                  (lambda () (open-live-decision-head-runtime model-dir head-opt dtype-req max-seq)))))
+        (cond
+          ((live-decision-head-runtime? rt)
+           (when guarded?
+             (floor-governor-register-model-actuator!
+               fg mid
+               hibernate-fn: (lambda () (live-decision-head-runtime-hibernate! rt))
+               rehydrate-fn: (lambda () (live-decision-head-runtime-rehydrate! rt)))
+             (decision-head-runtime-attach-floor-governor! fg mid))
+           (set-default-live-decision-head-runtime! rt)
+           (register-decision-head-telemetry-provider!
+             (lambda () (live-decision-head-runtime-telemetry (default-live-decision-head-runtime))))
+           rt)
+          (else
+           (when guarded?
+             (floor-governor-release-model! fg mid))
+           (set-default-live-decision-head-runtime! #f)
+           (register-decision-head-telemetry-provider!
+             (lambda () (live-decision-head-runtime-telemetry (default-live-decision-head-runtime))))
+           #f))))))
 
 (def (shutdown-live-decision-head-runtime!)
   (let ((rt (default-live-decision-head-runtime)))
