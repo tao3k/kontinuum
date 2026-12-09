@@ -1,0 +1,358 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Namespace: Server.HttpPlane
+;;; Feature:   CausalIrServingState
+;;;
+;;; Native Gerbil `:std/sync/atomic` & `:std/sync/mutex-guard` runtime registry,
+;;; bounded FIFO eviction, exact-once three-state CAS lifecycle
+;;; (`Active -> Closing -> Closed`), exact-once GDN/prefix-cache slot release,
+;;; monotonic reset generations, and wait-free telemetry counters.
+;;; Pure-Scheme, ZERO C/FFI, ZERO `Any`, ZERO raw `mutex-lock!` calls.
+
+(import :std/sync/atomic
+        :std/sync/mutex-guard
+        :tao3k/kontinuum/models/mtl-graph/dsl
+        :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
+        :tao3k/kontinuum/reasoning/temporal-causality/causal-ir-kernel
+        :tao3k/kontinuum/reasoning/temporal-causality/decision-head)
+
+(export
+  +cir-default-safety-floor+
+  +cir-default-max-runtimes+
+  +cir-lifecycle-active+
+  +cir-lifecycle-closing+
+  +cir-lifecycle-closed+
+  cir-metal-cache
+  cir-metal-cache?
+  make-cir-metal-cache
+  cir-metal-cache-root-slot
+  cir-metal-cache-root-slot-set!
+  cir-metal-cache-root-toks
+  cir-metal-cache-root-toks-set!
+  cir-metal-cache-root-hits
+  cir-metal-cache-root-saved
+  cir-metal-cache-record-root-hit!
+  cir-metal-cache-residual-pcache
+  cir-metal-cache-lifecycle
+  cir-metal-cache-active?
+  cir-metal-cache-release-once!
+  causal-ir-registry-set-capacity!
+  causal-ir-registry-capacity
+  causal-ir-registry-size
+  causal-ir-runtime-generation
+  causal-ir-runtime-lifecycle
+  causal-ir-world-for-runtime
+  causal-ir-reset-world-for-runtime!
+  causal-ir-metal-cache-for-runtime
+  causal-ir-shutdown-runtime!
+  causal-ir-record-request-served!
+  causal-ir-record-gpu-invocation!
+  causal-ir-record-lifter-short-circuit!
+  causal-ir-record-resource-spoofs!
+  causal-ir-record-payload-reject!
+  causal-ir-bridge-telemetry-snapshot)
+
+(declare (block) (standard-bindings) (extended-bindings))
+
+(def +cir-default-safety-floor+ '(rpo-zero hsm-quorum-2-of-3 pci-audit-freeze))
+(def +cir-default-max-runtimes+ 64)
+
+;; Three-state atomic lifecycle codes.
+(def +cir-lifecycle-active+  0)
+(def +cir-lifecycle-closing+ 1)
+(def +cir-lifecycle-closed+  2)
+
+(def (%fxbox-cas? ab (expected : :fixnum) (desired : :fixnum)) => :boolean
+  (fx= (atomic-fxbox-compare-and-swap! ab expected desired 'acquire-release) expected))
+
+;; Per-runtime Metal prefix cache enforcing GDN + Full-Attention KV prefix
+;; coherency with exact-once atomic lifecycle and wait-free hit counters.
+(defstruct cir-metal-cache
+  (root-slot root-toks root-hits-box root-saved-box
+   residual-pcache lifecycle-box slot-released-box)
+  final: #t)
+
+(def (cir-metal-cache-root-hits (mc : cir-metal-cache)) => :fixnum
+  (atomic-fxbox-ref (cir-metal-cache-root-hits-box mc) 'acquire))
+
+(def (cir-metal-cache-root-saved (mc : cir-metal-cache)) => :fixnum
+  (atomic-fxbox-ref (cir-metal-cache-root-saved-box mc) 'acquire))
+
+(def (cir-metal-cache-record-root-hit! (mc : cir-metal-cache) (saved : :fixnum))
+  (when (fx> saved 0)
+    (atomic-fxbox-fetch-add! (cir-metal-cache-root-hits-box mc) 1 'relaxed)
+    (atomic-fxbox-fetch-add! (cir-metal-cache-root-saved-box mc) saved 'relaxed))
+  (void))
+
+(def (cir-metal-cache-lifecycle (mc : cir-metal-cache)) => :fixnum
+  (atomic-fxbox-ref (cir-metal-cache-lifecycle-box mc) 'acquire))
+
+(def (cir-metal-cache-active? (mc : cir-metal-cache)) => :boolean
+  (fx= (cir-metal-cache-lifecycle mc) +cir-lifecycle-active+))
+
+(def (%make-fresh-metal-cache sess)
+  (make-cir-metal-cache
+    -1 '()
+    (make-atomic-fxbox 0)
+    (make-atomic-fxbox 0)
+    (and sess (decision-head-prefix-cache-new sess))
+    (make-atomic-fxbox +cir-lifecycle-active+)
+    (make-atomic-fxbox 0)))
+
+;; Per-runtime registry entry bundling world, Metal cache, generation, and lifecycle.
+(defstruct cir-runtime-entry
+  (world metal-cache generation-box lifecycle-box)
+  final: #t)
+
+;; Global native `:std/sync/mutex-guard` registry + bounded FIFO eviction queue.
+(def %cir-registry-mu   (make-mutex 'kont-cir-registry))
+(def %cir-entries       (make-hash-table-eq))
+(def %cir-last-gen      (make-hash-table-eq))
+(def %cir-fifo-front    '())
+(def %cir-fifo-back     '())
+(def %cir-max-cap-box   (make-atomic-fxbox +cir-default-max-runtimes+))
+
+;; Wait-free global telemetry counters (`:std/sync/atomic`).
+(def %cir-requests-served-box       (make-atomic-fxbox 0))
+(def %cir-gpu-invocations-box       (make-atomic-fxbox 0))
+(def %cir-lifter-short-circuits-box (make-atomic-fxbox 0))
+(def %cir-resource-spoofs-box       (make-atomic-fxbox 0))
+(def %cir-payload-rejects-box       (make-atomic-fxbox 0))
+(def %cir-registry-evictions-box    (make-atomic-fxbox 0))
+(def %cir-shutdown-cleanups-box     (make-atomic-fxbox 0))
+
+(def (causal-ir-record-request-served!)
+  (atomic-fxbox-fetch-add! %cir-requests-served-box 1 'relaxed)
+  (void))
+
+(def (causal-ir-record-gpu-invocation!)
+  (atomic-fxbox-fetch-add! %cir-gpu-invocations-box 1 'relaxed)
+  (void))
+
+(def (causal-ir-record-lifter-short-circuit!)
+  (atomic-fxbox-fetch-add! %cir-lifter-short-circuits-box 1 'relaxed)
+  (void))
+
+(def (causal-ir-record-resource-spoofs! (n : :fixnum))
+  (when (fx> n 0)
+    (atomic-fxbox-fetch-add! %cir-resource-spoofs-box n 'relaxed))
+  (void))
+
+(def (causal-ir-record-payload-reject!)
+  (atomic-fxbox-fetch-add! %cir-payload-rejects-box 1 'relaxed)
+  (void))
+
+(def (causal-ir-registry-capacity) => :fixnum
+  (atomic-fxbox-ref %cir-max-cap-box 'acquire))
+
+(def (causal-ir-registry-set-capacity! (cap : :fixnum))
+  (when (fx>= cap 1)
+    (atomic-fxbox-set! %cir-max-cap-box cap 'release))
+  (causal-ir-registry-capacity))
+
+(def (causal-ir-registry-size)
+  (with-owned-mutex-wait %cir-registry-mu
+    (hash-length %cir-entries)))
+
+(def (%fifo-push-locked! rt)
+  (set! %cir-fifo-back (cons rt %cir-fifo-back)))
+
+(def (%fifo-pop-live-locked! skip-rt)
+  (let lp ()
+    (when (null? %cir-fifo-front)
+      (unless (null? %cir-fifo-back)
+        (set! %cir-fifo-front (reverse %cir-fifo-back))
+        (set! %cir-fifo-back '())))
+    (if (null? %cir-fifo-front)
+      #f
+      (let ((cand (car %cir-fifo-front)))
+        (set! %cir-fifo-front (cdr %cir-fifo-front))
+        (cond
+          ((eq? cand skip-rt)
+           (if (and (null? %cir-fifo-front) (null? %cir-fifo-back))
+             #f
+             (begin
+               (%fifo-push-locked! cand)
+               (lp))))
+          ((hash-key? %cir-entries cand)
+           cand)
+          (else
+           (lp)))))))
+
+;; Exact-once release of a `cir-metal-cache`'s residual prefix cache and GDN root slot.
+;; Fault-isolated via `with-catch`; returns `#t` strictly for the sole CAS winner.
+(def (cir-metal-cache-release-once! (mc : cir-metal-cache) (sess #f) (on-release-hook #f)) => :boolean
+  (let ((won-lifecycle? (%fxbox-cas? (cir-metal-cache-lifecycle-box mc)
+                                     +cir-lifecycle-active+
+                                     +cir-lifecycle-closing+)))
+    (if (not (%fxbox-cas? (cir-metal-cache-slot-released-box mc) 0 1))
+      #f
+      (unwind-protect
+        (begin
+          (when (decision-head-prefix-cache? (cir-metal-cache-residual-pcache mc))
+            (with-catch void
+              (lambda () (decision-head-prefix-cache-release! (cir-metal-cache-residual-pcache mc)))))
+          (let ((sid (cir-metal-cache-root-slot mc)))
+            (set! (cir-metal-cache-root-slot mc) -1)
+            (set! (cir-metal-cache-root-toks mc) '())
+            (when (and sess (fx>= sid 0))
+              (with-catch void
+                (lambda ()
+                  (let ((pool (model-session-gdn-pool sess)))
+                    (gdn-pool-release-slot! pool sid))))))
+          (when (procedure? on-release-hook)
+            (with-catch void (lambda () (on-release-hook mc))))
+          (atomic-fxbox-fetch-add! %cir-shutdown-cleanups-box 1 'relaxed)
+          #t)
+        (begin
+          (when won-lifecycle?
+            (atomic-fxbox-set! (cir-metal-cache-lifecycle-box mc) +cir-lifecycle-closed+ 'release))
+          (when (fx= (cir-metal-cache-lifecycle mc) +cir-lifecycle-active+)
+            (atomic-fxbox-set! (cir-metal-cache-lifecycle-box mc) +cir-lifecycle-closed+ 'release)))))))
+
+(def (%evict-overflow-locked! skip-rt)
+  (let ((cap (causal-ir-registry-capacity))
+        (evicted '()))
+    (let lp ()
+      (when (fx>= (hash-length %cir-entries) cap)
+        (let ((old-rt (%fifo-pop-live-locked! skip-rt)))
+          (when old-rt
+            (let ((old-entry (hash-get %cir-entries old-rt)))
+              (hash-remove! %cir-entries old-rt)
+              (when (cir-runtime-entry? old-entry)
+                (%fxbox-cas? (cir-runtime-entry-lifecycle-box old-entry)
+                             +cir-lifecycle-active+ +cir-lifecycle-closing+)
+                (atomic-fxbox-fetch-add! %cir-registry-evictions-box 1 'relaxed)
+                (set! evicted (cons old-entry evicted))))
+            (lp)))))
+    evicted))
+
+(def (%finalize-evicted! evicted)
+  (for-each
+    (lambda (entry)
+      (when (cir-runtime-entry? entry)
+        (let ((mc (cir-runtime-entry-metal-cache entry)))
+          (when (cir-metal-cache? mc)
+            (cir-metal-cache-release-once! mc #f)))
+        (atomic-fxbox-set! (cir-runtime-entry-lifecycle-box entry) +cir-lifecycle-closed+ 'release)))
+    evicted))
+
+(def (%next-generation-locked! rt) => :fixnum
+  (let* ((prev (hash-ref %cir-last-gen rt 0))
+         (nxt  (fx+ prev 1)))
+    (hash-put! %cir-last-gen rt nxt)
+    nxt))
+
+(def (causal-ir-runtime-generation rt)
+  (with-owned-mutex-wait %cir-registry-mu
+    (let ((entry (hash-get %cir-entries rt)))
+      (if (cir-runtime-entry? entry)
+        (atomic-fxbox-ref (cir-runtime-entry-generation-box entry) 'acquire)
+        (hash-ref %cir-last-gen rt 0)))))
+
+(def (causal-ir-runtime-lifecycle rt)
+  (with-owned-mutex-wait %cir-registry-mu
+    (let ((entry (hash-get %cir-entries rt)))
+      (if (cir-runtime-entry? entry)
+        (atomic-fxbox-ref (cir-runtime-entry-lifecycle-box entry) 'acquire)
+        +cir-lifecycle-closed+))))
+
+(def (causal-ir-world-for-runtime rt)
+  (let-values (((w evicted)
+                (with-owned-mutex-wait %cir-registry-mu
+                  (let ((entry (hash-get %cir-entries rt)))
+                    (if (and (cir-runtime-entry? entry)
+                             (causal-world? (cir-runtime-entry-world entry)))
+                      (values (cir-runtime-entry-world entry) '())
+                      (let* ((ev   (%evict-overflow-locked! rt))
+                             (nw   (create-causal-world +cir-default-safety-floor+))
+                             (gen  (%next-generation-locked! rt))
+                             (nent (make-cir-runtime-entry
+                                     nw #f
+                                     (make-atomic-fxbox gen)
+                                     (make-atomic-fxbox +cir-lifecycle-active+))))
+                        (hash-put! %cir-entries rt nent)
+                        (%fifo-push-locked! rt)
+                        (values nw ev)))))))
+    (%finalize-evicted! evicted)
+    w))
+
+(def (causal-ir-reset-world-for-runtime! rt (safety-floor : :list := +cir-default-safety-floor+))
+  (let-values (((nw evicted)
+                (with-owned-mutex-wait %cir-registry-mu
+                  (let* ((existing (hash-get %cir-entries rt))
+                         (ev (if (cir-runtime-entry? existing)
+                               '()
+                               (%evict-overflow-locked! rt)))
+                         (nw  (create-causal-world safety-floor))
+                         (gen (%next-generation-locked! rt)))
+                    (if (cir-runtime-entry? existing)
+                      (begin
+                        (set! (cir-runtime-entry-world existing) nw)
+                        (atomic-fxbox-set! (cir-runtime-entry-generation-box existing) gen 'release)
+                        (atomic-fxbox-set! (cir-runtime-entry-lifecycle-box existing) +cir-lifecycle-active+ 'release))
+                      (let ((nent (make-cir-runtime-entry
+                                    nw #f
+                                    (make-atomic-fxbox gen)
+                                    (make-atomic-fxbox +cir-lifecycle-active+))))
+                        (hash-put! %cir-entries rt nent)
+                        (%fifo-push-locked! rt)))
+                    (values nw ev)))))
+    (%finalize-evicted! evicted)
+    nw))
+
+(def (causal-ir-metal-cache-for-runtime rt sess)
+  (let-values (((mc evicted)
+                (with-owned-mutex-wait %cir-registry-mu
+                  (let ((entry (hash-get %cir-entries rt)))
+                    (if (cir-runtime-entry? entry)
+                      (let ((cur (cir-runtime-entry-metal-cache entry)))
+                        (if (and (cir-metal-cache? cur) (cir-metal-cache-active? cur))
+                          (values cur '())
+                          (let ((nmc (%make-fresh-metal-cache sess)))
+                            (set! (cir-runtime-entry-metal-cache entry) nmc)
+                            (values nmc '()))))
+                      (let* ((ev   (%evict-overflow-locked! rt))
+                             (nw   (create-causal-world +cir-default-safety-floor+))
+                             (nmc  (%make-fresh-metal-cache sess))
+                             (gen  (%next-generation-locked! rt))
+                             (nent (make-cir-runtime-entry
+                                     nw nmc
+                                     (make-atomic-fxbox gen)
+                                     (make-atomic-fxbox +cir-lifecycle-active+))))
+                        (hash-put! %cir-entries rt nent)
+                        (%fifo-push-locked! rt)
+                        (values nmc ev)))))))
+    (%finalize-evicted! evicted)
+    mc))
+
+;; Exact-once, unwind-safe shutdown of a runtime's Causal IR world and Metal cache.
+(def (causal-ir-shutdown-runtime! rt (sess #f) (on-release-hook #f))
+  (let ((entry (with-owned-mutex-wait %cir-registry-mu
+                 (let ((ent (hash-get %cir-entries rt)))
+                   (when (cir-runtime-entry? ent)
+                     (hash-remove! %cir-entries rt)
+                     (%fxbox-cas? (cir-runtime-entry-lifecycle-box ent)
+                                  +cir-lifecycle-active+
+                                  +cir-lifecycle-closing+))
+                   ent))))
+    (when (cir-runtime-entry? entry)
+      (unwind-protect
+        (let ((mc (cir-runtime-entry-metal-cache entry)))
+          (when (cir-metal-cache? mc)
+            (cir-metal-cache-release-once! mc sess on-release-hook)))
+        (atomic-fxbox-set! (cir-runtime-entry-lifecycle-box entry) +cir-lifecycle-closed+ 'release)))
+    (void)))
+
+(def (causal-ir-bridge-telemetry-snapshot)
+  `((requests-served       . ,(atomic-fxbox-ref %cir-requests-served-box 'acquire))
+    (gpu-invocations       . ,(atomic-fxbox-ref %cir-gpu-invocations-box 'acquire))
+    (lifter-short-circuits . ,(atomic-fxbox-ref %cir-lifter-short-circuits-box 'acquire))
+    (resource-spoofs       . ,(atomic-fxbox-ref %cir-resource-spoofs-box 'acquire))
+    (payload-rejects       . ,(atomic-fxbox-ref %cir-payload-rejects-box 'acquire))
+    (registry-evictions    . ,(atomic-fxbox-ref %cir-registry-evictions-box 'acquire))
+    (shutdown-cleanups     . ,(atomic-fxbox-ref %cir-shutdown-cleanups-box 'acquire))
+    (registry-size         . ,(causal-ir-registry-size))
+    (registry-capacity     . ,(causal-ir-registry-capacity))))

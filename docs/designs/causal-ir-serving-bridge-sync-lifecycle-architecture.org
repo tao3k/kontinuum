@@ -1,0 +1,34 @@
+#+TITLE: Modular Bi-Temporal Causal IR Live Serving Bridge Architecture
+#+AUTHOR: tao3k / Kontinuum Architecture
+#+OPTIONS: toc:2 num:t
+
+- Namespace: Server.HttpPlane
+- Feature: CausalIrServingBridgeSyncAndLifecycle
+
+* 1. Problem Statement & Red-Team Defects
+
+Prior to modularization, ~server/http-plane/causal-ir-serving-bridge.ss~ (~789L~) combined JSON/Causal-IR parsing, global runtime registry management, prefix-anchored Metal micro-operators, SSE/JSON HTTP orchestration, and POO contracts in a single monolithic module with concrete True-SMP and fail-closed defects:
+
+1. *Unprotected Shutdown Mutex & Double-Release / Post-Shutdown Zombie Races*: ~causal-ir-shutdown-runtime!~ locked ~%cir-worlds-mu~ without unwind protection, exposing the global registry to permanent lock poisoning on fault; ~cir-metal-cache~ lacked an atomic three-state lifecycle (~Active -> Closing -> Closed~) or exact-once release CAS (~0 -> 1~), allowing racing actors to double-release GDN root slots or re-create leaked entries during shutdown.
+2. *Eight Raw ~mutex-lock!~ Sites*: Four global registry locks and four per-runtime Metal micro-operator locks (Lifter, Residual Scorer, Abduction Ping-Pong, Hybrid Renderer) bypassed Gerbil Scheme's native ~:std/sync/mutex-guard~ (~with-owned-mutex-wait~), risking anonymous-mutex interrupt handoff deadlocks under Gambit True-SMP (~GAMBOPT=p4~).
+3. *Unbounded Runtime Registry Growth*: ~%cir-worlds~ and ~%cir-metal-caches~ grew without capacity bounds whenever ephemeral runtime handles were created without explicit shutdown.
+4. *Missing Fail-Closed Request Bounds & Bi-Temporal Interval Validation*: ~try-serve-causal-ir-request!~ accepted unbounded lists (~facts~, ~actions~, ~retractions~, ~derivation_rules~, ~diff_constraints~, ~belief_worlds~, ~safety_floor~), arbitrarily large ~user-prose~, non-finite or negative ~egress_cap~ (~+nan.0~, ~+inf.0~, ~< 0.0~), and inverted intervals (~vt_start > vt_end~), and did not unwind-protect SSE stream termination on render failure.
+5. *Unregistered Build Graph & Missing Tracked Engine / Pipeline Composition*: ~causal-ir-serving-bridge.ss~ was missing from ~server/http-plane/build.ss~ and ~objects.ss~, lacked eager POO slot materialization for ~GAMBOPT=p4~, and had no tracked CLOS-MOP ~AlgorithmEngineBase.~ or ~Std.Pipelines~ composition.
+
+* 2. Modular Architecture Converged onto Native Gerbil ~:std/sync/*~
+
+All concurrency converges directly onto Gerbil Scheme's native ~:std/sync/atomic~ and ~:std/sync/mutex-guard~ with zero custom SMP abstraction layers:
+
+| Module | Path | Responsibility |
+|---|---|---|
+| Pure Codec & Bounds Firewall | ~server/http-plane/causal-ir-serving-codec.ss~ | Pure JSON/Causal-IR parsing, fail-closed request payload bounds & bi-temporal interval firewall (~causal-ir-validate-request-bounds~), finite non-negative numeric guards, world mutation application, string/KV extraction, and proof digest formatting |
+| Native Sync Registry & Lifecycle State | ~server/http-plane/causal-ir-serving-state.ss~ | Bounded FIFO runtime registry (~with-owned-mutex-wait~), three-state exact-once CAS lifecycle (~Active=0 -> Closing=1 -> Closed=2~), exact-once slot-release CAS (~0 -> 1~), monotonic reset generations, and wait-free ~atomic-fxbox~ telemetry |
+| Guarded Metal Micro-Operators & HTTP/SSE | ~server/http-plane/causal-ir-serving-metal.ss~ | Prefix-coherent root-slot restore/seed, Metal Lifter, Quotient-Projected Residual Scorer, Counterfactual Abduction Ping-Pong, Hybrid Renderer, all protected by ~with-owned-mutex-wait~ and unwind-safe SSE termination |
+| Public Facade & Tracked CLOS-MOP Engine | ~server/http-plane/causal-ir-serving-bridge.ss~ | Backwards-compatible public facade, eagerly materialized sealed ~CausalIRServingBridge.~, top-level ~defmethod/tracked~ ~CausalIrServingBridgeEngine.~ (~[AlgorithmEngineBase.]~), ~CausalIrServingTelemetryCollector.~, ~CausalIrValidateStage.~, ~CausalIrPlanStage.~, and ~CausalIrServingPipeline.~ |
+
+* 3. Formal Verification Anchors
+
+- *Lean 4 Proof (Zero-Import, 0 Sorry, 0 Warnings)*: ~dev/proofs/lean/CausalIrServingBridgeSyncAndLifecycleSafety.lean~
+- *Quint State-Machine Spec (6 Deterministic Tests + 100,000 Simulation Steps)*: ~dev/proofs/quint/causal_ir_serving_bridge_sync_lifecycle_spec.qnt~
+- *SysML v2 Structural Contract (~REQ-CIRB-1..6~)*: ~dev/sysml/compiler/structural-context/causal-ir-serving-bridge-sync-lifecycle.sysml~
+- *Declarative ~Std.Testing~ PBT + Complexity + Benchmark Suite*: ~t/yanxu/Server/causal-ir-serving-bridge-sync-lifecycle-pbt-test.ss~
