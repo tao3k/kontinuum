@@ -17,6 +17,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
     private import KontinuumDelcConfigAndEmmuKvPlanes::*;
     private import KontinuumDelcMixedPrecisionMoeArbitrage::*;
     private import KontinuumDelcEmmuFederatedFabric::*;
+    private import KontinuumDelcHybridOffloadBitplaneSubbit::*;
 
     calc def Audit {
         attribute epistemicCoreOk : Boolean =
@@ -35,6 +36,8 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             KontinuumDelcMixedPrecisionMoeArbitrage::Audit();
         attribute emmuFederatedFabricOk : Boolean =
             KontinuumDelcEmmuFederatedFabric::Audit();
+        attribute hybridOffloadBitplaneSubbitOk : Boolean =
+            KontinuumDelcHybridOffloadBitplaneSubbit::Audit();
 
         return passed : Boolean =
             epistemicCoreOk and
@@ -44,6 +47,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             meshCausalFederationOk and
             configAndEmmuKvPlanesOk and
             mixedPrecisionMoeArbitrageOk and
-            emmuFederatedFabricOk;
+            emmuFederatedFabricOk and
+            hybridOffloadBitplaneSubbitOk;
     }
 }

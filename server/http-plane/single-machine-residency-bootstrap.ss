@@ -16,12 +16,17 @@
 ;;; Strictly ZERO direct C/FFI imports, ZERO unguarded mutex locks, ZERO `:t`/`Any`.
 
 (import :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
+        (only-in :clan/poo/object .call)
         :tao3k/kontinuum/runtime/residency/stratum-lazy-loader
+        :tao3k/kontinuum/runtime/residency/mixed-precision-expert-pool
+        :tao3k/kontinuum/runtime/residency/cross-plane-memory-arbitrage
+        :tao3k/kontinuum/runtime/residency/hybrid-compute-offload-router
         :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
         :tao3k/kontinuum/runtime/residency-guard/dual-track-residency-plan
         :tao3k/kontinuum/runtime/residency-guard/single-active-track-switcher
         :tao3k/kontinuum/runtime/emmu-kv/delc-graph-session
         :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
+        :tao3k/kontinuum/server/kv-tiering-plane/moe-strata-cache
         :tao3k/kontinuum/server/http-plane/decision-head-runtime
         :tao3k/kontinuum/reasoning/temporal-causality/decision-head)
 
@@ -36,6 +41,9 @@
   (floor-gov
    track-switcher
    lazy-handle
+   mp-pool
+   arbitrator
+   hybrid-router
    (host-total-mib  : :fixnum)
    (host-avail-mib  : :fixnum)
    (host-pressure   : :symbol)
@@ -65,7 +73,7 @@
   (let-values (((fg reason host-tot host-avail host-pres)
                 (make-host-probed-memory-floor-governor requested-budget-mib)))
     (if (not (memory-floor-gov? fg))
-      (make-single-machine-residency-binding #f #f #f host-tot host-avail host-pres #f reason #f 'unmounted)
+      (make-single-machine-residency-binding #f #f #f #f #f #f host-tot host-avail host-pres #f reason #f 'unmounted)
       (let* ((eff-fl   (memory-floor-gov-effective-floor-mib fg))
              (mmap-mib (fxmax 64 (quotient (+ (max 0 mmap-bytes) (* 1024 1024) -1) (* 1024 1024))))
              (pri-spec (derive-streaming-model-floor-spec
@@ -88,11 +96,13 @@
         (memory-governor-attach-floor-governor! fg)
         (delc-session-attach-floor-governor! fg 'delc-session)
         (make-single-machine-residency-binding
-          fg sw #f host-tot host-avail host-pres ok?
+          fg sw #f #f #f #f host-tot host-avail host-pres ok?
           (floor-admission-verdict-reason verdict) #f 'unmounted)))))
 
-;; Attach a C4-linearized `:clan/poo` `ResidencyStratum.` lazy expert loader to a live MoE model
-;; backed by multi-shard GGUF extents and bounded strictly by `MemoryFloorGovernor`'s floor (`RT-71`).
+;; Attach a C4-linearized `:clan/poo` `ResidencyStratum.` lazy expert loader AND
+;; the unified low-memory killer stack (`MixedPrecisionExpertPool`,
+;; `CrossPlaneMemoryArbitrator`, `HybridComputeOffloadRouter`) to a live MoE model
+;; backed by multi-shard GGUF extents and bounded strictly by `MemoryFloorGovernor`'s floor (`RT-71`, `RT-96`).
 (def (attach-primary-moe-lazy-residency! (binding : single-machine-residency-binding)
                                          model
                                          (rolling-window-layers : :fixnum := 0))
@@ -110,7 +120,26 @@
                  (lh      (c4-model-lazy-attach-stratum! model stratum usable rolling-window-layers 1 2)))
             (when (c4-lazy-handle? lh)
               (c4-lazy-handle-bootstrap-floor! lh)
-              (set! (single-machine-residency-binding-lazy-handle binding) lh))
+              (set! (single-machine-residency-binding-lazy-handle binding) lh)
+              ;; Wire floor-conserved MixedPrecisionExpertPool + CrossPlaneMemoryArbitrator +
+              ;; HybridComputeOffloadRouter directly into the live serving plane (`RT-96`).
+              (let* ((rep   (with-catch (lambda (_e) #f)
+                              (lambda () (c4-model-physical-floor-report model 0 1))))
+                     (q4b   (max 65536 (if (and (hash-table? rep) (> (or (hash-get rep "per_expert_bytes") 0) 0))
+                                         (hash-get rep "per_expert_bytes")
+                                         2867200)))
+                     (p0b   (max 1 (quotient (* q4b 10) 18)))
+                     (p1b   (max 1 (- q4b p0b)))
+                     (base-b (quotient usable 3))
+                     (kv-b   (quotient usable 4))
+                     (exp-b  (max 0 (- usable base-b kv-b)))
+                     (mp     (make-mixed-precision-expert-pool nl ne q4b exp-b))
+                     (arb    (make-cross-plane-memory-arbitrator usable base-b kv-b exp-b expert-pool: mp))
+                     (hr     (make-hybrid-compute-offload-router nl ne p0b p1b exp-b)))
+                (set! (single-machine-residency-binding-mp-pool binding) mp)
+                (set! (single-machine-residency-binding-arbitrator binding) arb)
+                (set! (single-machine-residency-binding-hybrid-router binding) hr)
+                (moe-strata-attach-low-memory-stack! mp arb hr)))
             lh))))))
 
 ;; Gate `install-live-decision-head-runtime!` strictly through `MemoryFloorGovernor`.
@@ -173,9 +202,19 @@
 
 (def (shutdown-single-machine-residency! binding) => :void
   (when (single-machine-residency-binding? binding)
-    (let ((fg (single-machine-residency-binding-floor-gov binding))
-          (sw (single-machine-residency-binding-track-switcher binding))
-          (lh (single-machine-residency-binding-lazy-handle binding)))
+    (let ((fg  (single-machine-residency-binding-floor-gov binding))
+          (sw  (single-machine-residency-binding-track-switcher binding))
+          (lh  (single-machine-residency-binding-lazy-handle binding))
+          (mp  (single-machine-residency-binding-mp-pool binding))
+          (arb (single-machine-residency-binding-arbitrator binding)))
+      (moe-strata-attach-low-memory-stack! #f #f #f)
+      (when arb
+        (with-catch void (lambda () (.call arb .close!)))
+        (set! (single-machine-residency-binding-arbitrator binding) #f))
+      (when mp
+        (with-catch void (lambda () (.call mp .close!)))
+        (set! (single-machine-residency-binding-mp-pool binding) #f))
+      (set! (single-machine-residency-binding-hybrid-router binding) #f)
       (when (track-switch-coordinator? sw)
         (track-switcher-close! sw))
       (when (c4-lazy-handle? lh)

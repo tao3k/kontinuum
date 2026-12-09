@@ -17,8 +17,12 @@
         :std/sync/completion
         :std/sync/mutex-guard
         :std/actor
+        (only-in :clan/poo/object .call)
         :tao3k/kontinuum/runtime/emmu-kv/moe-strata-engine
         :tao3k/kontinuum/runtime/residency/stratum-lazy-loader
+        :tao3k/kontinuum/runtime/residency/mixed-precision-expert-pool
+        :tao3k/kontinuum/runtime/residency/cross-plane-memory-arbitrage
+        :tao3k/kontinuum/runtime/residency/hybrid-compute-offload-router
         :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
         :tao3k/kontinuum/server/continuation-plane/effect-handlers)
 
@@ -66,6 +70,7 @@
         moe-strata-live-end-wave!
         moe-strata-live-reclaim-idle!
         moe-strata-live-shed-and-evict!
+        moe-strata-attach-low-memory-stack!
         moe-strata-live-lazy-handle
         moe-strata-live-telemetry)
 
@@ -149,12 +154,26 @@
 (def *moe-live-table*       #f)
 (def *moe-live-peer*        #f)
 (def *moe-live-lazy-handle* #f)
+(def *moe-live-mp-pool*     #f)
+(def *moe-live-arbitrator*  #f)
+(def *moe-live-hybrid-rtr*  #f)
 (def *moe-live-top-k*       0)
 (def *moe-live-n-experts*   0)
 (def *moe-live-n-layers*    0)
 (def *moe-live-c-attached?* #f)
 (def *moe-live-waves*       (make-atomic-fxbox 0))
 (def *moe-live-unwinds*     (make-atomic-fxbox 0))
+
+;; RT-92 / RT-96: Attach the unified low-memory killer stack (`MixedPrecisionExpertPool`,
+;; `CrossPlaneMemoryArbitrator`, `HybridComputeOffloadRouter`) to the live MoE strata
+;; serving plane so `MemoryFloorGovernor` Stage-3 pressure performs in-place Q4->Q2
+;; demotion BEFORE cold NVMe eviction.
+(def (moe-strata-attach-low-memory-stack! (mp-pool #f) (arbitrator #f) (hybrid-router #f)) => :void
+  (with-owned-mutex-wait *moe-live-mu*
+    (set! *moe-live-mp-pool* mp-pool)
+    (set! *moe-live-arbitrator* arbitrator)
+    (set! *moe-live-hybrid-rtr* hybrid-router))
+  (void))
 
 ;; RT-71: Never eagerly budget 100% (`total-slots`) of a 35B MoE into hot RAM!
 ;; Derive bounded hot-slot capacity from `MemoryFloorGovernor` / `budget-mb` +
@@ -215,6 +234,9 @@
                     (set! *moe-live-table* #f)
                     (set! *moe-live-peer* #f)
                     (set! *moe-live-lazy-handle* #f)
+                    (set! *moe-live-mp-pool* #f)
+                    (set! *moe-live-arbitrator* #f)
+                    (set! *moe-live-hybrid-rtr* #f)
                     (set! *moe-live-c-attached?* #f)
                     (set! *moe-live-top-k* 0)
                     (set! *moe-live-n-experts* 0)
@@ -279,22 +301,25 @@
 
 ;; Pin predicted active top-K experts and return the exact caller-owned receipt
 ;; vector (passed directly back to `moe-strata-live-end-wave!`).
+;; RT-92: Snapshot `*moe-live-top-k*` and `*moe-live-peer*` under `*moe-live-mu*`.
 (def (moe-strata-live-begin-wave! (tbl : moe-strata-table) (seed : :fixnum))
   (let* ((ne (moe-strata-table-n-experts tbl))
          (nl (moe-strata-table-n-layers tbl)))
     (if (or (moe-strata-closed? tbl) (fx<= ne 0) (fx<= nl 0))
       (vector)
-      (let* ((tk (fxmax 1 (fxmin ne (if (fx> *moe-live-top-k* 0) *moe-live-top-k* 1))))
-             (ev (make-vector tk 0)))
-        (let lp ((i 0))
-          (when (fx< i tk)
-            (vector-set! ev i (fxmodulo (fx+ (fxabs seed) i) ne))
-            (lp (fx+ i 1))))
-        (let ((receipt (moe-strata-pin-lookahead-receipt! tbl 0 ev))
-              (peer    *moe-live-peer*))
-          (when (and peer (fx> nl 1) (not (moe-strata-closed? tbl)))
-            (moe-lookahead-prefetch-notify! (:- peer Peer) (fxmodulo (fx+ (fxabs seed) 1) nl) ev))
-          receipt)))))
+      (let-values (((live-tk peer)
+                    (with-owned-mutex-wait *moe-live-mu*
+                      (values *moe-live-top-k* *moe-live-peer*))))
+        (let* ((tk (fxmax 1 (fxmin ne (if (fx> live-tk 0) live-tk 1))))
+               (ev (make-vector tk 0)))
+          (let lp ((i 0))
+            (when (fx< i tk)
+              (vector-set! ev i (fxmodulo (fx+ (fxabs seed) i) ne))
+              (lp (fx+ i 1))))
+          (let ((receipt (moe-strata-pin-lookahead-receipt! tbl 0 ev)))
+            (when (and peer (fx> nl 1) (not (moe-strata-closed? tbl)))
+              (moe-lookahead-prefetch-notify! (:- peer Peer) (fxmodulo (fx+ (fxabs seed) 1) nl) ev))
+            receipt))))))
 
 (def (moe-strata-live-end-wave! (tbl : moe-strata-table) (receipt : :vector) (aborted? : :boolean := #f)) => :void
   (if aborted?
@@ -311,28 +336,46 @@
 (def (moe-strata-live-lazy-handle)
   (with-owned-mutex-wait *moe-live-mu* *moe-live-lazy-handle*))
 
-;; Stage-3 MemoryFloorGovernor actuator: C4-precedence weak-expert eviction +
-;; overclock lane shedding + lazy-handle QSBR drain. Returns reclaimed MiB.
+;; Stage-3 MemoryFloorGovernor actuator (`RT-92`, `RT-96`):
+;;   Stage A (Preserve Hit Rate!): If `MixedPrecisionExpertPool` is wired, FIRST run
+;;     in-place `q4-hot`/`q2-eora` -> `q2-warm` demotion via `.shrink-budget-for-arbitrage!`
+;;     (reclaiming 44.4% bytes while keeping experts resident!).
+;;   Stage B (Cold Eviction Fallback): ONLY for remaining shortfall, run C4-precedence
+;;     weak-expert eviction + overclock lane shedding + lazy-handle QSBR drain.
+;; Returns reclaimed MiB.
 (def (moe-strata-live-shed-and-evict! (take-mib : :fixnum)) => :fixnum
   (if (fx<= take-mib 0)
     0
-    (let-values (((tbl lh)
+    (let-values (((tbl lh mp)
                   (with-owned-mutex-wait *moe-live-mu*
-                    (values *moe-live-table* *moe-live-lazy-handle*))))
-      (let ((reclaimed-bytes 0))
-        (when (and (moe-strata-table? tbl) (not (moe-strata-closed? (:- tbl moe-strata-table))))
+                    (values *moe-live-table* *moe-live-lazy-handle* *moe-live-mp-pool*))))
+      (let ((target-bytes (* take-mib 1048576))
+            (reclaimed-bytes 0))
+        ;; Stage A: In-place mixed-precision Q4 -> Q2 demotion FIRST (lock-free of `*moe-live-mu*`!)
+        (when (and mp (< reclaimed-bytes target-bytes))
+          (let ((freed (with-catch (lambda (_e) 0)
+                         (lambda () (.call mp .shrink-budget-for-arbitrage!
+                                           (- target-bytes reclaimed-bytes))))))
+            (when (and (integer? freed) (> freed 0))
+              (set! reclaimed-bytes (+ reclaimed-bytes freed)))))
+        ;; Stage B: Cold C4-precedence eviction ONLY for any remaining shortfall
+        (when (and (< reclaimed-bytes target-bytes)
+                   (moe-strata-table? tbl)
+                   (not (moe-strata-closed? (:- tbl moe-strata-table))))
           (let* ((t   (:- tbl moe-strata-table))
+                 (rem (- target-bytes reclaimed-bytes))
                  (eb  (fxmax 4096 (moe-strata-table-expert-bytes t)))
-                 (tgt (fxmax 1 (:- (quotient (+ (* take-mib 1048576) eb -1) eb) :fixnum)))
+                 (tgt (fxmax 1 (:- (quotient (+ rem eb -1) eb) :fixnum)))
                  (n   (moe-strata-reclaim-c4-precedence! t tgt #f)))
             (set! reclaimed-bytes (+ reclaimed-bytes (* n eb)))))
-        (when (c4-lazy-handle? lh)
+        (when (and (< reclaimed-bytes target-bytes) (c4-lazy-handle? lh))
           (let* ((h    (:- lh c4-lazy-handle))
-                 (shed (c4-lazy-handle-shed-overclock! h (* take-mib 1048576))))
+                 (rem  (- target-bytes reclaimed-bytes))
+                 (shed (c4-lazy-handle-shed-overclock! h rem)))
             (set! reclaimed-bytes (+ reclaimed-bytes shed))
             (let ((ep (+ (c4-lazy-handle-advance-epoch! h) 1)))
               (let lp ((k 0))
-                (when (and (fx< k 16) (< reclaimed-bytes (* take-mib 1048576)))
+                (when (and (fx< k 16) (< reclaimed-bytes target-bytes))
                   (let ((vid (c4-lazy-handle-begin-drain! h #t)))
                     (when (and vid (c4-lazy-handle-complete-drain! h vid ep ep +lazy-no-parked-epoch+ #f))
                       (let ((sb (if (symbol? vid) (c4-lazy-handle-expert-slab-bytes h vid) 4096)))
@@ -341,7 +384,10 @@
         (:- (min take-mib (quotient reclaimed-bytes 1048576)) :fixnum)))))
 
 (def (moe-strata-live-telemetry (_model #f))
-  (let-values (((tbl lh) (with-owned-mutex-wait *moe-live-mu* (values *moe-live-table* *moe-live-lazy-handle*))))
+  (let-values (((tbl lh mp arb hr)
+                (with-owned-mutex-wait *moe-live-mu*
+                  (values *moe-live-table* *moe-live-lazy-handle*
+                          *moe-live-mp-pool* *moe-live-arbitrator* *moe-live-hybrid-rtr*))))
     (let ((base (if tbl
                   (moe-strata-stats (:- tbl moe-strata-table))
                   (hash ("hot_count" 0) ("warm_count" 0) ("pinned_hot" 0)
@@ -351,8 +397,20 @@
       (hash-put! base "live_wired" (and tbl #t))
       (hash-put! base "attached" (and tbl #t))
       (hash-put! base "c4_lazy_attached" (c4-lazy-handle? lh))
+      (hash-put! base "mixed_precision_attached" (and mp #t))
+      (hash-put! base "cross_plane_arbitrator_attached" (and arb #t))
+      (hash-put! base "hybrid_router_attached" (and hr #t))
       (when (c4-lazy-handle? lh)
         (hash-put! base "c4_lazy_telemetry" (c4-lazy-handle-telemetry lh)))
+      (when mp
+        (hash-put! base "mixed_precision_telemetry"
+                   (with-catch (lambda (_e) #f) (lambda () (.call mp .snapshot)))))
+      (when arb
+        (hash-put! base "arbitrator_telemetry"
+                   (with-catch (lambda (_e) #f) (lambda () (.call arb .snapshot)))))
+      (when hr
+        (hash-put! base "hybrid_router_telemetry"
+                   (with-catch (lambda (_e) #f) (lambda () (hybrid-router-telemetry hr)))))
       (hash-put! base "c11_attached" #f)
       (hash-put! base "scheduler_waves" (atomic-fxbox-ref *moe-live-waves* (memory-order acquire)))
       (hash-put! base "aborted_unwinds" (atomic-fxbox-ref *moe-live-unwinds* (memory-order acquire)))

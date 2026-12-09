@@ -87,9 +87,16 @@
       (case-file "t/integration/server/fixtures/adversarial-closure/cases/residency-low-memory-substrate.ss")
       (suite-export residency-low-memory-substrate-test))
     (fixture "mixed-precision-moe-and-cross-plane-arbitrage"
-      (requirement "REQ-DELC-31")
+      (requirement "REQ-DELC-32")
       (domain "residency/mixed-precision-expert-pool, residency/cross-plane-memory-arbitrage, residency/moe-exfold-tripath, residency/pressure-adaptive-strata, residency/lookahead-moe-routing-probe, residency/lowbit-emmu-slab-codec, residency/expert-mixin")
       (lean-proof "dev/proofs/lean/MixedPrecisionArbitrageSafety.lean")
       (quint-spec "dev/proofs/quint/mixed_precision_arbitrage_spec.qnt")
       (case-file "t/integration/server/fixtures/adversarial-closure/cases/mixed-precision-moe-and-cross-plane-arbitrage.ss")
-      (suite-export mixed-precision-moe-and-cross-plane-arbitrage-test))))
+      (suite-export mixed-precision-moe-and-cross-plane-arbitrage-test))
+    (fixture "hybrid-offload-bitplane-and-hadamard-subbit"
+      (requirement "REQ-DELC-34")
+      (domain "residency/hybrid-compute-offload-router, residency/hadamard-subbit-codec, idwr-mesh/bitplane-pager, idwr-mesh/predictive-pager, kv-tiering-plane/moe-strata-cache, http-plane/single-machine-residency-bootstrap")
+      (lean-proof "dev/proofs/lean/HybridOffloadBitplaneSubbitSafety.lean")
+      (quint-spec "dev/proofs/quint/hybrid_offload_bitplane_spec.qnt")
+      (case-file "t/integration/server/fixtures/adversarial-closure/cases/hybrid-offload-bitplane-and-hadamard-subbit.ss")
+      (suite-export hybrid-offload-bitplane-and-hadamard-subbit-test))))
