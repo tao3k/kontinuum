@@ -84,18 +84,18 @@
 (def cas-toolchain-stamp-optimized-upstream-and-http-plane-int-hardening-test
   (test-suite "ADR-0168 CAS toolchain stamp, optimized O1 upstream & HTTP-plane int hardening"
 
-    (test-case "REQ-JPROTO-61 & REQ-JPROTO-62: Deterministic .toolchain.stamp and O1 multi-core build-smp-upstream"
+    (test-case "REQ-JPROTO-61 & REQ-JPROTO-62: Native gerbil deps/build ownership (zero hand-rolled upstream stamp loops)"
       (let ((bjust (%read-file-str "dev/just/build.just"))
+            (tjust (%read-file-str "dev/just/test.just"))
             (root-loc (%file-loc "build.ss")))
         (check (<= root-loc 60) => #t)
-        (check (%has-str? bjust ".toolchain.stamp") => #t)
-        (check (%has-str? bjust "cksum") => #t)
-        (check (%has-str? bjust "|opt=O1") => #t)
-        (check (%has-str? bjust "-O1 -D___SINGLE_HOST_LIMIT=512") => #t)
-        (check (%has-str? bjust "optimize: #t parallelize: #t") => #t)
-        ;; Legacy mtime wipe check and unoptimized upstream flags must be completely gone
-        (check (%has-str? bjust "-nt \"{{ smp_lib_dir }}/tao3k/kontinuum/csrc/ffi.ssi\"") => #f)
-        (check (%has-str? bjust "-nt \"{{ smp_gerbil_path }}/lib/clan/poo/object.ssi\"") => #f)
+        (check (%has-str? bjust "gerbil deps --install") => #t)
+        (check (%has-str? bjust "gerbil build") => #t)
+        (check (%has-str? tjust "gerbil test") => #t)
+        ;; Legacy hand-rolled bash stamp/upstream/mtime wipe hacks must be completely gone
+        (check (%has-str? bjust "build-smp-upstream") => #f)
+        (check (%has-str? bjust "prepare-store") => #f)
+        (check (%has-str? bjust ".toolchain.stamp") => #f)
         (check (%has-str? bjust "optimize: #f") => #f)
         (check (%has-str? bjust "(string=? (substring") => #f)))
 

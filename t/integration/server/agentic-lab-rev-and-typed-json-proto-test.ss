@@ -61,11 +61,11 @@
 (def agentic-lab-rev-and-typed-json-proto-test
   (test-suite "ADR-0142 Unified Agentic Lab REV, Typed :clan/poo/type Codec & Bridge Manifests"
 
-    (test-case "REQ-JPROTO-16: agentic-ai-lab@0ce15a63 pin, RFC 169 func.ss & zero ghost funs.ssi"
+    (test-case "REQ-JPROTO-16: agentic-ai-lab pin, RFC 169 func.ss, native gerbil deps & zero ghost funs.ssi"
       (let ((bj (read-file-text "dev/just/build.just")))
         (check (sexp-file-contains-pkg-dep?
                  "gerbil.pkg"
-                 "github.com/tao3k/agentic-ai-lab@0ce15a637036fad844870e6857384387c7a6e7b3")
+                 "github.com/tao3k/agentic-ai-lab@927e2cf7d38a5e1d416b40e05de96520d9d2a96c")
                => #t)
         (check (sexp-file-imports-symbol?
                  "reasoning/temporal-causality/store.ss"
@@ -83,10 +83,10 @@
                  "reasoning/temporal-causality/store.ss"
                  ':tao3k/agentic-ai-lab/modules/temporal-causality/truth-maintenance/funs)
                => #f)
-        (check (str-contains? bj "modules/ai-agentic-context/prototypes") => #t))
-      ;; Zero legacy ghost `funs.ssi` under `.gerbil/smp-home/lib/tao3k/agentic-ai-lab/modules/temporal-causality/*/`
+        (check (str-contains? bj "gerbil deps --install") => #t))
+      ;; Zero legacy ghost `funs.ssi` under `.gerbil/lib/tao3k/agentic-ai-lab/modules/temporal-causality/*/`
       (let ((ghosts (list-files-recursive
-                      ".gerbil/smp-home/lib/tao3k/agentic-ai-lab/modules/temporal-causality"
+                      ".gerbil/lib/tao3k/agentic-ai-lab/modules/temporal-causality"
                       "funs.ssi")))
         (check (length ghosts) => 0))
       ;; Live calls into compiled `agentic-ai-lab@0ce15a63` RFC 169 modules

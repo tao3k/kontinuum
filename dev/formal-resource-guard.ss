@@ -16,10 +16,12 @@
         (only-in :std/os/signal kill SIGKILL)
         (only-in :tao3k/agentic-ai-lab/modules/funflow/durable-dag
                  strategy-admit-frontier)
-        (only-in :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-                 (host-hw-ram-mb c-kont-hw-ram-mb))
-        (only-in :tao3k/kontinuum/runtime/emmu-kv/host-os-probe
-                 (host-os-process-rss-bytes c-kont-substrate-process-rss-bytes)))
+        (rename-in (only-in :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+                            host-hw-ram-mb)
+                   (host-hw-ram-mb c-kont-hw-ram-mb))
+        (rename-in (only-in :tao3k/kontinuum/runtime/emmu-kv/host-os-probe
+                            host-os-process-rss-bytes)
+                   (host-os-process-rss-bytes c-kont-substrate-process-rss-bytes)))
 
 (export now-ms
         fmt-1dp

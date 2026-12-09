@@ -84,27 +84,20 @@
 (def warm-workspace-daemon-fast-attach-and-complete-http-query-segment-hardening-test
   (test-suite "ADR-0169 warm WorkspaceDaemon fast-attach & complete HTTP query/segment/int hardening"
 
-    (test-case "REQ-JPROTO-66/67: Root build.ss <= 60 LOC warm daemon fast-attach & serve.just recipes"
+    (test-case "REQ-JPROTO-66/67: Root build.ss <= 60 LOC default CAS & slim serve.just (no manual background daemons)"
       (let ((bs  (%read-text "build.ss"))
             (sj  (%read-text "dev/just/serve.just"))
             (loc (%file-loc "build.ss")))
         (check (fx<= loc 60) => #t)
-        (check (%str-has? bs "daemon-manifest-fresh?") => #t)
-        (check (%str-has? bs "workspace-daemon-try-port") => #t)
-        (check (%str-has? bs "daemon-dir:") => #t)
+        (check (%str-has? bs "cas: #t") => #t)
         (check (%str-has? bs "max-heap-mb: 4096") => #t)
-        (check (%str-has? bs "\"--no-daemon\"") => #t)
         (check (%str-has? bs "attach-json-proto-extra-inputs") => #t)
         (check (%str-has? bs "assert-pure-scheme-control-plane-boundary!") => #t)
         (check (%str-has? bs "(.get Server __std-make-spec)") => #t)
         (check (%str-has? bs ".gerbil/daemon") => #f)
         (check (%str-has? bs ".gerbil/runtime") => #f)
-        (check (%str-has? sj "serve-libs-daemon-start:") => #t)
-        (check (%str-has? sj "serve-libs-daemon-status:") => #t)
-        (check (%str-has? sj "serve-libs-daemon-stop:") => #t)
-        (check (%str-has? sj "serve-daemon-start:") => #t)
-        (check (%str-has? sj "serve-daemon-status:") => #t)
-        (check (%str-has? sj "serve-daemon-stop:") => #t)
+        (check (%str-has? sj "serve-libs-daemon-start:") => #f)
+        (check (%str-has? sj "serve-daemon-start:") => #f)
         (check (%str-has? sj "serve-cas-stats:") => #t)))
 
     (test-case "REQ-JPROTO-68: Canonical rc-query-exact-int & rc-single-segment-tail fail-closed"

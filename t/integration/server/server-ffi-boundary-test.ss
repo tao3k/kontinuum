@@ -223,7 +223,7 @@
       (check (hash-get (live-moe-strata-telemetry) "live_wired") => #t)
       (check (shutdown-live-moe-strata-cache!) => 'stopped))
 
-    (test-case "Root build.ss & Justfile enforce Yuanxu Server __std-make-spec projection, FFI guard, defbuild-script, -MMD, CAS .o, single-source codegen & serve-dev"
+    (test-case "Root build.ss & Justfile enforce Yuanxu Server __std-make-spec projection, FFI guard, defbuild-script, -MMD, native gerbil build, single-source codegen & serve-dev"
       (check (file-exists? "dev/build-smp-serve.ss") => #f)
       (check (file-exists? "dev/build-kontinuum.ss") => #f)
       (let ((drv   (call-with-input-file "build.ss"             (lambda (p) (read-line p #f))))
@@ -238,5 +238,8 @@
                        (cons "server/http-plane/kontinuum-serve.ss" srv-files)) => '())
         (check (not (not (string-contains bjust "generate-metal-shaders"))) => #t)
         (check (not (not (string-contains bjust "-MMD -MF"))) => #t)
-        (check (not (not (string-contains bjust ".cache/cc-obj"))) => #t)
+        (check (not (not (string-contains bjust "gerbil build"))) => #t)
+        (check (not (not (string-contains bjust "gerbil deps --install"))) => #t)
+        (check (string-contains bjust "prepare-store") => #f)
+        (check (string-contains bjust "build-smp-upstream") => #f)
         (check (not (not (string-contains sjust "serve-dev"))) => #t)))))
