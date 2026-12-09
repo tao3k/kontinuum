@@ -17,6 +17,7 @@
 ;;; Strictly ZERO C/FFI imports, ZERO `Any`, ZERO `(thread-sleep!)`.
 
 (import :std/sync/atomic
+        :std/sync/mutex-guard
         (only-in :clan/poo/object .def .@)
         (only-in :clan/poo/mop .defmethod)
         :tao3k/kontinuum/std/contracts/objects
@@ -102,11 +103,7 @@
 
 (defrules with-policy-lock ()
   ((_ mu body ...)
-   (let ((__mu mu))
-     (mutex-lock! __mu)
-     (unwind-protect
-       (begin body ...)
-       (mutex-unlock! __mu)))))
+   (with-owned-mutex-wait mu body ...)))
 
 (defstruct exec-policy-snapshot
   ((conc       : concurrency-profile-desc)
@@ -128,14 +125,15 @@
 ;; Compiled 128B cache-line-isolated `still-telemetry-sink` for Lane A counters.
 (def %lane-a-tags '(lane-a-parallel-waves lane-a-ws-waves lane-a-inline-waves))
 (def (%make-lane-a-sink) (make-still-telemetry-sink 4 %lane-a-tags))
-(def %lane-a-sink-box (box (%make-lane-a-sink)))
+(def %lane-a-sink-box (make-atomic-box (%make-lane-a-sink)))
+(def (%lane-a-sink) (atomic-box-ref %lane-a-sink-box (memory-order acquire)))
 (def %lane-a-slot-parallel 0)
 (def %lane-a-slot-ws       1)
 (def %lane-a-slot-inline   2)
 
 (def (%lane-a-sum (slot : :fixnum)) => :fixnum
   (let-values (((_cnt sum _mx _last)
-                (telemetry-sink-read-slot (unbox %lane-a-sink-box) slot)))
+                (telemetry-sink-read-slot (%lane-a-sink) slot)))
     (fxmax 0 sum)))
 
 ;; Wait-free acquire snapshot of the coherent `(conc, mem, installed?, gen)` tuple.
@@ -208,11 +206,11 @@
                       (concurrency-profile-desc-pool-workers pol))))
       (if (and (fx>= n eff-min) (fx> eff-w 1))
         (begin
-          (telemetry-sink-record-slot! (unbox %lane-a-sink-box) %lane-a-slot-parallel 1)
-          (smp-pool-for-each-range! (ensure-default-smp-pool! eff-w) n worker-fn)
+          (telemetry-sink-record-slot! (%lane-a-sink) %lane-a-slot-parallel 1)
+          (default-actor-pool-for-each-range! eff-w n worker-fn)
           #t)
         (begin
-          (telemetry-sink-record-slot! (unbox %lane-a-sink-box) %lane-a-slot-inline 1)
+          (telemetry-sink-record-slot! (%lane-a-sink) %lane-a-slot-inline 1)
           (worker-fn 0 #f 0 n)
           #f)))))
 
@@ -234,11 +232,11 @@
                       (concurrency-profile-desc-pool-workers pol))))
       (if (and (fx>= n eff-min) (fx> eff-w 1))
         (begin
-          (telemetry-sink-record-slot! (unbox %lane-a-sink-box) %lane-a-slot-ws 1)
+          (telemetry-sink-record-slot! (%lane-a-sink) %lane-a-slot-ws 1)
           (ws-pool-for-each-range! (ensure-default-ws-pool! eff-w) n worker-fn chunk-size)
           #t)
         (begin
-          (telemetry-sink-record-slot! (unbox %lane-a-sink-box) %lane-a-slot-inline 1)
+          (telemetry-sink-record-slot! (%lane-a-sink) %lane-a-slot-inline 1)
           (worker-fn 0 #f 0 n)
           #f)))))
 
@@ -248,7 +246,7 @@
                                (workers-override : :fixnum := -1))
   => ws-async-handle
   (let ((eff-w (if (fx> workers-override 0) workers-override (smp-exec-pool-workers))))
-    (telemetry-sink-record-slot! (unbox %lane-a-sink-box) %lane-a-slot-ws 1)
+    (telemetry-sink-record-slot! (%lane-a-sink) %lane-a-slot-ws 1)
     (ws-pool-submit-async! (ensure-default-ws-pool! (fxmax 1 eff-w)) n worker-fn chunk-size)))
 
 (def (smp-exec-await-overlap! (h : ws-async-handle)) => :fixnum
@@ -314,7 +312,7 @@
         #f
         0)
       (memory-order release)))
-  (set-box! %lane-a-sink-box (%make-lane-a-sink))
+  (atomic-box-set! %lane-a-sink-box (%make-lane-a-sink) (memory-order release))
   (smp-exec-reset-continuation-counters!)
   (void))
 
@@ -408,6 +406,13 @@
         (cons 'io-drain-barrier? #t)
         (cons 'qsbr-safe-mem-drain? #t)))
 
+(defmethod/tracked (engine-specialize (eng (prototype ComputePlaneExecutorEngine.))
+                                      (regime (prototype RecurrentBarrierServingRegime.)))
+  (list (cons 'mode 'three-lane-recurrent-barrier-actor-executor)
+        (cons 'atomic-policy-snapshot? #t)
+        (cons 'io-drain-barrier? #t)
+        (cons 'qsbr-safe-mem-drain? #t)))
+
 (.def (ComputePlaneExecutorTelemetryCollector. self [TelemetryCollectorBase.])
   feature-name:        'compute-plane-executor-telemetry
   implementation-name: 'still-slab-three-lane-executor-telemetry-collector
@@ -417,7 +422,7 @@
 
 (.defmethod (telemetry-collect (_c (prototype ComputePlaneExecutorTelemetryCollector.)))
   (qualifier policy-append)
-  (append (telemetry-sink-snapshot (unbox %lane-a-sink-box))
+  (append (telemetry-sink-snapshot (%lane-a-sink))
           (io-lane-telemetry-entries)
           (smp-exec-continuation-telemetry-entries)))
 

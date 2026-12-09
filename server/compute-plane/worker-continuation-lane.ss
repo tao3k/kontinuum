@@ -17,6 +17,7 @@
 ;;; Strictly ZERO C/FFI imports, ZERO `Any`, ZERO `(thread-sleep!)`.
 
 (import :std/sync/atomic
+        :std/sync/mutex-guard
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/concurrency/control
@@ -63,11 +64,7 @@
 
 (defrules with-sched-lock ()
   ((_ mu body ...)
-   (let ((__mu mu))
-     (mutex-lock! __mu)
-     (unwind-protect
-       (begin body ...)
-       (mutex-unlock! __mu)))))
+   (with-owned-mutex-wait mu body ...)))
 
 ;; Unified 60-bit inline atomic actor continuation header:
 ;;   `state:2 | mode:1 | dirty:1 | gen:12 | epoch:44`.
@@ -82,7 +79,8 @@
     lane-c-clones lane-c-invalidations lane-c-resource-drops
     lane-c-barrier-rejections lane-c-dirty-drain-aborts lane-c-closed-rejections))
 (def (%make-lane-c-sink) (make-still-telemetry-sink 16 %lane-c-tags))
-(def %lane-c-sink-box (box (%make-lane-c-sink)))
+(def %lane-c-sink-box (make-atomic-box (%make-lane-c-sink)))
+(def (%lane-c-sink) (atomic-box-ref %lane-c-sink-box (memory-order acquire)))
 (def %lane-c-slot-yields            0)
 (def %lane-c-slot-resumes           1)
 (def %lane-c-slot-preempts          2)
@@ -96,12 +94,12 @@
 
 (def (%lane-c-sum (slot : :fixnum)) => :fixnum
   (let-values (((_cnt sum _mx _last)
-                (telemetry-sink-read-slot (unbox %lane-c-sink-box) slot)))
+                (telemetry-sink-read-slot (%lane-c-sink) slot)))
     (fxmax 0 sum)))
 
 (def (%lane-c-add! (slot : :fixnum) (delta : :fixnum := 1)) => :void
   (when (fx> delta 0)
-    (telemetry-sink-record-slot! (unbox %lane-c-sink-box) slot delta))
+    (telemetry-sink-record-slot! (%lane-c-sink) slot delta))
   (void))
 
 (defstruct suspended-fiber
@@ -372,23 +370,28 @@
 
 ;; Atomically claim a clean parked actor (`PENDING & dirty=0 -> RESUMED`), scrub
 ;; inline GC roots, remove from scheduler queue, and resume with `val`.
+;; Rejects resume fail-closed once `sched` has been closed.
 (def (smp-exec-resume-fiber! (sched : kont-fiber-scheduler)
                              (fiber : suspended-fiber)
                              val)
-  (let-values (((status _w) (%claim-actor-header! fiber +FIBER-RESUMED+ #t)))
-    (cond
-     ((eq? status 'ok)
-      (let ((proc (:- (struct-atomic-swap! suspended-fiber fiber cont #f acquire-release)
-                      :procedure)))
-        (struct-atomic-set! suspended-fiber fiber promote #f release)
-        (%remove-suspended-actor! sched fiber)
-        (%lane-c-add! %lane-c-slot-resumes 1)
-        (let ((outcome (proc val)))
-          (values (car outcome) (cdr outcome)))))
-     ((eq? status 'invalidated)
-      (values 'invalidated #f))
-     (else
-      (values 'already-settled #f)))))
+  (if (smp-exec-continuation-scheduler-closed? sched)
+    (begin
+      (%lane-c-add! %lane-c-slot-closed-rejects 1)
+      (values 'scheduler-closed #f))
+    (let-values (((status _w) (%claim-actor-header! fiber +FIBER-RESUMED+ #t)))
+      (cond
+       ((eq? status 'ok)
+        (let ((proc (:- (struct-atomic-swap! suspended-fiber fiber cont #f acquire-release)
+                        :procedure)))
+          (struct-atomic-set! suspended-fiber fiber promote #f release)
+          (%remove-suspended-actor! sched fiber)
+          (%lane-c-add! %lane-c-slot-resumes 1)
+          (let ((outcome (proc val)))
+            (values (car outcome) (cdr outcome)))))
+       ((eq? status 'invalidated)
+        (values 'invalidated #f))
+       (else
+        (values 'already-settled #f))))))
 
 ;; Atomically abort a pending actor (`PENDING -> ABORTED`, clean or dirty), scrub
 ;; inline GC roots, remove from queue, and drop affine resources in LIFO order.
@@ -532,11 +535,13 @@
                      (reverse take)
                      (lp (fx+ i 1) (cdr rest) (cons (car rest) take))))))))
         (let rlp ((xs batch) (cnt 0) (outs '()))
-          (if (null? xs)
+          (if (or (null? xs) (smp-exec-continuation-scheduler-closed? sched))
             (values cnt (reverse outs))
             (let ((fb (car xs)))
               (let-values (((st res) (smp-exec-resume-fiber! sched fb 'pressure-cleared)))
                 (cond
+                 ((eq? st 'scheduler-closed)
+                  (values cnt (reverse outs)))
                  ((eq? st 'invalidated)
                   (when (smp-exec-abort-fiber! sched fb)
                     (%lane-c-add! %lane-c-slot-dirty-drain-abort 1))
@@ -588,9 +593,9 @@
         (cons "lane_c_closed_rejections" (%lane-c-sum %lane-c-slot-closed-rejects))))
 
 (def (smp-exec-continuation-telemetry-entries) => :list
-  (telemetry-sink-snapshot (unbox %lane-c-sink-box)))
+  (telemetry-sink-snapshot (%lane-c-sink)))
 
 (def (smp-exec-reset-continuation-counters!) => :void
-  (set-box! %lane-c-sink-box (%make-lane-c-sink))
+  (atomic-box-set! %lane-c-sink-box (%make-lane-c-sink) (memory-order release))
   (reset-effect-handler-metrics!)
   (void))

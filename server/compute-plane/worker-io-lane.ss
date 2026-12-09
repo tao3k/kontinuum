@@ -20,6 +20,7 @@
 (import :std/sync/atomic
         :std/sync/channel
         :std/sync/completion
+        :std/sync/mutex-guard
         :tao3k/kontinuum/std/telemetry/objects)
 
 (export
@@ -41,24 +42,23 @@
 
 (defrules with-io-lock ()
   ((_ mu body ...)
-   (let ((__mu mu))
-     (mutex-lock! __mu)
-     (unwind-protect
-       (begin body ...)
-       (mutex-unlock! __mu)))))
+   (with-owned-mutex-wait mu body ...)))
 
-(def %exec-io-mu                (make-mutex 'kont-smp-exec-io))
-(def %exec-io-chan-box          (make-atomic-box #f))
-(def %exec-io-threads           '())
-(def %exec-io-closing-b         (make-atomic-fxbox 0))
+(def %exec-io-mu                 (make-mutex 'kont-smp-exec-io))
+(def %exec-io-chan-box           (make-atomic-box #f))
+(def %exec-io-threads            '())
+(def %exec-io-closing-b          (make-atomic-fxbox 0))
 (def %exec-io-submit-in-flight-b (make-atomic-fxbox 0))
-(def %exec-io-lanes-active-b    (make-atomic-fxbox 0))
-(def %exec-io-handlers          (make-hash-table))
+(def %exec-io-lanes-active-b     (make-atomic-fxbox 0))
+(def %exec-io-drain-comp         #f)
+(def %exec-io-shutdown-done-comp #f)
+(def %exec-io-handlers           (make-hash-table))
 
 ;; Compiled 128B cache-line-isolated `still-telemetry-sink` for Lane B counters.
 (def %io-lane-tags '(lane-b-submitted lane-b-completed lane-b-errors lane-b-rejected))
 (def (%make-io-lane-sink) (make-still-telemetry-sink 4 %io-lane-tags))
-(def %io-lane-sink-box (box (%make-io-lane-sink)))
+(def %io-lane-sink-box (make-atomic-box (%make-io-lane-sink)))
+(def (%io-lane-sink) (atomic-box-ref %io-lane-sink-box (memory-order acquire)))
 (def %io-slot-submitted 0)
 (def %io-slot-completed 1)
 (def %io-slot-errors    2)
@@ -66,7 +66,7 @@
 
 (def (%io-slot-sum (slot : :fixnum)) => :fixnum
   (let-values (((_cnt sum _mx _last)
-                (telemetry-sink-read-slot (unbox %io-lane-sink-box) slot)))
+                (telemetry-sink-read-slot (%io-lane-sink) slot)))
     (fxmax 0 sum)))
 
 (def (io-lane-active-count) => :fixnum
@@ -85,7 +85,7 @@
   (%io-slot-sum %io-slot-rejected))
 
 (def (io-lane-telemetry-entries) => :list
-  (telemetry-sink-snapshot (unbox %io-lane-sink-box)))
+  (telemetry-sink-snapshot (%io-lane-sink)))
 
 (def (io-lane-closing?) => :boolean
   (fx= (:- (atomic-fxbox-ref %exec-io-closing-b (memory-order acquire)) :fixnum) 1))
@@ -112,12 +112,12 @@
               (comp  (vector-ref msg 3)))
           (with-catch
             (lambda (err)
-              (telemetry-sink-record-slot! (unbox %io-lane-sink-box) %io-slot-errors 1)
+              (telemetry-sink-record-slot! (%io-lane-sink) %io-slot-errors 1)
               (when (Completion? comp)
                 (with-catch void (lambda () (completion-post! comp (cons 'err err))))))
             (lambda ()
               (let ((res (thunk)))
-                (telemetry-sink-record-slot! (unbox %io-lane-sink-box) %io-slot-completed 1)
+                (telemetry-sink-record-slot! (%io-lane-sink) %io-slot-completed 1)
                 (when (Completion? comp)
                   (with-catch void (lambda () (completion-post! comp (cons 'ok res))))))))))
        ((symbol? tag)
@@ -126,10 +126,10 @@
           (when (procedure? h)
             (with-catch
               (lambda (_err)
-                (telemetry-sink-record-slot! (unbox %io-lane-sink-box) %io-slot-errors 1))
+                (telemetry-sink-record-slot! (%io-lane-sink) %io-slot-errors 1))
               (lambda ()
                 (h msg)
-                (telemetry-sink-record-slot! (unbox %io-lane-sink-box) %io-slot-completed 1)))))))))
+                (telemetry-sink-record-slot! (%io-lane-sink) %io-slot-completed 1)))))))))
   (void))
 
 ;; Must be called with `%exec-io-mu` held. Rolls back any partially spawned
@@ -185,10 +185,10 @@
   (let* ((comp (if (Completion? comp-opt) comp-opt (make-completion)))
          (ch
           (with-io-lock %exec-io-mu
-            (telemetry-sink-record-slot! (unbox %io-lane-sink-box) %io-slot-submitted 1)
+            (telemetry-sink-record-slot! (%io-lane-sink) %io-slot-submitted 1)
             (if (io-lane-closing?)
               (begin
-                (telemetry-sink-record-slot! (unbox %io-lane-sink-box) %io-slot-rejected 1)
+                (telemetry-sink-record-slot! (%io-lane-sink) %io-slot-rejected 1)
                 #f)
               (let ((cur (or (atomic-box-ref %exec-io-chan-box (memory-order acquire))
                              (begin
@@ -199,7 +199,7 @@
                     (atomic-fxbox-fetch-add! %exec-io-submit-in-flight-b 1 (memory-order acquire-release))
                     cur)
                   (begin
-                    (telemetry-sink-record-slot! (unbox %io-lane-sink-box) %io-slot-rejected 1)
+                    (telemetry-sink-record-slot! (%io-lane-sink) %io-slot-rejected 1)
                     #f)))))))
     (if (not ch)
       (begin
@@ -209,43 +209,76 @@
         (unwind-protect
           (with-catch
             (lambda (err)
-              (telemetry-sink-record-slot! (unbox %io-lane-sink-box) %io-slot-rejected 1)
+              (telemetry-sink-record-slot! (%io-lane-sink) %io-slot-rejected 1)
               (with-catch void (lambda () (completion-post! comp (cons 'err err)))))
             (lambda ()
               (channel-put ch (vector 'io-thunk tag thunk comp))))
-          (atomic-fxbox-fetch-sub! %exec-io-submit-in-flight-b 1 (memory-order release)))
+          (let ((prev (:- (atomic-fxbox-fetch-sub! %exec-io-submit-in-flight-b 1 (memory-order acquire-release))
+                          :fixnum)))
+            (when (and (fx= prev 1) (io-lane-closing?))
+              (let ((dc (with-io-lock %exec-io-mu
+                          (if (and (fx= (:- (atomic-fxbox-ref %exec-io-submit-in-flight-b (memory-order acquire))
+                                            :fixnum)
+                                        0)
+                                   (Completion? %exec-io-drain-comp))
+                            %exec-io-drain-comp
+                            #f))))
+                (when (Completion? dc)
+                  (completion-try-post! dc #t))))))
         comp))))
 
-;; Idempotent, drain-safe shutdown: flips `io-closing-b` under lock, waits
-;; cooperatively OUTSIDE the lock until every already-admitted submitter has
-;; finished enqueuing, then pushes `'shutdown` sentinels, joins all workers,
-;; closes the channel, and resets `io-closing-b` for clean restart.
+;; Idempotent, completion-drained shutdown: transitions active -> closing under
+;; lock, waits via completion barrier until all admitted submitters finish
+;; enqueuing (zero busy-spin), joins all workers, and blocks any concurrent
+;; shutdown callers on `done-comp` until worker teardown is complete.
 (def (io-lane-shutdown!) => :void
-  (let-values (((ch ths)
+  (let-values (((mode ch ths drain-comp done-comp)
                 (with-io-lock %exec-io-mu
-                  (let ((cur (atomic-box-ref %exec-io-chan-box (memory-order acquire))))
-                    (if (and cur (not (io-lane-closing?)))
-                      (let ((workers %exec-io-threads))
-                        (atomic-fxbox-set! %exec-io-closing-b 1 (memory-order release))
-                        (atomic-box-set! %exec-io-chan-box #f (memory-order release))
-                        (set! %exec-io-threads '())
-                        (atomic-fxbox-set! %exec-io-lanes-active-b 0 (memory-order release))
-                        (values cur workers))
-                      (values #f '()))))))
-    (when ch
+                  (cond
+                   ((io-lane-closing?)
+                    (values 'wait #f '() #f %exec-io-shutdown-done-comp))
+                   ((atomic-box-ref %exec-io-chan-box (memory-order acquire))
+                    => (lambda (cur)
+                         (let* ((workers %exec-io-threads)
+                                (dc (if (fx> (:- (atomic-fxbox-ref %exec-io-submit-in-flight-b (memory-order acquire))
+                                                 :fixnum)
+                                             0)
+                                      (make-completion 'kont-io-submit-drain)
+                                      #f))
+                                (done (make-completion 'kont-io-shutdown-done)))
+                           (atomic-fxbox-set! %exec-io-closing-b 1 (memory-order release))
+                           (set! %exec-io-drain-comp dc)
+                           (set! %exec-io-shutdown-done-comp done)
+                           (atomic-box-set! %exec-io-chan-box #f (memory-order release))
+                           (set! %exec-io-threads '())
+                           (atomic-fxbox-set! %exec-io-lanes-active-b 0 (memory-order release))
+                           (values 'owner cur workers dc done))))
+                   (else
+                    (values 'idle #f '() #f #f))))))
+    (cond
+     ((eq? mode 'wait)
+      (when (Completion? done-comp)
+        (completion-wait! done-comp)))
+     ((and (eq? mode 'owner) ch)
       (unwind-protect
         (begin
-          (let drain-lp ()
-            (when (fx> (atomic-fxbox-ref %exec-io-submit-in-flight-b (memory-order acquire)) 0)
-              (thread-yield!)
-              (drain-lp)))
+          (when (Completion? drain-comp)
+            ;; Re-check in case the last submitter finished right before arming.
+            (when (fx> (:- (atomic-fxbox-ref %exec-io-submit-in-flight-b (memory-order acquire)) :fixnum) 0)
+              (completion-wait! drain-comp)))
           (for-each (lambda (_th) (with-catch void (lambda () (channel-put ch 'shutdown)))) ths)
           (for-each (lambda (th) (with-catch void (lambda () (thread-join! th)))) ths)
           (with-catch void (lambda () (channel-close ch))))
-        (atomic-fxbox-set! %exec-io-closing-b 0 (memory-order release)))))
+        (begin
+          (with-io-lock %exec-io-mu
+            (set! %exec-io-drain-comp #f)
+            (set! %exec-io-shutdown-done-comp #f)
+            (atomic-fxbox-set! %exec-io-closing-b 0 (memory-order release)))
+          (when (Completion? done-comp)
+            (completion-try-post! done-comp #t)))))))
   (void))
 
 (def (io-lane-reset!) => :void
   (io-lane-shutdown!)
-  (set-box! %io-lane-sink-box (%make-io-lane-sink))
+  (atomic-box-set! %io-lane-sink-box (%make-io-lane-sink) (memory-order release))
   (void))

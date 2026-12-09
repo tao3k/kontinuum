@@ -99,14 +99,13 @@
         (when (fx< idx n)
           (run-one! idx)
           (lp (fx+ idx 1))))
-      (let ((pool (ensure-default-smp-pool! w)))
-        (smp-pool-for-each-range!
-         pool n
-         (lambda (_tid _sbuf lo hi)
-           (let lp ((idx lo))
-             (when (fx< idx hi)
-               (run-one! idx)
-               (lp (fx+ idx 1))))))))
+      (default-actor-pool-for-each-range!
+        w n
+        (lambda (_tid _sbuf lo hi)
+          (let lp ((idx lo))
+            (when (fx< idx hi)
+              (run-one! idx)
+              (lp (fx+ idx 1)))))))
     (when (fx> w 1)
       (fx-counter-add! *smp-parallel-tokenize-waves* 1))
     w))
@@ -221,7 +220,7 @@
 ;; Zero-allocation multi-request chained FNV-64 prefix-block Merkle hashing
 ;; over a persistent Gambit-SMP worker pool (ADR-0045; housed in `smp-prep.ss`
 ;; so `smp-pool.ss` stays decoupled from `:tao3k/kontinuum/csrc/ffi-verify`).
-(def (smp-pool-hash-prefix-blocks! (pool : smp-worker-pool)
+(def (smp-pool-hash-prefix-blocks! (pool : actor-worker-pool)
                                    (jobs : :vector)
                                    (tpb : :fixnum)
                                    (out-hashes : :u64vector)
@@ -264,9 +263,11 @@
      ((fx<= n 0) 0)
      ((and (fx>= n 2) (fx>= total-toks 2048) (fx> workers 1))
       (fx-counter-add! *smp-parallel-prefix-hash-waves* 1)
-      (smp-pool-hash-prefix-blocks!
-        (ensure-default-smp-pool! workers)
-        jobs tpb out-hashes-u64 out-counts-s32 blk-stride))
+      (with-default-actor-pool
+        workers
+        (lambda (pool)
+          (smp-pool-hash-prefix-blocks!
+            pool jobs tpb out-hashes-u64 out-counts-s32 blk-stride))))
      (else
       (let lp ((i 0))
         (when (fx< i n)
@@ -309,10 +310,10 @@
         (if (not valid?)
           0
           (let* ((eff-w (if (fx> aw 0) aw (m10-select-active-workers n-reqs 500 4 8)))
-                 (pool (ensure-default-smp-pool! (fxmax 8 eff-w))))
+                 (target-w (fxmax 8 eff-w)))
             (fx-counter-add! *smp-parallel-prefix-hash-waves* 1)
-            (smp-pool-for-each-range!
-              pool n-reqs
+            (default-actor-pool-for-each-range!
+              target-w n-reqs
               (lambda (_tid _sbuf lo hi)
                 (let rlp ((i lo))
                   (when (fx< i hi)
@@ -340,10 +341,9 @@
   (let ((mw (fxmin (fxmax 0 max-w) +smt-max-draft+)))
     (if (or (fx<= batch-size 0) (fx<= mw 0)) 0
       (let* ((eff-w (if (fx> aw 0) aw (m10-select-active-workers batch-size 400 4 8)))
-             (pool (ensure-default-smp-pool! (fxmax 8 eff-w)))
              (total (make-fx-counter 0)))
-        (smp-pool-for-each-range!
-          pool batch-size
+        (default-actor-pool-for-each-range!
+          (fxmax 8 eff-w) batch-size
           (lambda (_tid _sbuf lo hi)
             (let ((t4 (make-u32vector 4 0))
                   (m-buf (make-u32vector mw 0))
@@ -391,10 +391,10 @@
           (< (s32vector-length out-toks-s32) n-reqs))
     0
     (let* ((eff-w (if (fx> aw 0) aw (m10-select-active-workers n-reqs 40000 4 8)))
-           (pool (ensure-default-smp-pool! (fxmax 8 eff-w))))
+           (target-w (fxmax 8 eff-w)))
       (fx-counter-add! *smp-parallel-sample-waves* 1)
-      (smp-pool-for-each-range!
-        pool n-reqs
+      (default-actor-pool-for-each-range!
+        target-w n-reqs
         (lambda (_tid _sbuf lo hi)
           (let ((row (make-f32vector vocab-size 0.0))
                 (h0  (make-s32vector 1 0))
@@ -454,10 +454,10 @@
       (if (not spans-ok?)
         0
         (let* ((eff-w (if (fx> aw 0) aw (m10-select-active-workers n-reqs 40000 4 8)))
-               (pool (ensure-default-smp-pool! (fxmax 8 eff-w))))
+               (target-w (fxmax 8 eff-w)))
           (fx-counter-add! *smp-parallel-sample-waves* 1)
-          (smp-pool-for-each-range!
-            pool n-reqs
+          (default-actor-pool-for-each-range!
+            target-w n-reqs
             (lambda (_tid _sbuf lo hi)
               (let ((row (make-f32vector vocab-size 0.0))
                     (fp  (make-f64vector 6 0.0))
@@ -515,10 +515,10 @@
     0
     (let* ((num-states (:- (byte-dfa-num-states dfa) :fixnum))
            (eff-w (if (fx> aw 0) aw (m10-select-active-workers n-states 15000 4 8)))
-           (pool (ensure-default-smp-pool! (fxmax 8 eff-w))))
+           (target-w (fxmax 8 eff-w)))
       (fx-counter-add! *smp-parallel-bitset-waves* 1)
-      (smp-pool-for-each-range!
-        pool n-states
+      (default-actor-pool-for-each-range!
+        target-w n-states
         (lambda (_tid _sbuf lo hi)
           (let lp ((i lo))
             (when (fx< i hi)
@@ -549,10 +549,10 @@
             (< (s32vector-length out-lens-s32) n-reqs))
       0
       (let* ((eff-w (if (fx> aw 0) aw (m10-select-active-workers n-reqs 20000 4 8)))
-             (pool (ensure-default-smp-pool! (fxmax 8 eff-w))))
+             (target-w (fxmax 8 eff-w)))
         (fx-counter-add! *smp-parallel-tokenize-waves* 1)
-        (smp-pool-for-each-range!
-          pool n-reqs
+        (default-actor-pool-for-each-range!
+          target-w n-reqs
           (lambda (_tid _sbuf lo hi)
             (let lp ((i lo))
               (when (fx< i hi)
@@ -599,9 +599,8 @@
         (if (and (fx>= n 2) (fx>= total-bytes 1024) (fx> workers 1))
           (begin
             (fx-counter-add! *smp-parallel-tokenize-waves* 1)
-            (smp-pool-for-each-range!
-              (ensure-default-smp-pool! workers)
-              n
+            (default-actor-pool-for-each-range!
+              workers n
               (lambda (_tid _sbuf lo hi)
                 (let lp ((idx lo))
                   (when (fx< idx hi)
@@ -644,9 +643,8 @@
         (if (and (fx>= n 2) (fx>= total-bytes 1024) (fx> workers 1))
           (begin
             (fx-counter-add! *smp-parallel-tokenize-waves* 1)
-            (smp-pool-for-each-range!
-              (ensure-default-smp-pool! workers)
-              n
+            (default-actor-pool-for-each-range!
+              workers n
               (lambda (_tid _sbuf lo hi)
                 (let lp ((idx lo))
                   (when (fx< idx hi)

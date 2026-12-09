@@ -8,6 +8,7 @@
 
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :tao3k/kontinuum/runtime/concurrency/atomic
+        :tao3k/kontinuum/runtime/thread-scheduler/actor-worker-pool
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
         (only-in :tao3k/kontinuum/models/oracles/spec-batch-oracles
@@ -36,8 +37,6 @@
 (def smp-spec-resolve-mask-outcome oracle-spec-mask-resolve)
 
 (def *smp-spec-verify-waves* (make-fx-counter 0))
-(def *smp-spec-lanes-mu* (make-mutex 'kont-smp-spec-lanes))
-(def *smp-spec-lanes* (vector))
 (def *smp-spec-empty-bids* (make-s32vector 0 0))
 (def *smp-spec-empty-bvals* (make-f64vector 0 0.0))
 
@@ -56,25 +55,10 @@
           (make-s32vector 20 0)
           (make-f64vector 20 0.0)))
 
+(def %spec-lane-registry (create-lane-scratch-registry %make-spec-lane))
+
 (def (%ensure-spec-lanes! (n : :fixnum)) => :vector
-  (mutex-lock! *smp-spec-lanes-mu*)
-  (let ((cur *smp-spec-lanes*))
-    (if (fx>= (vector-length cur) n)
-      (begin
-        (mutex-unlock! *smp-spec-lanes-mu*)
-        cur)
-      (let ((nv (make-vector n #f)))
-        (let cp ((i 0))
-          (when (fx< i (vector-length cur))
-            (vector-set! nv i (vector-ref cur i))
-            (cp (fx+ i 1))))
-        (let mk ((i (vector-length cur)))
-          (when (fx< i n)
-            (vector-set! nv i (%make-spec-lane))
-            (mk (fx+ i 1))))
-        (set! *smp-spec-lanes* nv)
-        (mutex-unlock! *smp-spec-lanes-mu*)
-        nv))))
+  (lane-scratch-registry-ensure! %spec-lane-registry n))
 
 (def (%adopt-committed-fork! dst-seq scratch (keep-blks : :fixnum)) => :boolean
   (let* ((sc-blks (emmu-seq-block-count scratch))

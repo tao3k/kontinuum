@@ -43,4 +43,4 @@
         thread-parallel-report-sum-check
         thread-parallel-report-live-blocks-after
         thread-parallel-report-zero-leak?))
-  features: (.o))
+  features: '(actor-worker-pool))

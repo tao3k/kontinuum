@@ -54,9 +54,8 @@
         (if (and (fx>= n 2) (>= total-bytes 65536) (fx> workers 1))
           (begin
             (fx-counter-add! *smp-parallel-span-hash-waves* 1)
-            (smp-pool-for-each-range!
-              (ensure-default-smp-pool! workers)
-              n
+            (default-actor-pool-for-each-range!
+              workers n
               (lambda (_tid _sbuf lo hi)
                 (let lp ((idx lo))
                   (when (fx< idx hi)
@@ -145,9 +144,8 @@
         (if (and (fx>= n min-parallel) (fx> workers 1))
           (begin
             (fx-counter-add! *smp-parallel-c4-compile-waves* 1)
-            (smp-pool-for-each-range!
-              (ensure-default-smp-pool! workers)
-              n
+            (default-actor-pool-for-each-range!
+              workers n
               (lambda (_tid _sbuf lo hi)
                 (let lp ((idx lo))
                   (when (fx< idx hi)
@@ -195,9 +193,8 @@
         (if (and (fx>= n 2) (fx>= total-work 512) (fx> workers 1))
           (begin
             (fx-counter-add! *smp-parallel-plas-waves* 1)
-            (smp-pool-for-each-range!
-              (ensure-default-smp-pool! workers)
-              n
+            (default-actor-pool-for-each-range!
+              workers n
               (lambda (_tid _sbuf lo hi)
                 (let lp ((idx lo))
                   (when (fx< idx hi)

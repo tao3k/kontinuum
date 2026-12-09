@@ -12,7 +12,7 @@
 ;;;   qualifies promotable kernels in isolated OS subprocess `kontinuum-metal-eval-worker`,
 ;;;   and atomically promotes certified 0-ULP PSOs.
 
-(import
+(import :std/sync/atomic
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime        :tao3k/kontinuum/profiles/inference/kernel-profile
         :tao3k/kontinuum/profiles/platforms/macos-apple-silicon
         :tao3k/kontinuum/profiles/platforms/cuda-nvidia
@@ -149,17 +149,12 @@
       (unless (file-exists? dir) (create-directory* dir))
       #t)))
 
-(def %ks-tmp-mtx (make-mutex 'kont-kernel-staging-tmp))
-(def %ks-tmp-seq (box 0))
+(def %ks-tmp-seq-b (make-atomic-fxbox 0))
 
 (def (%ks-next-tmp-path path)
-  (let ((seq (dynamic-wind
-               (lambda () (mutex-lock! %ks-tmp-mtx))
-               (lambda ()
-                 (let ((n (fx+ (unbox %ks-tmp-seq) 1)))
-                   (set-box! %ks-tmp-seq n)
-                   n))
-               (lambda () (mutex-unlock! %ks-tmp-mtx))))
+  (let ((seq (fx+ (:- (atomic-fxbox-fetch-add! %ks-tmp-seq-b 1 (memory-order acquire-release))
+                      :fixnum)
+                  1))
         (pid (with-catch (lambda (_e) 0) (lambda () (##os-getpid)))))
     (string-append path ".ks." (number->string pid) "." (number->string seq) ".tmp")))
 

@@ -810,6 +810,69 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             vsyncQuiescentAndAtomicCutSafe;
     }
 
+    requirement def <'REQ-DELC-21'> SingleAuthorityThreadSchedulerWorkerPoolRequirement {
+        doc /* Single-Authority ThreadScheduler Persistent Actor Worker Pool & Compute-Plane Lifecycle Convergence:
+             * (1) `runtime/thread-scheduler/actor-worker-pool.ss` mounted via Yuanxu Feature
+             *     `(thread-scheduler +actor-worker-pool)` (`ActorWorkerPoolCoordinator.`,
+             *     `ThreadSchedulerActorPoolFeatureContract`) is the sole authoritative persistent
+             *     Gerbil actor worker pool, borrow-fenced default-pool lease coordinator, and monotonic
+             *     atomic per-lane scratch registry built on native `:std/sync` with strict
+             *     `RUNTIME_IMPORTS_SERVER=0` and ZERO raw unguarded mutexes across
+             *     `runtime/thread-scheduler/` and `server/compute-plane/`;
+             * (2) Default-pool resize (`ensure-default-actor-pool!`) and shutdown MUST drain every
+             *     inflight wave borrow to `inflight == 0` via completion barrier before exact-once
+             *     closing any superseded pool (zero Use-After-Free, zero double-close, zero actor leak);
+             * (3) Worker-pool creation MUST roll back partially spawned worker actors on startup faults,
+             *     and range dispatch MUST unwind-drain all woken worker actors from the completion channel
+             *     so no stale epoch token can poison subsequent waves;
+             * (4) Async IO lane shutdown MUST block concurrent shutdown callers via completion barrier
+             *     until all worker actors are joined (zero busy-spin, zero premature return), and
+             *     continuation-lane resume/drain MUST fail closed once the scheduler closes;
+             * (5) Per-lane scratch registries MUST grow monotonically under acquire/release atomic
+             *     publication, preserving previously published slot references without torn reads. */
+    }
+
+    requirement <'REQ-DELC-21'> reqDelc21 : SingleAuthorityThreadSchedulerWorkerPoolRequirement;
+
+    calc def SingleAuthorityThreadSchedulerSafe {
+        in parallelServerWorkerPools : Integer;
+        in rawUnguardedMutexCount : Integer;
+        in threadSchedulerFeatureMounted : Boolean;
+        in borrowDrainBeforePoolClose : Boolean;
+        in partialSpawnRollbackSafe : Boolean;
+        in unwindBarrierDrainSafe : Boolean;
+        in completionDrainedIoShutdown : Boolean;
+        in postCloseFiberResumeRejected : Boolean;
+        in monotonicAtomicLaneRegistry : Boolean;
+        in uafResizeCloseCount : Integer;
+        in leakedSpawnThreads : Integer;
+        in staleEpochTokens : Integer;
+        in prematureIoShutdownReturns : Integer;
+        in postCloseFiberResumes : Integer;
+        in activeWorkers : Integer;
+        in maxWorkersCap : Integer;
+        in closedPoolRejectsDispatch : Boolean;
+        return ok : Boolean =
+            (parallelServerWorkerPools == 0) and
+            (rawUnguardedMutexCount == 0) and
+            threadSchedulerFeatureMounted and
+            borrowDrainBeforePoolClose and
+            partialSpawnRollbackSafe and
+            unwindBarrierDrainSafe and
+            completionDrainedIoShutdown and
+            postCloseFiberResumeRejected and
+            monotonicAtomicLaneRegistry and
+            (uafResizeCloseCount == 0) and
+            (leakedSpawnThreads == 0) and
+            (staleEpochTokens == 0) and
+            (prematureIoShutdownReturns == 0) and
+            (postCloseFiberResumes == 0) and
+            (maxWorkersCap >= 1) and
+            (activeWorkers >= 1) and
+            (activeWorkers <= maxWorkersCap) and
+            closedPoolRejectsDispatch;
+    }
+
     // =========================================================================
     // Strict Positive + Adversarial Negative Audit Suite
     // =========================================================================
@@ -860,6 +923,8 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             SingleAuthorityDecodeSpeculativeSafe(0, 0, true, true, true, true, true, true, 0, 0, 0, 2, 8, 4, 8, 0, 4, true);
         attribute p20GracefulDrainQuorumRollbackGuard : Boolean =
             GracefulDrainQuorumRollbackAndEpistemicGuardSafe(true, true, true, true, true, true);
+        attribute p21SingleAuthorityThreadScheduler : Boolean =
+            SingleAuthorityThreadSchedulerSafe(0, 0, true, true, true, true, true, true, true, 0, 0, 0, 0, 0, 4, 16, true);
 
         // Adversarial negative witnesses (MUST REJECT 1D Radix, keyword hardcoding, & Red-Team exploits!)
         attribute n1Reject1DRadix : Boolean =
@@ -944,6 +1009,12 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             not GracefulDrainQuorumRollbackAndEpistemicGuardSafe(false, false, true, true, true, true);
         attribute n41RejectRollbackBypassOrUnsoundMconeVerifier : Boolean =
             not GracefulDrainQuorumRollbackAndEpistemicGuardSafe(true, true, false, false, false, false);
+        attribute n42RejectParallelServerPoolOrRawMutex : Boolean =
+            not SingleAuthorityThreadSchedulerSafe(1, 10, true, true, true, true, true, true, true, 0, 0, 0, 0, 0, 4, 16, true);
+        attribute n43RejectPoolUafResizeOrOrphanSpawnLeak : Boolean =
+            not SingleAuthorityThreadSchedulerSafe(0, 0, true, false, false, false, true, true, true, 1, 2, 1, 0, 0, 4, 16, true);
+        attribute n44RejectPrematureIoReturnOrPostCloseFiberResume : Boolean =
+            not SingleAuthorityThreadSchedulerSafe(0, 0, true, true, true, true, false, false, false, 0, 0, 0, 1, 1, 4, 16, true);
 
         return passed : Boolean =
             p1GraphNoRadix and p2AstBridge and p3Superposition and p3DriftRepair and
@@ -955,6 +1026,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             p16SingleAuthorityLineagePool and p17MconeContinuationAndStrataAdmission and
             p18LazyOverclockGovernanceServing and p19SingleAuthorityDecodeSpeculative and
             p20GracefulDrainQuorumRollbackGuard and
+            p21SingleAuthorityThreadScheduler and
             n1Reject1DRadix and n2RejectFullCascadeFlush and n3RejectExcessBridge and
             n4RejectUnrepairedDrift and n5RejectNonZeroSymbolicFlops and
             n6RejectTokenExhaustZeroEntropy and n7RejectCrossTenantAlias and
@@ -975,6 +1047,8 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             n35RejectPinnedSlabYankOrAntiDosReset and n36RejectElevatorHijackOrDoubleGpuExec and
             n37RejectParallelServerDraftOrRawMutex and n38RejectUafDestroyWhileBorrowedOrSwapLeak and
             n39RejectStalePrefixRollbackOrUnboundedWindow and
-            n40RejectTakeoverWipeOrCrossTenantHijack and n41RejectRollbackBypassOrUnsoundMconeVerifier;
+            n40RejectTakeoverWipeOrCrossTenantHijack and n41RejectRollbackBypassOrUnsoundMconeVerifier and
+            n42RejectParallelServerPoolOrRawMutex and n43RejectPoolUafResizeOrOrphanSpawnLeak and
+            n44RejectPrematureIoReturnOrPostCloseFiberResume;
     }
 }

@@ -53,37 +53,19 @@
 (def (smp-tokenize-waves-count) => :fixnum
   (fx-counter-ref *smp-parallel-tokenize-waves*))
 
-;; Pre-allocated per-lane zero-allocation sampler scratch slots
-;; (`tid -> #(hist-s32-512 fp64-6 meta-f64-2 top-ids-20 top-lps-20)`).
-(def *smp-sampler-lane-mu* (make-mutex 'kont-smp-sampler-lanes))
-(def *smp-sampler-lanes* '#())
+;; Monotonic acquire/release atomic per-lane zero-allocation sampler scratch
+;; registry (`tid -> #(hist-s32-512 fp64-6 meta-f64-2 top-ids-20 top-lps-20)`).
+(def %sampler-lane-registry
+  (create-lane-scratch-registry
+    (lambda ()
+      (vector (make-s32vector 512 0)
+              (make-f64vector 6 0.0)
+              (make-f64vector 2 0.0)
+              (make-s32vector 20 0)
+              (make-f64vector 20 0.0)))))
 
 (def (%ensure-sampler-lanes! (n-lanes : :fixnum)) => :vector
-  (let ((cur *smp-sampler-lanes*))
-    (if (fx>= (vector-length cur) n-lanes)
-      cur
-      (begin
-        (mutex-lock! *smp-sampler-lane-mu*)
-        (let ((v *smp-sampler-lanes*))
-          (when (fx< (vector-length v) n-lanes)
-            (let ((nv (make-vector n-lanes #f)))
-              (let lp ((i 0))
-                (when (fx< i (vector-length v))
-                  (vector-set! nv i (vector-ref v i))
-                  (lp (fx+ i 1))))
-              (let lp ((i (vector-length v)))
-                (when (fx< i n-lanes)
-                  (vector-set! nv i
-                    (vector (make-s32vector 512 0)
-                            (make-f64vector 6 0.0)
-                            (make-f64vector 2 0.0)
-                            (make-s32vector 20 0)
-                            (make-f64vector 20 0.0)))
-                  (lp (fx+ i 1))))
-              (set! *smp-sampler-lanes* nv)))
-          (let ((res *smp-sampler-lanes*))
-            (mutex-unlock! *smp-sampler-lane-mu*)
-            res))))))
+  (lane-scratch-registry-ensure! %sampler-lane-registry n-lanes))
 
 (def (smp-prep-runtime-kind) => :symbol
   (thread-runtime-kind))
@@ -219,8 +201,7 @@
                           (cp (fx+ k 1))))
                       (s32vector-set! out-lens idx clamped))))))
             (lp (fx+ idx 1)))))
-      (let ((pool (ensure-default-smp-pool! w)))
-        (smp-pool-stage-spec-drafts! pool jobs out-drafts out-lens cap)))
+      (default-actor-pool-stage-spec-drafts! w jobs out-drafts out-lens cap))
     w))
 
 ;; Live serving multi-request 152k-vocab DFA + ban-bitset step-mask staging
@@ -271,14 +252,13 @@
         (when (fx< idx n)
           (stage-one! idx)
           (lp (fx+ idx 1))))
-      (let ((pool (ensure-default-smp-pool! w)))
-        (smp-pool-for-each-range!
-         pool n
-         (lambda (_tid _sbuf lo hi)
-           (let lp ((idx lo))
-             (when (fx< idx hi)
-               (stage-one! idx)
-               (lp (fx+ idx 1))))))))
+      (default-actor-pool-for-each-range!
+        w n
+        (lambda (_tid _sbuf lo hi)
+          (let lp ((idx lo))
+            (when (fx< idx hi)
+              (stage-one! idx)
+              (lp (fx+ idx 1)))))))
     (when (fx> w 1)
       (fx-counter-add! *smp-parallel-bitset-waves* 1))
     w))
@@ -386,18 +366,20 @@
             (%smp-sample-one! eng 0 ls idx (vector-ref jobs idx)
                               out-toks out-chosen-lps out-top-cnts out-top-ids out-top-lps)
             (lp (fx+ idx 1)))))
-      (let* ((pool (ensure-default-smp-pool! w))
-             (lanes (%ensure-sampler-lanes! (fxmax w (smp-worker-pool-workers pool)))))
-        (smp-pool-for-each-range!
-         pool n
-         (lambda (tid _sbuf lo hi)
-           (let ((ls (vector-ref lanes tid)))
-             (let lp ((idx lo))
-               (when (fx< idx hi)
-                 (%smp-sample-one! eng 0 ls idx (vector-ref jobs idx)
-                                   out-toks out-chosen-lps out-top-cnts out-top-ids out-top-lps)
-                 (lp (fx+ idx 1))))))
-         active-w: w)))
+      (with-default-actor-pool
+        w
+        (lambda (pool)
+          (let ((lanes (%ensure-sampler-lanes! (fxmax w (actor-worker-pool-workers pool)))))
+            (actor-pool-for-each-range!
+              pool n
+              (lambda (tid _sbuf lo hi)
+                (let ((ls (vector-ref lanes tid)))
+                  (let lp ((idx lo))
+                    (when (fx< idx hi)
+                      (%smp-sample-one! eng 0 ls idx (vector-ref jobs idx)
+                                        out-toks out-chosen-lps out-top-cnts out-top-ids out-top-lps)
+                      (lp (fx+ idx 1))))))
+              active-w: w)))))
     (when (fx> w 1)
       (fx-counter-add! *smp-parallel-sample-waves* 1))
     w))
@@ -424,18 +406,20 @@
             (%smp-sample-one! #f vocab-size ls idx (vector-ref jobs idx)
                               out-toks out-chosen-lps out-top-cnts out-top-ids out-top-lps)
             (lp (fx+ idx 1)))))
-      (let* ((pool (ensure-default-smp-pool! w))
-             (lanes (%ensure-sampler-lanes! (fxmax w (smp-worker-pool-workers pool)))))
-        (smp-pool-for-each-range!
-         pool n
-         (lambda (tid _sbuf lo hi)
-           (let ((ls (vector-ref lanes tid)))
-             (let lp ((idx lo))
-               (when (fx< idx hi)
-                 (%smp-sample-one! #f vocab-size ls idx (vector-ref jobs idx)
-                                   out-toks out-chosen-lps out-top-cnts out-top-ids out-top-lps)
-                 (lp (fx+ idx 1))))))
-         active-w: w)))
+      (with-default-actor-pool
+        w
+        (lambda (pool)
+          (let ((lanes (%ensure-sampler-lanes! (fxmax w (actor-worker-pool-workers pool)))))
+            (actor-pool-for-each-range!
+              pool n
+              (lambda (tid _sbuf lo hi)
+                (let ((ls (vector-ref lanes tid)))
+                  (let lp ((idx lo))
+                    (when (fx< idx hi)
+                      (%smp-sample-one! #f vocab-size ls idx (vector-ref jobs idx)
+                                        out-toks out-chosen-lps out-top-cnts out-top-ids out-top-lps)
+                      (lp (fx+ idx 1))))))
+              active-w: w)))))
     (when (fx> w 1)
       (fx-counter-add! *smp-parallel-sample-waves* 1))
     w))

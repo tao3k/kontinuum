@@ -85,7 +85,8 @@
     :test-dir "./t"
     (continuation)
     (concurrency)
-    (thread-scheduler)
+    (thread-scheduler
+      +actor-worker-pool)
     (fiber-scheduler)
     (batch-coalescer)
     (decode
