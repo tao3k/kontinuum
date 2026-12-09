@@ -47,6 +47,32 @@
                [(.cc Function. inputs: [DynamicConfigRuntimeType] outputs: [(OrFalse String)])]
                dynamic-config-active-model-catalog-hash:
                [(.cc Function. inputs: [DynamicConfigRuntimeType] outputs: [ConfigValueType])]
+               dynamic-config-domain-schema-hash:
+               [(.cc Function. inputs: [DynamicConfigRuntimeType Symbol] outputs: [ConfigValueType])]
+               dynamic-config-explain-domain-hash:
+               [(.cc Function. inputs: [DynamicConfigRuntimeType Symbol] outputs: [ConfigValueType])]
+               dynamic-config-history-hash:
+               [(.cc Function. inputs: [DynamicConfigRuntimeType Symbol] outputs: [ConfigValueType])]
+               dynamic-config-plan-json-hash:
+               [(.cc Function. inputs: [DynamicConfigRuntimeType Symbol String] optional: [String] outputs: [ConfigValueType])]
+               dynamic-config-plan-scheme-hash:
+               [(.cc Function. inputs: [DynamicConfigRuntimeType Symbol String] outputs: [ConfigValueType])]
+               dynamic-config-plan-bundle-hash:
+               [(.cc Function. inputs: [DynamicConfigRuntimeType String] outputs: [ConfigValueType])]
+               dynamic-config-apply-bundle!:
+               [(.cc Function. inputs: [DynamicConfigRuntimeType String] outputs: [ConfigValueType])]
+               dynamic-config-plan-preset-hash:
+               [(.cc Function. inputs: [DynamicConfigRuntimeType ConfigValueType] outputs: [ConfigValueType])]
+               dynamic-config-apply-preset!:
+               [(.cc Function. inputs: [DynamicConfigRuntimeType ConfigValueType] outputs: [ConfigValueType])]
+               dynamic-config-bundle-digest:
+               [(.cc Function. inputs: [DynamicConfigRuntimeType] outputs: [String])]
+               dynamic-config-bundle-export-hash:
+               [(.cc Function. inputs: [DynamicConfigRuntimeType] outputs: [ConfigValueType])]
+               dynamic-config-doctor-hash:
+               [(.cc Function. inputs: [DynamicConfigRuntimeType] outputs: [ConfigValueType])]
+               dynamic-config-presets-catalog-hash:
+               [(.cc Function. inputs: [] optional: [Object] outputs: [ConfigValueType])]
                make-dynamic-config-http-dispatch:
                [(.cc Function. inputs: [DynamicConfigRuntimeType] outputs: [ConfigProcedureType])]
                make-config-evolution-driver:
