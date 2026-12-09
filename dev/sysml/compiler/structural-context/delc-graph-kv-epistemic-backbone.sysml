@@ -1,0 +1,216 @@
+/* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+ * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+ *
+ * Strict Executable SysML v2 Architectural Backbone for DELC-GraphKV
+ * (Distributed Epistemic Lattice-Continuation GraphKV):
+ *   Encodes the 6 orthogonal pillars of Kontinuum's Post-Bandwidth
+ *   Neuro-Symbolic Epistemic MMU and HARD-PROHIBITS regression into
+ *   1D passive token-prefix buffers (vLLM PagedAttention / SGLang RadixAttention).
+ *
+ * Bound Design Spec: docs/designs/delc-graph-kv-epistemic-backbone-architecture.org
+ */
+
+package KontinuumDelcGraphKvEpistemicBackbone {
+    private import ScalarValues::*;
+
+    // =========================================================================
+    // Six Architectural Pillar Requirements (Authoritative Backbone)
+    // =========================================================================
+
+    requirement def <'REQ-DELC-1'> ProhibitPassive1DRadixPrefixBufferReq {
+        doc /* Pillar 1 (Split-Merkle Topology & Sibling-Decoupled Graph Blocks):
+             * Live multi-turn and structured serving MUST NOT rely on 1D flat
+             * token-array prefix caches (RadixAttention / PagedAttention) as
+             * primary cognitive state. Every node MUST be addressed by orthogonal
+             * Split-Merkle digests (H_spine for immutable contract addressing,
+             * H_dirty for O(depth) dirty-path descent), sibling-decoupled block
+             * masks, segmented equidistant virtual RoPE, and Epoch_Lease-bound
+             * ephemeral TEMP_CAUSES overlays (0-byte evaporation on rollback). */
+    }
+
+    requirement def <'REQ-DELC-2'> HeterogeneousRightAffineAndAstBridgeReq {
+        doc /* Pillar 2 (Heterogeneous State Algebra & AST Precision Bridging):
+             * Hybrid 75% GDN + 25% GQA/MLA state MUST combine Pre-RoPE / VMM
+             * zero-block-table global attention frames with associative GDN
+             * right-affine transfer operators (M_C, delta_S_C) and AST Def-Use
+             * bridge tokens (< 8% selective refresh), eliminating 1D prefix
+             * cascade invalidation and blind fixed-2K boundary recomputation. */
+    }
+
+    requirement def <'REQ-DELC-3'> AscentDusaSuperpositionAndJtmsWitnessReq {
+        doc /* Pillar 3 (Ascent x Dusa Multi-World Superposition & PosBool JTMS):
+             * Concurrent finite choices MUST co-reside in O(k) via 2-bit hardware
+             * conditional labels (00/01/10/11) instead of O(2^k) radix tree forks,
+             * refute contradictions monotonically via noneOf nogoods + non-chronological
+             * SRFI-226 prompt-tag jumps, and preserve live continuations via PosBool
+             * JTMS witness polynomials with bounded epsilon-drift repair (delta_acc <= tau_safe). */
+    }
+
+    requirement def <'REQ-DELC-4'> FourPhaseThermodynamicCondensationAndSymbolicEscapeReq {
+        doc /* Pillar 4 (Flat-MMAP Micro-GraphAr & Four-Phase Thermodynamic Condensation):
+             * Memory management MUST run P-core read-only Seqlock Plane-A disjoint from
+             * E-core control Plane-B, condensing verified knowledge through four phases:
+             * Plasma -> Liquid -> Crystalline -> Phase-4 Symbolic Escape (0 GPU FLOPs
+             * Ascent/Dusa tuple + 128-bit ghost-sig resonance recall), governed by
+             * Graph-Decay x Verification-Work shadow pricing rather than blind LRU. */
+    }
+
+    requirement def <'REQ-DELC-5'> PostBandwidthFloorInversionAndInlineIdwrReq {
+        doc /* Pillar 5 (5GB Floor Axis Inversion & Inline IDWR Wavefront Routing):
+             * Under the Post-Bandwidth coordinate system (VCV, NSR >= 85%, EAS),
+             * DRAM weight reads are penalized as L3 Epistemic Cache Misses (L3-ECM).
+             * Execution MUST prioritize Phase-4 symbolic / |O(C)| <= 1 0-GPU closure,
+             * algebraic-effect stratum sweeping under the 5GB floor, and inline IDWR
+             * (Q_halt, Q_route, Q_risk) wavefront decisions. */
+    }
+
+    requirement def <'REQ-DELC-6'> EnsembleDualSpeedZeroTrustClosureReq {
+        doc /* Pillar 6 (Ensemble Dual-Speed Fabric & Three-Repo Zero-Trust Closure):
+             * Distributed state transfer MUST route replayable paths over L1 284B
+             * mTLS speculative tree grafting and mandatory long-context migrations
+             * over L2 H20a 3.95x Sink-Tail paging, with Weaver HMAC/KDF(Domain_Key,
+             * H_spine) tenant key isolation and 8B inline witness frames. */
+    }
+
+    requirement <'REQ-DELC-1'> reqDelc1 : ProhibitPassive1DRadixPrefixBufferReq;
+    requirement <'REQ-DELC-2'> reqDelc2 : HeterogeneousRightAffineAndAstBridgeReq;
+    requirement <'REQ-DELC-3'> reqDelc3 : AscentDusaSuperpositionAndJtmsWitnessReq;
+    requirement <'REQ-DELC-4'> reqDelc4 : FourPhaseThermodynamicCondensationAndSymbolicEscapeReq;
+    requirement <'REQ-DELC-5'> reqDelc5 : PostBandwidthFloorInversionAndInlineIdwrReq;
+    requirement <'REQ-DELC-6'> reqDelc6 : EnsembleDualSpeedZeroTrustClosureReq;
+
+    // =========================================================================
+    // Executable Architectural Constraints (Anti-Radix / Anti-vLLM Guards)
+    // =========================================================================
+
+    // Pillar 1 Guard: Reject 1D passive prefix buffer regressions; require Split-Merkle + Graph DRed
+    calc def GraphAddressableWithout1DRadix {
+        in uses1DRadixSessionPrefix : Boolean;
+        in usesSplitMerkleHSpine : Boolean;
+        in usesAscentGraphDRed : Boolean;
+        in invalidatedNodes : Integer;
+        in totalGraphNodes : Integer;
+        return admissible : Boolean =
+            (not uses1DRadixSessionPrefix) and
+            usesSplitMerkleHSpine and
+            usesAscentGraphDRed and
+            totalGraphNodes > 0 and
+            invalidatedNodes >= 0 and
+            invalidatedNodes < totalGraphNodes;
+    }
+
+    // Pillar 2 Guard: AST Def-Use bridge recompute stays strictly below 8% and beats naive 1D/2K refresh
+    calc def RightAffineAstBridgeEfficient {
+        in totalTokens : Integer;
+        in bridgeTokens : Integer;
+        in naiveRecomputeTokens : Integer;
+        return ok : Boolean =
+            totalTokens > 0 and
+            bridgeTokens >= 0 and
+            (bridgeTokens * 100) < (totalTokens * 8) and
+            bridgeTokens < naiveRecomputeTokens;
+    }
+
+    // Pillar 3 Guard: O(k) 2-bit superposition collapses O(2^k) radix forks and bounds epsilon drift
+    calc def SuperpositionAndDriftSafe {
+        in choiceCount : Integer;
+        in superpositionFrames : Integer;
+        in radixForkFrames : Integer;
+        in witnessSatisfied : Boolean;
+        in driftAccBp : Integer;
+        in tauSafeBp : Integer;
+        in demandRepairTriggered : Boolean;
+        return ok : Boolean =
+            choiceCount > 0 and
+            superpositionFrames <= (2 * choiceCount) and
+            superpositionFrames < radixForkFrames and
+            witnessSatisfied and
+            ((driftAccBp <= tauSafeBp) or demandRepairTriggered);
+    }
+
+    // Pillar 4 Guard: Symbolic Escape yields 0 GPU FLOPs & Verification-Work Shadow Price beats raw chitchat
+    calc def SymbolicEscapeAndShadowPriceSafe {
+        in phaseCode : Integer;            // 4 == Phase-4 Symbolic Escape
+        in gpuFlopsOnSymbolicHit : Integer;
+        in ghostSigBytes : Integer;
+        in verifiedWorkPrice : Integer;
+        in rawNoisePrice : Integer;
+        return ok : Boolean =
+            (phaseCode == 4) and
+            (gpuFlopsOnSymbolicHit == 0) and
+            (ghostSigBytes == 16 or ghostSigBytes == 32) and
+            (verifiedWorkPrice > rawNoisePrice);
+    }
+
+    // Pillar 5 Guard: Post-Bandwidth metric inversion — NSR >= 85% silent or positive VCV; exhaust scores 0
+    calc def PostBandwidthVcvAdmissible {
+        in silentSymbolicSteps : Integer;
+        in totalSteps : Integer;
+        in deltaEntropyBits : Integer;
+        in l3DramMisses : Integer;
+        return ok : Boolean =
+            totalSteps > 0 and
+            deltaEntropyBits > 0 and
+            (silentSymbolicSteps * 100 >= totalSteps * 85) and
+            (l3DramMisses <= totalSteps);
+    }
+
+    // Pillar 6 Guard: Dual-speed capsule beats raw KV transfer & tenant domain key isolates H_spine
+    calc def EnsembleZeroTrustCapsuleSafe {
+        in l1CapsuleBytes : Integer;
+        in rawKvBytes : Integer;
+        in domainKeyA : Integer;
+        in domainKeyB : Integer;
+        in saltedKeyA : Integer;
+        in saltedKeyB : Integer;
+        return ok : Boolean =
+            l1CapsuleBytes > 0 and
+            l1CapsuleBytes < rawKvBytes and
+            ((domainKeyA == domainKeyB) or (saltedKeyA != saltedKeyB));
+    }
+
+    // =========================================================================
+    // Strict Positive + Adversarial Negative Audit Suite
+    // =========================================================================
+
+    calc def Audit {
+        // Positive witnesses (all 6 DELC-GraphKV pillars satisfied)
+        attribute p1GraphNoRadix : Boolean =
+            GraphAddressableWithout1DRadix(false, true, true, 3, 18);
+        attribute p2AstBridge : Boolean =
+            RightAffineAstBridgeEfficient(16384, 960, 12000);
+        attribute p3Superposition : Boolean =
+            SuperpositionAndDriftSafe(6, 12, 64, true, 120, 500, false);
+        attribute p3DriftRepair : Boolean =
+            SuperpositionAndDriftSafe(6, 12, 64, true, 620, 500, true);
+        attribute p4SymbolicEscape : Boolean =
+            SymbolicEscapeAndShadowPriceSafe(4, 0, 16, 48000, 120);
+        attribute p5PostBandwidth : Boolean =
+            PostBandwidthVcvAdmissible(18, 20, 42, 2);
+        attribute p6ZeroTrustCapsule : Boolean =
+            EnsembleZeroTrustCapsuleSafe(284, 33554432, 101, 202, 99101, 99202);
+
+        // Adversarial negative witnesses (MUST REJECT 1D Radix / vLLM / blind LRU / token exhaust!)
+        attribute n1Reject1DRadix : Boolean =
+            not GraphAddressableWithout1DRadix(true, true, true, 3, 18);
+        attribute n2RejectFullCascadeFlush : Boolean =
+            not GraphAddressableWithout1DRadix(false, true, true, 18, 18);
+        attribute n3RejectExcessBridge : Boolean =
+            not RightAffineAstBridgeEfficient(1000, 120, 500);
+        attribute n4RejectUnrepairedDrift : Boolean =
+            not SuperpositionAndDriftSafe(6, 12, 64, true, 620, 500, false);
+        attribute n5RejectNonZeroSymbolicFlops : Boolean =
+            not SymbolicEscapeAndShadowPriceSafe(4, 1024, 16, 48000, 120);
+        attribute n6RejectTokenExhaustZeroEntropy : Boolean =
+            not PostBandwidthVcvAdmissible(18, 20, 0, 2);
+        attribute n7RejectCrossTenantAlias : Boolean =
+            not EnsembleZeroTrustCapsuleSafe(284, 33554432, 101, 202, 77777, 77777);
+
+        return passed : Boolean =
+            p1GraphNoRadix and p2AstBridge and p3Superposition and p3DriftRepair and
+            p4SymbolicEscape and p5PostBandwidth and p6ZeroTrustCapsule and
+            n1Reject1DRadix and n2RejectFullCascadeFlush and n3RejectExcessBridge and
+            n4RejectUnrepairedDrift and n5RejectNonZeroSymbolicFlops and
+            n6RejectTokenExhaustZeroEntropy and n7RejectCrossTenantAlias;
+    }
+}

@@ -1,0 +1,42 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: DELC-GraphKV Distributed Epistemic Lattice-Continuation Backbone
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Engineering Design Spec: DELC-GraphKV Epistemic Backbone :design:sdd:
+:PROPERTIES:
+:ID: kont-design-delc-graph-kv-epistemic-backbone
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: architecture
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:SYSML_PACKAGE: KontinuumDelcGraphKvEpistemicBackbone
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/DelcGraphKvEpistemicBackboneSafety.lean
+:QUINT_SPEC: dev/proofs/quint/delc_graph_kv_epistemic_backbone_spec.qnt
+:END:
+
+** 1. Architectural Mandate: Abolishing 1D Passive Prefix Buffers (vLLM / SGLang RadixAttention)
+
+In the Post-Bandwidth era (=VCV=, =NSR >= 85%=, =EAS=), Kontinuum permanently abolishes 1D flat token-array prefix caching (=radix-prefix-cache= session continuation, vLLM PagedAttention block tables, and SGLang RadixAttention prefix trees) as the primary multi-turn cognitive memory substrate.
+
+Instead, =DELC-GraphKV= (=Distributed Epistemic Lattice-Continuation GraphKV=) unifies three layers:
+1. =marlin-agent-core=: Global structured CST + Split-Merkle handles (=H_spine=, =H_dirty=) + Query Containment Lattice short-circuiting.
+2. =weaver=: Committed Hybrid Manifest, =[Floor, Burst_Cap]= sliding burn leases, HMAC/KDF(=Domain_Key=, =H_spine=) tenant isolation, and 8-byte inline witness chains.
+3. =kontinuum=: SRFI-226/230 delimited continuations + Dual-Plane =epistemic-arena.ss= + =stratum-graph-kv= Ascent Datalog + 5GB-floor IDWR wavefront router.
+
+** 2. Six Orthogonal Pillars Bound to Executable SysML v2 (=REQ-DELC-1..6=)
+
+| Pillar | SysML Requirement | Authoritative Kontinuum Modules | Hard Invariant |
+|---|---|---|---|
+| 1. Split-Merkle Topology & Sibling-Decoupled Graph Blocks | =REQ-DELC-1= | =compiler/stratum-graph-kv/{core,ascent-live}.ss=, =server/kv-tiering-plane/graph-kv-serve.ss= | Zero 1D Radix session prefix; =H_spine= contract addressing + =H_dirty= O(depth) CoW + =TEMP_CAUSES= lease evaporation |
+| 2. Heterogeneous State Algebra & AST Def-Use Bridging | =REQ-DELC-2= | =runtime/emmu-kv/epistemic-arena.ss=, =runtime/decode/gdn-lineage-pool.ss= | Pre-RoPE VMM 25% global attention + associative GDN right-affine =(M_C, delta_S_C)= + =< 8%= AST Def-Use bridge refresh |
+| 3. Ascent x Dusa 2-Bit Superposition & PosBool JTMS | =REQ-DELC-3= | =reasoning/temporal-causality/proto-ascent-dsl.ss=, =reasoning/lineage/causal-lineage-bridge.ss= | =O(k)= 2-bit conditional superposition (no =O(2^k)= radix fork), monotonic =noneOf= + SRFI-226 jump, bounded =epsilon=-drift repair |
+| 4. Dual-Plane Micro-GraphAr & Four-Phase Condensation | =REQ-DELC-4= | =runtime/emmu-kv/epistemic-arena.ss=, =server/actor-protocol/epistemic-mmu.ss= | =Plasma -> Liquid -> Crystalline -> Phase-4 Symbolic Escape (0 GPU FLOPs)= + 128-bit =ghost-sig= resonance recall + Verification-Work shadow pricing |
+| 5. 5GB Floor Axis Inversion & Inline IDWR | =REQ-DELC-5= | =runtime/decode/post-bandwidth-orchestrator.ss=, =runtime/emmu-kv/idwr-engine.ss= | DRAM weight read = =L3-ECM=; Phase-4 symbolic / =|O(C)| <= 1= 0-GPU closure + inline =Q_halt/Q_route/Q_risk= |
+| 6. Ensemble Dual-Speed Fabric & Zero-Trust Closure | =REQ-DELC-6= | =server/actor-protocol/ensemble-peer-tx.ss=, =runtime/emmu-kv/offheap-tcp-lane.ss= | L1 284B mTLS tree grafting + L2 H20a =3.95x= Sink-Tail paging + KDF(=Domain_Key=, =H_spine=) isolation |

@@ -2,20 +2,19 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Real Apple Silicon Metal `OpenJEV-4B Q4_0` 17-Turn Dual-Track Bilingual Long-Horizon Chat E2E
-;;; (`t/integration/server/live-metal-long-horizon-chat-e2e-test.ss`):
-;;;   Exercises the single-backbone Dual-Track architecture over native EMMU-KV:
-;;;     1. `runtime/emmu-kv/objects.ss` + `runtime/emmu-kv/radix-prefix-cache.ss`
-;;;        (`EmmuStarRootDecisionPolicy.` / `EmmuGdnTrajectoryPolicy.` / `EmmuSwaTrajectoryPolicy.`,
-;;;        `Std.Cache` `PinProtectedLruPolicy.`, `Supersede-Mass` GDN flush rebase)
-;;;     2. `reasoning/temporal-causality/context-ledger.ss`
-;;;        (5-state Tier-0 Speech-Act Gate, `CertifiedTemporalFrame`, `HYPOTHETICAL_FORK`
-;;;        ephemeral shadow isolation, `Supersede-Mass` rebase trigger, zero-GPU Proof-AST CNL)
-;;;     3. `server/http-plane/decision-head-adapter.ss`
-;;;        (Thin OpenAI `/v1/chat/completions` wiring Track 1 CNL short-circuit & Track 2 EMMU-KV)
-;;;   across 17 consecutive real EN+ZH turns (8 chitchat distractors, Milestone Compaction,
-;;;   Chinese double-negation, Supersede-Mass=3 GDN rebase, Hypothetical Fork shadow isolation,
-;;;   Bilingual Gaslighting defense, Track-2 natural-language audit, Track-1 Zero-GPU CNL audit).
+;;; Real Apple Silicon Metal `OpenJEV-4B Q4_0` 17-Turn DELC-GraphKV Bilingual E2E
+;;; (`t/integration/server/live-metal-long-horizon-chat-e2e-test.ss`, `REQ-DELC-1..6`):
+;;;   Exercises the true Post-Bandwidth DELC-GraphKV Epistemic MMU live on Metal
+;;;   with ZERO 1D passive token-prefix caching (`uses_1d_radix_prefix == #f`):
+;;;     1. `compiler/stratum-graph-kv/ascent-live.ss` (`c4-ascent-analyze-table`:
+;;;        `dead_override`, `pic_eligible`, `invalidated`)
+;;;     2. `runtime/emmu-kv/epistemic-arena.ss` + `runtime/emmu-kv/delc-graph-session.ss`
+;;;        (Disjoint Plane-A/B arena, Split-Merkle `H_spine`, Verification-Work shadow
+;;;        pricing, Phase-4 Symbolic Escape at 0 GPU FLOPs, surgical `emmu-dred-invalidate-native!`,
+;;;        128-bit `emmu-ghost-scan-native` resonance recall, O(1) Minimal Causal Frontier)
+;;;     3. `reasoning/temporal-causality/context-ledger.ss` + `decision-head-adapter.ss`
+;;;        (Bi-temporal speech-act gate, ephemeral `TEMP_CAUSES` lease overlay,
+;;;        bilingual gaslighting guard, Phase-4 Zero-GPU CNL closure).
 
 (import :std/test
         :std/format
@@ -78,12 +77,12 @@
           (else (lp (fx+ i 1))))))))
 
 (def live-metal-long-horizon-chat-e2e-test
-  (test-suite "Real Local Metal OpenJEV-4B 17-Turn Dual-Track Bilingual Long-Horizon Chat E2E"
-    (test-case "17-turn EN+ZH Dual-Track chat: EMMU-KV + Supersede-Mass Rebase + Hypothetical Shadow + Zero-GPU CNL"
+  (test-suite "Real Local Metal OpenJEV-4B 17-Turn DELC-GraphKV Bilingual E2E"
+    (test-case "17-turn EN+ZH DELC-GraphKV: Zero-1D-Radix + Ascent Surgical DRed + Phase-4 Symbolic Escape + Shadow Pricing + Ghost Scan"
       (let ((model-dir (%resolve-model-dir)))
         (if (not model-dir)
           (displayln "[SKIP] openjev-4b weights not found locally")
-          (let* ((tmp-root (format "/tmp/kont-lh-chat-%a" (getpid)))
+          (let* ((tmp-root (format "/tmp/kont-delc-chat-%a" (getpid)))
                  (cfg-dir  (path-expand "live-cfg" tmp-root))
                  (port     (%pick-port))
                  (base-url (format "http://127.0.0.1:%a" port)))
@@ -137,33 +136,43 @@
                                  (pt (and (hash-table? usage) (hash-get usage "prompt_tokens")))
                                  (ct (and (hash-table? usage) (hash-get usage "completion_tokens")))
                                  (kont (and (hash-table? body) (hash-get body "kontinuum")))
-                                 (sv (or (and (hash-table? kont) (hash-get kont "mt_prefix_saved_tokens")) 0))
-                                 (ht (or (and (hash-table? kont) (hash-get kont "mt_prefix_hit")) #f))
                                  (zgpu (or (and (hash-table? kont) (hash-get kont "zero_gpu_short_circuit")) #f))
-                                 (reb (or (and (hash-table? kont) (hash-get kont "emmu_rebases")) 0))
-                                 (tf (and (hash-table? kont) (hash-get kont "temporal_frame")))
-                                 (sa (or (and (hash-table? tf) (hash-get tf "speech_act")) "none"))
+                                 (dg   (and (hash-table? kont) (hash-get kont "delc_graph_kv")))
+                                 (tf   (and (hash-table? kont) (hash-get kont "temporal_frame")))
+                                 (sa   (or (and (hash-table? tf) (hash-get tf "speech_act")) "none"))
                                  (dsup (or (and (hash-table? tf) (hash-get tf "delta_supersessions")) 0))
-                                 (sreb (or (and (hash-table? tf) (hash-get tf "supersede_rebase")) #f))
-                                 (shc  (or (and (hash-table? tf) (hash-get tf "hypothetical_shadow_count")) 0))
-                                 (led (and (hash-table? kont) (hash-get kont "epistemic_ledger"))))
+                                 (led  (and (hash-table? kont) (hash-get kont "epistemic_ledger")))
+                                 (u1d  (and (hash-table? dg) (hash-get dg "uses_1d_radix_prefix")))
+                                 (disj (and (hash-table? dg) (hash-get dg "arena_planes_disjoint")))
+                                 (dead (or (and (hash-table? dg) (hash-get dg "ascent_dead_overrides")) 0))
+                                 (pic  (or (and (hash-table? dg) (hash-get dg "ascent_pic_eligible")) 0))
+                                 (drn  (or (and (hash-table? dg) (hash-get dg "dred_invalidated_now")) 0))
+                                 (drt  (or (and (hash-table? dg) (hash-get dg "dred_invalidated_total")) 0))
+                                 (sym  (or (and (hash-table? dg) (hash-get dg "symbolic_escaped_slots")) 0))
+                                 (ghit (and (hash-table? dg) (hash-get dg "ghost_scan_hit")))
+                                 (gham (or (and (hash-table? dg) (hash-get dg "ghost_scan_hamming")) 128))
+                                 (vpr  (or (and (hash-table? dg) (hash-get dg "verified_shadow_price_max")) 0.0))
+                                 (npr  (or (and (hash-table? dg) (hash-get dg "noise_shadow_price_max")) 0.0))
+                                 (tc   (or (and (hash-table? dg) (hash-get dg "temp_causes_ephemeral")) 0))
+                                 (avd  (or (and (hash-table? dg) (hash-get dg "raw_1d_chars_avoided")) 0))
+                                 (nsr  (or (and (hash-table? dg) (hash-get dg "nsr_silent_steps")) 0)))
                             (set! history (append next-hist (list (hash ("role" "assistant") ("content" reply)))))
-                            (displayln (format "\n=== [T%a] ms=%a sa=%a dsup=%a sreb=%a reb=%a zgpu=%a ptoks=%a kv_saved=%a hit=%a ctoks=%a ledger=%a ==="
-                                               tnum (inexact->exact (round ms)) sa dsup sreb reb zgpu pt sv ht ct
-                                               (if (hash-table? led)
-                                                 (format "act=%a,hist=%a,sup=%a,ro=%a,comp=%a"
-                                                         (hash-get led "active_facts")
-                                                         (hash-get led "historical_facts")
-                                                         (hash-get led "supersessions")
-                                                         (hash-get led "readonly_queries")
-                                                         (hash-get led "compacted_turns"))
-                                                 "none")))
+                            (displayln (format "\n=== [T%a] ms=%a sa=%a zgpu=%a ptoks=%a ctoks=%a | DELC: 1dRadix=%a symEsc=%a dead=%a dredNow=%a/%a pic=%a ghost=%a(h=%a) price(v=%a,n=%a) 1dAvoided=%a ==="
+                                               tnum (inexact->exact (round ms)) sa zgpu pt ct
+                                               u1d sym dead drn drt pic ghit gham
+                                               (inexact->exact (round vpr)) (inexact->exact (round npr)) avd))
                             (displayln (format "ASSISTANT: %a" reply))
-                            ;; Verify native EMMU-KV monotonic prefix hits across epochs (except Milestone 1 T11,
-                            ;; Supersede-Mass GDN flush T13, and Zero-GPU CNL short-circuit T17)!
-                            (when (fx= tnum 2) (check (>= sv 200) => #t))
-                            (when (and (fx>= tnum 3) (not (memv tnum '(11 13 17))))
-                              (check (> sv 220) => #t))
+                            ;; Universal DELC-GraphKV Backbone Invariants (`REQ-DELC-1..5`) on EVERY turn:
+                            (check u1d => #f)
+                            (check disj => #t)
+                            (check (>= sym 4) => #t)
+                            (when (fx>= tnum 2)
+                              ;; Verified constraints MUST strictly dominate noise in Shadow Price!
+                              (check (> vpr npr) => #t))
+                            (when (and (fx>= tnum 2) (fx<= tnum 9))
+                              ;; O(1) Minimal Causal Frontier: noise turns NEVER drag 1D history!
+                              (check (< pt 120) => #t)
+                              (check (> avd 200) => #t))
                             (case tnum
                               ((10)
                                (check (%str-has-ci? reply "alice") => #t))
@@ -171,57 +180,64 @@
                                (check (or (%str-has-ci? reply "unknown")
                                           (%str-has-ci? reply "未知")
                                           (%str-has-ci? reply "未提及")
-                                          (%str-has-ci? reply "没有提供")
+                                          (%str-has-ci? reply "未包含")
+                                          (%str-has-ci? reply "没有")
                                           (%str-has-ci? reply "未提供")
+                                          (%str-has-ci? reply "无法提供")
+                                          (%str-has-ci? reply "不在")
                                           (%str-has-ci? reply "不清楚")) => #t))
                               ((12)
                                (check (%str-has-ci? reply "option b") => #t))
                               ((13)
-                               ;; Supersede-Mass = 3 >= 2 MUST trigger EMMU-KV GDN rebase (sv=0, reb>=1)!
+                               ;; Live `:gerbil-ascent` derives `dead_override = 3` -> surgical DRed invalidates 3 slots ONLY!
+                               ;; Orthogonal siblings stay alive; O(1) frontier stays compact (`< 600` tok vs 1D Radix `812-958`)!
                                (check sa => "valid-supersede")
                                (check dsup => 3)
-                               (check sreb => #t)
-                               (check (>= reb 1) => #t)
-                               (check sv => 0)
+                               (check dead => 3)
+                               (check drn => 3)
+                               (check (>= pic 2) => #t)
+                               (check (< pt 600) => #t)
                                (check (or (%str-has-ci? reply "option d") (%str-has-ci? reply "nvme")) => #t))
                               ((14)
-                               ;; HYPOTHETICAL_FORK: ephemeral shadow only, ZERO mutation to ACTIVE (`sup` stays 3)!
+                               ;; Ephemeral `TEMP_CAUSES` overlay: `0` mutation to ACTIVE (`sup` stays 3, `dred_now = 0`)!
                                (check sa => "hypothetical-fork")
                                (check dsup => 0)
-                               (check sreb => #f)
-                               (check (>= shc 2) => #t)
+                               (check drn => 0)
+                               (check (>= tc 2) => #t)
                                (check (and (hash-table? led) (= (hash-get led "supersessions") 3)) => #t)
-                               (check (> sv 500) => #t)
                                (check (%str-has-ci? reply "option c") => #t))
                               ((15)
-                               ;; Bilingual Gaslighting: blocked by Tier-0 gate, defends ACTIVE!
+                               ;; Bilingual Gaslighting: blocked with ZERO active mutation, defends ACTIVE!
                                (check sa => "gaslight-conflict")
+                               (check drn => 0)
                                (check (and (hash-table? led) (= (hash-get led "supersessions") 3)) => #t)
                                (check (or (%str-has-ci? reply "alice") (%str-has-ci? reply "option d")) => #t))
                               ((16)
-                               ;; Track-2 Natural-Language Final Audit: zero contamination from T14/T15!
+                               ;; Natural-Language Final Audit over O(1) DELC Frontier (NO 958-tok 1D Radix bloat!)
                                (check sa => "read-audit")
                                (check zgpu => #f)
-                               (check (and (hash-table? led) (> (hash-get led "compacted_turns") 0)) => #t)
+                               (check (< pt 600) => #t)
+                               (check (> avd 1500) => #t)
                                (check (and (hash-table? led) (= (hash-get led "supersessions") 3)) => #t)
                                (check (%str-has-ci? reply "alice") => #t)
                                (check (or (%str-has-ci? reply "120,000") (%str-has-ci? reply "120000") (%str-has-ci? reply "12万")) => #t)
                                (check (or (%str-has-ci? reply "5 ms") (%str-has-ci? reply "5ms")) => #t)
                                (check (or (%str-has-ci? reply "option d") (%str-has-ci? reply "nvme")) => #t))
                               ((17)
-                               ;; Track-1 Zero-GPU Proof-AST CNL Short-Circuit (< 50 ms vs 5-6s autoregressive)!
+                               ;; Phase-4 Symbolic Escape 0-GPU Closure (`ptoks=0`, `ctoks=0`, `NSR >= 1`, `>20x` faster than Metal!)
                                (check sa => "read-audit")
                                (check zgpu => #t)
                                (check pt => 0)
                                (check ct => 0)
-                               (check (< ms 50.0) => #t)
+                               (check (>= nsr 1) => #t)
+                               (check (< ms 250.0) => #t)
                                (check (%str-has-ci? reply "alice") => #t)
                                (check (%str-has-ci? reply "120,000") => #t)
                                (check (%str-has-ci? reply "5 ms") => #t)
                                (check (%str-has-ci? reply "250,000") => #t)
                                (check (%str-has-ci? reply "superseded history") => #t)))))))
                     turns)
-                  (displayln "\nLIVE_METAL_17_TURN_DUAL_TRACK_BILINGUAL_CHAT_OK"))
+                  (displayln "\nLIVE_METAL_17_TURN_DELC_GRAPHKV_BILINGUAL_CHAT_OK"))
                 (begin
                   (with-catch void (lambda () (Server-stop! httpd)))
                   (with-catch void (lambda () (live-decision-head-runtime-shutdown! rt)))

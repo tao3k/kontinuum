@@ -23,7 +23,7 @@
         (only-in :clan/poo/type define-type Type. Record Function. Symbol String Bool List Object Exactly element?)
         (only-in :clan/poo/number Integer)
         (only-in :tao3k/kontinuum/runtime/emmu-kv/objects
-                 EmmuGdnTrajectoryPolicy. EmmuStarRootDecisionPolicy. EmmuSwaTrajectoryPolicy.))
+                 DelcSplitMerkleHybridPolicy. DelcSymbolicEscapePolicy.))
 
 (export
   +DEFAULT-COMPACT-THRESHOLD-TURNS+
@@ -33,9 +33,16 @@
   (struct-out certified-temporal-frame)
   context-ledger-build
   context-ledger-classify-turn-tier0
+  context-ledger-ambiguous-turn?
   context-ledger-build-star-root-micro-window
   context-ledger-prepare-messages
   context-ledger-prepare-frame
+  context-ledger-extract-hypothetical-shadow
+  context-ledger-format-frame-anchor
+  context-ledger-format-zero-gpu-audit-cnl
+  context-ledger-butlast-user-msgs
+  context-ledger-msg-role
+  context-ledger-msg-content
   context-ledger-telemetry-hash
   certified-temporal-frame-telemetry-hash
   ContextLedgerContract
@@ -74,14 +81,18 @@
    (rebase-recommended? : :boolean)
    (hypothetical-shadow : :list)     ;; ephemeral `(key . val)` pairs ONLY for current turn; ZERO mutation to ACTIVE!
    (zero-gpu-audit-cnl  : :t)        ;; deterministic CNL audit string when speech-act == 'read-audit, else #f
+   (swa-frontier-relay? : :boolean)  ;; #t when EmmuSwaTrajectoryPolicy. injected 70% frontier ACTIVE relay
    (ledger              : context-ledger-state))
   final: #t)
 
-(def (%msg-role m)
+(def (context-ledger-msg-role m)
   (or (and (hash-table? m) (hash-get m "role")) ""))
 
-(def (%msg-content m)
+(def (context-ledger-msg-content m)
   (or (and (hash-table? m) (hash-get m "content")) ""))
+
+(def (%msg-role m) (context-ledger-msg-role m))
+(def (%msg-content m) (context-ledger-msg-content m))
 
 (def (%str-trim (s : :string)) => :string
   (let* ((n (string-length s))
@@ -175,6 +186,27 @@
     ((%read-audit-turn? text)        'read-audit)
     ((%gaslight-conflict-turn? text) 'gaslight-conflict)
     (else                            'assertion)))
+
+;; Semantic ambiguity detector for Track-1 Star-Root `DecisionHead` arbitration:
+;; Returns `#t` ONLY when Tier-0 hard-veto did NOT fire AND the utterance lacks explicit
+;; update headers yet touches active constraints or uses implicit bilingual hedge/recall cues.
+(def (%has-domain-constraint-cue? (text : :string)) => :boolean
+  (%has-any-ci? text '("budget" "$" "owner" "latency" "ms" "compliance" "eu " "option "
+                       "预算" "负责人" "延迟" "毫秒" "欧盟" "合规" "选项" "方案")))
+
+(def (%has-implicit-hedge-or-recall-cue? (text : :string)) => :boolean
+  (%has-any-ci? text '("earlier we" "we agreed" "go ahead with" "just use" "what about"
+                       "might work" "looks good if" "never mind" "scratch that" "drop the"
+                       "刚才" "之前定" "算了" "的话" "直接按" "不如" "要是" "看起来" "还是按")))
+
+(def (context-ledger-ambiguous-turn? (text : :string) (sa0 : :symbol)
+                                     (delta-sup : :fixnum) (prev-active-count : :fixnum)) => :boolean
+  (and (eq? sa0 'assertion)
+       (fx> prev-active-count 0)
+       (not (%has-explicit-update-marker? text))
+       (%has-domain-constraint-cue? text)
+       (or (fx> delta-sup 0)
+           (%has-implicit-hedge-or-recall-cue? text))))
 
 ;; Strict Read-Only Query & Summary-Imperative Filter (bilingual EN + ZH!):
 ;; Protects active ledger from hypothetical forks, gaslighting questions, AND audit imperatives!
@@ -390,9 +422,40 @@
       (substring raw 0 max-chars)
       raw)))
 
-(def (%format-frame-anchor (led : context-ledger-state) (sa : :symbol) (shadow : :list)) => :string
+(def (context-ledger-extract-hypothetical-shadow (text : :string)) => :list
+  (%extract-hypothetical-shadow text))
+
+(def (context-ledger-format-zero-gpu-audit-cnl (led : context-ledger-state)) => :string
+  (%format-zero-gpu-audit-cnl led))
+
+(def (context-ledger-format-frame-anchor (led : context-ledger-state) (sa : :symbol)
+                                         (shadow : :list) (swa-relay? : :boolean := #f)) => :string
+  (%format-frame-anchor led sa shadow swa-relay?))
+
+(def (context-ledger-butlast-user-msgs (msgs : :list)) => :list
+  (%butlast-user-msgs msgs))
+
+;; Estimate tokens elapsed since the last non-noise (anchored) user turn for SWA 70% frontier relay.
+(def (%estimate-swa-tokens-since-anchor (msgs : :list)) => :fixnum
+  (let lp ((xs (reverse msgs)) (chars 0) (seen-last? #f))
+    (if (null? xs)
+      (fxquotient chars 3)
+      (let* ((m (car xs))
+             (r (%msg-role m))
+             (c (%msg-content m))
+             (clen (string-length c)))
+        (if (and seen-last? (equal? r "user") (not (eq? (context-ledger-classify-turn-tier0 c) 'noise)))
+          (fxquotient chars 3)
+          (lp (cdr xs) (fx+ chars clen) (or seen-last? (equal? r "user"))))))))
+
+(def (%format-frame-anchor (led : context-ledger-state) (sa : :symbol) (shadow : :list)
+                           (swa-relay? : :boolean := #f)) => :string
   (let ((base (%format-ledger-anchor led)))
     (cond
+      ((and (eq? sa 'noise) swa-relay?)
+       (string-append
+         "\n[SWA FRONTIER ACTIVE-AXIOM RELAY — SLIDING WINDOW REFRESH]\n"
+         base))
       ((eq? sa 'noise) "")
       ((eq? sa 'hypothetical-fork)
        (let ((slines (map (lambda (kv) (format "- HYPOTHETICAL %a: %a\n" (car kv) (cdr kv))) shadow)))
@@ -417,19 +480,23 @@
 ;; Dual-Track Frame Preparation:
 ;; Computes `prev-led` vs `cur-led` for exact `delta-supersessions`, applies Tier-0
 ;; deterministic Speech-Act hard vetoes, triggers `Supersede-Mass` GDN flush when
-;; `delta-supersessions >= (.@ policy supersede-mass-rebase)`, synthesizes ephemeral
+;; `delta-supersessions >= (.@ policy supersede-mass-rebase)`, triggers 70% SWA Frontier
+;; ACTIVE-Axiom Relay for `EmmuSwaTrajectoryPolicy.`, synthesizes ephemeral
 ;; `HYPOTHETICAL_FORK` shadow blocks without mutating `ACTIVE`, and emits zero-GPU CNL
 ;; for `'read-audit` turns. Returns `(values frame aug-msgs base-msgs)`.
 (def (context-ledger-prepare-frame (msgs : :list)
-                                   (policy : :t := EmmuGdnTrajectoryPolicy.)
+                                   (policy : :t := DelcSplitMerkleHybridPolicy.)
                                    (compact-threshold : :fixnum := +DEFAULT-COMPACT-THRESHOLD-TURNS+)
-                                   (recent-window : :fixnum := +DEFAULT-RECENT-WINDOW-TURNS+))
+                                   (recent-window : :fixnum := +DEFAULT-RECENT-WINDOW-TURNS+)
+                                   (swa-window-tokens : :fixnum := 512))
   (let* ((prev-led (context-ledger-build (%butlast-user-msgs msgs)))
          (led0     (context-ledger-build msgs)))
     (using ((p prev-led :- context-ledger-state)
             (l0 led0 :- context-ledger-state))
       (let* ((k-max      (.@ policy milestone-k-max))
              (mass-th    (.@ policy supersede-mass-rebase))
+             (swa-pct    (.@ policy swa-frontier-relay-pct))
+             (swa-mode?  (fx> swa-pct 0))
              (delta-sup  (fxmax 0 (fx- l0.supersessions p.supersessions))))
         (let-values (((base-msgs comp-turns)
                       (if (fx> l0.user-turns-seen compact-threshold)
@@ -447,10 +514,13 @@
                              sa0))
                  (gate-src (if (eq? sa 'valid-supersede) 'tier0-ledger-delta 'tier0-deterministic-veto))
                  (rebase?  (fx>= delta-sup mass-th))
+                 (swa-dist (if swa-mode? (%estimate-swa-tokens-since-anchor base-msgs) 0))
+                 (swa-rel? (and swa-mode? (eq? sa 'noise) (pair? l0.active-facts)
+                                (fx>= (fx* swa-dist 100) (fx* swa-window-tokens swa-pct))))
                  (shadow   (if (eq? sa 'hypothetical-fork) (%extract-hypothetical-shadow last-txt) '()))
                  (cnl      (if (eq? sa 'read-audit) (%format-zero-gpu-audit-cnl led) #f))
-                 (anchor   (%format-frame-anchor led sa shadow))
-                 (frame    (certified-temporal-frame sa gate-src delta-sup rebase? shadow cnl led)))
+                 (anchor   (%format-frame-anchor led sa shadow swa-rel?))
+                 (frame    (certified-temporal-frame sa gate-src delta-sup rebase? shadow cnl swa-rel? led)))
             (if (or (null? base-msgs) (fx= (string-length anchor) 0)
                     (not (equal? (%msg-role last-m) "user")))
               (values frame base-msgs base-msgs)
@@ -464,6 +534,7 @@
           ("gate_source" (symbol->string fr.gate-source))
           ("delta_supersessions" fr.delta-supersessions)
           ("supersede_rebase" fr.rebase-recommended?)
+          ("swa_frontier_relay" fr.swa-frontier-relay?)
           ("hypothetical_shadow_count" (length fr.hypothetical-shadow))
           ("zero_gpu_cnl_ready" (string? fr.zero-gpu-audit-cnl)))))
 
@@ -472,7 +543,7 @@
                                       (compact-threshold : :fixnum := +DEFAULT-COMPACT-THRESHOLD-TURNS+)
                                       (recent-window : :fixnum := +DEFAULT-RECENT-WINDOW-TURNS+))
   (let-values (((frame aug-msgs base-msgs)
-                (context-ledger-prepare-frame msgs EmmuGdnTrajectoryPolicy. compact-threshold recent-window)))
+                (context-ledger-prepare-frame msgs DelcSplitMerkleHybridPolicy. compact-threshold recent-window)))
     (values aug-msgs base-msgs (certified-temporal-frame-ledger frame))))
 
 (def (context-ledger-telemetry-hash (led : context-ledger-state))

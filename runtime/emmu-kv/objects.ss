@@ -35,12 +35,12 @@
   EmmuKvLinearChain.
   EmmuKvBranchingTree.
   EmmuKvCausalGovernedTree.
-  ;; Dual-Track Temporal Causality EMMU-KV Policy Prototypes (Star-Root vs GDN/SWA Trajectory)
-  EmmuTrackPolicyContract
-  EmmuTrackPolicyBase.
-  EmmuStarRootDecisionPolicy.
-  EmmuGdnTrajectoryPolicy.
-  EmmuSwaTrajectoryPolicy.
+  ;; DELC-GraphKV Epistemic MMU Policy Prototypes (`REQ-DELC-1..6`)
+  DelcGraphKvPolicyContract
+  DelcGraphKvBase.
+  DelcSplitMerkleHybridPolicy.
+  DelcSymbolicEscapePolicy.
+  DelcSuperpositionJtmsPolicy.
   emmu-kv-policy-override
   make-emmu-kv-tree
   emmu-kv-tree-reset!
@@ -125,64 +125,60 @@
   (.+ base-proto (json-proto-text EmmuKvPolicyContract json-str)))
 
 ;; ============================================================================
-;; Dual-Track Temporal Causality EMMU-KV Policy Prototypes
+;; DELC-GraphKV Epistemic MMU Policy Prototypes (`REQ-DELC-1..6`)
 ;; ============================================================================
-;; Separates Decision-Head Markov Cross-Section (`EmmuStarRootDecisionPolicy.`,
-;; pinned `Slot_0` star-root, zero chitchat accumulation, bounded micro-window)
-;; from Generative Trajectory Continuity (`EmmuGdnTrajectoryPolicy.` for Qwen/OpenJEV
-;; with `Supersede-Mass` GDN flush vs `EmmuSwaTrajectoryPolicy.` for Gemma-4 with
-;; SWA frontier axiom relay + `Supersede-Mass` rebase).
+;; Permanently abolishes 1D passive token-prefix caching (vLLM/SGLang Radix) in
+;; favor of Split-Merkle `H_spine`/`H_dirty` graph addressing, Ascent Datalog
+;; `dead_override`/`pic_eligible` surgical DRed, Four-Phase Thermodynamic
+;; Condensation (`Plasma -> Liquid -> Crystalline -> Phase-4 Symbolic Escape`
+;; at 0 GPU FLOPs), 128-bit `ghost-sig` resonance recall, and Verification-Work
+;; shadow pricing.
 
-(define-type EmmuTrackPolicyContract
+(define-type DelcGraphKvPolicyContract
   (Record
-   track-name:              [String]
-   topology:                [String]   ;; "star-root" | "gdn-trajectory" | "swa-trajectory"
-   accumulate-history?:     [Bool]
-   pin-star-root?:          [Bool]
-   max-micro-window-tokens: [Integer]
+   policy-name:             [String]
+   uses-1d-radix-prefix?:   [Bool]
+   split-merkle-h-spine?:   [Bool]
+   ascent-graph-dred?:      [Bool]
+   symbolic-escape-phase4?: [Bool]
+   ghost-scan-max-hamming:  [Integer]
+   ast-bridge-cap-pct:      [Integer]
+   drift-tau-safe-bp:       [Integer]
+   nsr-target-pct:          [Integer]
    milestone-k-max:         [Integer]
    supersede-mass-rebase:   [Integer]
    swa-frontier-relay-pct:  [Integer]))
 
-(.def EmmuTrackPolicyBase.
-  track-name:              "emmu-track-base"
-  topology:                "gdn-trajectory"
-  accumulate-history?:     #t
-  pin-star-root?:          #f
-  max-micro-window-tokens: 256
+(.def DelcGraphKvBase.
+  policy-name:             "delc-graph-kv-base"
+  uses-1d-radix-prefix?:   #f
+  split-merkle-h-spine?:   #t
+  ascent-graph-dred?:      #t
+  symbolic-escape-phase4?: #t
+  ghost-scan-max-hamming:  52
+  ast-bridge-cap-pct:      8
+  drift-tau-safe-bp:       500
+  nsr-target-pct:          85
   milestone-k-max:         8
   supersede-mass-rebase:   2
   swa-frontier-relay-pct:  0)
 
-;; Track 1 (Decision Model — e.g. OpenJEV-4B Decision Head):
-;; Pinned Star-Root in `PinProtectedLruPolicy.`, bounded micro-window (<= 256 tok),
-;; zero multi-turn chitchat accumulation!
-(.def (EmmuStarRootDecisionPolicy. @ [EmmuTrackPolicyBase.])
-  track-name:              "emmu-star-root-decision"
-  topology:                "star-root"
-  accumulate-history?:     #f
-  pin-star-root?:          #t
-  max-micro-window-tokens: 256
-  milestone-k-max:         1
-  supersede-mass-rebase:   1)
+;; Pillar 1+2: Split-Merkle Hybrid GDN+GQA Graph Policy (`REQ-DELC-1`, `REQ-DELC-2`)
+(.def (DelcSplitMerkleHybridPolicy. @ [DelcGraphKvBase.])
+  policy-name:             "delc-split-merkle-hybrid"
+  uses-1d-radix-prefix?:   #f
+  ast-bridge-cap-pct:      8)
 
-;; Track 2A (Hybrid GDN+GQA Generative Models — e.g. Qwen / OpenJEV):
-;; Monotonic prefix reuse within epoch + `Supersede-Mass >= 2` immediate GDN flush!
-(.def (EmmuGdnTrajectoryPolicy. @ [EmmuTrackPolicyBase.])
-  track-name:              "emmu-gdn-trajectory"
-  topology:                "gdn-trajectory"
-  accumulate-history?:     #t
-  pin-star-root?:          #f
-  milestone-k-max:         8
-  supersede-mass-rebase:   2)
+;; Pillar 4+5: Aggressive Phase-4 Symbolic Escape & Post-Bandwidth NSR Policy (`REQ-DELC-4`, `REQ-DELC-5`)
+(.def (DelcSymbolicEscapePolicy. @ [DelcGraphKvBase.])
+  policy-name:             "delc-symbolic-escape-post-bandwidth"
+  uses-1d-radix-prefix?:   #f
+  symbolic-escape-phase4?: #t
+  ghost-scan-max-hamming:  56
+  nsr-target-pct:          90)
 
-;; Track 2B (Sliding-Window SWA+Global GQA Generative Models — e.g. Gemma-4):
-;; SWA frontier ACTIVE-ledger relay at 70% window + `Supersede-Mass >= 2` rebase!
-(.def (EmmuSwaTrajectoryPolicy. @ [EmmuTrackPolicyBase.])
-  track-name:              "emmu-swa-trajectory"
-  topology:                "swa-trajectory"
-  accumulate-history?:     #t
-  pin-star-root?:          #f
-  milestone-k-max:         8
-  supersede-mass-rebase:   2
-  swa-frontier-relay-pct:  70)
+;; Pillar 3: Ascent x Dusa 2-Bit Superposition & PosBool JTMS Policy (`REQ-DELC-3`)
+(.def (DelcSuperpositionJtmsPolicy. @ [DelcGraphKvBase.])
+  policy-name:             "delc-superposition-jtms"
+  uses-1d-radix-prefix?:   #f
+  drift-tau-safe-bp:       500)
