@@ -51,7 +51,8 @@
                epistemic-decision-collapse: [AlgorithmContract]
                proof-carrying-skill-cartridge: [AlgorithmContract]
                epistemic-decision-packstore: [AlgorithmContract]
-               reversible-epistemic-continuation: [AlgorithmContract])
+               reversible-epistemic-continuation: [AlgorithmContract]
+               byzantine-epistemic-mesh: [AlgorithmContract])
        identity: 'std/algorithms-prototypes
        sealed: #t))
 

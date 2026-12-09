@@ -57,7 +57,8 @@
       +epistemic-decision-collapse
       +proof-carrying-skill-cartridge
       +epistemic-decision-packstore
-      +reversible-epistemic-continuation)
+      +reversible-epistemic-continuation
+      +byzantine-epistemic-mesh)
 
   ;; ── 3-Axis Orthogonal Profile Registry (exec.*, tiering.*, assurance.*) ──
   :load-modules "./profiles"

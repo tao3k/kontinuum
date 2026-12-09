@@ -37,7 +37,8 @@
         (only-in "epistemic-decision-collapse.ss" EpistemicDecisionCollapseEngine.)
         (only-in "proof-carrying-skill-cartridge.ss" ProofCarryingSkillCartridgeEngine.)
         (only-in "epistemic-decision-packstore.ss" EpistemicDecisionPackStore.)
-        (only-in "reversible-epistemic-continuation.ss" ReversibleContinuationEngine.))
+        (only-in "reversible-epistemic-continuation.ss" ReversibleContinuationEngine.)
+        (only-in "byzantine-epistemic-mesh.ss" ByzantineEpistemicMeshEngine.))
 
 (export
   SmoothRooflineOptimizer.
@@ -75,4 +76,5 @@
   EpistemicDecisionCollapseEngine.
   ProofCarryingSkillCartridgeEngine.
   EpistemicDecisionPackStore.
-  ReversibleContinuationEngine.)
+  ReversibleContinuationEngine.
+  ByzantineEpistemicMeshEngine.)

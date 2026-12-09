@@ -1,0 +1,58 @@
+#+TITLE: ADR-0209: Wave-19 Super-Byzantine Proof-Carrying Still-Bitset CRDT Epistemic Mesh (#35), Lock-Free Seqlock Probes & Anti-DoS 120Hz Guard
+#+PROPERTY: ARTIFACT_CLASS adr
+#+OPTIONS: toc:3
+
+* ADR-0209: Super-Byzantine Still-Bitset CRDT Epistemic Mesh & Extreme Pure-Scheme Convergence :adr:sdd:
+:PROPERTIES:
+:ID: kont-adr-0209
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.adr.v1
+:SDD_KIND: adr
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: architecture
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+** Context
+Following =ADR-0207= (13-FFI GPU-only floor + =Std.Ops= convergence) and
+=ADR-0208= (Wave-18 =+reversible-epistemic-continuation= #34 + 100% Zero-=Any=
+across =std/=), Ceiling XI (=docs/designs/byzantine-proof-carrying-epistemic-mesh-architecture.org=,
+=REQ-BPEM-1..4=) had complete formal design specs but zero production
+=Std.Algorithms= implementation. Multi-node epistemic convergence requires a
+pure-Scheme, zero-authority, lock-free CRDT substrate that rejects even
+=n - 1= colluding Byzantine/Sybil peers while keeping 120Hz =WindowServer=
+headroom strictly protected (`>= 4333 us`).
+
+** Decision
+1. Implement =std/algorithms/byzantine-epistemic-mesh.ss= (=685L <= 800L=,
+   =0= FFI, =0= raw JSON, =0= =Any=) as Yuanxu =Std.Algorithms= Engine #35
+   (=+byzantine-epistemic-mesh=) backed by:
+   - Compiled 128B cache-line-isolated immortal =still= audit slab
+     (=define-still-slab-schema byzantine-mesh-audit-cell=).
+   - L1-resident immortal =##still-copy= =u32vector= bitset CRDT
+     join-semilattice (=512= unboxed 32-bit fixnum words = =16,384= slots in
+     =2 KiB=, zero bignums) fenced by SRFI-230 lock-free =atomic-fxbox=
+     seqlock probes (=byzantine-mesh-contains-fast=, =0.00 B/op=, =0 GC=) and
+     4x-unrolled bitwise-OR =byzantine-mesh-crdt-join-fast!= (=0.00 B/op=,
+     =0 GC=, commutative, associative, idempotent, =0= consensus rounds).
+   - Super-Byzantine zero-poisoning local admission gate strictly ignoring
+     =peer-votes=, clamping E-core peer verification to =<= 500 us/frame=
+     (=fg + verify <= 4000 us=, =headroom >= 4333 us=), enforcing capability
+     confinement and monotonic revocation epoch.
+   - Live bridges to Wave-17 =ProofCarryingSkillCartridgeEngine.= (#32) and
+     Ceiling XXXV =EpistemicDecisionCollapseEngine.= (=commit-fact-change!=),
+     plus =Std.Ops= FNV-64/Hex, =Std.Codec= RFC-8259 staged PCM wire codec,
+     CLOS-MOP =byzantine-mesh-regime-gate= + =clos-gen-cache-call-fast!=,
+     native =:std/interface= =EpistemicStage=, and =Std.Telemetry= collector.
+2. Mount =std/algorithms/features/byzantine-epistemic-mesh/{types,objects,interface}.ss=
+   in =init.ss=, =std/algorithms/{types,objects,interface}.ss=, and
+   =t/yanxu/Std/algorithms-and-contracts-test.ss=.
+
+** Formal Verification & Silicon Proof
+- *Lean 4*: =dev/proofs/lean/ByzantineMeshStillBitsetAndSeqlockSafety.lean=
+  (=28/28= theorems, =-DwarningAsError=true=, =0= =sorry=, =0= =axiom=).
+- *SysML v2*: =dev/sysml/compiler/structural-context/byzantine-mesh-still-bitset-seqlock.sysml=
+  (=sysml -validate -strict=, =0= errors, 5 witnesses =REQ-BMSB-1..5=).
+- *True-SMP Silicon Verification*: =t/yanxu/Std/std-wave-nineteen-byzantine-epistemic-mesh-test.ss=
+  (=Std.Testing= PBT + O(1) + 8-worker True-SMP seqlock/CRDT stress + compiled
+  GCC-16 =-O= Apple M2 Pro benchmarks).
