@@ -9,7 +9,8 @@
 ;;; is handled lazily on demand inside the GPU hardware actuator via
 ;;; `c-kont-gpu-dev-bind-file-range`.
 
-(import (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
+(import :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  +gguf-magic+ gguf-scalar-bytes
                  u8-ref-u32-le u8-ref-u64-le u8-ref-f32-le
                  str-prefix? str-find-sub)
@@ -346,7 +347,7 @@
          (if (or (not port) (> (+ off n-bytes) (gguf-file-shard-fsize sh)))
            -4
            (let ((mu (gguf-file-shard-mu sh)))
-             (mutex-lock! mu)
-             (let ((ok (with-catch (lambda (_) #f) (lambda () (%read-exact! port off dst-u8 n-bytes)))))
-               (mutex-unlock! mu)
+             (let ((ok (with-owned-mutex-wait mu
+                         (with-catch (lambda (_) #f)
+                           (lambda () (%read-exact! port off dst-u8 n-bytes))))))
                (if ok 0 -5)))))))))

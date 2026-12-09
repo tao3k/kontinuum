@@ -28,4 +28,4 @@
         resolve-decode-strategy
         estimate-decode-roofline
         run-decode-lossless-parity-check))
-  features: (.o))
+  features: '(speculative-draft))

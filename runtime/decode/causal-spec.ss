@@ -18,7 +18,9 @@
 ;;;      - Packs `causal_active ∪ must_pin` into a 512-bit `u64vector` (8 words) for
 ;;;        EMMU-KV GPU dispatch plans.
 
-(import :gerbil-ascent/program/api)
+(import :std/sync/atomic
+        :std/sync/mutex-guard
+        :gerbil-ascent/program/api)
 
 (export
   (struct-out causal-spec-tree-cert)
@@ -91,17 +93,16 @@
    (limits 256 4096 16384)))
 
 (def %spec-tree-ascent-mu (make-mutex 'kont-spec-tree-ascent))
-(def %spec-tree-ascent-prog #f)
+(def %spec-tree-ascent-prog-box (make-atomic-box #f))
 (def %spec-tree-cert-cache (make-hash-table))
 
 (def (%get-spec-tree-ascent-prog)
-  (or %spec-tree-ascent-prog
-      (begin
-        (mutex-lock! %spec-tree-ascent-mu)
-        (let ((p (or %spec-tree-ascent-prog (%make-spec-tree-ascent-program))))
-          (set! %spec-tree-ascent-prog p)
-          (mutex-unlock! %spec-tree-ascent-mu)
-          p))))
+  (or (atomic-box-ref %spec-tree-ascent-prog-box (memory-order acquire))
+      (with-owned-mutex-wait %spec-tree-ascent-mu
+        (or (atomic-box-ref %spec-tree-ascent-prog-box (memory-order acquire))
+            (let ((p (%make-spec-tree-ascent-program)))
+              (atomic-box-set! %spec-tree-ascent-prog-box p (memory-order release))
+              p)))))
 
 (def (%spec-tree-topo-key parents-s32 n retracted-list)
   (let lp ((i 0) (acc (list retracted-list)))
@@ -119,11 +120,8 @@
          (key (and (> n 0) (= (s32vector-ref parents-s32 0) -1)
                    (%spec-tree-topo-key parents-s32 n retracted-list)))
          (hit (and key
-                   (begin
-                     (mutex-lock! %spec-tree-ascent-mu)
-                     (let ((v (hash-get %spec-tree-cert-cache key)))
-                       (mutex-unlock! %spec-tree-ascent-mu)
-                       v)))))
+                   (with-owned-mutex-wait %spec-tree-ascent-mu
+                     (hash-get %spec-tree-cert-cache key)))))
     (if hit
       hit
       (let* ((masks  (make-u64vector (max 1 n) 0))
@@ -178,11 +176,10 @@
                              (and (null? cycles) topo-ok?)
                              n cycles retracted masks depths)))
                 (when (and key (causal-spec-tree-cert-ok? cert))
-                  (mutex-lock! %spec-tree-ascent-mu)
-                  (when (>= (hash-length %spec-tree-cert-cache) 512)
-                    (hash-clear! %spec-tree-cert-cache))
-                  (hash-put! %spec-tree-cert-cache key cert)
-                  (mutex-unlock! %spec-tree-ascent-mu))
+                  (with-owned-mutex-wait %spec-tree-ascent-mu
+                    (when (>= (hash-length %spec-tree-cert-cache) 512)
+                      (hash-clear! %spec-tree-cert-cache))
+                    (hash-put! %spec-tree-cert-cache key cert)))
                 cert))))))))
 
 ;; -------------------------------------------------------------------------

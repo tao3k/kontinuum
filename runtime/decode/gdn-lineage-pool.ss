@@ -19,7 +19,8 @@
 ;;;
 ;;; 100% pure Gerbil/Gambit Scheme over `device-program.ss` — ZERO direct C/FFI.
 
-(import (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops pack-gpu-blit-copy-256b!)
+(import :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops pack-gpu-blit-copy-256b!)
         :tao3k/kontinuum/runtime/decode/device-program)
 
 (export
@@ -107,9 +108,8 @@
     0))
 
 (defrule (%with-pool-lock mu thunk)
-  (begin
-    (mutex-lock! mu)
-    (try (thunk) (finally (mutex-unlock! mu)))))
+  (with-owned-mutex-wait mu
+    (thunk)))
 
 ;; Drain all pending async tickets on this pool.
 (def (gdn-pool-drain-tickets! pool)

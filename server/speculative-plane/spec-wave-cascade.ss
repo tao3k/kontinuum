@@ -16,7 +16,10 @@
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :std/sync/atomic
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
+        :std/sync/atomic
+        :std/sync/mutex-guard
+        :tao3k/kontinuum/runtime/decode/speculative-draft-engine
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
@@ -35,14 +38,23 @@
         spec-cascade-propose-drafts!
         spec-cascade-propose-wave-smp!)
 
-(def *live-smt-mu* (make-mutex 'kont-live-smt))
-(def *live-smt-idx* #f)
+(def *live-smt-slot*       (create-spec-lease-slot 'kont-live-smt))
+(def *commit-trace-mu*     (make-mutex 'kont-smt-commit-buf))
+(def *commit-trace-u32*    (make-u32vector 20 0))
 (def *cascade-slab-pool-mu* (make-mutex 'kont-cascade-slab-pool))
-(def *cascade-slab-pool* #f)
+(def *cascade-slab-pool-box* (make-atomic-box #f))
 (def *spec-memo-hits* (make-atomic-fxbox 0))
 (def *spec-chained-waves* (make-atomic-fxbox 0))
 (def *spec-chained-tokens* (make-atomic-fxbox 0))
 (def *spec-smp-cascade-waves* (make-atomic-fxbox 0))
+
+(def (%open-live-smt-index!)
+  (open-spec-memo-index! cap-traces: 1024 max-trace-len: 512))
+
+(def (%close-live-smt-index! cur) => :void
+  (when (spec-memo-index? cur)
+    (close-spec-memo-index! (:- cur spec-memo-index)))
+  (void))
 
 (def (spec-memo-hits-count) => :fixnum
   (atomic-fxbox-ref *spec-memo-hits* (memory-order acquire)))
@@ -57,40 +69,25 @@
   (atomic-fxbox-ref *spec-smp-cascade-waves* (memory-order acquire)))
 
 (def (ensure-cascade-slab-pool!) => worker-slab-pool
-  (let ((cur *cascade-slab-pool*))
+  (let ((cur (atomic-box-ref *cascade-slab-pool-box* (memory-order acquire))))
     (if (worker-slab-pool? cur)
       (:- cur worker-slab-pool)
-      (begin
-        (mutex-lock! *cascade-slab-pool-mu*)
-        (let ((cur2 *cascade-slab-pool*))
-          (if (worker-slab-pool? cur2)
-            (begin (mutex-unlock! *cascade-slab-pool-mu*) (:- cur2 worker-slab-pool))
-            (let ((np (create-worker-slab-pool)))
-              (set! *cascade-slab-pool* np)
-              (mutex-unlock! *cascade-slab-pool-mu*)
-              np)))))))
+      (:-
+        (with-owned-mutex-wait *cascade-slab-pool-mu*
+          (let ((cur2 (atomic-box-ref *cascade-slab-pool-box* (memory-order acquire))))
+            (if (worker-slab-pool? cur2)
+              cur2
+              (let ((np (create-worker-slab-pool)))
+                (atomic-box-set! *cascade-slab-pool-box* np (memory-order release))
+                np))))
+        worker-slab-pool))))
 
 (def (ensure-live-spec-memo-index!) => spec-memo-index
-  (let ((cur *live-smt-idx*))
-    (if (spec-memo-index? cur)
-      (:- cur spec-memo-index)
-      (begin
-        (mutex-lock! *live-smt-mu*)
-        (let ((cur2 *live-smt-idx*))
-          (if (spec-memo-index? cur2)
-            (begin (mutex-unlock! *live-smt-mu*) (:- cur2 spec-memo-index))
-            (let ((ni (open-spec-memo-index! cap-traces: 1024 max-trace-len: 512)))
-              (set! *live-smt-idx* ni)
-              (mutex-unlock! *live-smt-mu*)
-              ni)))))))
+  (:- (spec-lease-slot-ensure-ref! *live-smt-slot* %open-live-smt-index! %close-live-smt-index!)
+      spec-memo-index))
 
 (def (reset-live-spec-memo-index!) => :void
-  (mutex-lock! *live-smt-mu*)
-  (let ((cur *live-smt-idx*))
-    (set! *live-smt-idx* #f)
-    (mutex-unlock! *live-smt-mu*)
-    (when (spec-memo-index? cur)
-      (close-spec-memo-index! (:- cur spec-memo-index))))
+  (spec-lease-slot-clear! *live-smt-slot*)
   (void))
 
 ;; Fill `slab.tail4` with the last 4 tokens of `(hist[0..hlen-1] ++ forced[0..flen-1])`.
@@ -114,27 +111,35 @@
                   (u32vector-set! tail4 k tk)
                   (lp (fx+ k 1)))))))))))
 
-;; Record committed suffix of `(hist[0..hlen-1])` into wait-free seqlock memo-tree.
+;; Record committed suffix of `(hist[0..hlen-1])` into borrow-fenced memo-tree
+;; using a dedicated serialized commit buffer (zero contention on worker slab 0).
 (def (spec-cascade-record-committed! (model-digest : :integer)
                                      (quant-mode : :fixnum)
                                      (hist : :s32vector)
                                      (hlen : :fixnum)) => :boolean
   (if (fx< hlen 5)
     #f
-    (let* ((idx (ensure-live-spec-memo-index!))
-           (slab (worker-slab-pool-ref (ensure-cascade-slab-pool!) 0))
-           (trace-u32 (cascade-worker-slab-trace-u32 slab))
-           (take (fxmin hlen 20))
-           (off (fx- hlen take)))
-      (let lp ((i 0 :- :fixnum)) => :boolean
-        (if (fx>= i take)
-          (spec-memo-record! idx model-digest quant-mode 1 1 trace-u32 take)
-          (let ((tk (s32vector-ref hist (fx+ off i))))
-            (if (fx< tk 0)
-              #f
-              (begin
-                (u32vector-set! trace-u32 i tk)
-                (lp (fx+ i 1))))))))))
+    (:-
+      (spec-lease-slot-ensure-borrow!
+        *live-smt-slot*
+        %open-live-smt-index!
+        %close-live-smt-index!
+        (lambda (idx)
+          (with-owned-mutex-wait *commit-trace-mu*
+            (let* ((trace-u32 *commit-trace-u32*)
+                   (take (fxmin hlen 20))
+                   (off (fx- hlen take)))
+              (let lp ((i 0 :- :fixnum)) => :boolean
+                (if (fx>= i take)
+                  (spec-memo-record! (:- idx spec-memo-index) model-digest quant-mode 1 1 trace-u32 take)
+                  (let ((tk (s32vector-ref hist (fx+ off i))))
+                    (if (fx< tk 0)
+                      #f
+                      (begin
+                        (u32vector-set! trace-u32 i tk)
+                        (lp (fx+ i 1))))))))))
+        (lambda () #f))
+      :boolean)))
 
 ;; Thread-safe per-worker continuation chainer using disjoint `cascade-worker-slab`.
 (def (%chain-continuation-after-forced! (slab : cascade-worker-slab)
@@ -149,15 +154,22 @@
     (if (fx<= rem-w 0)
       flen
       (using (sb slab :- cascade-worker-slab)
-        (let* ((idx (ensure-live-spec-memo-index!))
-               (memo-n
+        (let* ((memo-n
                 (if (%fill-virtual-tail4! sb.tail4 hist hlen out-drafts flen)
-                  (let ((gn (spec-memo-graft-into!
-                              idx model-digest quant-mode sb.tail4
-                              (fxmin rem-w +smt-max-draft+) sb.memo-u32)))
-                    (when (fx> gn 0)
-                      (atomic-fxbox-fetch-add! *spec-memo-hits* 1 (memory-order relaxed)))
-                    gn)
+                  (:-
+                    (spec-lease-slot-ensure-borrow!
+                      *live-smt-slot*
+                      %open-live-smt-index!
+                      %close-live-smt-index!
+                      (lambda (idx)
+                        (let ((gn (spec-memo-graft-into!
+                                    (:- idx spec-memo-index) model-digest quant-mode sb.tail4
+                                    (fxmin rem-w +smt-max-draft+) sb.memo-u32)))
+                          (when (fx> gn 0)
+                            (atomic-fxbox-fetch-add! *spec-memo-hits* 1 (memory-order relaxed)))
+                          gn))
+                      (lambda () 0))
+                    :fixnum)
                   0))
                (cont-n
                 (if (fx> memo-n 0)
@@ -244,17 +256,25 @@
                     (using (sb slab :- cascade-worker-slab)
                       (let ((memo-nw
                              (if (%fill-virtual-tail4! sb.tail4 hist hlen out-drafts 0)
-                               (let ((gn (spec-memo-graft-into!
-                                           (ensure-live-spec-memo-index!)
-                                           model-digest quant-mode sb.tail4
-                                           (fxmin max-w +smt-max-draft+) sb.memo-u32)))
-                                 (when (fx> gn 0)
-                                   (atomic-fxbox-fetch-add! *spec-memo-hits* 1 (memory-order relaxed))
-                                   (let cp ((i 0 :- :fixnum))
-                                     (when (fx< i gn)
-                                       (s32vector-set! out-drafts i (u32vector-ref sb.memo-u32 i))
-                                       (cp (fx+ i 1)))))
-                                 gn)
+                               (:-
+                                 (spec-lease-slot-ensure-borrow!
+                                   *live-smt-slot*
+                                   %open-live-smt-index!
+                                   %close-live-smt-index!
+                                   (lambda (idx)
+                                     (let ((gn (spec-memo-graft-into!
+                                                 (:- idx spec-memo-index)
+                                                 model-digest quant-mode sb.tail4
+                                                 (fxmin max-w +smt-max-draft+) sb.memo-u32)))
+                                       (when (fx> gn 0)
+                                         (atomic-fxbox-fetch-add! *spec-memo-hits* 1 (memory-order relaxed))
+                                         (let cp ((i 0 :- :fixnum))
+                                           (when (fx< i gn)
+                                             (s32vector-set! out-drafts i (u32vector-ref sb.memo-u32 i))
+                                             (cp (fx+ i 1)))))
+                                       gn))
+                                   (lambda () 0))
+                                 :fixnum)
                                0)))
                         (if (fx> memo-nw 0)
                           memo-nw

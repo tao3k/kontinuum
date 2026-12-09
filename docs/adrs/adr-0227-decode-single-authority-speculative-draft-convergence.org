@@ -1,0 +1,76 @@
+#+TITLE: ADR-0227: Single-Authority DecodeEngine Speculative Draft Coordinator & Borrow-Fenced Resource Convergence
+#+DATE: 2026-12-09
+#+STATUS: Accepted
+#+PROPERTIES:
+:SYSML_REQ: REQ-DELC-19, REQ-DECODE-SPECULATIVE-SINGLE-AUTHORITY
+:YUANXU_FEATURE: (decode +speculative-draft)
+:LEAN_PROOF: dev/proofs/lean/SpeculativeDraftCoordinatorSafety.lean
+:QUINT_SPEC: dev/proofs/quint/speculative_draft_coordinator_spec.qnt
+:END:
+
+* Context
+
+`runtime/decode/` (`DecodeEngine`) already stood as the authoritative runtime
+speculative decode module in `init.ss`, yet its `features` slot remained empty
+while `server/speculative-plane/` accumulated 19 raw unguarded mutex sites
+across `draft-provider.ss`, `external-draft.ss`, `spec-wave-cascade.ss`, and
+`self-spec.ss` (alongside 5 raw mutex sites in `runtime/decode/{causal-spec,gdn-lineage-pool,gguf-mmap-store}.ss`).
+
+A Red-Team concurrency and memory-safety audit revealed six concrete failure
+modes:
+1. Native resource Use-After-Free (UAF) and concurrent-swap leaks in
+   `external-draft.ss` (`*ed-ctx*` native `arena`/`engine`/`bctx`/`model`) and
+   `spec-wave-cascade.ss` (`*live-smt-idx*` native `spec-memo-index`), where
+   teardown or reset destroyed handles without draining inflight SMP waves and
+   concurrent attach calls could overwrite and leak a live native context.
+2. Stale-generation external draft provider clobbering across attach/shutdown
+   races without monotonic generation fencing.
+3. Unwind mutex deadlocks across all 24 raw `mutex-lock!` sites, unlocked
+   worker-slab-0 contention during `spec-cascade-record-committed!`, and
+   orphan actor leaks if `ensure-spec-actor-pool!` aborted mid-growth.
+4. Silent cached-length vs physical-KV divergence in `external-draft.ss` when
+   `emmu-seq-fork-prefix` failed under arena pressure.
+5. Non-finite flonum (`NaN`/`+inf.0`) poisoning in adaptive latency EWMA and
+   top-K confidence pruning (`NaN >= p-hi` evaluating false and inflating
+   branch fan-out).
+6. Unbounded or split speculative-draft coordination state duplicated in
+   `server/speculative-plane/` rather than owned under `DecodeEngine`.
+
+* Decision
+
+1. Encode positive SysML v2 single-authority requirement
+   `REQ-DECODE-SPECULATIVE-SINGLE-AUTHORITY` in `project.sysml` and
+   `dev/sysml/system-requirements.sysml`, plus `REQ-DELC-19`
+   (`SingleAuthorityDecodeSpeculativeSafe`, positive witness
+   `p19SingleAuthorityDecodeSpeculative`, and adversarial negative witnesses
+   `n37..n39`) in
+   `dev/sysml/compiler/structural-context/delc-graph-kv-epistemic-backbone.sysml`
+   (`Audit() = true`).
+2. Prove all six adversarial counterexamples and sixteen constructive safety
+   theorems in `dev/proofs/lean/SpeculativeDraftCoordinatorSafety.lean`
+   (22/22 standalone zero-import theorems under `lean -DwarningAsError=true`)
+   and model concurrent interleavings in
+   `dev/proofs/quint/speculative_draft_coordinator_spec.qnt` (3/3 unit runs +
+   100,000 x 60 Rust traces with zero `invAll` violations).
+3. Implement `runtime/decode/speculative-draft-engine.ss` with strict
+   `RUNTIME_IMPORTS_SERVER=0`, zero C/FFI imports, zero raw mutexes, and mount
+   it under Yuanxu Feature `(decode +speculative-draft)`
+   (`DecodeSpeculativeDraftFeatureContract`, `SpeculativeDraftCoordinator.`
+   with tracked CLOS-MOP serving-regime specialization for
+   `ColdNoveltyServingRegime.` and `RecurrentBarrierServingRegime.`).
+4. Converge `server/speculative-plane/{draft-provider,external-draft,spec-wave-cascade,self-spec}.ss`
+   onto `runtime/decode/speculative-draft-engine.ss` and convert the remaining
+   five locks in `runtime/decode/{causal-spec,gdn-lineage-pool,gguf-mmap-store}.ss`
+   to `:std/sync/mutex-guard`, bringing both `runtime/decode/` and
+   `server/speculative-plane/` to zero raw unguarded mutexes.
+
+* Consequences
+
+- Every native `external-draft` context and live `spec-memo-index` swap, clear,
+  or shutdown drains all inflight SMP borrows via Completion barrier to
+  `inflight == 0` before exact-once destruction.
+- Both `runtime/decode/` (21 files) and `server/speculative-plane/` (16 files)
+  achieve zero raw `mutex-lock!`, zero `RUNTIME_IMPORTS_SERVER`, and strict
+  `0-ULP` lossless speculative drafting parity.
+- Serving-plane callers reuse one authoritative `DecodeEngine` feature contract
+  with tracked regime specialization and verified `O(1)` coordination overhead.

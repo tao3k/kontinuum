@@ -11,6 +11,7 @@
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/actor
         :std/sync/atomic
         :std/sync/completion
+        :std/sync/mutex-guard
         :std/sync/threads
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/server/scheduler-plane/serve-types
@@ -136,45 +137,58 @@
 (def %ss-pool-size   0)
 
 (def (ensure-spec-actor-pool! (n-workers : :fixnum := 4))
-  (mutex-lock! %ss-pool-mu)
   (let ((n (fxmax 1 (fxmin 8 n-workers))))
-    (if (and %ss-pool-peers (fx>= %ss-pool-size n))
-      (let ((ps %ss-pool-peers))
-        (mutex-unlock! %ss-pool-mu)
-        ps)
-      (let* ((old-peers %ss-pool-peers)
-             (old-ths   %ss-pool-ths)
-             (old-sz    (if (and old-peers old-ths) %ss-pool-size 0))
-             (peers     (make-vector n #f))
-             (ths       (make-vector n #f)))
-        (let cp ((i 0))
-          (when (fx< i old-sz)
-            (vector-set! peers i (vector-ref old-peers i))
-            (vector-set! ths   i (vector-ref old-ths   i))
-            (cp (fx+ i 1))))
-        (let lp ((i old-sz))
-          (when (fx< i n)
-            (let-values (((p th) (start-spec-actor! 'kont-spec-pool-actor)))
-              (vector-set! peers i p)
-              (vector-set! ths i th))
-            (lp (fx+ i 1))))
-        (set! %ss-pool-peers peers)
-        (set! %ss-pool-ths ths)
-        (set! %ss-pool-size n)
-        (atomic-fxbox-set! %ss-pool-size-box n (memory-order release))
-        (mutex-unlock! %ss-pool-mu)
-        peers))))
+    (with-owned-mutex-wait %ss-pool-mu
+      (if (and %ss-pool-peers (fx>= %ss-pool-size n))
+        %ss-pool-peers
+        (let* ((old-peers %ss-pool-peers)
+               (old-ths   %ss-pool-ths)
+               (old-sz    (if (and old-peers old-ths) %ss-pool-size 0))
+               (peers     (make-vector n #f))
+               (ths       (make-vector n #f))
+               (spawned   old-sz)
+               (committed? #f))
+          (let cp ((i 0))
+            (when (fx< i old-sz)
+              (vector-set! peers i (vector-ref old-peers i))
+              (vector-set! ths   i (vector-ref old-ths   i))
+              (cp (fx+ i 1))))
+          (try
+            (begin
+              (let lp ((i old-sz))
+                (when (fx< i n)
+                  (let-values (((p th) (start-spec-actor! 'kont-spec-pool-actor)))
+                    (vector-set! peers i p)
+                    (vector-set! ths i th)
+                    (set! spawned (fx+ i 1)))
+                  (lp (fx+ i 1))))
+              (set! %ss-pool-peers peers)
+              (set! %ss-pool-ths ths)
+              (set! %ss-pool-size n)
+              (atomic-fxbox-set! %ss-pool-size-box n (memory-order release))
+              (set! committed? #t)
+              peers)
+            (finally
+              ;; Clean up any partially spawned actors on unwind to prevent leaks.
+              (unless committed?
+                (let cl ((i old-sz))
+                  (when (fx< i spawned)
+                    (let ((p (vector-ref peers i))
+                          (t (vector-ref ths i)))
+                      (when p (stop-spec-actor! p t)))
+                    (cl (fx+ i 1))))))))))))
 
 (def (shutdown-spec-actor-pool!) => :void
-  (mutex-lock! %ss-pool-mu)
-  (let ((ps %ss-pool-peers)
-        (ts %ss-pool-ths)
-        (sz %ss-pool-size))
-    (set! %ss-pool-peers #f)
-    (set! %ss-pool-ths #f)
-    (set! %ss-pool-size 0)
-    (atomic-fxbox-set! %ss-pool-size-box 0 (memory-order release))
-    (mutex-unlock! %ss-pool-mu)
+  (let-values (((ps ts sz)
+                (with-owned-mutex-wait %ss-pool-mu
+                  (let ((cur-ps %ss-pool-peers)
+                        (cur-ts %ss-pool-ths)
+                        (cur-sz %ss-pool-size))
+                    (set! %ss-pool-peers #f)
+                    (set! %ss-pool-ths #f)
+                    (set! %ss-pool-size 0)
+                    (atomic-fxbox-set! %ss-pool-size-box 0 (memory-order release))
+                    (values cur-ps cur-ts cur-sz)))))
     (when (and ps ts (fx> sz 0))
       (let lp ((i 0))
         (when (fx< i sz)

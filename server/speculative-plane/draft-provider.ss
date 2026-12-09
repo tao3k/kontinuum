@@ -24,19 +24,19 @@
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :std/sync/atomic
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/decode/speculative-draft-engine
         :tao3k/kontinuum/std/algorithms/lineage-pool
-        :tao3k/kontinuum/std/algorithms/diamond-suffix-salvage
-        :tao3k/kontinuum/std/algorithms/smooth-roofline
-        :tao3k/kontinuum/std/algorithms/epistemic-governor
-        :tao3k/kontinuum/std/algorithms/latent-micro-propagator
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
         :tao3k/kontinuum/server/speculative-plane/spec-tree-actors)
 
 (export (struct-out draft-provider)
+        default-spec-draft-coordinator
         register-external-draft-provider!
+        register-external-draft-provider-with-gen!
         unregister-external-draft-provider!
+        unregister-external-draft-provider-if-gen!
         active-external-draft-provider
         register-frontier-lookahead-hook!
         unregister-frontier-lookahead-hook!
@@ -54,192 +54,60 @@
         draft-provider-telemetry
         reset-draft-provider-metrics!)
 
-;; Pluggable provider descriptor:
-;;   `propose-fn`: `(lambda (st req cur-pos max-w max-b cap) -> (values n-branches drafted-nodes))`
-;;                 appending directly into a caller-supplied `spec-tree-frontier` `f`.
-(defstruct draft-provider
-  ((id         : :symbol)
-   (kind       : :symbol)      ;; 'lineage | 'external | 'mtp | 'topk-tree
-   (propose-fn : :procedure))  ;; (st req cur-pos max-w max-b f) -> (values nb drafted)
-  final: #t)
+;; Single authoritative DecodeEngine speculative draft coordinator instance.
+(def *default-spec-draft-coordinator* (create-speculative-draft-coordinator))
 
-(def *dp-ext-mu*          (make-mutex 'kont-draft-provider-ext))
-(def *dp-ext-provider*    #f)
-(def *dp-lookahead-hook*  #f)
-(def *dp-lookahead-fires* (make-atomic-fxbox 0))
-(def *dp-symbolic-dfa-hits*     (make-atomic-fxbox 0))
-(def *dp-symbolic-dfa-tokens*   (make-atomic-fxbox 0))
-(def *dp-lineage-hits*          (make-atomic-fxbox 0))
-(def *dp-external-hits*         (make-atomic-fxbox 0))
-(def *dp-mtp-hits*              (make-atomic-fxbox 0))
-(def *dp-topk-tree-hits*        (make-atomic-fxbox 0))
-(def *dp-adaptive-k1-waves*     (make-atomic-fxbox 0))
-(def *dp-adaptive-branch-waves* (make-atomic-fxbox 0))
-(def *dp-root-fallbacks*        (make-atomic-fxbox 0))
-(def *dp-drafted-nodes*         (make-atomic-fxbox 0))
-(def *dp-lineage-scratch-waves* (make-atomic-fxbox 0))
-(def *dp-m8-branch-waves*       (make-atomic-fxbox 0))
-(def *dp-hot-suffix-salvages*   (make-atomic-fxbox 0))
-(def *dp-closed-set-l2-hits*    (make-atomic-fxbox 0))
-(def *dp-cold-novelty-bypasses* (make-atomic-fxbox 0))
-(def *dp-l2-ranker-hits*        (make-atomic-fxbox 0))
-(def *dp-l2-ranker-tries*       (make-atomic-fxbox 0))
-(def *dp-l2-ranker-mu*          (make-mutex 'kont-draft-provider-l2-ranker))
-(def *dp-l2-ranker*             (make-latent-propagator-core 32 512 #f))
+(def (default-spec-draft-coordinator) => speculative-draft-coordinator
+  *default-spec-draft-coordinator*)
 
-;; Feed verified tokens into the P-Core L2 closed-set micro-propagator (`0.0 GB/s` DRAM)
-;; and track online break-even hit rate (`hits * c_L3 > tries * c_rank`).
 (def (draft-provider-observe-verified-token! (tok-id : :fixnum)
                                              (proposed-hit? : :boolean := #f)
                                              (was-closed-set-try? : :boolean := #f)) => :void
-  (when was-closed-set-try?
-    (atomic-fxbox-fetch-add! *dp-l2-ranker-tries* 1 (memory-order relaxed))
-    (when proposed-hit?
-      (atomic-fxbox-fetch-add! *dp-l2-ranker-hits* 1 (memory-order relaxed))))
-  (when (fx>= tok-id 0)
-    (mutex-lock! *dp-l2-ranker-mu*)
-    (latent-propagator-observe-verified! *dp-l2-ranker* tok-id #f 0)
-    (mutex-unlock! *dp-l2-ranker-mu*))
-  (void))
+  (spec-draft-observe-verified-token!
+    *default-spec-draft-coordinator* tok-id proposed-hit? was-closed-set-try?))
 
-;; Blue-Team R1 cold-novelty fast-bypass predicate (`< 1 us`, zero serial drafting tax).
 (def (draft-provider-cold-novelty-bypass? (has-dfa? : :boolean)
                                           (fingerprint-known? : :boolean)
                                           (recent-nsr-pct : :fixnum)) => :boolean
-  (cold-novelty-fast-bypass? fingerprint-known? has-dfa? recent-nsr-pct))
+  (spec-draft-cold-novelty-bypass? has-dfa? fingerprint-known? recent-nsr-pct))
 
-;; Rank `2 <= deg <= 16` closed DFA legal candidates using the P-Core L2 micro-propagator
-;; strictly gated by online break-even admission, placing the top-ranked legal token first.
 (def (%dp-rank-closed-set-in-place! (bbuf : :s32vector) (deg : :fixnum)) => :boolean
-  (let ((hits  (atomic-fxbox-ref *dp-l2-ranker-hits* (memory-order acquire)))
-        (tries (atomic-fxbox-ref *dp-l2-ranker-tries* (memory-order acquire))))
-    (if (and (fx>= deg 2) (fx<= deg 16)
-             (or (fx< tries 4) (closed-set-ranker-admitted? hits tries 16000 15)))
-      (begin
-        (mutex-lock! *dp-l2-ranker-mu*)
-        (let-values (((best-tok _top _sec)
-                      (latent-propagator-rank-closed-set *dp-l2-ranker* bbuf deg 0.0 1)))
-          (mutex-unlock! *dp-l2-ranker-mu*)
-          (when (fx>= best-tok 0)
-            (let lp ((i 0))
-              (when (fx< i deg)
-                (if (fx= (s32vector-ref bbuf i) best-tok)
-                  (when (fx> i 0)
-                    (let ((t0 (s32vector-ref bbuf 0)))
-                      (s32vector-set! bbuf 0 best-tok)
-                      (s32vector-set! bbuf i t0)))
-                  (lp (fx+ i 1))))))
-          (atomic-fxbox-fetch-add! *dp-closed-set-l2-hits* 1 (memory-order relaxed))
-          #t))
-      #f)))
+  (spec-draft-rank-closed-set-in-place! *default-spec-draft-coordinator* bbuf deg))
 
-;; 8-slot lock-free CAS scratch pool for zero-alloc multi-branch lineage tree drafting.
-;; Each slot stores #(busy-atomic-fxbox lp-scratch btoks-s32 blens-u32).
-(def +dp-scratch-slots+ 8)
-(def *dp-scratch-pool*
-  (let ((v (make-vector +dp-scratch-slots+ #f)))
-    (let lp ((i 0))
-      (when (fx< i +dp-scratch-slots+)
-        (vector-set! v i
-          (vector (make-atomic-fxbox 0)
-                  (lineage-pool-make-scratch)
-                  (make-s32vector 32 0)
-                  (make-u32vector 4 0)))
-        (lp (fx+ i 1))))
-    v))
-(def *dp-scratch-cursor* (make-atomic-fxbox 0))
-
-(def (%dp-acquire-scratch-slot!)
-  (let ((start (fxand (atomic-fxbox-fetch-add! *dp-scratch-cursor* 1 (memory-order relaxed)) 7)))
-    (let lp ((off 0))
-      (if (fx>= off +dp-scratch-slots+)
-        (values -1 (lineage-pool-make-scratch) (make-s32vector 32 0) (make-u32vector 4 0))
-        (let* ((idx  (fxand (fx+ start off) 7))
-               (slot (vector-ref *dp-scratch-pool* idx))
-               (busy (vector-ref slot 0)))
-          (if (fx= (atomic-fxbox-compare-and-swap! busy 0 1 (memory-order acquire-release)) 0)
-            (values idx (vector-ref slot 1) (vector-ref slot 2) (vector-ref slot 3))
-            (lp (fx+ off 1))))))))
-
-(def (%dp-release-scratch-slot! (idx : :fixnum)) => :void
-  (when (and (fx>= idx 0) (fx< idx +dp-scratch-slots+))
-    (let ((busy (vector-ref (vector-ref *dp-scratch-pool* idx) 0)))
-      (atomic-fxbox-set! busy 0 (memory-order release))))
-  (void))
+(def (register-external-draft-provider-with-gen! (prov : draft-provider)) => :fixnum
+  (spec-draft-register-external-provider! *default-spec-draft-coordinator* prov))
 
 (def (register-external-draft-provider! (prov : draft-provider)) => :void
-  (mutex-lock! *dp-ext-mu*)
-  (set! *dp-ext-provider* prov)
-  (mutex-unlock! *dp-ext-mu*)
+  (spec-draft-register-external-provider! *default-spec-draft-coordinator* prov)
   (void))
 
+(def (unregister-external-draft-provider-if-gen! (expected-gen : :fixnum)) => :boolean
+  (spec-draft-unregister-external-provider! *default-spec-draft-coordinator* expected-gen))
+
 (def (unregister-external-draft-provider!) => :void
-  (mutex-lock! *dp-ext-mu*)
-  (set! *dp-ext-provider* #f)
-  (mutex-unlock! *dp-ext-mu*)
+  (spec-draft-unregister-external-provider! *default-spec-draft-coordinator* -1)
   (void))
 
 (def (active-external-draft-provider)
-  (mutex-lock! *dp-ext-mu*)
-  (let ((p *dp-ext-provider*))
-    (mutex-unlock! *dp-ext-mu*)
-    p))
+  (spec-draft-active-external-provider *default-spec-draft-coordinator*))
 
-;; Lane-B PLE/MoE lookahead hook invoked immediately whenever a speculative
-;; frontier proposes `drafted-nodes > 0`, prefetching cold strata BEFORE GPU verify.
 (def (register-frontier-lookahead-hook! (fn : :procedure)) => :void
-  (mutex-lock! *dp-ext-mu*)
-  (set! *dp-lookahead-hook* fn)
-  (mutex-unlock! *dp-ext-mu*)
+  (spec-draft-register-lookahead-hook! *default-spec-draft-coordinator* fn)
   (void))
 
 (def (unregister-frontier-lookahead-hook!) => :void
-  (mutex-lock! *dp-ext-mu*)
-  (set! *dp-lookahead-hook* #f)
-  (mutex-unlock! *dp-ext-mu*)
-  (void))
+  (spec-draft-unregister-lookahead-hook! *default-spec-draft-coordinator*))
 
 (def (%fire-frontier-lookahead! (f : spec-tree-frontier) (drafted : :fixnum) (prov-id : :symbol)) => :void
-  (when (fx> drafted 0)
-    (mutex-lock! *dp-ext-mu*)
-    (let ((hk *dp-lookahead-hook*))
-      (mutex-unlock! *dp-ext-mu*)
-      (when (procedure? hk)
-        (atomic-fxbox-fetch-add! *dp-lookahead-fires* 1 (memory-order relaxed))
-        (hk f drafted prov-id))))
-  (void))
+  (spec-draft-fire-lookahead! *default-spec-draft-coordinator* f drafted prov-id))
 
 (def (reset-draft-provider-metrics!) => :void
-  (atomic-fxbox-set! *dp-symbolic-dfa-hits* 0 (memory-order release))
-  (atomic-fxbox-set! *dp-symbolic-dfa-tokens* 0 (memory-order release))
-  (atomic-fxbox-set! *dp-lineage-hits* 0 (memory-order release))
-  (atomic-fxbox-set! *dp-external-hits* 0 (memory-order release))
-  (atomic-fxbox-set! *dp-mtp-hits* 0 (memory-order release))
-  (atomic-fxbox-set! *dp-topk-tree-hits* 0 (memory-order release))
-  (atomic-fxbox-set! *dp-adaptive-k1-waves* 0 (memory-order release))
-  (atomic-fxbox-set! *dp-adaptive-branch-waves* 0 (memory-order release))
-  (atomic-fxbox-set! *dp-root-fallbacks* 0 (memory-order release))
-  (atomic-fxbox-set! *dp-drafted-nodes* 0 (memory-order release))
-  (atomic-fxbox-set! *dp-lookahead-fires* 0 (memory-order release))
-  (atomic-fxbox-set! *dp-lineage-scratch-waves* 0 (memory-order release))
-  (atomic-fxbox-set! *dp-m8-branch-waves* 0 (memory-order release))
-  (atomic-fxbox-set! *dp-hot-suffix-salvages* 0 (memory-order release))
-  (atomic-fxbox-set! *dp-closed-set-l2-hits* 0 (memory-order release))
-  (atomic-fxbox-set! *dp-cold-novelty-bypasses* 0 (memory-order release))
-  (atomic-fxbox-set! *dp-l2-ranker-hits* 0 (memory-order release))
-  (atomic-fxbox-set! *dp-l2-ranker-tries* 0 (memory-order release))
-  (void))
+  (spec-draft-reset-metrics! *default-spec-draft-coordinator*))
 
-;; Lean Thm 4 (`Step4AdaptiveDraftLinearFastpathAndMtp.lean`): confidence-adaptive
-;; root branch pruning (`p0 >= p-hi -> 1`, `p0 >= p-mid -> min(2, max-b)`, else `max-b`).
 (def (adaptive-topk-branch-k (max-b : :fixnum) (p0 : :flonum)
                              (p-mid : :flonum := 0.30) (p-hi : :flonum := 0.55))
   => :fixnum
-  (cond
-    ((fx<= max-b 1) 1)
-    ((>= p0 p-hi) 1)
-    ((>= p0 p-mid) (fxmin 2 max-b))
-    (else max-b)))
+  (spec-draft-adaptive-topk-branch-k max-b p0 p-mid p-hi))
 
 ;; Tier 2b: Native zero-extra-model-RAM `MTPHead` linear draft projector.
 (def (propose-mtp-head-frontier! model (root-tok : :fixnum) (max-w : :fixnum)
@@ -341,7 +209,8 @@
          (bridge (if (post-bandwidth-live-bridge? br) br (default-post-bandwidth-live-bridge))))
     (if (fx<= hlen 1)
       (values 0 0)
-      (let-values (((sidx scratch btoks blens) (%dp-acquire-scratch-slot!)))
+      (spec-draft-with-scratch-slot *default-spec-draft-coordinator*
+        (lambda (scratch btoks blens)
         (let ((added 0)
               (nb 0)
               (m8-ep -1))
@@ -349,9 +218,9 @@
             void
             (lambda ()
               (set! m8-ep (post-bandwidth-spec-branch-fork! bridge mb))
-              (atomic-fxbox-fetch-add! *dp-lineage-scratch-waves* 1 (memory-order relaxed))
+              (spec-draft-record-metric! *default-spec-draft-coordinator* 'lineage-scratch-waves 1)
               (when (fx>= m8-ep 0)
-                (atomic-fxbox-fetch-add! *dp-m8-branch-waves* 1 (memory-order relaxed)))
+                (spec-draft-record-metric! *default-spec-draft-coordinator* 'isolation-branch-waves 1))
               (set! nb (lineage-pool-propose-tree-scratch!
                          pool lkey hbuf hlen mw 2 mb btoks blens scratch))
               (let blp ((b 0))
@@ -368,8 +237,8 @@
             (lambda ()
               (when (fx>= m8-ep 0)
                 (post-bandwidth-spec-branch-finish! bridge m8-ep mb (fx> added 0) (fxmax 1 nb)))
-              (%dp-release-scratch-slot! sidx)))
-          (values (if (fx> added 0) nb 0) added))))))
+              (void)))
+          (values (if (fx> added 0) nb 0) added)))))))
 
 (def (propose-lineage-tree-frontier! (req : gen-req) (max-w : :fixnum)
                                      (max-b : :fixnum) (f : spec-tree-frontier))
@@ -387,11 +256,9 @@
                                             (max-seq : :fixnum)
                                             (max-graft : :fixnum := 8)
                                             (wave-epoch : :fixnum := 0))
-  (let* ((rec  (capture-hot-suffix draft-tokens reject-idx target-tok spine-pos-before wave-epoch))
-         (plan (plan-hot-suffix-graft rec anchor-pos max-seq max-graft #t #f 0.95 #f 0)))
-    (when (fx> (salvage-graft-plan-draft-steps-saved plan) 0)
-      (atomic-fxbox-fetch-add! *dp-hot-suffix-salvages* 1 (memory-order relaxed)))
-    plan))
+  (spec-draft-salvage-rejected-suffix-zero-ulp
+    *default-spec-draft-coordinator*
+    draft-tokens reject-idx target-tok spine-pos-before anchor-pos max-seq max-graft wave-epoch))
 
 ;; 2. Zero-Extra-RAM Cold `SelfSpecTopKTree` Provider (T=1 logits -> K branches x depth D).
 ;;    - Uses O(1) COW forks (fail-closed `dynamic-wind` restoring `loop_passes` and releasing
@@ -447,7 +314,7 @@
                     ;;   - K_eff >= 2: coalesced B=n-branches greedy expansion via O(1) COW forks.
                     (cond
                       ((fx= n-branches 1)
-                       (atomic-fxbox-fetch-add! *dp-adaptive-k1-waves* 1 (memory-order relaxed))
+                       (spec-draft-record-metric! *default-spec-draft-coordinator* 'adaptive-k1-waves 1)
                        (when (fx> d-req 1)
                          (let dlp1 ((d 1) (par (s32vector-ref bnodes 0)) (tok (s32vector-ref btoks 0)))
                            (when (fx< d d-req)
@@ -461,7 +328,7 @@
                                        (set! added (fx+ added 1))
                                        (dlp1 (fx+ d 1) nid nt))))))))))
                       ((and (fx> n-branches 1) (fx> d-req 1))
-                       (atomic-fxbox-fetch-add! *dp-adaptive-branch-waves* 1 (memory-order relaxed))
+                       (spec-draft-record-metric! *default-spec-draft-coordinator* 'adaptive-branch-waves 1)
                        (let ((fk-ok? #t))
                          (let flp ((b 0))
                            (when (and fk-ok? (fx< b n-branches))
@@ -522,27 +389,23 @@
               (set! root-fork #f))))
         (values n-branches added)))))
 
-;; Post-Bandwidth Dual-Constraint 120Hz VSync Tree-Width Clamp (`W <= 16`, `<= 1500 us`).
 (def (draft-provider-vsync-width-cap (req-w : :fixnum) (per-tok-us : :fixnum := 90)) => :fixnum
-  (if (fx<= req-w 0)
-    0
-    (vsync-tree-width-clamp req-w (fxmax 1 per-tok-us))))
+  (spec-draft-vsync-width-cap req-w per-tok-us))
 
-;; Canonical pluggable provider chain (Step2DraftProviderMixedDepthMoe.lean Thm 1,
-;; Post-Bandwidth ADR-0192 VSync-clamped `W <= 16`):
-;;   Symbolic-DFA (Tier 0) -> LineageSuffix (Tier 1) -> External/MTP -> SelfSpecTopKTree -> root-only.
-;; Returns `(values frontier n-branches exact-drafted-nodes provider-id)`.
+;; Priority-ordered frontier provider chain delegating registry & telemetry to
+;; single-authority `runtime/decode/speculative-draft-engine`.
 (def (draft-provider-propose-frontier! (st : server-state) (req : gen-req)
                                        (cur-pos : :fixnum) (max-w0 : :fixnum)
                                        (eos : :fixnum) (det : :fixnum)
                                        (max-b : :fixnum := 3))
   (using ((s st :- server-state)
           (r req :- gen-req))
-    (let* ((max-w (draft-provider-vsync-width-cap max-w0 90))
+    (let* ((coord *default-spec-draft-coordinator*)
+           (max-w (draft-provider-vsync-width-cap max-w0 90))
            (cap (fxmin +spec-tree-max-nodes+ (fxmax 2 (fx+ 1 (fx* max-b max-w)))))
            (f (create-spec-tree-frontier r.last-tok cap))
            (V (if s.model (c-kont-model-vocab-size s.model) 0)))
-      ;; Tier 0.5 / 1.5 (ADR-0073 Planes A & C): 0-ms Symbolic Byte-DFA Jump-Forward & Fan-Out Tree
+      ;; Tier 0.5 / 1.5: 0-ms Symbolic Byte-DFA Jump-Forward & Fan-Out Tree
       (let-values (((nb-d dr-d)
                     (if (and r.dfa s.tok (fx> V 0) (fx>= r.dfa-state 0))
                       (propose-symbolic-dfa-tree-frontier!
@@ -550,17 +413,17 @@
                       (values 0 0))))
         (if (fx> dr-d 0)
           (begin
-            (atomic-fxbox-fetch-add! *dp-symbolic-dfa-hits* 1 (memory-order relaxed))
-            (atomic-fxbox-fetch-add! *dp-symbolic-dfa-tokens* dr-d (memory-order relaxed))
-            (atomic-fxbox-fetch-add! *dp-drafted-nodes* dr-d (memory-order relaxed))
+            (spec-draft-record-metric! coord 'symbolic-dfa-hits 1)
+            (spec-draft-record-metric! coord 'symbolic-dfa-tokens dr-d)
+            (spec-draft-record-metric! coord 'drafted-nodes dr-d)
             (%fire-frontier-lookahead! f dr-d 'symbolic-dfa-jump-forward)
             (values f nb-d dr-d 'symbolic-dfa-jump-forward))
           ;; Tier 1: 0-ms Warm Lineage Suffix Tree
           (let-values (((nb-l dr-l) (propose-lineage-tree-frontier! req max-w max-b f)))
             (if (fx> dr-l 0)
               (begin
-                (atomic-fxbox-fetch-add! *dp-lineage-hits* 1 (memory-order relaxed))
-                (atomic-fxbox-fetch-add! *dp-drafted-nodes* dr-l (memory-order relaxed))
+                (spec-draft-record-metric! coord 'lineage-hits 1)
+                (spec-draft-record-metric! coord 'drafted-nodes dr-l)
                 (%fire-frontier-lookahead! f dr-l 'lineage)
                 (values f nb-l dr-l 'lineage))
               ;; Tier 2: Pluggable ExternalTinyDraft / native MTPHead
@@ -572,8 +435,8 @@
                                 (values 0 0))))
                   (if (fx> dr-e 0)
                     (begin
-                      (atomic-fxbox-fetch-add! *dp-external-hits* 1 (memory-order relaxed))
-                      (atomic-fxbox-fetch-add! *dp-drafted-nodes* dr-e (memory-order relaxed))
+                      (spec-draft-record-metric! coord 'external-hits 1)
+                      (spec-draft-record-metric! coord 'drafted-nodes dr-e)
                       (let ((eid (using (ep ext :- draft-provider) ep.id)))
                         (%fire-frontier-lookahead! f dr-e eid)
                         (values f nb-e dr-e eid)))
@@ -585,8 +448,8 @@
                                     (values 0 0))))
                       (if (fx> dr-m 0)
                         (begin
-                          (atomic-fxbox-fetch-add! *dp-mtp-hits* 1 (memory-order relaxed))
-                          (atomic-fxbox-fetch-add! *dp-drafted-nodes* dr-m (memory-order relaxed))
+                          (spec-draft-record-metric! coord 'mtp-hits 1)
+                          (spec-draft-record-metric! coord 'drafted-nodes dr-m)
                           (%fire-frontier-lookahead! f dr-m 'mtp-head)
                           (values f nb-m dr-m 'mtp-head))
                         ;; Tier 3: Cold zero-extra-RAM SelfSpecTopKTree (only when room >= 1 & Looped T > 1)
@@ -604,34 +467,16 @@
                                         (values 0 0))))
                           (if (fx> dr-t 0)
                             (begin
-                              (atomic-fxbox-fetch-add! *dp-topk-tree-hits* 1 (memory-order relaxed))
-                              (atomic-fxbox-fetch-add! *dp-drafted-nodes* dr-t (memory-order relaxed))
+                              (spec-draft-record-metric! coord 'topk-tree-hits 1)
+                              (spec-draft-record-metric! coord 'drafted-nodes dr-t)
                               (%fire-frontier-lookahead! f dr-t 'self-spec-topk-tree)
                               (values f nb-t dr-t 'self-spec-topk-tree))
                             (begin
                               (when (and (not r.dfa)
                                          (draft-provider-cold-novelty-bypass? #f #f 0))
-                                (atomic-fxbox-fetch-add! *dp-cold-novelty-bypasses* 1 (memory-order relaxed)))
-                              (atomic-fxbox-fetch-add! *dp-root-fallbacks* 1 (memory-order relaxed))
+                                (spec-draft-record-metric! coord 'cold-novelty-bypasses 1))
+                              (spec-draft-record-metric! coord 'root-fallbacks 1)
                               (values f 0 0 'root-only))))))))))))))))
 
 (def (draft-provider-telemetry)
-  (let ((ext (active-external-draft-provider)))
-    (hash ("hot_path_wired"        #t)
-          ("symbolic_dfa_hits"     (atomic-fxbox-ref *dp-symbolic-dfa-hits* (memory-order acquire)))
-          ("symbolic_dfa_tokens"   (atomic-fxbox-ref *dp-symbolic-dfa-tokens* (memory-order acquire)))
-          ("lineage_hits"          (atomic-fxbox-ref *dp-lineage-hits* (memory-order acquire)))
-          ("external_hits"         (atomic-fxbox-ref *dp-external-hits* (memory-order acquire)))
-          ("mtp_hits"              (atomic-fxbox-ref *dp-mtp-hits* (memory-order acquire)))
-          ("topk_tree_hits"        (atomic-fxbox-ref *dp-topk-tree-hits* (memory-order acquire)))
-          ("adaptive_k1_waves"     (atomic-fxbox-ref *dp-adaptive-k1-waves* (memory-order acquire)))
-          ("adaptive_branch_waves" (atomic-fxbox-ref *dp-adaptive-branch-waves* (memory-order acquire)))
-          ("root_only_fallbacks"   (atomic-fxbox-ref *dp-root-fallbacks* (memory-order acquire)))
-          ("total_drafted_nodes"   (atomic-fxbox-ref *dp-drafted-nodes* (memory-order acquire)))
-          ("lookahead_hook_fires"  (atomic-fxbox-ref *dp-lookahead-fires* (memory-order acquire)))
-          ("lineage_scratch_waves" (atomic-fxbox-ref *dp-lineage-scratch-waves* (memory-order acquire)))
-          ("m8_branch_waves"       (atomic-fxbox-ref *dp-m8-branch-waves* (memory-order acquire)))
-          ("hot_suffix_salvages"   (atomic-fxbox-ref *dp-hot-suffix-salvages* (memory-order acquire)))
-          ("closed_set_l2_hits"    (atomic-fxbox-ref *dp-closed-set-l2-hits* (memory-order acquire)))
-          ("cold_novelty_bypasses" (atomic-fxbox-ref *dp-cold-novelty-bypasses* (memory-order acquire)))
-          ("external_registered"   (if ext (symbol->string (draft-provider-id (:- ext draft-provider))) #f)))))
+  (spec-draft-telemetry *default-spec-draft-coordinator*))

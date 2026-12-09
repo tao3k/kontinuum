@@ -88,7 +88,8 @@
     (thread-scheduler)
     (fiber-scheduler)
     (batch-coalescer)
-    (decode)
+    (decode
+      +speculative-draft)
     (emmu-kv
       +kv-planner
       +strata-residency)

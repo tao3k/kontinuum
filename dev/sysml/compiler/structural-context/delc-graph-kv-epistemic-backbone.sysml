@@ -698,6 +698,71 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             frameSchedGuardQuotaFiniteCloseSafe;
     }
 
+    requirement def <'REQ-DELC-19'> SingleAuthorityDecodeSpeculativeDraftRequirement {
+        doc /* Single-Authority DecodeEngine Speculative Draft Coordinator & Borrow-Fenced Resource Lifecycle Convergence:
+             * (1) `runtime/decode/speculative-draft-engine.ss` mounted via Yuanxu Feature `(decode +speculative-draft)`
+             *     (`SpeculativeDraftCoordinator.`, `DecodeSpeculativeDraftFeatureContract`) is the sole authoritative
+             *     speculative draft coordinator, adaptive window/branch/compatibility policy engine, closed-set L2
+             *     ranker owner, lock-free lineage scratch pool, and borrow-fenced resource lease cell (`spec-lease-slot`),
+             *     with strict `RUNTIME_IMPORTS_SERVER=0` and ZERO raw unguarded mutexes across `runtime/decode/`
+             *     and `server/speculative-plane/`;
+             * (2) Every native resource swap, reset, or shutdown (`external-draft` context and `spec-memo-index`)
+             *     MUST drain all inflight borrows to `inflight == 0` via completion barrier before exact-once
+             *     destruction (zero Use-After-Free, zero double-destroy, zero concurrent-swap resource leak);
+             * (3) External draft provider registration and unregistration MUST be generation-fenced so a stale
+             *     teardown cannot unregister a newer generation provider, and closed coordinators reject all
+             *     subsequent registrations and mutations fail-closed;
+             * (4) Incremental KV prefix rollback MUST fail closed if physical prefix-fork allocation returns
+             *     failure, preserving exact equality between cached length and physical sequence length;
+             * (5) Adaptive top-K confidence pruning and latency-cost EWMA updates MUST guard against non-finite
+             *     flonum observations and keep draft window and cooldown strictly within declared bounds. */
+    }
+
+    requirement <'REQ-DELC-19'> reqDelc19 : SingleAuthorityDecodeSpeculativeDraftRequirement;
+
+    calc def SingleAuthorityDecodeSpeculativeSafe {
+        in parallelServerDraftEngines : Integer;
+        in rawUnguardedMutexCount : Integer;
+        in decodeSpecFeatureMounted : Boolean;
+        in borrowDrainBeforeDestroy : Boolean;
+        in generationFencedProviderRegistry : Boolean;
+        in failClosedForkPrefixRollback : Boolean;
+        in finiteFlonumEwmaGuarded : Boolean;
+        in exactOnceCloseFence : Boolean;
+        in uafDestroyWhileBorrowedCount : Integer;
+        in leakedSwapResourceCount : Integer;
+        in inflightBeforeDestroy : Integer;
+        in activeScratchSlots : Integer;
+        in maxScratchSlots : Integer;
+        in adaptiveWindowOut : Integer;
+        in maxWindowCap : Integer;
+        in cooldownOut : Integer;
+        in cooldownMax : Integer;
+        in closedCoordinatorRejectsOps : Boolean;
+        return ok : Boolean =
+            (parallelServerDraftEngines == 0) and
+            (rawUnguardedMutexCount == 0) and
+            decodeSpecFeatureMounted and
+            borrowDrainBeforeDestroy and
+            generationFencedProviderRegistry and
+            failClosedForkPrefixRollback and
+            finiteFlonumEwmaGuarded and
+            exactOnceCloseFence and
+            (uafDestroyWhileBorrowedCount == 0) and
+            (leakedSwapResourceCount == 0) and
+            (inflightBeforeDestroy == 0) and
+            (maxScratchSlots >= 1) and
+            (activeScratchSlots >= 0) and
+            (activeScratchSlots <= maxScratchSlots) and
+            (maxWindowCap >= 0) and
+            (adaptiveWindowOut >= 0) and
+            (adaptiveWindowOut <= maxWindowCap) and
+            (cooldownMax >= 1) and
+            (cooldownOut >= 0) and
+            (cooldownOut <= cooldownMax) and
+            closedCoordinatorRejectsOps;
+    }
+
     // =========================================================================
     // Strict Positive + Adversarial Negative Audit Suite
     // =========================================================================
@@ -744,6 +809,8 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             Wave5RedTeamClosureSafe(true, true, true, true, true, true);
         attribute p18Wave6RedTeamClosure : Boolean =
             Wave6RedTeamClosureSafe(true, true, true, true, true, true);
+        attribute p19SingleAuthorityDecodeSpeculative : Boolean =
+            SingleAuthorityDecodeSpeculativeSafe(0, 0, true, true, true, true, true, true, 0, 0, 0, 2, 8, 4, 8, 0, 4, true);
 
         // Adversarial negative witnesses (MUST REJECT 1D Radix, keyword hardcoding, & Red-Team exploits!)
         attribute n1Reject1DRadix : Boolean =
@@ -818,6 +885,12 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             not Wave6RedTeamClosureSafe(false, false, true, true, true, true);
         attribute n36RejectElevatorHijackOrDoubleGpuExec : Boolean =
             not Wave6RedTeamClosureSafe(true, true, false, false, false, false);
+        attribute n37RejectParallelServerDraftOrRawMutex : Boolean =
+            not SingleAuthorityDecodeSpeculativeSafe(1, 19, true, true, true, true, true, true, 0, 0, 0, 2, 8, 4, 8, 0, 4, true);
+        attribute n38RejectUafDestroyWhileBorrowedOrSwapLeak : Boolean =
+            not SingleAuthorityDecodeSpeculativeSafe(0, 0, true, false, true, true, true, true, 1, 1, 2, 2, 8, 4, 8, 0, 4, true);
+        attribute n39RejectStalePrefixRollbackOrUnboundedWindow : Boolean =
+            not SingleAuthorityDecodeSpeculativeSafe(0, 0, true, true, false, false, false, true, 0, 0, 0, 2, 8, 12, 8, 5, 4, true);
 
         return passed : Boolean =
             p1GraphNoRadix and p2AstBridge and p3Superposition and p3DriftRepair and
@@ -827,6 +900,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             p12Wave3RedTeamClosure and p13SingleAuthorityEmmuKv and
             p14SingleAuthorityStrataResidency and p15Wave4RedTeamClosure and
             p16SingleAuthorityLineagePool and p17Wave5RedTeamClosure and p18Wave6RedTeamClosure and
+            p19SingleAuthorityDecodeSpeculative and
             n1Reject1DRadix and n2RejectFullCascadeFlush and n3RejectExcessBridge and
             n4RejectUnrepairedDrift and n5RejectNonZeroSymbolicFlops and
             n6RejectTokenExhaustZeroEntropy and n7RejectCrossTenantAlias and
@@ -844,6 +918,8 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             n30RejectParallelServerLineageOrRawMutex and n31RejectSeqlockQuarantineLeakOrOddParity and
             n32RejectCursorRegressionOrTruncatedCycleCheck and
             n33RejectCoalescerAbortEscapeOrWatchCloneUaf and n34RejectRingWrapClobberOrBackboneToctou and
-            n35RejectPinnedSlabYankOrAntiDosReset and n36RejectElevatorHijackOrDoubleGpuExec;
+            n35RejectPinnedSlabYankOrAntiDosReset and n36RejectElevatorHijackOrDoubleGpuExec and
+            n37RejectParallelServerDraftOrRawMutex and n38RejectUafDestroyWhileBorrowedOrSwapLeak and
+            n39RejectStalePrefixRollbackOrUnboundedWindow;
     }
 }
