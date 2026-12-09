@@ -18,12 +18,12 @@
 ;;;      - Packs `causal_active ∪ must_pin` into a 512-bit `u64vector` (8 words) for
 ;;;        EMMU-KV GPU dispatch plans.
 
-(import :gerbil-ascent/program/api
-        :tao3k/kontinuum/reasoning/temporal-causality/expert-trigger)
+(import :gerbil-ascent/program/api)
 
 (export
   (struct-out causal-spec-tree-cert)
   (struct-out causal-expert-budget-plan)
+  register-causal-expert-analyzer!
   ascent-certify-spec-tree
   ascent-govern-decode-experts
   pack-experts->u64-mask8)
@@ -201,9 +201,60 @@
       expert-ids)
     v))
 
-;; Invokes `reasoning/temporal-causality/expert-trigger.ss` (`ascent-analyze-causal-experts`)
-;; to derive Lean-4-Theorem-16-certified `causal_active ∪ must_pin` expert retention set
-;; and `safe_evict` set across decode waves, packing a 512-bit mask for EMMU-KV!
+;; DI hook registered by `reasoning/temporal-causality/expert-trigger.ss` on load
+;; (breaks `Runtime.decode <-> Reasoning.temporal-causality` cycle under `yuanxu@ba4e0633`).
+(def *causal-expert-analyzer-hook* #f)
+
+(def (register-causal-expert-analyzer! fn)
+  (set! *causal-expert-analyzer-hook* fn)
+  (void))
+
+;; Pure fixed-point stratified fallback (exact Lean 4 Theorem 16 semantics when
+;; `Runtime.decode` is evaluated standalone without `Reasoning.temporal-causality`).
+(def (%fallback-analyze-causal-experts all-experts floor-experts pinned-experts
+                                       causal-edges active-seeds retracted-seeds hot-stable)
+  (let ((ret (make-hash-table-eq))
+        (act (make-hash-table-eq))
+        (pin (make-hash-table-eq))
+        (hot (make-hash-table-eq))
+        (dedup (lambda (xs)
+                 (let ((seen (make-hash-table-eq)))
+                   (let lp ((r xs) (acc '()))
+                     (if (null? r) (reverse acc)
+                       (let ((x (car r)))
+                         (if (hash-key? seen x) (lp (cdr r) acc)
+                           (begin (hash-put! seen x #t) (lp (cdr r) (cons x acc)))))))))))
+    (for-each (lambda (x) (hash-put! ret x #t)) retracted-seeds)
+    (let fix-r ()
+      (let ((chg? #f))
+        (for-each (lambda (e)
+                    (when (and (hash-key? ret (car e)) (not (hash-key? ret (cdr e))))
+                      (hash-put! ret (cdr e) #t) (set! chg? #t)))
+                  causal-edges)
+        (when chg? (fix-r))))
+    (for-each (lambda (x) (unless (hash-key? ret x) (hash-put! act x #t))) active-seeds)
+    (let fix-a ()
+      (let ((chg? #f))
+        (for-each (lambda (e)
+                    (when (and (hash-key? act (car e))
+                               (not (hash-key? ret (cdr e)))
+                               (not (hash-key? act (cdr e))))
+                      (hash-put! act (cdr e) #t) (set! chg? #t)))
+                  causal-edges)
+        (when chg? (fix-a))))
+    (for-each (lambda (x) (hash-put! pin x #t)) floor-experts)
+    (for-each (lambda (x) (hash-put! pin x #t)) pinned-experts)
+    (for-each (lambda (x) (hash-put! hot x #t)) hot-stable)
+    (let* ((nodes (dedup all-experts))
+           (c-act (filter (lambda (x) (hash-key? act x)) nodes))
+           (m-pin (filter (lambda (x) (hash-key? pin x)) nodes))
+           (p-t1  (filter (lambda (x) (and (hash-key? act x) (hash-key? hot x) (not (hash-key? pin x)))) nodes))
+           (s-ev  (filter (lambda (x) (and (not (hash-key? pin x)) (not (hash-key? act x)))) nodes)))
+      (values c-act m-pin p-t1 s-ev))))
+
+;; Invokes registered `:gerbil-ascent` analyzer (`expert-trigger.ss`) or built-in
+;; stratified fallback to derive Lean-4-Theorem-16-certified `causal_active ∪ must_pin`
+;; expert retention set and `safe_evict` set across decode waves.
 (def (ascent-govern-decode-experts all-experts
                                    floor-experts
                                    pinned-experts
@@ -213,14 +264,15 @@
                                    hot-stable
                                    (expert-budget : :fixnum := 0))
   => causal-expert-budget-plan
-  (let* ((rep (ascent-analyze-causal-experts
-                all-experts floor-experts pinned-experts
-                causal-edges active-seeds retracted-seeds hot-stable))
-         (c-act (causal-expert-trigger-report-causal-active rep))
-         (m-pin (causal-expert-trigger-report-must-pin rep))
-         (p-t1  (causal-expert-trigger-report-promote-tier1 rep))
-         (s-ev  (causal-expert-trigger-report-safe-evict rep))
-         (protected (append m-pin c-act))
-         (mask8 (pack-experts->u64-mask8 protected)))
-    (make-causal-expert-budget-plan
-      expert-budget c-act m-pin p-t1 s-ev mask8)))
+  (let-values (((c-act m-pin p-t1 s-ev)
+                (if (procedure? *causal-expert-analyzer-hook*)
+                  (*causal-expert-analyzer-hook*
+                    all-experts floor-experts pinned-experts
+                    causal-edges active-seeds retracted-seeds hot-stable)
+                  (%fallback-analyze-causal-experts
+                    all-experts floor-experts pinned-experts
+                    causal-edges active-seeds retracted-seeds hot-stable))))
+    (let* ((protected (append m-pin c-act))
+           (mask8 (pack-experts->u64-mask8 protected)))
+      (make-causal-expert-budget-plan
+        expert-budget c-act m-pin p-t1 s-ev mask8))))

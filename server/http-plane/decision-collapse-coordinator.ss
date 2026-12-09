@@ -23,6 +23,7 @@
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/std/algorithms/epistemic-decision-collapse
         :tao3k/kontinuum/std/algorithms/epistemic-decision-packstore
+        :tao3k/kontinuum/std/algorithms/proof-carrying-skill-cartridge
         :tao3k/kontinuum/reasoning/temporal-causality/decision-head
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
@@ -36,6 +37,9 @@
   decision-collapse-run-l2-escalation-locked!
   decision-collapse-persist-l0-packstore!
   decision-collapse-hydrate-l0-packstore!
+  decision-collapse-attach-cartridge-bank!
+  decision-collapse-seed-from-cartridge!
+  decision-collapse-revoke-foreign-cartridges!
   DecisionCollapseCoordinatorContract
   derive-decision-collapse-coordinator
   DecisionCollapseCoordinator.)
@@ -53,7 +57,8 @@
   (post-bandwidth-register-fact-observer!
     obs-id
     (lambda (op mask _fact-id _world-ep)
-      (when (and (fixnum? mask) (fx> mask 0))
+      (when (or (eq? op 'policy-bump)
+                (and (fixnum? mask) (fx> mask 0)))
         (mutex-lock! mu)
         (unwind-protect
           (unless (closed-fn)
@@ -69,7 +74,10 @@
                (when (procedure? on-event-fn) (on-event-fn 'reverify-mutated)))
               ((eq? op 'reverify)
                (epistemic-decision-collapse-reverify-facts! dc mask #f)
-               (when (procedure? on-event-fn) (on-event-fn 'reverify)))))
+               (when (procedure? on-event-fn) (on-event-fn 'reverify)))
+              ((eq? op 'policy-bump)
+               (epistemic-decision-collapse-bump-policy-epoch! dc)
+               (when (procedure? on-event-fn) (on-event-fn 'policy-bump)))))
           (mutex-unlock! mu)))))
   obs-id)
 
@@ -173,6 +181,20 @@
                                               (head-kind : :string))
   (decision-packstore-hydrate! store-dir dc model-id head-kind))
 
+;; 5. Wave-25 M41a Live Proof-Carrying Skill-Cartridge Bank Coupling (`REQ-LCRC-1`).
+(def (decision-collapse-attach-cartridge-bank! (bank : skill-cartridge-bank)
+                                               (dc : epistemic-decision-collapse))
+  (skill-cartridge-bank-attach-collapse! bank dc)
+  (.o attached: #t foreign-rev-epoch: (skill-cartridge-bank-foreign-revocation-epoch bank)))
+
+(def (decision-collapse-seed-from-cartridge! (bank : skill-cartridge-bank)
+                                             (decision-key : :fixnum)
+                                             (dc : epistemic-decision-collapse)) => :boolean
+  (skill-cartridge-bank-seed-collapse! bank decision-key dc))
+
+(def (decision-collapse-revoke-foreign-cartridges! (bank : skill-cartridge-bank)) => :fixnum
+  (skill-cartridge-bank-revoke-foreign! bank))
+
 ;; ============================================================================
 ;; Native `:clan/poo/type` Sealed Record + Function. + `.mix` Contract
 ;; ============================================================================
@@ -189,7 +211,10 @@
                default-escalation-max-tokens: [Integer]
                detach-observer!: [(.cc Function. inputs: [Symbol] outputs: [Object])]
                persist-l0!: [(.cc Function. inputs: [String EpistemicDecisionCollapseSlabType String String] outputs: [DccCommitReceiptType])]
-               hydrate-l0!: [(.cc Function. inputs: [String EpistemicDecisionCollapseSlabType String String] outputs: [DccHydrateReceiptType])])
+               hydrate-l0!: [(.cc Function. inputs: [String EpistemicDecisionCollapseSlabType String String] outputs: [DccHydrateReceiptType])]
+               attach-cartridge-bank!: [(.cc Function. inputs: [SkillCartridgeBankType EpistemicDecisionCollapseSlabType] outputs: [Object])]
+               seed-from-cartridge!: [(.cc Function. inputs: [SkillCartridgeBankType Integer EpistemicDecisionCollapseSlabType] outputs: [Bool])]
+               revoke-foreign!: [(.cc Function. inputs: [SkillCartridgeBankType] outputs: [Integer])])
        identity: 'server/http-plane/decision-collapse-coordinator-contract
        sealed: #t))
 
@@ -199,7 +224,10 @@
   default-escalation-max-tokens: +DCC-DEFAULT-ESCALATION-MAX-TOKENS+
   detach-observer!: (lambda (id) (decision-collapse-detach-bridge-observer! id) (.o detached: #t))
   persist-l0!: decision-collapse-persist-l0-packstore!
-  hydrate-l0!: decision-collapse-hydrate-l0-packstore!)
+  hydrate-l0!: decision-collapse-hydrate-l0-packstore!
+  attach-cartridge-bank!: decision-collapse-attach-cartridge-bank!
+  seed-from-cartridge!: decision-collapse-seed-from-cartridge!
+  revoke-foreign!: decision-collapse-revoke-foreign-cartridges!)
 
 (def (derive-decision-collapse-coordinator (overrides :~ (lambda (x) (element? Object x))))
   (let ((derived (.mix overrides DecisionCollapseCoordinator.)))

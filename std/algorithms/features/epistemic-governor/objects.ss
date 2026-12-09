@@ -10,17 +10,17 @@
 (.def epistemic-governor-feature
   feature: 'epistemic-governor
   implementation: 'post-bandwidth-vcv-nsr-framebank-elevator-governor
-  EpistemicGovernor.: EpistemicGovernor.
-  epistemic-vcv: epistemic-vcv
-  epistemic-nsr: epistemic-nsr
-  jit-positive-roi?: jit-positive-roi?
-  closed-set-ranker-admitted?: closed-set-ranker-admitted?
-  residual-partition-admitted?: residual-partition-admitted?
-  fault-elevator-should-dispatch?: fault-elevator-should-dispatch?
-  frame-quantum-bank-create: frame-quantum-bank-create
-  frame-bank-admit-fg!: frame-bank-admit-fg!
-  frame-bank-admit-bg!: frame-bank-admit-bg!
-  evolve-policy-safe: evolve-policy-safe)
+  (EpistemicGovernor. := EpistemicGovernor.)
+  (epistemic-vcv := epistemic-vcv)
+  (epistemic-nsr := epistemic-nsr)
+  (jit-positive-roi? := jit-positive-roi?)
+  (closed-set-ranker-admitted? := closed-set-ranker-admitted?)
+  (residual-partition-admitted? := residual-partition-admitted?)
+  (fault-elevator-should-dispatch? := fault-elevator-should-dispatch?)
+  (frame-quantum-bank-create := frame-quantum-bank-create)
+  (frame-bank-admit-fg! := frame-bank-admit-fg!)
+  (frame-bank-admit-bg! := frame-bank-admit-bg!)
+  (evolve-policy-safe := evolve-policy-safe))
 
 (def (EnableEpistemicGovernor (inherited :~ object?))
   (.o (:: self inherited)

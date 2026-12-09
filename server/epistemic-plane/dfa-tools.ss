@@ -405,12 +405,19 @@
 ;; and records suppressed echoes in `Reasoning.temporal-causality` telemetry.
 (def +m19-close-tag+ "</think>")
 
+(def (%m19-range-eq? (s : :string) (off : :fixnum) (target : :string) (len : :fixnum)) => :boolean
+  (let lp ((j 0 :- :fixnum)) => :boolean
+    (cond
+      ((fx>= j len) #t)
+      ((char=? (string-ref s (fx+ off j)) (string-ref target j)) (lp (fx+ j 1)))
+      (else #f))))
+
 (def (%m19-find-tag (s : :string) (start : :fixnum))
   (let ((n (string-length s)) (tlen 8))
     (let lp ((i start))
       (cond
         ((fx> (fx+ i tlen) n) #f)
-        ((string=? (substring s i (fx+ i tlen)) +m19-close-tag+) i)
+        ((%m19-range-eq? s i +m19-close-tag+ tlen) i)
         (else (lp (fx+ i 1)))))))
 
 (def (%m19-trailing-prefix-len (s : :string)) => :fixnum
@@ -419,7 +426,7 @@
     (let lp ((k max-k))
       (cond
         ((fx<= k 0) 0)
-        ((string=? (substring s (fx- n k) n) (substring +m19-close-tag+ 0 k)) k)
+        ((%m19-range-eq? s (fx- n k) +m19-close-tag+ k) k)
         (else (lp (fx- k 1)))))))
 
 ;; Returns `(values step-fn flush-fn stats-fn)`.

@@ -13,7 +13,8 @@
 ;;;   - Uses stratified negation (`not`) to guarantee Lean 4 Theorem 16:
 ;;;     `safe_evict` is strictly disjoint from `must_pin ∪ causal_active`.
 
-(import :gerbil-ascent/program/api)
+(import :gerbil-ascent/program/api
+        (only-in :tao3k/kontinuum/runtime/decode/causal-spec register-causal-expert-analyzer!))
 
 (export (struct-out causal-expert-trigger-report)
         ascent-analyze-causal-experts)
@@ -171,3 +172,15 @@
         (q-syms 'promote_tier1)
         (q-syms 'safe_evict)
         edb-cnt))))
+
+;; Register `:gerbil-ascent` analyzer hook with `runtime/decode/causal-spec.ss`
+;; (strictly acyclic `Reasoning.temporal-causality -> Runtime.decode` direction).
+(register-causal-expert-analyzer!
+  (lambda (all-experts floor-experts pinned-experts causal-edges active-seeds retracted-seeds hot-stable)
+    (let ((rep (ascent-analyze-causal-experts
+                 all-experts floor-experts pinned-experts
+                 causal-edges active-seeds retracted-seeds hot-stable)))
+      (values (causal-expert-trigger-report-causal-active rep)
+              (causal-expert-trigger-report-must-pin rep)
+              (causal-expert-trigger-report-promote-tier1 rep)
+              (causal-expert-trigger-report-safe-evict rep)))))

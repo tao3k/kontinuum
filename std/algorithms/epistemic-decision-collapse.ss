@@ -2,15 +2,10 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Ceiling XXXIV -> XXXV (Wave-17/18): Bi-Temporal Zombie-Free Causal-Epoch
-;;; `still` Slab & Lock-Free True-SMP Seqlock 3-Tier Epistemic Decision-Collapse
-;;; (`std/algorithms/epistemic-decision-collapse.ss`, ZERO C/FFI, ZERO hot allocs).
-;;; Formal anchors: `BiTemporalZombieFreeCollapseAndLockFreeSeqlockSafety.lean`,
-;;; `ReversibleContinuationAndZeroAllocCollapseSafety.lean`,
-;;; `bitemporal_zombie_free_collapse_seqlock_spec.qnt`, `REQ-BZCS-1..5`, `REQ-RCZC-1..5`.
-;;; M34a: 52-word `bit-epochs` tombstoning; M34b: `req-cone-mask` symmetry;
-;;; M34c: 128B-aligned `still` `u64vector` slab + per-slot SRFI-230 seqlocks +
-;;; `probe-slot-fast!` & `lookup-fast` (`0.00 B/op`, `0 GC`); M34d: CLOS-MOP.
+;;; Ceiling XXXIV -> XLII (Wave-17/18/20/25, M34a-e/M37c/M41a-b): Bi-Temporal
+;;; Zombie-Free, Namespace-Provenanced `still` Slab & Lock-Free True-SMP Seqlock
+;;; 3-Tier Epistemic Decision-Collapse (`std/algorithms/epistemic-decision-collapse.ss`).
+;;; Strictly ZERO C/FFI, ZERO `Any`, ZERO hot-path allocations (`0.00 B/op`, `0 GC`).
 
 (declare (not safe) (block))
 
@@ -27,65 +22,42 @@
         "../protocols/objects.ss")
 
 (export
-  +EDC-CONE-BITS+
-  +EDC-DEFAULT-CAPACITY+
-  +EDC-DEFAULT-SEAL-THRESHOLD+
-  +EDC-SLAB-PAD-WORDS+
-  +EDC-SLAB-STRIDE-WORDS+
-  +EDC-FAST-MISS+
-  +EDC-FAST-CONTAMINATED+
-  +EDC-FAST-POLICY-STALE+
-  +EDC-FAST-CONE-DIRTY+
-  +EDC-FAST-BELOW-CONF+
-  decision-collapse-fnv-mix-string
-  decision-collapse-canonical-key
-  decision-collapse-fact-bit
-  decision-collapse-fact-labels->cone-mask
+  +EDC-CONE-BITS+ +EDC-DEFAULT-CAPACITY+ +EDC-DEFAULT-SEAL-THRESHOLD+
+  +EDC-SLAB-PAD-WORDS+ +EDC-SLAB-STRIDE-WORDS+
+  +EDC-OFF-NAMESPACE+ +EDC-OFF-REV-EPOCH+
+  +EDC-FAST-MISS+ +EDC-FAST-CONTAMINATED+ +EDC-FAST-POLICY-STALE+
+  +EDC-FAST-CONE-DIRTY+ +EDC-FAST-BELOW-CONF+ +EDC-FAST-FOREIGN-REVOKED+
+  decision-collapse-fnv-mix-string decision-collapse-canonical-key
+  decision-collapse-fact-bit decision-collapse-fact-labels->cone-mask
   (struct-out epistemic-decision-collapse)
   epistemic-decision-collapse-create
-  epistemic-decision-collapse-world-epoch
-  epistemic-decision-collapse-policy-epoch
-  epistemic-decision-collapse-dirty-mask
+  epistemic-decision-collapse-world-epoch epistemic-decision-collapse-policy-epoch
+  epistemic-decision-collapse-foreign-rev-epoch epistemic-decision-collapse-dirty-mask
   epistemic-decision-collapse-bit-epoch
+  epistemic-decision-collapse-slot-namespace epistemic-decision-collapse-slot-rev-epoch
   epistemic-decision-collapse-probe-slot-fast!
-  epistemic-decision-collapse-lookup-fast
-  epistemic-decision-collapse-lookup!
+  epistemic-decision-collapse-lookup-fast epistemic-decision-collapse-lookup!
   epistemic-decision-collapse-seal!
-  epistemic-decision-collapse-retract-facts!
-  epistemic-decision-collapse-reverify-facts!
-  epistemic-decision-collapse-commit-fact-change!
-  epistemic-decision-collapse-bump-policy-epoch!
-  epistemic-decision-collapse-record-eval!
-  epistemic-decision-collapse-record-escalation!
+  epistemic-decision-collapse-retract-facts! epistemic-decision-collapse-reverify-facts!
+  epistemic-decision-collapse-commit-fact-change! epistemic-decision-collapse-bump-policy-epoch!
+  epistemic-decision-collapse-revoke-foreign! epistemic-decision-collapse-sync-foreign-rev-epoch!
+  epistemic-decision-collapse-record-eval! epistemic-decision-collapse-record-escalation!
   epistemic-decision-collapse-hydrate-slots-atomic!
-  epistemic-decision-collapse-reset!
-  epistemic-decision-collapse-safe?
+  epistemic-decision-collapse-reset! epistemic-decision-collapse-safe?
   epistemic-decision-collapse-telemetry
-  EpistemicDecisionCollapseSlabType
-  EpistemicDecisionCollapseEngineContract
-  derive-epistemic-decision-collapse-engine
-  EpistemicDecisionCollapseEngine.)
+  EpistemicDecisionCollapseSlabType EpistemicDecisionCollapseEngineContract
+  derive-epistemic-decision-collapse-engine EpistemicDecisionCollapseEngine.)
 
-(def +EDC-CONE-BITS+ 52)
-(def +EDC-DEFAULT-CAPACITY+ 256)
-(def +EDC-DEFAULT-SEAL-THRESHOLD+ 0.75)
-
-;; Gambit 8B header + 15 padding u64 words = 128B exact cache-line boundary.
-;; Each logical decision slot occupies 16 u64 words = 128B (zero false sharing).
-(def +EDC-SLAB-PAD-WORDS+ 15)
-(def +EDC-SLAB-STRIDE-WORDS+ 16)
-(def +EDC-SLAB-CELL-BYTES+ 128)
-(def +EDC-OFF-KEY+ 0)
-(def +EDC-OFF-CONE+ 1)
-(def +EDC-OFF-WORLD-EPOCH+ 2)
-(def +EDC-OFF-POLICY-EPOCH+ 3)
-(def +EDC-OFF-WINNER+ 4)
-(def +EDC-OFF-PROB-BP+ 5)
-(def +EDC-FAST-MISS+ -1)
-(def +EDC-FAST-CONTAMINATED+ -2)
-(def +EDC-FAST-POLICY-STALE+ -3)
-(def +EDC-FAST-CONE-DIRTY+ -4)
-(def +EDC-FAST-BELOW-CONF+ -5)
+(def +EDC-CONE-BITS+ 52) (def +EDC-DEFAULT-CAPACITY+ 256) (def +EDC-DEFAULT-SEAL-THRESHOLD+ 0.75)
+;; Gambit 8B header + 15 padding u64 words = 128B exact cache-line boundary (16 u64/slot).
+(def +EDC-SLAB-PAD-WORDS+ 15) (def +EDC-SLAB-STRIDE-WORDS+ 16) (def +EDC-SLAB-CELL-BYTES+ 128)
+(def +EDC-OFF-KEY+ 0)              (def +EDC-OFF-CONE+ 1)
+(def +EDC-OFF-WORLD-EPOCH+ 2)      (def +EDC-OFF-POLICY-EPOCH+ 3)
+(def +EDC-OFF-WINNER+ 4)           (def +EDC-OFF-PROB-BP+ 5)
+(def +EDC-OFF-NAMESPACE+ 6)        (def +EDC-OFF-REV-EPOCH+ 7)
+(def +EDC-FAST-MISS+ -1)           (def +EDC-FAST-CONTAMINATED+ -2)
+(def +EDC-FAST-POLICY-STALE+ -3)   (def +EDC-FAST-CONE-DIRTY+ -4)
+(def +EDC-FAST-BELOW-CONF+ -5)     (def +EDC-FAST-FOREIGN-REVOKED+ -6)
 
 (def +edc-key-mask+ #x00FFFFFFFFFFFFFF) ;; 56-bit unboxed fixnum
 (def +edc-cone-mask-all+ #x000FFFFFFFFFFFFF) ;; 52-bit causal cone mask
@@ -164,6 +136,7 @@
    (write-lock               : :t)          ;; writer-only SpinLock (NEVER held by lookup!)
    (world-epoch-box          : :t)
    (policy-epoch-box         : :t)
+   (foreign-rev-epoch-box    : :t)          ;; Wave-25 M41a O(1) foreign revocation fence
    (dirty-mask-box           : :t)
    (occupied-count-box       : :t)
    (fast-hits-box            : :t)
@@ -180,6 +153,7 @@
    (cone-blocks-box          : :t)
    (policy-blocks-box        : :t)
    (policy-bumps-box         : :t)
+   (foreign-rev-blocks-box   : :t)
    (stale-serves-box         : :t))
   final: #t)
 
@@ -234,20 +208,27 @@
         (lp (fx+ i 1))))
     (make-epistemic-decision-collapse
       cap msk thr bit-base slab pf64 seqs (make-vector cap #f) (make-vector cap "") (SpinLock)
-      (make-atomic-fxbox 1) (make-atomic-fxbox 1) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+      (make-atomic-fxbox 1) (make-atomic-fxbox 1) (make-atomic-fxbox 1) (make-atomic-fxbox 0)
       (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
       (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
       (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
+      (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0))))
 
 (def (epistemic-decision-collapse-world-epoch (dc : epistemic-decision-collapse)) => :fixnum
   (atomic-fxbox-ref (epistemic-decision-collapse-world-epoch-box dc) (memory-order acquire)))
-
 (def (epistemic-decision-collapse-policy-epoch (dc : epistemic-decision-collapse)) => :fixnum
   (atomic-fxbox-ref (epistemic-decision-collapse-policy-epoch-box dc) (memory-order acquire)))
-
+(def (epistemic-decision-collapse-foreign-rev-epoch (dc : epistemic-decision-collapse)) => :fixnum
+  (atomic-fxbox-ref (epistemic-decision-collapse-foreign-rev-epoch-box dc) (memory-order acquire)))
 (def (epistemic-decision-collapse-dirty-mask (dc : epistemic-decision-collapse)) => :fixnum
   (atomic-fxbox-ref (epistemic-decision-collapse-dirty-mask-box dc) (memory-order acquire)))
+(def (epistemic-decision-collapse-slot-namespace (dc : epistemic-decision-collapse) (idx : :fixnum)) => :fixnum
+  (if (and (fx>= idx 0) (fx< idx (epistemic-decision-collapse-cap dc)))
+    (u64vector-ref (epistemic-decision-collapse-slab-u64 dc) (fx+ (%slot-word-base idx) +EDC-OFF-NAMESPACE+)) 0))
+(def (epistemic-decision-collapse-slot-rev-epoch (dc : epistemic-decision-collapse) (idx : :fixnum)) => :fixnum
+  (if (and (fx>= idx 0) (fx< idx (epistemic-decision-collapse-cap dc)))
+    (u64vector-ref (epistemic-decision-collapse-slab-u64 dc) (fx+ (%slot-word-base idx) +EDC-OFF-REV-EPOCH+)) 0))
 
 (def (epistemic-decision-collapse-bit-epoch (dc : epistemic-decision-collapse)
                                             (bit-idx : :fixnum)) => :fixnum
@@ -257,38 +238,31 @@
     0))
 
 ;; Unified zero-allocation (`0.00 B/op`, `0 GC`) lock-free seqlock fast probe.
-;; `winner-mode?=#f` returns slot index `>= 0` or `-1`; `#t` returns winner index
-;; `>= 0` or exact negative miss code (`+EDC-FAST-MISS+..-5`).
-(def (%probe-fast (dc : epistemic-decision-collapse)
-                  (key : :fixnum)
-                  (min-bp : :fixnum)
-                  (req-cone-mask : :fixnum)
-                  (contaminated? : :boolean)
-                  (winner-mode? : :boolean)) => :fixnum
-  (let* ((wep-box (epistemic-decision-collapse-world-epoch-box dc))
-         (pol-box (epistemic-decision-collapse-policy-epoch-box dc))
-         (dir-box (epistemic-decision-collapse-dirty-mask-box dc))
-         (cur-wep (atomic-fxbox-ref wep-box (memory-order acquire)))
-         (cur-pol (atomic-fxbox-ref pol-box (memory-order acquire)))
-         (dirty   (atomic-fxbox-ref dir-box (memory-order acquire))))
+;; `winner-mode?=#f` returns slot idx `>= 0` or `-1`; `#t` returns winner `>= 0` or `+EDC-FAST-*`.
+(def (%probe-fast (dc : epistemic-decision-collapse) (key : :fixnum) (min-bp : :fixnum)
+                  (req-cone-mask : :fixnum) (contaminated? : :boolean) (winner-mode? : :boolean)) => :fixnum
+  (let* ((wep-box  (epistemic-decision-collapse-world-epoch-box dc))
+         (pol-box  (epistemic-decision-collapse-policy-epoch-box dc))
+         (frev-box (epistemic-decision-collapse-foreign-rev-epoch-box dc))
+         (dir-box  (epistemic-decision-collapse-dirty-mask-box dc))
+         (cur-wep  (atomic-fxbox-ref wep-box (memory-order acquire)))
+         (cur-pol  (atomic-fxbox-ref pol-box (memory-order acquire)))
+         (cur-frev (atomic-fxbox-ref frev-box (memory-order acquire)))
+         (dirty    (atomic-fxbox-ref dir-box (memory-order acquire))))
     (cond
       (contaminated? (if winner-mode? +EDC-FAST-CONTAMINATED+ -1))
       ((fx<= key 0) -1)
       ((and (fx>= req-cone-mask 0) (not (fx= (fxand req-cone-mask dirty) 0)))
        (if winner-mode? +EDC-FAST-CONE-DIRTY+ -1))
       (else
-       (let* ((msk      (epistemic-decision-collapse-mask dc))
-              (slab     (epistemic-decision-collapse-slab-u64 dc))
+       (let* ((msk (epistemic-decision-collapse-mask dc)) (slab (epistemic-decision-collapse-slab-u64 dc))
               (bit-base (epistemic-decision-collapse-bit-epochs-base dc))
-              (seqs     (epistemic-decision-collapse-slot-seqs dc))
-              (base     (fxand key msk)))
+              (seqs (epistemic-decision-collapse-slot-seqs dc)) (base (fxand key msk)))
          (let lp ((probe 0 :- :fixnum)) => :fixnum
            (if (fx>= probe 8)
              -1
-             (let* ((idx     (fxand (fx+ base probe) msk))
-                    (seq-box (vector-ref seqs idx))
-                    (wbase   (%slot-word-base idx))
-                    (s1      (atomic-fxbox-ref seq-box (memory-order acquire))))
+             (let* ((idx (fxand (fx+ base probe) msk)) (seq-box (vector-ref seqs idx))
+                    (wbase (%slot-word-base idx)) (s1 (atomic-fxbox-ref seq-box (memory-order acquire))))
                (if (fxodd? s1)
                  (lp (fx+ probe 1))
                  (let ((k    (u64vector-ref slab (fx+ wbase +EDC-OFF-KEY+)))
@@ -297,6 +271,8 @@
                        (pol  (u64vector-ref slab (fx+ wbase +EDC-OFF-POLICY-EPOCH+)))
                        (win  (u64vector-ref slab (fx+ wbase +EDC-OFF-WINNER+)))
                        (pbp  (u64vector-ref slab (fx+ wbase +EDC-OFF-PROB-BP+)))
+                       (ns   (u64vector-ref slab (fx+ wbase +EDC-OFF-NAMESPACE+)))
+                       (frev (u64vector-ref slab (fx+ wbase +EDC-OFF-REV-EPOCH+)))
                        (s2   (atomic-fxbox-ref seq-box (memory-order acquire))))
                    (cond
                      ((not (fx= s1 s2)) (lp (fx+ probe 1)))
@@ -306,26 +282,27 @@
                         ((or (not (fx= pol cur-pol))
                              (not (fx= pol (atomic-fxbox-ref pol-box (memory-order acquire)))))
                          (if winner-mode? +EDC-FAST-POLICY-STALE+ -1))
+                        ((and (fx> ns 0)
+                              (or (not (fx= frev cur-frev))
+                                  (not (fx= frev (atomic-fxbox-ref frev-box (memory-order acquire))))))
+                         (if winner-mode? +EDC-FAST-FOREIGN-REVOKED+ -1))
                         ((or (and (fx>= req-cone-mask 0) (not (fx= cone req-cone-mask)))
                              (not (fx= (fxand cone dirty) 0))
                              (not (fx= (fxand cone (atomic-fxbox-ref dir-box (memory-order acquire))) 0))
                              (and (not (fx= cone 0)) (not (fx= wep cur-wep))
                                   (not (%cone-bits-fresh? slab bit-base cone wep))))
                          (if winner-mode? +EDC-FAST-CONE-DIRTY+ -1))
-                        ((fx< pbp min-bp)
-                         (if winner-mode? +EDC-FAST-BELOW-CONF+ -1))
+                        ((fx< pbp min-bp) (if winner-mode? +EDC-FAST-BELOW-CONF+ -1))
                         (else (if winner-mode? (fxand win #x3FFFFFFF) idx))))
                      (else (lp (fx+ probe 1))))))))))))))
 
 (def (epistemic-decision-collapse-probe-slot-fast! (dc : epistemic-decision-collapse)
-                                                   (key : :fixnum)
-                                                   (min-bp : :fixnum)
+                                                   (key : :fixnum) (min-bp : :fixnum)
                                                    (req-cone-mask : :fixnum)) => :fixnum
   (%probe-fast dc key min-bp req-cone-mask #f #f))
 
 (def (epistemic-decision-collapse-lookup-fast (dc : epistemic-decision-collapse)
-                                              (key : :fixnum)
-                                              (min-bp : :fixnum := 0)
+                                              (key : :fixnum) (min-bp : :fixnum := 0)
                                               (contaminated? : :boolean := #f)
                                               (req-cone-mask : :fixnum := -1)) => :fixnum
   (%probe-fast dc key min-bp req-cone-mask contaminated? #t))
@@ -336,20 +313,20 @@
   (atomic-fxbox-fetch-add! (epistemic-decision-collapse-fast-misses-box dc) 1 (memory-order relaxed))
   (values #f status -1 0.0 "" #f cone wep pol))
 
-;; 100% Lock-Free True-SMP O(1) bounded linear-probe lookup (probe window <= 8).
-;; Enforces REQ-BZCS-1..3: per-bit causal-epoch freshness, req-cone symmetry, and
-;; per-slot SRFI-230 atomic seqlock + post-snapshot epoch/dirty fence.
+;; 100% Lock-Free True-SMP O(1) bounded linear-probe lookup (window <= 8).
 (def (epistemic-decision-collapse-lookup! (dc : epistemic-decision-collapse)
                                           (key : :fixnum)
                                           (min-confidence : :flonum := 0.0)
                                           (contaminated? : :boolean := #f)
                                           (req-cone-mask : :fixnum := -1))
-  (let* ((wep-box (epistemic-decision-collapse-world-epoch-box dc))
-         (pol-box (epistemic-decision-collapse-policy-epoch-box dc))
-         (dir-box (epistemic-decision-collapse-dirty-mask-box dc))
-         (cur-wep (atomic-fxbox-ref wep-box (memory-order acquire)))
-         (cur-pol (atomic-fxbox-ref pol-box (memory-order acquire)))
-         (dirty   (atomic-fxbox-ref dir-box (memory-order acquire))))
+  (let* ((wep-box  (epistemic-decision-collapse-world-epoch-box dc))
+         (pol-box  (epistemic-decision-collapse-policy-epoch-box dc))
+         (frev-box (epistemic-decision-collapse-foreign-rev-epoch-box dc))
+         (dir-box  (epistemic-decision-collapse-dirty-mask-box dc))
+         (cur-wep  (atomic-fxbox-ref wep-box (memory-order acquire)))
+         (cur-pol  (atomic-fxbox-ref pol-box (memory-order acquire)))
+         (cur-frev (atomic-fxbox-ref frev-box (memory-order acquire)))
+         (dirty    (atomic-fxbox-ref dir-box (memory-order acquire))))
     (cond
       ((or contaminated? (fx<= key 0))
        (%miss-fail! dc #f 'contaminated-or-invalid 0 cur-wep cur-pol))
@@ -385,6 +362,8 @@
                               (pol  (u64vector-ref slab (fx+ wbase +EDC-OFF-POLICY-EPOCH+)))
                               (win  (u64vector-ref slab (fx+ wbase +EDC-OFF-WINNER+)))
                               (pbp  (u64vector-ref slab (fx+ wbase +EDC-OFF-PROB-BP+)))
+                              (ns   (u64vector-ref slab (fx+ wbase +EDC-OFF-NAMESPACE+)))
+                              (frev (u64vector-ref slab (fx+ wbase +EDC-OFF-REV-EPOCH+)))
                               (pf   (f64vector-ref pf64 idx))
                               (wtxt (vector-ref wtxts idx))
                               (lvec (vector-ref lvecs idx))
@@ -401,6 +380,8 @@
                               (cond
                                 ((not (fx= pol cur-pol))
                                  (%miss-fail! dc (epistemic-decision-collapse-policy-blocks-box dc) 'policy-stale cone cur-wep cur-pol))
+                                ((and (fx> ns 0) (not (fx= frev cur-frev)))
+                                 (%miss-fail! dc (epistemic-decision-collapse-foreign-rev-blocks-box dc) 'foreign-revoked cone cur-wep cur-pol))
                                 ((and (fx>= req-cone-mask 0) (not (fx= cone req-cone-mask)))
                                  (%miss-fail! dc (epistemic-decision-collapse-cone-mismatch-blocks-box dc) 'cone-mismatch cone cur-wep cur-pol))
                                 ((not (fx= (fxand cone dirty) 0))
@@ -411,13 +392,15 @@
                                 ((fx< pbp min-bp)
                                  (%miss-fail! dc #f 'below-confidence cone cur-wep cur-pol))
                                 (else
-                                 ;; Post-read epoch/dirty fence eliminating TOCTOU vs concurrent mutation!
-                                 (let ((cur-pol2 (atomic-fxbox-ref pol-box (memory-order acquire)))
-                                       (dirty2   (atomic-fxbox-ref dir-box (memory-order acquire)))
-                                       (cur-wep2 (atomic-fxbox-ref wep-box (memory-order acquire))))
+                                 (let ((cur-pol2  (atomic-fxbox-ref pol-box (memory-order acquire)))
+                                       (cur-frev2 (atomic-fxbox-ref frev-box (memory-order acquire)))
+                                       (dirty2    (atomic-fxbox-ref dir-box (memory-order acquire)))
+                                       (cur-wep2  (atomic-fxbox-ref wep-box (memory-order acquire))))
                                    (cond
                                      ((not (fx= pol cur-pol2))
                                       (%miss-fail! dc (epistemic-decision-collapse-policy-blocks-box dc) 'policy-stale cone cur-wep2 cur-pol2))
+                                     ((and (fx> ns 0) (not (fx= frev cur-frev2)))
+                                      (%miss-fail! dc (epistemic-decision-collapse-foreign-rev-blocks-box dc) 'foreign-revoked cone cur-wep2 cur-pol2))
                                      ((not (fx= (fxand cone dirty2) 0))
                                       (%miss-fail! dc (epistemic-decision-collapse-cone-blocks-box dc) 'cone-dirty cone cur-wep2 cur-pol2))
                                      ((and (not (fx= cur-wep2 cur-wep)) (not (fx= cone 0))
@@ -442,7 +425,8 @@
 (def (%write-slot-seqlock! (dc : epistemic-decision-collapse)
                            (key : :fixnum) (cone : :fixnum) (wep : :fixnum) (pol : :fixnum)
                            (winner : :fixnum) (pbp : :fixnum) (prob : :flonum)
-                           (winner-text : :string) logits-vec) => :boolean
+                           (winner-text : :string) logits-vec
+                           (ns : :fixnum := 0) (frev : :fixnum := 0)) => :boolean
   (let* ((slab  (epistemic-decision-collapse-slab-u64 dc))
          (slot  (%find-write-slot slab (epistemic-decision-collapse-mask dc) key))
          (wb    (%slot-word-base slot))
@@ -457,6 +441,8 @@
     (u64vector-set! slab (fx+ wb +EDC-OFF-POLICY-EPOCH+) pol)
     (u64vector-set! slab (fx+ wb +EDC-OFF-WINNER+) winner)
     (u64vector-set! slab (fx+ wb +EDC-OFF-PROB-BP+) pbp)
+    (u64vector-set! slab (fx+ wb +EDC-OFF-NAMESPACE+) ns)
+    (u64vector-set! slab (fx+ wb +EDC-OFF-REV-EPOCH+) frev)
     (f64vector-set! (epistemic-decision-collapse-slot-probs-f64 dc) slot prob)
     (vector-set! (epistemic-decision-collapse-slot-winner-texts dc) slot winner-text)
     (vector-set! (epistemic-decision-collapse-slot-logits-vecs dc) slot logits-vec)
@@ -471,12 +457,12 @@
         (wtxts (epistemic-decision-collapse-slot-winner-texts dc)))
     (let lp ((i 0 :- :fixnum))
       (when (fx< i cap)
-        (let* ((sb (vector-ref seqs i))
-               (s0 (atomic-fxbox-ref sb (memory-order relaxed)))
-               (wb (%slot-word-base i)))
+        (let* ((sb (vector-ref seqs i)) (s0 (atomic-fxbox-ref sb (memory-order relaxed))) (wb (%slot-word-base i)))
           (atomic-fxbox-set! sb (fx+ s0 1) (memory-order release))
           (atomic-fence (memory-order release))
           (u64vector-set! slab (fx+ wb +EDC-OFF-KEY+) 0)
+          (u64vector-set! slab (fx+ wb +EDC-OFF-NAMESPACE+) 0)
+          (u64vector-set! slab (fx+ wb +EDC-OFF-REV-EPOCH+) 0)
           (vector-set! lvecs i #f)
           (vector-set! wtxts i "")
           (atomic-fxbox-set! sb (fx+ s0 2) (memory-order release))
@@ -488,80 +474,68 @@
                                         (eval-world-epoch : :fixnum) (eval-policy-epoch : :fixnum)
                                         (winner : :fixnum) (prob : :flonum) (winner-text : :string)
                                         logits-vec (contaminated? : :boolean := #f)
-                                        (seal-threshold-opt #f)) => :boolean
+                                        (seal-threshold-opt #f)
+                                        (namespace-id : :fixnum := 0)
+                                        (foreign-rev-epoch-opt #f)) => :boolean
   (with-spin-lock (epistemic-decision-collapse-write-lock dc)
     (lambda ()
-      (let* ((cur-wep (atomic-fxbox-ref (epistemic-decision-collapse-world-epoch-box dc) (memory-order acquire)))
-             (cur-pol (atomic-fxbox-ref (epistemic-decision-collapse-policy-epoch-box dc) (memory-order acquire)))
-             (dirty   (atomic-fxbox-ref (epistemic-decision-collapse-dirty-mask-box dc) (memory-order acquire)))
-             (cone    (fxand cone-mask +edc-cone-mask-all+))
-             (pbp     (%prob->bp prob))
-             (thr-bp  (if (flonum? seal-threshold-opt)
-                        (%prob->bp seal-threshold-opt)
-                        (epistemic-decision-collapse-seal-threshold-bp dc))))
+      (let* ((cur-wep  (atomic-fxbox-ref (epistemic-decision-collapse-world-epoch-box dc) (memory-order acquire)))
+             (cur-pol  (atomic-fxbox-ref (epistemic-decision-collapse-policy-epoch-box dc) (memory-order acquire)))
+             (cur-frev (atomic-fxbox-ref (epistemic-decision-collapse-foreign-rev-epoch-box dc) (memory-order acquire)))
+             (dirty    (atomic-fxbox-ref (epistemic-decision-collapse-dirty-mask-box dc) (memory-order acquire)))
+             (cone     (fxand cone-mask +edc-cone-mask-all+))
+             (pbp      (%prob->bp prob))
+             (ns       (fxmax 0 namespace-id))
+             (frev     (if (fx> ns 0) (if (fixnum? foreign-rev-epoch-opt) foreign-rev-epoch-opt cur-frev) 0))
+             (thr-bp   (if (flonum? seal-threshold-opt) (%prob->bp seal-threshold-opt)
+                         (epistemic-decision-collapse-seal-threshold-bp dc))))
         (if (or contaminated? (fx<= key 0) (not (fx= eval-world-epoch cur-wep))
-                (not (fx= eval-policy-epoch cur-pol)) (not (fx= (fxand cone dirty) 0))
+                (not (fx= eval-policy-epoch cur-pol))
+                (and (fx> ns 0) (not (fx= frev cur-frev)))
+                (not (fx= (fxand cone dirty) 0))
                 (fx< pbp thr-bp))
           (begin
             (atomic-fxbox-fetch-add! (epistemic-decision-collapse-rejected-seals-box dc) 1 (memory-order relaxed))
             #f)
           (begin
             (when (%write-slot-seqlock! dc key cone eval-world-epoch eval-policy-epoch
-                                        winner pbp prob winner-text logits-vec)
+                                        winner pbp prob winner-text logits-vec ns frev)
               (atomic-fxbox-fetch-add! (epistemic-decision-collapse-occupied-count-box dc) 1 (memory-order relaxed)))
             (atomic-fxbox-fetch-add! (epistemic-decision-collapse-auto-seals-box dc) 1 (memory-order relaxed))
             #t))))))
 
-;; Bi-temporal surgical fact retraction (`REQ-EDCYB-2`):
-;; Bumps `cur-world-epoch` and ORs `fact-mask` into `dirty-mask`.
-;; Zero unrelated slots are evicted!
-(def (epistemic-decision-collapse-retract-facts! (dc : epistemic-decision-collapse)
-                                                 (fact-mask : :fixnum)) => :fixnum
+;; Bi-temporal surgical fact retraction (`REQ-EDCYB-2`); zero unrelated evictions.
+(def (epistemic-decision-collapse-retract-facts! (dc : epistemic-decision-collapse) (fact-mask : :fixnum)) => :fixnum
   (with-spin-lock (epistemic-decision-collapse-write-lock dc)
     (lambda ()
       (let* ((wep-box (epistemic-decision-collapse-world-epoch-box dc))
              (dir-box (epistemic-decision-collapse-dirty-mask-box dc))
              (new-wep (fx+ (atomic-fxbox-ref wep-box (memory-order acquire)) 1))
-             (new-dir (fxior (atomic-fxbox-ref dir-box (memory-order acquire))
-                             (fxand fact-mask +edc-cone-mask-all+))))
+             (new-dir (fxior (atomic-fxbox-ref dir-box (memory-order acquire)) (fxand fact-mask +edc-cone-mask-all+))))
         (atomic-fxbox-set! dir-box new-dir (memory-order release))
         (atomic-fxbox-set! wep-box new-wep (memory-order release))
         (atomic-fxbox-fetch-add! (epistemic-decision-collapse-surgical-retracts-box dc) 1 (memory-order relaxed))
         new-wep))))
 
-;; Bi-temporal causal fact mutation / repair (`REQ-BZCS-1` / Defect M34a closure):
-;; Atomically advances `cur-world-epoch`, stamps `bit-epochs[b] := new-world-epoch`
-;; for every set bit `b` in `fact-mask`, and clears `fact-mask` from `dirty-mask`.
-;; Permanently tombstones all pre-mutation L0 slots intersecting `fact-mask` (`0`
-;; zombie resurrections!) while preserving 100% of disjoint-cone L0 slots!
-(def (epistemic-decision-collapse-commit-fact-change! (dc : epistemic-decision-collapse)
-                                                      (fact-mask : :fixnum)) => :fixnum
+;; Bi-temporal causal fact mutation (`REQ-BZCS-1` / M34a): stamps `bit-epochs[b]` before clearing dirty.
+(def (epistemic-decision-collapse-commit-fact-change! (dc : epistemic-decision-collapse) (fact-mask : :fixnum)) => :fixnum
   (with-spin-lock (epistemic-decision-collapse-write-lock dc)
     (lambda ()
       (let* ((wep-box (epistemic-decision-collapse-world-epoch-box dc))
              (dir-box (epistemic-decision-collapse-dirty-mask-box dc))
              (clean-m (fxand fact-mask +edc-cone-mask-all+))
              (new-wep (fx+ (atomic-fxbox-ref wep-box (memory-order acquire)) 1))
-             (new-dir (fxand (atomic-fxbox-ref dir-box (memory-order acquire))
-                             (fxnot clean-m))))
-        ;; Stamp per-bit causal epochs BEFORE clearing dirty bits so lock-free
-        ;; readers never see a window where dirty=0 and bit-epoch is still old!
+             (new-dir (fxand (atomic-fxbox-ref dir-box (memory-order acquire)) (fxnot clean-m))))
         (%stamp-bit-epochs! (epistemic-decision-collapse-slab-u64 dc)
-                            (epistemic-decision-collapse-bit-epochs-base dc)
-                            clean-m
-                            new-wep)
+                            (epistemic-decision-collapse-bit-epochs-base dc) clean-m new-wep)
         (atomic-fxbox-set! wep-box new-wep (memory-order release))
         (atomic-fxbox-set! dir-box new-dir (memory-order release))
         (atomic-fxbox-fetch-add! (epistemic-decision-collapse-fact-mutations-box dc) 1 (memory-order relaxed))
         new-wep))))
 
-;; Clear dirty bits after verification:
-;;   - `mutated? = #f` (default): fact confirmed UNCHANGED -> restores pre-retract slots.
-;;   - `mutated? = #t`: fact CHANGED/REPAIRED -> delegates to `commit-fact-change!`
-;;     (stamping `bit-epochs[b]` so pre-mutation slots never resurrect!).
+;; Clear dirty bits after verification (`mutated?=#t` delegates to `commit-fact-change!`).
 (def (epistemic-decision-collapse-reverify-facts! (dc : epistemic-decision-collapse)
-                                                  (fact-mask : :fixnum)
-                                                  (mutated? : :boolean := #f)) => :fixnum
+                                                  (fact-mask : :fixnum) (mutated? : :boolean := #f)) => :fixnum
   (if mutated?
     (epistemic-decision-collapse-commit-fact-change! dc fact-mask)
     (with-spin-lock (epistemic-decision-collapse-write-lock dc)
@@ -569,8 +543,7 @@
         (let* ((wep-box (epistemic-decision-collapse-world-epoch-box dc))
                (dir-box (epistemic-decision-collapse-dirty-mask-box dc))
                (new-wep (fx+ (atomic-fxbox-ref wep-box (memory-order acquire)) 1))
-               (new-dir (fxand (atomic-fxbox-ref dir-box (memory-order acquire))
-                               (fxnot (fxand fact-mask +edc-cone-mask-all+)))))
+               (new-dir (fxand (atomic-fxbox-ref dir-box (memory-order acquire)) (fxnot (fxand fact-mask +edc-cone-mask-all+)))))
           (atomic-fxbox-set! wep-box new-wep (memory-order release))
           (atomic-fxbox-set! dir-box new-dir (memory-order release))
           new-wep)))))
@@ -585,30 +558,42 @@
         (atomic-fxbox-fetch-add! (epistemic-decision-collapse-policy-bumps-box dc) 1 (memory-order relaxed))
         new-pol))))
 
+;; Wave-25 M41a: O(1) lock-free foreign revocation (`0` host-native collateral evictions).
+(def (epistemic-decision-collapse-revoke-foreign! (dc : epistemic-decision-collapse)) => :fixnum
+  (fx+ (atomic-fxbox-fetch-add! (epistemic-decision-collapse-foreign-rev-epoch-box dc) 1 (memory-order acquire-release)) 1))
+
+;; Monotonically advance `foreign-rev-epoch` to at least `target-epoch` (lock-free CAS).
+(def (epistemic-decision-collapse-sync-foreign-rev-epoch! (dc : epistemic-decision-collapse) (target-epoch : :fixnum)) => :fixnum
+  (let ((bx (epistemic-decision-collapse-foreign-rev-epoch-box dc)))
+    (let lp ((cur (atomic-fxbox-ref bx (memory-order acquire)) :- :fixnum)) => :fixnum
+      (if (fx>= cur target-epoch) cur
+        (let ((prev (atomic-fxbox-compare-and-swap! bx cur target-epoch (memory-order acquire-release))))
+          (if (fx= prev cur) target-epoch (lp prev)))))))
+
 (def (epistemic-decision-collapse-record-eval! (dc : epistemic-decision-collapse)) => :fixnum
   (fx+ (atomic-fxbox-fetch-add! (epistemic-decision-collapse-metal-evals-box dc) 1 (memory-order relaxed)) 1))
 
 (def (epistemic-decision-collapse-record-escalation! (dc : epistemic-decision-collapse)) => :fixnum
   (fx+ (atomic-fxbox-fetch-add! (epistemic-decision-collapse-escalations-box dc) 1 (memory-order relaxed)) 1))
 
-;; Lock-held atomic monotonic hydration (`REQ-SCAP-3` / Defect M37c closure):
-;; Preserves monotonic `bit-epochs[0..51]` & live `dirty-mask`, bumps `world-epoch`,
-;; fails closed on policy drift, and blocks dirty or pre-mutation zombie entries.
-;; Each element of `entries` is `#(key cone stored-wep spol win pbp txt)`.
+;; Lock-held atomic monotonic hydration (`REQ-SCAP-3` / M37c + M41a):
+;; Preserves monotonic `bit-epochs`, `dirty-mask`, and foreign `(ns, frev)` provenance!
+;; Each element of `entries` is `#(key cone stored-wep spol win pbp txt [ns frev])`.
 (def (epistemic-decision-collapse-hydrate-slots-atomic! (dc : epistemic-decision-collapse)
                                                         (expected-pol : :fixnum)
                                                         (entries : :list))
   (with-spin-lock (epistemic-decision-collapse-write-lock dc)
     (lambda ()
-      (let* ((wep-box (epistemic-decision-collapse-world-epoch-box dc))
-             (cur-pol (atomic-fxbox-ref (epistemic-decision-collapse-policy-epoch-box dc) (memory-order acquire)))
-             (cur-dir (atomic-fxbox-ref (epistemic-decision-collapse-dirty-mask-box dc) (memory-order acquire)))
-             (cur-wep (atomic-fxbox-ref wep-box (memory-order acquire))))
+      (let* ((wep-box  (epistemic-decision-collapse-world-epoch-box dc))
+             (cur-pol  (atomic-fxbox-ref (epistemic-decision-collapse-policy-epoch-box dc) (memory-order acquire)))
+             (cur-frev (atomic-fxbox-ref (epistemic-decision-collapse-foreign-rev-epoch-box dc) (memory-order acquire)))
+             (cur-dir  (atomic-fxbox-ref (epistemic-decision-collapse-dirty-mask-box dc) (memory-order acquire)))
+             (cur-wep  (atomic-fxbox-ref wep-box (memory-order acquire))))
         (if (not (fx= cur-pol expected-pol))
           (values #f 0 0 'policy-drifted)
-          (let ((slab     (epistemic-decision-collapse-slab-u64 dc))
+          (let ((slab (epistemic-decision-collapse-slab-u64 dc))
                 (bit-base (epistemic-decision-collapse-bit-epochs-base dc))
-                (new-wep  (fx+ cur-wep 1)))
+                (new-wep (fx+ cur-wep 1)))
             (%clear-all-slots-locked! dc)
             (let lp ((xs entries) (hyd 0) (skip 0) (occ 0))
               (if (null? xs)
@@ -616,22 +601,21 @@
                   (atomic-fxbox-set! (epistemic-decision-collapse-occupied-count-box dc) occ (memory-order release))
                   (atomic-fxbox-set! wep-box new-wep (memory-order release))
                   (values #t hyd skip 'hydrated))
-                (let* ((e    (car xs))
-                       (k    (vector-ref e 0))
-                       (cone (fxand (vector-ref e 1) +edc-cone-mask-all+))
-                       (swep (vector-ref e 2))
-                       (spol (vector-ref e 3))
-                       (win  (vector-ref e 4))
-                       (pbp  (vector-ref e 5))
-                       (txt  (vector-ref e 6)))
+                (let* ((e    (car xs)) (elen (vector-length e))
+                       (k    (vector-ref e 0)) (cone (fxand (vector-ref e 1) +edc-cone-mask-all+))
+                       (swep (vector-ref e 2)) (spol (vector-ref e 3))
+                       (win  (vector-ref e 4)) (pbp  (vector-ref e 5)) (txt (vector-ref e 6))
+                       (ns   (if (fx>= elen 9) (fxmax 0 (vector-ref e 7)) 0))
+                       (frev (if (and (fx>= elen 9) (fx> ns 0)) (vector-ref e 8) 0)))
                   (if (or (fx<= k 0) (not (fx= spol cur-pol)) (fx< win 0)
                           (fx< pbp 0) (fx> pbp 10000) (not (string? txt))
+                          (and (fx> ns 0) (not (fx= frev cur-frev)))
                           (not (fx= (fxand cone cur-dir) 0))
                           (not (%cone-bits-fresh? slab bit-base cone swep)))
                     (lp (cdr xs) hyd (fx+ skip 1) occ)
                     (let ((was0? (%write-slot-seqlock!
                                    dc k cone new-wep cur-pol win pbp
-                                   (/ (exact->inexact pbp) 10000.0) txt #f)))
+                                   (/ (exact->inexact pbp) 10000.0) txt #f ns frev)))
                       (lp (cdr xs) (fx+ hyd 1) skip (if was0? (fx+ occ 1) occ)))))))))))))
 
 (def (epistemic-decision-collapse-reset! (dc : epistemic-decision-collapse))
@@ -654,6 +638,7 @@
   (and (fx= (atomic-fxbox-ref (epistemic-decision-collapse-stale-serves-box dc) (memory-order acquire)) 0)
        (fx>= (epistemic-decision-collapse-world-epoch dc) 1)
        (fx>= (epistemic-decision-collapse-policy-epoch dc) 1)
+       (fx>= (epistemic-decision-collapse-foreign-rev-epoch dc) 1)
        (fx<= (atomic-fxbox-ref (epistemic-decision-collapse-occupied-count-box dc) (memory-order acquire))
              (epistemic-decision-collapse-cap dc))))
 
@@ -664,6 +649,7 @@
     (occupied             . ,(%acqr (epistemic-decision-collapse-occupied-count-box dc)))
     (world-epoch          . ,(epistemic-decision-collapse-world-epoch dc))
     (policy-epoch         . ,(epistemic-decision-collapse-policy-epoch dc))
+    (foreign-rev-epoch    . ,(epistemic-decision-collapse-foreign-rev-epoch dc))
     (dirty-mask           . ,(epistemic-decision-collapse-dirty-mask dc))
     (fast-hits            . ,(%acqr (epistemic-decision-collapse-fast-hits-box dc)))
     (fast-misses          . ,(%acqr (epistemic-decision-collapse-fast-misses-box dc)))
@@ -679,6 +665,7 @@
     (cone-blocks          . ,(%acqr (epistemic-decision-collapse-cone-blocks-box dc)))
     (policy-blocks        . ,(%acqr (epistemic-decision-collapse-policy-blocks-box dc)))
     (policy-bumps         . ,(%acqr (epistemic-decision-collapse-policy-bumps-box dc)))
+    (foreign-rev-blocks   . ,(%acqr (epistemic-decision-collapse-foreign-rev-blocks-box dc)))
     (stale-serves         . ,(%acqr (epistemic-decision-collapse-stale-serves-box dc)))
     (safe?                . ,(epistemic-decision-collapse-safe? dc))))
 

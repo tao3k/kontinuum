@@ -1,0 +1,99 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Wave-25 (Ceiling XLII) — Unified Namespace-Provenanced Bi-Temporal Collapse, Seqlock-Hardened Skill Cartridges, Non-Laundering PackStore & Zero-Any Std Convergence
+#+DATE: 2026-12-09
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Wave-25 (Ceiling XLII): Live Cartridge Revocation Coherency, Non-Laundering PackStore & Zero-Any Std Convergence :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-live-cartridge-revocation-and-bitemporal-coherency
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-unified-decision-escalation-and-packstore][Ceiling XXXV: Unified Cross-Plane Decision Collapse, Live L1->L2 Escalation & Durable A/B L0 PackStore]]
+:SYSML_PACKAGE: KontinuumLiveCartridgeRevocationCoherency
+:END:
+
+** 1. Red-Team Defects Exposed in Live Production Code (M41a–M41e)
+
+Auditing Wave-17's live interaction across `std/algorithms/proof-carrying-skill-cartridge.ss`,
+`std/algorithms/epistemic-decision-collapse.ss`, `std/algorithms/epistemic-decision-packstore.ss`,
+`server/scheduler-plane/post-bandwidth-live-bridge.ss`, `server/http-plane/decision-collapse-coordinator.ss`,
+`std/protocols/types.ss`, `std/codec/types.ss`, and strict `yuanxu@ba4e0633` graph selection exposed five concrete defects:
+
+1. *Defect M41a (Foreign-Cartridge Revocation Escape & PackStore Namespace Laundering)*:
+   - `skill-cartridge-bank-seed-collapse!` seeded verified foreign cartridges (`ns > 0`, `rev-ep = E`)
+     into `epistemic-decision-collapse` without stamping `(ns, rev-ep)` or coupling `foreign-rev-epoch`.
+     Calling `skill-cartridge-bank-revoke-foreign!` revoked the bank slot while leaving `dc` serving the
+     revoked foreign verdict at Tier-0 forever (`stale_foreign_serves > 0`).
+   - `decision-packstore-slab->words` hardcoded `words[base + 7] = 1`, laundering foreign-seeded L0 slots
+     into host-native slots (`ns = 0`) across restart and persisting already-revoked foreign slots.
+   - *Closure*: Occupy free words `+EDC-OFF-NAMESPACE+ = 6` and `+EDC-OFF-REV-EPOCH+ = 7` inside `dc`'s
+     existing 16-word (128B) Gambit `still` `u64vector` slab (zero extra memory, covered by the same
+     SRFI-230 seqlock) + lock-free `foreign-rev-epoch-box`. Pack `(ns, rev-ep)` bit-exactly into
+     `words[base + 7]` during `decision-packstore-slab->words`, skip revoked foreign slots on commit,
+     and reject stale foreign slots on `decision-packstore-hydrate!` without laundering `ns`.
+2. *Defect M41b (Cross-Plane Bridge Mutated-Reverify Zombie & Policy-Epoch Split-Brain)*:
+   - `post-bandwidth-reverify-cone!` dropped `mutated?` when notifying fact observers, and
+     `decision-collapse-coordinator.ss` called `(epistemic-decision-collapse-reverify-facts! dc mask)`
+     with `mutated?: #f`, allowing pre-mutation L0 slots to resurrect across the live bridge.
+   - `post-bandwidth-hot-reload-config!` advanced `coherent-lease-policy-epoch` on semantic reloads
+     without notifying attached `DecisionCollapseCoordinator` observers, leaving `dc` and M29c prefix
+     anchors stuck on stale policy epochs.
+   - *Closure*: Propagate `'reverify-mutated` (when `mutated?: #t`) and `'policy-bump` (when semantic
+     config reloads bump policy epoch) through `%pb-notify-fact-observers!` into `decision-collapse-coordinator.ss`,
+     and wire unified cartridge bank attachment & O(1) revocation directly in `DecisionCollapseCoordinator.`.
+3. *Defect M41c (True-SMP Seqlock Tear Window & Movable Heap Slab in `skill-cartridge-bank`)*:
+   - `skill-cartridge-bank` stored numeric slot metadata across 8 movable `s64vector`s without writer
+     locking or per-slot seqlocks, exposing torn snapshots under concurrent True-SMP `-:p8` access.
+   - *Closure*: Consolidate all numeric slot metadata into a monolithic Gambit 8B header-padded `still`
+     `u64vector` (`pad=15`, `stride=16` = 128B cache line, `StillSlabIface`), protected by writer-only
+     `SpinLock` + per-slot SRFI-230 atomic seqlocks + post-read `foreign-rev-epoch` double-check fence,
+     preserving `0 B/op` compiled `-O` hot lookups.
+4. *Defect M41d (Acyclic `yuanxu@fd864bb1` Graph Admission, `#<CyclicSlot>` Closure & Hygiene)*:
+   - Maintain 100% Zero-`Any` across ALL `std/` domains (`STD_ANY = 0`) including the
+     hardened `skill-cartridge-bank` and `epistemic-decision-collapse` contracts.
+   - Break all 3 cross-mount `yuanxu@fd864bb1` import cycles
+     (`Runtime.decode <-> Reasoning.temporal-causality`,
+     `Runtime.emmu-kv <-> Runtime.inference-engine`, and
+     `Runtime.continuation -> substrate-bridge -> inference-engine`) via clean DI hooks
+     and direct `emmu-slab-arena` import.
+   - Eliminate 16 latent `#<CyclicSlot>` bugs across `std/algorithms/features/*/objects.ss`
+     and admit optional feature slots on sealed `StdAlgorithmsScopeType` & `TileScheduleScopeType`.
+   - Split `reasoning/temporal-causality/store.ss` cleanly below 800 LOC via
+     `reasoning/temporal-causality/bitemporal-cone-eval.ss` and replace allocating
+     substrings in `server/epistemic-plane/dfa-tools.ss` with zero-alloc range compare.
+   - Register `"profiles/config/objects.ss"` in `+canonical-inference-owners+` (`61 == 61`
+     canonical JSON protos) and converge `dev/just/build.just` (`build-smp-upstream`)
+     onto `$lab/core` `core-spec.ss`.
+5. *Defect M41e (Formal Verification Trinity + Hygienic PBT & True-SMP Verification)*:
+   - Machine-checked Red-Team + Blue-Team proofs in Lean 4, Quint (Rust 100k samples), and SysML v2.
+
+** 2. Formal Verification Anchors
+
+- *Lean 4* (`-DwarningAsError=true`, standalone zero-import, `0` sorry / axiom / digit IDs):
+  [[file:../../dev/proofs/lean/LiveCartridgeRevocationCoherencySafety.lean]]
+- *Quint* (`quint test` + Rust `100,000 x 60` `--invariant=invAll`, `0` violations):
+  [[file:../../dev/proofs/quint/live_cartridge_revocation_coherency_spec.qnt]]
+- *SysML v2* (`/opt/homebrew/bin/sysml -validate -strict`, `REQ-LCRC-1..5`):
+  [[file:../../dev/sysml/compiler/structural-context/live-cartridge-revocation-and-bitemporal-coherency.sysml]]
+- *Hygienic `Std.Testing` PBT + Complexity + True-SMP Seqlock + PackStore Suite*:
+  [[file:../../t/yanxu/Std/std-wave-twentyfive-cartridge-revocation-coherency-pbt-test.ss]]
+
+** 3. Quantitative Safety & Hygiene Budget
+
+| Invariant / Metric | Budget | Verification Anchor |
+|--------------------+--------+---------------------|
+| Stale foreign Tier-0 serves after `revoke-foreign!` | `0` | Lean 4 + Quint + Wave-25 PBT |
+| Native collateral evictions across foreign revocation | `0` | Lean 4 + Quint + Wave-25 PBT |
+| PackStore foreign->native namespace launderings | `0` | Lean 4 + Quint + Wave-25 PBT |
+| Cross-plane bridge zombie resurrections / policy split-brain | `0` | Lean 4 + Quint + Wave-25 PBT |
+| True-SMP `-:p4` seqlock torn reads on `skill-cartridge-bank` | `0` | Lean 4 + Quint + Wave-25 PBT |
+| Unsafe `Any` occurrences across ALL `std/` domains | `0` | Static scan + `Std.*` contract tests |
+| Production `.ss` files `> 800` LOC | `0` | Repo hygiene scan |
+| Explicit FFI bindings / Metal `.m` files | `<= 13` / `<= 1` | `check-actuator-boundary.ss` |

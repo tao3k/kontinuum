@@ -12,7 +12,7 @@
 (.def epistemic-decision-packstore-feature
   feature: 'epistemic-decision-packstore
   implementation: 'alternating-dual-superblock-decision-collapse-packstore
-  EpistemicDecisionPackStore.: EpistemicDecisionPackStore.)
+  (EpistemicDecisionPackStore. := EpistemicDecisionPackStore.))
 
 (def (EnableEpistemicDecisionPackStore (inherited :~ object?))
   (.mix (.o epistemic-decision-packstore: epistemic-decision-packstore-feature)

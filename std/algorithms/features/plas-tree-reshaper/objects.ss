@@ -10,11 +10,11 @@
 (.def plas-tree-reshaper-feature
   feature: 'plas-tree-reshaper
   implementation: 'unboxed-expert-bitset-greedy-canonical-tree-reshaper
-  PlasTreeReshaper.: PlasTreeReshaper.
-  SingleUserConstantBudgetReshaper.: SingleUserConstantBudgetReshaper.
-  CloudConfidenceTruncateReshaper.: CloudConfidenceTruncateReshaper.
-  reshape-speculative-wave: reshape-speculative-wave
-  canonical-sort-tree-nodes: canonical-sort-tree-nodes)
+  (PlasTreeReshaper. := PlasTreeReshaper.)
+  (SingleUserConstantBudgetReshaper. := SingleUserConstantBudgetReshaper.)
+  (CloudConfidenceTruncateReshaper. := CloudConfidenceTruncateReshaper.)
+  (reshape-speculative-wave := reshape-speculative-wave)
+  (canonical-sort-tree-nodes := canonical-sort-tree-nodes))
 
 (def (EnablePlasTreeReshaper (inherited :~ object?))
   (.o (:: self inherited)

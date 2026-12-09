@@ -8,7 +8,7 @@
 ;;; mechanics to `Runtime.smp-primitives` and pure brackets to `funcs.ss`.
 
 (import
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime "./types.ss"
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-slab-arena "./types.ss"
         "./funcs.ss"
         "../concurrency/objects.ss")
 (export continuation-backend-symbol

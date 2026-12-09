@@ -30,7 +30,8 @@
                  agentic-ai-lab-temporal-derivation)
         (only-in :tao3k/agentic-ai-lab/modules/temporal-causality/truth-maintenance/func
                  agentic-ai-lab-temporal-dependency-index
-                 agentic-ai-lab-temporal-reverse-dependency-plan))
+                 agentic-ai-lab-temporal-reverse-dependency-plan)
+        "./bitemporal-cone-eval.ss")
 
 (export (struct-out fact-entry)
         (struct-out write-receipt)
@@ -700,122 +701,20 @@
       (mutex-unlock! s.mu)
       tlog)))
 
-;;; Pure Bi-Temporal Causal Invalidation Predicate (`MarlinCausalBypass.lean`).
-(def (event-invalidates-since? (sv : :fixnum) (sk : :fixnum)
-                               (qv : :fixnum) (qk : :fixnum)
-                               (ev-vt : :fixnum) (ev-kt : :fixnum))
-  => :boolean
-  (and (fx<= ev-vt qv)
-       (fx<= ev-kt qk)
-       (or (fx< sv ev-vt)
-           (fx< sk ev-kt))))
-
-(def (%event->upstream-entry ev (idx : :fixnum))
-  ;; Returns `(values subj-key mut-id axes observed?)`
-  (cond
-   ((vector? ev)
-    (let ((len (vector-length ev)))
-      (if (fx>= len 9)
-        (let* ((ek (vector-ref ev 0))
-               (ev-vt (vector-ref ev 1))
-               (ev-kt (vector-ref ev 2))
-               (mid-raw (vector-ref ev 4))
-               (mid (if (and (string? mid-raw) (fx> (string-length mid-raw) 0))
-                      mid-raw (string-append "mut-" (number->string idx))))
-               (vdom (vector-ref ev 5))
-               (kdom (vector-ref ev 6))
-               (vmod (vector-ref ev 7))
-               (kmod (vector-ref ev 8)))
-          (values ek mid
-                  (make-live-temporal-axes (string-append "ax-" mid) ev-vt ev-kt vdom kdom vmod kmod)
-                  (and (eq? vmod 'observed) (eq? kmod 'observed))))
-        (let* ((ek (vector-ref ev 0))
-               (ev-vt (vector-ref ev 1))
-               (ev-kt (vector-ref ev 2))
-               (mid (string-append "mut-" (number->string idx))))
-          (values ek mid
-                  (make-live-temporal-axes (string-append "ax-" mid) ev-vt ev-kt)
-                  #t)))))
-   ((hash-table? ev)
-    (let* ((raw-k (or (hash-get ev "id") (hash-get ev "subject_key")))
-           (ek (canon-dep-key raw-k))
-           (vt-raw (hash-get ev "valid_time"))
-           (kt-raw (hash-get ev "knowledge_time"))
-           (ev-vt (if (fixnum? vt-raw) vt-raw 0))
-           (ev-kt (if (fixnum? kt-raw) kt-raw 0))
-           (mid-raw (or (hash-get ev "mutation_id") (hash-get ev "identity")))
-           (mid (if (and (string? mid-raw) (fx> (string-length mid-raw) 0))
-                  mid-raw (string-append "mut-" (number->string idx))))
-           (vdom-raw (hash-get ev "valid_time_domain"))
-           (kdom-raw (hash-get ev "knowledge_time_domain"))
-           (vdom (if (and (string? vdom-raw) (fx> (string-length vdom-raw) 0))
-                   vdom-raw default-valid-time-domain))
-           (kdom (if (and (string? kdom-raw) (fx> (string-length kdom-raw) 0))
-                   kdom-raw default-knowledge-time-domain))
-           (vmod (normalize-temporal-modality (or (hash-get ev "valid_time_modality")
-                                                  (hash-get ev "modality"))))
-           (kmod (normalize-temporal-modality (or (hash-get ev "knowledge_time_modality")
-                                                  (hash-get ev "modality")))))
-      (values ek mid
-              (make-live-temporal-axes (string-append "ax-" mid) ev-vt ev-kt vdom kdom vmod kmod)
-              (and (eq? vmod 'observed) (eq? kmod 'observed)))))
-   (else (values #f #f #f #f))))
-
-;;; Authoritative Bi-Temporal Cone Assessment directly invoking upstream
-;;; `agentic-ai-lab-bitemporal-cone-assess` + `agentic-ai-lab-temporal-compare`:
-;;;   - Emits authentic SHA-256 `AgenticAILabBitemporalConeReceipt` wire hashes.
-;;;   - Strictly fails closed (`cone_dirty: #t`, `incomparable_or_unknown: #t`)
-;;;     whenever `(sealed-axes vs query-axes)` or any matching dependency mutation
-;;;     has distinct clock domains (`'incomparable`) or non-`'observed` modality (`'unknown`).
+;;; Authoritative Bi-Temporal Cone Assessment delegating to `bitemporal-cone-eval.ss`.
 (def (fact-store-assess-bitemporal-cone (fs : fact-store)
                                         (receipt-id : :string)
                                         dep-keys
                                         sealed-axes
                                         query-axes
                                         (events-override #f))
-  (let* ((ordered-deps (list-sort string<? (%dedup-strings (map canon-dep-key dep-keys))))
-         (events (if (list? events-override)
-                   events-override
-                   (fact-store-temporal-log-snapshot fs)))
-         (cut-cv (agentic-ai-lab-temporal-compare
-                   (.ref sealed-axes 'event-instant)
-                   (.ref query-axes 'event-instant)))
-         (cut-ck (agentic-ai-lab-temporal-compare
-                   (.ref sealed-axes 'ingress-instant)
-                   (.ref query-axes 'ingress-instant)))
-         (cut-uncertain? (if (or (memq cut-cv '(incomparable unknown))
-                                 (memq cut-ck '(incomparable unknown)))
-                           #t #f)))
-    (let loop ((rest events :- :list) (idx 0 :- :fixnum) (obs-muts '()) (unobs-hits '()))
-      (if (null? rest)
-        (let* ((rcpt (agentic-ai-lab-bitemporal-cone-assess
-                       receipt-id ordered-deps sealed-axes query-axes obs-muts))
-               (up-inv (.ref rcpt 'invalidating-mutation-ids))
-               (up-unc (.ref rcpt 'incomparable-or-unknown?))
-               (inv-ids (list-sort string<? (%dedup-strings (append up-inv unobs-hits))))
-               (unc? (or up-unc cut-uncertain? (pair? unobs-hits)))
-               (dirty? (or (.ref rcpt 'cone-dirty?) unc? (pair? inv-ids))))
-          (hash ("kind" (symbol->string (.ref rcpt 'kind)))
-                ("identity" (.ref rcpt 'identity))
-                ("semantic_digest" (.ref rcpt 'semantic-digest))
-                ("sealed_axes" (temporal-axes->hash sealed-axes))
-                ("query_axes" (temporal-axes->hash query-axes))
-                ("dependency_subjects" (.ref rcpt 'dependency-subjects))
-                ("invalidating_mutation_ids" inv-ids)
-                ("cone_dirty" dirty?)
-                ("incomparable_or_unknown" unc?)
-                ("runtime_executed" (.ref rcpt 'runtime-executed?))))
-        (let-values (((ek mid maxes obs?) (%event->upstream-entry (car rest) idx)))
-          (cond
-           ((and (string? ek) (fx> (string-length ek) 0) maxes obs?)
-            (loop (cdr rest) (fx+ idx 1)
-                  (cons (agentic-ai-lab-bitemporal-mutation mid ek maxes) obs-muts)
-                  unobs-hits))
-           ((and (string? ek) (member ek ordered-deps) maxes (not obs?))
-            ;; Non-observed mutation on a dependency fails closed as unknown.
-            (loop (cdr rest) (fx+ idx 1) obs-muts (cons mid unobs-hits)))
-           (else
-            (loop (cdr rest) (fx+ idx 1) obs-muts unobs-hits))))))))
+  (let ((events (if (list? events-override)
+                  events-override
+                  (fact-store-temporal-log-snapshot fs))))
+    (assess-bitemporal-cone-events
+      receipt-id dep-keys sealed-axes query-axes events
+      canon-dep-key make-live-temporal-axes temporal-axes->hash
+      normalize-temporal-modality default-valid-time-domain default-knowledge-time-domain)))
 
 (def (temporal-cone-dirty? dep-keys
                            (sealed-vt : :fixnum)

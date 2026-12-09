@@ -618,14 +618,17 @@
         (%pb-notify-fact-observers! 'retract mask fact-id new-ep)
         (values mask tlb-inv new-ep)))))
 
-(def (post-bandwidth-reverify-cone! (br : post-bandwidth-live-bridge) (cone-mask : :fixnum) (verified? : :boolean)) => :boolean
+(def (post-bandwidth-reverify-cone! (br : post-bandwidth-live-bridge)
+                                    (cone-mask : :fixnum)
+                                    (verified? : :boolean)
+                                    (mutated? : :boolean := #f)) => :boolean
   (let ((mu (post-bandwidth-live-bridge-mu br)) (wd (post-bandwidth-live-bridge-world-drift br)))
     (mutex-lock! mu)
     (let ((ok? (world-drift-surgical-reverify! wd cone-mask verified?))
           (ep  (world-drift-epoch wd)))
       (atomic-fxbox-set! (post-bandwidth-live-bridge-dirty-mask-box br) (world-drift-dirty-mask wd) (memory-order release))
       (mutex-unlock! mu)
-      (when ok? (%pb-notify-fact-observers! 'reverify cone-mask "" ep))
+      (when ok? (%pb-notify-fact-observers! (if mutated? 'reverify-mutated 'reverify) cone-mask "" ep))
       ok?)))
 
 ;; Unified live Post-Bandwidth request dispatch with Ceiling XXIV Defect M9 guard.
@@ -667,7 +670,9 @@
                         (begin (coherent-lease-apply-config! lease enable-thinking? proj-mode gdn-target)
                                (not (fx= (coherent-lease-policy-epoch lease) old-pe))))))
       (mutex-unlock! mu)
-      (when sem? (probationary-distiller-purge-all! (post-bandwidth-live-bridge-distiller br)))
+      (when sem?
+        (probationary-distiller-purge-all! (post-bandwidth-live-bridge-distiller br))
+        (%pb-notify-fact-observers! 'policy-bump 0 "config-reload" (coherent-lease-policy-epoch lease)))
       st)))
 
 ;; JSON-ready `/metrics` payload exported under `"post_bandwidth_convergence"`.

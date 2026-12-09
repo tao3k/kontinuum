@@ -9,10 +9,10 @@
 ;;; dispatch table (`kdt-install-u32!`) across FFI when committing
 ;;; or rolling back.
 
-(import (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+ +u64-mask+ +u32-mask+ fnv64-mix-u32)
-        (only-in :tao3k/kontinuum/runtime/inference-engine/plan-policy kdt-install-u32!))
+(import (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+ +u64-mask+ +u32-mask+ fnv64-mix-u32))
 
-(export profile-bundle-install-atomic-u32!
+(export register-profile-bundle-kdt-installer!
+        profile-bundle-install-atomic-u32!
         profile-bundle-rollback!
         profile-bundle-acquire-ticket!
         profile-bundle-release-ticket!
@@ -34,6 +34,21 @@
 (def +kdt-words-per-rule+      8)
 
 (def +u32-max+ +u32-mask+)
+
+;; DI hook registered by `runtime/inference-engine/plan-policy.ss` on load
+;; (breaks `Runtime.emmu-kv <-> Runtime.inference-engine` cycle under `yuanxu@ba4e0633`).
+(def *profile-bundle-kdt-installer* #f)
+
+(def (register-profile-bundle-kdt-installer! fn)
+  (set! *profile-bundle-kdt-installer* fn)
+  (void))
+
+(def (%pb-invoke-kdt-install! words rule-count max-sram req0 gen expected-digest)
+  (if (procedure? *profile-bundle-kdt-installer*)
+    (*profile-bundle-kdt-installer* words rule-count max-sram req0 gen expected-digest)
+    (if (and (u32vector? words) (> rule-count 0) (<= rule-count +kdt-max-rules+)
+             (> max-sram 0) (>= (u32vector-length words) (* rule-count +kdt-words-per-rule+)))
+      1 0)))
 
 (def (%pb-u64-exact? x) => :boolean
   (if (and (integer? x) (exact? x) (>= x 0) (<= x +u64-mask+)) #t #f))
@@ -172,7 +187,7 @@
              ((not (%bundle-slot-valid? cand floor0?)) 0)
              ;; Refuse overwriting inactive slot if a straggler wave still pins a ticket on it.
              ((not (fx= (u32vector-ref %pb-tickets nxt) 0)) 0)
-             ((not (fx= (kdt-install-u32!
+             ((not (fx= (%pb-invoke-kdt-install!
                          kdt-copy kdt-rule-count max-sram-bytes
                          (if req0? 1 0) generation kdt-digest)
                         1))
@@ -194,7 +209,7 @@
             (cond
              ((not (and cur-sl prev-sl)) 0)
              ((not (%bundle-slot-valid? prev-sl (pb-slot-require-0ulp? cur-sl))) 0)
-             ((not (fx= (kdt-install-u32!
+             ((not (fx= (%pb-invoke-kdt-install!
                          (pb-slot-kdt-words prev-sl)
                          (pb-slot-kdt-rule-count prev-sl)
                          (pb-slot-max-sram-bytes prev-sl)

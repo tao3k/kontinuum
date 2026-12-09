@@ -234,7 +234,8 @@
                     (cons "block_elems" d.block-elems)
                     (cons "block_bytes" d.block-bytes)
                     (cons "bits_per_weight" d.bits-per-weight)
-                    (cons "quantized" d.quantized?))))))
+                    (cons "quantized" d.quantized?)))))
+  rebind: #t)
 
 (def (%dtype-spec-find specs sym)
   (let lp ((xs specs))

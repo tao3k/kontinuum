@@ -10,13 +10,13 @@
 (.def utf-bpe-normalizer-feature
   feature: 'utf-bpe-normalizer
   implementation: 'byte-phase-automaton-and-flat-bpe-atlas
-  UtfBpeNormalizer.: UtfBpeNormalizer.
-  build-flat-vocab-atlas: build-flat-vocab-atlas
-  make-flat-vocab-atlas-from-arrays: make-flat-vocab-atlas-from-arrays
-  flat-vocab-lookup-slice: flat-vocab-lookup-slice
-  flat-vocab-maximal-munch-into!: flat-vocab-maximal-munch-into!
-  utf8-phase-step: utf8-phase-step
-  mask-draft-probs-utf8!: mask-draft-probs-utf8!)
+  (UtfBpeNormalizer. := UtfBpeNormalizer.)
+  (build-flat-vocab-atlas := build-flat-vocab-atlas)
+  (make-flat-vocab-atlas-from-arrays := make-flat-vocab-atlas-from-arrays)
+  (flat-vocab-lookup-slice := flat-vocab-lookup-slice)
+  (flat-vocab-maximal-munch-into! := flat-vocab-maximal-munch-into!)
+  (utf8-phase-step := utf8-phase-step)
+  (mask-draft-probs-utf8! := mask-draft-probs-utf8!))
 
 (def (EnableUtfBpeNormalizer (inherited :~ object?))
   (.o (:: self inherited)

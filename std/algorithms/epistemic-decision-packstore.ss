@@ -124,6 +124,19 @@
 (def (%text-hash (s : :string)) => :fixnum
   (fxmax 1 (decision-collapse-fnv-mix-string 2166136261 s)))
 
+;; Wave-25 M41a non-laundering 60-bit provenance packing in `words[base + 7]`:
+;;   bit 0 = active(1), bits 1..16 = namespace-id (0=native, >0=foreign), bits 17..48 = foreign-rev-epoch.
+(def (%pack-provenance-word (ns : :fixnum) (frev : :fixnum)) => :fixnum
+  (fxior 1
+         (fxarithmetic-shift-left (fxand (fxmax 0 ns) #xFFFF) 1)
+         (fxarithmetic-shift-left (fxand (fxmax 0 frev) #xFFFFFFFF) 17)))
+
+(def (%unpack-provenance-ns (w : :fixnum)) => :fixnum
+  (fxand (fxarithmetic-shift-right w 1) #xFFFF))
+
+(def (%unpack-provenance-frev (w : :fixnum)) => :fixnum
+  (fxand (fxarithmetic-shift-right w 17) #xFFFFFFFF))
+
 (def (%packstore-cone-fresh? (dc : epistemic-decision-collapse)
                              (cone : :fixnum)
                              (slot-wep : :fixnum)) => :boolean
@@ -136,22 +149,25 @@
           (lp (fxand m (fx- m 1))))))))
 
 ;; ============================================================================
-;; 2. Lock-Free Per-Slot SRFI-230 Seqlock Snapshot (`REQ-SCAP-1` / M37a)
+;; 2. Lock-Free Per-Slot SRFI-230 Seqlock Snapshot (`REQ-SCAP-1` / M37a + M41a)
 ;; ============================================================================
 
-;; Snapshot clean, current-policy L0 decision slots into a flat `cap * +words-per-cell+` `u64vector`
+;; Snapshot clean, current-policy, unrevoked L0 decision slots into a flat `cap * +words-per-cell+` `u64vector`
 ;; under per-slot SRFI-230 seqlock verification (`s1` even, ARM64 acquire fence, `s1 == s2 == s3`)
-;; and post-read policy/dirty/epoch fences. Returns `(values cap words cnt texts snap-pol)`.
+;; and post-read policy/dirty/epoch/foreign-rev-epoch fences, preserving `(ns, frev)` in word 7.
+;; Returns `(values cap words cnt texts snap-pol)`.
 (def (%slab->words-with-policy (dc : epistemic-decision-collapse))
-  (let* ((cap     (epistemic-decision-collapse-cap dc))
-         (slab    (epistemic-decision-collapse-slab-u64 dc))
-         (seqs    (epistemic-decision-collapse-slot-seqs dc))
-         (wtxts   (epistemic-decision-collapse-slot-winner-texts dc))
-         (pol-box (epistemic-decision-collapse-policy-epoch-box dc))
-         (dir-box (epistemic-decision-collapse-dirty-mask-box dc))
-         (cur-pol (atomic-fxbox-ref pol-box (memory-order acquire)))
-         (dirty   (atomic-fxbox-ref dir-box (memory-order acquire)))
-         (words   (make-u64vector (fx* cap +words-per-cell+) 0)))
+  (let* ((cap      (epistemic-decision-collapse-cap dc))
+         (slab     (epistemic-decision-collapse-slab-u64 dc))
+         (seqs     (epistemic-decision-collapse-slot-seqs dc))
+         (wtxts    (epistemic-decision-collapse-slot-winner-texts dc))
+         (pol-box  (epistemic-decision-collapse-policy-epoch-box dc))
+         (dir-box  (epistemic-decision-collapse-dirty-mask-box dc))
+         (frev-box (epistemic-decision-collapse-foreign-rev-epoch-box dc))
+         (cur-pol  (atomic-fxbox-ref pol-box (memory-order acquire)))
+         (cur-frev (atomic-fxbox-ref frev-box (memory-order acquire)))
+         (dirty    (atomic-fxbox-ref dir-box (memory-order acquire)))
+         (words    (make-u64vector (fx* cap +words-per-cell+) 0)))
     (let lp ((s 0) (cnt 0) (texts '()))
       (if (fx>= s cap)
         (values cap words cnt (reverse texts) cur-pol)
@@ -170,6 +186,8 @@
                          (pol  (u64vector-ref slab (fx+ sbase 3)))
                          (win  (u64vector-ref slab (fx+ sbase 4)))
                          (pbp  (u64vector-ref slab (fx+ sbase 5)))
+                         (ns   (u64vector-ref slab (fx+ sbase +EDC-OFF-NAMESPACE+)))
+                         (frev (u64vector-ref slab (fx+ sbase +EDC-OFF-REV-EPOCH+)))
                          (txt  (vector-ref wtxts s))
                          (_f   (atomic-fence (memory-order acquire)))
                          (s2   (atomic-fxbox-ref seq-box (memory-order acquire))))
@@ -177,6 +195,9 @@
                       (retry (fx+ tries 1))
                       (if (and (fx> k 0)
                                (fx= pol cur-pol)
+                               (or (fx= ns 0)
+                                   (and (fx= frev cur-frev)
+                                        (fx= frev (atomic-fxbox-ref frev-box (memory-order acquire)))))
                                (fx= (fxand dirty cone) 0)
                                (fx>= win 0)
                                (fx>= pbp 0)
@@ -196,7 +217,8 @@
                           (u64vector-set! words (fx+ base 4)  (mask-sixty-bit win))
                           (u64vector-set! words (fx+ base 5)  (mask-sixty-bit pbp))
                           (u64vector-set! words (fx+ base 6)  (mask-sixty-bit th))
-                          (u64vector-set! words (fx+ base 7)  1)
+                          (u64vector-set! words (fx+ base 7)
+                                          (mask-sixty-bit (%pack-provenance-word ns (if (fx> ns 0) frev 0))))
                           (lp (fx+ s 1) (fx+ cnt 1) (cons (cons s txt) texts)))
                         (lp (fx+ s 1) cnt texts)))))))))))))
 
@@ -361,7 +383,7 @@
           (let* ((base (fx* s +words-per-cell+))
                  (flg  (u64vector-ref words (fx+ base 7)))
                  (k    (u64vector-ref words base)))
-            (if (or (fx= flg 0) (fx= k 0))
+            (if (or (fx= (fxand flg 1) 0) (fx= k 0))
               (lp (fx+ s 1) acc)
               (let ((cone (u64vector-ref words (fx+ base 1)))
                     (wep  (u64vector-ref words (fx+ base 2)))
@@ -369,12 +391,16 @@
                     (win  (u64vector-ref words (fx+ base 4)))
                     (pbp  (u64vector-ref words (fx+ base 5)))
                     (th   (u64vector-ref words (fx+ base 6)))
+                    (ns   (%unpack-provenance-ns flg))
+                    (frev (%unpack-provenance-frev flg))
                     (txt  (hash-get tht s)))
                 (cond
                   ((or (fx< win 0) (fx< pbp 0) (fx> pbp 10000))
                    (values #f 'slot-bounds-corrupted))
                   ((and (string? txt) (fx= th (%text-hash txt)))
-                   (lp (fx+ s 1) (cons (vector k cone wep spol win pbp txt) acc)))
+                   (lp (fx+ s 1)
+                       (cons (vector k cone wep spol win pbp txt ns (if (fx> ns 0) frev 0))
+                             acc)))
                   (else
                    (values #f 'text-hash-mismatch)))))))))))
 

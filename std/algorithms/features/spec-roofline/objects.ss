@@ -10,11 +10,11 @@
 (.def spec-roofline-feature
   feature: 'speculative-roofline-solver
   implementation: 'coupon-collector-zipf-amdahl-speculative-roofline
-  SpeculativeRooflineSolver.: SpeculativeRooflineSolver.
-  estimate-decode-roofline: estimate-decode-roofline
-  estimate-platform-roofline: estimate-platform-roofline
-  select-optimal-gamma: select-optimal-gamma
-  select-platform-optimal-gamma: select-platform-optimal-gamma)
+  (SpeculativeRooflineSolver. := SpeculativeRooflineSolver.)
+  (estimate-decode-roofline := estimate-decode-roofline)
+  (estimate-platform-roofline := estimate-platform-roofline)
+  (select-optimal-gamma := select-optimal-gamma)
+  (select-platform-optimal-gamma := select-platform-optimal-gamma))
 
 (def (EnableSpecRoofline (inherited :~ object?))
   (.o (:: self inherited)

@@ -71,7 +71,8 @@
     "profiles/platforms/macos-apple-silicon.ss"))
 
 (def +canonical-inference-owners+
-  '("profiles/inference/openjev-compact.ss"
+  '("profiles/config/objects.ss"
+    "profiles/inference/openjev-compact.ss"
     "profiles/inference/deepseek-mla.ss"
     "profiles/inference/llama-moe.ss"
     "profiles/inference/qwen-moe.ss"

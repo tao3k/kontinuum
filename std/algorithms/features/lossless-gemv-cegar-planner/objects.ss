@@ -10,16 +10,16 @@
 (.def lossless-gemv-cegar-planner-feature
   feature: 'lossless-gemv-cegar-planner
   implementation: 'zero-ulp-soa-coalescing-cone-cegar
-  LosslessGemvCegarPlanner.: LosslessGemvCegarPlanner.
-  select-quant-alignment-mode: select-quant-alignment-mode
-  repack-q6k-to-soa: repack-q6k-to-soa
-  unpack-q6k-from-soa: unpack-q6k-from-soa
-  repack-iq4xs-to-soa: repack-iq4xs-to-soa
-  unpack-iq4xs-from-soa: unpack-iq4xs-from-soa
-  coalesce-wave-experts-page-order: coalesce-wave-experts-page-order
-  build-spherical-cone-index: build-spherical-cone-index
-  prune-lmhead-cones-cauchy-schwarz: prune-lmhead-cones-cauchy-schwarz
-  plan-cegar-surgical-refinement: plan-cegar-surgical-refinement)
+  (LosslessGemvCegarPlanner. := LosslessGemvCegarPlanner.)
+  (select-quant-alignment-mode := select-quant-alignment-mode)
+  (repack-q6k-to-soa := repack-q6k-to-soa)
+  (unpack-q6k-from-soa := unpack-q6k-from-soa)
+  (repack-iq4xs-to-soa := repack-iq4xs-to-soa)
+  (unpack-iq4xs-from-soa := unpack-iq4xs-from-soa)
+  (coalesce-wave-experts-page-order := coalesce-wave-experts-page-order)
+  (build-spherical-cone-index := build-spherical-cone-index)
+  (prune-lmhead-cones-cauchy-schwarz := prune-lmhead-cones-cauchy-schwarz)
+  (plan-cegar-surgical-refinement := plan-cegar-surgical-refinement))
 
 (def (EnableLosslessGemvCegarPlanner (inherited :~ object?))
   (.o (:: self inherited)
