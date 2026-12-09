@@ -6,7 +6,11 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '("serve-types-records"
+      '("serve-record-defs"
+        "serve-egress-mailbox"
+        "serve-ingress-lifecycle"
+        "serve-req-lifecycle"
+        "serve-types-records"
         "serve-types"
         "epistemic-frame-scheduler"
         "post-bandwidth-slot-slab"

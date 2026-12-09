@@ -7,7 +7,12 @@
 (def module-name 'scheduler-plane)
 (def module-runtime-plane 'true-smp)
 (def library-roots
-  '("scheduler-ingress-admit"
+  '("serve-record-defs"
+    "serve-egress-mailbox"
+    "serve-ingress-lifecycle"
+    "serve-req-lifecycle"
+    "serve-types-records"
+    "scheduler-ingress-admit"
     "scheduler-wave-exec"
     "scheduler-core"
     "causal-dispatch"
