@@ -18,6 +18,7 @@
 ;;;   - Exposes ADR-0203 `defmethod/tracked` `StillArenaEngine.` CLOS-MOP.
 
 (import :std/sync/atomic
+        :std/sync/mutex-guard
         (only-in :std/os/file
                  open-file-device file-device-seek
                  O_RDWR SEEK_SET SEEK_END)
@@ -58,6 +59,7 @@
    (size     : :t)
    (buf      : :t)
    (dev      : :t)
+   (path     : :string)
    (mu       : :t)
    (closed-b : :t))
   final: #t)
@@ -72,22 +74,12 @@
     id))
 
 (defrule (with-mutex-lock mu body ...)
-  (let ((%m mu))
-    (mutex-lock! %m)
-    (unwind-protect
-      (begin body ...)
-      (mutex-unlock! %m))))
+  (with-owned-mutex-wait mu body ...))
 
 (defrule (with-two-mutex-locks mu-a mu-b body ...)
-  (let ((%ma mu-a) (%mb mu-b))
-    (mutex-lock! %ma)
-    (unwind-protect
-      (begin
-        (mutex-lock! %mb)
-        (unwind-protect
-          (begin body ...)
-          (mutex-unlock! %mb)))
-      (mutex-unlock! %ma))))
+  (with-owned-mutex-wait mu-a
+    (with-owned-mutex-wait mu-b
+      body ...)))
 
 (defrule (with-flock-guard dev lock-flag body ...)
   (let ((%d dev))
@@ -156,7 +148,7 @@
                      (with-mutex-lock %reg-mu
                        (let* ((id (:- (%alloc-id!) :fixnum))
                               (b  (arithmetic-shift id +arena-id-shift+))
-                              (sl (make-arena-slot id 'mem sz buf #f
+                              (sl (make-arena-slot id 'mem sz buf #f ""
                                                    (make-mutex 'still-arena-mem)
                                                    (make-atomic-fxbox 0))))
                          (hash-put! %reg-tbl id sl)
@@ -189,7 +181,7 @@
                              (with-mutex-lock %reg-mu
                                (let* ((id (:- (%alloc-id!) :fixnum))
                                       (b  (arithmetic-shift id +arena-id-shift+))
-                                      (sl (make-arena-slot id 'file sz #f dev
+                                      (sl (make-arena-slot id 'file sz #f dev path
                                                            (make-mutex 'still-arena-file)
                                                            (make-atomic-fxbox 0))))
                                  (hash-put! %reg-tbl id sl)
@@ -204,7 +196,8 @@
                      (with-catch (lambda (_) (void)) (lambda () (delete-file path)))))))))
          :fixnum))))
 
-;; Exact-once acquire-release CAS close with slot-mutex drain barrier (REQ-SASR-1 / M39a).
+;; Exact-once acquire-release CAS close with slot-mutex drain barrier, zero-leak
+;; buffer release, and ownership-verified file unlink.
 (def (still-arena-close addr _total-bytes (path : :string) (do-unlink : :fixnum)) => :void
   (when (and (integer? addr) (> addr 0))
     (let* ((id (arithmetic-shift addr (- +arena-id-shift+)))
@@ -214,13 +207,20 @@
                          0))
         (with-mutex-lock %reg-mu (hash-remove! %reg-tbl (arena-slot-id sl)))
         (with-mutex-lock (arena-slot-mu sl)
+          (arena-slot-buf-set! sl #f)
           (let ((dev (arena-slot-dev sl)))
             (when dev
               (arena-slot-dev-set! sl #f)
               (with-catch (lambda (_) (void))
-                          (lambda () (device-close dev)))))))))
-  (when (and (not (fx= do-unlink 0)) (fx> (string-length path) 0) (file-exists? path))
-    (with-catch (lambda (_) (void)) (lambda () (delete-file path))))
+                          (lambda () (device-close dev))))))
+        (let ((owned-path (arena-slot-path sl)))
+          (when (and (eq? (arena-slot-kind sl) 'file)
+                     (not (fx= do-unlink 0))
+                     (fx> (string-length owned-path) 0)
+                     (or (fx= (string-length path) 0)
+                         (string=? owned-path path))
+                     (file-exists? owned-path))
+            (with-catch (lambda (_) (void)) (lambda () (delete-file owned-path))))))))
   (void))
 
 (def (%apply-u64-op cur (op : :fixnum) expected desired)

@@ -25,6 +25,7 @@
 ;;;      (achieving >= 3.95x compression on long-context KV page tables).
 
 (import :std/sync/atomic
+        :std/sync/mutex-guard
         :std/crypto/digest
         :std/crypto/hmac
         :std/sync/threads
@@ -126,9 +127,7 @@
   final: #t)
 
 (def (%with-lease-lock (lease : delc-burn-lease) thunk)
-  (let ((m (delc-burn-lease-mu lease)))
-    (mutex-lock! m)
-    (unwind-protect (thunk) (mutex-unlock! m))))
+  (with-owned-mutex-wait (delc-burn-lease-mu lease) (thunk)))
 
 (def (delc-lease-create (domain-tag : :fixnum)
                         (lease-epoch : :fixnum)

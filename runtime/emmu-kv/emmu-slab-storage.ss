@@ -17,6 +17,7 @@
 ;;;   - ADR-0203 `defmethod/tracked` `EmmuSlabArenaEngine.` prototype (M40e).
 
 (import :std/sync/atomic
+        :std/sync/mutex-guard
         :std/sync/threads
         (only-in :clan/poo/object .def .o)
         :tao3k/kontinuum/std/contracts/objects
@@ -80,11 +81,7 @@
 
 ;; Zero-closure exception-safe mutex lock macro (`unwind-protect` is built into `:gerbil/core`).
 (defrule (with-arena-lock mu body ...)
-  (let ((%m mu))
-    (mutex-lock! %m)
-    (unwind-protect
-      (begin body ...)
-      (mutex-unlock! %m))))
+  (with-owned-mutex-wait mu body ...))
 
 (defstruct emmu-slab-arena
   ((ops              : :t)       ;; #f (pure u8vector) or shm-mmap-ops

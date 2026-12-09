@@ -9,7 +9,8 @@
 ;;; dispatch table (`kdt-install-u32!`) across FFI when committing
 ;;; or rolling back.
 
-(import (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+ +u64-mask+ +u32-mask+ fnv64-mix-u32))
+(import :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+ +u64-mask+ +u32-mask+ fnv64-mix-u32))
 
 (export register-profile-bundle-kdt-installer!
         profile-bundle-install-atomic-u32!
@@ -111,18 +112,16 @@
    policy-words)   ; cloned u32vector snapshot
   final: #t)
 
-(def %pb-mu         (make-mutex 'profile-bundle-registry))
-(def %pb-slots      (vector #f #f))
-(def %pb-tickets    (u32vector 0 0))
-(def %pb-active-idx -1)
-(def %pb-rollbacks  0)
+(def %pb-mu            (make-mutex 'profile-bundle-registry))
+(def %pb-slots         (vector #f #f))
+(def %pb-tickets       (u32vector 0 0))
+(def %pb-active-idx    -1)
+(def %pb-max-gen       0)
+(def %pb-can-rollback? #f)
+(def %pb-rollbacks     0)
 
 (defrule (%with-pb-lock thunk)
-  (begin
-    (mutex-lock! %pb-mu)
-    (try
-      (thunk)
-      (finally (mutex-unlock! %pb-mu)))))
+  (with-owned-mutex-wait %pb-mu (thunk)))
 
 (def (%clone-u32 (v : :u32vector) (n : :fixnum))
   (let ((out (make-u32vector n 0)))
@@ -184,6 +183,7 @@
                  (floor0? (and cur-sl (pb-slot-require-0ulp? cur-sl)))
                  (nxt (if (fx= cur 0) 1 0)))
             (cond
+             ((<= generation %pb-max-gen) 0)
              ((not (%bundle-slot-valid? cand floor0?)) 0)
              ;; Refuse overwriting inactive slot if a straggler wave still pins a ticket on it.
              ((not (fx= (u32vector-ref %pb-tickets nxt) 0)) 0)
@@ -195,13 +195,15 @@
              (else
               (vector-set! %pb-slots nxt cand)
               (set! %pb-active-idx nxt)
+              (set! %pb-max-gen generation)
+              (set! %pb-can-rollback? (if cur-sl #t #f))
               1))))))))
 
 (def (profile-bundle-rollback!)
   (%with-pb-lock
     (lambda ()
       (let ((cur %pb-active-idx))
-        (if (or (fx< cur 0) (fx> cur 1))
+        (if (or (not %pb-can-rollback?) (fx< cur 0) (fx> cur 1))
           0
           (let* ((cur-sl (vector-ref %pb-slots cur))
                  (prev   (if (fx= cur 0) 1 0))
@@ -220,6 +222,7 @@
               0)
              (else
               (set! %pb-active-idx prev)
+              (set! %pb-can-rollback? #f)
               (set! %pb-rollbacks (fx+ %pb-rollbacks 1))
               1))))))))
 
@@ -281,6 +284,8 @@
   (%with-pb-lock
     (lambda ()
       (set! %pb-active-idx -1)
+      (set! %pb-max-gen 0)
+      (set! %pb-can-rollback? #f)
       (vector-set! %pb-slots 0 #f)
       (vector-set! %pb-slots 1 #f)
       (u32vector-set! %pb-tickets 0 0)

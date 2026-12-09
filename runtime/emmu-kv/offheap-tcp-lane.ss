@@ -32,6 +32,7 @@
         :std/net/address
         :std/string/utf8
         :std/sync/atomic
+        :std/sync/mutex-guard
         :std/sync/threads
         :std/time/time
         :std/crypto/cipher
@@ -77,11 +78,7 @@
 
 (defrules with-tcp-mutex ()
   ((_ mu body ...)
-   (let ((m mu))
-     (mutex-lock! m)
-     (unwind-protect
-       (begin body ...)
-       (mutex-unlock! m)))))
+   (with-owned-mutex-wait mu body ...)))
 
 (def (tcp-aead-available?) => :boolean
   (and (not (not (EVP_aes_256_ctr)))
@@ -403,31 +400,21 @@
      (let* ((eff-ms (fxmax 0 timeout-ms))
             (dl (+ (exact->inexact (time->seconds (current-time)))
                    (/ (exact->inexact eff-ms) 1000.0)))
-            (mu s.rx-mu)
-            (locked? #f))
-       (unwind-protect
-         (begin
-           (mutex-lock! mu)
-           (set! locked? #t)
-           (let lp ()
-             (let ((cur (atomic-fxbox-ref s.recv-slabs (memory-order acquire))))
-               (cond
-                 ((>= cur target-count) #t)
-                 ((not (fx= (atomic-fxbox-ref s.closed-b (memory-order acquire)) 0)) #f)
-                 (else
-                  (let ((rem (- dl (exact->inexact (time->seconds (current-time))))))
-                    (if (<= rem 0.0)
-                      #f
-                      (begin
-                        (set! locked? #f)
-                        (mutex-unlock! mu s.rx-cv
-                          (seconds->time (+ (time->seconds (current-time)) (min rem 0.05))))
-                        (mutex-lock! mu)
-                        (set! locked? #t)
-                        (lp)))))))))
-         (when locked?
-           (set! locked? #f)
-           (mutex-unlock! mu)))))))
+            (mu s.rx-mu))
+       (with-owned-mutex-wait mu
+         (let lp ()
+           (let ((cur (atomic-fxbox-ref s.recv-slabs (memory-order acquire))))
+             (cond
+               ((>= cur target-count) #t)
+               ((not (fx= (atomic-fxbox-ref s.closed-b (memory-order acquire)) 0)) #f)
+               (else
+                (let ((rem (- dl (exact->inexact (time->seconds (current-time))))))
+                  (if (<= rem 0.0)
+                    #f
+                    (begin
+                      (%cv-wait-relock! mu s.rx-cv
+                        (seconds->time (+ (time->seconds (current-time)) (min rem 0.05))))
+                      (lp)))))))))))))
 
 (def (tcp-server-stats (s : tcp-data-server)) => :list
   `((n-lanes . ,s.n-lanes)
@@ -670,30 +657,20 @@
     (let* ((eff-ms (fxmax 0 timeout-ms))
            (dl (+ (exact->inexact (time->seconds (current-time)))
                   (/ (exact->inexact eff-ms) 1000.0)))
-           (mu c.fl-mu)
-           (locked? #f))
-      (unwind-protect
-        (begin
-          (mutex-lock! mu)
-          (set! locked? #t)
-          (let lp ()
-            (cond
-              ((not (fx= (atomic-fxbox-ref c.closed-b (memory-order acquire)) 0)) #f)
-              ((fx<= (atomic-fxbox-ref c.in-flight (memory-order acquire)) 0) #t)
-              (else
-               (let ((rem (- dl (exact->inexact (time->seconds (current-time))))))
-                 (if (<= rem 0.0)
-                   #f
-                   (begin
-                     (set! locked? #f)
-                     (mutex-unlock! mu c.fl-cv
-                       (seconds->time (+ (time->seconds (current-time)) (min rem 0.05))))
-                     (mutex-lock! mu)
-                     (set! locked? #t)
-                     (lp))))))))
-        (when locked?
-          (set! locked? #f)
-          (mutex-unlock! mu))))))
+           (mu c.fl-mu))
+      (with-owned-mutex-wait mu
+        (let lp ()
+          (cond
+            ((not (fx= (atomic-fxbox-ref c.closed-b (memory-order acquire)) 0)) #f)
+            ((fx<= (atomic-fxbox-ref c.in-flight (memory-order acquire)) 0) #t)
+            (else
+             (let ((rem (- dl (exact->inexact (time->seconds (current-time))))))
+               (if (<= rem 0.0)
+                 #f
+                 (begin
+                   (%cv-wait-relock! mu c.fl-cv
+                     (seconds->time (+ (time->seconds (current-time)) (min rem 0.05))))
+                   (lp)))))))))))
 
 (def (tcp-client-stats (c : tcp-data-client)) => :list
   `((n-lanes . ,c.n-lanes)
@@ -719,25 +696,15 @@
         (lp (fx+ i 1))))
     ;; Drain all in-flight batch workers (bounded) before clearing socket vector.
     (let* ((dl (+ (exact->inexact (time->seconds (current-time))) 2.0))
-           (mu c.fl-mu)
-           (locked? #f))
-      (unwind-protect
-        (begin
-          (mutex-lock! mu)
-          (set! locked? #t)
-          (let wlp ()
-            (when (fx> (atomic-fxbox-ref c.in-flight (memory-order acquire)) 0)
-              (let ((rem (- dl (exact->inexact (time->seconds (current-time))))))
-                (when (> rem 0.0)
-                  (set! locked? #f)
-                  (mutex-unlock! mu c.fl-cv
-                    (seconds->time (+ (time->seconds (current-time)) (min rem 0.02))))
-                  (mutex-lock! mu)
-                  (set! locked? #t)
-                  (wlp))))))
-        (when locked?
-          (set! locked? #f)
-          (mutex-unlock! mu))))
+           (mu c.fl-mu))
+      (with-owned-mutex-wait mu
+        (let wlp ()
+          (when (fx> (atomic-fxbox-ref c.in-flight (memory-order acquire)) 0)
+            (let ((rem (- dl (exact->inexact (time->seconds (current-time))))))
+              (when (> rem 0.0)
+                (%cv-wait-relock! mu c.fl-cv
+                  (seconds->time (+ (time->seconds (current-time)) (min rem 0.02))))
+                (wlp)))))))
     (let lp ((i 0))
       (when (fx< i c.n-lanes)
         (with-tcp-mutex (vector-ref c.lane-mus i)

@@ -9,6 +9,9 @@
 ;;; (-10 FFI in `csrc/ffi-shm.ss`).
 ;;; Uses Gambit native `make-hash-table` for O(1) 4-token anchor lookup.
 
+(import :std/sync/atomic
+        :std/sync/mutex-guard)
+
 (export (struct-out smt-native-index)
         +smt-native-anchor-k+
         +smt-native-max-draft+
@@ -44,6 +47,7 @@
    cap-traces
    max-trace-len
    closed?
+   closed-b
    slots           ; vector of smt-trace-slot or #f
    anchor-ht       ; equal? hash-table: (vector model-digest quant-mode t0 t1 t2 t3) -> latest smt-anchor-ref
    write-cursor
@@ -59,11 +63,7 @@
   final: #t)
 
 (defrule (%with-smt-lock idx thunk)
-  (let ((__mu (smt-native-index-mu idx)))
-    (mutex-lock! __mu)
-    (try
-      (thunk)
-      (finally (mutex-unlock! __mu)))))
+  (with-owned-mutex-wait (smt-native-index-mu idx) (thunk)))
 
 (def (%smt-u64-exact? x)
   (and (integer? x) (exact? x) (>= x 0) (<= x +u64-max+)))
@@ -104,6 +104,7 @@
      cap-traces
      max-trace-len
      #f
+     (make-atomic-fxbox 0)
      (make-vector cap-traces #f)
      (make-hash-table)
      0
@@ -118,17 +119,24 @@
      0)))
 
 (def (smt-destroy-native! idx)
-  (when (smt-native-index? idx)
+  (when (and (smt-native-index? idx)
+             (fx= (atomic-fxbox-swap! (smt-native-index-closed-b idx) 1 (memory-order acquire-release)) 0))
     (%with-smt-lock idx
       (lambda ()
         (smt-native-index-closed?-set! idx #t)
-        (hash-clear! (smt-native-index-anchor-ht idx)))))
+        (hash-clear! (smt-native-index-anchor-ht idx))
+        (let* ((slots (smt-native-index-slots idx))
+               (n     (vector-length slots)))
+          (let lp ((i 0))
+            (when (fx< i n)
+              (vector-set! slots i #f)
+              (lp (fx+ i 1)))))
+        (smt-native-index-live-traces-set! idx 0))))
   (void))
 
 (def (smt-closed-native? idx) => :boolean
-  (if (not (smt-native-index? idx))
-    #t
-    (if (%with-smt-lock idx (lambda () (smt-native-index-closed? idx))) #t #f)))
+  (or (not (smt-native-index? idx))
+      (not (fx= (atomic-fxbox-ref (smt-native-index-closed-b idx) (memory-order acquire)) 0))))
 
 (def (%insert-anchor! ht key ref)
   ;; Fresher trace sharing the exact 4-token anchor replaces the older anchor immediately (O(1), 0 list alloc).
@@ -336,13 +344,17 @@
                                     (u32vector-ref forced-lens b)
                                     0))
                            (flen  (if (fx> flen0 forced-stride) forced-stride flen0))
-                           (take-f (if (and (u32vector? forced-toks) (fx> forced-stride 0) (fx> flen 0))
-                                     (fxmin flen cap-w)
+                           (src-f (if (fx> forced-stride 0) (fx* b forced-stride) 0))
+                           (ft-len (if (u32vector? forced-toks) (u32vector-length forced-toks) 0))
+                           (ft-avail (if (and (fx> forced-stride 0) (fx< src-f ft-len))
+                                       (fx- ft-len src-f)
+                                       0))
+                           (take-f (if (and (fx> ft-avail 0) (fx> flen 0))
+                                     (fxmin (fxmin flen cap-w) ft-avail)
                                      0))
                            (rem    (fx- cap-w take-f))
                            (take-m (if (and (fx> m-len 0) (fx> rem 0)) (fxmin m-len rem) 0))
                            (dst-o  (fx* b cap-w))
-                           (src-f  (fx* b forced-stride))
                            (w-len  (fx+ take-f take-m)))
                       (let fcp ((i 0) (mask 0))
                         (if (fx>= i take-f)

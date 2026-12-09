@@ -26,4 +26,4 @@
         audit-c-scheme-boundary
         assert-c-scheme-boundary!
         make-emmu-kv-tree))
-  features: '(kv-planner strata-residency))
+  features: '(kv-planner strata-residency fabric-session))

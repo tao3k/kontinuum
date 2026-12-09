@@ -10,6 +10,7 @@
 ;;; arena sketch hooks (-20 FFI in `csrc/ffi-emmu.ss`).
 
 (import :std/sync/atomic
+        :std/sync/mutex-guard
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-ref-u64-le)
         :tao3k/kontinuum/std/algorithms/interval-pruner
         :tao3k/kontinuum/runtime/emmu-kv/spec-memo-index)
@@ -94,11 +95,7 @@
 
 (defrules %with-arena-lock-fast ()
   ((_ a body ...)
-   (let ((__mu (emmu-native-arena-mu a)))
-     (mutex-lock! __mu)
-     (unwind-protect
-       (begin body ...)
-       (mutex-unlock! __mu)))))
+   (with-owned-mutex-wait (emmu-native-arena-mu a) body ...)))
 
 (defrule (%with-arena-lock a thunk)
   (%with-arena-lock-fast a (thunk)))

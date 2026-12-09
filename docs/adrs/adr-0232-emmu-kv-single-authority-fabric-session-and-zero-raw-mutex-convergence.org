@@ -1,0 +1,115 @@
+#+TITLE: ADR-0232: Single-Authority EMMU-KV Fabric Session, Zero-Raw-Mutex Storage/Transport & Atomic Epoch-Ledger Convergence
+#+DATE: 2026-12-10
+#+STATUS: Accepted
+#+PROPERTIES:
+:SYSML_REQ: REQ-DELC-31, REQ-EMMU-KV-FABRIC-SINGLE-AUTHORITY
+:YUANXU_FEATURE: (emmu-kv +fabric-session)
+:LEAN_PROOF: dev/proofs/lean/EmmuKvFabricSessionSafety.lean
+:QUINT_SPEC: dev/proofs/quint/emmu_kv_fabric_session_spec.qnt
+:END:
+
+* Context
+
+`runtime/emmu-kv/` (`EmmuKv`) is Kontinuum's single authoritative epistemic
+Graph-KV, storage, arena, capability escrow, memoization, profile bundle, and
+striped AEAD transport plane. Following prior KV planner and sparse MoE strata
+residency convergences, 12 core storage, session, and transport modules inside
+`runtime/emmu-kv/` still held 22 raw unguarded `mutex-lock!` sites — half of all
+remaining raw mutexes in `runtime/` — along with six concrete concurrency,
+lifecycle, persistence, and bounds defects:
+
+1. Torn unlocked DELC session telemetry (`delc-graph-session.ss`):
+   `delc-projection-telemetry-hash` read 12+ mutable session fields (including
+   `(hash-length s.nodes)`, `s.total-steps`, invalidation/ghost/eviction counters,
+   and `s.active-temp-causes`) without holding `s.mu` while concurrent actors
+   mutated the session.
+2. Unowned arbitrary-file unlink and memory-arena retention leak
+   (`still-arena-ops.ss`):
+   `still-arena-close` executed `(delete-file path)` unconditionally even when
+   `addr` was invalid, zero, already closed, a `'mem` arena, or referred to an
+   unrelated file path, and never cleared `arena-slot-buf` when closing `'mem`
+   arenas.
+3. Profile-bundle generation downgrade/replay and ping-pong rollback resurrection
+   (`profile-bundle.ss`):
+   `profile-bundle-install-atomic-u32!` permitted installing stale or equal
+   generations (`generation <= max-gen`), and `profile-bundle-rollback!` left the
+   rolled-back slot reusable so a second consecutive rollback resurrected the
+   discarded bad bundle.
+4. Unlocked monotonic epoch-ledger TOCTOU regression and symlink following
+   (`container-lineage-ops.ss`):
+   `epoch-ledger-persist!` performed unlocked read-check-write-rename allowing a
+   slower actor to regress a persisted higher epoch, while `epoch-ledger-read`
+   followed symlinks (`(file-info path)` instead of `lstat` `(file-info path #f)`).
+5. Retained slot vectors on destroy, lock-bound closed checks, and unchecked
+   `forced-toks` compaction bounds (`spec-memo-index.ss`,
+   `epoch-continuation-ring.ss`):
+   `smt-destroy-native!` cleared `anchor-ht` without releasing `slots` or resetting
+   `live-traces` to 0; `smt-closed-native?` and `epoch-ring-destroyed?` acquired
+   raw mutexes instead of wait-free acquire atomic latches; and
+   `smt-h21-compact-batch-native!` did not bounds-check
+   `(+ src-f take-f) <= (u32vector-length forced-toks)`.
+6. Raw anonymous mutex/condvar wait loops across striped AEAD TCP transport and
+   remaining storage/arena engines (`offheap-tcp-lane.ss`,
+   `delc-zero-trust-ensemble.ss`, `epistemic-arena.ss`, `emmu-slab-storage.ss`,
+   `tier-disk-store.ss`, `branch-steal-table.ss`), leaving them exposed to
+   async-interrupt anonymous-mutex deadlock.
+
+* Decision
+
+1. Encode positive SysML v2 single-authority requirement
+   `REQ-EMMU-KV-FABRIC-SINGLE-AUTHORITY` in `project.sysml` and
+   `dev/sysml/system-requirements.sysml`, plus `REQ-DELC-31`
+   (`SingleAuthorityEmmuKvFabricSessionSafe`, positive witness
+   `p31SingleAuthorityEmmuKvFabricSession`, and adversarial negative witnesses
+   `n66..n68`) in
+   `dev/sysml/compiler/structural-context/delc-graph-kv-epistemic-backbone.sysml`
+   (`Audit() = true`).
+2. Prove all adversarial Red-Team counterexamples and constructive Blue-Team
+   safety, monotonicity, conservation, and unbounded trace-induction theorems in
+   `dev/proofs/lean/EmmuKvFabricSessionSafety.lean` (43/43 standalone zero-import
+   theorems under `lean -DwarningAsError=true`) and model-check interleaved actor
+   transitions in `dev/proofs/quint/emmu_kv_fabric_session_spec.qnt` (3/3 unit
+   runs + 100,000 x 60 Rust traces with zero `invAll` violations).
+3. Eliminate ALL 22 remaining raw unguarded `mutex-lock!` sites across the ENTIRE
+   `runtime/emmu-kv/` tree directly onto native Gerbil Actor and
+   `:std/sync/{atomic,mutex-guard}`:
+   - `delc-graph-session.ss`: Snapshot all mutable session telemetry fields under
+     `with-owned-mutex-wait s.mu` before constructing the hash; migrate registry
+     and session locks to `with-owned-mutex-wait`.
+   - `still-arena-ops.ss`: Store owned `path` inside `arena-slot`, clear `'mem`
+     `buf` on exact-once CAS close, and unlink ONLY the slot-owned file path when
+     the exact-once close CAS wins on a `'file` slot and `path` matches (or is
+     empty); migrate single- and ordered two-lock helpers to `with-owned-mutex-wait`.
+   - `profile-bundle.ss`: Enforce strictly monotonic high-water generation
+     (`generation > max-gen`), single-step non-resurrecting rollback
+     (`%pb-can-rollback?`), preserved inactive-slot ticket gating, and
+     `with-owned-mutex-wait`.
+   - `container-lineage-ops.ss`: Use lock-free SRFI-230 `make-atomic-fxbox` for
+     temp sequence generation, `lstat` no-follow `(file-info path #f)` in
+     `epoch-ledger-read`, and `with-owned-mutex-wait` around the full
+     read-check-write-rename cycle in `epoch-ledger-persist!`.
+   - `spec-memo-index.ss` & `epoch-continuation-ring.ss`: Add wait-free exact-once
+     `closed-b` atomic latches, zero-retention slot clearing + `live-traces = 0`
+     on destroy, wait-free `epoch-ring-current-epoch`, and strict `forced-toks`
+     bounds enforcement in `smt-h21-compact-batch-native!`.
+   - `offheap-tcp-lane.ss`, `delc-zero-trust-ensemble.ss`, `epistemic-arena.ss`,
+     `emmu-slab-storage.ss`, `tier-disk-store.ss`, `branch-steal-table.ss`:
+     Migrate all remaining locks and condvar waits to `with-owned-mutex-wait`,
+     `%cv-wait-relock!`, and `%cv-broadcast!`.
+   - `fabric-session.ss`, `features/fabric-session/{types,objects,interface}.ss`,
+     `types.ss`, `interface.ss`, `init.ss`: Mount Yuanxu Feature
+     `(emmu-kv +fabric-session)` exposing tracked CLOS-MOP
+     `EmmuKvFabricSessionCoordinator.` specializing `ColdNoveltyServingRegime.`
+     and `RecurrentBarrierServingRegime.`, preserving strict
+     `RUNTIME_IMPORTS_SERVER=0`, 0 C/FFI, and 0 raw mutexes across all of
+     `runtime/emmu-kv/`.
+
+* Consequences
+
+- The ENTIRE `runtime/emmu-kv/` tree (50+ files) now holds **0 raw `mutex-lock!`**
+  (`22 -> 0`), joining `concurrency`, `thread-scheduler`, `decode`,
+  `inference-engine`, and `config` as fully zero-raw-mutex native Gerbil Actor +
+  `:std/sync` runtime planes.
+- Session telemetry, memory/file arenas, profile bundle swaps, monotonic epoch
+  ledgers, speculative memoization, epoch rings, and striped AEAD transport lanes
+  share one formally verified single authority.

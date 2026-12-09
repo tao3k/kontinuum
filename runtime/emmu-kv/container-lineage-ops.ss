@@ -10,7 +10,9 @@
 ;;; Uses native Gerbil Standard Library (`:std/vector/u8vector`, `:std/os/pid`,
 ;;; `subf32vector-move!`) with ZERO C FFI and ZERO legacy wrappers.
 
-(import :std/vector/u8vector
+(import :std/sync/atomic
+        :std/sync/mutex-guard
+        :std/vector/u8vector
         (only-in :std/encoding/json string->json current-json-read-options make-JSONReadOptions)
         (only-in :std/os/pid getpid)
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-prefix-blocks-s32!)
@@ -591,15 +593,11 @@
 ;; ---------------------------------------------------------------------------
 
 (def +epoch-ledger-magic+ (string->utf8 "KONTEP01"))
-(def %epoch-tmp-mu  (make-mutex 'kont-epoch-ledger-seq))
-(def %epoch-tmp-seq 0)
+(def %epoch-ledger-mu     (make-mutex 'kont-epoch-ledger))
+(def %epoch-tmp-seq-b     (make-atomic-fxbox 0))
 
 (def (%next-epoch-tmp-seq!)
-  (mutex-lock! %epoch-tmp-mu)
-  (let ((s %epoch-tmp-seq))
-    (set! %epoch-tmp-seq (+ s 1))
-    (mutex-unlock! %epoch-tmp-mu)
-    s))
+  (atomic-fxbox-fetch-add! %epoch-tmp-seq-b 1 (memory-order relaxed)))
 
 (def (%u8-prefix-eq? a b n)
   (let lp ((i 0))
@@ -610,15 +608,15 @@
 (def (epoch-ledger-read path)
   (if (or (not (string? path)) (= (string-length path) 0))
     -1
-    (if (not (file-exists? path))
-      0
-      (with-catch
-        (lambda (_) -1)
-        (lambda ()
-          (let ((fi (file-info path)))
-            (if (or (not (eq? (file-info-type fi) 'regular))
-                    (not (= (file-info-size fi) 24)))
-              -1
+    (let ((fi (with-catch (lambda (_) #f) (lambda () (file-info path #f)))))
+      (if (not fi)
+        0
+        (if (or (not (eq? (file-info-type fi) 'regular))
+                (not (= (file-info-size fi) 24)))
+          -1
+          (with-catch
+            (lambda (_) -1)
+            (lambda ()
               (let ((buf (make-u8vector 24 0)))
                 (call-with-input-file (list path: path)
                   (lambda (port)
@@ -638,28 +636,29 @@
   (if (or (not (string? path)) (= (string-length path) 0)
           (not (integer? new-epoch)) (<= new-epoch 0) (> new-epoch +i64-max+))
     -1
-    (let ((cur (epoch-ledger-read path)))
-      (cond
-       ((< cur 0) -1)
-       ((and (> cur 0) (<= new-epoch cur)) -2)
-       (else
-        (let ((tmp (string-append path ".tmp." (number->string (getpid)) "."
-                                  (number->string (%next-epoch-tmp-seq!))))
-              (buf (make-u8vector 24 0)))
-          (subu8vector-move! +epoch-ledger-magic+ 0 8 buf 0)
-          (u8vector-u64-set! buf 8 new-epoch little)
-          (u8vector-u64-set! buf 16 (bitwise-and (bitwise-not new-epoch) +u64-max+) little)
-          (with-catch
-            (lambda (_)
-              (with-catch (lambda (_) (void)) (lambda () (delete-file tmp)))
-              -1)
-            (lambda ()
-              (call-with-output-file (list path: tmp create: 'maybe truncate: #t)
-                (lambda (port)
-                  (write-subu8vector buf 0 24 port)
-                  (force-output port)))
-              (rename-file tmp path)
-              new-epoch))))))))
+    (with-owned-mutex-wait %epoch-ledger-mu
+      (let ((cur (epoch-ledger-read path)))
+        (cond
+         ((< cur 0) -1)
+         ((and (> cur 0) (<= new-epoch cur)) -2)
+         (else
+          (let ((tmp (string-append path ".tmp." (number->string (getpid)) "."
+                                    (number->string (%next-epoch-tmp-seq!))))
+                (buf (make-u8vector 24 0)))
+            (subu8vector-move! +epoch-ledger-magic+ 0 8 buf 0)
+            (u8vector-u64-set! buf 8 new-epoch little)
+            (u8vector-u64-set! buf 16 (bitwise-and (bitwise-not new-epoch) +u64-max+) little)
+            (with-catch
+              (lambda (_)
+                (with-catch (lambda (_) (void)) (lambda () (delete-file tmp)))
+                -1)
+              (lambda ()
+                (call-with-output-file (list path: tmp create: 'maybe truncate: #t)
+                  (lambda (port)
+                    (write-subu8vector buf 0 24 port)
+                    (force-output port)))
+                (rename-file tmp path)
+                new-epoch)))))))))
 
 ;; ---------------------------------------------------------------------------
 ;; 8. Static Per-Wave Capability Bitmasks (replaces 7 c-kont-*-caps FFI)

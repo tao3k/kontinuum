@@ -94,7 +94,8 @@
       +speculative-draft)
     (emmu-kv
       +kv-planner
-      +strata-residency)
+      +strata-residency
+      +fabric-session)
     (recurrent-state)
     (inference-engine
       +execution-policy)

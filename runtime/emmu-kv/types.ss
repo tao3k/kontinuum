@@ -93,6 +93,7 @@
         assert-c-scheme-boundary!: [(.cc Function. inputs: [] optional: [String] outputs: [Bool])]
         make-emmu-kv-tree:         [(.cc Function. inputs: [Integer] outputs: [EmmuKvTreeStateType])]
         kv-planner:                [Object optional: #t]
-        strata-residency:          [Object optional: #t])
+        strata-residency:          [Object optional: #t]
+        fabric-session:            [Object optional: #t])
        identity: 'emmu-kv/scope
        sealed: #t))

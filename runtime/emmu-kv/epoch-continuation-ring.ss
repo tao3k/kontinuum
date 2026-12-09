@@ -10,6 +10,9 @@
 ;;; Backed by flat unboxed `u64vector` slot storage and Gambit native fixnum
 ;;; power-of-2 bitmasking.
 
+(import :std/sync/atomic
+        :std/sync/mutex-guard)
+
 (export
   epoch-ring
   epoch-ring?
@@ -27,17 +30,14 @@
 (def +epoch-ring-max-cap+ 1048576)
 
 (defstruct epoch-ring
-  (capacity mask mu head tail epoch slots closed?)
+  (capacity mask mu head tail epoch slots closed? closed-b)
   final: #t)
 
 (def (%valid-u64? x) => :boolean
   (and (exact-integer? x) (>= x 0) (<= x +u64-max+)))
 
 (def (%with-ring-lock (r : epoch-ring) thunk)
-  (let ((mu (epoch-ring-mu r)))
-    (mutex-lock! mu)
-    (try (thunk)
-      (finally (mutex-unlock! mu)))))
+  (with-owned-mutex-wait (epoch-ring-mu r) (thunk)))
 
 (def (%pow2? (n : :fixnum)) => :boolean
   (and (fx> n 0) (fx= (fxand n (fx- n 1)) 0)))
@@ -54,15 +54,16 @@
       0
       1
       (make-u64vector (fx* capacity-pow2 4) 0)
-      #f)))
+      #f
+      (make-atomic-fxbox 0))))
 
 (def (epoch-ring-destroyed? r) => :boolean
-  (if (not (epoch-ring? r))
-    #t
-    (if (%with-ring-lock r (lambda () (epoch-ring-closed? r))) #t #f)))
+  (or (not (epoch-ring? r))
+      (not (fx= (atomic-fxbox-ref (epoch-ring-closed-b r) (memory-order acquire)) 0))))
 
 (def (epoch-ring-destroy! r) => :void
-  (when (epoch-ring? r)
+  (when (and (epoch-ring? r)
+             (fx= (atomic-fxbox-swap! (epoch-ring-closed-b r) 1 (memory-order acquire-release)) 0))
     (%with-ring-lock r
       (lambda ()
         (epoch-ring-closed?-set! r #t)

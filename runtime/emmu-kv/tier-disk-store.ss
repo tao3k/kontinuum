@@ -44,6 +44,7 @@
 
 (import :std/crypto/digest
         :std/sync/atomic
+        :std/sync/mutex-guard
         :std/sync/threads
         (only-in :clan/poo/object .def .o)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode u8-slice=?)
@@ -80,11 +81,7 @@
 
 (defrules with-disk-store-lock ()
   ((_ mu body ...)
-   (let ((m mu))
-     (mutex-lock! m)
-     (unwind-protect
-       (begin body ...)
-       (mutex-unlock! m)))))
+   (with-owned-mutex-wait mu body ...)))
 
 (defstruct disk-entry
   ((key-hex    : :string)

@@ -1354,6 +1354,74 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             failClosedPeerDedupAndCriticalDisqualifySafe;
     }
 
+    requirement def <'REQ-DELC-31'> SingleAuthorityEmmuKvFabricSessionRequirement {
+        doc /* Single-Authority EMMU-KV Fabric Session, Zero-Raw-Mutex Storage/Transport & Atomic Epoch-Ledger Convergence:
+             * (1) `runtime/emmu-kv/fabric-session.ss` mounted via Yuanxu Feature `(emmu-kv +fabric-session)`
+             *     (`EmmuKvFabricSessionCoordinator.`, `EmmuKvFabricSessionFeatureContract`) completes full
+             *     native Gerbil Actor and `:std/sync` convergence across the entire `runtime/emmu-kv/`
+             *     tree with strict `RUNTIME_IMPORTS_SERVER=0` and ZERO raw unguarded mutexes across every
+             *     module in `runtime/emmu-kv/`;
+             * (2) `delc-graph-session.ss` MUST capture all mutable session counters inside an owned-mutex
+             *     critical section in `delc-projection-telemetry-hash` so concurrent actors never observe
+             *     torn `(steps, nodes, invalidations)` snapshots;
+             * (3) `still-arena-ops.ss` MUST record owned file paths at `still-arena-open`, clear `'mem`
+             *     buffer references on exact-once CAS close, and unlink ONLY the slot-owned file path when
+             *     the exact-once close CAS wins on a `'file` slot (blocking unowned and double unlink);
+             * (4) `profile-bundle.ss` MUST enforce strictly monotonic high-water generation advancement
+             *     (`generation > maxGen`), single-step non-resurrecting rollback (`canRollback` cleared on
+             *     rollback), and zero inactive-slot ticket overlap before overwriting;
+             * (5) `container-lineage-ops.ss` MUST read epoch ledgers without following symlinks (`lstat`)
+             *     and serialize `epoch-ledger-persist!` read-check-rename under an owned mutex with a
+             *     lock-free atomic temp-sequence counter so concurrent writers can never regress epochs;
+             * (6) `spec-memo-index.ss` and `epoch-continuation-ring.ss` MUST expose wait-free exact-once
+             *     atomic close latches, clear retained slot vectors and `live-traces` to zero on destroy,
+             *     and strictly bounds-check `forced-toks` slices inside `smt-h21-compact-batch-native!`;
+             * (7) `offheap-tcp-lane.ss`, `delc-zero-trust-ensemble.ss`, `epistemic-arena.ss`,
+             *     `emmu-slab-storage.ss`, `tier-disk-store.ss`, and `branch-steal-table.ss` MUST execute
+             *     all lock and condition-variable waits via `:std/sync/mutex-guard` (`with-owned-mutex-wait`,
+             *     `%cv-wait-relock!`, `%cv-broadcast!`). */
+    }
+
+    requirement <'REQ-DELC-31'> reqDelc31 : SingleAuthorityEmmuKvFabricSessionRequirement;
+
+    calc def SingleAuthorityEmmuKvFabricSessionSafe {
+        in parallelFabricEngines : Integer;
+        in rawEmmuKvMutexCount : Integer;
+        in fabricSessionFeatureMounted : Boolean;
+        in telemetryLockedTearFree : Boolean;
+        in arenaUnlinkOwnershipVerified : Boolean;
+        in profileBundleMonotonicNonResurrecting : Boolean;
+        in epochLedgerSerializedNoFollow : Boolean;
+        in memoAndRingWaitFreeBoundsSafe : Boolean;
+        in tcpLaneOwnedCondvarSafe : Boolean;
+        in tornTelemetryCount : Integer;
+        in unownedUnlinkCount : Integer;
+        in bundleResurrectionOrDowngradeCount : Integer;
+        in epochRegressionCount : Integer;
+        in forcedTokOobCount : Integer;
+        in retainedSlotsAfterDestroy : Integer;
+        in activeTickets : Integer;
+        in inactiveTicketsOnOverwrite : Integer;
+        return ok : Boolean =
+            (parallelFabricEngines == 0) and
+            (rawEmmuKvMutexCount == 0) and
+            fabricSessionFeatureMounted and
+            telemetryLockedTearFree and
+            arenaUnlinkOwnershipVerified and
+            profileBundleMonotonicNonResurrecting and
+            epochLedgerSerializedNoFollow and
+            memoAndRingWaitFreeBoundsSafe and
+            tcpLaneOwnedCondvarSafe and
+            (tornTelemetryCount == 0) and
+            (unownedUnlinkCount == 0) and
+            (bundleResurrectionOrDowngradeCount == 0) and
+            (epochRegressionCount == 0) and
+            (forcedTokOobCount == 0) and
+            (retainedSlotsAfterDestroy == 0) and
+            (activeTickets >= 0) and
+            (inactiveTicketsOnOverwrite == 0);
+    }
+
     // =========================================================================
     // Strict Positive + Adversarial Negative Audit Suite
     // =========================================================================
@@ -1424,6 +1492,8 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             SingleAuthorityRuntimeConfigGovernanceSafe(0, 0, true, true, true, true, true, true, true, 0, 0, 0, 0, 0, 10, 3, 4, 2, 1);
         attribute p30ResidencyLowMemorySubstrate : Boolean =
             ResidencyLowMemorySubstrateSafe(true, true, true, true, true, true, true);
+        attribute p31SingleAuthorityEmmuKvFabricSession : Boolean =
+            SingleAuthorityEmmuKvFabricSessionSafe(0, 0, true, true, true, true, true, true, true, 0, 0, 0, 0, 0, 0, 4, 0);
 
         // Adversarial negative witnesses (MUST REJECT 1D Radix, keyword hardcoding, & Red-Team exploits!)
         attribute n1Reject1DRadix : Boolean =
@@ -1556,6 +1626,12 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             not ResidencyLowMemorySubstrateSafe(false, false, false, true, true, true, true);
         attribute n65RejectCrossTenantDeltaTamperedCapsuleOrDupPeerInflate : Boolean =
             not ResidencyLowMemorySubstrateSafe(true, true, true, false, false, false, false);
+        attribute n66RejectRawEmmuKvMutexOrParallelFabricEngine : Boolean =
+            not SingleAuthorityEmmuKvFabricSessionSafe(1, 22, true, true, true, true, true, true, true, 0, 0, 0, 0, 0, 0, 0, 0);
+        attribute n67RejectTornTelemetryUnownedUnlinkOrBundleResurrection : Boolean =
+            not SingleAuthorityEmmuKvFabricSessionSafe(0, 0, true, false, false, false, true, true, true, 1, 1, 1, 0, 0, 0, 1, 1);
+        attribute n68RejectEpochRegressionForcedTokOobOrRetainedDestroyLeak : Boolean =
+            not SingleAuthorityEmmuKvFabricSessionSafe(0, 0, true, true, true, true, false, false, false, 0, 0, 0, 1, 1, 4, 0, 0);
 
         return passed : Boolean =
             p1GraphNoRadix and p2AstBridge and p3Superposition and p3DriftRepair and
@@ -1576,6 +1652,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             p28LazyExpertHotReloadAndSingleActiveSwitch and
             p29SingleAuthorityRuntimeConfigGovernance and
             p30ResidencyLowMemorySubstrate and
+            p31SingleAuthorityEmmuKvFabricSession and
             n1Reject1DRadix and n2RejectFullCascadeFlush and n3RejectExcessBridge and
             n4RejectUnrepairedDrift and n5RejectNonZeroSymbolicFlops and
             n6RejectTokenExhaustZeroEntropy and n7RejectCrossTenantAlias and
@@ -1610,6 +1687,9 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             n59RejectTruncatedShardEagerAllExpertsOrPinnedSyncUaf and n60RejectCorruptHotReloadRawMutexOrDoubleActiveTrack and
             n61RejectRawConfigMutexOrParallelEngine and n62RejectSchemeColdSlotBypassOrForgedShadowPromote and
             n63RejectRollbackResurrectionTornCacheOrWinnerRegression and
-            n64RejectRawResidencyMutexQsbrRegressOrStuckMetalSlot and n65RejectCrossTenantDeltaTamperedCapsuleOrDupPeerInflate;
+            n64RejectRawResidencyMutexQsbrRegressOrStuckMetalSlot and n65RejectCrossTenantDeltaTamperedCapsuleOrDupPeerInflate and
+            n66RejectRawEmmuKvMutexOrParallelFabricEngine and
+            n67RejectTornTelemetryUnownedUnlinkOrBundleResurrection and
+            n68RejectEpochRegressionForcedTokOobOrRetainedDestroyLeak;
     }
 }

@@ -27,6 +27,7 @@
 ;;;      prototype `BranchStealTableEngine.` inheriting `[AlgorithmEngineBase.]`.
 
 (import :std/sync/atomic
+        :std/sync/mutex-guard
         :std/sync/threads
         (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/contracts/objects
@@ -135,11 +136,7 @@
 ;; Zero-closure exception-safe mutex acquisition macro.
 (defrules with-bs-lock ()
   ((_ t body ...)
-   (let ((%mu (bs-table-mu t)))
-     (mutex-lock! %mu)
-     (unwind-protect
-       (begin body ...)
-       (mutex-unlock! %mu)))))
+   (with-owned-mutex-wait (bs-table-mu t) body ...)))
 
 (def (%bs-closed-fast? (t : bs-table)) => :boolean
   (not (fx= (atomic-fxbox-ref (bs-table-closed-b t) (memory-order acquire)) 0)))
