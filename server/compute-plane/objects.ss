@@ -6,4 +6,4 @@
 
 (def module-name 'compute-plane)
 (def module-runtime-plane 'true-smp)
-(def library-roots '("worker-pool" "worker-executor" "batch-prep" "quant-dispatch" "spec-verify" "kernel-staging"))
+(def library-roots '("worker-pool" "worker-io-lane" "worker-continuation-lane" "worker-executor" "batch-prep" "quant-dispatch" "spec-verify" "kernel-staging"))
