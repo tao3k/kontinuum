@@ -72,12 +72,38 @@ package KontinuumDelcGraphKvEpistemicBackbone {
              * H_spine) tenant key isolation and 8B inline witness frames. */
     }
 
+    requirement def <'REQ-DELC-7'> RedTeamHardenedExcisionEvictionAndGhostIsolationReq {
+        doc /* Red-Team Hardening Contract:
+             * (a) Multi-generation supersessions (v1 <- v2 <- v3) MUST chain every
+             *     ancestor via transitive supersedes edges so Ascent marks 100% of
+             *     older generations dead_override with zero pic_eligible leaks.
+             * (b) Arena slot allocation MUST use Shadow-Price victim eviction (free ->
+             *     DRed-dead -> lowest-price stratum >= 4 noise) and NEVER wrap-around
+             *     clobber pinned stratum <= 1 Spine/Scope or alive stratum 3 facts.
+             * (c) Session tables MUST be keyed by composite (runtime, domain_tag) so
+             *     distinct tenants NEVER alias arenas.
+             * (d) Ghost-scan MUST filter strictly to alive Phase-4 symbolic fact slots
+             *     before publishing noise tails (zero self-hit masking) and explicitly
+             *     log quarantine-blocked re-escapes. */
+    }
+
+    requirement def <'REQ-DELC-8'> ZeroKeywordSemanticDecouplingReq {
+        doc /* Zero-Keyword Neural-Symbolic Semantic Decoupling:
+             * Production inference and live benchmark classification MUST NOT rely on
+             * hardcoded natural-language keyword tables or fixed business-field schemas.
+             * Speech-act routing MUST delegate to non-autoregressive DecisionHead
+             * prototypes with fail-closed margin_bp >= 1500 & proposer != endorser
+             * endorsement, storing arbitrary open-row facts in Proto-Slot-Slab. */
+    }
+
     requirement <'REQ-DELC-1'> reqDelc1 : ProhibitPassive1DRadixPrefixBufferReq;
     requirement <'REQ-DELC-2'> reqDelc2 : HeterogeneousRightAffineAndAstBridgeReq;
     requirement <'REQ-DELC-3'> reqDelc3 : AscentDusaSuperpositionAndJtmsWitnessReq;
     requirement <'REQ-DELC-4'> reqDelc4 : FourPhaseThermodynamicCondensationAndSymbolicEscapeReq;
     requirement <'REQ-DELC-5'> reqDelc5 : PostBandwidthFloorInversionAndInlineIdwrReq;
     requirement <'REQ-DELC-6'> reqDelc6 : EnsembleDualSpeedZeroTrustClosureReq;
+    requirement <'REQ-DELC-7'> reqDelc7 : RedTeamHardenedExcisionEvictionAndGhostIsolationReq;
+    requirement <'REQ-DELC-8'> reqDelc8 : ZeroKeywordSemanticDecouplingReq;
 
     // =========================================================================
     // Executable Architectural Constraints (Anti-Radix / Anti-vLLM Guards)
@@ -169,12 +195,40 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             ((domainKeyA == domainKeyB) or (saltedKeyA != saltedKeyB));
     }
 
+    // Red-Team Guard 7: Multi-gen excision + Shadow-Price eviction + Phase-4 symbolic ghost isolation
+    calc def RedTeamHardeningSafe {
+        in leakedAncestors : Integer;
+        in spineOrActiveClobbered : Boolean;
+        in crossTenantAliased : Boolean;
+        in ghostMaskedByNoise : Boolean;
+        in silentQuarantineDrops : Integer;
+        return ok : Boolean =
+            (leakedAncestors == 0) and
+            (not spineOrActiveClobbered) and
+            (not crossTenantAliased) and
+            (not ghostMaskedByNoise) and
+            (silentQuarantineDrops == 0);
+    }
+
+    // Red-Team Guard 8: Zero-Keyword DecisionHead fail-closed margin gate (proposer != endorser)
+    calc def ZeroKeywordSemanticGateSafe {
+        in usesHardcodedKeywordTable : Boolean;
+        in proposedMutation : Boolean;
+        in marginBp : Integer;
+        in endorsedByStructuredDelta : Boolean;
+        in mutatedActive : Boolean;
+        return ok : Boolean =
+            (not usesHardcodedKeywordTable) and
+            ((not mutatedActive) or
+             (proposedMutation and (marginBp >= 1500) and endorsedByStructuredDelta));
+    }
+
     // =========================================================================
     // Strict Positive + Adversarial Negative Audit Suite
     // =========================================================================
 
     calc def Audit {
-        // Positive witnesses (all 6 DELC-GraphKV pillars satisfied)
+        // Positive witnesses (all 8 DELC-GraphKV pillars & hardening contracts satisfied)
         attribute p1GraphNoRadix : Boolean =
             GraphAddressableWithout1DRadix(false, true, true, 3, 18);
         attribute p2AstBridge : Boolean =
@@ -189,8 +243,14 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             PostBandwidthVcvAdmissible(18, 20, 42, 2);
         attribute p6ZeroTrustCapsule : Boolean =
             EnsembleZeroTrustCapsuleSafe(284, 33554432, 101, 202, 99101, 99202);
+        attribute p7RedTeamHardened : Boolean =
+            RedTeamHardeningSafe(0, false, false, false, 0);
+        attribute p8ZeroKeywordEndorsed : Boolean =
+            ZeroKeywordSemanticGateSafe(false, true, 3200, true, true);
+        attribute p8ZeroKeywordLowMarginBlocked : Boolean =
+            ZeroKeywordSemanticGateSafe(false, true, 400, true, false);
 
-        // Adversarial negative witnesses (MUST REJECT 1D Radix / vLLM / blind LRU / token exhaust!)
+        // Adversarial negative witnesses (MUST REJECT 1D Radix, keyword hardcoding, & Red-Team exploits!)
         attribute n1Reject1DRadix : Boolean =
             not GraphAddressableWithout1DRadix(true, true, true, 3, 18);
         attribute n2RejectFullCascadeFlush : Boolean =
@@ -205,12 +265,23 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             not PostBandwidthVcvAdmissible(18, 20, 0, 2);
         attribute n7RejectCrossTenantAlias : Boolean =
             not EnsembleZeroTrustCapsuleSafe(284, 33554432, 101, 202, 77777, 77777);
+        attribute n8RejectMultiGenAncestorLeak : Boolean =
+            not RedTeamHardeningSafe(1, false, false, false, 0);
+        attribute n9RejectSpineWraparoundClobber : Boolean =
+            not RedTeamHardeningSafe(0, true, false, false, 0);
+        attribute n10RejectHardcodedKeywords : Boolean =
+            not ZeroKeywordSemanticGateSafe(true, false, 0, false, false);
+        attribute n11RejectLowMarginSpoofMutation : Boolean =
+            not ZeroKeywordSemanticGateSafe(false, true, 400, true, true);
 
         return passed : Boolean =
             p1GraphNoRadix and p2AstBridge and p3Superposition and p3DriftRepair and
             p4SymbolicEscape and p5PostBandwidth and p6ZeroTrustCapsule and
+            p7RedTeamHardened and p8ZeroKeywordEndorsed and p8ZeroKeywordLowMarginBlocked and
             n1Reject1DRadix and n2RejectFullCascadeFlush and n3RejectExcessBridge and
             n4RejectUnrepairedDrift and n5RejectNonZeroSymbolicFlops and
-            n6RejectTokenExhaustZeroEntropy and n7RejectCrossTenantAlias;
+            n6RejectTokenExhaustZeroEntropy and n7RejectCrossTenantAlias and
+            n8RejectMultiGenAncestorLeak and n9RejectSpineWraparoundClobber and
+            n10RejectHardcodedKeywords and n11RejectLowMarginSpoofMutation;
     }
 }

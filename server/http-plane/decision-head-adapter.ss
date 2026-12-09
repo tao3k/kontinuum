@@ -682,7 +682,9 @@
                   (hash ("id" req-id) ("object" (if is-chat? "chat.completion" "text_completion"))
                         ("created" (now-epoch-s)) ("model" model-name) ("choices" (list choice))
                         ("usage" usage) ("kontinuum" kont)))))))
-        (let* ((proj (and ep-chat? (delc-session-execute-turn! rt msgs)))
+        (let* ((proj (and ep-chat?
+                          (delc-session-execute-chat-request!
+                            rt (live-decision-head-runtime-head rt) sess msgs obj)))
                (cnl  (and (eq? (json-get obj "fast_audit_cnl") #t) (delc-turn-projection? proj)
                           (delc-turn-projection-zero-gpu-cnl proj))))
           (if (string? cnl)

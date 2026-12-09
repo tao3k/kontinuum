@@ -73,9 +73,14 @@
       (Exactly 'json-in)
       (Exactly 'json-gte)
       (Exactly 'json-lte)
+      (Exactly 'json-gt)
+      (Exactly 'json-lt)
+      (Exactly 'json-field-gt)
       (Exactly 'json-exists)
       (Exactly 'content-contains)
       (Exactly 'content-non-empty)
+      (Exactly 'semantic-entails)
+      (Exactly 'semantic-refutes)
       (Exactly 'metric-eq)
       (Exactly 'metric-gte)
       (Exactly 'metric-delta-gte)
@@ -136,12 +141,12 @@
   final: #t)
 
 (defstruct live-assertion-spec
-  (kind path expected min-val max-val description)
+  (kind path expected contrast min-val max-val description)
   final: #t)
 
 (defstruct live-case-spec
   (case-id title objective model endpoint stream?
-   prompt system-prompt messages
+   prompt system-prompt messages conversation-id
    decision-request fact-updates dynamic-config-overlay
    extra-payload assertions tags)
   final: #t)
@@ -212,6 +217,7 @@
   (.cc (Record kind: [AssertionKindSymbol]
                path: [OptionalListType]
                expected: [DomainValueType]
+               contrast: [OptionalStringType]
                min-val: [OptionalRealType]
                max-val: [OptionalRealType]
                description: [String])
@@ -228,6 +234,7 @@
                prompt: [OptionalStringType]
                system-prompt: [OptionalStringType]
                messages: [OptionalListType]
+               conversation-id: [OptionalStringType]
                decision-request: [OptionalHashType]
                fact-updates: [OptionalListType]
                dynamic-config-overlay: [OptionalHashType]

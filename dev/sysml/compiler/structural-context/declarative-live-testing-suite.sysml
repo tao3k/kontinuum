@@ -47,6 +47,14 @@ package DeclarativeLiveTestingSuite {
          * keeping Benchmarks excluded from default top-level build.ss. */
   }
 
+  requirement <'REQ-DLTS-6'> ZeroKeywordSemanticJudgeAndStatefulMultiTurnFixtures {
+    doc /* Std.Testing live-suite assertions MUST decouple natural-language
+         * verification from hardcoded keyword/synonym lists via model-agnostic
+         * semantic entailment and refutation assertions evaluated over the sealed
+         * OpenAI /v1/chat/completions decision_request surface, plus relational
+         * telemetry predicates and declarative stateful multi-turn sessions. */
+  }
+
   part def LiveTestingSuiteArchitecture {
     part liveSuiteContract;
     part liveSuiteRunner;
@@ -70,6 +78,7 @@ package DeclarativeLiveTestingSuite {
       satisfy requirement DeclarativeFixtureDirectoryOrganization;
       satisfy requirement LiveTemporalCausalityQualification;
       satisfy requirement SealedPooStdTestingAndBenchmarksMount;
+      satisfy requirement ZeroKeywordSemanticJudgeAndStatefulMultiTurnFixtures;
     }
   }
 }
