@@ -1121,6 +1121,72 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             vsyncSlicePreemptsOnHibernateOrCritical;
     }
 
+    requirement def <'REQ-DELC-27'> SingleAuthorityInferenceEngineExecutionPolicyRequirement {
+        doc /* Single-Authority Inference Engine Execution-Policy & Zero-Raw-Mutex Convergence:
+             * (1) `runtime/inference-engine/execution-policy.ss` mounted via Yuanxu Feature
+             *     `(inference-engine +execution-policy)` (`InferenceExecutionCoordinator.`,
+             *     `InferenceExecutionPolicyFeatureContract`) is the sole authoritative inference
+             *     execution and policy plane built natively on Gerbil Actor and `:std/sync` with
+             *     strict `RUNTIME_IMPORTS_SERVER=0` and ZERO raw unguarded mutexes across all
+             *     modules in `runtime/inference-engine/`;
+             * (2) `execution-engine.ss` MUST enforce exact owning-engine identity on
+             *     `engine-batch-await!` (failing closed `-1` on foreign tickets with zero inflight
+             *     underflow and exact 3-way conservation `created == active + retired + reclaimed`),
+             *     synchronize weak-index lookup/insert unwind-safely, publish active plans and
+             *     ticket results through acquire/release atomics;
+             * (3) `plan-policy.ss` MUST decode default WBT entries using exact u16 role-id and
+             *     byte offsets (`+2/+3/+4`) matching the canonical wire packer so default WBT
+             *     self-validation holds, reject negative policy fields across WBT/KDT/DAG/Plan
+             *     validators, and publish active WBT/KDT snapshots wait-free over atomic boxes;
+             * (4) `metal-evaluator.ss` MUST confine shader family identifiers strictly to safe
+             *     alphanumeric names (zero path traversal), synchronize generated MSL caches,
+             *     fence PSO promotion against concurrent rollback via monotonic rollback epochs
+             *     with atomic `(table, generation)` updates, and bounds-check capability buffer/
+             *     dispatch parameters under unwind-safe scoped mutex guards;
+             * (5) `bpe-tokenizer.ss` MUST claim handle teardown linearizably exact-once via
+             *     atomic-box swap and verify exact cache-cell identity before decrementing shared
+             *     cache refcounts (zero double-destroy underflow, zero stale cell eviction). */
+    }
+
+    requirement <'REQ-DELC-27'> reqDelc27 : SingleAuthorityInferenceEngineExecutionPolicyRequirement;
+
+    calc def SingleAuthorityInferenceEngineExecutionPolicySafe {
+        in parallelServerInferenceEngines : Integer;
+        in rawUnguardedMutexCount : Integer;
+        in executionPolicyFeatureMounted : Boolean;
+        in foreignTicketRejectedSafe : Boolean;
+        in defaultWbtWireParitySafe : Boolean;
+        in psoRollbackEpochFencedSafe : Boolean;
+        in shaderFamilyPathConfined : Boolean;
+        in tokenizerExactOnceAtomicDestroy : Boolean;
+        in foreignTicketUnderflowCount : Integer;
+        in negativePolicyFieldBypassCount : Integer;
+        in stalePsoPromoteCount : Integer;
+        in tokenizerDoubleDecrementCount : Integer;
+        in plansCreated : Integer;
+        in plansActive : Integer;
+        in plansRetired : Integer;
+        in plansReclaimed : Integer;
+        return ok : Boolean =
+            (parallelServerInferenceEngines == 0) and
+            (rawUnguardedMutexCount == 0) and
+            executionPolicyFeatureMounted and
+            foreignTicketRejectedSafe and
+            defaultWbtWireParitySafe and
+            psoRollbackEpochFencedSafe and
+            shaderFamilyPathConfined and
+            tokenizerExactOnceAtomicDestroy and
+            (foreignTicketUnderflowCount == 0) and
+            (negativePolicyFieldBypassCount == 0) and
+            (stalePsoPromoteCount == 0) and
+            (tokenizerDoubleDecrementCount == 0) and
+            (plansActive >= 0) and
+            (plansActive <= 1) and
+            (plansRetired >= 0) and
+            (plansReclaimed >= 0) and
+            ((plansActive + plansRetired + plansReclaimed) == plansCreated);
+    }
+
     // =========================================================================
     // Strict Positive + Adversarial Negative Audit Suite
     // =========================================================================
@@ -1183,6 +1249,8 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             SingleAuthorityConcurrencyCoordinationSafe(0, 0, true, true, true, true, true, true, 0, 0, 0, 0, 0, 0, 1024, 640, 384);
         attribute p26SingleMachineDualTrackResidency : Boolean =
             SingleMachineDualTrackResidencySafe(true, true, true, true, true, true);
+        attribute p27SingleAuthorityInferenceEngineExecutionPolicy : Boolean =
+            SingleAuthorityInferenceEngineExecutionPolicySafe(0, 0, true, true, true, true, true, true, 0, 0, 0, 0, 12, 1, 2, 9);
 
         // Adversarial negative witnesses (MUST REJECT 1D Radix, keyword hardcoding, & Red-Team exploits!)
         attribute n1Reject1DRadix : Boolean =
@@ -1295,6 +1363,12 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             not SingleMachineDualTrackResidencySafe(false, false, false, true, true, true);
         attribute n55RejectPhantomCreditPostCloseOrStarvedHibernateSlice : Boolean =
             not SingleMachineDualTrackResidencySafe(true, true, true, false, false, false);
+        attribute n56RejectRawInferenceMutexOrParallelEngine : Boolean =
+            not SingleAuthorityInferenceEngineExecutionPolicySafe(1, 34, true, true, true, true, true, true, 0, 0, 0, 0, 12, 1, 2, 9);
+        attribute n57RejectForeignTicketSpoofOrCorruptDefaultWbt : Boolean =
+            not SingleAuthorityInferenceEngineExecutionPolicySafe(0, 0, true, false, false, true, true, true, 1, 1, 0, 0, 12, 1, 2, 10);
+        attribute n58RejectStalePsoRollbackOrTokenizerDoubleDestroy : Boolean =
+            not SingleAuthorityInferenceEngineExecutionPolicySafe(0, 0, true, true, true, false, false, false, 0, 0, 1, 1, 12, 1, 2, 9);
 
         return passed : Boolean =
             p1GraphNoRadix and p2AstBridge and p3Superposition and p3DriftRepair and
@@ -1311,6 +1385,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             p24FederatedEvolutionCapacityChampionWireGossip and
             p25SingleAuthorityConcurrencyCoordination and
             p26SingleMachineDualTrackResidency and
+            p27SingleAuthorityInferenceEngineExecutionPolicy and
             n1Reject1DRadix and n2RejectFullCascadeFlush and n3RejectExcessBridge and
             n4RejectUnrepairedDrift and n5RejectNonZeroSymbolicFlops and
             n6RejectTokenExhaustZeroEntropy and n7RejectCrossTenantAlias and
@@ -1339,6 +1414,8 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             n49RejectStreamHijackSuppressedResurrectOrSovereignEscape and n50RejectPullSpoofUnquarantineOrOutlierQueueDos and
             n51RejectRawConcurrencyMutexOrParallelEngine and n52RejectWsPoolUafOrTornRacePayload and
             n53RejectOrphanPinOrTopicDriftOrCreditLeak and
-            n54RejectUnguardedDualMountCirBypassOrHallucinatedHostRam and n55RejectPhantomCreditPostCloseOrStarvedHibernateSlice;
+            n54RejectUnguardedDualMountCirBypassOrHallucinatedHostRam and n55RejectPhantomCreditPostCloseOrStarvedHibernateSlice and
+            n56RejectRawInferenceMutexOrParallelEngine and n57RejectForeignTicketSpoofOrCorruptDefaultWbt and
+            n58RejectStalePsoRollbackOrTokenizerDoubleDestroy;
     }
 }

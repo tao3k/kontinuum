@@ -12,6 +12,7 @@
 ;;; and `std/` algorithms (`std/ops/hash-ops`, `std/ops/tensor-ops`, `std/algorithms/stratified-quant`).
 
 (import :std/sync/atomic
+        :std/sync/mutex-guard
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-u8vector)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u8-put-u16-le! u8-put-u32-le! u32->u8v-le u32s->u8v-le
@@ -30,7 +31,10 @@
         metal-verify-msl-compiles
         metal-eval-candidate-0ulp
         metal-promote-certified-pso!
+        metal-commit-certified-pso-for-epoch!
         metal-pso-generation
+        metal-pso-rollback-epoch
+        metal-promoted-pso-count
         metal-rollback-psos!
         metal-generated-shader-digest
         mtl-cap-compile-pso!
@@ -41,16 +45,18 @@
 
 ;; ── Atomic Evaluation State & Timing ─────────────────────────────────────────
 
-(def *eval-healthy-b*   (make-atomic-fxbox 1))
-(def *eval-compile-us*  (make-atomic-fxbox 0))
-(def *eval-baseline-us* (make-atomic-fxbox 0))
-(def *eval-cand-us*     (make-atomic-fxbox 0))
-(def *pso-generation-b* (make-atomic-fxbox 0))
-(def *promoted-psos*    (make-hash-table))
-(def *promoted-mu*      (make-mutex 'metal-promoted-psos))
-(def *digest-cache*     (make-hash-table))
-(def *digest-mu*        (make-mutex 'metal-shader-digests))
-(def *gen-msl-cache*    (make-hash-table))
+(def *eval-healthy-b*       (make-atomic-fxbox 1))
+(def *eval-compile-us*      (make-atomic-fxbox 0))
+(def *eval-baseline-us*     (make-atomic-fxbox 0))
+(def *eval-cand-us*         (make-atomic-fxbox 0))
+(def *pso-generation-b*     (make-atomic-fxbox 0))
+(def *pso-rollback-epoch-b* (make-atomic-fxbox 0))
+(def *promoted-count-b*     (make-atomic-fxbox 0))
+(def *promoted-psos*        (make-hash-table))
+(def *promoted-mu*          (make-mutex 'metal-promoted-psos))
+(def *digest-cache*         (make-hash-table))
+(def *digest-mu*            (make-mutex 'metal-shader-digests))
+(def *gen-msl-cache*        (make-hash-table))
 
 (def (%now-us)
   (inexact->exact (floor (* (real-time) 1000000.0))))
@@ -69,13 +75,16 @@
 (def (metal-eval-last-compile-us)   (atomic-fxbox-ref *eval-compile-us*))
 (def (metal-eval-last-baseline-us)  (atomic-fxbox-ref *eval-baseline-us*))
 (def (metal-eval-last-candidate-us) (atomic-fxbox-ref *eval-cand-us*))
-(def (metal-pso-generation)         (atomic-fxbox-ref *pso-generation-b*))
+(def (metal-pso-generation)         (atomic-fxbox-ref *pso-generation-b* (memory-order acquire)))
+(def (metal-pso-rollback-epoch)     (atomic-fxbox-ref *pso-rollback-epoch-b* (memory-order acquire)))
+(def (metal-promoted-pso-count)     (atomic-fxbox-ref *promoted-count-b* (memory-order acquire)))
 
 (def (metal-rollback-psos!)
-  (mutex-lock! *promoted-mu*)
-  (hash-clear! *promoted-psos*)
-  (mutex-unlock! *promoted-mu*)
-  (atomic-fxbox-set! *pso-generation-b* 0)
+  (with-owned-mutex-wait *promoted-mu*
+    (atomic-fxbox-fetch-add! *pso-rollback-epoch-b* 1 (memory-order acquire-release))
+    (hash-clear! *promoted-psos*)
+    (atomic-fxbox-set! *promoted-count-b* 0 (memory-order release))
+    (atomic-fxbox-set! *pso-generation-b* 0 (memory-order release)))
   (void))
 
 ;; ── 256-Byte Blind GPU Dispatch Tape Packing (`Std.Ops` `GpuTapeOps.`) ──────
@@ -85,54 +94,72 @@
 
 ;; ── Generated Shader Family AST Digest & Source Extraction ───────────────────
 
+;; Strict alphanumeric shader family validation preventing path traversal.
+(def (%valid-shader-family? family)
+  (and (string? family)
+       (let ((len (string-length family)))
+         (and (fx> len 0)
+              (fx<= len 64)
+              (let lp ((i 0))
+                (if (fx>= i len)
+                  #t
+                  (let ((c (char->integer (string-ref family i))))
+                    (and (or (and (fx>= c 65) (fx<= c 90))
+                             (and (fx>= c 97) (fx<= c 122))
+                             (and (fx>= c 48) (fx<= c 57))
+                             (fx= c 95)
+                             (fx= c 45))
+                         (lp (fx+ i 1))))))))))
+
 (def (%generated-header-path family)
-  (let ((p1 (string-append ".gerbil/runtime/generated/shaders_" family ".gen.h")))
-    (and (file-exists? p1) p1)))
+  (and (%valid-shader-family? family)
+       (let ((p1 (string-append ".gerbil/runtime/generated/shaders_" family ".gen.h")))
+         (and (file-exists? p1) p1))))
 
 (def (metal-generated-shader-digest family)
-  (if (not (string? family))
+  (if (not (%valid-shader-family? family))
     0
-    (begin
-      (mutex-lock! *digest-mu*)
-      (let ((hit (hash-ref *digest-cache* family #f)))
-        (mutex-unlock! *digest-mu*)
-        (if hit
-          hit
-          (let ((hdr (%generated-header-path family)))
-            (if (not hdr)
-              0
-              (let ((dig (with-catch (lambda (_e) 0)
-                           (lambda ()
-                             (call-with-input-file hdr
-                               (lambda (p)
-                                 (let lp ((i 0))
-                                   (if (fx>= i 24)
-                                     0
-                                     (let ((ln (read-line p)))
-                                       (if (eof-object? ln)
-                                         0
-                                         (let ((pos (string-contains ln "AST FNV-1a 64-bit digest: 0x")))
-                                           (if pos
-                                             (or (string->number (str-trim (substring ln (+ pos 28) (string-length ln))) 16) 0)
-                                             (lp (fx+ i 1))))))))))))))
-                (when (> dig 0)
-                  (mutex-lock! *digest-mu*)
-                  (hash-put! *digest-cache* family dig)
-                  (mutex-unlock! *digest-mu*))
-                dig))))))))
+    (let ((hit (with-owned-mutex-wait *digest-mu*
+                 (hash-ref *digest-cache* family #f))))
+      (if hit
+        hit
+        (let ((hdr (%generated-header-path family)))
+          (if (not hdr)
+            0
+            (let ((dig (with-catch (lambda (_e) 0)
+                         (lambda ()
+                           (call-with-input-file hdr
+                             (lambda (p)
+                               (let lp ((i 0))
+                                 (if (fx>= i 24)
+                                   0
+                                   (let ((ln (read-line p)))
+                                     (if (eof-object? ln)
+                                       0
+                                       (let ((pos (string-contains ln "AST FNV-1a 64-bit digest: 0x")))
+                                         (if pos
+                                           (or (string->number (str-trim (substring ln (+ pos 28) (string-length ln))) 16) 0)
+                                           (lp (fx+ i 1))))))))))))))
+              (when (> dig 0)
+                (with-owned-mutex-wait *digest-mu*
+                  (hash-put! *digest-cache* family dig)))
+              dig)))))))
 
 (def (%extract-generated-msl family)
-  (or (hash-ref *gen-msl-cache* family #f)
-      (let ((hdr (%generated-header-path family)))
-        (and hdr
-             (let* ((raw (call-with-input-file hdr (lambda (p) (read-line p #f))))
-                    (a   (and (string? raw) (str-find-sub raw "R\"KONT_AST(" 0)))
-                    (b   (and (fixnum? a) (str-find-sub raw ")KONT_AST\"" (fx+ a 11)))))
-               (if (and (fixnum? a) (fixnum? b))
-                 (let ((src (substring raw (fx+ a 11) b)))
-                   (hash-put! *gen-msl-cache* family src)
-                   src)
-                 #f))))))
+  (and (%valid-shader-family? family)
+       (or (with-owned-mutex-wait *digest-mu*
+             (hash-ref *gen-msl-cache* family #f))
+           (let ((hdr (%generated-header-path family)))
+             (and hdr
+                  (let* ((raw (call-with-input-file hdr (lambda (p) (read-line p #f))))
+                         (a   (and (string? raw) (str-find-sub raw "R\"KONT_AST(" 0)))
+                         (b   (and (fixnum? a) (str-find-sub raw ")KONT_AST\"" (fx+ a 11)))))
+                    (if (and (fixnum? a) (fixnum? b))
+                      (let ((src (substring raw (fx+ a 11) b)))
+                        (with-owned-mutex-wait *digest-mu*
+                          (hash-put! *gen-msl-cache* family src))
+                        src)
+                      #f)))))))
 
 ;; ── Live Metal MSL Compile Verification ──────────────────────────────────────
 
@@ -146,15 +173,13 @@
     (let ((dev (c-kont-gpu-dev-create)))
       (if (not dev)
         -2
-        (dynamic-wind
-          void
-          (lambda ()
-            (let* ((t0  (%now-us))
-                   (pid (%compile-pso! dev msl-source fn-name))
-                   (dt  (max 1 (- (%now-us) t0))))
-              (atomic-fxbox-set! *eval-compile-us* dt)
-              (if (fx>= pid 0) 1 0)))
-          (lambda () (c-kont-gpu-dev-close dev)))))))
+        (unwind-protect
+          (let* ((t0  (%now-us))
+                 (pid (%compile-pso! dev msl-source fn-name))
+                 (dt  (max 1 (- (%now-us) t0))))
+            (atomic-fxbox-set! *eval-compile-us* dt (memory-order release))
+            (if (fx>= pid 0) 1 0))
+          (c-kont-gpu-dev-close dev))))))
 
 ;; ── Live GPU 0-ULP Evaluators over Blind 256B Tape ───────────────────────────
 
@@ -448,40 +473,51 @@
      (let ((dev (c-kont-gpu-dev-create)))
        (if (not dev)
          -2
-         (dynamic-wind
-           void
-           (lambda ()
-             (let* ((t0  (%now-us))
-                    (pso (%compile-pso! dev msl-source fn-name))
-                    (dt  (max 1 (- (%now-us) t0))))
-               (atomic-fxbox-set! *eval-compile-us* dt)
-               (if (fx< pso 0)
-                 -1
-                 (cond
-                   ((string=? op "gemm_q4_0")
-                    (%eval-gemm-q4-on-gpu dev pso dim batch))
-                   ((string=? op "rmsnorm_f32")
-                    (%eval-rmsnorm-on-gpu dev pso dim batch #f))
-                   ((string=? op "residual_rmsnorm_f32")
-                    (%eval-rmsnorm-on-gpu dev pso dim batch #t))
-                   ((string=? op "flash_gqa_s8_merge")
-                    (%eval-flash-gqa-on-gpu dev pso dim batch))
-                   ((string=? op "qwen35_sigmoid_gate_0ulp")
-                    (%eval-sigmoid-gate-on-gpu dev pso dim batch))
-                   (else
-                    (atomic-fxbox-set! *eval-baseline-us* (max 10 dt))
-                    (atomic-fxbox-set! *eval-cand-us*     (max 10 dt))
-                    1)))))
-           (lambda () (c-kont-gpu-dev-close dev))))))))
+         (unwind-protect
+           (let* ((t0  (%now-us))
+                  (pso (%compile-pso! dev msl-source fn-name))
+                  (dt  (max 1 (- (%now-us) t0))))
+             (atomic-fxbox-set! *eval-compile-us* dt (memory-order release))
+             (if (fx< pso 0)
+               -1
+               (cond
+                 ((string=? op "gemm_q4_0")
+                  (%eval-gemm-q4-on-gpu dev pso dim batch))
+                 ((string=? op "rmsnorm_f32")
+                  (%eval-rmsnorm-on-gpu dev pso dim batch #f))
+                 ((string=? op "residual_rmsnorm_f32")
+                  (%eval-rmsnorm-on-gpu dev pso dim batch #t))
+                 ((string=? op "flash_gqa_s8_merge")
+                  (%eval-flash-gqa-on-gpu dev pso dim batch))
+                 ((string=? op "qwen35_sigmoid_gate_0ulp")
+                  (%eval-sigmoid-gate-on-gpu dev pso dim batch))
+                 (else
+                  (atomic-fxbox-set! *eval-baseline-us* (max 10 dt) (memory-order release))
+                  (atomic-fxbox-set! *eval-cand-us*     (max 10 dt) (memory-order release))
+                  1))))
+           (c-kont-gpu-dev-close dev)))))))
+
+;; Commit a certified PSO strictly if rollback epoch matches `expected-epoch`
+;; (`-4` indicates stale promotion fenced out by a concurrent rollback).
+(def (metal-commit-certified-pso-for-epoch! op fn-name msl-source dim batch expected-epoch)
+  (if (or (not (string? op)) (not (string? fn-name)) (not (string? msl-source))
+          (not (member op +known-metal-eval-ops+)))
+    -1
+    (with-owned-mutex-wait *promoted-mu*
+      (if (not (fx= (atomic-fxbox-ref *pso-rollback-epoch-b* (memory-order acquire)) expected-epoch))
+        -4
+        (begin
+          (hash-put! *promoted-psos* op (list fn-name msl-source dim batch))
+          (atomic-fxbox-set! *promoted-count-b* (hash-length *promoted-psos*) (memory-order release))
+          (atomic-fxbox-fetch-add! *pso-generation-b* 1 (memory-order acquire-release))
+          1)))))
 
 (def (metal-promote-certified-pso! op msl-source fn-name dim batch)
-  (let ((rc (metal-eval-candidate-0ulp op msl-source fn-name dim batch)))
-    (when (fx= rc 1)
-      (mutex-lock! *promoted-mu*)
-      (hash-put! *promoted-psos* op (list fn-name msl-source dim batch))
-      (mutex-unlock! *promoted-mu*)
-      (atomic-fxbox-fetch-add! *pso-generation-b* 1))
-    rc))
+  (let* ((ep0 (atomic-fxbox-ref *pso-rollback-epoch-b* (memory-order acquire)))
+         (rc  (metal-eval-candidate-0ulp op msl-source fn-name dim batch)))
+    (if (fx= rc 1)
+      (metal-commit-certified-pso-for-epoch! op fn-name msl-source dim batch ep0)
+      rc)))
 
 ;; ── Generic Native Metal Capability Primitives over Blind GPU Device ─────────
 
@@ -494,80 +530,95 @@
         (set! *cap-dev* d)
         d)))
 
+(def (%cap-ops-u32-valid? ops-u32 n-ops)
+  (let lp ((op 0))
+    (if (fx>= op n-ops)
+      #t
+      (let* ((w0   (fx* op 32))
+             (nb   (u32vector-ref ops-u32 (fx+ w0 1)))
+             (ns-c (u32vector-ref ops-u32 (fx+ w0 2)))
+             (gx   (u32vector-ref ops-u32 (fx+ w0 3)))
+             (gy   (u32vector-ref ops-u32 (fx+ w0 4)))
+             (gz   (u32vector-ref ops-u32 (fx+ w0 5)))
+             (bx   (u32vector-ref ops-u32 (fx+ w0 6)))
+             (by   (u32vector-ref ops-u32 (fx+ w0 7)))
+             (bz   (u32vector-ref ops-u32 (fx+ w0 8))))
+        (and (<= nb 12) (<= ns-c 10)
+             (> gx 0) (> gy 0) (> gz 0)
+             (> bx 0) (> by 0) (> bz 0)
+             (lp (fx+ op 1)))))))
+
 (def (mtl-cap-compile-pso! msl-source fn-name)
-  (mutex-lock! *cap-mu*)
-  (let* ((d  (%cap-dev!))
-         (rc (if (not d) -2 (%compile-pso! d msl-source fn-name))))
-    (mutex-unlock! *cap-mu*)
-    rc))
+  (if (or (not (string? msl-source)) (not (string? fn-name)))
+    -1
+    (with-owned-mutex-wait *cap-mu*
+      (let ((d (%cap-dev!)))
+        (if (not d) -2 (%compile-pso! d msl-source fn-name))))))
 
 (def (mtl-cap-buf-alloc! byte-len)
-  (mutex-lock! *cap-mu*)
-  (let* ((d  (%cap-dev!))
-         (rc (if (or (not d) (<= byte-len 0)) -1 (c-kont-gpu-dev-alloc-buf d byte-len 0))))
-    (mutex-unlock! *cap-mu*)
-    rc))
+  (if (<= byte-len 0)
+    -1
+    (with-owned-mutex-wait *cap-mu*
+      (let ((d (%cap-dev!)))
+        (if (not d) -1 (c-kont-gpu-dev-alloc-buf d byte-len 0))))))
 
 (def (mtl-cap-buf-xfer! buf-id byte-off vec byte-len is-write)
-  (mutex-lock! *cap-mu*)
-  (let* ((d (%cap-dev!))
-         (rc (if (or (not d) (< buf-id 0) (not vec))
-               -1
-               (let ((r (if (fx= is-write 0)
-                          (c-kont-gpu-dev-read-buf  d buf-id byte-off vec byte-len)
-                          (c-kont-gpu-dev-write-buf d buf-id byte-off vec byte-len))))
-                 (if (fx= r 0) 1 r)))))
-    (mutex-unlock! *cap-mu*)
-    rc))
+  (if (or (< buf-id 0) (< byte-off 0) (<= byte-len 0) (not vec))
+    -1
+    (with-owned-mutex-wait *cap-mu*
+      (let ((d (%cap-dev!)))
+        (if (not d)
+          -1
+          (let ((r (if (fx= is-write 0)
+                     (c-kont-gpu-dev-read-buf  d buf-id byte-off vec byte-len)
+                     (c-kont-gpu-dev-write-buf d buf-id byte-off vec byte-len))))
+            (if (fx= r 0) 1 r)))))))
 
 (def (mtl-cap-cb-dispatch-batch! ops-u32 n-ops iters)
   (if (or (not (u32vector? ops-u32)) (<= n-ops 0) (<= iters 0)
-          (< (u32vector-length ops-u32) (* n-ops 32)))
+          (< (u32vector-length ops-u32) (* n-ops 32))
+          (not (%cap-ops-u32-valid? ops-u32 n-ops)))
     0
-    (begin
-      (mutex-lock! *cap-mu*)
-      (let* ((d (%cap-dev!))
-             (ns (if (not d)
-                   0
-                   (let* ((nd   (* n-ops iters))
-                          (tape (make-u8vector (* nd 256) 0)))
-                     (let ilp ((it 0) (rec 0))
-                       (when (fx< it iters)
-                         (let olp ((op 0) (r rec))
-                           (if (fx>= op n-ops)
-                             (ilp (fx+ it 1) r)
-                             (let* ((w0  (fx* op 32))
-                                    (pid (u32vector-ref ops-u32 w0))
-                                    (nb  (u32vector-ref ops-u32 (fx+ w0 1)))
-                                    (ns-c (u32vector-ref ops-u32 (fx+ w0 2)))
-                                    (gx  (u32vector-ref ops-u32 (fx+ w0 3)))
-                                    (gy  (u32vector-ref ops-u32 (fx+ w0 4)))
-                                    (gz  (u32vector-ref ops-u32 (fx+ w0 5)))
-                                    (bx  (u32vector-ref ops-u32 (fx+ w0 6)))
-                                    (by  (u32vector-ref ops-u32 (fx+ w0 7)))
-                                    (bz  (u32vector-ref ops-u32 (fx+ w0 8)))
-                                    (bufs (let lp ((i 0) (acc '()))
-                                            (if (fx>= i nb) (reverse acc)
-                                              (lp (fx+ i 1) (cons (list i (u32vector-ref ops-u32 (fx+ w0 10 i)) 0) acc)))))
-                                    (imms (let lp ((i 0) (acc '()))
-                                            (if (fx>= i ns-c) (reverse acc)
-                                              (lp (fx+ i 1) (cons (list (+ nb i) (u32->u8v-le (u32vector-ref ops-u32 (fx+ w0 22 i)))) acc))))))
-                               (%pack-disp-record! tape r 0 pid gx gy gz bx by bz bufs imms)
-                               (olp (fx+ op 1) (fx+ r 1)))))))
-                     (let* ((t0 (%now-us))
-                            (tk (c-kont-gpu-dev-submit-tape d tape nd)))
-                       (if (fx< tk 0)
-                         0
-                         (begin
-                           (c-kont-gpu-dev-wait-ticket d tk)
-                           (max 1000 (* (max 1 (- (%now-us) t0)) 1000)))))))))
-        (mutex-unlock! *cap-mu*)
-        ns))))
+    (with-owned-mutex-wait *cap-mu*
+      (let ((d (%cap-dev!)))
+        (if (not d)
+          0
+          (let* ((nd   (* n-ops iters))
+                 (tape (make-u8vector (* nd 256) 0)))
+            (let ilp ((it 0) (rec 0))
+              (when (fx< it iters)
+                (let olp ((op 0) (r rec))
+                  (if (fx>= op n-ops)
+                    (ilp (fx+ it 1) r)
+                    (let* ((w0   (fx* op 32))
+                           (pid  (u32vector-ref ops-u32 w0))
+                           (nb   (u32vector-ref ops-u32 (fx+ w0 1)))
+                           (ns-c (u32vector-ref ops-u32 (fx+ w0 2)))
+                           (gx   (u32vector-ref ops-u32 (fx+ w0 3)))
+                           (gy   (u32vector-ref ops-u32 (fx+ w0 4)))
+                           (gz   (u32vector-ref ops-u32 (fx+ w0 5)))
+                           (bx   (u32vector-ref ops-u32 (fx+ w0 6)))
+                           (by   (u32vector-ref ops-u32 (fx+ w0 7)))
+                           (bz   (u32vector-ref ops-u32 (fx+ w0 8)))
+                           (bufs (let lp ((i 0) (acc '()))
+                                   (if (fx>= i nb) (reverse acc)
+                                     (lp (fx+ i 1) (cons (list i (u32vector-ref ops-u32 (fx+ w0 10 i)) 0) acc)))))
+                           (imms (let lp ((i 0) (acc '()))
+                                   (if (fx>= i ns-c) (reverse acc)
+                                     (lp (fx+ i 1) (cons (list (+ nb i) (u32->u8v-le (u32vector-ref ops-u32 (fx+ w0 22 i)))) acc))))))
+                      (%pack-disp-record! tape r 0 pid gx gy gz bx by bz bufs imms)
+                      (olp (fx+ op 1) (fx+ r 1)))))))
+            (let* ((t0 (%now-us))
+                   (tk (c-kont-gpu-dev-submit-tape d tape nd)))
+              (if (fx< tk 0)
+                0
+                (begin
+                  (c-kont-gpu-dev-wait-ticket d tk)
+                  (max 1000 (* (max 1 (- (%now-us) t0)) 1000)))))))))))
 
 (def (mtl-cap-release! kind _handle-id)
-  (mutex-lock! *cap-mu*)
-  (when (and (fx= kind 2) *cap-dev*)
-    (c-kont-gpu-dev-close *cap-dev*)
-    (set! *cap-dev* #f))
-  (mutex-unlock! *cap-mu*)
+  (with-owned-mutex-wait *cap-mu*
+    (when (and (fx= kind 2) *cap-dev*)
+      (c-kont-gpu-dev-close *cap-dev*)
+      (set! *cap-dev* #f)))
   1)

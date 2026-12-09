@@ -96,7 +96,8 @@
       +kv-planner
       +strata-residency)
     (recurrent-state)
-    (inference-engine)
+    (inference-engine
+      +execution-policy)
     (config)
     (evolution)
     (substrate-bridge)

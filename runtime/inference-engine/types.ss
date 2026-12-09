@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 (import (only-in :clan/poo/object .cc .mix)
-        (only-in :clan/poo/type define-type Type. Function. Record String Bool List OrFalse)
+        (only-in :clan/poo/type define-type Type. Function. Record Object String Bool List OrFalse)
         (only-in :clan/poo/number Integer)
         (only-in :tao3k/kontinuum/std/contracts/types EngineProtocolContract StructRecordType)
         (only-in "../recurrent-state/objects.ss" KVPoolType)
@@ -111,6 +111,8 @@
                      outputs: [(OrFalse BpeTokenizerType)])]
                tok-create-synthetic-bpe:
                [(.cc Function. inputs: []
-                     outputs: [BpeTokenizerType])])
+                     outputs: [BpeTokenizerType])]
+               execution-policy:
+               [Object optional: #t])
        identity: 'inference-engine/scope
        sealed: #t))

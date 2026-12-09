@@ -15,6 +15,8 @@
 
 (import (only-in :clan/poo/object .def .o .@ .call)
         (only-in :clan/poo/mop .defgeneric)
+        :std/sync/atomic
+        :std/sync/mutex-guard
         (only-in :std/encoding/json read-json JSONReadOptions)
         (only-in :tao3k/kontinuum/std/contracts/objects AlgorithmEngineBase.)
         :tao3k/kontinuum/std/ops/byte-codec-ops
@@ -27,7 +29,7 @@
   SyntheticBpeTokenizerProto. SpmBpeTokenizerProto.
   tok-load-tables tok-encode-span!
   (struct-out bpe-tokenizer)
-  tok-load tok-create-synthetic-bpe tok-destroy!
+  tok-load tok-create-synthetic-bpe tok-destroy! tok-cache-refcount
   tok-vocab-size tok-eos-id tok-special-ids-s32!
   tok-encode-into-s32! tok-encode-into-slice!
   tok-encode-into-s32-off! tok-encode-u8-into-s32-off! tok-encode-vector
@@ -49,7 +51,7 @@
    vht byte->id ma mb mr mo mmask sp-bytes sp-ids sp-first)
   transparent: #f)
 
-(defstruct bpe-tokenizer (proto source-path table-box) transparent: #f)
+(defstruct bpe-tokenizer (proto source-path table-box cache-cell) transparent: #f)
 
 ;; MOP receiver generics dispatched across tokenizer prototypes
 (.defgeneric (tok-load-tables self path) slot: .load-tables)
@@ -468,52 +470,71 @@
   (let ((rp (%resolve-tok-path path)))
     (and rp
          (let* ((norm (path-normalize rp))
-                (hit (begin (mutex-lock! *tok-cache-mu*)
-                            (let ((cell (hash-get *tok-cache* norm)))
-                              (if cell
-                                (let ((p (unbox cell)))
-                                  (set-box! cell (cons (fx+ (car p) 1) (cdr p)))
-                                  (mutex-unlock! *tok-cache-mu*) (cdr p))
-                                (begin (mutex-unlock! *tok-cache-mu*) #f))))))
-           (if hit (make-bpe-tokenizer (car hit) norm (box (cdr hit)))
+                (hit  (with-owned-mutex-wait *tok-cache-mu*
+                        (let ((cell (hash-get *tok-cache* norm)))
+                          (if cell
+                            (let ((p (unbox cell)))
+                              (set-box! cell (cons (fx+ (car p) 1) (cdr p)))
+                              (cons cell (cdr p)))
+                            #f)))))
+           (if hit
+             (make-bpe-tokenizer (cadr hit) norm
+                                 (make-atomic-box (cddr hit))
+                                 (car hit))
              (with-catch (lambda (_e) #f)
                (lambda ()
                  (let* ((loader (if (%file-is-gguf? norm) GgufBpeTokenizerProto. HfJsonBpeTokenizerProto.))
                         (tbl    (tok-load-tables loader norm))
                         (proto  (if (and tbl (bpe-table-is-spm? tbl)) SpmBpeTokenizerProto. loader)))
                    (and tbl
-                        (begin
-                          (mutex-lock! *tok-cache-mu*)
+                        (with-owned-mutex-wait *tok-cache-mu*
                           (let ((ex (hash-get *tok-cache* norm)))
                             (if ex
                               (let ((p (unbox ex)))
                                 (set-box! ex (cons (fx+ (car p) 1) (cdr p)))
-                                (mutex-unlock! *tok-cache-mu*)
-                                (make-bpe-tokenizer (cadr p) norm (box (cddr p))))
-                              (begin
-                                (hash-put! *tok-cache* norm (box (cons 1 (cons proto tbl))))
-                                (mutex-unlock! *tok-cache-mu*)
-                                (make-bpe-tokenizer proto norm (box tbl)))))))))))))))
+                                (make-bpe-tokenizer (cadr p) norm
+                                                    (make-atomic-box (cddr p))
+                                                    ex))
+                              (let ((cell (box (cons 1 (cons proto tbl)))))
+                                (hash-put! *tok-cache* norm cell)
+                                (make-bpe-tokenizer proto norm
+                                                    (make-atomic-box tbl)
+                                                    cell))))))))))))))
 
 (def (tok-create-synthetic-bpe)
-  (make-bpe-tokenizer SyntheticBpeTokenizerProto. "" (box (tok-load-tables SyntheticBpeTokenizerProto. ""))))
+  (make-bpe-tokenizer SyntheticBpeTokenizerProto. ""
+                      (make-atomic-box (tok-load-tables SyntheticBpeTokenizerProto. ""))
+                      #f))
 
 (def (tok-destroy! tok)
   (when (bpe-tokenizer? tok)
-    (let ((tb (bpe-tokenizer-table-box tok)) (sp (bpe-tokenizer-source-path tok)))
-      (when (unbox tb)
-        (set-box! tb #f)
-        (when (and (string? sp) (fx> (string-length sp) 0))
-          (mutex-lock! *tok-cache-mu*)
-          (let ((cell (hash-get *tok-cache* sp)))
-            (when cell
-              (let* ((p (unbox cell)) (rc (fx- (car p) 1)))
-                (if (fx<= rc 0)
-                  (begin (set-box! cell (cons 0 #f)) (hash-remove! *tok-cache* sp))
-                  (set-box! cell (cons rc (cdr p)))))))
-          (mutex-unlock! *tok-cache-mu*))))))
+    ;; Single linearizable atomic-box-swap! gate guarantees exact-once teardown
+    ;; ownership across competing actors (zero split-swap race).
+    (let ((prev-tbl (atomic-box-swap! (bpe-tokenizer-table-box tok) #f (memory-order acquire-release))))
+      (when prev-tbl
+        (let ((owned-cell (bpe-tokenizer-cache-cell tok))
+              (sp         (bpe-tokenizer-source-path tok)))
+          (when (and owned-cell (string? sp) (fx> (string-length sp) 0))
+            (with-owned-mutex-wait *tok-cache-mu*
+              (let ((cell (hash-get *tok-cache* sp)))
+                (when (eq? cell owned-cell)
+                  (let* ((p (unbox cell)) (rc (fx- (car p) 1)))
+                    (if (fx<= rc 0)
+                      (begin (set-box! cell (cons 0 #f)) (hash-remove! *tok-cache* sp))
+                      (set-box! cell (cons rc (cdr p))))))))))))))
 
-(def (%tok-table tok) (and (bpe-tokenizer? tok) (unbox (bpe-tokenizer-table-box tok))))
+(def (tok-cache-refcount path)
+  (let ((rp (%resolve-tok-path path)))
+    (if (not rp)
+      0
+      (let ((norm (path-normalize rp)))
+        (with-owned-mutex-wait *tok-cache-mu*
+          (let ((cell (hash-get *tok-cache* norm)))
+            (if cell (car (unbox cell)) 0)))))))
+
+(def (%tok-table tok)
+  (and (bpe-tokenizer? tok)
+       (atomic-box-ref (bpe-tokenizer-table-box tok) (memory-order acquire))))
 (def (tok-vocab-size tok) (let ((t (%tok-table tok))) (if t (bpe-table-num-tokens t) 0)))
 (def (tok-eos-id tok)     (let ((t (%tok-table tok))) (if t (bpe-table-eos-id t) -1)))
 

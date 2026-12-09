@@ -10,7 +10,9 @@
 ;;; `csrc/core/frontier_fusion_plan.c`, and `csrc/backends/linear/` with exact
 ;;; bit-for-bit FNV-1a 64-bit digest and fail-closed custody semantics.
 
-(import (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+ fnv64-mix-u8 fnv64-mix-u32)
+(import :std/sync/atomic
+        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+ fnv64-mix-u8 fnv64-mix-u32)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u8-ref-u16-le u8-read-cstr fnv64-mix-cstr-bounded)
         (only-in :tao3k/kontinuum/compiler/graph-ir/dag-flags
@@ -173,9 +175,9 @@
                            (gp  (wbt-entry-gguf-pat e))
                            (sp  (wbt-entry-st-pat e))
                            (mph (if (fx= lf 0) 0 (if (fx= tid 6) 2 1))))
-                      (and (fx< rid +wrole-count+)
-                           (fx< lf +wfilter-count+)
-                           (fx< tid +wtrans-count+)
+                      (and (fx>= rid 0) (fx< rid +wrole-count+)
+                           (fx>= lf 0) (fx< lf +wfilter-count+)
+                           (fx>= tid 0) (fx< tid +wtrans-count+)
                            (wbt-pattern-safe? gp mph)
                            (wbt-pattern-safe? sp mph)
                            (or (> (string-length gp) 0) (> (string-length sp) 0))
@@ -199,12 +201,12 @@
         (let ((base (fx* i +wbt-wire-size+)))
           (vector-set! ents i
             (make-wbt-entry
-              (u8vector-ref buf base)
-              (u8vector-ref buf (fx+ base 1))
+              (u8-ref-u16-le buf base)
               (u8vector-ref buf (fx+ base 2))
               (u8vector-ref buf (fx+ base 3))
-              (u8-read-cstr buf (fx+ base 8) +wbt-pat-max+)
-              (u8-read-cstr buf (fx+ base 104) +wbt-pat-max+)))
+              (u8vector-ref buf (fx+ base 4))
+              (u8-read-cstr buf (fx+ base 8) (fx- +wbt-pat-max+ 1))
+              (u8-read-cstr buf (fx+ base 8 +wbt-pat-max+) (fx- +wbt-pat-max+ 1))))
           (lp (fx+ i 1)))))
     ents))
 
@@ -215,8 +217,8 @@
          (dig  (weight-binding-entries-digest-fnv64 +universal-default-weight-bindings+ 0)))
     (make-wbt-table +wbt-magic+ +wbt-version+ cnt 0 0 dig ents)))
 
-(def *wbt-mu*     (make-mutex 'wbt))
-(def *active-wbt* #f)
+(def *wbt-mu*       (make-mutex 'wbt))
+(def *active-wbt-b* (make-atomic-box #f))
 
 (def (wbt-install-u8! buf buf-len entry-count meta-flags generation expected-digest)
   (if (or (not (u8vector? buf))
@@ -225,33 +227,19 @@
           (< buf-len (* entry-count +wbt-wire-size+))
           (< (u8vector-length buf) (* entry-count +wbt-wire-size+)))
     0
-    (let ((ents (make-vector entry-count #f)))
-      (let lp ((i 0))
-        (when (fx< i entry-count)
-          (let* ((off  (fx* i +wbt-wire-size+))
-                 (rid  (u8-ref-u16-le buf off))
-                 (lf   (u8vector-ref buf (fx+ off 2)))
-                 (tid  (u8vector-ref buf (fx+ off 3)))
-                 (fl   (u8vector-ref buf (fx+ off 4)))
-                 (gpat (u8-read-cstr buf (fx+ off 8) (fx- +wbt-pat-max+ 1)))
-                 (spat (u8-read-cstr buf (fx+ off 8 +wbt-pat-max+) (fx- +wbt-pat-max+ 1))))
-            (vector-set! ents i (make-wbt-entry rid lf tid fl gpat spat))
-            (lp (fx+ i 1)))))
+    (let ((ents (%unpack-wbt-entries buf entry-count)))
       (let ((tbl (make-wbt-table +wbt-magic+ +wbt-version+ entry-count
                                  generation meta-flags expected-digest ents)))
         (if (not (wbt-validate? tbl))
           0
           (begin
-            (mutex-lock! *wbt-mu*)
-            (set! *active-wbt* tbl)
-            (mutex-unlock! *wbt-mu*)
+            (with-owned-mutex-wait *wbt-mu*
+              (atomic-box-set! *active-wbt-b* tbl (memory-order release)))
             1))))))
 
 (def (wbt-active-get)
-  (mutex-lock! *wbt-mu*)
-  (let ((t (or *active-wbt* %default-wbt)))
-    (mutex-unlock! *wbt-mu*)
-    t))
+  (or (atomic-box-ref *active-wbt-b* (memory-order acquire))
+      %default-wbt))
 
 (def (wbt-active-digest)      (wbt-table-digest-fnv64 (wbt-active-get)))
 (def (wbt-active-generation)  (wbt-table-generation   (wbt-active-get)))
@@ -259,9 +247,8 @@
 (def (wbt-active-meta-flags)  (wbt-table-meta-flags   (wbt-active-get)))
 
 (def (wbt-reset!)
-  (mutex-lock! *wbt-mu*)
-  (set! *active-wbt* #f)
-  (mutex-unlock! *wbt-mu*)
+  (with-owned-mutex-wait *wbt-mu*
+    (atomic-box-set! *active-wbt-b* #f (memory-order release)))
   (void))
 
 ;; ============================================================================
@@ -319,9 +306,10 @@
                   (if (fx>= i n)
                     #t
                     (let ((r (vector-ref rs i)))
-                      (and (<= (kdt-rule-op-kind r) 8)
-                           (<= (kdt-rule-weight-dtype r) 5)
-                           (<= (kdt-rule-regime r) 2)
+                      (and (>= (kdt-rule-op-kind r) 0) (<= (kdt-rule-op-kind r) 8)
+                           (>= (kdt-rule-weight-dtype r) 0) (<= (kdt-rule-weight-dtype r) 5)
+                           (>= (kdt-rule-regime r) 0) (<= (kdt-rule-regime r) 2)
+                           (>= (kdt-rule-kernel-slot-id r) 0)
                            (> (kdt-rule-min-b r) 0)
                            (<= (kdt-rule-min-b r) (kdt-rule-max-b r))
                            (> (kdt-rule-min-n r) 0)
@@ -350,8 +338,8 @@
               (kdt-rule-kernel-slot-id r)
               (lp (fx+ i 1)))))))))
 
-(def *kdt-mu*     (make-mutex 'kdt))
-(def *active-kdt* #f)
+(def *kdt-mu*       (make-mutex 'kdt))
+(def *active-kdt-b* (make-atomic-box #f))
 
 (def (kdt-install-u32! words rule-count max-sram req0 gen expected-digest)
   (if (or (not (u32vector? words))
@@ -384,39 +372,29 @@
         (if (not (kdt-validate? tbl r0))
           0
           (begin
-            (mutex-lock! *kdt-mu*)
-            (set! *active-kdt* tbl)
-            (mutex-unlock! *kdt-mu*)
+            (with-owned-mutex-wait *kdt-mu*
+              (atomic-box-set! *active-kdt-b* tbl (memory-order release)))
             1))))))
 
 (def (kdt-active-select op-kind weight-dtype regime B N req0 fallback)
-  (mutex-lock! *kdt-mu*)
-  (let ((t *active-kdt*))
-    (mutex-unlock! *kdt-mu*)
-    (kdt-select t op-kind weight-dtype regime B N req0 fallback)))
+  (kdt-select (atomic-box-ref *active-kdt-b* (memory-order acquire))
+              op-kind weight-dtype regime B N req0 fallback))
 
 (def (kdt-active-digest)
-  (mutex-lock! *kdt-mu*)
-  (let ((t *active-kdt*))
-    (mutex-unlock! *kdt-mu*)
+  (let ((t (atomic-box-ref *active-kdt-b* (memory-order acquire))))
     (if t (kdt-table-digest-fnv64 t) 0)))
 
 (def (kdt-active-generation)
-  (mutex-lock! *kdt-mu*)
-  (let ((t *active-kdt*))
-    (mutex-unlock! *kdt-mu*)
+  (let ((t (atomic-box-ref *active-kdt-b* (memory-order acquire))))
     (if t (kdt-table-generation t) 0)))
 
 (def (kdt-active-rule-count)
-  (mutex-lock! *kdt-mu*)
-  (let ((t *active-kdt*))
-    (mutex-unlock! *kdt-mu*)
+  (let ((t (atomic-box-ref *active-kdt-b* (memory-order acquire))))
     (if t (kdt-table-rule-count t) 0)))
 
 (def (kdt-reset!)
-  (mutex-lock! *kdt-mu*)
-  (set! *active-kdt* #f)
-  (mutex-unlock! *kdt-mu*)
+  (with-owned-mutex-wait *kdt-mu*
+    (atomic-box-set! *active-kdt-b* #f (memory-order release)))
   (void))
 
 ;; Register `kdt-install-u32!` into `runtime/emmu-kv/profile-bundle.ss`
@@ -468,16 +446,23 @@
               (or (fx= req0 0) (not (= (bitwise-and fl +dag-require-0ulp+) 0)))
               (or (and (fx= req0 0) (= (bitwise-and fl +dag-require-0ulp+) 0))
                   (= (bitwise-and fl +dag-fast-only-mask+) 0))
+              (>= (dag-desc-cpu-gqa-min-ops d) 0)
               (<= (dag-desc-cpu-gqa-min-ops d) 67108864)
+              (>= (dag-desc-cpu-mla-min-ops d) 0)
               (<= (dag-desc-cpu-mla-min-ops d) 67108864)
+              (>= (dag-desc-cpu-ssm-min-ops d) 0)
               (<= (dag-desc-cpu-ssm-min-ops d) 67108864)
               (>  (dag-desc-metal-moe-4sg-min-batch d) 0)
               (<= (dag-desc-metal-moe-4sg-min-batch d) 256)
+              (>= (dag-desc-metal-moe-4sg-min-dim d) 0)
               (<= (dag-desc-metal-moe-4sg-min-dim d) 16384)
               (>  (dag-desc-metal-moe-rms-min-batch d) 0)
               (<= (dag-desc-metal-moe-rms-min-batch d) 256)
+              (>= (dag-desc-metal-fused-swiglu-max-b d) 0)
               (<= (dag-desc-metal-fused-swiglu-max-b d) 64)
+              (>= (dag-desc-metal-multi-proj-max-b d) 0)
               (<= (dag-desc-metal-multi-proj-max-b d) 64)
+              (>= (dag-desc-cuda-graph-max-batch d) 0)
               (<= (dag-desc-cuda-graph-max-batch d) 32)
               (>  (dag-desc-digest-fnv64 d) 0)
               (=  (dag-desc-digest-fnv64 d) (dag-desc-compute-digest d))))))
@@ -541,7 +526,7 @@
              (reg (plan-program-regime prog))
              (enf (or (not (fx= req0 0)) (not (fx= (plan-program-require-0ulp prog) 0)))))
          (and (> n 0) (<= n +plan-max-ops+)
-              (> nl 0) (<= reg 2)
+              (> nl 0) (>= reg 0) (<= reg 2)
               (or (fx= req0 0) (not (fx= (plan-program-require-0ulp prog) 0)))
               (> (plan-program-digest-fnv64 prog) 0)
               (= (plan-program-digest-fnv64 prog) (plan-program-compute-digest prog))
@@ -559,12 +544,12 @@
                            (pi? (fx= li +plan-layer-per-iter+))
                            (su2 (or saw-u? (not pi?)))
                            (sp2 (or saw-p? pi?)))
-                      (and (fx< oc +plan-op-count+)
+                      (and (fx>= oc 0) (fx< oc +plan-op-count+)
                            (fx= (bitwise-and fl (bitwise-not #x0F)) 0)
                            (%scratch-valid? sa #t)
                            (%scratch-valid? sb #t)
                            (%scratch-valid? ds #f)
-                           (or pi? (and (fx< li nl) (or (not saw-u?) (fx>= li prev-l))))
+                           (or pi? (and (fx>= li 0) (fx< li nl) (or (not saw-u?) (fx>= li prev-l))))
                            (not (and sp2 su2))
                            (or (not enf) (not (fx= (bitwise-and fl 1) 0)))
                            (or (not (fx= (bitwise-and fl 2) 0))
@@ -606,30 +591,34 @@
 ;; 5. Linear / Attention Provider Registry Status (Pure Scheme)
 ;; ============================================================================
 
-(def *mps-ext-registered?* #f)
-(def *mps-dispatch-count*  0)
-(def *mps-fallback-count*  0)
+(def *mps-ext-registered-b* (make-atomic-fxbox 0))
+(def *mps-dispatch-count-b* (make-atomic-fxbox 0))
+(def *mps-fallback-count-b* (make-atomic-fxbox 0))
 
 (def (linear-active-provider-name backend dtype-name req0)
   (cond
-    ((and (string=? backend "metal") *mps-ext-registered?* (fx= req0 0)
+    ((and (string=? backend "metal")
+          (fx= (atomic-fxbox-ref *mps-ext-registered-b* (memory-order acquire)) 1)
+          (fx= req0 0)
           (member dtype-name '("f16" "bf16" "f32")))
      "mps-external")
     ((string=? backend "metal") "metal-blind-tape-0ulp")
     (else "scheme-smp-0ulp")))
 
 (def (linear-active-is-0ulp backend dtype-name req0)
-  (if (and (string=? backend "metal") *mps-ext-registered?* (fx= req0 0)
+  (if (and (string=? backend "metal")
+           (fx= (atomic-fxbox-ref *mps-ext-registered-b* (memory-order acquire)) 1)
+           (fx= req0 0)
            (member dtype-name '("f16" "bf16" "f32")))
     0
     1))
 
 (def (linear-mps-register-external!)
-  (set! *mps-ext-registered?* #t)
+  (atomic-fxbox-set! *mps-ext-registered-b* 1 (memory-order release))
   1)
 
-(def (linear-mps-dispatch-count) *mps-dispatch-count*)
-(def (linear-mps-fallback-count) *mps-fallback-count*)
+(def (linear-mps-dispatch-count) (atomic-fxbox-ref *mps-dispatch-count-b* (memory-order acquire)))
+(def (linear-mps-fallback-count) (atomic-fxbox-ref *mps-fallback-count-b* (memory-order acquire)))
 
 (def (attn-active-provider-name backend state-name req0 head-dim)
   (cond

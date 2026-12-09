@@ -8,7 +8,8 @@
         (prefix-in "objects.ss" impl.)
         (prefix-in "model-objects.ss" mdl.)
         (prefix-in "execution-engine.ss" eng.)
-        (prefix-in "bpe-tokenizer.ss" tok.))
+        (prefix-in "bpe-tokenizer.ss" tok.)
+        (rename-in "./features/execution-policy/interface.ss" (Feature ExecutionPolicyFeature)))
 (export InferenceEngine)
 
 (.def InferenceEngine
@@ -35,4 +36,4 @@
           batch-ctx-create: eng.batch-ctx-create
           tok-load: tok.tok-load
           tok-create-synthetic-bpe: tok.tok-create-synthetic-bpe))
-  features: (.o))
+  features: (.o execution-policy: ExecutionPolicyFeature))

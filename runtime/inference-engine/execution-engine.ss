@@ -17,6 +17,7 @@
 
 (import :clan/poo/object
         :std/sync/atomic
+        :std/sync/mutex-guard
         (only-in :tao3k/kontinuum/std/contracts/objects
                  engine-contract-admissible? engine-contract-admissible?$clos-generic)
         (only-in :tao3k/kontinuum/std/protocols/syntax defmethod/tracked)
@@ -144,16 +145,14 @@
   final: #t)
 
 (defstruct exec-ticket
-  (slot-id plan-id status-box result-box thread-or-f plan-ref)
+  (slot-id plan-id status-box result-box thread-or-f plan-ref owner-est)
   transparent: #t
   final: #t)
 
-;; Replaces legacy unsynchronized mutable hash-table (`M36d`) with a `final: #t`
-;; typed struct backed by SRFI-230 `atomic-fxbox` counters and a dedicated
-;; `timeline-mu` for flonum ms accumulators.
+;; Typed runtime state backed by SRFI-230 atomics and scoped mutex guards.
 (defstruct engine-runtime-state
   (model arena max-batch max-seq
-   plan-mu active-plan
+   plan-mu active-plan active-plan-box
    destroyed-box inflight-box next-slot-box
    plans-created-box plans-reclaimed-box
    telemetry-sink ts-batch ts-hotswap ts-async ts-reclaim
@@ -165,22 +164,23 @@
   final: #t)
 
 (def *next-plan-id-b* (make-atomic-fxbox 1))
-(def *lazy-wave-hook* (lambda (_model _backend) (void)))
+(def *lazy-wave-hook-b* (make-atomic-box (lambda (_model _backend) (void))))
 (def *mincore-last-probed-b* (make-atomic-fxbox 0))
 (def *mincore-last-total-b*  (make-atomic-fxbox 0))
 
-;; Zero-allocation weak-key `eq?` fast index `eng -> engine-runtime-state`
-;; eliminating per-call `with-catch` closure and POO slot-table lookups on
-;; wait-free hot queries (`0.00 B/op`, `0 GC`!).
+;; Synchronized weak-key `eq?` fast index `eng -> engine-runtime-state`.
 (def *engine-state-weak-index* (make-table weak-keys: #t test: eq?))
 (def *engine-state-index-mu*   (make-mutex 'engine-state-index))
 
 (def (register-lazy-wave-hook! fn)
-  (set! *lazy-wave-hook* fn))
+  (when (procedure? fn)
+    (atomic-box-set! *lazy-wave-hook-b* fn (memory-order release)))
+  (void))
 
-;; Fast zero-allocation lookup for `engine-runtime-state` (falls back to POO slot).
+;; Synchronized lookup for `engine-runtime-state` (falls back to POO slot).
 (def (%try-eng-st x)
-  (let ((hit (table-ref *engine-state-weak-index* x #f)))
+  (let ((hit (with-owned-mutex-wait *engine-state-index-mu*
+               (table-ref *engine-state-weak-index* x #f))))
     (if (engine-runtime-state? hit)
       hit
       (and (object? x)
@@ -282,12 +282,10 @@
   (let ((est (%try-eng-st eng)))
     (if (not est)
       0
-      (let ((mu (engine-runtime-state-plan-mu est)))
-        (mutex-lock! mu)
+      (with-owned-mutex-wait (engine-runtime-state-plan-mu est)
         (let* ((has-act (if (exec-plan? (engine-runtime-state-active-plan est)) 1 0))
                (cr      (atomic-fxbox-ref (engine-runtime-state-plans-created-box est) (memory-order acquire)))
                (rc      (atomic-fxbox-ref (engine-runtime-state-plans-reclaimed-box est) (memory-order acquire))))
-          (mutex-unlock! mu)
           (fxmax 0 (fx- cr (fx+ has-act rc))))))))
 
 ;; ── Engine Creation & Sticky Idempotent Destroy (`REQ-REHC-3`) ───────────────
@@ -309,7 +307,7 @@
                             engine-async-submits engine-reclaim-passes)))
                (st    (make-engine-runtime-state
                         model arena max-batch max-seq-len
-                        (make-mutex 'engine-plan) plan
+                        (make-mutex 'engine-plan) plan (make-atomic-box plan)
                         (make-atomic-fxbox 0)
                         (make-atomic-fxbox 0)
                         (make-atomic-fxbox 0)
@@ -332,22 +330,20 @@
                         (make-atomic-fxbox 0)
                         (make-atomic-fxbox 0)))
                (eng   (.o (:: @ proto) engine-state: st)))
-          (mutex-lock! *engine-state-index-mu*)
-          (table-set! *engine-state-weak-index* eng st)
-          (mutex-unlock! *engine-state-index-mu*)
+          (with-owned-mutex-wait *engine-state-index-mu*
+            (table-set! *engine-state-weak-index* eng st))
           eng)))))
 
 (def (engine-destroy! eng)
   (let ((est (%try-eng-st eng)))
     (when est
-      (let ((mu  (engine-runtime-state-plan-mu est))
-            (old #f))
-        (mutex-lock! mu)
-        (unwind-protect
-          (when (%cas-ok? (engine-runtime-state-destroyed-box est) 0 1)
-            (set! old (engine-runtime-state-active-plan est))
-            (set! (engine-runtime-state-active-plan est) #f))
-          (mutex-unlock! mu))
+      (let ((old (with-owned-mutex-wait (engine-runtime-state-plan-mu est)
+                   (if (%cas-ok? (engine-runtime-state-destroyed-box est) 0 1)
+                     (let ((cur (engine-runtime-state-active-plan est)))
+                       (set! (engine-runtime-state-active-plan est) #f)
+                       (atomic-box-set! (engine-runtime-state-active-plan-box est) #f (memory-order release))
+                       cur)
+                     #f))))
         (when (exec-plan? old)
           (%plan-release! old est)))))
   (void))
@@ -372,12 +368,10 @@
 (def (%acquire-active-plan-from-st! est)
   (if (fx= (atomic-fxbox-ref (engine-runtime-state-destroyed-box est) (memory-order acquire)) 1)
     #f
-    (let ((mu (engine-runtime-state-plan-mu est)))
-      (mutex-lock! mu)
+    (with-owned-mutex-wait (engine-runtime-state-plan-mu est)
       (let* ((alive? (fx= (atomic-fxbox-ref (engine-runtime-state-destroyed-box est) (memory-order acquire)) 0))
              (p      (and alive? (engine-runtime-state-active-plan est)))
              (ok?    (and (exec-plan? p) (%plan-retain-live! p))))
-        (mutex-unlock! mu)
         (if ok? p #f)))))
 
 (def (engine-with-pinned-plan! eng fn (on-destroyed #f))
@@ -395,22 +389,16 @@
   (let ((est (%try-eng-st eng)))
     (and est
          (fx= (atomic-fxbox-ref (engine-runtime-state-destroyed-box est) (memory-order acquire)) 0)
-         (let ((mu (engine-runtime-state-plan-mu est)))
-           (mutex-lock! mu)
-           (let ((p (engine-runtime-state-active-plan est)))
-             (mutex-unlock! mu)
-             p)))))
+         (atomic-box-ref (engine-runtime-state-active-plan-box est) (memory-order acquire)))))
 
 (def (%install-plan-atomic! eng regime req0 build-fn)
   (let ((est (%try-eng-st eng)))
     (if (or (not est)
             (fx= (atomic-fxbox-ref (engine-runtime-state-destroyed-box est) (memory-order acquire)) 1))
       0
-      (let ((mu (engine-runtime-state-plan-mu est))
-            (old-to-release #f)
+      (let ((old-to-release #f)
             (ok-res 0))
-        (mutex-lock! mu)
-        (unwind-protect
+        (with-owned-mutex-wait (engine-runtime-state-plan-mu est)
           (when (fx= (atomic-fxbox-ref (engine-runtime-state-destroyed-box est) (memory-order acquire)) 0)
             (let ((cur (engine-runtime-state-active-plan est)))
               (let-values (((d bytecode) (build-fn cur)))
@@ -425,11 +413,11 @@
                                                 (make-atomic-fxbox 1)
                                                 (make-atomic-fxbox 0))))
                       (set! (engine-runtime-state-active-plan est) np)
+                      (atomic-box-set! (engine-runtime-state-active-plan-box est) np (memory-order release))
                       (atomic-fxbox-fetch-add! (engine-runtime-state-plans-created-box est)
                                                1 (memory-order release))
                       (set! old-to-release cur)
-                      (set! ok-res 1)))))))
-          (mutex-unlock! mu))
+                      (set! ok-res 1))))))))
         (when (fx= ok-res 1)
           (telemetry-sink-record-slot! (engine-runtime-state-telemetry-sink est)
                                        (engine-runtime-state-ts-hotswap est) 1)
@@ -464,14 +452,11 @@
   (let ((est (%try-eng-st eng)))
     (if (not est)
       0
-      (let ((mu (engine-runtime-state-plan-mu est)))
-        (mutex-lock! mu)
-        (let* ((p  (engine-runtime-state-active-plan est))
-               (rc (if (exec-plan? p)
-                     (atomic-fxbox-ref (exec-plan-refcount-box p) (memory-order acquire))
-                     0)))
-          (mutex-unlock! mu)
-          rc)))))
+      (with-owned-mutex-wait (engine-runtime-state-plan-mu est)
+        (let ((p (engine-runtime-state-active-plan est)))
+          (if (exec-plan? p)
+            (atomic-fxbox-ref (exec-plan-refcount-box p) (memory-order acquire))
+            0))))))
 
 (def (engine-active-dag-digest eng)
   (let ((p (%active-plan-snapshot eng)))
@@ -535,27 +520,24 @@
                       model bc compute-logits
                       (lambda (i logits fnv)
                         (when (fx< i lcap)
-                          (mutex-lock! lmu)
-                          (vector-set! lrows i logits)
-                          (u64vector-set! lfnv i fnv)
-                          (mutex-unlock! lmu)))))
+                          (with-owned-mutex-wait lmu
+                            (vector-set! lrows i logits)
+                            (u64vector-set! lfnv i fnv))))))
              (dt    (max 0.001 (* (- (real-time) t0) 1000.0))))
         (atomic-fxbox-fetch-add! (engine-runtime-state-gpu-cmds-box est) 1 (memory-order relaxed))
         (telemetry-sink-record-slot! (engine-runtime-state-telemetry-sink est)
                                      (engine-runtime-state-ts-batch est) n)
-        (let ((tmu (engine-runtime-state-timeline-mu est)))
-          (mutex-lock! tmu)
+        (with-owned-mutex-wait (engine-runtime-state-timeline-mu est)
           (set! (engine-runtime-state-gpu-active-ms est) (+ (engine-runtime-state-gpu-active-ms est) dt))
           (set! (engine-runtime-state-gpu-union-ms est)  (+ (engine-runtime-state-gpu-union-ms est) dt))
-          (set! (engine-runtime-state-gpu-window-ms est) (+ (engine-runtime-state-gpu-window-ms est) dt))
-          (mutex-unlock! tmu))
+          (set! (engine-runtime-state-gpu-window-ms est) (+ (engine-runtime-state-gpu-window-ms est) dt)))
         (when (fx> n 1)
           (let ((saved (fx- n 1)))
             (atomic-fxbox-fetch-add! (engine-runtime-state-lin-batches-box est) 1 (memory-order relaxed))
             (atomic-fxbox-fetch-add! (engine-runtime-state-lin-slabs-box est) saved (memory-order relaxed))
             (atomic-fxbox-fetch-add! (engine-runtime-state-lin-bytes-box est)
                                      (fx* saved (model-kv-block-bytes model)) (memory-order relaxed))))
-        (*lazy-wave-hook* model (engine-backend-name eng))
+        ((atomic-box-ref *lazy-wave-hook-b* (memory-order acquire)) model (engine-backend-name eng))
         n))))
 
 (def (engine-batch-exec! eng bc _det compute-logits)
@@ -579,7 +561,7 @@
                                          (engine-runtime-state-next-slot-box est) 1 (memory-order relaxed))
                                        4))
                  (sbox       (make-atomic-fxbox 0))
-                 (rbox       (box 0))
+                 (rbox       (make-atomic-fxbox 0))
                  (committed? #f))
             (atomic-fxbox-fetch-add! (engine-runtime-state-inflight-box est) 1 (memory-order release))
             (unwind-protect
@@ -587,10 +569,10 @@
                 (telemetry-sink-record-slot! (engine-runtime-state-telemetry-sink est)
                                              (engine-runtime-state-ts-async est) 1)
                 (let ((ran (%exec-batch-with-pinned-plan! eng est plan bc compute-logits)))
-                  (set-box! rbox ran)
+                  (atomic-fxbox-set! rbox ran (memory-order release))
                   (atomic-fxbox-set! sbox 1 (memory-order release))
                   (set! committed? #t)
-                  (make-exec-ticket slot (exec-plan-plan-id plan) sbox rbox #f plan)))
+                  (make-exec-ticket slot (exec-plan-plan-id plan) sbox rbox #f plan est)))
               (unless committed?
                 (atomic-fxbox-fetch-add! (engine-runtime-state-inflight-box est) -1 (memory-order release))
                 (%plan-release! plan est)))))))))
@@ -606,13 +588,15 @@
 
 (def (engine-batch-await! eng ticket _bc)
   (let ((est (%try-eng-st eng)))
-    (if (or (not est) (not (exec-ticket? ticket)))
+    (if (or (not est)
+            (not (exec-ticket? ticket))
+            (not (eq? (exec-ticket-owner-est ticket) est)))
       -1
       (begin
         (when (%cas-claim-ticket-await! (exec-ticket-status-box ticket))
           (atomic-fxbox-fetch-add! (engine-runtime-state-inflight-box est) -1 (memory-order release))
           (%plan-release! (exec-ticket-plan-ref ticket) est))
-        (unbox (exec-ticket-result-box ticket))))))
+        (atomic-fxbox-ref (exec-ticket-result-box ticket) (memory-order acquire))))))
 
 (def (engine-ticket-slot t) (if (exec-ticket? t) (exec-ticket-slot-id t) -1))
 (def (engine-ticket-plan t) (if (exec-ticket? t) (exec-ticket-plan-id t) 0))
@@ -630,13 +614,9 @@
   (let ((est (%try-eng-st eng)))
     (if (or (not est) (not (f32vector? dst-f32)))
       0
-      (let* ((lmu   (engine-runtime-state-logits-mu est))
-             (lrows (engine-runtime-state-logits-rows est))
-             (src   (begin
-                      (mutex-lock! lmu)
-                      (let ((v (and (fx>= row 0) (fx< row (vector-length lrows)) (vector-ref lrows row))))
-                        (mutex-unlock! lmu)
-                        v))))
+      (let* ((lrows (engine-runtime-state-logits-rows est))
+             (src   (with-owned-mutex-wait (engine-runtime-state-logits-mu est)
+                      (and (fx>= row 0) (fx< row (vector-length lrows)) (vector-ref lrows row)))))
         (if (not (f32vector? src))
           0
           (let ((n (fxmin (f32vector-length src) (f32vector-length dst-f32))))
@@ -648,14 +628,10 @@
   (let ((est (%try-eng-st eng)))
     (if (not est)
       0
-      (let ((lmu (engine-runtime-state-logits-mu est))
-            (v   (engine-runtime-state-logits-fnv64 est)))
+      (let ((v (engine-runtime-state-logits-fnv64 est)))
         (if (and (fx>= row 0) (fx< row (u64vector-length v)))
-          (begin
-            (mutex-lock! lmu)
-            (let ((res (u64vector-ref v row)))
-              (mutex-unlock! lmu)
-              res))
+          (with-owned-mutex-wait (engine-runtime-state-logits-mu est)
+            (u64vector-ref v row))
           0)))))
 
 ;; ── Wait-Free Atomic Telemetry, Timeline & Mmap Residency Accounting ─────────
@@ -663,16 +639,14 @@
 (def (engine-gpu-timeline-reset! eng)
   (let ((est (%try-eng-st eng)))
     (when est
-      (let ((tmu (engine-runtime-state-timeline-mu est)))
-        (atomic-fxbox-set! (engine-runtime-state-gpu-cmds-box est) 0 (memory-order release))
-        (mutex-lock! tmu)
+      (atomic-fxbox-set! (engine-runtime-state-gpu-cmds-box est) 0 (memory-order release))
+      (with-owned-mutex-wait (engine-runtime-state-timeline-mu est)
         (set! (engine-runtime-state-gpu-active-ms est) 0.0)
         (set! (engine-runtime-state-gpu-union-ms est)  0.0)
         (set! (engine-runtime-state-gpu-overlap-ms est) 0.0)
         (set! (engine-runtime-state-gpu-window-ms est) 0.0)
         (set! (engine-runtime-state-gpu-gap-ms est)    0.0)
-        (set! (engine-runtime-state-gpu-wait-ms est)   0.0)
-        (mutex-unlock! tmu))))
+        (set! (engine-runtime-state-gpu-wait-ms est)   0.0))))
   (void))
 
 (def (engine-gpu-cmd-count eng)
@@ -683,11 +657,8 @@
   (let ((est (%try-eng-st eng)))
     (if (not est)
       0.0
-      (let ((tmu (engine-runtime-state-timeline-mu est)))
-        (mutex-lock! tmu)
-        (let ((v (getter est)))
-          (mutex-unlock! tmu)
-          v)))))
+      (with-owned-mutex-wait (engine-runtime-state-timeline-mu est)
+        (getter est)))))
 
 (def (engine-gpu-active-ms-total eng)       (%read-timeline-field eng engine-runtime-state-gpu-active-ms))
 (def (engine-gpu-union-active-ms-total eng) (%read-timeline-field eng engine-runtime-state-gpu-union-ms))
