@@ -99,6 +99,9 @@
                ServingConfigDomain.: [Object]
                HeadroomConfigDomain.: [Object]
                ConcurrencyConfigDomain.: [Object]
+               ModelCatalogContract: [Object]
+               ModelCatalogProfile.: [Object]
+               ModelCatalogConfigDomain.: [Object]
                DefaultConfigInterface.: [Object]
                config-interface-domain-ids: [(.cc Function. inputs: [Object] outputs: [(List Symbol)])]
                resolve-config-domain-entry: [(.cc Function. inputs: [Object Symbol] outputs: [Object])])

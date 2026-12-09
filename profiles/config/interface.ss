@@ -29,6 +29,9 @@
           ServingConfigDomain.: impl.ServingConfigDomain.
           HeadroomConfigDomain.: impl.HeadroomConfigDomain.
           ConcurrencyConfigDomain.: impl.ConcurrencyConfigDomain.
+          ModelCatalogContract: impl.ModelCatalogContract
+          ModelCatalogProfile.: impl.ModelCatalogProfile.
+          ModelCatalogConfigDomain.: impl.ModelCatalogConfigDomain.
           DefaultConfigInterface.: impl.DefaultConfigInterface.
           config-interface-domain-ids: impl.config-interface-domain-ids
           resolve-config-domain-entry: impl.resolve-config-domain-entry)))

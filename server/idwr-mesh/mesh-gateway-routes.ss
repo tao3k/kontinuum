@@ -11,12 +11,16 @@
 ;;; Pure-Scheme, ZERO raw mutex locking, ZERO custom SMP wrappers, ZERO C/FFI, strictly typed.
 
 (export mesh-gateway-handle-emmu-route!
+        mesh-gateway-handle-dynamic-config-route!
         mesh-gateway-handle-chat-route!
         mesh-gateway-handle-client!
         start-mesh-gateway-http!
         stop-mesh-gateway-http!)
 
 (import (only-in :clan/poo/object .@)
+        (only-in :tao3k/kontinuum/runtime/config/dynamic-config
+                 dynamic-config-runtime?
+                 make-dynamic-config-http-dispatch)
         :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-cache
         :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-feedback
         :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-escape
@@ -44,6 +48,48 @@
 (def (%req-key a k)
   (let ((p (assoc k a)))
     (if p (cdr p) (error "mesh-gateway missing key" k))))
+
+(def (%status-line-for-code code)
+  (case code
+    ((200) "200 OK")
+    ((403) "403 Forbidden")
+    ((404) "404 Not Found")
+    ((409) "409 Conflict")
+    ((422) "422 Unprocessable Entity")
+    (else  "400 Bad Request")))
+
+;; Admin-gated `/v1/admin/config/*` route dispatcher bridged directly into `Runtime.config`.
+;; On any successful mutation (`200 OK`), immediately syncs the gateway's active model catalog.
+(def (mesh-gateway-handle-dynamic-config-route! gw rl body auth)
+  (let* ((parts  (string-split rl #\space))
+         (method (if (pair? parts) (car parts) ""))
+         (path   (if (and (pair? parts) (pair? (cdr parts))) (cadr parts) "")))
+    (if (not (and (fx>= (string-length path) 16)
+                  (string=? (substring path 0 16) "/v1/admin/config")))
+      #f
+      (let ((is-admin? (and (list? auth)
+                            (let ((p (assoc 'is-admin auth)))
+                              (and p (cdr p) #t)))))
+        (if (not is-admin?)
+          (cons "403 Forbidden"
+                (list->hash-table '(("ok" . #f) ("error" . "admin_required"))))
+          (let* ((ctrl (and gw (.@ gw ctrl)))
+                 (rt   (and ctrl (mesh-gateway-dynamic-config ctrl))))
+            (if (not (dynamic-config-runtime? rt))
+              (cons "503 Service Unavailable"
+                    (list->hash-table '(("ok" . #f) ("error" . "dynamic_config_not_attached"))))
+              (let ((dispatch (make-dynamic-config-http-dispatch rt)))
+                (call-with-values
+                  (lambda () (dispatch method path body))
+                  (lambda res
+                    (if (or (null? res) (not (car res)))
+                      #f
+                      (let ((code      (car res))
+                            (resp-json (caddr res)))
+                        (when (and (fixnum? code) (fx= code 200))
+                          (mesh-gateway-sync-dynamic-config! ctrl))
+                        (cons (%status-line-for-code code)
+                              (http-json-parse resp-json))))))))))))))
 
 ;; Exception-safe, input-validated EMMU route dispatcher returning `(status-line . json-hash)` or `#f`.
 (def (mesh-gateway-handle-emmu-route! gw rl obj req-dom)
@@ -343,14 +389,19 @@
                                  ((eq? sp 'streamed) #t)
                                  (sp (http-write-json-response conn (car sp) (cadr sp) extra-headers: (caddr sp)))
                                  ((http-rl-match? rl "GET" "/health")
+                                  (mesh-gateway-sync-dynamic-config! (.@ gw ctrl))
                                   (http-write-json-response conn "200 OK"
                                     (mesh-gateway-health-json (mesh-gateway-active-models (.@ gw ctrl)))))
                                  ((http-rl-match? rl "GET" "/v1/models")
+                                  (mesh-gateway-sync-dynamic-config! (.@ gw ctrl))
                                   (http-write-json-response conn "200 OK"
                                     (mesh-gateway-models-json (mesh-gateway-active-models (.@ gw ctrl)))))
                                  ((http-rl-match? rl "GET" "/v1/profiles")
                                   (http-write-json-response conn "200 OK"
                                     (mesh-gateway-supported-profiles-json)))
+                                 ((mesh-gateway-handle-dynamic-config-route! gw rl body auth)
+                                  => (lambda (dcr)
+                                       (http-write-json-response conn (car dcr) (cdr dcr))))
                                  ((http-rl-match? rl "GET" "/v1/8d/telemetry")
                                   (http-write-json-response conn "200 OK"
                                     (http-format-mesh-telemetry-json (mesh-gateway-telemetry-alist gw))

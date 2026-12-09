@@ -49,6 +49,11 @@
         new-mesh-gateway-ctrl
         mesh-gateway-active-models
         mesh-gateway-set-active-models!
+        mesh-gateway-attach-dynamic-config!
+        mesh-gateway-dynamic-config
+        mesh-gateway-dynamic-config-gen
+        mesh-gateway-dynamic-config-syncs
+        mesh-gateway-sync-dynamic-config!
         mesh-gateway-default-model-id
         mesh-gateway-find-model-spec
         mesh-gateway-phase
@@ -83,6 +88,9 @@
         :std/sync/atomic
         :std/sync/completion
         :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/runtime/config/dynamic-config
+                 dynamic-config-runtime?
+                 dynamic-config-active-gen)
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-codec)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -127,6 +135,9 @@
    lifecycle-epoch-ab
    close-count-ab
    active-models-ab
+   dynamic-config-ab
+   dynamic-config-gen-af
+   dynamic-config-syncs-af
    stats-snap-ab
    stats-publish-mtx
    drain-comp-ab
@@ -161,6 +172,9 @@
       (make-atomic-fxbox 1)
       (make-atomic-fxbox 0)
       (make-atomic-box models)
+      (make-atomic-box #f)
+      (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0)
       (make-atomic-box snap)
       (make-mutex 'mesh-gateway-stats-publish)
       (make-atomic-box #f)
@@ -173,6 +187,42 @@
 (def (mesh-gateway-set-active-models! ctrl models)
   (atomic-box-set! (mesh-gateway-ctrl-active-models-ab ctrl)
                    (if (list? models) models '())))
+
+(def (mesh-gateway-dynamic-config ctrl)
+  (atomic-box-ref (mesh-gateway-ctrl-dynamic-config-ab ctrl) (memory-order acquire)))
+
+(def (mesh-gateway-dynamic-config-gen ctrl)
+  (atomic-fxbox-ref (mesh-gateway-ctrl-dynamic-config-gen-af ctrl) (memory-order acquire)))
+
+(def (mesh-gateway-dynamic-config-syncs ctrl)
+  (atomic-fxbox-ref (mesh-gateway-ctrl-dynamic-config-syncs-af ctrl) (memory-order acquire)))
+
+;; Wait-free generation check: refreshes active model catalog iff `models` domain gen flipped.
+(def (mesh-gateway-sync-dynamic-config! ctrl (path-bindings '())) => :boolean
+  (let ((rt (mesh-gateway-dynamic-config ctrl)))
+    (if (not (dynamic-config-runtime? rt))
+      #f
+      (let ((cur-gen (dynamic-config-active-gen rt 'models))
+            (old-gen (mesh-gateway-dynamic-config-gen ctrl)))
+        (if (fx= cur-gen old-gen)
+          #f
+          (let ((next-models (mesh-gateway-models-from-dynamic-config
+                               rt path-bindings (mesh-gateway-active-models ctrl))))
+            (if (pair? next-models)
+              (begin
+                (mesh-gateway-set-active-models! ctrl next-models)
+                (atomic-fxbox-set! (mesh-gateway-ctrl-dynamic-config-gen-af ctrl) cur-gen (memory-order release))
+                (atomic-fxbox-fetch-add! (mesh-gateway-ctrl-dynamic-config-syncs-af ctrl) 1 (memory-order relaxed))
+                #t)
+              #f)))))))
+
+(def (mesh-gateway-attach-dynamic-config! ctrl rt (path-bindings '())) => :boolean
+  (if (not (dynamic-config-runtime? rt))
+    #f
+    (begin
+      (atomic-box-set! (mesh-gateway-ctrl-dynamic-config-ab ctrl) rt (memory-order release))
+      (atomic-fxbox-set! (mesh-gateway-ctrl-dynamic-config-gen-af ctrl) -1 (memory-order release))
+      (mesh-gateway-sync-dynamic-config! ctrl path-bindings))))
 
 (def (mesh-gateway-default-model-id ctrl)
   (let ((ms (mesh-gateway-active-models ctrl)))
@@ -535,7 +585,9 @@
       (rejected-conns           . ,(mesh-gateway-rejected-conns ctrl))
       (gpu-lock-acquires        . ,(mesh-gateway-gpu-lock-acquires ctrl))
       (gpu-lock-faults          . ,(mesh-gateway-gpu-lock-faults ctrl))
-      (sse-offlock-chunks       . ,(mesh-gateway-sse-offlock-chunks ctrl)))))
+      (sse-offlock-chunks       . ,(mesh-gateway-sse-offlock-chunks ctrl))
+      (dynamic-config-gen       . ,(mesh-gateway-dynamic-config-gen ctrl))
+      (dynamic-config-syncs     . ,(mesh-gateway-dynamic-config-syncs ctrl)))))
 
 ;; Fault-isolated reverse-order cleanup for partial initialization or teardown.
 ;; `cleanups` is a list of zero-arg thunks pushed in open order (LIFO unwind).

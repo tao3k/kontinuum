@@ -38,6 +38,7 @@
         mesh-gateway-supported-profiles
         mesh-gateway-resolve-model-spec
         mesh-gateway-profile-model-spec
+        mesh-gateway-models-from-dynamic-config
         mesh-gateway-alist-ref
         mesh-gateway-id-safe?
         mesh-gateway-model-name-safe?
@@ -56,6 +57,13 @@
 
 (import (only-in :clan/poo/object .@ .has? object?)
         :tao3k/kontinuum/profiles/inference/objects
+        (only-in :tao3k/kontinuum/profiles/config/objects
+                 model-catalog-desc?
+                 model-catalog-desc-default-model-id
+                 model-catalog-desc-active-profile-ids)
+        (only-in :tao3k/kontinuum/runtime/config/dynamic-config
+                 dynamic-config-runtime?
+                 dynamic-config-active-desc)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router)
 
@@ -240,6 +248,57 @@
       (error "mesh-gateway: unsupported or invalid model profile"
              profile-ref (mesh-gateway-supported-profiles)))
     spec))
+
+;; Project the active `models` Dynamic Configuration domain into ordered
+;; `mesh-gateway-model-spec` records, placing `default-model-id` first and
+;; preserving any caller-provided `(profile-sym . (gguf . kidx))` bindings.
+(def (mesh-gateway-models-from-dynamic-config rt (path-bindings '()) (existing-specs '()))
+  (if (not (dynamic-config-runtime? rt))
+    '()
+    (let ((desc (dynamic-config-active-desc rt 'models)))
+      (if (not (model-catalog-desc? desc))
+        '()
+        (let* ((def-id   (model-catalog-desc-default-model-id desc))
+               (pids     (model-catalog-desc-active-profile-ids desc))
+               (find-old (lambda (pid-str)
+                           (let lp ((xs existing-specs))
+                             (cond
+                              ((null? xs) #f)
+                              ((string=? (mesh-gateway-model-spec-profile-id (car xs)) pid-str) (car xs))
+                              (else (lp (cdr xs)))))))
+               (specs
+                 (let lp ((xs pids) (acc '()))
+                   (if (null? xs)
+                     (reverse acc)
+                     (let* ((pid     (car xs))
+                            (pid-str (symbol->string pid))
+                            (bind    (assq pid path-bindings))
+                            (old     (find-old pid-str))
+                            (gguf    (cond
+                                      ((and bind (pair? (cdr bind)) (string? (cadr bind))) (cadr bind))
+                                      (old (mesh-gateway-model-spec-gguf-path old))
+                                      (else "")))
+                            (kidx    (cond
+                                      ((and bind (pair? (cdr bind)) (string? (cddr bind))) (cddr bind))
+                                      (old (mesh-gateway-model-spec-kidx-path old))
+                                      (else "")))
+                            (sz      (if old (mesh-gateway-model-spec-size-gb old) 0.0))
+                            (sp      (mesh-gateway-resolve-model-spec
+                                       pid
+                                       gguf-path: gguf
+                                       kidx-path: kidx
+                                       size-gb:   sz)))
+                       (lp (cdr xs) (if sp (cons sp acc) acc)))))))
+          ;; Place the configured `default-model-id` at the head for O(1) default routing.
+          (let-values (((primary rest)
+                        (let lp ((xs specs) (p '()) (r '()))
+                          (cond
+                           ((null? xs) (values (reverse p) (reverse r)))
+                           ((or (string=? (mesh-gateway-model-spec-id (car xs)) def-id)
+                                (string=? (mesh-gateway-model-spec-profile-id (car xs)) def-id))
+                            (lp (cdr xs) (cons (car xs) p) r))
+                           (else (lp (cdr xs) p (cons (car xs) r)))))))
+            (append primary rest)))))))
 
 ;; ============================================================================
 ;; Request Validation & Top-Expert Extraction

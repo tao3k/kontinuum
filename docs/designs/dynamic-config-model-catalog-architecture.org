@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Unified POO Dynamic Configuration & Profile-Driven Model Catalog Convergence
+#+DATE: 2026-12-09
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+- Namespace: Runtime.Config
+- Feature: DynamicConfigModelCatalog
+
+* Unified POO Dynamic Configuration & Model Profile Catalog Convergence :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-dynamic-config-model-catalog
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-live-poo-json-profile-evolution][Unified Plane-1 json-proto x Dynamic Scheme POO Hot-Reload]]
+:SYSML_PACKAGE: DynamicConfigModelCatalogContext
+:END:
+
+** 1. Architectural Diagnosis & Scientific Comparison (vLLM vs. SGLang vs. Kontinuum)
+
+Once bandwidth ceases to be the sole optimization metric, model loading and
+runtime serving policy should no longer live in ad-hoc startup flags or
+hardcoded server tables. Model Profile loading belongs inside Kontinuum's single
+unified *Dynamic Configuration* plane (`Profiles.Config` + `Runtime.config`),
+backed by open-recursive POO prototypes (`ProfileBundle.`, `ConfigDomainBase.`,
+`ModelProfileCatalog`) and native Gerbil `:std/sync/*` concurrency primitives.
+
+| Dimension | vLLM (`EngineArgs` / OpenAI Server) | SGLang (`ServerArgs` / Router) | Kontinuum (`Profiles.Config` + `Runtime.config`) |
+|---|---|---|---|
+| Configuration representation | Flat Python dataclass CLI flags (`--model`, `--served-model-name`, `--quantization`) | Flat `ServerArgs` dataclass + router HTTP endpoints | Typed POO prototypes (`ConfigDomainBase.` + `json-proto` contracts + native Scheme `$computed(self, super)`) |
+| Model loading & catalog | Single static `--model` at boot; dynamic only for LoRA adapters (`/v1/load_lora_adapter`) | Static `--model-path` at boot; imperative weight RPCs (`/update_weights_from_disk`, `/release_memory_occupation`) | First-class `models` `ConfigDomain.` (`ModelCatalogConfigDomain.`) validated fail-closed against `ModelProfileCatalog` |
+| Hot vs. cold mutability safety | Informal per-endpoint guards; most changes require full process restart | Informal per-RPC checks; no formal write-footprint frame proof | Formal `cold-slots` (`pinned-weight-dtype`, `weight-arena-mode`, `kv-page-layout`) proven immutable (`weightReloads == 0`) |
+| Schema evolution & migration | Manual CLI deprecation warnings; silent drift across versions | Manual flag deprecation; no declarative schema redirects | Declarative POO values: `slot-aliases` (`served-model-name -> default-model-id`, `served-models -> active-profile-ids`), `ConfigDomainAlias.` (`model-catalog -> models`), and fail-closed `retired-slots` tombstones |
+| Layer precedence & automation | Single flat config; external scripts overwrite operator settings | Flat args + imperative mutations; no human-override precedence | Deterministic 5-layer C3 POO precedence (`UserCase > UserScheme(.ss) > Evolution > DomainJson(.json) > BaseProfile`) |
+| Concurrency & rollback | Global locks / process restarts; no atomic rollback ring | Imperative state updates; no generation-fenced rollback ring | Zero raw mutex locking: lock-free `:std/sync/atomic` reads (`tornReads == 0`), `:std/sync/mutex-guard` (`with-owned-mutex-wait`) writers, CAS base-gen shadow promotion, `O(1)` bounded rollback ring |
+
+** 2. Red-Team Failure Modes Closed
+
+1. *Unprotected Raw Mutex Abandonment*: Legacy `runtime/config/dynamic-config.ss` (`10` raw mutex locks) and `runtime/config/config-evolution.ss` (`3` raw mutex locks) left domain mutexes permanently locked if an exception escaped a critical section.
+2. *Contended Read Path*: Legacy `dynamic-config-with-pinned` acquired and released the domain mutex twice per read request instead of wait-free `:std/sync/atomic` snapshot loads and atomic actor reference counting.
+3. *Missing `models` Configuration Domain*: `DefaultConfigInterface.` only exposed `serving`, `headroom`, and `concurrency`, forcing serving gateways to bypass `Runtime.config` for model catalog configuration and `/v1/models` projection.
+4. *Unchecked Cold-Slot Mutation & Unregistered Profile Activation*: Allowing hot-reload to mutate `pinned-weight-dtype`, `weight-arena-mode`, or `kv-page-layout` live breaks `weightReloads == 0`, while activating unregistered profile IDs produces broken serving activations.
+
+** 3. Modular Pure-Scheme Convergence Architecture
+
+- [[file:../../profiles/inference/specs/model-catalog-default.json][model-catalog-default.json]]: Default L1 `json-proto` model catalog spec.
+- [[file:../../profiles/config/objects.ss][profiles/config/objects.ss]]: Adds `model-catalog-desc`, `ModelCatalogContract`, `ModelCatalogProfile.`, `validate-model-catalog-proto!`, and `ModelCatalogConfigDomain.` mounted as `models:` inside `DefaultConfigInterface.` (with `model-catalog` alias and `hardcoded-model-table` tombstone).
+- [[file:../../runtime/config/dynamic-config-codec.ss][dynamic-config-codec.ss]]: Pure declarative normalization (`slot-aliases`, `retired-slots`, `cold-slots`), native Scheme POO `$computed(self, super)` compiler, `<config-dir>/interface.ss` parser, and `models` catalog spec projection.
+- [[file:../../runtime/config/dynamic-config-state.ss][dynamic-config-state.ss]]: Native `:std/sync/atomic` wait-free reads (`atomic-box` snapshot + `atomic-fxbox` counters) and `:std/sync/mutex-guard` (`with-owned-mutex-wait`) writers, base-gen CAS shadow promotion, and `O(1)` bounded rollback ring.
+- [[file:../../runtime/config/dynamic-config-io.ss][dynamic-config-io.ss]]: Free-layout `<config-dir>/interface.ss` sync/load/watch/poll and composable HTTP Admin Dispatch (`/v1/admin/config/domains`, `/v1/admin/config/models/catalog`, `/v1/admin/config/<domain>/{json,scheme,rollback}`).
+- [[file:../../runtime/config/dynamic-config.ss][dynamic-config.ss]]: Concise backwards-compatible facade re-exporting all submodules plus `models` catalog query helpers.
+- [[file:../../runtime/config/config-evolution.ss][config-evolution.ss]] & [[file:../../runtime/config/cli-bridge.ss][cli-bridge.ss]]: Zero raw mutex locking; lock-free `:std/sync/atomic` hot-path caches for both `serving` and `models` domains.
+- [[file:../../server/idwr-mesh/mesh-gateway-codec.ss][mesh-gateway-codec.ss]], [[file:../../server/idwr-mesh/mesh-gateway-state.ss][mesh-gateway-state.ss]], [[file:../../server/idwr-mesh/mesh-gateway-exec.ss][mesh-gateway-exec.ss]], [[file:../../server/idwr-mesh/mesh-gateway-routes.ss][mesh-gateway-routes.ss]]: Live `open-mesh-gateway-from-dynamic-config!`, `mesh-gateway-attach-dynamic-config!`, wait-free `mesh-gateway-sync-dynamic-config!`, and admin-gated `/v1/admin/config/*` routes directly updating `/v1/models` and `/health`.
+
+** 4. Formal Verification Artifacts (4-Gate Closed Loop)
+
+- Gate 1 (Lean 4): [[file:../../dev/proofs/lean/DynamicConfigModelCatalogSafety.lean][DynamicConfigModelCatalogSafety.lean]] (`lean -DwarningAsError=true`, `0` sorry, `0` custom axioms).
+- Gate 2 (Quint): [[file:../../dev/proofs/quint/dynamic_config_model_catalog_spec.qnt][dynamic_config_model_catalog_spec.qnt]] (`6/6` deterministic traces + `2,000 x 50` randomized simulation, `0` violations).
+- Gate 3 (SysML v2): [[file:../../dev/sysml/compiler/structural-context/dynamic-config-model-catalog.sysml][dynamic-config-model-catalog.sysml]] (`REQ-DCMC-1..7`, `sysml -strict -no-record-cache -validate`, `0` errors).
+- Gate 4 (PBT + SMP Stress): [[file:../../t/yanxu/Runtime/dynamic-config-model-catalog-pbt-test.ss][dynamic-config-model-catalog-pbt-test.ss]] (`Std.Testing` zero-GPU PBT + `O-const` complexity + microbenchmark + `GAMBOPT=p4` True-SMP nursery stress).

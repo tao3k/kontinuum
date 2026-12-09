@@ -13,6 +13,7 @@
 ;;; Pure-Scheme, ZERO raw mutex locking, ZERO custom SMP wrappers, ZERO C/FFI, strictly typed.
 
 (export open-mesh-gateway-from-profiles!
+        open-mesh-gateway-from-dynamic-config!
         open-mesh-gateway!
         close-mesh-gateway!
         mesh-gateway-telemetry-alist
@@ -20,6 +21,8 @@
         mesh-gateway-execute-inference!)
 
 (import (only-in :clan/poo/object .o .@ .has?)
+        (only-in :tao3k/kontinuum/runtime/config/dynamic-config
+                 dynamic-config-runtime?)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
         :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront
@@ -197,6 +200,29 @@
                          running-box:     (box #f)
                          stats:           stats-vec)))
             (%materialize-gateway-slots! gw)))))))
+
+;; Open a serving gateway directly from `Runtime.config`'s unified `models` domain
+;; and attach `rt` so live `/v1/admin/config/models/*` reloads sync `/v1/models` automatically.
+(def (open-mesh-gateway-from-dynamic-config!
+       rt
+       path-bindings: (path-bindings '())
+       port: (p-port 19472) wave: (p-wave 32) k-max: (p-k-max 4)
+       pack-path: (p-pack "/tmp/idwr_8d_emmu_cache.kpack")
+       fresh-pack?: (p-fresh-pack? #t)
+       lock-pack?: (p-lock-pack? #t)
+       max-active-conns: (p-max-conns +mesh-gateway-default-max-conns+))
+  (unless (dynamic-config-runtime? rt)
+    (error "open-mesh-gateway-from-dynamic-config!: expected dynamic-config-runtime" rt))
+  (let ((specs (mesh-gateway-models-from-dynamic-config rt path-bindings)))
+    (unless (pair? specs)
+      (error "open-mesh-gateway-from-dynamic-config!: models domain yielded empty catalog"))
+    (let ((gw (open-mesh-gateway-from-profiles!
+                specs
+                port: p-port wave: p-wave k-max: p-k-max
+                pack-path: p-pack fresh-pack?: p-fresh-pack? lock-pack?: p-lock-pack?
+                max-active-conns: p-max-conns)))
+      (mesh-gateway-attach-dynamic-config! (.@ gw ctrl) rt path-bindings)
+      gw)))
 
 ;; Backwards-compatible dual-model convenience wrapper delegating to `open-mesh-gateway-from-profiles!`.
 (def (open-mesh-gateway! qwen-gguf qwen-kidx gemma-gguf gemma-kidx

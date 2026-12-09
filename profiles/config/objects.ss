@@ -18,6 +18,8 @@
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/profiles/inference/concurrency-core
         :tao3k/kontinuum/profiles/inference/headroom-overclock
+        (only-in :tao3k/kontinuum/profiles/inference/objects
+                 resolve-model-profile list-model-profiles)
         "types.ss")
 
 (export
@@ -27,9 +29,16 @@
   HostSymbioticServingJson
   HostSymbioticServingProfile.
   validate-host-symbiotic-serving-proto!
+  (struct-out model-catalog-desc)
+  ModelCatalogContract
+  model-catalog-proto->desc
+  ModelCatalogJson
+  ModelCatalogProfile.
+  validate-model-catalog-proto!
   ServingConfigDomain.
   HeadroomConfigDomain.
   ConcurrencyConfigDomain.
+  ModelCatalogConfigDomain.
   DefaultConfigInterface.
   config-interface-domain-ids
   resolve-config-domain-entry)
@@ -190,17 +199,160 @@
   slot-aliases:   '()
   retired-slots:  '())
 
+;; ── 2b. Canonical L1 `json-proto` Model Catalog Profile & Domain ─────────────
+;; Unifies model profile loading directly inside `Profiles.Config` so serving
+;; gateways and operators manage active models through the exact same
+;; Dynamic Configuration interface (`models` domain) with cold-slot weight safety.
+
+(define-proto-struct
+  (model-catalog-desc
+   ModelCatalogContract
+   %model-catalog-proto->desc-raw
+   tao3k/kontinuum#model-catalog-desc)
+  ((profile-id                 :symbol  ProtoSymbol          'model-catalog-default)
+   (default-model-id           :string  ProtoNonEmptyString  "qwen4-35b-a3b-moe")
+   (active-profile-ids         :list    (ProtoList ProtoSymbol) '(qwen4-35b-a3b-moe))
+   (fallback-profile-id        :symbol  ProtoSymbol          'qwen4-35b-a3b-moe)
+   (max-active-models          :fixnum  ProtoInteger         4)
+   (allow-dynamic-profile-load :boolean ProtoBool            #t)
+   (routing-policy             :symbol  ProtoSymbol          'profile-match)
+   ;; Cold slots (`hot-swappable? = #f`): immutable while weight slabs / KV arenas are pinned.
+   (pinned-weight-dtype        :symbol  ProtoSymbol          'q4-k-m)
+   (weight-arena-mode          :symbol  ProtoSymbol          'uma-pinned)
+   (kv-page-layout             :symbol  ProtoSymbol          'emmu-paged)))
+
+(def (%safe-model-catalog-id-str? s) => :boolean
+  (if (and (string? s) (fx> (string-length s) 0) (fx<= (string-length s) 128))
+    (let ((n (string-length s)))
+      (if (let lp ((i 0))
+            (if (fx>= i n)
+              #t
+              (let ((c (char->integer (string-ref s i))))
+                (if (or (fx< c 32) (fx= c 127))
+                  #f
+                  (lp (fx+ i 1))))))
+        #t
+        #f))
+    #f))
+
+(def (%profile-id-list-unique? syms) => :boolean
+  (if (let lp ((xs syms) (seen '()))
+        (cond
+         ((null? xs) #t)
+         ((memq (car xs) seen) #f)
+         (else (lp (cdr xs) (cons (car xs) seen)))))
+    #t
+    #f))
+
+(def (validate-model-catalog-proto! proto)
+  (let ((def-id   (.@ proto default-model-id))
+        (act-ids  (.@ proto active-profile-ids))
+        (fb-id    (.@ proto fallback-profile-id))
+        (max-m    (.@ proto max-active-models))
+        (dyn?     (.@ proto allow-dynamic-profile-load))
+        (rpol     (.@ proto routing-policy))
+        (wdtype   (.@ proto pinned-weight-dtype))
+        (warena   (.@ proto weight-arena-mode))
+        (kvlay    (.@ proto kv-page-layout)))
+    (unless (%safe-model-catalog-id-str? def-id)
+      (error "ModelCatalog: default-model-id must be a safe non-empty string" def-id))
+    (unless (and (fixnum? max-m) (fx>= max-m 1) (fx<= max-m 16))
+      (error "ModelCatalog: max-active-models violates [1, 16] bound" max-m))
+    (unless (and (list? act-ids) (pair? act-ids) (fx<= (length act-ids) max-m))
+      (error "ModelCatalog: active-profile-ids must be non-empty and <= max-active-models"
+             (list 'active-profile-ids act-ids 'max-active-models max-m)))
+    (unless (%profile-id-list-unique? act-ids)
+      (error "ModelCatalog: active-profile-ids must not contain duplicates" act-ids))
+    (for-each
+      (lambda (pid)
+        (unless (and (symbol? pid) (resolve-model-profile pid))
+          (error "ModelCatalog: unknown profile-id not registered in ModelProfileCatalog"
+                 (list 'profile-id pid 'supported (list-model-profiles)))))
+      act-ids)
+    (unless (and (symbol? fb-id) (resolve-model-profile fb-id))
+      (error "ModelCatalog: fallback-profile-id not registered in ModelProfileCatalog" fb-id))
+    (let ((def-sym (string->symbol def-id)))
+      (unless (or (memq def-sym act-ids) (resolve-model-profile def-sym))
+        (error "ModelCatalog: default-model-id must match an active or registered model profile"
+               (list 'default-model-id def-id 'active-profile-ids act-ids))))
+    (unless (boolean? dyn?)
+      (error "ModelCatalog: allow-dynamic-profile-load must be boolean" dyn?))
+    (unless (memq rpol '(profile-match default-fallback least-loaded))
+      (error "ModelCatalog: unsupported routing-policy" rpol))
+    (unless (memq wdtype '(f16 bf16 q8-0 q4-k-m mxfp4 ptq1))
+      (error "ModelCatalog: unsupported pinned-weight-dtype" wdtype))
+    (unless (memq warena '(uma-pinned paged-slab disaggregated))
+      (error "ModelCatalog: unsupported weight-arena-mode" warena))
+    (unless (memq kvlay '(emmu-paged hybrid-gdn mla-latent))
+      (error "ModelCatalog: unsupported kv-page-layout" kvlay))
+    proto))
+
+(def (model-catalog-proto->desc p) => model-catalog-desc
+  (validate-model-catalog-proto! p)
+  (%model-catalog-proto->desc-raw p))
+
+(def ModelCatalogJson
+  (json-proto ModelCatalogContract "../inference/specs/model-catalog-default.json"))
+
+(.def (ModelCatalogProfile. self [ModelCatalogJson])
+  .to-desc: (lambda () (model-catalog-proto->desc self))
+  .to-json: (lambda () (proto->json-hash ModelCatalogContract self))
+  .extend:  (lambda (layer) (proto-compose layer self))
+  resolve-target-profile:
+    (lambda (p requested-id)
+      (let* ((req-sym (cond
+                       ((symbol? requested-id) requested-id)
+                       ((and (string? requested-id) (fx> (string-length requested-id) 0))
+                        (string->symbol requested-id))
+                       (else (string->symbol (.@ p default-model-id)))))
+             (active  (.@ p active-profile-ids)))
+        (cond
+         ((memq req-sym active) req-sym)
+         ((eq? (.@ p routing-policy) 'default-fallback)
+          (string->symbol (.@ p default-model-id)))
+         (else (.@ p fallback-profile-id))))))
+
+(.def (ModelCatalogConfigDomain. @ [ConfigDomainBase.])
+  domain-id:      'models
+  schema-version: 1
+  contract:       ModelCatalogContract
+  base-proto:     ModelCatalogProfile.
+  validator:      model-catalog-proto->desc
+  cold-slots:     '(pinned-weight-dtype weight-arena-mode kv-page-layout)
+  ;; Declarative migration aliases bridging vLLM / SGLang serving flags into Kontinuum POO slots.
+  slot-aliases:   (list (cons 'served-model-name
+                              (cons 'default-model-id #f))
+                        (cons 'served-models
+                              (cons 'active-profile-ids
+                                    (lambda (v)
+                                      (cond
+                                       ((list? v) v)
+                                       ((string? v) (list v))
+                                       (else v)))))
+                        (cons 'max-loaded-models
+                              (cons 'max-active-models #f)))
+  ;; Fail-closed tombstones for legacy static/hardcoded model tables.
+  retired-slots:  (list (cons 'hardcoded-qwen-pair
+                              (cons "Removed: serving gateway model catalog is driven dynamically by ModelCatalogConfigDomain"
+                                    'active-profile-ids))
+                        (cons 'static-cli-model-flag
+                              (cons "Removed: configure served models declaratively in the Dynamic Configuration `models` domain"
+                                    'default-model-id))))
+
 ;; ── 3. Top-Level Declarative Configuration Interface Repository ──────────────
 ;; Users and downstream modules extend THIS POO prototype to add, alias, or
 ;; retire domains purely by declaring POO values.
 (.def DefaultConfigInterface.
-  serving:         ServingConfigDomain.
-  headroom:        HeadroomConfigDomain.
-  concurrency:     ConcurrencyConfigDomain.
-  ;; Declarative domain-level migration example (renamed domain -> target domain):
-  serving-policy:  (make-config-domain-alias 'serving "Consolidated into canonical `serving` domain")
-  ;; Declarative retired domain tombstone example:
-  static-beam:     (make-config-domain-retired "Replaced by VSync-bounded `serving` domain" 'serving))
+  serving:               ServingConfigDomain.
+  headroom:              HeadroomConfigDomain.
+  concurrency:           ConcurrencyConfigDomain.
+  models:                ModelCatalogConfigDomain.
+  ;; Declarative domain-level migrations (renamed domain -> target domain):
+  serving-policy:        (make-config-domain-alias 'serving "Consolidated into canonical `serving` domain")
+  model-catalog:         (make-config-domain-alias 'models "Consolidated into canonical `models` domain")
+  ;; Declarative retired domain tombstones:
+  static-beam:           (make-config-domain-retired "Replaced by VSync-bounded `serving` domain" 'serving)
+  hardcoded-model-table: (make-config-domain-retired "Replaced by Profile-driven `models` domain" 'models))
 
 (def (config-interface-domain-ids (iface DefaultConfigInterface.))
   (.all-slots iface))
