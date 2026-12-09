@@ -558,6 +558,9 @@
   (cond
    ((not (hash-table? obj))
     "request body must be a JSON object")
+   ((and (hash-key? obj "causal_ir")
+         (not (hash-table? (hash-get obj "causal_ir"))))
+    "invalid causal_ir: expected JSON object")
    ((and (hash-key? obj "decision_request")
          (not (%decision-request-obj? (hash-get obj "decision_request"))))
     "invalid decision_request: requires non-empty state (string or {anchor,delta}), non-empty question, and 2..16 non-empty option strings")

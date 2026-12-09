@@ -31,3 +31,8 @@ bench-smp script workers="8" model_dir=".cache/models/Qwen4-35B-A3B" dtype="q4_0
 [group('benchmark')]
 bench-suite scenario="all" model="qwen4-35b-a3b" dtype="": build-serve
     {{ std_env }} gxi {{ gerbil_runtime_opts }} benchmarks/kontinuum-suite.ss "{{ scenario }}" "{{ model }}" "{{ dtype }}"
+
+# Run any declarative fixture suite directly against an ALREADY-RUNNING server (ZERO restarts!).
+[group('benchmark')]
+bench-live-suite fixture_dir="benchmarks/temporal-causality/fixtures/live-openai-temporal-causality" server_url="http://127.0.0.1:8080" config_dir=".data/config":
+    {{ std_env }} gxi {{ gerbil_runtime_opts }} -e '(import :tao3k/kontinuum/std/testing/live-suite-contract :tao3k/kontinuum/std/testing/live-suite-runner) (let* ((t (make-default-live-server-target base-url: "{{ server_url }}" config-dir: "{{ config_dir }}")) (m (load-live-fixture-suite "{{ fixture_dir }}")) (r (run-live-fixture-suite! t m))) (display (format-live-suite-report r)) (unless (live-suite-report-passed? r) (exit 1)))'

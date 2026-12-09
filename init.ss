@@ -247,4 +247,5 @@
     export: BenchmarksSource
     :test-dir "./t"
     (decision-collapse)
-    (decision-head))
+    (decision-head)
+    (temporal-causality))

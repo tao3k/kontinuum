@@ -25,6 +25,7 @@
         :tao3k/kontinuum/server/http-plane/epistemic-wire-codec
         :tao3k/kontinuum/server/http-plane/metrics-routes
         :tao3k/kontinuum/server/http-plane/decision-collapse-coordinator
+        :tao3k/kontinuum/server/http-plane/causal-ir-serving-bridge
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools)
 
 (export
@@ -173,6 +174,7 @@
               (let ((dc (live-decision-head-runtime-collapse-slab rt)))
                 (when (epistemic-decision-collapse? dc)
                   (epistemic-decision-collapse-reset! dc)))
+              (causal-ir-shutdown-runtime! rt sess)
               (set! (live-decision-head-runtime-sess rt) #f))))
         (mutex-unlock! mu)))))
 
@@ -757,7 +759,12 @@
                    (req-id  (string-append "kont-dh-" (number->string n)))
                    (stream? (eq? (json-get obj "stream") #t))
                    (sid     (json-get obj "session_id")))
-              (unless (try-serve-decision-head-request! resp is-chat? stream? req-id mname obj sid rt)
+              (unless (or (try-serve-causal-ir-request!
+                            resp is-chat? stream? req-id mname obj rt
+                            live-decision-head-runtime-head
+                            live-decision-head-runtime-sess
+                            live-decision-head-runtime-mu)
+                          (try-serve-decision-head-request! resp is-chat? stream? req-id mname obj sid rt))
                 (%rt-generate-chat! rt req-id mname is-chat? stream? resp obj)))))))
     (new-static-mux
       path: (assert-admitted-server-route! "/health") (new-closure-handler handle-health)

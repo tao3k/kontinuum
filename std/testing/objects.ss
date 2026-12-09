@@ -17,11 +17,15 @@
         "../contracts/types.ss"
         "../contracts/objects.ss"
         "types.ss"
-        "property-bench.ss")
+        "property-bench.ss"
+        "live-suite-contract.ss"
+        "live-suite-runner.ss")
 
 (export
   (import: "types.ss")
   (import: "property-bench.ss")
+  (import: "live-suite-contract.ss")
+  (import: "live-suite-runner.ss")
   AlgorithmVerificationSpec.
   format-fixed-dec
   verify-spec-in-test-suite!)

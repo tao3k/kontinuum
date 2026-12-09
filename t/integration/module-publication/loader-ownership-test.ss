@@ -142,7 +142,8 @@
           tao3k/kontinuum/dev/proofs/quint/composable-continuation-program-and-plan-ir/interface
           tao3k/kontinuum/dev/proofs/quint/spec-mask-and-dag-fusion/interface
           tao3k/kontinuum/benchmarks/decision-collapse/interface
-          tao3k/kontinuum/benchmarks/decision-head/interface))
+          tao3k/kontinuum/benchmarks/decision-head/interface
+          tao3k/kontinuum/benchmarks/temporal-causality/interface))
       (def selected (.call qualification .select owners))
       ;; Owners may publish multiple modular *-test.ss suites (e.g. Compiler/graph-ir
       ;; splits graph-ir-test.ss and sampler-and-ptq1-oracle-test.ss to stay compact);

@@ -24,6 +24,7 @@
   (import: "objects.ss")
   define-algorithm-spec
   define-algorithm-test-suite
+  define-live-testing-suite
   check-property
   check-complexity
   check-benchmark)
@@ -222,6 +223,20 @@
        #'(def suite-name
            (test-suite title
              (verify-spec-in-test-suite! spec) ...))))))
+
+;; Declarative live-server fixture test-suite wrapper (`REQ-DLTS-1..5`):
+;; communicates directly with an already-running OpenAI-compatible server with
+;; zero server restarts when modifying fixture JSON or dynamic-config.json.
+(defsyntax (define-live-testing-suite stx)
+  (syntax-case stx ()
+    ((_ suite-name title (target: target-expr) (fixture-dir: dir-expr))
+     #'(def suite-name
+         (test-suite title
+           (run-live-fixture-suite-in-test-suite! target-expr dir-expr))))
+    ((_ suite-name title (target: target-expr) (fixture-dir: dir-expr) (report-json: rpt-expr))
+     #'(def suite-name
+         (test-suite title
+           (run-live-fixture-suite-in-test-suite! target-expr dir-expr report-json-path: rpt-expr))))))
 
 ;; -------------------------------------------------------------------------
 ;; 4. Standalone Hygienic Assertion Macros for Direct `:std/test` Usage

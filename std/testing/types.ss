@@ -10,10 +10,12 @@
 ;;; microbenchmarking across `Std`.
 
 (import (only-in :clan/poo/object .cc .mix object?)
-        (only-in :clan/poo/type define-type Type Type. Record Function. Bool Object Symbol Unit List Or Exactly)
-        "../contracts/types.ss")
+        (only-in :clan/poo/type define-type Type Type. Record Function. Bool String Object Symbol Unit List Or Exactly)
+        "../contracts/types.ss"
+        "live-suite-contract.ss")
 
 (export
+  (import: "live-suite-contract.ss")
   ComplexityClassSymbol
   SpecEntryRecordType
   VerificationSpecContract
@@ -69,13 +71,20 @@
 
 ;; Sealed Yuanxu DI Scope Contracts (`Record` + `Function.` + `sealed: #t`, ZERO `Any`).
 (define-type StdTestingPrototypesType
-  (.cc (Record algorithm-verification-spec: [VerificationSpecContract])
+  (.cc (Record algorithm-verification-spec: [VerificationSpecContract]
+               live-testing-suite-engine: [LiveTestingSuiteEngineContract])
        identity: 'std/testing-prototypes
        sealed: #t))
 
 (define-type StdTestingDescriptorsType
   (.cc (Record complexity-class-symbol: [Type]
-               verification-spec-contract: [Type])
+               verification-spec-contract: [Type]
+               admitted-route-symbol: [Type]
+               live-server-target-contract: [Type]
+               live-suite-manifest-contract: [Type]
+               live-case-report-contract: [Type]
+               live-suite-report-contract: [Type]
+               live-testing-suite-engine-contract: [Type])
        identity: 'std/testing-descriptors
        sealed: #t))
 
@@ -83,6 +92,11 @@
   (.cc (Record prototypes: [StdTestingPrototypesType]
                types: [StdTestingDescriptorsType]
                normalize-complexity-class: [(.cc Function. inputs: [Symbol] outputs: [ComplexityClassSymbol])]
-               verify-spec-in-test-suite!: [(.cc Function. inputs: [VerificationSpecContract] outputs: [Unit])])
+               verify-spec-in-test-suite!: [(.cc Function. inputs: [VerificationSpecContract] outputs: [Unit])]
+               admitted-route-string?: [(.cc Function. inputs: [String] outputs: [Bool])]
+               load-live-fixture-suite: [(.cc Function. inputs: [String] outputs: [LiveSuiteManifestStructType])]
+               run-live-fixture-suite!: [(.cc Function. inputs: [LiveServerTargetStructType LiveSuiteManifestStructType] outputs: [LiveSuiteReportStructType])]
+               format-live-suite-report: [(.cc Function. inputs: [LiveSuiteReportStructType] outputs: [String])]
+               run-live-fixture-suite-in-test-suite!: [(.cc Function. inputs: [LiveServerTargetStructType String] outputs: [LiveSuiteReportStructType])])
        identity: 'std/testing-scope
        sealed: #t))
