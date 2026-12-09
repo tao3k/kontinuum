@@ -45,6 +45,7 @@
         :tao3k/kontinuum/std/algorithms/graph-diff-morphism
         :tao3k/kontinuum/std/algorithms/counterfactual-causal-refutation
         :tao3k/kontinuum/std/algorithms/self-evolving-verifier
+        :tao3k/kontinuum/std/algorithms/semantic-residual-transport
         :tao3k/kontinuum/std/algorithms/diamond-suffix-salvage
         :tao3k/kontinuum/std/algorithms/still-ring-slab
         :tao3k/kontinuum/runtime/decode/platform-profile
@@ -115,6 +116,7 @@
       (check (element? AlgorithmContract GraphDiffMorphismEngine.) => #t)
       (check (element? AlgorithmContract CounterfactualCausalRefutationEngine.) => #t)
       (check (element? AlgorithmContract SelfEvolvingVerifierEngine.) => #t)
+      (check (element? AlgorithmContract SemanticResidualTransportEngine.) => #t)
       (check (element? AlgorithmContract TurnQuiescentConfigEngine.) => #t)
       (check (.call TurnQuiescentConfigEngine. run-self-check) => #t)
       (check (element? AlgorithmContract CoherentServingLeaseEngine.) => #t)

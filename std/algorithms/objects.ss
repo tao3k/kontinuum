@@ -41,7 +41,8 @@
         (only-in "byzantine-epistemic-mesh.ss" ByzantineEpistemicMeshEngine.)
         (only-in "graph-diff-morphism.ss" GraphDiffMorphismEngine.)
         (only-in "counterfactual-causal-refutation.ss" CounterfactualCausalRefutationEngine.)
-        (only-in "self-evolving-verifier.ss" SelfEvolvingVerifierEngine.))
+        (only-in "self-evolving-verifier.ss" SelfEvolvingVerifierEngine.)
+        (only-in "semantic-residual-transport.ss" SemanticResidualTransportEngine.))
 
 (export
   SmoothRooflineOptimizer.
@@ -83,4 +84,5 @@
   ByzantineEpistemicMeshEngine.
   GraphDiffMorphismEngine.
   CounterfactualCausalRefutationEngine.
-  SelfEvolvingVerifierEngine.)
+  SelfEvolvingVerifierEngine.
+  SemanticResidualTransportEngine.)

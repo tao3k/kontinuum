@@ -91,7 +91,8 @@
                           byzantine-epistemic-mesh: impl.ByzantineEpistemicMeshEngine.
                           graph-diff-morphism: impl.GraphDiffMorphismEngine.
                           counterfactual-causal-refutation: impl.CounterfactualCausalRefutationEngine.
-                          self-evolving-verifier: impl.SelfEvolvingVerifierEngine.)))
+                          self-evolving-verifier: impl.SelfEvolvingVerifierEngine.
+                          semantic-residual-transport: impl.SemanticResidualTransportEngine.)))
   features: '(smooth-roofline
               csr-graph
               spherical-cone-gumbel
@@ -129,4 +130,5 @@
               byzantine-epistemic-mesh
               graph-diff-morphism
               counterfactual-causal-refutation
-              self-evolving-verifier))
+              self-evolving-verifier
+              semantic-residual-transport))

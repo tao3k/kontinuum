@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0213: Wave-23 Still-Slab Bijective Semantic Residual Compression & Zero-Redundancy Transport
+#+PROPERTY: ARTIFACT_CLASS adr
+#+OPTIONS: toc:3
+
+* ADR-0213: Wave-23 Still-Slab Information-Theoretic Bijective Semantic Residual Transport :adr:sdd:
+:PROPERTIES:
+:ID: kont-adr-0213
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.adr.v1
+:SDD_KIND: adr
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: governance
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:SYSML_PACKAGE: SemanticResidualTransportStillSlab
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/SemanticResidualTransportStillSlabSafety.lean
+:END:
+
+** 1. Context & Problem Statement
+
+Ceiling XV ([[file:../designs/semantic-residual-compression-transport-architecture.org][semantic-residual-compression-transport-architecture.org]], =REQ-SRCT-1..4=, Cross-Plane Defect M3) previously existed only as four stateless fixnum helpers in =std/algorithms/epistemic-frontier-kernels.ss=. Under Post-Bandwidth Epistemic Convergence, eliminating raw dense-tensor / token-stream transport tax requires an L1D-resident immortal =still= multi-lane slab codec, zero-allocation vectorized entailment collapse, a lock-free Defect M3 lossy-packet firewall under True-SMP contention, and live bridges into Wave-19 =ByzantineEpistemicMeshEngine.= (#35), Wave-22 =SelfEvolvingVerifierEngine.= (#38), and Wave-18 =ReversibleContinuationEngine.= (#34).
+
+** 2. Decision
+
+Promote Ceiling XV to the 39th =Std.Algorithms= engine (=+semantic-residual-transport=, =SemanticResidualTransportEngine.=) inside [[file:../../std/algorithms/semantic-residual-transport.ss][semantic-residual-transport.ss]] with zero new FFI, zero raw JSON strings, zero =Any= contracts, and <= 800 lines:
+
+1. *L1D Immortal `still` Multi-Lane Slabs & 128B Audit Cell*:
+   - Pre-allocated immortal =##still-copy= =s64vector= symbolic prediction table (=sym-pred-slab=, 32 lanes = 256B = 2 Apple M2 L1D cache lines), =ring-residuals= (=ring-cap * lanes=), sparse non-zero masks, bit-cost ledgers, 32B immortal =hash-scratch=, and a compiled 128B cache-line-isolated =define-still-slab-schema srt-audit-cell= slab.
+2. *Zero-Allocation Bijective Multi-Lane Codec & Entailment Collapse (`REQ-SRCT-1`, `REQ-SRCT-2`)*:
+   - =srt-encode-frame-into!= and =srt-decode-frame-into!= run directly over pre-allocated =s64vector=s under hygienic =(defrules %seqlock-read ...)= (=0.00 B/op=, =dGC=0=), returning an exact 52-bit sparse non-zero mask (=0= collapses residual payload bits to identically =0=).
+3. *Lock-Free Defect M3 Anti-DoS Firewall & Strict MDL Dominance (`REQ-SRCT-3`, `REQ-SRCT-4`)*:
+   - Both =srt-admit-scalar-frame!= and =srt-admit-vector-frame!= perform a linearizable lock-free =%seqlock-read= Defect M3 bijection check and MDL budget check (=semBits < rawBits=) BEFORE acquiring =SpinLock=. Forged lossy or over-budget packets increment hardware =LDADD= =atomic-fxbox= rejection counters with zero =SpinLock= contention and zero seqlock reader retries, preserving =silentCorruptions == 0= and exact conservation =entailedZeroFrames + nonzeroResidualFrames == acceptedFrames=.
+4. *Three Live Cross-Engine Bridges*:
+   - =srt-admit-and-publish-to-mesh!= gates frames through Defect M3 + MDL before forwarding verified digests to Wave-19 =ByzantineEpistemicMeshEngine.= (#35) at its live revocation epoch.
+   - =srt-verify-and-admit-via-sev!= anchors transport admission on Wave-22 =SelfEvolvingVerifierEngine.= (#38) =sev-fast-decide-state=.
+   - =srt-admit-and-apply-reversible!= streams verified residual deltas into Wave-18 =ReversibleContinuationEngine.= (#34) so surgical cone rewinds invert transported deltas with zero drift.
+5. *Deep `Std.*` / POO / CLOS-MOP Convergence*:
+   - =Std.Codec= 8-slot =defstaged-json-codec srt-frame-wire= + sealed =SrtFramePacketContract=, =Std.Protocols= CLOS-MOP =srt-transport-policy= + =clos-gen-cache-call-fast!=, native =:std/interface= =EpistemicStage= (=srt-transport-stage=), =Std.Telemetry= =(qualifier policy-append)= =SrtTelemetryCollector.=, and sealed =SrtEngineContract=.
+
+** 3. Formal & Silicon Verification Anchors
+
+- *Lean 4*: [[file:../../dev/proofs/lean/SemanticResidualTransportStillSlabSafety.lean][SemanticResidualTransportStillSlabSafety.lean]] (44/44 theorems, =-DwarningAsError=true=, zero imports, zero axioms).
+- *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/semantic-residual-transport-still-slab.sysml][semantic-residual-transport-still-slab.sysml]] (=SemanticResidualTransportStillSlab=, =sysml -validate -strict=, 5 verification witnesses, 0 errors).
+- *True-SMP Test Suite*: [[file:../../t/yanxu/Std/std-wave-twentythree-semantic-residual-transport-test.ss][std-wave-twentythree-semantic-residual-transport-test.ss]] (=--no-cache=, =GAMBOPT=p8=).

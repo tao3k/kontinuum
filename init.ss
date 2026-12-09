@@ -61,7 +61,8 @@
       +byzantine-epistemic-mesh
       +graph-diff-morphism
       +counterfactual-causal-refutation
-      +self-evolving-verifier)
+      +self-evolving-verifier
+      +semantic-residual-transport)
 
   ;; ── 3-Axis Orthogonal Profile Registry (exec.*, tiering.*, assurance.*) ──
   :load-modules "./profiles"
