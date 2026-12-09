@@ -33,6 +33,19 @@
           dynamic-config-active-model-profiles: dc.dynamic-config-active-model-profiles
           dynamic-config-default-model-id: dc.dynamic-config-default-model-id
           dynamic-config-active-model-catalog-hash: dc.dynamic-config-active-model-catalog-hash
+          dynamic-config-domain-schema-hash: dc.dynamic-config-domain-schema-hash
+          dynamic-config-explain-domain-hash: dc.dynamic-config-explain-domain-hash
+          dynamic-config-history-hash: dc.dynamic-config-history-hash
+          dynamic-config-plan-json-hash: dc.dynamic-config-plan-json-hash
+          dynamic-config-plan-scheme-hash: dc.dynamic-config-plan-scheme-hash
+          dynamic-config-plan-bundle-hash: dc.dynamic-config-plan-bundle-hash
+          dynamic-config-apply-bundle!: dc.dynamic-config-apply-bundle!
+          dynamic-config-plan-preset-hash: dc.dynamic-config-plan-preset-hash
+          dynamic-config-apply-preset!: dc.dynamic-config-apply-preset!
+          dynamic-config-bundle-digest: dc.dynamic-config-bundle-digest
+          dynamic-config-bundle-export-hash: dc.dynamic-config-bundle-export-hash
+          dynamic-config-doctor-hash: dc.dynamic-config-doctor-hash
+          dynamic-config-presets-catalog-hash: dc.dynamic-config-presets-catalog-hash
           make-dynamic-config-http-dispatch: dc.make-dynamic-config-http-dispatch
           make-config-evolution-driver: evo.make-config-evolution-driver
           config-evo-adapt-case!: evo.config-evo-adapt-case!))

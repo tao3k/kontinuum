@@ -6,7 +6,8 @@
 
 (import (only-in :clan/poo/object .def .o)
         (prefix-in "types.ss" t.)
-        (prefix-in "objects.ss" impl.))
+        (prefix-in "objects.ss" impl.)
+        (prefix-in "presets.ss" pr.))
 
 (export Config)
 
@@ -34,4 +35,9 @@
           ModelCatalogConfigDomain.: impl.ModelCatalogConfigDomain.
           DefaultConfigInterface.: impl.DefaultConfigInterface.
           config-interface-domain-ids: impl.config-interface-domain-ids
-          resolve-config-domain-entry: impl.resolve-config-domain-entry)))
+          resolve-config-domain-entry: impl.resolve-config-domain-entry
+          WorkloadPresetBase.: pr.WorkloadPresetBase.
+          DefaultWorkloadPresetCatalog.: pr.DefaultWorkloadPresetCatalog.
+          list-workload-presets: pr.list-workload-presets
+          resolve-workload-preset: pr.resolve-workload-preset
+          workload-preset->bundle-json: pr.workload-preset->bundle-json)))

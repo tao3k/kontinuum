@@ -18,6 +18,8 @@
 
 (import "dynamic-config-codec.ss"
         "dynamic-config-state.ss"
+        "dynamic-config-coupled.ss"
+        "dynamic-config-introspect.ss"
         "dynamic-config-io.ss")
 
 (export
@@ -53,4 +55,17 @@
   dynamic-config-active-model-profiles
   dynamic-config-default-model-id
   dynamic-config-active-model-catalog-hash
+  dynamic-config-domain-schema-hash
+  dynamic-config-explain-domain-hash
+  dynamic-config-history-hash
+  dynamic-config-plan-json-hash
+  dynamic-config-plan-scheme-hash
+  dynamic-config-plan-bundle-hash
+  dynamic-config-apply-bundle!
+  dynamic-config-plan-preset-hash
+  dynamic-config-apply-preset!
+  dynamic-config-bundle-digest
+  dynamic-config-bundle-export-hash
+  dynamic-config-doctor-hash
+  dynamic-config-presets-catalog-hash
   make-dynamic-config-http-dispatch)

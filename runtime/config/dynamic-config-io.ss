@@ -18,7 +18,9 @@
         :tao3k/kontinuum/profiles/config/objects
         "config-guard.ss"
         "dynamic-config-codec.ss"
-        "dynamic-config-state.ss")
+        "dynamic-config-state.ss"
+        "dynamic-config-coupled.ss"
+        "dynamic-config-introspect.ss")
 
 (export
   dynamic-config-export-json-hash
@@ -224,10 +226,33 @@
       (dynamic-config-domain-ids rt))
     applied))
 
+(def (%dcio-extract-expected-digest body-str)
+  (if (and (string? body-str) (fx> (string-length body-str) 0))
+    (with-catch
+      (lambda (_e) #f)
+      (lambda ()
+        (let ((obj (string->json body-str %dc-json-read-opts)))
+          (and (hash-table? obj)
+               (let ((d (hash-get obj "expected_digest")))
+                 (and (string? d) (fx> (string-length d) 0) d))))))
+    #f))
+
 ;; Composable HTTP Admin Dispatch for `kontinuum serve --config-dir <DIR>` & `mesh-gateway`:
 ;;   - `GET  /v1/admin/config/domains`
+;;   - `GET  /v1/admin/config/doctor`
+;;   - `GET  /v1/admin/config/presets`
+;;   - `POST /v1/admin/config/presets/<id>/plan`
+;;   - `POST /v1/admin/config/presets/<id>/apply`
 ;;   - `GET  /v1/admin/config/models/catalog`
+;;   - `GET  /v1/admin/config/bundle/export`
+;;   - `POST /v1/admin/config/bundle/plan`
+;;   - `POST /v1/admin/config/bundle/apply`
 ;;   - `GET  /v1/admin/config/<domain>`
+;;   - `GET  /v1/admin/config/<domain>/schema`
+;;   - `GET  /v1/admin/config/<domain>/explain`
+;;   - `GET  /v1/admin/config/<domain>/history`
+;;   - `POST /v1/admin/config/<domain>/plan`
+;;   - `POST /v1/admin/config/<domain>/plan-scheme`
 ;;   - `POST /v1/admin/config/<domain>/json`
 ;;   - `POST /v1/admin/config/<domain>/scheme`
 ;;   - `POST /v1/admin/config/<domain>/rollback`
@@ -248,9 +273,56 @@
        ((and (string=? method "GET") (equal? segs '("v1" "admin" "config" "domains")))
         (values 200 "application/json"
                 (json->string (hash ("ok" #t) ("domains" (dynamic-config-domains-manifest-hash rt))))))
+       ((and (string=? method "GET") (equal? segs '("v1" "admin" "config" "doctor")))
+        (let* ((res (dynamic-config-doctor-hash rt))
+               (ok? (hash-get res "ok")))
+          (values (if ok? 200 422) "application/json" (json->string res))))
+       ((and (string=? method "GET") (equal? segs '("v1" "admin" "config" "presets")))
+        (values 200 "application/json"
+                (json->string (dynamic-config-presets-catalog-hash))))
+       ((and (string=? method "POST")
+             (fx= (length segs) 6)
+             (string=? (car segs) "v1")
+             (string=? (cadr segs) "admin")
+             (string=? (caddr segs) "config")
+             (string=? (cadddr segs) "presets"))
+        (let* ((pid  (car (cddddr segs)))
+               (act  (cadr (cddddr segs)))
+               (edig (%dcio-extract-expected-digest body-str)))
+          (cond
+           ((string=? act "plan")
+            (let* ((res  (dynamic-config-plan-preset-hash rt pid expected-digest: edig))
+                   (code (cond
+                          ((hash-get res "not_found") 404)
+                          ((hash-get res "ok") 200)
+                          (else 422))))
+              (values code "application/json" (json->string res))))
+           ((string=? act "apply")
+            (let-values (((ok? res) (dynamic-config-apply-preset! rt pid expected-digest: edig)))
+              (let ((code (cond
+                           (ok? 200)
+                           ((hash-get res "not_found") 404)
+                           ((hash-get res "conflict") 409)
+                           (else 422))))
+                (values code "application/json" (json->string res)))))
+           (else #f))))
        ((and (string=? method "GET") (equal? segs '("v1" "admin" "config" "models" "catalog")))
         (values 200 "application/json"
                 (json->string (dynamic-config-active-model-catalog-hash rt))))
+       ((and (string=? method "GET") (equal? segs '("v1" "admin" "config" "bundle" "export")))
+        (values 200 "application/json"
+                (json->string (dynamic-config-bundle-export-hash rt))))
+       ((and (string=? method "POST") (equal? segs '("v1" "admin" "config" "bundle" "plan")))
+        (let* ((res (dynamic-config-plan-bundle-hash rt body-str))
+               (ok? (hash-get res "ok")))
+          (values (if ok? 200 422) "application/json" (json->string res))))
+       ((and (string=? method "POST") (equal? segs '("v1" "admin" "config" "bundle" "apply")))
+        (let-values (((ok? res) (dynamic-config-apply-bundle! rt body-str)))
+          (let ((code (cond
+                       (ok? 200)
+                       ((hash-get res "conflict") 409)
+                       (else 422))))
+            (values code "application/json" (json->string res)))))
        ((and (fx>= (length segs) 4)
              (string=? (car segs) "v1")
              (string=? (cadr segs) "admin")
@@ -270,6 +342,20 @@
               (cond
                ((and (string=? method "GET") (not sub))
                 (values 200 "application/json" (dynamic-config-export-json-string rt did)))
+               ((and (string=? method "GET") (equal? sub "schema"))
+                (values 200 "application/json" (json->string (dynamic-config-domain-schema-hash rt did))))
+               ((and (string=? method "GET") (equal? sub "explain"))
+                (values 200 "application/json" (json->string (dynamic-config-explain-domain-hash rt did))))
+               ((and (string=? method "GET") (equal? sub "history"))
+                (values 200 "application/json" (json->string (dynamic-config-history-hash rt did))))
+               ((and (string=? method "POST") (equal? sub "plan"))
+                (let* ((res (dynamic-config-plan-json-hash rt did body-str))
+                       (ok? (hash-get res "ok")))
+                  (values (if ok? 200 422) "application/json" (json->string res))))
+               ((and (string=? method "POST") (equal? sub "plan-scheme"))
+                (let* ((res (dynamic-config-plan-scheme-hash rt did body-str))
+                       (ok? (hash-get res "ok")))
+                  (values (if ok? 200 422) "application/json" (json->string res))))
                ((and (string=? method "POST") (equal? sub "json"))
                 (let-values (((ok? gen info) (dynamic-config-reload-json! rt did body-str)))
                   (values (if ok? 200 422) "application/json"

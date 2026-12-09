@@ -231,7 +231,10 @@
       (let ((pid    (if (.has? prof profile-id) (%sym->str-safe (.@ prof profile-id) (symbol->string profile-sym))
                         (symbol->string profile-sym)))
             (fam    (if (.has? prof family) (%sym->str-safe (.@ prof family) "unknown") "unknown"))
-            (layers (if (.has? prof num-layers) (.@ prof num-layers) 0))
+            (layers (cond
+                     ((.has? prof n-layers) (.@ prof n-layers))
+                     ((.has? prof num-layers) (.@ prof num-layers))
+                     (else 0)))
             (vocab  (if (.has? prof vocab-size) (.@ prof vocab-size) 0))
             (hdim   (if (.has? prof hidden-dim) (.@ prof hidden-dim) 0))
             (dtype  (if (.has? prof weight-dtype) (%sym->str-safe (.@ prof weight-dtype) "q4-k-m") "q4-k-m"))

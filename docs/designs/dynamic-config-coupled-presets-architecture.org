@@ -1,0 +1,78 @@
+#+TITLE: Composable POO Workload Presets, Cross-Domain Coupled Obligations & Content-Addressed Optimistic CAS
+#+AUTHOR: tao3k / Kontinuum Team
+#+DATE: 2026-12-09
+
+* Metadata
+- Namespace: Runtime.Config
+- Feature: DynamicConfigCoupledPresets
+- Requirements: =REQ-DCCP-1= .. =REQ-DCCP-6=
+- Lean 4 Unbounded Proof (=tao3k/lean-poo=): [[file:../../dev/proofs/lean/DynamicConfigCoupledPresetsSafety.lean][DynamicConfigCoupledPresetsSafety.lean]]
+- Quint Bounded TOCTOU Concurrency Spec: [[file:../../dev/proofs/quint/dynamic_config_coupled_presets_spec.qnt][dynamic_config_coupled_presets_spec.qnt]]
+- SysML v2 Model: [[file:../../dev/sysml/compiler/structural-context/dynamic-config-coupled-presets.sysml][dynamic-config-coupled-presets.sysml]]
+
+* 1. Elevating Configuration from Low-Level Flags to Composable Scientific Intent
+While Row 61 unified =models= into =DefaultConfigInterface.= and Row 62 added
+single-source =schema=, five-layer =explain=, read-only =plan=, and atomic
+multi-domain =bundle/apply=, operators still faced three ergonomic and safety
+gaps compared to an ideal scientific interface:
+
+1. **Intent vs. Mechanism**: Operators should not have to manually synchronize
+   dozens of coupled slots across =models=, =serving=, =headroom=, and
+   =concurrency= when switching between low-latency interactive chat, deep
+   verified reasoning, dense high-throughput, or quiet desktop coexistence.
+2. **Cross-Domain Coupling Blind Spots**: Per-domain validators cannot reject
+   impossible *cross-domain* combinations (such as =headroom.rolling-cold-layers
+   >= active-model.n-layers=, activating a Dense 31B model with an oversized
+   =slice-us * max-tree-width > 12000= VSync compute envelope, enabling thinking
+   with =thinking-max-tokens < answer-max-tokens=, or serving multiple models
+   without sufficient =concurrency.kv-slice-slabs=).
+3. **Reproducibility & Lost-Update TOCTOU Races**: Experiments and concurrent
+   control-plane agents need a canonical SHA-256 content-addressed
+   =bundle_digest= and optimistic CAS (=expected_digest=) so stale off-lock
+   plans fail closed with =409 Conflict= instead of silently overwriting a rival
+   operator's live commit.
+
+* 2. Strict Unbounded LeanPoo vs. Bounded Quint Verification Split
+- **Lean 4 (=tao3k/lean-poo= — Unbounded Universal Properties)**:
+  - =LeanPoo.Prototype.SlotSpec= & =LeanPoo.Prototype.C3=: proves universal
+    composable preset inheritance and =$computed= extension.
+  - =LeanPoo.Proof.Invalidation= (=Obligation=, =changedDependencies=,
+    =pending=, =closePending=): proves exact selective obligation invalidation —
+    re-checking only affected obligations in =pending object patch= universally
+    re-certifies the global multi-domain =Certificate=.
+  - =LeanPoo.Proof.Patch.frame=: proves arbitrary-length hot preset patch
+    projections preserve every cold slot across all four domains bit-for-bit.
+  - =LeanPoo.Functional.ComponentPublication.installChecked=: proves universal
+    stale-digest rejection (=metadata_stale=), uncertified-obligation refusal
+    (=refused=), acceptance certification (=checked_accepted=), and unbounded
+    obsolete-digest batch immunity (=metadata_batch=).
+- **Quint (Bounded Multi-Actor Interleaved TOCTOU Protocol)**:
+  - Explores fine-grained interleavings between a preset applier planning
+    off-lock against =stagedDigest=, a racing mutator advancing =liveDigest=
+    and injecting adversarial cross-domain violations, and a wait-free
+    =doctor= observer — proving zero lost updates, 100% live cross-domain
+    certification, and clean 409-retry convergence across 2,000 x 50 runs.
+
+* 3. Modular Pure-Scheme Architecture
+- =profiles/config/presets.ss= (=Namespace: Profiles.Config=, =Feature: WorkloadPresets=):
+  - =WorkloadPresetBase.= + four canonical POO workload presets
+    (=InteractiveLowLatencyPreset.=, =DeepReasoningVerifiedPreset.=,
+    =DenseHighThroughputPreset.=, =HostSymbioticQuietPreset.=) +
+    =DefaultWorkloadPresetCatalog.= + =resolve-workload-preset= /
+    =list-workload-presets= / =workload-preset->bundle-json=.
+- =runtime/config/dynamic-config-coupled.ss= (=Namespace: Runtime.Config=, =Feature: DynamicConfigCoupled=):
+  - Pure SHA-256 =dynamic-config-bundle-digest= & =dynamic-config-bundle-export-hash=.
+  - =dynamic-config-evaluate-cross-domain-obligations= & =dynamic-config-doctor-hash=
+    (checks all four cross-domain obligations with dependency footprints and
+    exact remediation guidance).
+  - =dynamic-config-presets-catalog-hash=, =dynamic-config-plan-preset-hash=,
+    and =dynamic-config-apply-preset!= (with =expected-digest:= optimistic CAS!).
+- =runtime/config/dynamic-config-introspect.ss=:
+  - Integrates cross-domain obligation gate AND optional =expected_digest=
+    (=409 Conflict= on mismatch) directly into =dynamic-config-plan-bundle-hash=
+    and =dynamic-config-apply-bundle!=.
+- =runtime/config/dynamic-config-io.ss= & =runtime/config/cli-bridge.ss=:
+  - HTTP: =GET /v1/admin/config/doctor=, =GET /v1/admin/config/bundle/export=,
+    =GET /v1/admin/config/presets=, =POST /v1/admin/config/presets/<id>/plan=,
+    =POST /v1/admin/config/presets/<id>/apply=.
+  - CLI: =kontinuum config doctor|export|presets|plan-preset=.
