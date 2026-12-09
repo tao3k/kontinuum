@@ -55,6 +55,7 @@
   telemetry-sink-record-slot!
   telemetry-sink-record-sample!
   telemetry-sink-read-slot
+  telemetry-sink-reset!
   telemetry-sink-snapshot
   telemetry-sink-snapshot->alist
   metric-entries->prometheus-lines
@@ -180,6 +181,24 @@
                   (metric-slot-sum-val-ref vec base)
                   (metric-slot-max-val-ref vec base)
                   (metric-slot-last-val-ref vec base)))))))
+
+;; Lock-free MWMR CAS zero-allocation in-place reset of all metric slots
+;; (preserves registered slot tags and avoids allocating a fresh immortal slab).
+(def (telemetry-sink-reset! (sink : still-telemetry-sink)) => :void
+  (let* ((slab (still-telemetry-sink-slab sink))
+         (cap  (metric-slot-slab-capacity slab))
+         (vec  (metric-slot-slab-vec slab))
+         (pad  (metric-slot-slab-pad slab)))
+    (with-seqlock-write! ((metric-slot-slab-seqlock slab))
+      (let lp ((i 0))
+        (when (##fx< i cap)
+          (let ((base (metric-slot-slot-base pad i)))
+            (metric-slot-count-set!    vec base 0)
+            (metric-slot-sum-val-set!  vec base 0)
+            (metric-slot-max-val-set!  vec base 0)
+            (metric-slot-last-val-set! vec base 0))
+          (lp (##fx+ i 1))))))
+  (void))
 
 (def (telemetry-sink-snapshot (sink : still-telemetry-sink)) => :list
   (let* ((used (still-telemetry-sink-used sink))

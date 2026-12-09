@@ -34,6 +34,7 @@
                     record-slot!: impl.telemetry-sink-record-slot!
                     record-sample!: impl.telemetry-sink-record-sample!
                     read-slot: impl.telemetry-sink-read-slot
+                    reset!: impl.telemetry-sink-reset!
                     snapshot: impl.telemetry-sink-snapshot
                     snapshot->alist: impl.telemetry-sink-snapshot->alist
                     prometheus-lines: impl.telemetry-sink-prometheus-lines)))

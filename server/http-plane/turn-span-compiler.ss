@@ -1,0 +1,470 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Namespace: :tao3k/kontinuum/server/http-plane/turn-span-compiler
+;;; Feature:   Zero-Config Transparent OpenAI Request Decomposer, `Std.Cache`
+;;;            Workspace Suffix-Automaton Store, Zero-Alloc `LiveSseSpanEmitter`
+;;;            (`SpanEmitterIface` over `LiveSseEncoderIface`), and Unified
+;;;            Span-First Actor-Effect HTTP Entrypoint Bridge.
+;;;
+;;; Strictly ZERO C/FFI imports, ZERO `Any`, ZERO `ObjectContract.`.
+
+(import :std/io
+        :std/interface
+        :std/net/http/server
+        :std/sync/atomic
+        (only-in :clan/poo/object .def .@)
+        (only-in :tao3k/kontinuum/std/ops/byte-codec-ops +fnv32-offset+ fnv32-string)
+        :tao3k/kontinuum/std/cache/objects
+        :tao3k/kontinuum/std/telemetry/objects
+        :tao3k/kontinuum/std/algorithms/suffix-automaton
+        :tao3k/kontinuum/std/codec/objects
+        :tao3k/kontinuum/server/epistemic-plane/epistemic-execution-backbone
+        :tao3k/kontinuum/server/epistemic-plane/serving-regime-mop
+        :tao3k/kontinuum/server/continuation-plane/serving-effects
+        :tao3k/kontinuum/server/actor-protocol/span-serving-actor
+        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
+        "http-json.ss"
+        "epistemic-wire-codec.ss"
+        "epistemic-short-circuit-adapter.ss")
+
+(export
+  ;; 1. Zero-Alloc Live SSE `SpanEmitterIface` Wrapper
+  (struct-out live-sse-span-emitter)
+  make-live-sse-span-emitter-iface
+  live-sse-emitter-done-count
+
+  ;; 2. Zero-Config OpenAI 52-Bit Causal Cone Decomposer & Suffix Cache
+  decompose-openai-messages-cones
+  default-workspace-suffix-cache
+  WorkspaceSuffixCacheCollector.
+  workspace-suffix-drafter-for-turn!
+  compile-turn-span-plan-from-openai
+
+  ;; 3. Supervised HTTP Span-First Actor Kernel Singleton & Unified Entrypoint
+  default-http-span-kernel-supervisor
+  reset-default-http-span-kernel-supervisor!
+  serve-openai-span-turn-actor!
+  try-serve-openai-span-fast-path!)
+
+;; ============================================================================
+;; 1. Zero-Alloc `LiveSseSpanEmitter` Implementing `SpanEmitterIface`
+;; ============================================================================
+
+(defstruct live-sse-span-emitter
+  ((writer     : BufferedWriter)
+   (encoder    : :t)              ;; `LiveSseEncoderIface`
+   (wire-ring  : still-wire-ring)
+   (choice-idx : :fixnum)
+   (done-b     : :t)              ;; atomic-fxbox exact-once DONE fence
+   (bytes-b    : :t)              ;; atomic-fxbox
+   (frames-b   : :t))             ;; atomic-fxbox
+  final: #t)
+
+(def (%live-sse-emit-delta! (self : live-sse-span-emitter)
+                            (req-id : :string)
+                            model-name
+                            (is-chat? : :boolean)
+                            (text : :string)) => :fixnum
+  (if (fx<= (string-length text) 0)
+    0
+    (using (e self :- live-sse-span-emitter)
+      (let* ((ring  e.wire-ring)
+             (sbuf  (still-wire-ring-acquire-slot! ring))
+             (ts    (now-epoch-s))
+             (enc   (:- e.encoder LiveSseEncoderIface))
+             (n     (using (le enc :- LiveSseEncoderIface)
+                      (le.encode-delta-into! sbuf 0 is-chat? req-id ts model-name e.choice-idx text))))
+        (if (fx>= n 0)
+          (begin
+            (BufferedWriter-write e.writer sbuf 0 n)
+            (BufferedWriter-flush e.writer)
+            (atomic-fxbox-fetch-add! e.bytes-b n (memory-order relaxed))
+            (atomic-fxbox-fetch-add! e.frames-b 1 (memory-order relaxed))
+            n)
+          (let* ((u8 (encode-live-sse-delta-u8 is-chat? req-id ts model-name e.choice-idx text))
+                 (un (u8vector-length u8)))
+            (BufferedWriter-write e.writer u8 0 un)
+            (BufferedWriter-flush e.writer)
+            (atomic-fxbox-fetch-add! e.bytes-b un (memory-order relaxed))
+            (atomic-fxbox-fetch-add! e.frames-b 1 (memory-order relaxed))
+            un))))))
+
+(def (%live-sse-emit-tool! (self : live-sse-span-emitter)
+                           (req-id : :string)
+                           (model-name : :string)
+                           tcalls meta usage) => :fixnum
+  (using (e self :- live-sse-span-emitter)
+    (write-sse-tool-call-deltas! e.writer req-id model-name tcalls meta usage e.choice-idx)
+    (atomic-fxbox-fetch-add! e.frames-b 1 (memory-order relaxed))
+    1))
+
+(def (%live-sse-emit-final! (self : live-sse-span-emitter)
+                            (req-id : :string)
+                            (model-name : :string)
+                            (is-chat? : :boolean)
+                            reason meta usage) => :fixnum
+  (using (e self :- live-sse-span-emitter)
+    (let ((rstr (if (symbol? reason) (symbol->string reason) (if (string? reason) reason "stop"))))
+      (if (and (not meta) (not usage))
+        (let* ((ring  e.wire-ring)
+               (sbuf  (still-wire-ring-acquire-slot! ring))
+               (ts    (now-epoch-s))
+               (enc   (:- e.encoder LiveSseEncoderIface))
+               (n     (using (le enc :- LiveSseEncoderIface)
+                        (le.encode-meta-simple-into! sbuf 0 is-chat? req-id ts model-name e.choice-idx rstr))))
+          (if (fx>= n 0)
+            (begin
+              (BufferedWriter-write e.writer sbuf 0 n)
+              (BufferedWriter-flush e.writer)
+              (atomic-fxbox-fetch-add! e.bytes-b n (memory-order relaxed))
+              (atomic-fxbox-fetch-add! e.frames-b 1 (memory-order relaxed))
+              n)
+            (let* ((u8 (encode-live-sse-meta-simple-u8 is-chat? req-id ts model-name e.choice-idx rstr))
+                   (un (u8vector-length u8)))
+              (BufferedWriter-write e.writer u8 0 un)
+              (BufferedWriter-flush e.writer)
+              (atomic-fxbox-fetch-add! e.bytes-b un (memory-order relaxed))
+              (atomic-fxbox-fetch-add! e.frames-b 1 (memory-order relaxed))
+              un)))
+        (begin
+          (write-sse-meta-chunk! e.writer req-id (if (symbol? reason) reason 'stop)
+                                 meta model-name usage e.choice-idx is-chat?)
+          (atomic-fxbox-fetch-add! e.frames-b 1 (memory-order relaxed))
+          1)))))
+
+(def (%live-sse-emit-done! (self : live-sse-span-emitter)) => :fixnum
+  (using (e self :- live-sse-span-emitter)
+    (if (fx= (atomic-fxbox-swap! e.done-b 1 (memory-order acquire-release)) 0)
+      (let* ((enc (:- e.encoder LiveSseEncoderIface))
+             (db  (using (le enc :- LiveSseEncoderIface) (le.done-bytes)))
+             (dn  (u8vector-length db)))
+        (BufferedWriter-write e.writer db 0 dn)
+        (BufferedWriter-flush e.writer)
+        (atomic-fxbox-fetch-add! e.bytes-b dn (memory-order relaxed))
+        (atomic-fxbox-fetch-add! e.frames-b 1 (memory-order relaxed))
+        dn)
+      0)))
+
+(implement SpanEmitterIface live-sse-span-emitter
+  (emit-delta!      %live-sse-emit-delta!)
+  (emit-tool-delta! %live-sse-emit-tool!)
+  (emit-final!      %live-sse-emit-final!)
+  (emit-done!       %live-sse-emit-done!))
+
+(def (make-live-sse-span-emitter-iface (writer : BufferedWriter)
+                                       (choice-idx : :fixnum := 0)
+                                       (encoder default-live-sse-encoder)
+                                       (wire-ring default-live-sse-wire-ring))
+  (let ((raw (make-live-sse-span-emitter
+               writer encoder wire-ring choice-idx
+               (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
+    (values (SpanEmitterIface raw) raw)))
+
+(def (live-sse-emitter-done-count (raw : live-sse-span-emitter)) => :fixnum
+  (:- (atomic-fxbox-ref (live-sse-span-emitter-done-b raw) (memory-order acquire)) :fixnum))
+
+;; ============================================================================
+;; 2. Zero-Alloc String Scanners & 52-Bit Causal Cone Decomposer
+;; ============================================================================
+
+(def (%hash-mix52 (acc : :fixnum) (s : :string)) => :fixnum
+  (if (fx= (string-length s) 0)
+    acc
+    (let ((h (fnv32-string s +fnv32-offset+ #x000FFFFFFFFFFFFF)))
+      (fxand (fxxor (fx* acc 1315423911) h) #x000FFFFFFFFFFFFF))))
+
+(def (%hash->cone-bit (h : :fixnum) (lo-bit : :fixnum) (span-bits : :fixnum)) => :fixnum
+  (if (fx= h 0)
+    0
+    (fxarithmetic-shift-left 1 (fx+ lo-bit (fxmodulo (fxabs h) span-bits)))))
+
+;; Zero-alloc character-level fence & unified-diff scanner (0 substring allocs).
+(def (%scan-code-signals (s : :string))
+  (let ((n (string-length s)))
+    (let lp ((i 0) (fences 0) (diff? #f))
+      (if (fx>= i n)
+        (values (fxquotient fences 2) diff?)
+        (let ((c (string-ref s i)))
+          (cond
+           ((and (char=? c #\`)
+                 (fx<= (fx+ i 3) n)
+                 (char=? (string-ref s (fx+ i 1)) #\`)
+                 (char=? (string-ref s (fx+ i 2)) #\`))
+            (lp (fx+ i 3) (fx+ fences 1) diff?))
+           ((and (not diff?)
+                 (or (fx= i 0) (char=? (string-ref s (fx- i 1)) #\newline))
+                 (fx<= (fx+ i 4) n)
+                 (or (and (char=? c #\+) (char=? (string-ref s (fx+ i 1)) #\+)
+                          (char=? (string-ref s (fx+ i 2)) #\+) (char=? (string-ref s (fx+ i 3)) #\space))
+                     (and (char=? c #\-) (char=? (string-ref s (fx+ i 1)) #\-)
+                          (char=? (string-ref s (fx+ i 2)) #\-) (char=? (string-ref s (fx+ i 3)) #\space))
+                     (and (char=? c #\@) (char=? (string-ref s (fx+ i 1)) #\@)
+                          (char=? (string-ref s (fx+ i 2)) #\space))))
+            (lp (fx+ i 3) fences #t))
+           (else
+            (lp (fx+ i 1) fences diff?))))))))
+
+(def (%msg-content-str m) => :string
+  (if (not (hash-table? m))
+    ""
+    (let ((c (json-get m "content")))
+      (cond
+       ((string? c) (:- c :string))
+       ((list? c)
+        (:- (let lp ((xs c) (acc '()))
+              (if (null? xs)
+                (if (null? acc) "" (apply string-append (reverse acc)))
+                (let* ((part (car xs))
+                       (txt  (and (hash-table? part) (json-get part "text"))))
+                  (lp (cdr xs) (if (string? txt) (cons txt acc) acc)))))
+            :string))
+       (else "")))))
+
+;; Transparently decompose ANY standard OpenAI request JSON into:
+;;   - 4 deterministic causal sub-cone hashes (system+tools, file/code blocks, history, active intent)
+;;   - 52-bit DELC-GraphKV cone mask (`bits [0..11]` system/tools, `[12..31]` files/code,
+;;     `[32..43]` settled history, `[44..51]` active intent)
+;;   - typed `request-signal-summary` for CLOS-MOP regime classification.
+(def (decompose-openai-messages-cones obj (prompt-str : :string := "")
+                                      (enable-thinking? : :boolean := #f)
+                                      (temperature : :flonum := 0.0)
+                                      (n-choices : :fixnum := 1))
+  (let* ((ht?     (hash-table? obj))
+         (msgs    (and ht? (json-get obj "messages")))
+         (tools   (and ht? (json-get obj "tools")))
+         (rf      (and ht? (json-get obj "response_format")))
+         (reg-raw (and ht? (json-get obj "epistemic_regime")))
+         (has-tools? (and (list? tools) (pair? tools)))
+         (has-rf?    (and (hash-table? rf) #t))
+         (exp-cold?  (and (string? reg-raw) (string=? reg-raw "cold_novelty")))
+         (sys-h   (if has-tools? (%hash-mix52 17 "tools-active") 0))
+         (file-h  0)
+         (hist-h  0)
+         (int-h   0)
+         (fences  0)
+         (diff?   #f)
+         (mcnt    0)
+         (pbytes  (string-length prompt-str))
+         (code-chunks-rev '()))
+    (if (list? msgs)
+      (let* ((total (length msgs)))
+        (set! mcnt total)
+        (let lp ((xs msgs) (idx 0))
+          (when (pair? xs)
+            (let* ((m     (car xs))
+                   (role  (if (hash-table? m) (or (json-get m "role") "") ""))
+                   (txt   (%msg-content-str m))
+                   (last? (fx= idx (fx- total 1))))
+              (set! pbytes (fx+ pbytes (string-length txt)))
+              (let-values (((fc df?) (%scan-code-signals txt)))
+                (set! fences (fx+ fences fc))
+                (when df? (set! diff? #t))
+                (when (or (fx> fc 0) df?)
+                  (set! file-h (%hash-mix52 file-h txt))
+                  (set! code-chunks-rev (cons txt code-chunks-rev))))
+              (cond
+               ((and (string? role) (string=? role "system"))
+                (set! sys-h (%hash-mix52 sys-h txt)))
+               (last?
+                (set! int-h (%hash-mix52 int-h txt)))
+               (else
+                (set! hist-h (%hash-mix52 hist-h txt)))))
+            (lp (cdr xs) (fx+ idx 1)))))
+      (begin
+        (set! mcnt (if (fx> (string-length prompt-str) 0) 1 0))
+        (set! int-h (%hash-mix52 0 prompt-str))
+        (let-values (((fc df?) (%scan-code-signals prompt-str)))
+          (set! fences fc)
+          (set! diff? df?)
+          (when (or (fx> fc 0) df?)
+            (set! file-h (%hash-mix52 0 prompt-str))
+            (set! code-chunks-rev (list prompt-str))))))
+    (let* ((base-mask (epistemic-extract-cone-mask obj))
+           (auto-mask (fxior (%hash->cone-bit sys-h  0 12)
+                             (%hash->cone-bit file-h 12 20)
+                             (%hash->cone-bit hist-h 32 12)
+                             (%hash->cone-bit int-h  44 8)))
+           (cone-mask (fxior base-mask auto-mask))
+           (summary   (make-request-signal-summary
+                        has-tools? has-rf? fences diff? enable-thinking?
+                        exp-cold? mcnt pbytes temperature n-choices)))
+      (values summary cone-mask sys-h file-h hist-h int-h (reverse code-chunks-rev)))))
+
+;; ============================================================================
+;; 3. `Std.Cache`-Backed Workspace Suffix-Automaton Drafter Cache
+;; ============================================================================
+
+(def default-workspace-suffix-cache
+  (make-bounded-cache-store 64 policy: LruEvictionPolicy. name: 'workspace-suffix-cache))
+
+(.def (WorkspaceSuffixCacheCollector. self [CacheTelemetryCollector.])
+  feature-name:        'workspace-suffix-cache-telemetry
+  implementation-name: 'still-slab-backed-workspace-suffix-cache-collector
+  zero-ulp-exact?:     #t
+  cache-store:         default-workspace-suffix-cache
+  metric-prefix:       "workspace_suffix_cache")
+
+(def (%ingest-str-bytes-into-drafter! sd (s : :string) (max-bytes : :fixnum := 4096)) => :void
+  (let ((lim (fxmin max-bytes (string-length s))))
+    (let lp ((i 0))
+      (when (fx< i lim)
+        (suffix-drafter-ingest! sd (char->integer (string-ref s i)))
+        (lp (fx+ i 1)))))
+  (void))
+
+;; Lookup or build a workspace `suffix-drafter` keyed by `(sys-h, file-h)` so
+;; multi-turn coding edits reuse unchanged workspace files in O(1)!
+(def (workspace-suffix-drafter-for-turn! (sys-h : :fixnum)
+                                         (file-h : :fixnum)
+                                         (chunks : :list)
+                                         (prompt-tokens : :list := '()))
+  (let* ((key (fxior (fxarithmetic-shift-left (fxand sys-h #xFFFFFF) 24)
+                     (fxand file-h #xFFFFFF)))
+         (now (now-ms))
+         (hit (cache-store-lookup! default-workspace-suffix-cache key now)))
+    (if (suffix-drafter? hit)
+      hit
+      (let ((sd (make-suffix-drafter 2 8 8192)))
+        (if (pair? prompt-tokens)
+          (suffix-drafter-ingest-list! sd prompt-tokens)
+          (for-each (lambda (ch)
+                      (when (string? ch)
+                        (%ingest-str-bytes-into-drafter! sd ch 2048)))
+                    chunks))
+        (cache-store-insert! default-workspace-suffix-cache key "workspace-suffix" sd now)
+        sd))))
+
+;; Compile ANY OpenAI request JSON into a complete `turn-span-plan` via CLOS-MOP!
+(def (compile-turn-span-plan-from-openai obj
+                                         (prompt-str : :string := "")
+                                         enable-thinking?: (enable-thinking? : :boolean := #f)
+                                         temperature:      (temperature : :flonum := 0.0)
+                                         n-choices:        (n-choices : :fixnum := 1)
+                                         recurrent-model?: (recurrent? : :boolean := #f)
+                                         span-oracle:      (oracle #f)
+                                         l2-ranker:        (l2-ranker #f)
+                                         prompt-tokens:    (prompt-tokens : :list := '())
+                                         engine:           (eng DefaultSpanServingEngine.))
+  (let-values (((summary cone-mask sys-h file-h hist-h int-h code-chunks)
+                (decompose-openai-messages-cones obj prompt-str enable-thinking? temperature n-choices)))
+    (let* ((regime (classify-serving-regime-fast eng summary))
+           (cold?  (and (.@ regime cold-bypass?) #t))
+           (sd     (if cold?
+                     #f
+                     (workspace-suffix-drafter-for-turn! sys-h file-h code-chunks prompt-tokens)))
+           (tctx   `((cone-mask         . ,cone-mask)
+                     (system-cone-hash  . ,sys-h)
+                     (file-cone-hash    . ,file-h)
+                     (history-cone-hash . ,hist-h)
+                     (intent-cone-hash  . ,int-h)
+                     (recurrent-model?  . ,recurrent?)
+                     (span-oracle       . ,oracle)
+                     (suffix-drafter    . ,sd)
+                     (l2-ranker         . ,l2-ranker)
+                     (temperature       . ,temperature)))
+           (plan   (compile-turn-span-plan eng regime tctx)))
+      (values plan summary))))
+
+;; ============================================================================
+;; 4. Supervised HTTP Span-First Actor Kernel Singleton & Fast-Path Entrypoint
+;; ============================================================================
+
+(def %http-span-sup-mu (make-mutex 'http-span-kernel-supervisor))
+(def %http-span-sup    (box #f))
+
+(def (default-http-span-kernel-supervisor) => span-kernel-supervisor
+  (let ((cur (unbox %http-span-sup)))
+    (if (and (span-kernel-supervisor? cur) (not (span-kernel-supervisor-closed? cur)))
+      (:- cur span-kernel-supervisor)
+      (begin
+        (mutex-lock! %http-span-sup-mu)
+        (:- (unwind-protect
+              (let ((again (unbox %http-span-sup)))
+                (if (and (span-kernel-supervisor? again) (not (span-kernel-supervisor-closed? again)))
+                  again
+                  (let ((fresh (start-span-kernel-supervisor!)))
+                    (set-box! %http-span-sup fresh)
+                    fresh)))
+              (mutex-unlock! %http-span-sup-mu))
+            span-kernel-supervisor)))))
+
+(def (reset-default-http-span-kernel-supervisor!) => :void
+  (mutex-lock! %http-span-sup-mu)
+  (let ((old (unwind-protect
+               (let ((cur (unbox %http-span-sup)))
+                 (set-box! %http-span-sup #f)
+                 cur)
+               (mutex-unlock! %http-span-sup-mu))))
+    (when (span-kernel-supervisor? old)
+      (stop-span-kernel-supervisor! old)))
+  (void))
+
+;; Run one complete OpenAI request through the supervised `:std/actor`
+;; Entropy-Driven Span-First Continuation Kernel!
+(def (serve-openai-span-turn-actor! (sup : span-kernel-supervisor)
+                                    (treq : span-turn-request))
+  => span-turn-receipt
+  (serve-span-turn-via-actor! sup treq))
+
+;; Unified zero-config HTTP Span-First fast-path entrypoint for `/v1/chat/completions`
+;; and `/v1/completions`: compiles the request's 52-bit causal cones & CLOS-MOP
+;; regime, bypasses in `<1 us` on `ColdNoveltyRegime.`, probes R0 via the
+;; supervised `SpanTurnActor` + `LiveSseSpanEmitter` (`0 B/op`) on eligible turns,
+;; and returns `(values served? compiled-plan signal-summary)`.
+(def (try-serve-openai-span-fast-path! (resp : ResponseHandler)
+                                       (is-chat? : :boolean)
+                                       (stream? : :boolean)
+                                       (req-id : :string)
+                                       (model-name : :string)
+                                       (prompt-str : :string)
+                                       contract-dig
+                                       (temperature : :flonum)
+                                       (n-choices : :fixnum)
+                                       (contaminated? : :boolean)
+                                       (enable-thinking? : :boolean)
+                                       (obj #f)
+                                       (recurrent? : :boolean := #f))
+  (let-values (((plan summary)
+                (compile-turn-span-plan-from-openai
+                  obj prompt-str
+                  enable-thinking?: enable-thinking?
+                  temperature: temperature
+                  n-choices: n-choices
+                  recurrent-model?: recurrent?)))
+    (if (or (turn-span-plan-cold-bypass? plan)
+            (not (fx= n-choices 1))
+            contaminated?
+            (not (fl<= temperature 0.0)))
+      (values #f plan summary)
+      (let* ((br (default-post-bandwidth-live-bridge)))
+        (let-values (((hit? _status payload meta)
+                      (evaluate-epistemic-http-short-circuit
+                        br req-id model-name is-chat? prompt-str contract-dig
+                        temperature n-choices contaminated? obj)))
+          (if (not hit?)
+            (values #f plan summary)
+            (let* ((choices (and (hash-table? payload) (json-get payload "choices")))
+                   (c0      (and (pair? choices) (car choices)))
+                   (msg     (and (hash-table? c0) (json-get c0 "message")))
+                   (ans     (or (and (hash-table? msg) (json-get msg "content"))
+                                (and (hash-table? c0) (json-get c0 "text"))
+                                "")))
+              (if stream?
+                (let* ((sup    (default-http-span-kernel-supervisor))
+                       (writer (begin-sse-stream! resp)))
+                  (let-values (((em-iface _raw) (make-live-sse-span-emitter-iface writer 0)))
+                    (let* ((noop-act (make-closure-wave-actuator-iface
+                                       (lambda (_s _sn _d _dn _m) (vector 0 -1 0 #f 0))))
+                           (treq     (make-span-turn-request
+                                       req-id model-name is-chat? 4096 1 0 plan
+                                       em-iface noop-act
+                                       (lambda (_tid) "")
+                                       (lambda (_pl _dep) (values #t ans (fxmax 1 (fxquotient (string-length ans) 4))))
+                                       #f #f '(-1) '() 20000000 0 1 0 0.0 0.0 1.0)))
+                      (serve-span-turn-via-actor! sup treq)
+                      (values #t plan summary))))
+                (begin
+                  (write-json-response! resp OK payload)
+                  (values #t plan summary))))))))))

@@ -13,6 +13,7 @@
         "frontier-governance-depth-exit"
         "frontier-governance"
         "epistemic-execution-backbone"
+        "serving-regime-mop"
         "multi-choice"
         "plan-repair"
         "vsync-wave-guard"

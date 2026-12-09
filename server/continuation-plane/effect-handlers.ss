@@ -26,6 +26,8 @@
 ;;; Typed AOT hot-path module: ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
 
 (import :std/sync/atomic
+        (only-in :clan/poo/object .def)
+        :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/runtime/concurrency/continuation-core
@@ -70,6 +72,8 @@
         try-perform!
         reset-effect-handler-metrics!
         effect-handler-metrics
+        default-effect-handlers-telemetry-sink
+        EffectHandlersTelemetryCollector.
         ;; Re-export unified atomic/barrier/resource/demand/registry/compiler core:
         (import: :tao3k/kontinuum/runtime/concurrency/atomic)
         (struct-out commit-barrier-error)
@@ -92,57 +96,76 @@
 (def %default-continuation-reg    (make-parked-continuation-registry))
 (def %current-branch-id           (make-parameter #f))
 
-;; Lock-free telemetry counters.
-(def %effect-prompts-installed      (make-fx-counter 0))
-(def %effect-dispatches             (make-fx-counter 0))
-(def %effect-resumes                (make-fx-counter 0))
-(def %effect-aborts                 (make-fx-counter 0))
-(def %effect-double-rejected        (make-fx-counter 0))
-(def %effect-multishot-clones       (make-fx-counter 0))
-(def %effect-barrier-rejections     (make-fx-counter 0))
-(def %effect-resource-clones        (make-fx-counter 0))
-(def %effect-resource-drops         (make-fx-counter 0))
-(def %effect-opaque-captures        (make-fx-counter 0))
-(def %effect-uncloneable-rejections (make-fx-counter 0))
-(def %effect-invalidations          (make-fx-counter 0))
-(def %effect-stale-resume-rejected  (make-fx-counter 0))
-(def %effect-fast-abort-prompts     (make-fx-counter 0))
-(def %effect-static-prompts         (make-fx-counter 0))
+;; Compiled 128B cache-line-isolated `still` telemetry sink (zero loose heap boxes).
+(def default-effect-handlers-telemetry-sink
+  (make-still-telemetry-sink
+    16
+    '(effect-prompts-installed
+      effect-dispatches
+      effect-resumes
+      effect-aborts
+      effect-double-rejected
+      effect-multishot-clones
+      effect-barrier-rejections
+      effect-resource-clones
+      effect-resource-drops
+      effect-opaque-captures
+      effect-uncloneable-rejections
+      effect-invalidations
+      effect-stale-resume-rejected
+      effect-fast-abort-prompts
+      effect-static-prompts)))
+
+(.def (EffectHandlersTelemetryCollector. self [ServingPlaneTelemetryMixin.])
+  feature-name:        'effect-handlers-telemetry
+  implementation-name: 'still-slab-backed-certified-effect-handlers-collector
+  zero-ulp-exact?:     #t
+  telemetry-sink:      default-effect-handlers-telemetry-sink)
+
+(def +eh-slot-prompts+       0)
+(def +eh-slot-dispatches+    1)
+(def +eh-slot-resumes+       2)
+(def +eh-slot-aborts+        3)
+(def +eh-slot-double-rej+    4)
+(def +eh-slot-clones+        5)
+(def +eh-slot-barrier-rej+   6)
+(def +eh-slot-res-clones+    7)
+(def +eh-slot-res-drops+     8)
+(def +eh-slot-opaque+        9)
+(def +eh-slot-uncloneable+  10)
+(def +eh-slot-invalidations+ 11)
+(def +eh-slot-stale-rej+    12)
+(def +eh-slot-fast-abort+   13)
+(def +eh-slot-static+       14)
+
+(def (%eh-add! (slot : :fixnum) (delta : :fixnum)) => :void
+  (telemetry-sink-record-slot! default-effect-handlers-telemetry-sink slot delta)
+  (void))
+
+(def (%eh-sum (slot : :fixnum)) => :fixnum
+  (let-values (((_c s _mx _lv) (telemetry-sink-read-slot default-effect-handlers-telemetry-sink slot)))
+    s))
 
 (def (reset-effect-handler-metrics!) => :void
-  (fx-counter-set! %effect-prompts-installed 0)
-  (fx-counter-set! %effect-dispatches 0)
-  (fx-counter-set! %effect-resumes 0)
-  (fx-counter-set! %effect-aborts 0)
-  (fx-counter-set! %effect-double-rejected 0)
-  (fx-counter-set! %effect-multishot-clones 0)
-  (fx-counter-set! %effect-barrier-rejections 0)
-  (fx-counter-set! %effect-resource-clones 0)
-  (fx-counter-set! %effect-resource-drops 0)
-  (fx-counter-set! %effect-opaque-captures 0)
-  (fx-counter-set! %effect-uncloneable-rejections 0)
-  (fx-counter-set! %effect-invalidations 0)
-  (fx-counter-set! %effect-stale-resume-rejected 0)
-  (fx-counter-set! %effect-fast-abort-prompts 0)
-  (fx-counter-set! %effect-static-prompts 0)
+  (telemetry-sink-reset! default-effect-handlers-telemetry-sink)
   (void))
 
 (def (effect-handler-metrics)
-  (hash ("prompts_installed"      (fx-counter-ref %effect-prompts-installed))
-        ("effect_dispatches"      (fx-counter-ref %effect-dispatches))
-        ("effect_resumes"         (fx-counter-ref %effect-resumes))
-        ("effect_aborts"          (fx-counter-ref %effect-aborts))
-        ("double_resume_rejected" (fx-counter-ref %effect-double-rejected))
-        ("multishot_clones"       (fx-counter-ref %effect-multishot-clones))
-        ("barrier_rejections"     (fx-counter-ref %effect-barrier-rejections))
-        ("resource_clones"        (fx-counter-ref %effect-resource-clones))
-        ("resource_drops"         (fx-counter-ref %effect-resource-drops))
-        ("opaque_captures"        (fx-counter-ref %effect-opaque-captures))
-        ("uncloneable_rejections" (fx-counter-ref %effect-uncloneable-rejections))
-        ("invalidations"          (fx-counter-ref %effect-invalidations))
-        ("stale_resume_rejected"  (fx-counter-ref %effect-stale-resume-rejected))
-        ("fast_abort_prompts"     (fx-counter-ref %effect-fast-abort-prompts))
-        ("static_prompts"         (fx-counter-ref %effect-static-prompts))))
+  (hash ("prompts_installed"      (%eh-sum +eh-slot-prompts+))
+        ("effect_dispatches"      (%eh-sum +eh-slot-dispatches+))
+        ("effect_resumes"         (%eh-sum +eh-slot-resumes+))
+        ("effect_aborts"          (%eh-sum +eh-slot-aborts+))
+        ("double_resume_rejected" (%eh-sum +eh-slot-double-rej+))
+        ("multishot_clones"       (%eh-sum +eh-slot-clones+))
+        ("barrier_rejections"     (%eh-sum +eh-slot-barrier-rej+))
+        ("resource_clones"        (%eh-sum +eh-slot-res-clones+))
+        ("resource_drops"         (%eh-sum +eh-slot-res-drops+))
+        ("opaque_captures"        (%eh-sum +eh-slot-opaque+))
+        ("uncloneable_rejections" (%eh-sum +eh-slot-uncloneable+))
+        ("invalidations"          (%eh-sum +eh-slot-invalidations+))
+        ("stale_resume_rejected"  (%eh-sum +eh-slot-stale-rej+))
+        ("fast_abort_prompts"     (%eh-sum +eh-slot-fast-abort+))
+        ("static_prompts"         (%eh-sum +eh-slot-static+))))
 
 ;; Single-allocation atomic continuation record:
 ;;   `header`  : inline 60-bit atomic fixnum (`state:2|mode:1|dirty:1|gen:12|epoch:44`)
@@ -312,7 +335,7 @@
                          :fixnum)))
           (if (fx= prev cur)
             (begin
-              (fx-counter-add! %effect-invalidations 1)
+              (%eh-add! +eh-slot-invalidations+ 1)
               #t)
             (lp))))))))
 
@@ -352,13 +375,13 @@
                       :procedure)))
         (struct-atomic-set! effect-continuation ek promote #f release)
         (%detach-reg-link! ek)
-        (fx-counter-add! %effect-resumes 1)
+        (%eh-add! +eh-slot-resumes+ 1)
         (proc val)))
      ((eq? status 'invalidated)
-      (fx-counter-add! %effect-stale-resume-rejected 1)
+      (%eh-add! +eh-slot-stale-rej+ 1)
       'invalidated)
      (else
-      (fx-counter-add! %effect-double-rejected 1)
+      (%eh-add! +eh-slot-double-rej+ 1)
       'already-settled))))
 
 ;;; Atomically abort a pending continuation (clean OR invalidated: `PENDING -> ABORTED`),
@@ -371,11 +394,11 @@
         (struct-atomic-set! effect-continuation ek cont #f release)
         (struct-atomic-set! effect-continuation ek promote #f release)
         (%detach-reg-link! ek)
-        (fx-counter-add! %effect-aborts 1)
+        (%eh-add! +eh-slot-aborts+ 1)
         (let ((rs (effect-continuation-resources ek)))
           (when (pair? rs)
             (let ((nd (drop-continuation-resources! rs)))
-              (fx-counter-add! %effect-resource-drops nd))))
+              (%eh-add! +eh-slot-res-drops+ nd))))
         #t)
       #f)))
 
@@ -391,10 +414,10 @@
   (let-values (((status locked-w) (%claim-header! ek +EFFECT-K-CLONING+ #t)))
     (cond
      ((eq? status 'invalidated)
-      (fx-counter-add! %effect-stale-resume-rejected 1)
+      (%eh-add! +eh-slot-stale-rej+ 1)
       'invalidated)
      ((not (eq? status 'ok))
-      (fx-counter-add! %effect-double-rejected 1)
+      (%eh-add! +eh-slot-double-rej+ 1)
       'already-settled)
      (else
       (let* ((lw (:- locked-w :fixnum))
@@ -415,14 +438,14 @@
                                        (cont-word-promote-pending lw orig-mode)
                                        release)
                 (when (continuation-clone-error? e)
-                  (fx-counter-add! %effect-uncloneable-rejections 1))))
+                  (%eh-add! +eh-slot-uncloneable+ 1))))
             (prev-eh e))
           (lambda ()
             ;; 1. Fail-closed linear check + clone resources BEFORE promoting continuation!
             (when (pair? rs)
               (let ((nc (clone-continuation-resources! rs)))
                 (set! cloned-rs? #t)
-                (fx-counter-add! %effect-resource-clones nc)))
+                (%eh-add! +eh-slot-res-clones+ nc)))
             ;; 2. Promote native `:std/control` continuation to COW multi-shot.
             (let ((promote-fn (struct-atomic-ref effect-continuation ek promote acquire))
                   (proc       (:- (struct-atomic-ref effect-continuation ek cont acquire)
@@ -436,7 +459,7 @@
                      (lnk     (struct-atomic-ref effect-continuation ek reg-link acquire)))
                 (when (pair? lnk)
                   (park-effect-k! (:- (car lnk) continuation-registry) dup (%current-branch-id)))
-                (fx-counter-add! %effect-multishot-clones 1)
+                (%eh-add! +eh-slot-clones+ 1)
                 ;; 4. Release `CLONING -> PENDING(mode=MULTI-SHOT, gen+1)` (`release` fence!).
                 (struct-atomic-fx-set! effect-continuation ek header
                                        (cont-word-promote-pending lw +CONT-MODE-MULTI-SHOT+)
@@ -531,20 +554,20 @@
 (def (%assert-no-commit-barrier-crossed! tok (op : :symbol) (tag : :symbol)) => :void
   (let ((reason (find-crossed-commit-barrier tok)))
     (when reason
-      (fx-counter-add! %effect-barrier-rejections 1)
+      (%eh-add! +eh-slot-barrier-rej+ 1)
       (raise (make-commit-barrier-error (:- reason :symbol) op tag))))
   (void))
 
 (def (%invoke-tail-handler (th : tail-effect-handler) payload outer-frames)
-  (fx-counter-add! %effect-dispatches 1)
+  (%eh-add! +eh-slot-dispatches+ 1)
   (let ((res (parameterize ((%active-effect-stack outer-frames))
                ((tail-effect-handler-fn th) payload))))
-    (fx-counter-add! %effect-resumes 1)
+    (%eh-add! +eh-slot-resumes+ 1)
     res))
 
 (def (%invoke-abort-handler tok (tag : :symbol) (ah : abort-effect-handler) payload)
   (%assert-no-commit-barrier-crossed! tok 'abort tag)
-  (fx-counter-add! %effect-dispatches 1)
+  (%eh-add! +eh-slot-dispatches+ 1)
   (raise (make-%abort-effect-escape tok payload ah)))
 
 (def (%invoke-shift-handler tok (tag : :symbol) handler payload)
@@ -556,7 +579,7 @@
          (resources (capture-continuation-resources tok))
          (demand    (capture-frame-demand-descriptor tok resources)))
     (when (frame-demand-descriptor-opaque-top? demand)
-      (fx-counter-add! %effect-opaque-captures 1))
+      (%eh-add! +eh-slot-opaque+ 1))
     (shift-one-shot-to-control-prompt
       tok
       (lambda (k promote-fn)
@@ -574,9 +597,9 @@
                                 (thunk : :procedure)
                                 (prompt-name : :symbol := 'kont-effect-prompt)
                                 (from-static? : :boolean := #f))
-  (fx-counter-add! %effect-prompts-installed 1)
+  (%eh-add! +eh-slot-prompts+ 1)
   (when from-static?
-    (fx-counter-add! %effect-static-prompts 1))
+    (%eh-add! +eh-slot-static+ 1))
   (cond
    ((eq? kind 'tail)
     (parameterize ((%active-effect-stack
@@ -586,7 +609,7 @@
     ;; Delimited `call-with-control-prompt` (NOT `with-catch`!) so a `'fast-abort`
     ;; nested inside a resumed multi-shot outer continuation NEVER time-travels
     ;; back to the dead original call site (`ContinuationEpochHeaderSafety.lean` Thm 8).
-    (fx-counter-add! %effect-fast-abort-prompts 1)
+    (%eh-add! +eh-slot-fast-abort+ 1)
     (let ((abort-tok (make-prompt-token prompt-name)))
       (call-with-control-prompt
         abort-tok
@@ -607,7 +630,7 @@
         (lambda (msg)
           (cond
            ((%abort-effect-escape? msg)
-            (fx-counter-add! %effect-aborts 1)
+            (%eh-add! +eh-slot-aborts+ 1)
             ((abort-effect-handler-fn (%abort-effect-escape-handler msg))
              (%abort-effect-escape-payload msg)))
            ((%rethrow-effect-escape? msg)
@@ -640,7 +663,7 @@
         (lambda (msg)
           (cond
            ((%abort-effect-escape? msg)
-            (fx-counter-add! %effect-aborts 1)
+            (%eh-add! +eh-slot-aborts+ 1)
             ((abort-effect-handler-fn (%abort-effect-escape-handler msg))
              (%abort-effect-escape-payload msg)))
            ((%rethrow-effect-escape? msg)
@@ -660,7 +683,7 @@
                    (ek         (make-effect-continuation hdr k promote-fn resources demand #f)))
               (when (continuation-registry? cap-reg)
                 (park-effect-k! cap-reg ek cap-br 0 3 cap-kt))
-              (fx-counter-add! %effect-dispatches 1)
+              (%eh-add! +eh-slot-dispatches+ 1)
               (handler payload ek))))))))))
 
 (def (with-effect-handlers (handler-table :~ hash-table?)

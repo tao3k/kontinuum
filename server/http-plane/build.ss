@@ -50,6 +50,7 @@
         "emmu-unified-serving-plane"
         "epistemic-wire-codec"
         "epistemic-short-circuit-adapter"
+        "turn-span-compiler"
         "decision-collapse-coordinator"
         "decision-head-runtime"
         "decision-head-eval"

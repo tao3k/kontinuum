@@ -8,6 +8,7 @@
   (.o spec:
       '("effect-syntax"
         "effect-handlers"
+        "serving-effects"
         "oopp-effect-handlers"
         "oopp-hybrid-wave-effects"
         "continuation-demand-ascent"

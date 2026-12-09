@@ -23,27 +23,8 @@
 
 (export
   ;; Native `:std/interface` O(1) vtable contracts
-  LeaseLedgerIface
-  LeaseLedgerIface?
-  is-LeaseLedgerIface?
-  LeaseLedgerIface-acquire!
-  LeaseLedgerIface-release!
-  LeaseLedgerIface-hibernate!
-  LeaseLedgerIface-rehydrate!
-  LeaseLedgerIface-conserved?
-  LeaseLedgerIface-total-vector
-  LeaseLedgerIface-free-vector
-  LeaseLedgerIface-leased-vector
-  LeaseLedgerIface-active-count
-  LeaseLedgerIface-policy-epoch
-  LeaseLedgerIface-bump-epoch!
-  LeaseLedgerIface-close!
-
-  LeasePolicyIface
-  LeasePolicyIface?
-  is-LeasePolicyIface?
-  LeasePolicyIface-policy-name
-  LeasePolicyIface-admit?
+  (interface-out LeaseLedgerIface)
+  (interface-out LeasePolicyIface)
 
   ;; Sealed value records
   (struct-out lease-handle)

@@ -36,4 +36,5 @@
         "epistemic-mmu-expert-vm"
         "expert-mesh-directory"
         "expert-raw-slab-lane"
-        "residency-mesh-bridge")))
+        "residency-mesh-bridge"
+        "span-serving-actor")))

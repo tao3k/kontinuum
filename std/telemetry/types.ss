@@ -15,19 +15,8 @@
         "../contracts/types.ss")
 
 (export
-  TelemetrySinkIface
-  TelemetrySinkIface?
-  is-TelemetrySinkIface?
-  TelemetrySinkIface-record-sample!
-  TelemetrySinkIface-record-slot!
-  TelemetrySinkIface-slot-count
-  TelemetrySinkIface-snapshot
-
-  MetricCollectorIface
-  MetricCollectorIface?
-  is-MetricCollectorIface?
-  MetricCollectorIface-collect-entries
-  MetricCollectorIface-prometheus-lines
+  (interface-out TelemetrySinkIface)
+  (interface-out MetricCollectorIface)
 
   (struct-out metric-entry)
   MetricEntryType
@@ -103,6 +92,7 @@
                              record-sample!: [(.cc Function. inputs: [TelemetrySinkType Symbol Integer] outputs: [Unit])]
                              read-slot: [(.cc Function. inputs: [TelemetrySinkType NonNegativeInt]
                                                outputs: [Integer Integer Integer Integer])]
+                             reset!: [(.cc Function. inputs: [TelemetrySinkType] outputs: [Unit])]
                              snapshot: [(.cc Function. inputs: [TelemetrySinkType] outputs: [(List MetricEntryType)])]
                              snapshot->alist: [(.cc Function. inputs: [TelemetrySinkType] outputs: [(List MetricAlistEntryType)])]
                              prometheus-lines: [(.cc Function. inputs: [TelemetrySinkType] outputs: [(List String)])])

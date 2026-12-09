@@ -52,6 +52,7 @@
         :tao3k/kontinuum/server/continuation-plane/continuation-vm
         :tao3k/kontinuum/server/http-plane/metrics-routes
         :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
+        :tao3k/kontinuum/server/http-plane/turn-span-compiler
         :tao3k/kontinuum/server/http-plane/decision-head-adapter
         :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
         :tao3k/kontinuum/server/scheduler-plane/scheduler-core
@@ -344,34 +345,36 @@
                                         spec-w spec-b ad-cut verify-logits? eff-disable-sharing?
                                         tool-spec rf-spec cdfa dfa-owned? contract-dig stop-seqs include-usage? sampling prio-boost scope))
                                      (else
-                                      (if (and (fx= n-choices 1)
-                                               (try-serve-epistemic-short-circuit!
-                                                 resp is-chat? stream? req-id s.model-name
-                                                 prompt-str contract-dig
-                                                 (sampling-params-temperature sampling)
-                                                 n-choices contaminated? eff-obj))
-                                        (begin
-                                          (when enable-thinking? (detach-req-ascent-think-stream! req-id))
-                                          (destroy-owned-dfa! cdfa dfa-owned?))
-                                        (begin
-                                          (set! dfa-handed-off? #t)
-                                          (if (fx> n-choices 1)
-                                            (submit-and-serve-multi!
-                                              s resp is-chat? req-id prompt-str max-toks stream? n-choices
-                                              ban-substr eff-sid eff-ttl timeout-ms c4-receipt
-                                              live-prod-key spec-w spec-b ad-cut verify-logits?
-                                              eff-disable-sharing? tool-spec rf-spec cdfa dfa-owned?
-                                              stop-seqs include-usage? sampling prio-boost scope)
-                                            (submit-and-serve!
-                                              s resp is-chat? req-id prompt-str max-toks stream?
-                                              ban-substr eff-sid eff-ttl timeout-ms contract c4-receipt
-                                              live-prod-key spec-w spec-b ad-cut verify-logits?
-                                              eff-disable-sharing? tool-spec rf-spec cdfa dfa-owned?
-                                              stop-seqs include-usage? sampling prio-boost scope
-                                              (make-epistemic-l2-distill-callback
-                                                prompt-str contract-dig
-                                                (sampling-params-temperature sampling)
-                                                n-choices contaminated? eff-obj))))))))))))))))))))))))
+                                      (let-values (((span-served? _span-plan _span-sig)
+                                                    (try-serve-openai-span-fast-path!
+                                                      resp is-chat? stream? req-id s.model-name
+                                                      prompt-str contract-dig
+                                                      (sampling-params-temperature sampling)
+                                                      n-choices contaminated? enable-thinking?
+                                                      eff-obj (fx= (c-kont-model-state-kind s.model) 2))))
+                                        (if span-served?
+                                          (begin
+                                            (when enable-thinking? (detach-req-ascent-think-stream! req-id))
+                                            (destroy-owned-dfa! cdfa dfa-owned?))
+                                          (begin
+                                            (set! dfa-handed-off? #t)
+                                            (if (fx> n-choices 1)
+                                              (submit-and-serve-multi!
+                                                s resp is-chat? req-id prompt-str max-toks stream? n-choices
+                                                ban-substr eff-sid eff-ttl timeout-ms c4-receipt
+                                                live-prod-key spec-w spec-b ad-cut verify-logits?
+                                                eff-disable-sharing? tool-spec rf-spec cdfa dfa-owned?
+                                                stop-seqs include-usage? sampling prio-boost scope)
+                                              (submit-and-serve!
+                                                s resp is-chat? req-id prompt-str max-toks stream?
+                                                ban-substr eff-sid eff-ttl timeout-ms contract c4-receipt
+                                                live-prod-key spec-w spec-b ad-cut verify-logits?
+                                                eff-disable-sharing? tool-spec rf-spec cdfa dfa-owned?
+                                                stop-seqs include-usage? sampling prio-boost scope
+                                                (make-epistemic-l2-distill-callback
+                                                  prompt-str contract-dig
+                                                  (sampling-params-temperature sampling)
+                                                  n-choices contaminated? eff-obj)))))))))))))))))))))))))
 
     (new-static-mux
       path: (assert-admitted-server-route! "/health") (new-closure-handler handle-health)
