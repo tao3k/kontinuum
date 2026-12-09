@@ -13,10 +13,13 @@
 ;;;     strictly through `MemoryFloorGovernor` admission BEFORE allocating a second
 ;;;     Metal session; fails closed cleanly without OOM/swap thrash when host RAM
 ;;;     or the 5 GiB floor cannot safely co-host two models.
-;;; Strictly ZERO direct C/FFI imports, ZERO raw `mutex-lock!`, ZERO `:t`/`Any`.
+;;; Strictly ZERO direct C/FFI imports, ZERO unguarded mutex locks, ZERO `:t`/`Any`.
 
-(import :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
+(import :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
+        :tao3k/kontinuum/runtime/residency/stratum-lazy-loader
+        :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
         :tao3k/kontinuum/runtime/residency-guard/dual-track-residency-plan
+        :tao3k/kontinuum/runtime/residency-guard/single-active-track-switcher
         :tao3k/kontinuum/runtime/emmu-kv/delc-graph-session
         :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/http-plane/decision-head-runtime
@@ -24,12 +27,15 @@
 
 (export (struct-out single-machine-residency-binding)
         bootstrap-single-machine-residency!
+        attach-primary-moe-lazy-residency!
         admit-and-install-aux-decision-track!
         admit-external-draft-track!
         shutdown-single-machine-residency!)
 
 (defstruct single-machine-residency-binding
   (floor-gov
+   track-switcher
+   lazy-handle
    (host-total-mib  : :fixnum)
    (host-avail-mib  : :fixnum)
    (host-pressure   : :symbol)
@@ -59,21 +65,53 @@
   (let-values (((fg reason host-tot host-avail host-pres)
                 (make-host-probed-memory-floor-governor requested-budget-mib)))
     (if (not (memory-floor-gov? fg))
-      (make-single-machine-residency-binding #f host-tot host-avail host-pres #f reason #f 'unmounted)
+      (make-single-machine-residency-binding #f #f #f host-tot host-avail host-pres #f reason #f 'unmounted)
       (let* ((eff-fl   (memory-floor-gov-effective-floor-mib fg))
              (mmap-mib (fxmax 64 (quotient (+ (max 0 mmap-bytes) (* 1024 1024) -1) (* 1024 1024))))
              (pri-spec (derive-streaming-model-floor-spec
                          'primary-gen mmap-mib arena-and-ssm-mib n-layers rolling-cold-layers eff-fl))
              (verdict  (floor-governor-admit-model! fg pri-spec))
-             (ok?      (floor-admission-verdict-admitted? verdict)))
+             (ok?      (floor-admission-verdict-admitted? verdict))
+             (sw       (make-single-active-track-switcher fg)))
         (when (and ok? (procedure? evict-slices-fn))
           (floor-governor-register-model-actuator! fg 'primary-gen evict-slices-fn: evict-slices-fn))
+        (when ok?
+          (track-switcher-register-track!
+            sw 'primary-gen 'primary
+            (lambda ()
+              (when (procedure? evict-slices-fn) (evict-slices-fn eff-fl))
+              #t)
+            (lambda () #t)
+            (and (procedure? evict-slices-fn) (lambda () (evict-slices-fn eff-fl)))
+            #t))
         (floor-governor-install-process-default! fg)
         (memory-governor-attach-floor-governor! fg)
         (delc-session-attach-floor-governor! fg 'delc-session)
         (make-single-machine-residency-binding
-          fg host-tot host-avail host-pres ok?
+          fg sw #f host-tot host-avail host-pres ok?
           (floor-admission-verdict-reason verdict) #f 'unmounted)))))
+
+;; Attach a C4-linearized `:clan/poo` `ResidencyStratum.` lazy expert loader to a live MoE model
+;; backed by multi-shard GGUF extents and bounded strictly by `MemoryFloorGovernor`'s floor (`RT-71`).
+(def (attach-primary-moe-lazy-residency! (binding : single-machine-residency-binding)
+                                         model
+                                         (rolling-window-layers : :fixnum := 0))
+  (let ((fg (single-machine-residency-binding-floor-gov binding))
+        (ne (if model (c-kont-model-n-routed-experts model) 0)))
+    (if (or (not (memory-floor-gov? fg)) (fx<= ne 0))
+      #f
+      (with-catch
+        (lambda (_e) #f)
+        (lambda ()
+          (let* ((nl      (fxmax 1 (c-kont-model-n-layers model)))
+                 (tk      (fxmax 1 (fxmin ne (c-kont-model-n-experts-per-tok model))))
+                 (stratum (build-model-expert-stratum nl ne tk))
+                 (usable  (* (memory-floor-gov-effective-floor-mib fg) 1048576))
+                 (lh      (c4-model-lazy-attach-stratum! model stratum usable rolling-window-layers 1 2)))
+            (when (c4-lazy-handle? lh)
+              (c4-lazy-handle-bootstrap-floor! lh)
+              (set! (single-machine-residency-binding-lazy-handle binding) lh))
+            lh))))))
 
 ;; Gate `install-live-decision-head-runtime!` strictly through `MemoryFloorGovernor`.
 ;; Returns `(values rt-or-#f admitted? reason)`.
@@ -135,7 +173,14 @@
 
 (def (shutdown-single-machine-residency! binding) => :void
   (when (single-machine-residency-binding? binding)
-    (let ((fg (single-machine-residency-binding-floor-gov binding)))
+    (let ((fg (single-machine-residency-binding-floor-gov binding))
+          (sw (single-machine-residency-binding-track-switcher binding))
+          (lh (single-machine-residency-binding-lazy-handle binding)))
+      (when (track-switch-coordinator? sw)
+        (track-switcher-close! sw))
+      (when (c4-lazy-handle? lh)
+        (c4-lazy-handle-destroy! lh)
+        (set! (single-machine-residency-binding-lazy-handle binding) #f))
       (decision-head-runtime-attach-floor-governor! #f)
       (delc-session-attach-floor-governor! #f)
       (memory-governor-attach-floor-governor! #f)

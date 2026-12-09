@@ -14,12 +14,13 @@
 ;;;     and GGUF 3-segment `(gate, up, down)` physical extent index.
 ;;;   - Export & rehydration use built-in `:std/encoding/json` + `path-expand`.
 
-(import
+(import :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/lazy-overclock
         :tao3k/kontinuum/runtime/emmu-kv/lazy-model-extents
         (only-in :clan/poo/object .def .o .@ .call .mix)
         (only-in :tao3k/kontinuum/runtime/emmu-kv/still-arena-ops still-arena-copy-u8)
         :tao3k/kontinuum/runtime/residency/stratum-lazy-exporter
+        :tao3k/kontinuum/runtime/residency/expert-mixin
         (only-in :tao3k/kontinuum/profiles/inference/headroom-overclock
                  headroom-overclock-desc
                  make-headroom-overclock-desc
@@ -52,6 +53,9 @@
         ResidencyStratum.
         stratum-append-floor
         stratum-prepend-dynamic
+        make-floor-expert-mixin
+        make-dynamic-expert-mixin
+        build-model-expert-stratum
         LazyLoaderProto.
         LazyExporterProto.
         HeadroomGovernorProto.
@@ -60,6 +64,7 @@
         make-model-headroom-governor-proto
         c4-lazy-handle
         c4-lazy-handle?
+        c4-lazy-handle-ctx
         c4-lazy-handle-load-order
         c4-lazy-handle-unload-order
         c4-lazy-handle-create
@@ -96,6 +101,12 @@
         c4-lazy-handle-import-expert-from-addr!
         c4-lazy-handle-export-expert-slab-u8
         c4-lazy-handle-import-expert-slab-u8!
+        c4-lazy-handle-hot-reload-expert!
+        c4-lazy-handle-expert-reload-gen
+        c4-lazy-handle-mix-expert!
+        c4-lazy-handle-remove-mix-expert!
+        c4-lazy-handle-pop-weakest-expert!
+        c4-lazy-handle-current-proto
         c4-lazy-handle-hot-slab-metal-nocopy?
         c4-lazy-handle-set-cooldown-epochs!
         c4-lazy-handle-cooldown-epochs
@@ -136,21 +147,18 @@
 
 (def (%register-attached-ctx! model ctx)
   (when model
-    (mutex-lock! *attached-lazy-mu*)
-    (hash-put! *attached-lazy-map* model ctx)
-    (mutex-unlock! *attached-lazy-mu*)))
+    (with-owned-mutex-wait *attached-lazy-mu*
+      (hash-put! *attached-lazy-map* model ctx))))
 
 (def (%unregister-attached-ctx! model)
   (when model
-    (mutex-lock! *attached-lazy-mu*)
-    (hash-remove! *attached-lazy-map* model)
-    (mutex-unlock! *attached-lazy-mu*)))
+    (with-owned-mutex-wait *attached-lazy-mu*
+      (hash-remove! *attached-lazy-map* model))))
 
 (register-lazy-wave-hook!
   (lambda (model backend-name)
-    (mutex-lock! *attached-lazy-mu*)
-    (let ((ctx (hash-ref *attached-lazy-map* model #f)))
-      (mutex-unlock! *attached-lazy-mu*)
+    (let ((ctx (with-owned-mutex-wait *attached-lazy-mu*
+                 (hash-ref *attached-lazy-map* model #f))))
       (when ctx
         (lazy-model-record-wave! ctx backend-name)))))
 
@@ -209,8 +217,10 @@
                     (%index-stratum-specs!
                       load-specs unload-specs
                       (lambda (l e r) (lazy-set-c4-rank! ctx l e r)))))
-        (make-c4-lazy-handle ctx #f stbl slot->id
-                             (map car load-specs) (map car unload-specs))))))
+        (expert-mixin-chain-attach!
+          (make-c4-lazy-handle ctx #f stbl slot->id
+                               (map car load-specs) (map car unload-specs))
+          stratum-proto)))))
 
 (def (c4-lazy-handle-create-from-desc (desc : headroom-overclock-desc)
                                       stratum-proto
@@ -278,8 +288,10 @@
                   (%index-stratum-specs!
                     load-specs unload-specs
                     (lambda (l e r) (lazy-set-c4-rank! ctx l e r)))))
-      (make-c4-lazy-handle ctx model stbl slot->id
-                           (map car load-specs) (map car unload-specs)))))
+      (expert-mixin-chain-attach!
+        (make-c4-lazy-handle ctx model stbl slot->id
+                             (map car load-specs) (map car unload-specs))
+        stratum-proto))))
 
 (def (%lookup-spec (h : c4-lazy-handle) (id : :symbol))
   (let ((sp (hash-get (c4-lazy-handle-spec-tbl h) id)))
@@ -455,6 +467,59 @@
     (lazy-model-import-slab-u8!
       (c4-lazy-handle-ctx h) (list-ref sp 1) (list-ref sp 2) src-u8 src-len expected-digest)))
 
+(def (c4-lazy-handle-current-proto (h : c4-lazy-handle))
+  (let ((ch (expert-mixin-chain-lookup h)))
+    (and ch (expert-mixin-chain-proto ch))))
+
+(def (c4-lazy-handle-mix-expert! (h : c4-lazy-handle) (id : :symbol)
+                                 (layer : :fixnum) (expert : :fixnum)
+                                 (digest : :string := "dynamic"))
+  (let ((ch (expert-mixin-chain-lookup h)))
+    (if (not ch)
+      (values 'no-chain #f)
+      (let-values (((st proto) (expert-mixin-chain-mix! ch id layer expert digest (c4-lazy-handle-ctx h))))
+        (when (eq? st 'mixed)
+          (hash-put! (c4-lazy-handle-spec-tbl h) id (list id layer expert #f digest))
+          (hash-put! (c4-lazy-handle-slot->id h) (cons layer expert) id)
+          (set! (c4-lazy-handle-load-order h) (expert-mixin-chain-load-ids ch))
+          (set! (c4-lazy-handle-unload-order h) (expert-mixin-chain-unload-ids ch))
+          (lazy-load-expert! (c4-lazy-handle-ctx h) layer expert))
+        (values st proto)))))
+
+(def (c4-lazy-handle-remove-mix-expert! (h : c4-lazy-handle) (id : :symbol))
+  (let ((ch (expert-mixin-chain-lookup h)))
+    (if (not ch)
+      (values 'no-chain #f)
+      (let-values (((st removed _proto) (expert-mixin-chain-remove-mix! ch id (c4-lazy-handle-ctx h))))
+        (when (eq? st 'removed)
+          (set! (c4-lazy-handle-load-order h) (expert-mixin-chain-load-ids ch))
+          (set! (c4-lazy-handle-unload-order h) (expert-mixin-chain-unload-ids ch)))
+        (values st removed)))))
+
+(def (c4-lazy-handle-pop-weakest-expert! (h : c4-lazy-handle))
+  (let ((ch (expert-mixin-chain-lookup h)))
+    (if (not ch)
+      (values 'no-chain #f)
+      (let-values (((st removed _proto) (expert-mixin-chain-pop-weakest-unpinned! ch (c4-lazy-handle-ctx h))))
+        (when (eq? st 'removed)
+          (set! (c4-lazy-handle-load-order h) (expert-mixin-chain-load-ids ch))
+          (set! (c4-lazy-handle-unload-order h) (expert-mixin-chain-unload-ids ch)))
+        (values st removed)))))
+
+(def (c4-lazy-handle-hot-reload-expert! (h : c4-lazy-handle) (id : :symbol)
+                                        (new-u8 : :u8vector)
+                                        (new-len : :integer)
+                                        (expected-digest : :integer)
+                                        (evict-c4-weak? : :boolean := #t))
+  (let ((sp (%lookup-spec h id)))
+    (lazy-model-hot-reload-expert-slab!
+      (c4-lazy-handle-ctx h) (list-ref sp 1) (list-ref sp 2)
+      new-u8 new-len expected-digest evict-c4-weak?)))
+
+(def (c4-lazy-handle-expert-reload-gen (h : c4-lazy-handle) (id : :symbol)) => :integer
+  (let ((sp (%lookup-spec h id)))
+    (lazy-model-expert-reload-gen (c4-lazy-handle-ctx h) (list-ref sp 1) (list-ref sp 2))))
+
 (def (c4-lazy-handle-hot-slab-metal-nocopy? (h : c4-lazy-handle) (id : :symbol)) => :boolean
   (let* ((sp  (%lookup-spec h id))
          (ctx (c4-lazy-handle-ctx h))
@@ -605,6 +670,14 @@
   .hot-pool-resident?:       (lambda (id) (c4-lazy-handle-in-hot-pool? (.@ self handle) id))
   .sync-overclock-actuators!: (lambda () (c4-lazy-handle-sync-hot-pool! (.@ self handle)))
   .verify-hot-pool-0ulp:     (lambda () (c4-lazy-handle-verify-hot-pool-0ulp? (.@ self handle)))
+  .hot-reload-expert!:       (lambda (id new-u8 new-len expected-digest)
+                               (c4-lazy-handle-hot-reload-expert! (.@ self handle) id new-u8 new-len expected-digest))
+  .expert-reload-gen:        (lambda (id) (c4-lazy-handle-expert-reload-gen (.@ self handle) id))
+  .mix-expert!:              (lambda (id layer expert (digest "dynamic"))
+                               (c4-lazy-handle-mix-expert! (.@ self handle) id layer expert digest))
+  .remove-mix-expert!:       (lambda (id) (c4-lazy-handle-remove-mix-expert! (.@ self handle) id))
+  .pop-weakest-expert!:      (lambda () (c4-lazy-handle-pop-weakest-expert! (.@ self handle)))
+  .current-proto:            (lambda () (c4-lazy-handle-current-proto (.@ self handle)))
   .telemetry:                (lambda () (c4-lazy-handle-telemetry (.@ self handle)))
   .actuator-plan:    (lambda (per-exp-bytes kv-slab-bytes)
                        (c4-lazy-handle-actuator-plan (.@ self handle) per-exp-bytes kv-slab-bytes))

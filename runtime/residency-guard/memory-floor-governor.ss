@@ -44,6 +44,7 @@
         floor-governor-register-overclock-pool!
         floor-governor-register-model-actuator!
         floor-governor-model-state
+        floor-governor-model-borrows
         floor-governor-acquire-wave-borrow!
         floor-governor-release-wave-borrow!
         floor-governor-admit-allowed?
@@ -207,6 +208,15 @@
             (let ((ent (hash-get (memory-floor-gov-models-tbl gov) model-id)))
               (if ent (%model-entry-state ent) 'unmounted))))
         :symbol)))
+
+(def (floor-governor-model-borrows (gov : memory-floor-gov) (model-id : :symbol)) => :fixnum
+  (if (floor-governor-closed? gov)
+    0
+    (:- (%with-floor-lock gov
+          (lambda ()
+            (let ((ent (hash-get (memory-floor-gov-models-tbl gov) model-id)))
+              (if ent (%model-entry-in-flight-borrows ent) 0))))
+        :fixnum)))
 
 ;;; =========================================================================
 ;;; 3. DELC-GraphKV Slabs, Overclock Pools & RAII Wave-Borrow Pinning

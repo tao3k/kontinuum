@@ -18,7 +18,8 @@
         ./fixtures/adversarial-closure/cases/bitemporal-evidence-lineage-audit-mesh-quota
         ./fixtures/adversarial-closure/cases/causal-ir-think-mcone-proof-serving-span
         ./fixtures/adversarial-closure/cases/federated-evolution-capacity-champion-wire-gossip
-        ./fixtures/adversarial-closure/cases/single-machine-dual-track-residency)
+        ./fixtures/adversarial-closure/cases/single-machine-dual-track-residency
+        ./fixtures/adversarial-closure/cases/lazy-expert-hot-reload-and-single-active-switch)
 
 (export adversarial-closure-suite-test)
 
@@ -44,7 +45,9 @@
     (cons 'federated-evolution-capacity-champion-wire-gossip-test
           federated-evolution-capacity-champion-wire-gossip-test)
     (cons 'single-machine-dual-track-residency-test
-          single-machine-dual-track-residency-test)))
+          single-machine-dual-track-residency-test)
+    (cons 'lazy-expert-hot-reload-and-single-active-switch-test
+          lazy-expert-hot-reload-and-single-active-switch-test)))
 
 (def (%field-ref fields key)
   (let ((entry (assq key fields)))

@@ -176,60 +176,77 @@
                                     (.@ self page-size))
          '()))))
 
-;; Build a complete `LayerSliceExtentTable.` from a GGUF file path and `n-layers`.
-;; Runs at `c-kont-model-load` time BEFORE the caller can unlink temporary files.
+;; Build a complete `LayerSliceExtentTable.` from a single- or multi-shard GGUF
+;; path/dir and `n-layers` (`RT-70`: sums distinct cold-tail pages across ALL shards).
 (def (build-layer-slice-extents fpath (nl : :fixnum) (page-size +default-page-size+))
   (let ((idx (gguf-index-model-extents fpath)))
     (if (or (not idx) (fx<= nl 0))
       #f
       (let* ((fsize   (hash-ref idx "file_size" 0))
              (tensors (hash-ref idx "tensors" #f))
+             (shards  (hash-ref idx "shards" #f))
              (psz     (max 4096 page-size))
-             (n-pages (quotient (+ fsize (- psz 1)) psz)))
-        (if (or (not tensors) (<= fsize 0) (<= n-pages 0) (> n-pages 16777216))
-          #f
-          (let ((page-dist (make-u16vector n-pages 0))
-                (llo-v     (make-vector nl fsize))
-                (lhi-v     (make-vector nl 0))
-                (globs     '()))
-            (hash-for-each
-              (lambda (tname info)
-                (let ((off (vector-ref info 0))
-                      (len (vector-ref info 1)))
-                  (when (> len 0)
-                    (let ((li (%parse-layer-prefix tname)))
-                      (if (and li (fx>= li 0) (fx< li nl))
-                        (let ((dist (fx- nl li)))
-                          (when (< off (vector-ref llo-v li))
-                            (vector-set! llo-v li off))
-                          (when (> (+ off len) (vector-ref lhi-v li))
-                            (vector-set! lhi-v li (+ off len)))
-                          (%mark-page-dist! page-dist n-pages psz fsize off len dist))
-                        (begin
-                          (set! globs (cons (cons off (+ off len)) globs))
-                          (%mark-page-dist! page-dist n-pages psz fsize off len +global-page-tag+)))))))
-              tensors)
-            ;; Exact distinct-page prefix sums `cold-tail[1..n-layers]`
-            (let ((pref (make-vector (fx+ nl 1) 0)))
-              (let plp ((pg 0))
-                (when (< pg n-pages)
-                  (let ((d (u16vector-ref page-dist pg)))
-                    (when (and (fx>= d 1) (fx<= d nl))
-                      (vector-set! pref d (+ (vector-ref pref d) psz))))
-                  (plp (+ pg 1))))
-              (let slp ((d 1))
-                (when (fx<= d nl)
-                  (vector-set! pref d (+ (vector-ref pref d) (vector-ref pref (fx- d 1))))
-                  (slp (fx+ d 1))))
-              (.o (:: @ LayerSliceExtentTable.)
-                  path:            fpath
-                  file-size:       fsize
-                  page-size:       psz
-                  n-layers:        nl
-                  layer-lo:        llo-v
-                  layer-hi:        lhi-v
-                  globals:         globs
-                  cold-tail-bytes: pref))))))))
+             (nsh     (if (vector? shards) (vector-length shards) 1))
+             (s-offs  (make-vector nsh 0))
+             (s-sizes (make-vector nsh fsize)))
+        (when (vector? shards)
+          (let slp ((i 0 :- :fixnum) (acc 0))
+            (when (fx< i nsh)
+              (let* ((sz   (vector-ref (vector-ref shards i) 1))
+                     (al-s (* (quotient (+ sz (- psz 1)) psz) psz)))
+                (vector-set! s-offs i acc)
+                (vector-set! s-sizes i sz)
+                (slp (fx+ i 1) (+ acc al-s))))))
+        (let* ((v-size  (if (and (vector? shards) (fx> nsh 1))
+                          (+ (vector-ref s-offs (fx- nsh 1))
+                             (vector-ref s-sizes (fx- nsh 1)))
+                          fsize))
+               (n-pages (quotient (+ v-size (- psz 1)) psz)))
+          (if (or (not tensors) (<= v-size 0) (<= n-pages 0) (> n-pages 16777216))
+            #f
+            (let ((page-dist (make-u16vector n-pages 0))
+                  (llo-v     (make-vector nl v-size))
+                  (lhi-v     (make-vector nl 0))
+                  (globs     '()))
+              (hash-for-each
+                (lambda (tname info)
+                  (let* ((si  (if (>= (vector-length info) 5) (vector-ref info 4) 0))
+                         (off (+ (if (fx< si nsh) (vector-ref s-offs si) 0) (vector-ref info 0)))
+                         (len (vector-ref info 1)))
+                    (when (> len 0)
+                      (let ((li (%parse-layer-prefix tname)))
+                        (if (and li (fx>= li 0) (fx< li nl))
+                          (let ((dist (fx- nl li)))
+                            (when (< off (vector-ref llo-v li))
+                              (vector-set! llo-v li off))
+                            (when (> (+ off len) (vector-ref lhi-v li))
+                              (vector-set! lhi-v li (+ off len)))
+                            (%mark-page-dist! page-dist n-pages psz v-size off len dist))
+                          (begin
+                            (set! globs (cons (cons off (+ off len)) globs))
+                            (%mark-page-dist! page-dist n-pages psz v-size off len +global-page-tag+)))))))
+                tensors)
+              ;; Exact distinct-page prefix sums `cold-tail[1..n-layers]` across all shards
+              (let ((pref (make-vector (fx+ nl 1) 0)))
+                (let plp ((pg 0))
+                  (when (< pg n-pages)
+                    (let ((d (u16vector-ref page-dist pg)))
+                      (when (and (fx>= d 1) (fx<= d nl))
+                        (vector-set! pref d (+ (vector-ref pref d) psz))))
+                    (plp (+ pg 1))))
+                (let slp ((d 1))
+                  (when (fx<= d nl)
+                    (vector-set! pref d (+ (vector-ref pref d) (vector-ref pref (fx- d 1))))
+                    (slp (fx+ d 1))))
+                (.o (:: @ LayerSliceExtentTable.)
+                    path:            (hash-ref idx "path" fpath)
+                    file-size:       v-size
+                    page-size:       psz
+                    n-layers:        nl
+                    layer-lo:        llo-v
+                    layer-hi:        lhi-v
+                    globals:         globs
+                    cold-tail-bytes: pref)))))))))
 
 (def (layer-extents-cold-tail-bytes tbl (tail-layers : :fixnum))
   (if tbl (.call tbl .cold-tail-bytes tail-layers) 0))

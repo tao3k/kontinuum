@@ -10,7 +10,8 @@
 ;;; extents at `c-kont-model-load` time (before callers can unlink temp files)
 ;;; and executing page-aligned cold-tail queries & eviction via Scheme + OS hooks.
 
-(import :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
+(import :std/sync/mutex-guard
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/emmu-kv/layer-slice-extents)
 
 (export model-cold-tail-bytes
@@ -26,32 +27,26 @@
     (let* ((nl  (with-catch (lambda (_e) 0) (lambda () (c-kont-model-n-layers model))))
            (tbl (and (fx> nl 0) (build-layer-slice-extents path nl))))
       (when tbl
-        (mutex-lock! *layer-extents-mu*)
-        (hash-put! *layer-extents-map* model tbl)
-        (mutex-unlock! *layer-extents-mu*)))))
+        (with-owned-mutex-wait *layer-extents-mu*
+          (hash-put! *layer-extents-map* model tbl))))))
 
 (def (%evict-model-on-destroy! model)
   (when model
-    (mutex-lock! *layer-extents-mu*)
-    (hash-remove! *layer-extents-map* model)
-    (mutex-unlock! *layer-extents-mu*)))
+    (with-owned-mutex-wait *layer-extents-mu*
+      (hash-remove! *layer-extents-map* model))))
 
 (def (%lookup-layer-extents model)
   (if (not model)
     #f
-    (begin
-      (mutex-lock! *layer-extents-mu*)
-      (let ((tbl (hash-ref *layer-extents-map* model #f)))
-        (mutex-unlock! *layer-extents-mu*)
-        (or tbl
-            (let ((path (c-kont-model-loaded-path model)))
-              (and path
-                   (begin
-                     (%index-model-on-load! model path)
-                     (mutex-lock! *layer-extents-mu*)
-                     (let ((t2 (hash-ref *layer-extents-map* model #f)))
-                       (mutex-unlock! *layer-extents-mu*)
-                       t2)))))))))
+    (let ((tbl (with-owned-mutex-wait *layer-extents-mu*
+                 (hash-ref *layer-extents-map* model #f))))
+      (or tbl
+          (let ((path (c-kont-model-loaded-path model)))
+            (and path
+                 (begin
+                   (%index-model-on-load! model path)
+                   (with-owned-mutex-wait *layer-extents-mu*
+                     (hash-ref *layer-extents-map* model #f)))))))))
 
 (register-model-load-hook! %index-model-on-load!)
 (register-model-destroy-hook! %evict-model-on-destroy!)

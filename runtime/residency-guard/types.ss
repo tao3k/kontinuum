@@ -75,6 +75,11 @@
                floor-governor-request-aux-hibernate!: [(.cc Function. inputs: [StructRecordType Symbol] outputs: [Bool])]
                make-host-probed-memory-floor-governor: [(.cc Function. inputs: [] optional: [Integer Object] outputs: [Object])]
                dual-track-co-residency-feasible?: [(.cc Function. inputs: [StructRecordType StructRecordType StructRecordType] outputs: [Bool])]
+               make-single-active-track-switcher: [(.cc Function. inputs: [StructRecordType] optional: [Object] outputs: [StructRecordType])]
+               track-switcher-register-track!: [(.cc Function. inputs: [StructRecordType Symbol Symbol Object Object] optional: [Object Bool] outputs: [Bool])]
+               track-switcher-activate!: [(.cc Function. inputs: [StructRecordType Symbol] outputs: [Object])]
+               track-switcher-hibernate-active!: [(.cc Function. inputs: [StructRecordType] outputs: [Object])]
+               track-switcher-telemetry: [(.cc Function. inputs: [StructRecordType] outputs: [Object])]
                prototypes: [ResidencyGuardPrototypesType]
                contracts: [ResidencyGuardContractsType])
        identity: 'kontinuum.residency-guard.exports

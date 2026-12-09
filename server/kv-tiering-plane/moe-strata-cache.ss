@@ -18,6 +18,8 @@
         :std/sync/mutex-guard
         :std/actor
         :tao3k/kontinuum/runtime/emmu-kv/moe-strata-engine
+        :tao3k/kontinuum/runtime/residency/stratum-lazy-loader
+        :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
         :tao3k/kontinuum/server/continuation-plane/effect-handlers)
 
 (export +strata-cold+ +strata-warm+ +strata-hot+
@@ -44,6 +46,7 @@
         moe-strata-unpin-lookahead!
         moe-strata-record-wave!
         moe-strata-reclaim-unpinned!
+        moe-strata-reclaim-c4-precedence!
         moe-strata-coalesce-routes-into!
         moe-strata-coalesce-routes
         moe-strata-stats
@@ -62,6 +65,8 @@
         moe-strata-live-begin-wave!
         moe-strata-live-end-wave!
         moe-strata-live-reclaim-idle!
+        moe-strata-live-shed-and-evict!
+        moe-strata-live-lazy-handle
         moe-strata-live-telemetry)
 
 ;;; ── Supervised Gerbil `:std/actor` Lookahead Prefetcher ─────────────────
@@ -143,6 +148,7 @@
 (def *moe-live-mu*          (make-mutex 'kont-moe-strata-live))
 (def *moe-live-table*       #f)
 (def *moe-live-peer*        #f)
+(def *moe-live-lazy-handle* #f)
 (def *moe-live-top-k*       0)
 (def *moe-live-n-experts*   0)
 (def *moe-live-n-layers*    0)
@@ -150,27 +156,51 @@
 (def *moe-live-waves*       (make-atomic-fxbox 0))
 (def *moe-live-unwinds*     (make-atomic-fxbox 0))
 
-(def (ensure-default-moe-strata! model (budget-mb : :fixnum := 0))
+;; RT-71: Never eagerly budget 100% (`total-slots`) of a 35B MoE into hot RAM!
+;; Derive bounded hot-slot capacity from `MemoryFloorGovernor` / `budget-mb` +
+;; real GGUF per-expert byte size, and bind `c4-lazy-handle`'s `lazy-overclock-ctx`
+;; so C4 precedence eviction & Tri-Domain QSBR share one single-authority engine.
+(def (ensure-default-moe-strata! model (budget-mb : :fixnum := 0) (floor-gov #f) (lazy-handle #f))
   (let ((ne (if model (c-kont-model-n-routed-experts model) 0)))
     (if (fx<= ne 0)
       #f
       (with-owned-mutex-wait *moe-live-mu*
         (let ((cur *moe-live-table*))
           (if (and cur (not (moe-strata-closed? (:- cur moe-strata-table))))
-            cur
+            (begin
+              (when (and (c4-lazy-handle? lazy-handle) (not *moe-live-lazy-handle*))
+                (set! *moe-live-lazy-handle* lazy-handle)
+                (moe-strata-bind-overclock-ctx! (:- cur moe-strata-table) (c4-lazy-handle-ctx lazy-handle)))
+              cur)
             (let* ((nl   (fxmax 1 (c-kont-model-n-layers model)))
                    (tk   (fxmax 1 (fxmin ne (c-kont-model-n-experts-per-tok model))))
                    (hid  (fxmax 32 (c-kont-model-hidden-dim model)))
-                   (eb   (fxmax 4096 (fx* 3 hid (fxmax 16 (fxquotient hid 4)))))
+                   (eb-est (fxmax 4096 (fx* 3 hid (fxmax 16 (fxquotient hid 4)))))
+                   (eb   (if (and (c4-lazy-handle? lazy-handle)
+                                  (let ((r (c4-model-physical-floor-report model 0 1)))
+                                    (and (hash-table? r) (> (or (hash-get r "per_expert_bytes") 0) 0))))
+                           (let ((r (c4-model-physical-floor-report model 0 1)))
+                             (fxmax 4096 (:- (min 268435456 (hash-get r "per_expert_bytes")) :fixnum)))
+                           eb-est))
                    (total-slots (fx* nl ne))
-                   (hot-slots   (if (fx> budget-mb 0)
-                                  (fxmax (fx* nl tk) (fxmin total-slots (fxquotient (fx* budget-mb 262144) (fxmax 1 eb))))
-                                  total-slots))
-                   (warm-slots  total-slots)
+                   (eff-mb (cond
+                             ((fx> budget-mb 0) budget-mb)
+                             ((memory-floor-gov? floor-gov)
+                              (fxmax 128 (fxquotient (memory-floor-gov-effective-floor-mib floor-gov) 4)))
+                             (else 256)))
+                   (min-hot    (fxmin total-slots (fx* nl tk)))
+                   (budget-hot (fxquotient (* eff-mb 1048576) (fxmax 1 eb)))
+                   ;; Strictly cap hot slots well below `total-slots` on large MoE models
+                   (hot-slots  (fxmax min-hot (fxmin (fxmax min-hot (fxquotient total-slots 4))
+                                                     (fxmax min-hot (:- (min total-slots budget-hot) :fixnum)))))
+                   (warm-slots (fxmax hot-slots (fxmin total-slots (fx* hot-slots 2))))
                    (tbl  (create-moe-strata-table nl ne eb (fx* hot-slots eb) (fx* warm-slots eb)))
                    (peer (spawn-moe-lookahead-actor! tbl)))
+              (when (c4-lazy-handle? lazy-handle)
+                (moe-strata-bind-overclock-ctx! tbl (c4-lazy-handle-ctx lazy-handle)))
               (set! *moe-live-table* tbl)
               (set! *moe-live-peer* peer)
+              (set! *moe-live-lazy-handle* (and (c4-lazy-handle? lazy-handle) lazy-handle))
               (set! *moe-live-top-k* tk)
               (set! *moe-live-n-experts* ne)
               (set! *moe-live-n-layers* nl)
@@ -184,6 +214,7 @@
                         (p *moe-live-peer*))
                     (set! *moe-live-table* #f)
                     (set! *moe-live-peer* #f)
+                    (set! *moe-live-lazy-handle* #f)
                     (set! *moe-live-c-attached?* #f)
                     (set! *moe-live-top-k* 0)
                     (set! *moe-live-n-experts* 0)
@@ -277,20 +308,55 @@
 (def (moe-strata-live-reclaim-idle! (tbl : moe-strata-table) (_model #f) (reg #f)) => :fixnum
   (moe-strata-reclaim-unpinned! tbl reg))
 
+(def (moe-strata-live-lazy-handle)
+  (with-owned-mutex-wait *moe-live-mu* *moe-live-lazy-handle*))
+
+;; Stage-3 MemoryFloorGovernor actuator: C4-precedence weak-expert eviction +
+;; overclock lane shedding + lazy-handle QSBR drain. Returns reclaimed MiB.
+(def (moe-strata-live-shed-and-evict! (take-mib : :fixnum)) => :fixnum
+  (if (fx<= take-mib 0)
+    0
+    (let-values (((tbl lh)
+                  (with-owned-mutex-wait *moe-live-mu*
+                    (values *moe-live-table* *moe-live-lazy-handle*))))
+      (let ((reclaimed-bytes 0))
+        (when (and (moe-strata-table? tbl) (not (moe-strata-closed? (:- tbl moe-strata-table))))
+          (let* ((t   (:- tbl moe-strata-table))
+                 (eb  (fxmax 4096 (moe-strata-table-expert-bytes t)))
+                 (tgt (fxmax 1 (:- (quotient (+ (* take-mib 1048576) eb -1) eb) :fixnum)))
+                 (n   (moe-strata-reclaim-c4-precedence! t tgt #f)))
+            (set! reclaimed-bytes (+ reclaimed-bytes (* n eb)))))
+        (when (c4-lazy-handle? lh)
+          (let* ((h    (:- lh c4-lazy-handle))
+                 (shed (c4-lazy-handle-shed-overclock! h (* take-mib 1048576))))
+            (set! reclaimed-bytes (+ reclaimed-bytes shed))
+            (let ((ep (+ (c4-lazy-handle-advance-epoch! h) 1)))
+              (let lp ((k 0))
+                (when (and (fx< k 16) (< reclaimed-bytes (* take-mib 1048576)))
+                  (let ((vid (c4-lazy-handle-begin-drain! h #t)))
+                    (when (and vid (c4-lazy-handle-complete-drain! h vid ep ep +lazy-no-parked-epoch+ #f))
+                      (let ((sb (if (symbol? vid) (c4-lazy-handle-expert-slab-bytes h vid) 4096)))
+                        (set! reclaimed-bytes (+ reclaimed-bytes (max 4096 sb))))
+                      (lp (fx+ k 1)))))))))
+        (:- (min take-mib (quotient reclaimed-bytes 1048576)) :fixnum)))))
+
 (def (moe-strata-live-telemetry (_model #f))
-  (let* ((tbl (with-owned-mutex-wait *moe-live-mu* *moe-live-table*))
-         (base (if tbl
-                 (moe-strata-stats (:- tbl moe-strata-table))
-                 (hash ("hot_count" 0) ("warm_count" 0) ("pinned_hot" 0)
-                       ("lookahead_hits" 0) ("reactive_cold_stalls" 0)
-                       ("coalesced_waves" 0)))))
-    (hash-put! base "hot_path_wired" #t)
-    (hash-put! base "live_wired" (and tbl #t))
-    (hash-put! base "attached" (and tbl #t))
-    (hash-put! base "c11_attached" #f)
-    (hash-put! base "scheduler_waves" (atomic-fxbox-ref *moe-live-waves* (memory-order acquire)))
-    (hash-put! base "aborted_unwinds" (atomic-fxbox-ref *moe-live-unwinds* (memory-order acquire)))
-    base))
+  (let-values (((tbl lh) (with-owned-mutex-wait *moe-live-mu* (values *moe-live-table* *moe-live-lazy-handle*))))
+    (let ((base (if tbl
+                  (moe-strata-stats (:- tbl moe-strata-table))
+                  (hash ("hot_count" 0) ("warm_count" 0) ("pinned_hot" 0)
+                        ("lookahead_hits" 0) ("reactive_cold_stalls" 0)
+                        ("coalesced_waves" 0)))))
+      (hash-put! base "hot_path_wired" #t)
+      (hash-put! base "live_wired" (and tbl #t))
+      (hash-put! base "attached" (and tbl #t))
+      (hash-put! base "c4_lazy_attached" (c4-lazy-handle? lh))
+      (when (c4-lazy-handle? lh)
+        (hash-put! base "c4_lazy_telemetry" (c4-lazy-handle-telemetry lh)))
+      (hash-put! base "c11_attached" #f)
+      (hash-put! base "scheduler_waves" (atomic-fxbox-ref *moe-live-waves* (memory-order acquire)))
+      (hash-put! base "aborted_unwinds" (atomic-fxbox-ref *moe-live-unwinds* (memory-order acquire)))
+      base)))
 
 (def (live-moe-strata-telemetry)
   (moe-strata-live-telemetry #f))

@@ -47,6 +47,7 @@
         moe-strata-unpin-lookahead!
         moe-strata-record-wave!
         moe-strata-reclaim-unpinned!
+        moe-strata-reclaim-c4-precedence!
         moe-strata-coalesce-routes-into!
         moe-strata-coalesce-routes
         moe-strata-record-actor-prefetch!
@@ -586,6 +587,48 @@
                       (atomic-fxbox-fetch-add! (moe-strata-table-reclaim-skipped-fence t)
                                                1 (memory-order relaxed))))))))
           (lp (fx+ i 1))))
+      reclaimed)))
+
+;; C4-Precedence weak-expert reclaim (`REQ-DELC-27`): descending rank 255..1, floor rank 0 protected.
+(def (moe-strata-reclaim-c4-precedence! (t : moe-strata-table) (target-slots : :fixnum)
+                                        (reg #f) (cpu-safe-ep : :fixnum := -1) (gpu-fence-ep : :fixnum := -1))
+  => :fixnum
+  (if (or (moe-strata-closed? t) (fx<= target-slots 0))
+    0
+    (let* ((ents (moe-strata-table-entries t)) (total (vector-length ents))
+           (ne (fxmax 1 (moe-strata-table-n-experts t)))
+           (min-pk (%resolve-min-parked-epoch reg)) (min-pk-fx (and min-pk (:- min-pk :fixnum)))
+           (bound-cpu (atomic-fxbox-ref (moe-strata-table-cpu-safe-ep t) (memory-order acquire)))
+           (bound-gpu (%bound-gpu-fence-epoch t))
+           (octx (with-owned-mutex-wait (moe-strata-table-ctl-mu t) (moe-strata-table-overclock-ctx t)))
+           (reclaimed 0))
+      (let pick-lp ()
+        (when (and (fx< reclaimed target-slots) (not (moe-strata-closed? t)))
+          (let ((vic -1) (vic-w 0) (best-r 0) (best-ep #x7FFFFFFFFFFFFFFF))
+            (let scan ((i 0))
+              (when (fx< i total)
+                (let* ((w (atomic-fxbox-ref (vector-ref ents i) (memory-order acquire)))
+                       (tier (strata-word-tier w)))
+                  (when (and (not (fx= tier +strata-cold+)) (fx= (strata-word-pins w) 0))
+                    (let* ((r (if (lazy-overclock-ctx? octx)
+                                (lazy-unpack-c4-rank (lazy-slot-word octx (fxquotient i ne) (fxmodulo i ne)))
+                                1))
+                           (ep (strata-word-epoch w))
+                           (ec (%effective-fence-bound cpu-safe-ep bound-cpu ep))
+                           (eg (%effective-fence-bound gpu-fence-ep bound-gpu ep)))
+                      (when (and (fx> r 0) (qsbr-tri-domain-reclaimable? ep ec eg min-pk-fx))
+                        (when (or (fx< vic 0) (fx> r best-r) (and (fx= r best-r) (fx< ep best-ep)))
+                          (set! vic i) (set! vic-w w) (set! best-r r) (set! best-ep ep))))))
+                (scan (fx+ i 1))))
+            (when (fx>= vic 0)
+              (let ((box (vector-ref ents vic)) (nw (strata-pack-word +strata-cold+ 0 (strata-word-epoch vic-w))))
+                (when (and (not (moe-strata-closed? t)) (%strata-cas-ok? box vic-w nw))
+                  (if (fx= (strata-word-tier vic-w) +strata-hot+)
+                    (atomic-fxbox-fetch-add! (moe-strata-table-hot-count t) -1 (memory-order acquire-release))
+                    (atomic-fxbox-fetch-add! (moe-strata-table-warm-count t) -1 (memory-order acquire-release)))
+                  (atomic-fxbox-fetch-add! (moe-strata-table-evict-to-cold t) 1 (memory-order relaxed))
+                  (set! reclaimed (fx+ reclaimed 1)))
+                (pick-lp))))))
       reclaimed)))
 
 ;; Reusable-scratch O(B*K + E) expert-centric route coalescer (canonical token order).

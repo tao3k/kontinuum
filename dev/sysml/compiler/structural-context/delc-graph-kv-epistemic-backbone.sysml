@@ -1187,6 +1187,50 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             ((plansActive + plansRetired + plansReclaimed) == plansCreated);
     }
 
+    requirement def <'REQ-DELC-28'> LazyExpertHotReloadAndSingleActiveSwitchSafetyRequirement {
+        doc /* Multi-Shard Lazy Expert Loading, Native POO `.mix` / `remove-mix` C4 Precedence Eviction,
+             * Generation-Fenced Expert Hot-Reload & Single-Active Track Switching (RT-70..RT-75):
+             * (1) RT-70: `lazy-model-extents.ss` & `layer-slice-extents.ss` discover and index ALL shards
+             *     of multi-shard 35B+ MoE GGUF checkpoints (e.g. `00001-of-00002` + `00002-of-00002`)
+             *     with per-segment `(shard-path, offset, len)` demand paging and exact multi-shard cold-tail sums.
+             * (2) RT-71: `moe-strata-cache.ss`, `single-machine-residency-bootstrap.ss`, and `kontinuum-serve.ss`
+             *     cap MoE hot-expert residency strictly under `MemoryFloorGovernor` (never eagerly budgeting
+             *     100% of 35B experts), bind `lazy-overclock-ctx` into `moe-strata-table`, and wire Stage-3
+             *     eviction to BOTH C4-precedence weak-expert eviction (`moe-strata-live-shed-and-evict!`) and
+             *     cold `mmap` `MADV_DONTNEED`.
+             * (3) Mix / remove-mix (`expert-mixin.ss`, `moe-strata-engine.ss`): dynamic expert
+             *     loading, hot-reload overriding, and weak-expert eviction execute directly via native Gerbil
+             *     `:clan/poo` `.mix` / `remove-mix` C4 linearization (leaf-most weak experts first, shared
+             *     diamond parents after leaves, rank-0 floor anchors NEVER removed).
+             * (4) RT-72: `lazy-model-sync-hot-pool!` & `lazy-model-record-wave!` fail closed after destroy
+             *     and strictly skip GPU-pinned (`+lazy-pinned-active+` / `pins > 0`) slabs (zero UAF).
+             * (5) RT-73: `lazy-expert-hot-reload.ss` enforces length + FNV-64 digest verification, owned-copy
+             *     isolation, borrow-pin rejection, monotonic reload generation, and conserved C4-weak eviction.
+             * (6) RT-74: Eliminates all 8 raw mutex locks across `stratum-lazy-loader.ss`, `stratum-lazy-exporter.ss`,
+             *     and `layer-slice-runtime.ss` via `:std/sync/mutex-guard` and SRFI-230 atomic counters.
+             * (7) RT-75: `single-active-track-switcher.ss` enforces `active_gpu_tracks <= 1` via borrow-drained
+             *     outgoing hibernate + lazy-expert/mmap flush -> live OS headroom verification -> nominal-only
+             *     incoming rehydrate with exact rollback and zero phantom credit. */
+    }
+
+    requirement <'REQ-DELC-28'> reqDelc28 : LazyExpertHotReloadAndSingleActiveSwitchSafetyRequirement;
+
+    calc def LazyExpertHotReloadAndSingleActiveSwitchSafe {
+        in multiShardGgufCompleteAndDemandPaged : Boolean;
+        in moeBudgetFloorCappedAndPooMixC4Wired : Boolean;
+        in pinnedSafeSyncAndPostCloseClosed : Boolean;
+        in generationDigestBorrowSafeHotReload : Boolean;
+        in zeroRawMutexLazyAndLayerSlice : Boolean;
+        in singleActiveTrackSwitchExclusiveAndNominal : Boolean;
+        return ok : Boolean =
+            multiShardGgufCompleteAndDemandPaged and
+            moeBudgetFloorCappedAndPooMixC4Wired and
+            pinnedSafeSyncAndPostCloseClosed and
+            generationDigestBorrowSafeHotReload and
+            zeroRawMutexLazyAndLayerSlice and
+            singleActiveTrackSwitchExclusiveAndNominal;
+    }
+
     // =========================================================================
     // Strict Positive + Adversarial Negative Audit Suite
     // =========================================================================
@@ -1251,6 +1295,8 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             SingleMachineDualTrackResidencySafe(true, true, true, true, true, true);
         attribute p27SingleAuthorityInferenceEngineExecutionPolicy : Boolean =
             SingleAuthorityInferenceEngineExecutionPolicySafe(0, 0, true, true, true, true, true, true, 0, 0, 0, 0, 12, 1, 2, 9);
+        attribute p28LazyExpertHotReloadAndSingleActiveSwitch : Boolean =
+            LazyExpertHotReloadAndSingleActiveSwitchSafe(true, true, true, true, true, true);
 
         // Adversarial negative witnesses (MUST REJECT 1D Radix, keyword hardcoding, & Red-Team exploits!)
         attribute n1Reject1DRadix : Boolean =
@@ -1369,6 +1415,10 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             not SingleAuthorityInferenceEngineExecutionPolicySafe(0, 0, true, false, false, true, true, true, 1, 1, 0, 0, 12, 1, 2, 10);
         attribute n58RejectStalePsoRollbackOrTokenizerDoubleDestroy : Boolean =
             not SingleAuthorityInferenceEngineExecutionPolicySafe(0, 0, true, true, true, false, false, false, 0, 0, 1, 1, 12, 1, 2, 9);
+        attribute n59RejectTruncatedShardEagerAllExpertsOrPinnedSyncUaf : Boolean =
+            not LazyExpertHotReloadAndSingleActiveSwitchSafe(false, false, false, true, true, true);
+        attribute n60RejectCorruptHotReloadRawMutexOrDoubleActiveTrack : Boolean =
+            not LazyExpertHotReloadAndSingleActiveSwitchSafe(true, true, true, false, false, false);
 
         return passed : Boolean =
             p1GraphNoRadix and p2AstBridge and p3Superposition and p3DriftRepair and
@@ -1386,6 +1436,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             p25SingleAuthorityConcurrencyCoordination and
             p26SingleMachineDualTrackResidency and
             p27SingleAuthorityInferenceEngineExecutionPolicy and
+            p28LazyExpertHotReloadAndSingleActiveSwitch and
             n1Reject1DRadix and n2RejectFullCascadeFlush and n3RejectExcessBridge and
             n4RejectUnrepairedDrift and n5RejectNonZeroSymbolicFlops and
             n6RejectTokenExhaustZeroEntropy and n7RejectCrossTenantAlias and
@@ -1416,6 +1467,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             n53RejectOrphanPinOrTopicDriftOrCreditLeak and
             n54RejectUnguardedDualMountCirBypassOrHallucinatedHostRam and n55RejectPhantomCreditPostCloseOrStarvedHibernateSlice and
             n56RejectRawInferenceMutexOrParallelEngine and n57RejectForeignTicketSpoofOrCorruptDefaultWbt and
-            n58RejectStalePsoRollbackOrTokenizerDoubleDestroy;
+            n58RejectStalePsoRollbackOrTokenizerDoubleDestroy and
+            n59RejectTruncatedShardEagerAllExpertsOrPinnedSyncUaf and n60RejectCorruptHotReloadRawMutexOrDoubleActiveTrack;
     }
 }

@@ -9,7 +9,8 @@
         "types.ss"
         (prefix-in "objects.ss" impl.)
         (prefix-in "memory-floor-governor.ss" floor.)
-        (prefix-in "dual-track-residency-plan.ss" plan.))
+        (prefix-in "dual-track-residency-plan.ss" plan.)
+        (prefix-in "single-active-track-switcher.ss" switcher.))
 
 (export ResidencyGuard)
 
@@ -47,6 +48,11 @@
           floor-governor-request-aux-hibernate!: floor.floor-governor-request-aux-hibernate!
           make-host-probed-memory-floor-governor: plan.make-host-probed-memory-floor-governor
           dual-track-co-residency-feasible?: plan.dual-track-co-residency-feasible?
+          make-single-active-track-switcher: switcher.make-single-active-track-switcher
+          track-switcher-register-track!: switcher.track-switcher-register-track!
+          track-switcher-activate!: switcher.track-switcher-activate!
+          track-switcher-hibernate-active!: switcher.track-switcher-hibernate-active!
+          track-switcher-telemetry: switcher.track-switcher-telemetry
           prototypes: (.o base-policy: impl.PlatformHeadroomPolicy.
                           desktop-unified: impl.DesktopUnifiedMemoryPolicy.
                           server-discrete-vram: impl.DedicatedVramServerPolicy.

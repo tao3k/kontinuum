@@ -8,7 +8,8 @@
 ;;; Split cleanly out of `c4-lazy-loader.ss` to keep every runtime module
 ;;; strictly below the 800-line ceiling (`RUNTIME_IMPORTS_SERVER=0`).
 
-(import :std/encoding/json)
+(import :std/encoding/json
+        :std/sync/atomic)
 
 (export c4-manifest-write!
         c4-manifest-read-digests)
@@ -19,16 +20,10 @@
 (def (%id->str id)
   (if (symbol? id) (symbol->string id) (object->string id)))
 
-(def %c4-manifest-atomic-seq-mu (make-mutex 'c4-manifest-atomic-write-seq))
-(def %c4-manifest-atomic-seq 0)
+(def %c4-manifest-atomic-seq-b (make-atomic-fxbox 0))
 
 (def (%c4-manifest-write-atomic! (path : :string) (content : :string)) => :void
-  (let* ((seq (begin
-                (mutex-lock! %c4-manifest-atomic-seq-mu)
-                (try
-                  (set! %c4-manifest-atomic-seq (fx+ %c4-manifest-atomic-seq 1))
-                  %c4-manifest-atomic-seq
-                  (finally (mutex-unlock! %c4-manifest-atomic-seq-mu)))))
+  (let* ((seq (fx+ (atomic-fxbox-fetch-add! %c4-manifest-atomic-seq-b 1 (memory-order relaxed)) 1))
          (tmp (string-append path ".c4m." (number->string (##os-getpid)) "."
                              (number->string seq) ".tmp"))
          (renamed? #f))

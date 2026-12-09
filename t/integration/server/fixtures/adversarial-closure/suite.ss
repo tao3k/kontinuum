@@ -71,4 +71,11 @@
       (lean-proof "dev/proofs/lean/SingleMachineDualTrackResidencySafety.lean")
       (quint-spec "dev/proofs/quint/single_machine_dual_track_residency_spec.qnt")
       (case-file "t/integration/server/fixtures/adversarial-closure/cases/single-machine-dual-track-residency.ss")
-      (suite-export single-machine-dual-track-residency-test))))
+      (suite-export single-machine-dual-track-residency-test))
+    (fixture "lazy-expert-hot-reload-and-single-active-switch"
+      (requirement "REQ-DELC-27")
+      (domain "emmu-kv/lazy-expert-hot-reload, emmu-kv/lazy-model-extents, emmu-kv/layer-slice-extents, emmu-kv/moe-strata-engine, residency/expert-mixin, residency/stratum-lazy-loader, residency-guard/single-active-track-switcher, kv-tiering-plane/moe-strata-cache, http-plane/single-machine-residency-bootstrap")
+      (lean-proof "dev/proofs/lean/LazyExpertHotReloadAndSingleActiveSwitchSafety.lean")
+      (quint-spec "dev/proofs/quint/lazy_expert_hot_reload_and_single_active_switch_spec.qnt")
+      (case-file "t/integration/server/fixtures/adversarial-closure/cases/lazy-expert-hot-reload-and-single-active-switch.ss")
+      (suite-export lazy-expert-hot-reload-and-single-active-switch-test))))

@@ -660,8 +660,10 @@
               (c-kont-model-mmap-bytes model) (fxmax 128 min-commit-mb)
               (c-kont-model-n-layers model) (memory-governor-rolling-cold-layers) max-mem-mb
               (lambda (take-mib)
-                (let ((ev-b (c-kont-engine-advise-cold-weights engine 2)))
-                  (if (> ev-b 0) (fxmin take-mib (quotient ev-b 1024)) 0)))))
+                (let* ((m1 (moe-strata-live-shed-and-evict! take-mib))
+                       (ev-b (c-kont-engine-advise-cold-weights engine 2))
+                       (m2 (if (> ev-b 0) (quotient ev-b 1024) 0)))
+                  (fxmin take-mib (fx+ m1 m2))))))
            (_ (start-smp-post-worker! st))
            (_ (configure-kv-dram-pool! st))
            (_ (let ((disk-dir (getenv "KONTINUUM_KV_DISK_DIR" #f))
@@ -685,7 +687,12 @@
                                           residency-bind model-dir decision-head dtype-req max-seq-len)))
               rt))
            (_ (ensure-default-dual-slot-pipeline!))
-           (_ (ensure-default-moe-strata! model (memory-governor-budget-mb)))
+           (moe-lazy-hdl (attach-primary-moe-lazy-residency!
+                           residency-bind model (memory-governor-rolling-cold-layers)))
+           (_ (ensure-default-moe-strata!
+                model (memory-governor-budget-mb)
+                (single-machine-residency-binding-floor-gov residency-bind)
+                moe-lazy-hdl))
            (_ (when has-draft-dir?
                 (let-values (((d-ok? d-rsn) (admit-external-draft-track! residency-bind (:- draft-model-dir :string) draft-dtype max-seq-len)))
                   (unless (and d-ok?
