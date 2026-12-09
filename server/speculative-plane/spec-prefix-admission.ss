@@ -1,0 +1,359 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Namespace: Kontinuum.Server.SpeculativePlane.PrefixAdmission
+;;; Feature: speculative-pipeline-vsync-lifecycle-closure
+;;;
+;;; Strict-prefix disk hydration (`start-pos < cached-toks < r.plen`),
+;;; hierarchical stratum boundary extraction, session/spine/tail sweep, and
+;;; canonical `gen-req` construction. Strictly ZERO `Any` / `:t`, ZERO FFI.
+
+(import (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+)
+        :std/sync/atomic
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/epistemic-plane/plan-repair
+        :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
+        :tao3k/kontinuum/server/kv-tiering-plane/kv-disk-store
+        :tao3k/kontinuum/server/scheduler-plane/serve-types
+        :tao3k/kontinuum/server/kv-tiering-plane/kv-tiering
+        :tao3k/kontinuum/server/kv-tiering-plane/lineage-pool
+        :tao3k/kontinuum/server/kv-tiering-plane/prompt-prefix-cache
+        "spec-egress-broker.ss")
+
+(export spec-disk-prefix-admissible?
+        spec-disk-overhydrate-rejects
+        sweep-expired-sessions!
+        admit-req!
+        extract-stratum-prefix-entries
+        build-gen-req)
+
+(def %ascent-enqueue-seq (make-atomic-fxbox 0))
+(def *disk-overhydrate-rejects* (make-atomic-fxbox 0))
+
+;; Strict-prefix disk hydration guard (`REQ-SPVL-4`):
+;; Disk blocks are admissible strictly iff they advance past `start-pos` AND
+;; preserve at least one final prompt token (`cached-toks < prompt-len`) so
+;; final-step logits execute cleanly.
+(def (spec-disk-prefix-admissible? (start-pos : :fixnum)
+                                   (cached-toks : :fixnum)
+                                   (prompt-len : :fixnum)) => :boolean
+  (and (fx> cached-toks start-pos)
+       (fx< cached-toks prompt-len)))
+
+(def (spec-disk-overhydrate-rejects) => :fixnum
+  (:- (atomic-fxbox-ref *disk-overhydrate-rejects* (memory-order acquire)) :fixnum))
+
+(def (sweep-expired-sessions! (st : server-state) (force-all? : :boolean) (clear-lineage? : :boolean := #t)) => :void
+  (using (s st :- server-state)
+    (let ((now (now-ms)) (tbl s.session-seqs) (to-del '()))
+      (hash-for-each (lambda (sid (entry :- pinned-session))
+                       (when (or force-all? (>= now entry.expire-ms))
+                         (set! to-del (cons (cons sid entry) to-del))))
+                     tbl)
+      (for-each (lambda (pair)
+                  (release-pinned-entry! s (cdr pair) #t)
+                  (hash-remove! tbl (car pair)))
+                to-del)
+      (sweep-global-spines! s now force-all?)
+      (sweep-subblock-prompt-cache! force-all? now)
+      (when force-all?
+        (smp-post-clear-stream-tails!))
+      (when (and force-all? clear-lineage?)
+        (clear-lineage-pool!))
+      (when (and (or force-all? (and (fx= (hash-length s.session-seqs) 0)
+                                     (fx= (hash-length s.spine-seqs) 0)))
+                 (fx= (emmu-arena-dram-live-blocks s.arena) 0)
+                 (fx> (emmu-arena-dram-pool-alloc-blocks s.arena) 0))
+        (emmu-arena-dram-trim-pool! s.arena))
+      (radix-evict-lru! s.radix (if force-all? (+ now 86400000) now) 256)))
+  (void))
+
+(def (admit-req! (st : server-state) (req : gen-req)) => :void
+  (using ((s st :- server-state)
+          (r req :- gen-req))
+    (let* ((t-admit (now-s))
+           (V (c-kont-model-vocab-size s.model))
+           (max-blks (fx+ (fxquotient (fx+ s.max-seq-len s.tokens-per-block -1)
+                                      s.tokens-per-block)
+                          2))
+           (now (now-ms))
+           (sharing? (not r.disable-sharing?))
+           (reused (and sharing?
+                        (or (and r.parent-session-id (hash-get s.session-seqs r.parent-session-id))
+                            (and r.session-id (hash-get s.session-seqs r.session-id)))))
+           (g-spine (and sharing? (lookup-longest-shared-prefix s r now))))
+      (set! r.queue-wait-ms (max 0.0 (* (- t-admit r.t-enqueue-s) 1000.0)))
+      (set! r.gpu-active-base (c-kont-engine-gpu-active-ms-total s.engine))
+      (set! r.gpu-union-base (c-kont-engine-gpu-union-active-ms-total s.engine))
+      (set! r.gpu-gap-base (c-kont-engine-gpu-gap-ms-total s.engine))
+      (set! r.gpu-cmds-base (c-kont-engine-gpu-cmd-count s.engine))
+      (when (and r.ban-substr (fx> (string-length r.ban-substr) 0))
+        (let ((bs (emmu-bitset-create V)))
+          (emmu-bitset-set-all! bs)
+          (c-kont-tok-filter-bitset-ban-substr s.tok bs r.ban-substr)
+          (set! r.bitset bs)
+          (atomic-fxbox-fetch-add! s.bitset-guards 1 (memory-order relaxed))))
+      (let* ((lcp-sess
+              (if (and reused
+                       (using (ps reused :- pinned-session)
+                         (and (< now ps.expire-ms)
+                              (let-values (((ok? rsn) (kv-scope-admit-prefix ps.gov r.gov "" "" #t)))
+                                (set! r.kv-admit-reason rsn)
+                                ok?)
+                              (or ps.offload
+                                  (and ps.seq (fx>= (radix-lookup s.radix ps.phash now) 0))))))
+                (using (ps reused :- pinned-session) (shared-prefix-len ps.pvec r.pvec))
+                0))
+             (lcp-glob
+              (if (and g-spine
+                       (using (gp g-spine :- pinned-session)
+                         (and (< now gp.expire-ms)
+                              (or gp.seq gp.offload)
+                              (let-values (((ok? _rsn) (kv-scope-admit-prefix gp.gov r.gov "" "" #f)))
+                                ok?))))
+                (using (gp g-spine :- pinned-session) (shared-prefix-len gp.pvec r.pvec))
+                0))
+             (use-glob? (and (fx> lcp-glob 0) (fx> lcp-glob lcp-sess)))
+             (best-lcp (if use-glob? lcp-glob lcp-sess))
+             (best-ps (if use-glob? g-spine reused))
+             (decoupled-ssm? (fx= (c-kont-model-ssm-decoupled s.model) 1))
+             (decoupled-full-hit?
+              (and decoupled-ssm? best-ps
+                   (using (ps best-ps :- pinned-session)
+                     (and ps.seq
+                          (fx> best-lcp 0)
+                          (fx= best-lcp (vector-length ps.pvec))
+                          (fx< best-lcp r.plen)))))
+             (start-pos (cond
+                         (decoupled-ssm? (if decoupled-full-hit? best-lcp 0))
+                         ((fx> best-lcp 0) (model-prefix-align-pos s.model best-lcp r.plen))
+                         (else 0)))
+             (keep-blks (cond
+                         (decoupled-ssm?
+                          (if decoupled-full-hit?
+                            (using (ps best-ps :- pinned-session) (emmu-seq-block-count ps.seq))
+                            0))
+                         ((fx> start-pos 0) (model-prefix-keep-blocks s.model start-pos))
+                         (else 0)))
+             (target-spine-toks
+              (let ((lim (fx- r.plen 1))
+                    (mx (if (and (> r.spine-hash 0) (fx> r.spine-tok-len 0))
+                          (fxmin (fx- r.plen 1)
+                                 (prefix-stratum-publish-tokens s.model r.spine-tok-len s.tokens-per-block))
+                          0)))
+                (let lp ((xs r.prefix-entries :- :list) (cur mx :- :fixnum)) => :fixnum
+                  (if (null? xs)
+                    cur
+                    (let ((e (car xs)))
+                      (if (pair? e)
+                        (let ((tl (fxmin lim (prefix-stratum-publish-tokens
+                                               s.model (:- (cdr e) :fixnum) s.tokens-per-block))))
+                          (lp (cdr xs) (fxmax cur tl)))
+                        (lp (cdr xs) cur)))))))
+             (probe-disk?
+              (and sharing?
+                   (kv-disk-store-enabled?)
+                   (fx> r.plen s.tokens-per-block)
+                   (or (fx= start-pos 0)
+                       (and (fx> target-spine-toks start-pos)
+                            (fx>= (fx- target-spine-toks start-pos) s.tokens-per-block)))))
+             (disk-hydrated? #f))
+        (if (not probe-disk?)
+          (kv-disk-discard-prefetched-prefix! r.id)
+          (let-values (((pseq pblks pms pkind) (kv-disk-take-prefetched-prefix! r.id)))
+            (let-values (((dseq dblocks dms)
+                          (if (eq? pkind 'none)
+                            (kv-disk-restore-prefix! s.arena max-blks r.pvec r.plen (kv-scope-composite-scope-key r.gov))
+                            (values pseq pblks pms))))
+              (let ((cached-toks (if (and dseq (fx> dblocks 0)) (fx* dblocks s.tokens-per-block) 0)))
+                (if (and dseq (spec-disk-prefix-admissible? start-pos cached-toks r.plen))
+                  (begin
+                    (set! r.seq dseq)
+                    (set! r.prefill-pos cached-toks)
+                    (set! r.ttl-hit? #t)
+                    (set! r.ttl-cached cached-toks)
+                    (set! r.disk-restored? #t)
+                    (set! r.dram-restore-ms dms)
+                    (set! disk-hydrated? #t)
+                    (atomic-fxbox-fetch-add! s.ttl-hits 1 (memory-order relaxed))
+                    (record-disk-cartridge-hit! cached-toks)
+                    (when (and (> r.spine-hash 0) (fx> r.spine-tok-len 0)
+                               (fx<= (prefix-stratum-publish-tokens s.model r.spine-tok-len s.tokens-per-block) cached-toks))
+                      (pin-one-prefix-hash! s r r.spine-hash r.spine-tok-len now))
+                    (for-each
+                      (lambda (entry)
+                        (when (pair? entry)
+                          (let ((ph (car entry))
+                                (tl (:- (cdr entry) :fixnum)))
+                            (when (and (> ph 0) (fx> tl 0)
+                                       (fx<= (prefix-stratum-publish-tokens s.model tl s.tokens-per-block) cached-toks))
+                              (pin-one-prefix-hash! s r ph tl now)))))
+                      r.prefix-entries))
+                  (when dseq
+                    (when (fx>= cached-toks r.plen)
+                      (atomic-fxbox-fetch-add! *disk-overhydrate-rejects* 1 (memory-order relaxed)))
+                    (emmu-seq-release-all! dseq)))))))
+        (unless disk-hydrated?
+          (let-values (((sb-seq sb-tok)
+                        (if (and (= r.spine-hash 0)
+                                 (or (not (and (fx> start-pos 0) (fx> keep-blks 0)))
+                                     (fx<= r.plen s.tokens-per-block)))
+                          (lookup-subblock-prompt-prefix! s r now)
+                          (values #f -1))))
+            (cond
+              ((and sb-seq (fx>= sb-tok 0))
+               (set! r.seq sb-seq)
+               (set! r.prefill-pos r.plen)
+               (set! r.gen-ids (list sb-tok))
+               (set! r.last-tok sb-tok)
+               (set! r.decode-step 1)
+               (set! r.spec-passes 1)
+               (set! r.ttl-hit? #t)
+               (set! r.ttl-cached r.plen)
+               (atomic-fxbox-fetch-add! s.ttl-hits 1 (memory-order relaxed))
+               (when r.stream?
+                 (smp-post-emit-token! s r sb-tok)))
+              ((and (fx> start-pos 0) (fx> keep-blks 0))
+               (using (ps best-ps :- pinned-session)
+                 (let-values (((ready? from-dram? rest-ms)
+                               (restore-pinned-entry-to-hbm! s ps (not use-glob?) max-blks now)))
+                   (if (and ready? ps.seq)
+                     (begin
+                       (set! r.ttl-hit? #t)
+                       (set! r.ttl-cached start-pos)
+                       (set! r.dram-restored? from-dram?)
+                       (set! r.dram-restore-ms rest-ms)
+                       (set! r.global-spine-hit? use-glob?)
+                       (set! r.seq (emmu-seq-fork-prefix ps.seq keep-blks))
+                       (set! r.prefill-pos start-pos)
+                       (atomic-fxbox-fetch-add! s.ttl-hits 1 (memory-order relaxed))
+                       (when use-glob?
+                         (atomic-fxbox-fetch-add! s.global-spine-hits 1 (memory-order relaxed))))
+                     (begin
+                       (set! r.seq (emmu-seq-create s.arena max-blks))
+                       (set! r.prefill-pos 0))))))
+              (else
+               (let-values (((ext-seq ext-len)
+                             (if (= r.spine-hash 0)
+                               (lookup-subblock-prefix-extension! s r now)
+                               (values #f 0))))
+                 (if (and ext-seq (fx> ext-len 0))
+                   (begin
+                     (set! r.seq ext-seq)
+                     (set! r.prefill-pos ext-len)
+                     (set! r.ttl-hit? #t)
+                     (set! r.ttl-cached ext-len)
+                     (atomic-fxbox-fetch-add! s.ttl-hits 1 (memory-order relaxed)))
+                   (begin
+                     (set! r.seq (emmu-seq-create s.arena max-blks))
+                     (set! r.prefill-pos 0))))))))
+        (bind-contract-watch-facts! s r))))
+  (void))
+
+;; Hierarchical stratum prefix-tree boundary tokenizer (Zero-`:t` clean).
+(def (extract-stratum-prefix-entries tok
+                                     (prompt-str : :string)
+                                     (c4-receipt :~ opt-hash-table?)) => :list
+  (if (not c4-receipt)
+    '()
+    (let ((raw (json-get c4-receipt "stratum_prefixes"))
+          (plen-chars (string-length prompt-str)))
+      (if (not (list? raw))
+        '()
+        (let lp ((xs raw) (acc '()))
+          (if (null? xs)
+            (reverse acc)
+            (let ((entry (car xs)))
+              (if (hash-table? entry)
+                (let ((ph (json-get entry "hash"))
+                      (cl (json-get entry "char_len")))
+                  (if (and (integer? ph) (> ph 0) (fixnum? cl) (fx> cl 0) (fx<= cl plen-chars))
+                    (let ((tlen (vector-length (encode-to-vector tok (substring prompt-str 0 cl)))))
+                      (lp (cdr xs)
+                          (if (fx> tlen 0) (cons (cons ph tlen) acc) acc)))
+                    (lp (cdr xs) acc)))
+                (lp (cdr xs) acc)))))))))
+
+;; Canonical `gen-req` constructor shared across GPU serving and causal-context fallback.
+(def (build-gen-req (st : server-state)
+                    (req-id : :string)
+                    (prompt-str : :string)
+                    (max-toks : :fixnum)
+                    (stream? : :boolean)
+                    (ban-substr :? :string)
+                    (session-id :? :string)
+                    (tool-ttl-ms :? :fixnum)
+                    (timeout-ms :? :real)
+                    (contract :? plan-contract)
+                    (c4-receipt :~ opt-hash-table?)
+                    (producer-key : :string)
+                    (spec-w : :fixnum)
+                    (spec-b : :fixnum)
+                    (ad-cut : :fixnum)
+                    (verify-logits? : :boolean)
+                    (disable-sharing? : :boolean)
+                    (cdfa #f)
+                    (dfa-owned? #f)
+                    (stop-seqs '())
+                    (sampling #f)
+                    (priority-boost 0)
+                    (gov-in #f)
+                    (parent-sid #f))
+  (using (s st :- server-state)
+    (let* ((t-tok0 (now-s))
+           (gov (if (kv-scope? gov-in)
+                  gov-in
+                  (default-kv-scope producer-key)))
+           (scope-key (kv-scope-composite-scope-key gov))
+           (pvec (encode-to-vector s.tok prompt-str))
+           (plen (fxmax 1 (vector-length pvec)))
+           (pvec-safe (if (fx> (vector-length pvec) 0) pvec (vector (c-kont-tok-eos-id s.tok))))
+           (s-hash (if (and c4-receipt (integer? (json-get c4-receipt "spine_hash")))
+                     (json-get c4-receipt "spine_hash") 0))
+           (s-clen (if (and c4-receipt (fixnum? (json-get c4-receipt "spine_char_len")))
+                     (json-get c4-receipt "spine_char_len") 0))
+           (s-tlen (if (and (> s-hash 0) (fx> s-clen 0) (fx<= s-clen (string-length prompt-str)))
+                     (vector-length (encode-to-vector s.tok (substring prompt-str 0 s-clen)))
+                     0))
+           (raw-entries (extract-stratum-prefix-entries s.tok prompt-str c4-receipt))
+           (p-entries
+            (if (and (not disable-sharing?)
+                     (= s-hash 0)
+                     (null? raw-entries)
+                     (fx= (c-kont-model-ssm-decoupled s.model) 1)
+                     (fx>= plen 4)
+                     (fx<= plen s.tokens-per-block))
+              (let* ((sub-tl (fx- plen 1))
+                     (sub-pvec (subvector-prefix pvec-safe sub-tl))
+                     (sub-hash (hash-bytes-fnv1a-salted sub-pvec scope-key)))
+                (if (> sub-hash 0)
+                  (list (cons sub-hash sub-tl))
+                  raw-entries))
+              raw-entries))
+           (tok-ms (* (- (now-s) t-tok0) 1000.0))
+           (dl (and timeout-ms (> timeout-ms 0)
+                    (+ (now-ms) (inexact->exact (floor timeout-ms)))))
+           (eseq (atomic-fxbox-fetch-add! %ascent-enqueue-seq 1 (memory-order relaxed)))
+           (pboost (if (fixnum? priority-boost) (fxmax -2 (fxmin 2 priority-boost)) 0))
+           (dfa-start (if cdfa (byte-dfa-start-state cdfa) -1))
+           (req (make-gen-req
+                  req-id pvec-safe plen (hash-bytes-fnv1a-salted pvec-safe scope-key) producer-key
+                  (fxmax 1 max-toks) ban-substr stop-seqs sampling '() session-id tool-ttl-ms dl eseq pboost stream? contract
+                  (make-atomic-fxbox 0)
+                  #f #f #f cdfa (and cdfa dfa-owned? #t) dfa-start dfa-start '() 0 0 0 '() #f 0 #f #f 0.0 s-hash s-tlen p-entries #f
+                  (if contract 0 (fxmax -2 spec-w)) (fxmax 1 spec-b) (fxmax 0 ad-cut)
+                  verify-logits? disable-sharing?
+                  0 0 0 0 0 2000 0 0 0.0 0 +fnv64-offset+
+                  (now-s) 0.0 tok-ms 0.0 0.0 0.0 0.0 0.0 0 0.0 0.0 0.0 0
+                  #f #f 'keep 0 0 0 '() 0 '() 0 '() #t #f 0.0 0.0 0.0 0.0 0.0 0 0 0
+                  '() 0 (make-atomic-fxbox 0) (make-mutex 'req-finv) '() 0
+                  (make-mutex 'req-ev) (make-condition-variable 'req-ev) '() #f
+                  gov ""
+                  0 #f #f
+                  (and (string? parent-sid) (fx> (string-length parent-sid) 0) parent-sid))))
+      (values req plen))))

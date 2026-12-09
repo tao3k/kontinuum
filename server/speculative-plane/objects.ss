@@ -6,4 +6,4 @@
 
 (def module-name 'speculative-plane)
 (def module-runtime-plane 'true-smp)
-(def library-roots '("spec-batch" "self-spec" "spec-pipeline" "spec-tree-actors" "spec-wave-cascade"))
+(def library-roots '("spec-egress-broker" "spec-prefix-admission" "spec-decode-step" "spec-batch" "self-spec" "spec-pipeline" "spec-tree-actors" "spec-wave-cascade"))

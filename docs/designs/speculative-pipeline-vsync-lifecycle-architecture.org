@@ -1,0 +1,49 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+# Namespace: Kontinuum.Server.SpeculativePlane.VsyncLifecycleArchitecture
+# Feature: speculative-pipeline-vsync-lifecycle-closure
+
+#+TITLE: Modular Speculative-Plane Egress Broker, Strict-Prefix Admission & VSync-Bounded Four-Tier Decode Closure
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:2
+
+* Modular Speculative-Plane Egress Broker, Strict-Prefix Admission & VSync-Bounded Decode Closure :design:server:speculative:sdd:
+:PROPERTIES:
+:ID: kont-design-speculative-pipeline-vsync-lifecycle
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-arch-init-components-post-bandwidth-rethink][Post-Bandwidth Architecture Matrix]]
+:SYSML_PACKAGE: KontinuumSpeculativePipelineVsyncLifecycle
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/SpeculativePipelineVsyncLifecycleSafety.lean
+:QUINT_SPEC: dev/proofs/quint/speculative_pipeline_vsync_lifecycle_spec.qnt
+:END:
+
+** 1. Architectural Motivation & Exposed Defects
+
+`server/speculative-plane/spec-pipeline.ss` (`796L`, imported by 25 live server modules) combined four orthogonal subsystems into a single near-800-line file and exposed five concrete concurrency, resource-lifecycle, and post-bandwidth defects:
+
+1. *Unprotected Egress Mutex, Missing Drain/Stop Barrier & Orphaned Workers on Restart (`REQ-SPVL-1`)*: `start-smp-post-worker!` and `%post-egress-signal-if-sleeping!` acquired `bk.mu` with raw `(mutex-lock! bk.mu)` without `unwind-protect`, provided no `stop-smp-post-worker!` drain barrier (dropping/stranding events on shutdown and orphaning the prior worker thread on restart), and cleared `bk.sleep-b` outside `bk.mu`.
+2. *Unbounded UTF-8 Stream Tail & Adaptive Phase-Controller Leaks on Aborted Requests (`REQ-SPVL-2`)*: `*stream-utf8-tail*` and `*spec-ctrl-tbl*` were reclaimed only along normal completion (`%flush-stream-utf8-tail!` / `build-kont-response-meta`), permanently leaking entries on `'cancelled`, `'timeout`, or `'oom` exits.
+3. *Missing Post-Bandwidth VSync Tree-Width Clamp, Online Break-Even Bypass & Tier-0 Forced-Span Gate (`REQ-SPVL-3`)*: `run-speculative-decode-step!` allowed `4 x 6 = 24 > 16` tree nodes (`> 1500 us` GPU verify slices), lacked online break-even fast-bypass (`hits * cL3 <= tries * cRank`) on cold-novelty prose, and exposed no deterministic Tier-0 forced-span short-circuit (`|O(C)| = 1`, `0` neural verify passes).
+4. *Unchecked Winning-Branch Indexing & Disk Over-Hydration Cursor Corruption (`REQ-SPVL-4`)*: branch-rejection accounting indexed `blens[max(0, winB)]` without validating `0 <= winB < numB`, and disk-cartridge hydration accepted `cachedToks >= r.plen`, leaving zero trailing prompt token for final-step logits.
+5. *Near-800-Line Monolith & `:t` Type Erasure (`REQ-SPVL-5`)*: `extract-stratum-prefix-entries` used `(tok : :t)` while mixing egress, prefix admission, decode stepping, and metadata serialization in one `796L` file.
+
+** 2. Modular Four-File Pure-Scheme Decomposition
+
+| Module | Responsibility | Line Budget |
+|---|---|---|
+| [[file:../../server/speculative-plane/spec-egress-broker.ss][spec-egress-broker.ss]] | Post-step SSE egress worker converged directly onto Gerbil native `:std/sync/channel` (128B-padded lock-free Vyukov MPMC with built-in EOF drain) and `:std/sync/completion` (zero custom SMP mutexes/condvars/Dekker wrappers), exact-once `stop-smp-post-worker!`, fail-closed inline emission during shutdown, and `smp-post-discard-stream-tail!` | `< 260L` |
+| [[file:../../server/speculative-plane/spec-prefix-admission.ss][spec-prefix-admission.ss]] | Strict-prefix disk hydration (`startPos < cachedToks < r.plen`), C4 stratum boundary extraction (zero `:t`), session/spine/tail sweep, and canonical `build-gen-req` | `< 340L` |
+| [[file:../../server/speculative-plane/spec-decode-step.ss][spec-decode-step.ss]] | Dual-constraint VSync tree-width clamp (`W_tree <= 16`, `<= 1500 us` via `smooth-roofline`), online break-even bypass, Tier-0 forced-span guard, bounds-checked `win-b` accounting, deterministic abort cleanup (`*spec-ctrl-tbl*` + `*stream-utf8-tail*`), and `build-kont-response-meta` | `< 360L` |
+| [[file:../../server/speculative-plane/spec-pipeline.ss][spec-pipeline.ss]] | Backwards-compatible facade re-exporting all 25-caller APIs plus POO / tracked CLOS-MOP `SpeculativePipelineEngine.`, `SpeculativePipelineTelemetryCollector.`, `SpeculativeAdmissionStage.`, and `SpeculativeAdmissionPipeline.` | `< 260L` |
+
+** 3. Formal Verification & Evidence Bindings
+
+- *Gate 1 (Lean 4)*: [[file:../../dev/proofs/lean/SpeculativePipelineVsyncLifecycleSafety.lean][SpeculativePipelineVsyncLifecycleSafety.lean]] — 5 Red-Team counterexamples + `specVsyncClamp_withinBudget`, `specBreakEven_bypassesColdNovelty`, `initSpecPipeline_satisfiesInv`, `applySpecAction_preservesInv`, `specTrace_preservesInv`, `reachableSpecPipeline_satisfiesInv`.
+- *Gate 2 (Quint)*: [[file:../../dev/proofs/quint/speculative_pipeline_vsync_lifecycle_spec.qnt][speculative_pipeline_vsync_lifecycle_spec.qnt]] — 6 deterministic runs + `2,000 x 50` simulation (`invAll`, `0` violations).
+- *Gate 3 (SysML v2)*: [[file:../../dev/sysml/compiler/structural-context/speculative-pipeline-vsync-lifecycle.sysml][speculative-pipeline-vsync-lifecycle.sysml]] (`REQ-SPVL-1..5`, strict validation `0` errors).
+- *Gate 4 (Pure-Scheme Verification)*: [[file:../../t/yanxu/Server/speculative-pipeline-vsync-lifecycle-pbt-test.ss][speculative-pipeline-vsync-lifecycle-pbt-test.ss]] (`Std.Testing` PBT + `O(1)` complexity + hot-path benchmark + `GAMBOPT=p4` True-SMP stress).

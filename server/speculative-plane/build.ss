@@ -6,12 +6,15 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '("draft-provider"
+      '("spec-egress-broker"
+        "spec-prefix-admission"
+        "spec-decode-step"
+        "spec-pipeline"
+        "draft-provider"
         "external-draft"
         "self-spec-core"
         "self-spec-coalesced"
         "self-spec"
         "spec-batch"
-        "spec-pipeline"
         "spec-tree-actors"
         "spec-wave-cascade")))
