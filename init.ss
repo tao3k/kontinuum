@@ -63,7 +63,8 @@
       +counterfactual-causal-refutation
       +self-evolving-verifier
       +semantic-residual-transport
-      +epistemic-silicon-synthesis)
+      +epistemic-silicon-synthesis
+      +margin-certified-depth-exit)
 
   ;; ── 3-Axis Orthogonal Profile Registry (exec.*, tiering.*, assurance.*) ──
   :load-modules "./profiles"

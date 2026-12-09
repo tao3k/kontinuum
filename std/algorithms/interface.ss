@@ -93,7 +93,8 @@
                           counterfactual-causal-refutation: impl.CounterfactualCausalRefutationEngine.
                           self-evolving-verifier: impl.SelfEvolvingVerifierEngine.
                           semantic-residual-transport: impl.SemanticResidualTransportEngine.
-                          epistemic-silicon-synthesis: impl.EpistemicSiliconSynthesisEngine.)))
+                          epistemic-silicon-synthesis: impl.EpistemicSiliconSynthesisEngine.
+                          margin-certified-depth-exit: impl.MarginCertifiedDepthExitEngine.)))
   features: '(smooth-roofline
               csr-graph
               spherical-cone-gumbel
@@ -133,4 +134,5 @@
               counterfactual-causal-refutation
               self-evolving-verifier
               semantic-residual-transport
-              epistemic-silicon-synthesis))
+              epistemic-silicon-synthesis
+              margin-certified-depth-exit))

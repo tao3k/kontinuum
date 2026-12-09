@@ -1,0 +1,75 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0216: Wave-26 Still-Slab Margin-Certified Lipschitz Depth-Adaptive Early-Exit Engine (Ceiling IX, 9/9 Frontier Ceilings)
+#+PROPERTY: ARTIFACT_CLASS adr
+#+OPTIONS: toc:2
+
+* ADR-0216: Wave-26 Still-Slab Margin-Certified Lipschitz Depth-Adaptive Early-Exit Engine (Ceiling IX) :adr:sdd:
+:PROPERTIES:
+:ID: kont-adr-0216-wave26-still-slab-margin-certified-depth-adaptive-exit
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.adr.v1
+:SDD_KIND: adr
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: algorithms
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:SYSML_PACKAGE: MarginCertifiedDepthExitStillSlab
+:FORMAL_SCOPE: lean4-and-sysml-v2
+:LEAN_PROOF: dev/proofs/lean/MarginCertifiedDepthExitStillSlabSafety.lean
+:SYSML_MODEL: dev/sysml/compiler/structural-context/margin-certified-depth-exit-still-slab.sysml
+:END:
+
+** 1. Context & Paradigm Decision
+
+Across Kontinuum's Post-Bandwidth Frontier Ceilings VII–XV, eight of nine
+ceilings had already been landed as dedicated stateful Still-Slab
+=Std.Algorithms= engines (#32–#40). *Ceiling IX*
+([[file:../designs/margin-certified-depth-adaptive-exit-architecture.org][Margin-Certified Lipschitz Depth-Adaptive Early-Exit]], =REQ-MCDE-1..4=)
+remained the sole frontier ceiling backed only by a stateless predicate in
+=epistemic-frontier-kernels.ss=.
+
+Crucially, Ceiling IX is the *only* ceiling that strictly cuts DRAM weight
+traffic and forward-pass latency even on *100% cold-novelty (=NSR = 0%=)*
+tokens, while guaranteeing =0= argmax flips under arbitrary worst-case tail
+perturbations and =0= hybrid recurrent-state desynchronization.
+
+** 2. Concrete Pure-Scheme Architecture (Engine #41, =+margin-certified-depth-exit=)
+
+1. *L1D-Resident Immortal =##still-copy= Heterogeneous Suffix-Bound Slabs*:
+   [[file:../../std/algorithms/margin-certified-depth-exit.ss][margin-certified-depth-exit.ss]]
+   precomputes exact monotone suffix sums (=suffix-bound-slab=,
+   =suffix-rec-slab=, =suffix-us-slab=, =suffix-bytes-slab=) supporting both
+   heterogeneous per-layer Lipschitz profiles and uniform bounds in =O(1)=
+   with exact terminal zero =remBound[L] = 0=.
+2. *100% Lock-Free Register-Only Hot Scanner & 128B Audit Cell*:
+   =mcde-probe-layer-fast= and =mcde-scan-logits-exit-fast!= return unboxed
+   fixnums with zero Gambit =##values= heap boxing (=0.00 B/op=, =dGC=0=),
+   recording hits, saved layers/bytes/us, and Red-Team D1/D2/budget firewall
+   rejections via SRFI-230 =atomic-fxbox-fetch-add!= (=LDADD=) with zero
+   =SpinLock= acquisition and zero seqlock bumps on rejected probes. A
+   compiled 128B cache-line-isolated =define-still-slab-schema mcde-audit-cell=
+   tracks audited commits and online Lipschitz calibration epochs.
+3. *Three Live Cross-Engine Bridges*:
+   - =mcde-exit-and-fuse-prefix!= bridges directly into Wave-24
+     =EpistemicSiliconSynthesisEngine.= (#40, Ceiling XIII) to fuse and
+     execute only the prefix =[0 .. l_exit - 1]=.
+   - =mcde-certify-via-sev!= bridges into Wave-22
+     =SelfEvolvingVerifierEngine.= (#38, Ceiling XII) so depth-adaptive exit
+     fires only when the Lipschitz profile state is ='fast-verified=.
+   - =mcde-exit-and-pack-residual!= bridges into Wave-23
+     =SemanticResidualTransportEngine.= (#39, Ceiling XV) for bijective
+     post-exit residual transport with Defect M3 protection.
+4. *Unified =Std.*= / POO / MOP Convergence*:
+   Staged RFC-8259 JSON =defstaged-json-codec mcde-cert-wire= (=0= raw JSON
+   strings), 3-arg CLOS-MOP =mcde-exit-policy= + =clos-gen-cache-call-fast!=,
+   native =:std/interface= =EpistemicStage= (=mcde-exit-stage=),
+   =Std.Telemetry= =(qualifier policy-append)= =McdeTelemetryCollector.=,
+   and sealed =McdeEngineContract= (=sealed: #t=, =0= =Any=, =0= new FFI).
+
+** 3. Formal & Empirical Verification Anchors
+
+- *Lean 4*: [[file:../../dev/proofs/lean/MarginCertifiedDepthExitStillSlabSafety.lean][MarginCertifiedDepthExitStillSlabSafety.lean]] (=45/45= theorems, =-DwarningAsError=true=, =0= axioms, =0= sorry, =0= digit-bearing identifiers).
+- *SysML v2 (#77)*: [[file:../../dev/sysml/compiler/structural-context/margin-certified-depth-exit-still-slab.sysml][margin-certified-depth-exit-still-slab.sysml]] (=sysml -validate -strict=, =0= errors, =5= requirements + =5= verification witnesses).
+- *True-SMP Test Suite*: [[file:../../t/yanxu/Std/std-wave-twentysix-margin-certified-depth-exit-test.ss][std-wave-twentysix-margin-certified-depth-exit-test.ss]] + [[file:../../t/yanxu/Std/algorithms-and-contracts-test.ss][algorithms-and-contracts-test.ss]] (41/41 engines).

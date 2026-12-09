@@ -43,7 +43,8 @@
         (only-in "counterfactual-causal-refutation.ss" CounterfactualCausalRefutationEngine.)
         (only-in "self-evolving-verifier.ss" SelfEvolvingVerifierEngine.)
         (only-in "semantic-residual-transport.ss" SemanticResidualTransportEngine.)
-        (only-in "epistemic-silicon-synthesis.ss" EpistemicSiliconSynthesisEngine.))
+        (only-in "epistemic-silicon-synthesis.ss" EpistemicSiliconSynthesisEngine.)
+        (only-in "margin-certified-depth-exit.ss" MarginCertifiedDepthExitEngine.))
 
 (export
   SmoothRooflineOptimizer.
@@ -87,4 +88,5 @@
   CounterfactualCausalRefutationEngine.
   SelfEvolvingVerifierEngine.
   SemanticResidualTransportEngine.
-  EpistemicSiliconSynthesisEngine.)
+  EpistemicSiliconSynthesisEngine.
+  MarginCertifiedDepthExitEngine.)

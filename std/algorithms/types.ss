@@ -5,7 +5,7 @@
 ;;; Sealed Native `:clan/poo/type` `Record` Yuanxu Scope Contract for
 ;;; `Std.Algorithms` (`std/algorithms/types.ss`, ADR-0203 Wave-16).
 ;;;
-;;; Strictly validates all 40 registered `Std.Algorithms` prototypes against
+;;; Strictly validates all 41 registered `Std.Algorithms` prototypes against
 ;;; `AlgorithmContract` inside a `sealed: #t` `Record` — completing 100%
 ;;; (10/10) top-level `Std.*` sealed `Record` + `Function.` convergence (ZERO `Any`).
 
@@ -57,7 +57,8 @@
                counterfactual-causal-refutation: [AlgorithmContract]
                self-evolving-verifier: [AlgorithmContract]
                semantic-residual-transport: [AlgorithmContract]
-               epistemic-silicon-synthesis: [AlgorithmContract])
+               epistemic-silicon-synthesis: [AlgorithmContract]
+               margin-certified-depth-exit: [AlgorithmContract])
        identity: 'std/algorithms-prototypes
        sealed: #t))
 
@@ -102,6 +103,7 @@
                counterfactual-causal-refutation: [Object optional: #t]
                self-evolving-verifier: [Object optional: #t]
                semantic-residual-transport: [Object optional: #t]
-               epistemic-silicon-synthesis: [Object optional: #t])
+               epistemic-silicon-synthesis: [Object optional: #t]
+               margin-certified-depth-exit: [Object optional: #t])
        identity: 'std/algorithms-scope
        sealed: #t))
