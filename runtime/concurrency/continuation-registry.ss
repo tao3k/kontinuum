@@ -46,7 +46,7 @@
         make-mailbox-wake-fn
         watch-index-has-key?)
 
-(def +REGISTRY-SHARDS+ 16)
+(def +REGISTRY-SHARDS+ 64)
 (def +RETRACT-LOG-CAP+ 256)
 
 (defstruct parked-cont-entry

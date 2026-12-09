@@ -41,6 +41,7 @@
         (struct-out effect-continuation)
         (struct-out tail-effect-handler)
         (struct-out abort-effect-handler)
+        (struct-out linear-park-effect-handler)
         effect-continuation-header-word
         effect-continuation-state
         effect-continuation-mode
@@ -194,6 +195,16 @@
   ((fn : :procedure))
   final: #t
   id: tao3k/kontinuum#abort-effect-handler)
+
+;; Zero-capture green-thread parked one-shot handler wrapper `(fn payload ek) -> value`.
+;; Uses the live Gambit green thread's own call stack as the delimited continuation
+;; (0 `:std/control` stack capture, 0 stop-the-world GC!) while STILL creating and
+;; parking a 60-bit atomic `effect-continuation` in `continuation-registry` for
+;; identical zero-TOCTOU CAS invalidation/resume/abort and fail-closed uncloneability.
+(defstruct linear-park-effect-handler
+  ((fn : :procedure))
+  final: #t
+  id: tao3k/kontinuum#linear-park-effect-handler)
 
 (defstruct %abort-effect-escape
   (token
@@ -542,9 +553,10 @@
               '()))))))))
 
 (def (%valid-handler-entry x)
-  (if (or (tail-effect-handler? x) (abort-effect-handler? x) (procedure? x))
+  (if (or (tail-effect-handler? x) (abort-effect-handler? x)
+          (linear-park-effect-handler? x) (procedure? x))
     x
-    (error "effect handler entry must be procedure, tail-effect-handler, or abort-effect-handler" x)))
+    (error "effect handler entry must be procedure, tail, abort, or linear-park handler" x)))
 
 (def (make-effect-handler-table . bindings)
   (let ((ht (make-hash-table-eq)))
@@ -570,7 +582,7 @@
     (hash-for-each
       (lambda (_k v)
         (cond
-         ((tail-effect-handler? v) (void))
+         ((or (tail-effect-handler? v) (linear-park-effect-handler? v)) (void))
          ((abort-effect-handler? v) (set! has-abort? #t))
          (else (set! has-full? #t))))
       ht)
@@ -587,7 +599,8 @@
              (tok   (vector-ref frame 0))
              (ht    (vector-ref frame 1))
              (fn    (hash-get ht tag)))
-        (if (or (tail-effect-handler? fn) (abort-effect-handler? fn) (procedure? fn))
+        (if (or (tail-effect-handler? fn) (abort-effect-handler? fn)
+                (linear-park-effect-handler? fn) (procedure? fn))
           (values tok fn (cdr frames))
           (lp (cdr frames)))))))
 
@@ -609,6 +622,27 @@
   (%assert-no-commit-barrier-crossed! tok 'abort tag)
   (%eh-add! +eh-slot-dispatches+ 1)
   (raise (make-%abort-effect-escape tok payload ah)))
+
+(def (%linear-park-uncloneable)
+  (raise (make-continuation-clone-error 'uncloneable-linear-park 'linear-park-stack)))
+
+(def (%invoke-linear-park-handler tok (tag : :symbol) (lh : linear-park-effect-handler) payload outer-frames)
+  (when tok (%assert-no-commit-barrier-crossed! tok 'shift tag))
+  (let* ((reg    (%current-continuation-reg))
+         (cap-kt (if (continuation-registry? reg) (registry-kt-epoch reg) -1))
+         (cap-ep (current-continuation-epoch))
+         (cap-br (%current-branch-id))
+         (res-id (if tok (capture-continuation-resources tok) '()))
+         (demand (capture-frame-demand-descriptor tok res-id))
+         (hdr    (cont-word-pack +EFFECT-K-PENDING+ +CONT-MODE-ONE-SHOT+ #f 0 cap-ep))
+         (ek     (make-effect-continuation hdr (lambda (v) v) %linear-park-uncloneable '() demand #f)))
+    (when (frame-demand-descriptor-opaque-top? demand)
+      (%eh-add! +eh-slot-opaque+ 1))
+    (when (continuation-registry? reg)
+      (park-effect-k! reg ek cap-br 0 3 cap-kt))
+    (%eh-add! +eh-slot-dispatches+ 1)
+    (parameterize ((%active-effect-stack outer-frames))
+      ((linear-park-effect-handler-fn lh) payload ek))))
 
 (def (%invoke-shift-handler tok (tag : :symbol) handler payload)
   (%assert-no-commit-barrier-crossed! tok 'shift tag)
@@ -736,6 +770,8 @@
     (cond
      ((tail-effect-handler? handler)
       (%invoke-tail-handler handler payload outer))
+     ((linear-park-effect-handler? handler)
+      (%invoke-linear-park-handler tok tag handler payload outer))
      ((abort-effect-handler? handler)
       (%invoke-abort-handler tok tag handler payload))
      ((not tok)
@@ -748,6 +784,8 @@
     (cond
      ((tail-effect-handler? handler)
       (%invoke-tail-handler handler payload outer))
+     ((linear-park-effect-handler? handler)
+      (%invoke-linear-park-handler tok tag handler payload outer))
      ((abort-effect-handler? handler)
       (%invoke-abort-handler tok tag handler payload))
      ((not tok)

@@ -23,6 +23,8 @@
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
+        :tao3k/kontinuum/server/epistemic-plane/dfa-tools
+        :tao3k/kontinuum/server/scheduler-plane/live-substrate-wave-actuator
         :tao3k/kontinuum/server/scheduler-plane/hw-calibration
         :tao3k/kontinuum/server/scheduler-plane/runtime-profile)
 
@@ -71,6 +73,7 @@
 ;; Shared reusable pre-staging buffers sized strictly from single-source ABI table (`spec-tables.ss`).
 (def *stage-stride* +spec-alloc-stride+)
 (def *staged-drafts-buf* (make-s32vector (* +spec-alloc-max-reqs+ +spec-alloc-stride+) 0))
+(def *dfa-stage-tmp* (make-s32vector 64 0))
 (def *stage-meta-buf* (make-s32vector 2 0))
 
 (def *mode-mu* (make-mutex 'mode-selector))
@@ -87,6 +90,7 @@
 (def *sel-waves-m2* (make-atomic-fxbox 0))
 (def *sel-waves-m3* (make-atomic-fxbox 0))
 (def *sel-hetero-waves* (make-atomic-fxbox 0))
+(def *sel-dfa-auto-staged* (make-atomic-fxbox 0))
 (def *sel-us-total* 0.0)
 
 (def (get-req-mode-state! (rid : :string))
@@ -120,7 +124,8 @@
   (atomic-fxbox-set! *sel-waves-m1* 0 (memory-order release))
   (atomic-fxbox-set! *sel-waves-m2* 0 (memory-order release))
   (atomic-fxbox-set! *sel-waves-m3* 0 (memory-order release))
-  (atomic-fxbox-set! *sel-hetero-waves* 0 (memory-order release)))
+  (atomic-fxbox-set! *sel-hetero-waves* 0 (memory-order release))
+  (atomic-fxbox-set! *sel-dfa-auto-staged* 0 (memory-order release)))
 
 ;; Estimate expected committed tokens/pass `tau_hat` for request `r` at window `w`.
 (def (req-expected-tau (st : server-state) (r : gen-req) (ms : req-mode-state) (w : :fixnum))
@@ -262,24 +267,51 @@
                        (rem-cap (fxmin pol-max-w (fxmin (fxmax 0 rem-room) (fxmax 0 rem-gen)))))
                   (vector-set! ms-vec i ms)
                   (when (and (not urg?) (fx> rem-cap 0) (fx< i +spec-alloc-max-reqs+))
-                    (let ((t-p0 (now-s))
-                          (lkey (req-lineage-key r)))
-                      (let-values (((hist hlen) (get-req-history-s32! r)))
-                        (let* ((avail (lineage-pool-propose-ex!
-                                        (ensure-lineage-pool!) lkey hist hlen rem-cap pol-min-n
-                                        *staged-drafts-buf* (fx* i *stage-stride*) *stage-meta-buf*))
-                               (ml (s32vector-ref *stage-meta-buf* 0))
-                               (fp (s32vector-ref *stage-meta-buf* 1))
-                               (prop-us (* (- (now-s) t-p0) 1000000.0)))
+                    (let* ((t-p0 (now-s))
+                           (V (if s.model (c-kont-model-vocab-size s.model) 0))
+                           (ple-qcap (if (and s.model (fx= (c-kont-model-state-kind s.model) 2)) 16 0))
+                           (dfa-cap (compute-dfa-auto-spec-cap rem-cap rem-cap ple-qcap 4))
+                           (dfa-avail
+                            (if (and r.dfa s.tok (fx> V 0) (fx>= r.dfa-state 0) (fx> dfa-cap 0))
+                              (dfa-jump-forward-spec-drafts!
+                                r.dfa s.tok V r.dfa-state dfa-cap *dfa-stage-tmp* ple-qcap 4)
+                              0)))
+                      (if (fx> dfa-avail 0)
+                        ;; Deterministic Byte-DFA forced span: exact unit acceptance (p = 1.0,
+                        ;; 0 rejects, 0 SSM rollbacks) so `+mode-auto+` never throttles structured turns!
+                        (let ((base-off (fx* i *stage-stride*))
+                              (take (fxmin dfa-avail (fxmin rem-cap *stage-stride*)))
+                              (prop-us (* (- (now-s) t-p0) 1000000.0)))
+                          (let cp ((k 0 :- :fixnum))
+                            (when (fx< k take)
+                              (s32vector-set! *staged-drafts-buf* (fx+ base-off k)
+                                              (s32vector-ref *dfa-stage-tmp* k))
+                              (cp (fx+ k 1))))
                           (set! r.spec-propose-us (+ r.spec-propose-us prop-us))
                           (set! r.spec-propose-calls (fx+ r.spec-propose-calls 1))
                           (set! pre-staged? #t)
-                          (when (fx> avail 0)
-                            (let ((cap (fxmin avail (match-confidence-cap pol ml))))
-                              (vector-set! cap-vec i cap)
-                              (vector-set! mlen-vec i ml)
-                              (vector-set! fp-vec i fp)
-                              (f64vector-set! prob-vec i (match-accept-prob pol ml fp ms)))))))))))))
+                          (vector-set! cap-vec i take)
+                          (vector-set! mlen-vec i take)
+                          (vector-set! fp-vec i 1)
+                          (f64vector-set! prob-vec i 1.0)
+                          (atomic-fxbox-fetch-add! *sel-dfa-auto-staged* 1 (memory-order relaxed)))
+                        (let ((lkey (req-lineage-key r)))
+                          (let-values (((hist hlen) (get-req-history-s32! r)))
+                            (let* ((avail (lineage-pool-propose-ex!
+                                            (ensure-lineage-pool!) lkey hist hlen rem-cap pol-min-n
+                                            *staged-drafts-buf* (fx* i *stage-stride*) *stage-meta-buf*))
+                                   (ml (s32vector-ref *stage-meta-buf* 0))
+                                   (fp (s32vector-ref *stage-meta-buf* 1))
+                                   (prop-us (* (- (now-s) t-p0) 1000000.0)))
+                              (set! r.spec-propose-us (+ r.spec-propose-us prop-us))
+                              (set! r.spec-propose-calls (fx+ r.spec-propose-calls 1))
+                              (set! pre-staged? #t)
+                              (when (fx> avail 0)
+                                (let ((cap (fxmin avail (match-confidence-cap pol ml))))
+                                  (vector-set! cap-vec i cap)
+                                  (vector-set! mlen-vec i ml)
+                                  (vector-set! fp-vec i fp)
+                                  (f64vector-set! prob-vec i (match-accept-prob pol ml fp ms)))))))))))))))
           (p1 (fx+ i 1))))
 
       ;; Pass 2: Context-Aware & Stride-4 SSM-Ring-Aware Hardware-Calibrated Joint Wave Cost Minimization
@@ -598,4 +630,5 @@
           ("waves_m1" (atomic-fxbox-ref *sel-waves-m1* (memory-order acquire)))
           ("waves_m2" (atomic-fxbox-ref *sel-waves-m2* (memory-order acquire)))
           ("waves_m3" (atomic-fxbox-ref *sel-waves-m3* (memory-order acquire)))
-          ("hetero_waves" (atomic-fxbox-ref *sel-hetero-waves* (memory-order acquire))))))
+          ("hetero_waves" (atomic-fxbox-ref *sel-hetero-waves* (memory-order acquire)))
+          ("dfa_auto_forced_staged" (atomic-fxbox-ref *sel-dfa-auto-staged* (memory-order acquire))))))

@@ -36,6 +36,8 @@
   evaluate-epistemic-http-short-circuit-u8
   evaluate-epistemic-http-short-circuit-into!
   observe-epistemic-l2-completion!
+  register-epistemic-lane-b-observer!
+  unregister-epistemic-lane-b-observer!
   make-epistemic-l2-distill-callback
   try-serve-epistemic-short-circuit!)
 
@@ -386,9 +388,51 @@
       br phash chash cmask answer-text spec-ok? 9001 9001
       start-world-epoch start-policy-epoch start-rewind-epoch motif-id)))
 
+;; Thread-safe registry for non-blocking Lane-B online symbolic fast-weight observers
+;; fed by verified deterministic HTTP completions with captured triple-epoch fencing.
+(def %epistemic-lane-b-observers-mu (make-mutex 'epistemic-lane-b-observers))
+(def %epistemic-lane-b-observers    (box '()))
+
+(def (register-epistemic-lane-b-observer! (id : :symbol) (fn : :procedure)) => :void
+  (mutex-lock! %epistemic-lane-b-observers-mu)
+  (unwind-protect
+    (set-box! %epistemic-lane-b-observers
+              (cons (cons id fn)
+                    (filter (lambda (p) (not (eq? (car p) id)))
+                            (unbox %epistemic-lane-b-observers))))
+    (mutex-unlock! %epistemic-lane-b-observers-mu))
+  (void))
+
+(def (unregister-epistemic-lane-b-observer! (id : :symbol)) => :void
+  (mutex-lock! %epistemic-lane-b-observers-mu)
+  (unwind-protect
+    (set-box! %epistemic-lane-b-observers
+              (filter (lambda (p) (not (eq? (car p) id)))
+                      (unbox %epistemic-lane-b-observers)))
+    (mutex-unlock! %epistemic-lane-b-observers-mu))
+  (void))
+
+(def (%notify-epistemic-lane-b-observers! (prompt-str : :string)
+                                          (final-text : :string)
+                                          (cone-mask : :fixnum)
+                                          (start-wep : :fixnum)
+                                          (start-pep : :fixnum)
+                                          (start-rep : :fixnum)
+                                          obj) => :void
+  (let ((obs (unbox %epistemic-lane-b-observers)))
+    (when (pair? obs)
+      (for-each
+        (lambda (p)
+          (with-catch
+            (lambda (_e) (void))
+            (lambda () ((cdr p) prompt-str final-text cone-mask start-wep start-pep start-rep obj))))
+        obs)))
+  (void))
+
 ;; Build a production L2 completion callback capturing `(start-world-epoch,
 ;; start-policy-epoch, start-rewind-epoch)` at request dispatch so mid-flight
-;; fact mutations, semantic config reloads, or causal rewinds cannot poison L0.
+;; fact mutations, semantic config reloads, or causal rewinds cannot poison L0
+;; or online symbolic fast-weights.
 (def (make-epistemic-l2-distill-callback (prompt-str : :string)
                                          contract-dig
                                          (temperature : :flonum)
@@ -404,16 +448,19 @@
             (%epistemic-cold-novelty-request? obj)
             (not (epistemic-request-spec-complete? prompt-str temperature n-choices contaminated? obj act-th?)))
       #f
-      (let-values (((start-wep start-pep start-rep) (post-bandwidth-bridge-epochs br)))
-        (lambda (reason final-text (tool-calls #f))
-          (when (and (eq? reason 'stop)
-                     (not (pair? tool-calls))
-                     (string? final-text)
-                     (fx> (string-length final-text) 0))
-            (observe-epistemic-l2-completion!
-              br prompt-str contract-dig temperature n-choices contaminated? final-text obj
-              start-wep start-pep start-rep))
-          (void))))))
+      (let ((cmask (fxmax 1 (epistemic-extract-cone-mask obj))))
+        (let-values (((start-wep start-pep start-rep) (post-bandwidth-bridge-epochs br)))
+          (lambda (reason final-text (tool-calls #f))
+            (when (and (eq? reason 'stop)
+                       (not (pair? tool-calls))
+                       (string? final-text)
+                       (fx> (string-length final-text) 0))
+              (observe-epistemic-l2-completion!
+                br prompt-str contract-dig temperature n-choices contaminated? final-text obj
+                start-wep start-pep start-rep)
+              (%notify-epistemic-lane-b-observers!
+                prompt-str final-text cmask start-wep start-pep start-rep obj))
+            (void)))))))
 
 ;; Live HTTP/SSE entrypoint invoked inside `kontinuum-serve.ss` BEFORE `submit-and-serve!`.
 ;; Uses zero-hash-alloc wire codec (`ResponseHandler-write!` 1-shot `u8vector`).

@@ -294,7 +294,7 @@
        (resume-effect-k! k (on-local-exit (:- req ef-local-exit-req)))))
     (thunk)))
 
-;; Full 4-mode handler stack: tail + abort + parked linear LSB + COW multi-shot distill
+;; Full 4-mode handler stack: 4 zero-capture tail + 1 abort + 1 zero-GC linear-park LSB + 1 COW multi-shot distill
 (def (with-full-wave-f-effects (on-probe-fw : :procedure)
                                (on-msb-check : :procedure)
                                (on-moe-prune : :procedure)
@@ -303,41 +303,44 @@
                                (on-lazy-lsb : :procedure)
                                (on-spec-distill : :procedure)
                                (thunk : :procedure))
-  (with-certified-effects
-    ((probe-fast-weight
-       (req k)
-       (resume-effect-k! k (begin
-                             (telemetry-sink-record-slot! default-wave-f-effects-telemetry-sink 0 1)
-                             (on-probe-fw (:- req ef-probe-fastweight-req)))))
-     (certify-msb-interval
-       (req k)
-       (resume-effect-k! k (begin
-                             (telemetry-sink-record-slot! default-wave-f-effects-telemetry-sink 1 1)
-                             (on-msb-check (:- req ef-msb-interval-req)))))
-     (prune-moe-experts
-       (req k)
-       (resume-effect-k! k (begin
-                             (telemetry-sink-record-slot! default-wave-f-effects-telemetry-sink 2 1)
-                             (on-moe-prune (:- req ef-moe-prune-req)))))
-     (check-local-exit
-       (req k)
-       (resume-effect-k! k (begin
-                             (telemetry-sink-record-slot! default-wave-f-effects-telemetry-sink 3 1)
-                             (on-local-exit (:- req ef-local-exit-req)))))
-     (abort-wave-f-turn
-       (req _k)
-       (telemetry-sink-record-slot! default-wave-f-effects-telemetry-sink 4 1)
-       (on-abort (:- req ef-abort-wave-f-req)))
-     (lazy-load-lsb-plane
-       (req k)
-       (telemetry-sink-record-slot! default-wave-f-effects-telemetry-sink 5 1)
-       (on-lazy-lsb (:- req ef-lazy-lsb-req) k))
-     (speculate-fastweight-distill
-       (req k)
-       (telemetry-sink-record-slot! default-wave-f-effects-telemetry-sink 9 1)
-       (let ((dup (clone-effect-k! k)))
-         (on-spec-distill (:- req ef-distill-spec-req) k dup))))
-    (thunk)))
+  (let ((tbl
+         (make-effect-handler-table
+           (cons 'probe-fast-weight
+                 (make-tail-effect-handler
+                   (lambda (req)
+                     (telemetry-sink-record-slot! default-wave-f-effects-telemetry-sink 0 1)
+                     (on-probe-fw (:- req ef-probe-fastweight-req)))))
+           (cons 'certify-msb-interval
+                 (make-tail-effect-handler
+                   (lambda (req)
+                     (telemetry-sink-record-slot! default-wave-f-effects-telemetry-sink 1 1)
+                     (on-msb-check (:- req ef-msb-interval-req)))))
+           (cons 'prune-moe-experts
+                 (make-tail-effect-handler
+                   (lambda (req)
+                     (telemetry-sink-record-slot! default-wave-f-effects-telemetry-sink 2 1)
+                     (on-moe-prune (:- req ef-moe-prune-req)))))
+           (cons 'check-local-exit
+                 (make-tail-effect-handler
+                   (lambda (req)
+                     (telemetry-sink-record-slot! default-wave-f-effects-telemetry-sink 3 1)
+                     (on-local-exit (:- req ef-local-exit-req)))))
+           (cons 'abort-wave-f-turn
+                 (make-abort-effect-handler
+                   (lambda (req)
+                     (telemetry-sink-record-slot! default-wave-f-effects-telemetry-sink 4 1)
+                     (on-abort (:- req ef-abort-wave-f-req)))))
+           (cons 'lazy-load-lsb-plane
+                 (make-linear-park-effect-handler
+                   (lambda (req k)
+                     (telemetry-sink-record-slot! default-wave-f-effects-telemetry-sink 5 1)
+                     (on-lazy-lsb (:- req ef-lazy-lsb-req) k))))
+           (cons 'speculate-fastweight-distill
+                 (lambda (req k)
+                   (telemetry-sink-record-slot! default-wave-f-effects-telemetry-sink 9 1)
+                   (let ((dup (clone-effect-k! k)))
+                     (on-spec-distill (:- req ef-distill-spec-req) k dup)))))))
+    (with-effect-handlers/kind 'full tbl thunk 'wave-f-full-prompt #t)))
 
 ;; Compile-time `with-certified-frame` binding a static Wave F demand descriptor
 (def (with-wave-f-certified-frame (thunk : :procedure))

@@ -235,7 +235,7 @@
                                            (s64vector-ref lvec 2) (s64vector-ref lvec 3)
                                            (epistemic-backbone-dred-epoch sp.backbone) dred-ep0
                                            (epistemic-backbone-all-engines-safe? sp.backbone)))
-                                   (adm? (admit-serving-wave? sp.admission-policy sp.lease-ledger wreq)))
+                                   (adm? (admit-serving-wave?-fast sp.admission-policy sp.lease-ledger wreq)))
                               (when adm?
                                 (let ((dec (using (lg lease-if :- LeaseLedgerIface)
                                              (lg.acquire! owner-tag lvec #f '()))))
@@ -375,7 +375,7 @@
                               lr.uma-mib lr.vsync-us lr.thermal-mw lr.slots
                               (epistemic-backbone-dred-epoch sp.backbone) dred-ep
                               (epistemic-backbone-all-engines-safe? sp.backbone)))
-                      (adm? (admit-serving-wave? sp.admission-policy sp.lease-ledger wreq)))
+                      (adm? (admit-serving-wave?-fast sp.admission-policy sp.lease-ledger wreq)))
                  (if (not adm?)
                    'pressure-park
                    (let ((dec (using (lg lease-if :- LeaseLedgerIface)

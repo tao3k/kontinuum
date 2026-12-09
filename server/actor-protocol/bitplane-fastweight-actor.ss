@@ -523,13 +523,13 @@
                                              0 3 -1 #f #t)
                                            (let ((lres (lsb-coalescer-submit-parked! coalescer lreq ek)))
                                              (if (eq? (lsb-upgrade-result-status lres) 'ok)
-                                               (resume-effect-k! ek lres)
+                                               (let ((r (resume-effect-k! ek lres)))
+                                                 (if (lsb-upgrade-result? r) r
+                                                   (begin (abort-effect-k! ek) (atomic-fxbox-set! aborted-b 1 (memory-order release))
+                                                     (make-lsb-upgrade-result (ef-lazy-lsb-req-req-id lreq) (ef-lazy-lsb-req-step-idx lreq) 0 0 0 "" 0 'aborted-dred))))
                                                (begin
-                                                 (invalidate-effect-k! ek)
-                                                 (resume-effect-k! ek lres)
-                                                 (abort-effect-k! ek)
-                                                 (atomic-fxbox-set! aborted-b 1 (memory-order release))
-                                                 lres))))))
+                                                 (invalidate-effect-k! ek) (resume-effect-k! ek lres) (abort-effect-k! ek)
+                                                 (atomic-fxbox-set! aborted-b 1 (memory-order release)) lres))))))
                                    (%register-lsb-coalescer! sp coalescer)
                                    (unwind-protect
                                      (with-actor-nursery

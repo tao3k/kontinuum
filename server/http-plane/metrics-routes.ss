@@ -19,6 +19,8 @@
         :tao3k/kontinuum/server/actor-protocol/span-serving-actor
         :tao3k/kontinuum/server/actor-protocol/mcone-hole-actor
         :tao3k/kontinuum/server/actor-protocol/bitplane-fastweight-actor
+        :tao3k/kontinuum/server/scheduler-plane/live-substrate-wave-actuator
+        :tao3k/kontinuum/server/actor-protocol/live-serving-convergence-actor
         (only-in :tao3k/kontinuum/server/kv-tiering-plane/prompt-prefix-cache SubblockPrefixCacheCollector.)
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
@@ -151,7 +153,9 @@
           (telemetry-prometheus-lines MConeHoleActorTelemetryCollector.)
           (telemetry-prometheus-lines BitPlaneFastWeightMopCollector.)
           (telemetry-prometheus-lines BitPlaneFastWeightEffectsCollector.)
-          (telemetry-prometheus-lines BitPlaneFastWeightActorCollector.)))
+          (telemetry-prometheus-lines BitPlaneFastWeightActorCollector.)
+          (telemetry-prometheus-lines LiveSubstrateActuatorCollector.)
+          (telemetry-prometheus-lines LiveConvergenceActorCollector.)))
 
 (def (epoch->producer-key (ep :~ hash-table?) (kv-dtype-name : :string := ""))
   => :string

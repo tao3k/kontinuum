@@ -296,17 +296,16 @@
                                  (on-spec      : :procedure)
                                  (on-abort     : :procedure)
                                  (thunk        : :procedure))
-  (with-certified-effects
-    ((emit-hole-skeleton    (req k) (resume-effect-k! k (on-skel req)))
-     (resolve-hole-span     (req k) (resume-effect-k! k (on-res req)))
-     (verify-hole-contract  (req k) (resume-effect-k! k (on-ver req)))
-     (commit-hole-span      (req k) (resume-effect-k! k (on-com req)))
-     (abort-hole-dag        (req k) (on-abort req))
-     (await-mcone-wave      (req k) (on-wave-park req k))
-     (speculate-hole-branch (req k)
-       (let ((dup (clone-effect-k! k)))
-         (on-spec req k dup))))
-    (thunk)))
+  (let ((tbl
+         (make-effect-handler-table
+           (cons 'emit-hole-skeleton    (make-tail-effect-handler on-skel))
+           (cons 'resolve-hole-span     (make-tail-effect-handler on-res))
+           (cons 'verify-hole-contract  (make-tail-effect-handler on-ver))
+           (cons 'commit-hole-span      (make-tail-effect-handler on-com))
+           (cons 'abort-hole-dag        (make-abort-effect-handler on-abort))
+           (cons 'await-mcone-wave      (make-linear-park-effect-handler on-wave-park))
+           (cons 'speculate-hole-branch (lambda (req k) (on-spec req k (clone-effect-k! k)))))))
+    (with-effect-handlers/kind 'full tbl thunk 'mcone-hole-full-prompt #t)))
 
 ;; Attaches a compile-time `with-certified-frame` static demand descriptor to a
 ;; hole actor body so DRED / QSBR demand tracking knows the frame's static footprint.

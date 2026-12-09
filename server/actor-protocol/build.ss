@@ -39,4 +39,5 @@
         "residency-mesh-bridge"
         "span-serving-actor"
         "mcone-hole-actor"
-        "bitplane-fastweight-actor")))
+        "bitplane-fastweight-actor"
+        "live-serving-convergence-actor")))

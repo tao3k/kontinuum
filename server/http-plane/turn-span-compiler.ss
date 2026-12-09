@@ -32,7 +32,9 @@
         :tao3k/kontinuum/server/actor-protocol/span-serving-actor
         :tao3k/kontinuum/server/actor-protocol/mcone-hole-actor
         :tao3k/kontinuum/server/actor-protocol/bitplane-fastweight-actor
+        :tao3k/kontinuum/server/actor-protocol/live-serving-convergence-actor
         :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
+        :tao3k/kontinuum/server/scheduler-plane/live-substrate-wave-actuator
         "http-json.ss"
         "epistemic-wire-codec.ss"
         "epistemic-short-circuit-adapter.ss")
@@ -66,7 +68,12 @@
   default-http-wave-f-supervisor
   reset-default-http-wave-f-supervisor!
   serve-openai-wave-f-turn-actor!
-  try-match-openai-symbolic-fastweight)
+  try-match-openai-symbolic-fastweight
+
+  ;; 6. Supervised HTTP 5-Tier Live Convergence Coordinator & Auto-Distiller
+  default-http-live-convergence-supervisor
+  reset-default-http-live-convergence-supervisor!
+  serve-openai-live-convergence-turn!)
 
 ;; ============================================================================
 ;; 1. Zero-Alloc `LiveSseSpanEmitter` Implementing `SpanEmitterIface`
@@ -651,3 +658,57 @@
                                       (treq : wave-f-turn-request))
   => wave-f-turn-receipt
   (serve-wave-f-turn-via-actor! sup treq))
+
+;; ============================================================================
+;; 7. Supervised HTTP 5-Tier Live Convergence Coordinator & Async Lane-B Bridge
+;; ============================================================================
+
+(def %http-live-conv-sup-mu (make-mutex 'http-live-convergence-supervisor))
+(def %http-live-conv-sup    (box #f))
+
+(def (default-http-live-convergence-supervisor) => live-convergence-supervisor
+  (let ((cur (unbox %http-live-conv-sup)))
+    (if (and (live-convergence-supervisor? cur)
+             (not (live-convergence-supervisor-closed? cur)))
+      (:- cur live-convergence-supervisor)
+      (begin
+        (mutex-lock! %http-live-conv-sup-mu)
+        (:- (unwind-protect
+              (let ((again (unbox %http-live-conv-sup)))
+                (if (and (live-convergence-supervisor? again)
+                         (not (live-convergence-supervisor-closed? again)))
+                  again
+                  (let* ((br    (default-post-bandwidth-live-bridge))
+                         (sp    (default-http-span-kernel-supervisor))
+                         (wf    (default-http-wave-f-supervisor))
+                         (fresh (start-live-convergence-supervisor! br sp wf)))
+                    (register-epistemic-lane-b-observer!
+                      'http-live-convergence-lane-b
+                      (lambda (prompt-str final-text cmask s-wep s-pep s-rep obj)
+                        (let-values (((summary _cm _sh _fh _hh _ih _cc)
+                                      (decompose-openai-messages-cones obj prompt-str #f 0.0 1)))
+                          (let* ((reg     (classify-serving-regime-fast DefaultSpanServingEngine. summary))
+                                 (reg-sym (:- (.@ reg regime-symbol) :symbol)))
+                            (live-convergence-observe-completion-async!
+                              fresh reg-sym prompt-str final-text cmask s-wep s-pep s-rep)))))
+                    (set-box! %http-live-conv-sup fresh)
+                    fresh)))
+              (mutex-unlock! %http-live-conv-sup-mu))
+            live-convergence-supervisor)))))
+
+(def (reset-default-http-live-convergence-supervisor!) => :void
+  (unregister-epistemic-lane-b-observer! 'http-live-convergence-lane-b)
+  (mutex-lock! %http-live-conv-sup-mu)
+  (let ((old (unwind-protect
+               (let ((cur (unbox %http-live-conv-sup)))
+                 (set-box! %http-live-conv-sup #f)
+                 cur)
+               (mutex-unlock! %http-live-conv-sup-mu))))
+    (when (live-convergence-supervisor? old)
+      (stop-live-convergence-supervisor! old)))
+  (void))
+
+(def (serve-openai-live-convergence-turn! (sup : live-convergence-supervisor)
+                                          (treq : live-convergence-turn-request))
+  => live-convergence-turn-receipt
+  (serve-live-convergence-turn! sup treq))

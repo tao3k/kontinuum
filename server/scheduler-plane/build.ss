@@ -18,6 +18,8 @@
         "post-bandwidth-bridge-telemetry"
         "post-bandwidth-live-bridge"
         "post-bandwidth-live-pipeline"
+        "live-kbp-bilinear-decoder"
+        "live-substrate-wave-actuator"
         "scheduler-admission"
         "scheduler-credit"
         "scheduler-ingress-admit"

@@ -72,8 +72,9 @@
   select-span-drafter          select-span-drafter$clos-generic
   collect-serving-diagnostics  collect-serving-diagnostics$clos-generic
 
-  ;; 5. Plane-2 Lock-Free Atomic CLOS Epoch Fast Regime Classifier & Telemetry
+  ;; 5. Plane-2 Lock-Free Atomic CLOS Epoch Fast Paths & Telemetry
   classify-serving-regime-fast
+  admit-serving-wave?-fast
   default-serving-regime-telemetry-sink
   ServingRegimeTelemetryCollector.)
 
@@ -623,6 +624,12 @@
 (def %classify-epoch-box (clos-epoch-box-for 'classify-serving-regime))
 (def %classify-base-epoch
   (atomic-fxbox-ref %classify-epoch-box (memory-order acquire)))
+(def %admit-wave-epoch-box (clos-epoch-box-for 'admit-serving-wave?))
+(def %admit-wave-base-epoch
+  (atomic-fxbox-ref %admit-wave-epoch-box (memory-order acquire)))
+(def %default-max-vsync-wave-us
+  (:- (.@ SpanServingAdmissionPolicyBase. max-vsync-wave-us) :fixnum))
+(def %serving-regime-clos-mu (make-mutex 'serving-regime-clos-fallback))
 
 ;; Fast hot-path classifier: checks lock-free atomic CLOS method epoch box
 ;; (`0 B/op`, `<10 ns`) when `engine` is `DefaultSpanServingEngine.` AND no
@@ -639,4 +646,32 @@
          ((or s.has-diff-markers? (fx>= s.code-fence-count 1)) CodingEditRegime.)
          ((or s.enable-thinking? (fx>= s.message-count 3)) OpenReasoningRegime.)
          (else                                          ColdNoveltyRegime.)))
-      (classify-serving-regime engine summary))))
+      (begin
+        (mutex-lock! %serving-regime-clos-mu)
+        (unwind-protect
+          (classify-serving-regime engine summary)
+          (mutex-unlock! %serving-regime-clos-mu))))))
+
+;; Plane-2 lock-free True-SMP `-:p8` safe wave admission fast path!
+;; Eliminates concurrent POO lazy-slot realization races across 8 SMP OS cores
+;; while preserving full open CLOS-MOP extensibility on any downstream override.
+(def (admit-serving-wave?-fast pol lease-ledger (wave-req : wave-admission-request)) => :boolean
+  (if (and (eq? pol SpanServingAdmissionPolicyBase.)
+           (fx= (atomic-fxbox-ref %admit-wave-epoch-box (memory-order acquire))
+                %admit-wave-base-epoch))
+    (using (w wave-req :- wave-admission-request)
+      (let ((ok? (and w.backbone-safe?
+                      (fx> w.vsync-us 0)
+                      (fx<= w.vsync-us %default-max-vsync-wave-us)
+                      (fx= w.dred-epoch w.expected-epoch)
+                      (or (not (resource-lease-ledger? lease-ledger))
+                          (and (not (lease-ledger-closed? lease-ledger))
+                               (lease-ledger-conserved? lease-ledger))))))
+        (telemetry-sink-record-slot! default-serving-regime-telemetry-sink (if ok? 6 7) 1)
+        ok?))
+    (begin
+      (mutex-lock! %serving-regime-clos-mu)
+      (:- (unwind-protect
+            (admit-serving-wave? pol lease-ledger wave-req)
+            (mutex-unlock! %serving-regime-clos-mu))
+          :boolean))))

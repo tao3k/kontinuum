@@ -471,24 +471,21 @@
                                                (vector-set! hole-st hid 'invalidated)
                                                (with-owned-mutex-wait stat-mu
                                                  (set! dred-inv-holes (fx+ dred-inv-holes 1)))
-                                               'dred-invalidated)
+                                               wres)
                                               ((not (eq? (mcone-wave-hole-result-status wres) 'ok))
-                                               (abort-effect-k! ek)
-                                               (vector-set! hole-st hid 'aborted)
+                                               (abort-effect-k! ek) (vector-set! hole-st hid 'aborted)
                                                (let ((st-sym (mcone-wave-hole-result-status wres)))
                                                  (with-owned-mutex-wait stat-mu
                                                    (unless (unbox abort-reason-b) (set-box! abort-reason-b st-sym)))
                                                  (mcone-coalescer-abort-all! coalescer st-sym)
-                                                 st-sym))
+                                                 wres))
                                               (else
                                                (let ((rstat (resume-effect-k! ek wres)))
-                                                 (when (or (eq? rstat 'invalidated) (eq? rstat 'already-settled))
-                                                   (abort-effect-k! ek)
-                                                   (vector-set! hole-st hid 'invalidated)
-                                                   (with-owned-mutex-wait stat-mu
-                                                     (set! stale-rej (fx+ stale-rej 1))
-                                                     (set! dred-inv-holes (fx+ dred-inv-holes 1)))
-                                                   'dred-invalidated))))))
+                                                 (if (mcone-wave-hole-result? rstat) rstat
+                                                   (begin (abort-effect-k! ek) (vector-set! hole-st hid 'invalidated)
+                                                     (with-owned-mutex-wait stat-mu
+                                                       (set! stale-rej (fx+ stale-rej 1)) (set! dred-inv-holes (fx+ dred-inv-holes 1)))
+                                                     (make-mcone-wave-hole-result hid 'dred-invalidated 0 -1 0 #f #f))))))))
                                          ;; 6. speculate-hole-branch ('multi-shot COW `clone-effect-k!`)
                                          (lambda ((sr :- hole-branch-speculate-effect) k dup)
                                            (with-owned-mutex-wait stat-mu
@@ -519,7 +516,8 @@
                                            ar.reason)
                                          ;; Hole Actor Continuation Body
                                          (lambda ()
-                                           (let lp ((cur-tok (typed-hole-spec-seed-tok hspec) :- :fixnum))
+                                           (let ((lp-res
+                                                  (let lp ((cur-tok (typed-hole-spec-seed-tok hspec) :- :fixnum))
                                              (cond
                                               ((and rq.cancel-flag-b
                                                     (not (fx= (atomic-fxbox-ref rq.cancel-flag-b (memory-order acquire)) 0)))
@@ -565,40 +563,42 @@
                                                                     hid cone-m sync-s32 sync-n draft-s32 dn #t dred-ep0))))
                                                      (set! used-gpu? #t)
                                                      (set! sync-n 0)
-                                                     (let* ((acc  (fxmax 0 (fxmin dn (mcone-wave-hole-result-accepted-draft wres))))
-                                                            (ntok (mcone-wave-hole-result-next-tok wres)))
-                                                       (when (fx> acc 0)
-                                                         (let ((dtxt (%mcone-decode-s32 rq.decode-piece-fn draft-s32 acc)))
-                                                           (set! parts-rev (cons dtxt parts-rev))
-                                                           (set! tok-cnt (fx+ tok-cnt acc))
-                                                           (using (dr drafter :- SpanDrafterIface)
-                                                             (dr.record-accept! dn acc))))
-                                                       (cond
-                                                        ((%mcone-tok-eos? ntok rq.eos-ids) 'done)
-                                                        ((fx>= tok-cnt max-tok) 'done)
-                                                        (else
-                                                         (let ((ntxt (:- (rq.decode-piece-fn ntok) :string)))
-                                                           (set! parts-rev (cons ntxt parts-rev))
-                                                           (set! tok-cnt (fx+ tok-cnt 1))
-                                                           (using (orcl oracle :- SpanOracleIface)
-                                                             (orcl.advance-token! ntok))
-                                                           (using (dr drafter :- SpanDrafterIface)
-                                                             (dr.ingest-token! ntok))
-                                                           (lp ntok))))))))))))
-                                           ;; Curry-Howard Type-Contract Gate BEFORE commit!
-                                           (let* ((final-txt (apply string-append (reverse parts-rev)))
-                                                  (ok? (perform-verify-hole-contract!
-                                                         (make-hole-contract-verify-effect hspec final-txt))))
-                                             (if (not ok?)
-                                               (perform-abort-hole-dag!
-                                                 (make-hole-dag-abort-effect
-                                                   'contract_unsat
-                                                   (string-append "hole contract rejected: " (typed-hole-spec-name hspec))))
-                                               (unless (perform-commit-hole-span!
-                                                         (make-hole-commit-span-effect hid final-txt tok-cnt dred-ep0))
-                                                 (vector-set! hole-st hid 'invalidated)
-                                                 (with-owned-mutex-wait stat-mu
-                                                   (set! dred-inv-holes (fx+ dred-inv-holes 1))))))))))))))))))
+                                                     (if (not (eq? (mcone-wave-hole-result-status wres) 'ok))
+                                                       (mcone-wave-hole-result-status wres)
+                                                       (let* ((acc  (fxmax 0 (fxmin dn (mcone-wave-hole-result-accepted-draft wres))))
+                                                              (ntok (mcone-wave-hole-result-next-tok wres)))
+                                                         (when (fx> acc 0)
+                                                           (let ((dtxt (%mcone-decode-s32 rq.decode-piece-fn draft-s32 acc)))
+                                                             (set! parts-rev (cons dtxt parts-rev))
+                                                             (set! tok-cnt (fx+ tok-cnt acc))
+                                                             (using (dr drafter :- SpanDrafterIface)
+                                                               (dr.record-accept! dn acc))))
+                                                         (cond
+                                                          ((%mcone-tok-eos? ntok rq.eos-ids) 'done)
+                                                          ((fx>= tok-cnt max-tok) 'done)
+                                                          (else
+                                                           (let ((ntxt (:- (rq.decode-piece-fn ntok) :string)))
+                                                             (set! parts-rev (cons ntxt parts-rev))
+                                                             (set! tok-cnt (fx+ tok-cnt 1))
+                                                             (using (orcl oracle :- SpanOracleIface)
+                                                               (orcl.advance-token! ntok))
+                                                             (using (dr drafter :- SpanDrafterIface)
+                                                               (dr.ingest-token! ntok))
+                                                             (lp ntok)))))))))))))))
+                                             ;; Curry-Howard Type-Contract Gate BEFORE commit (only on clean `'done`)!
+                                             (when (eq? lp-res 'done)
+                                               (let* ((final-txt (apply string-append (reverse parts-rev)))
+                                                      (ok? (perform-verify-hole-contract!
+                                                             (make-hole-contract-verify-effect hspec final-txt))))
+                                                 (if (not ok?)
+                                                   (perform-abort-hole-dag!
+                                                     (make-hole-dag-abort-effect
+                                                       'contract_unsat
+                                                       (string-append "hole contract rejected: " (typed-hole-spec-name hspec))))
+                                                   (unless (perform-commit-hole-span!
+                                                             (make-hole-commit-span-effect hid final-txt tok-cnt dred-ep0))
+                                                     (vector-set! hole-st hid 'invalidated)
+                                                     (with-owned-mutex-wait stat-mu (set! dred-inv-holes (fx+ dred-inv-holes 1))))))))))))))))))))
                 ;; Supervised `:std/actor` zero-orphan nursery spawning all M hole actors concurrently!
                 (with-actor-nursery
                   (lambda (an)
