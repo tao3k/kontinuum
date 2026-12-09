@@ -70,5 +70,8 @@
         "standard-serving-protocol"
         "mesh-gateway"
         "idwr-mesh-serve"
+        "cluster-router-epp-scoring"
+        "cluster-router-epp-state"
+        "cluster-router-epp-http"
         "cluster-router-epp"
         "idwr-cluster-router")))

@@ -1,0 +1,38 @@
+#+TITLE: Modular Multi-Node EMMU Cluster Router EPP: Native std/sync, CAS Lifecycle & Torn-Free Snapshots
+#+AUTHOR: Kontinuum Architecture Team
+
+- Namespace: `:tao3k/kontinuum/server/idwr-mesh/cluster-router-epp`
+- Feature: Modular Multi-Node EMMU Cluster Router EPP converged onto native Gerbil `:std/sync/atomic` & `:std/sync/mutex-guard`, exact-once CAS start/stop lifecycle, torn-free immutable policy snapshots, bounded FIFO `owner-map`, constant-time admin bearer verification, and tracked POO/CLOS-MOP engine & `Std.Pipelines` composition.
+
+* 1. Problem Statement & Red-Team Audit Findings
+
+`server/idwr-mesh/cluster-router-epp.ss` (`796L`, the largest remaining file in `server/`) exhibited six concrete live concurrency, lifecycle, security, and modularity defects:
+
+1. *Coarse Global Mutex Contention & Raw `mutex-lock!` Hazards (8 sites)*:
+   Hot-path counters (`%bump!`), round-robin cursor updates (`%next-rr-cursor!`, `%peek-rr-cursor`), health snapshots (`%update-health-snapshot!`), `owner-map` mutations, and policy reloads all contended on a single coarse `mtx` via manual `dynamic-wind` + `mutex-lock!`/`mutex-unlock!`.
+2. *Torn Policy / Policy-Version Reads*:
+   `cluster-router-reload-policy!` updated `policy-box` and `policy-version-box` in two separate `set-box!` mutations while concurrent HTTP handlers and metrics endpoints read both boxes unsynchronized.
+3. *Unfenced Double-Start / Double-Stop Lifecycle & Lazy POO Slot Race*:
+   `cluster-router-start!` and `cluster-router-stop!` lacked atomic CAS transitions, risking leaked TCP server listeners, duplicate accept loops, and redundant shutdown hooks. In addition, `make-cluster-router-epp` returned an unmaterialized `:clan/poo/object`, exposing concurrent `GAMBOPT=p4` HTTP worker actors to lazy slot-computation races.
+4. *Unbounded `owner-map` Growth*:
+   `%record-owner!` inserted response-ownership keys indefinitely without any capacity bound or eviction policy.
+5. *Timing-Unsafe Admin Bearer Comparison*:
+   `%admin-authorized?` used short-circuiting `string=?` rather than constant-time byte comparison.
+6. *Near-800L Monolith Lacking Modular Separation & `Std.Pipelines` Composition*:
+   Pure scoring, concurrent router state, HTTP/SSE transport, and public contract facade lived in a single `796L` file.
+
+* 2. Blue-Team Modular Architecture (4 Focused Modules, Each `< 500L`)
+
+| Module | Path | Responsibility |
+|---|---|---|
+| Scoring & Auth Algebra | `server/idwr-mesh/cluster-router-epp-scoring.ss` | Pure probe scoring, deterministic tie-breaking sort, decision classification, constant-time bearer comparison, tenant owner key formatting, health counting |
+| Concurrent State & Lifecycle | `server/idwr-mesh/cluster-router-epp-state.ss` | Wait-free `:std/sync/atomic` hot-path counters, atomic RR cursor & health gauges, 4-state CAS lifecycle (`0=Stopped`, `1=Starting`, `2=Running`, `3=Stopping`), torn-free immutable `(policy . version)` snapshot, bounded FIFO `owner-map` under `:std/sync/mutex-guard`, eager POO slot materialization in `make-cluster-router-epp` |
+| HTTP/SSE Transport & Listener | `server/idwr-mesh/cluster-router-epp-http.ss` | Backend probing, sleeping-state migration, SSE/JSON proxying, HTTP/admin handlers, Prometheus metrics formatting, CAS-guarded `cluster-router-start!` / `cluster-router-stop!` |
+| Public Facade & Tracked Engine | `server/idwr-mesh/cluster-router-epp.ss` | 100% backwards-compatible exports, `cluster-router-epp-contract-admitted?`, tracked `ClusterRouterEppEngine.`, `ClusterRouterEppTelemetryCollector.`, `ClusterRouterEppScoreStage.`, `ClusterRouterEppSelectStage.`, and `ClusterRouterEppPipeline.` (zero direct `:clan/poo/mop` imports) |
+
+* 3. Formal Verification Matrix
+
+- *Gate 1 (Lean 4)*: `dev/proofs/lean/ClusterRouterEppSyncAndLifecycleSafety.lean` proves 5 Red-Team counterexamples and inductive/trace preservation of `RouterInv`, strict policy-version monotonicity, bounded owner capacity, and exact-once start/stop hook execution.
+- *Gate 2 (Quint)*: `dev/proofs/quint/cluster_router_epp_sync_lifecycle_spec.qnt` verifies 6 deterministic `.expect(...)` runs and `2,000 x 50` randomized simulation steps with `0` invariant violations.
+- *Gate 3 (SysML v2)*: `dev/sysml/compiler/structural-context/cluster-router-epp-sync-lifecycle.sysml` formalizes `REQ-CREP-1..6` and validates cleanly under `sysml -strict -no-record-cache -validate`.
+- *Gate 4 (Live Verification)*: Native `gxc -O` (`0` warnings), declarative `Std.Testing` PBT/complexity/bench suite (`t/yanxu/Server/cluster-router-epp-sync-lifecycle-pbt-test.ss`), `GAMBOPT=p4` True-SMP `:std/sync/nursery` stress, existing live cluster router integration tests, and Actuator Boundary v8.
