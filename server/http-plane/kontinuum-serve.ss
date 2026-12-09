@@ -23,6 +23,7 @@
         :std/time/timeout
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/http-plane/serve-boot-config
         :tao3k/kontinuum/server/epistemic-plane/sampler-config
         :tao3k/kontinuum/server/epistemic-plane/fact-store
         :tao3k/kontinuum/server/epistemic-plane/plan-repair
@@ -209,32 +210,19 @@
                          (ctx-graph (json-get obj "context_graph"))
                          (msgs (json-get obj "messages"))
                          (raw-prompt (json-get obj "prompt"))
-                         (mt-raw (or (json-get obj "max_completion_tokens") (json-get obj "max_tokens")))
-                         (et-raw (json-get obj "enable_thinking"))
-                         (enable-thinking? (if (boolean? et-raw) et-raw (active-serve-enable-thinking? #t)))
-                         (max-toks (if (and (real? mt-raw) (finite? mt-raw) (> mt-raw 0))
-                                     (fxmin 65536 (inexact->exact (floor mt-raw)))
-                                     (if enable-thinking?
-                                       (fx+ (active-serve-thinking-max-tokens 256)
-                                            (active-serve-answer-max-tokens 128))
-                                       (active-serve-default-max-tokens 32))))
-                         (n-raw (json-get obj "n"))
-                         (n-choices (if (and (integer? n-raw) (exact? n-raw) (> n-raw 1)) n-raw 1))
-                         (stream? (eq? (json-get obj "stream") #t))
-                         (stream-opts (json-get obj "stream_options"))
-                         (include-usage? (and (hash-table? stream-opts) (eq? (json-get stream-opts "include_usage") #t)))
+                         (rctl (resolve-serve-request-controls obj))
+                         (enable-thinking? (vector-ref rctl 0))
+                         (max-toks (vector-ref rctl 1))
+                         (n-choices (vector-ref rctl 2))
+                         (stream? (vector-ref rctl 3))
+                         (include-usage? (vector-ref rctl 4))
+                         (prio-boost (vector-ref rctl 5))
+                         (ban-substr (vector-ref rctl 6))
+                         (session-id (vector-ref rctl 7))
+                         (tool-ttl-ms (vector-ref rctl 8))
+                         (timeout-ms (vector-ref rctl 9))
                          (stop-seqs (parse-stop-sequences obj))
                          (sampling (parse-sampling-params obj (now-ms)))
-                         (prio-raw (json-get obj "priority"))
-                         (prio-boost (cond ((and (string? prio-raw) (string=? prio-raw "high")) 1)
-                                           ((and (string? prio-raw) (string=? prio-raw "low")) -1)
-                                           ((fixnum? prio-raw) (fxmax -2 (fxmin 2 prio-raw)))
-                                           (else 0)))
-                         (ban-raw (json-get obj "ban_substr")) (ban-substr (and (string? ban-raw) ban-raw))
-                         (sid-raw (json-get obj "session_id")) (session-id (and (string? sid-raw) sid-raw))
-                         (ttl-raw (json-get obj "tool_ttl_ms"))
-                         (tool-ttl-ms (and (real? ttl-raw) (> ttl-raw 0) (inexact->exact (floor ttl-raw))))
-                         (to-raw (json-get obj "timeout_ms")) (timeout-ms (and (real? to-raw) (> to-raw 0) to-raw))
                          (contract (parse-plan-contract (json-get obj "plan_contract")))
                          (causal-ctx (json-get obj "causal_context"))
                          (custom-rid (json-get obj "request_id"))
@@ -383,81 +371,39 @@
       path: (assert-admitted-server-route! "/v1/completions") (new-closure-handler (handle-generate #f)))))
 
 (def (main . _args)
-  (let* ((port-num (env-int "KONTINUUM_PORT" 8080))
-         (model-dir (or (getenv "KONTINUUM_MODEL_DIR" #f) ".cache/models/Qwen4-35B-A3B"))
-         (backend-req (or (getenv "KONTINUUM_BACKEND" #f) "auto"))
-         (linear-mode-req (or (getenv "KONTINUUM_LINEAR_MODE" #f) "audit"))
-         (format-req (or (getenv "KONTINUUM_FORMAT" #f) "auto"))
-         (dtype-req (or (getenv "KONTINUUM_DTYPE" #f) "q4_0"))
-         (kv-dtype-req (or (getenv "KONTINUUM_KV_DTYPE" #f) "auto"))
-         (weight-mem-req (or (getenv "KONTINUUM_WEIGHT_MEM" #f) "auto"))
-         (ssm-decoupled-req (or (getenv "KONTINUUM_SSM_DECOUPLED" #f) "auto"))
-         (ssm-state-req (or (getenv "KONTINUUM_SSM_STATE" #f) "auto"))
-         (ssm-slots-env (getenv "KONTINUUM_SSM_SLOTS" #f))
-         (max-seq-len (env-int "KONTINUUM_MAX_SEQ_LEN" 4096))
-         (max-batch (env-int "KONTINUUM_MAX_BATCH" 16))
-         (tpb-env (getenv "KONTINUUM_TOKENS_PER_BLOCK" #f))
-         (tpb (if (and tpb-env (fx> (string-length tpb-env) 0))
-                (env-int "KONTINUUM_TOKENS_PER_BLOCK" 16)
-                (if (or (string=? dtype-req "ptq1_0") (string=? dtype-req "bonsai")) 64 16)))
-         (arena-blocks-env (getenv "KONTINUUM_ARENA_BLOCKS" #f))
-         (max-mem-mb (env-int "KONTINUUM_MAX_MEM_MB" 0))
-         (loop-overlay (getenv "KONTINUUM_LOOP_OVERLAY" #f))
-         (loop-core-start (env-int "KONTINUUM_LOOP_CORE_START" 24))
-         (loop-core-end (env-int "KONTINUUM_LOOP_CORE_END" 40))
-         (loop-max-passes (env-int "KONTINUUM_LOOP_MAX_PASSES" 3))
-         (loop-passes (env-int "KONTINUUM_LOOP_PASSES" 3))
-         (loop-coda-layers (env-int "KONTINUUM_LOOP_CODA_LAYERS" 12))
-         (loop-lora-alpha (let* ((s (getenv "KONTINUUM_LOOP_LORA_ALPHA" #f))
-                                 (n (and s (string->number s))))
-                            (if (real? n) (exact->inexact n) 32.0)))
-         (loop-omega (let* ((s (getenv "KONTINUUM_LOOP_OMEGA" #f))
-                            (n (and s (string->number s))))
-                       (if (real? n) (exact->inexact n) 0.5)))
-         (draft-model-dir (getenv "KONTINUUM_DRAFT_MODEL_DIR" #f))
-         (has-draft-dir? (and (string? draft-model-dir) (fx> (string-length draft-model-dir) 0)))
-         (draft-format (or (getenv "KONTINUUM_DRAFT_FORMAT" #f) "auto"))
-         (draft-dtype (or (getenv "KONTINUUM_DRAFT_DTYPE" #f) "auto"))
-         (draft-k (fxmax 1 (fxmin 4 (env-int "KONTINUUM_DRAFT_K" 1))))
-         (draft-arena-blks (fxmax 32 (env-int "KONTINUUM_DRAFT_ARENA_BLOCKS" 256)))
-         (self-spec-env (getenv "KONTINUUM_SELF_SPEC" #f))
-         (self-spec-req (cond
-                          ((and self-spec-env (not (string=? self-spec-env "auto"))) self-spec-env)
-                          (has-draft-dir? "tree")
-                          (else "off")))
-         (dd-margin (let* ((s (getenv "KONTINUUM_DYNAMIC_DEPTH_MARGIN" #f))
-                           (n (and s (string->number s))))
-                      (if (real? n) (exact->inexact n) 1.5)))
-         (dd-prob (let* ((s (getenv "KONTINUUM_DYNAMIC_DEPTH_PROB" #f))
-                         (n (and s (string->number s))))
-                    (if (real? n) (exact->inexact n) 0.70)))
-         (self-spec-win (env-int "KONTINUUM_SELF_SPEC_WINDOW"
-                                 (cond
-                                   ((and has-draft-dir? (string=? self-spec-req "tree")) 5)
-                                   ((or (string=? self-spec-req "looped")
-                                        (string=? self-spec-req "tree")) 4)
-                                   (else 1))))
-         (prefill-chunk (env-int "KONTINUUM_PREFILL_CHUNK" 64))
-         (pf-chunk-mode (or (getenv "KONTINUUM_PREFILL_CHUNK_MODE" #f) "adaptive"))
-         (pf-chunk-max (if (string=? pf-chunk-mode "fixed")
-                         prefill-chunk
-                         (fxmax prefill-chunk (env-int "KONTINUUM_PREFILL_CHUNK_MAX" 256))))
-         (gpu-batch (fxmax max-batch pf-chunk-max))
-         (tok-path (or (getenv "KONTINUUM_TOKENIZER_PATH" #f)
-                       (if (= (probe-model-format-kind model-dir) 2)
-                         model-dir
-                         (string-append model-dir "/tokenizer.json")))))
+  (let-values (((boot-ok? boot-plan boot-rt)
+                (resolve-serve-boot-plan strict-doctor?: #t dry-run?: #f)))
+    (unless boot-ok?
+      (error "Fail-closed unified POO boot preflight rejected server startup"
+             (hash-get boot-plan "error")
+             (hash-get boot-plan "doctor")))
+    (install-active-serve-boot-runtime! boot-rt (hash-get boot-plan "preset"))
+    (let* ((bp              (lambda (k d) (serve-boot-plan-param boot-plan k d)))
+           (port-num        (bp "port" 8080))
+           (model-dir       (bp "model_dir" ".cache/models/Qwen4-35B-A3B"))
+           (backend-req     (bp "backend" "auto"))
+           (linear-mode-req (bp "linear_mode" "audit"))
+           (format-req      (bp "format" "auto"))
+           (dtype-req       (bp "dtype" "q4_0"))
+           (kv-dtype-req    (bp "kv_dtype" "auto"))
+           (max-seq-len     (bp "max_seq_len" 4096))
+           (max-batch       (bp "max_batch" 16))
+           (tpb             (bp "tokens_per_block" 16))
+           (max-mem-mb      (bp "max_mem_mb" 0))
+           (loop-overlay    (bp "loop_overlay" #f))
+           (draft-model-dir (bp "draft_model_dir" #f))
+           (has-draft-dir?  (bp "has_draft_dir" #f))
+           (self-spec-req   (bp "self_spec" "off"))
+           (prefill-chunk   (bp "prefill_chunk" 64))
+           (gpu-batch       (bp "gpu_batch" 256))
+           (tok-path        (or (bp "tokenizer_path_env" #f)
+                                (if (= (probe-model-format-kind model-dir) 2)
+                                  model-dir
+                                  (string-append model-dir "/tokenizer.json")))))
     (unless (= (c-kont-backend-available backend-req) 1)
       (error "Requested inference backend unavailable" backend-req))
     (displayln "=== Kontinuum True-SMP Inference Server ===")
-    (displayln "  Loading (format=" format-req " dtype=" dtype-req " backend=" backend-req
-               ") from " model-dir
-               " | max_batch=" max-batch " prefill_chunk=" prefill-chunk " max_seq=" max-seq-len
-               " tpb=" tpb
-               (if (and (string? loop-overlay) (fx> (string-length loop-overlay) 0))
-                 (string-append " | loop_overlay=" loop-overlay " T=" (number->string loop-passes)
-                                " omega=" (number->string loop-omega))
-                 ""))
+    (displayln (format-serve-boot-banner boot-plan))
     (force-output)
     (let* ((t0 (now-s))
            (tok (c-kont-tok-load tok-path))
@@ -468,31 +414,33 @@
                 (error "Failed to load model" model-dir format-req dtype-req)))
            (_ (when (and (string? loop-overlay) (fx> (string-length loop-overlay) 0))
                 (unless (fx= (c-kont-model-load-looped-adapter
-                               model loop-overlay loop-core-start loop-core-end
-                               loop-max-passes loop-passes loop-lora-alpha
-                               loop-coda-layers loop-omega) 1)
+                               model loop-overlay (bp "loop_core_start" 24) (bp "loop_core_end" 40)
+                               (bp "loop_max_passes" 3) (bp "loop_passes" 3) (bp "loop_lora_alpha" 32.0)
+                               (bp "loop_coda_layers" 12) (bp "loop_omega" 0.5)) 1)
                   (c-kont-model-destroy model)
                   (c-kont-tok-destroy tok)
                   (error "Failed to attach KONTINUUM_LOOP_OVERLAY" loop-overlay))))
-           (_ (cond
-               ((or (string=? self-spec-req "off") (string=? self-spec-req "auto"))
-                (configure-self-spec! "off" dd-margin dd-prob self-spec-win 1))
-               ((or (string=? self-spec-req "looped")
-                    (string=? self-spec-req "dynamic")
-                    (string=? self-spec-req "tree"))
-                (when (and (not (string=? self-spec-req "tree"))
-                           (not (fx> (c-kont-model-loop-max-passes model) 1)))
+           (_ (let ((dd-m (bp "dynamic_depth_margin" 1.5))
+                    (dd-p (bp "dynamic_depth_prob" 0.70))
+                    (ssw  (bp "self_spec_window" 1)))
+                (cond
+                 ((or (string=? self-spec-req "off") (string=? self-spec-req "auto"))
+                  (configure-self-spec! "off" dd-m dd-p ssw 1))
+                 ((or (string=? self-spec-req "looped")
+                      (string=? self-spec-req "dynamic")
+                      (string=? self-spec-req "tree"))
+                  (when (and (not (string=? self-spec-req "tree"))
+                             (not (fx> (c-kont-model-loop-max-passes model) 1)))
+                    (c-kont-model-destroy model)
+                    (c-kont-tok-destroy tok)
+                    (error "Fail-closed KONTINUUM_SELF_SPEC requires KONTINUUM_LOOP_OVERLAY with max_passes > 1"
+                           self-spec-req))
+                  (configure-self-spec! self-spec-req dd-m dd-p ssw (c-kont-model-loop-passes model)))
+                 (else
                   (c-kont-model-destroy model)
                   (c-kont-tok-destroy tok)
-                  (error "Fail-closed KONTINUUM_SELF_SPEC requires KONTINUUM_LOOP_OVERLAY with max_passes > 1"
-                         self-spec-req))
-                (configure-self-spec! self-spec-req dd-margin dd-prob self-spec-win
-                                      (c-kont-model-loop-passes model)))
-               (else
-                (c-kont-model-destroy model)
-                (c-kont-tok-destroy tok)
-                (error "Unknown KONTINUUM_SELF_SPEC mode (expected off|looped|dynamic|tree)"
-                       self-spec-req))))
+                  (error "Unknown KONTINUUM_SELF_SPEC mode (expected off|looped|dynamic|tree)"
+                         self-spec-req)))))
            (model-name (resolve-model-identity model))
            (w-dtype (c-kont-model-weight-dtype model))
            (backend-canon (if (string=? backend-req "auto")
@@ -506,52 +454,33 @@
                 (c-kont-tok-destroy tok)
                 (error "Fail-closed KONTINUUM_LINEAR_MODE custody violation"
                        linear-mode-req backend-canon (dtype-name w-dtype))))
-           ;; Wave B1: Zero-copy single-buffer mmap Metal weight views (default on >= 2 GiB mmap models).
            (mmap-bytes (c-kont-model-mmap-bytes model))
-           (wmem-mode (cond ((string=? weight-mem-req "mmap") 1)
-                            ((string=? weight-mem-req "q2t") 2)
-                            ((or (string=? weight-mem-req "q2t-mmap")
-                                 (string=? weight-mem-req "q2t_mmap")) 3)
-                            ((and (string=? weight-mem-req "auto")
-                                  (> mmap-bytes 0)
-                                  (or (fx= w-dtype 11) (>= mmap-bytes 2147483648)))
-                             1)
-                            (else 0)))
+           (wmem-mode (resolve-serve-weight-mem-mode (bp "weight_mem" "auto") mmap-bytes w-dtype))
            (_ (when (fx> wmem-mode 0)
                 (unless (fx= (c-kont-model-set-weight-mem-mode model wmem-mode) 0)
                   (c-kont-model-destroy model)
                   (c-kont-tok-destroy tok)
-                  (error "Unsupported KONTINUUM_WEIGHT_MEM for model" weight-mem-req))))
-           ;; Wave B1: Decoupled O(1) COW Hybrid-SSM State Pool (F32 / F16 / Split-SoA Q8_0).
+                  (error "Unsupported KONTINUUM_WEIGHT_MEM for model" (bp "weight_mem" "auto")))))
            (is-hybrid-ssm? (fx= (c-kont-model-state-kind model) 2))
-           (ssm-decoupled
-            (if (not is-hybrid-ssm?)
-              0
-              (cond ((string=? ssm-decoupled-req "1") 1)
-                    ((string=? ssm-decoupled-req "0") 0)
-                    ((>= (c-kont-model-ssm-snapshot-bytes model) 1048576) 1)
-                    (else 0))))
-           (ssm-state-mode
-            (if (not is-hybrid-ssm?)
-              0
-              (cond ((string=? ssm-state-req "f32") 0)
-                    ((string=? ssm-state-req "f16") 1)
-                    ((or (string=? ssm-state-req "q8") (string=? ssm-state-req "q8_0")) 2)
-                    ((fx= det-flag 1) 0)
-                    ((and (fx= ssm-decoupled 1) (fx= (c-kont-model-ssm-head-k-dim model) 128)) 2)
-                    ((fx= ssm-decoupled 1) 1)
-                    (else 0))))
+           (ssm-pair (let-values (((dec sm)
+                                   (resolve-serve-ssm-policy
+                                     is-hybrid-ssm? (bp "ssm_decoupled" "auto") (bp "ssm_state" "auto") det-flag
+                                     (c-kont-model-ssm-snapshot-bytes model)
+                                     (c-kont-model-ssm-head-k-dim model))))
+                       (cons dec sm)))
+           (ssm-decoupled (car ssm-pair))
+           (ssm-state-mode (cdr ssm-pair))
            (_ (when (and is-hybrid-ssm? (fx= det-flag 1) (fx> ssm-state-mode 0))
                 (c-kont-model-destroy model)
                 (c-kont-tok-destroy tok)
                 (error "Fail-closed KONTINUUM_SSM_STATE shrunk F16/Q8_0 slab disallowed in Audit0ULP mode"
-                       ssm-state-req)))
+                       (bp "ssm_state" "auto"))))
            (_ (when is-hybrid-ssm?
                 (unless (fx= (c-kont-model-set-ssm-pool-config model ssm-state-mode ssm-decoupled) 0)
                   (c-kont-model-destroy model)
                   (c-kont-tok-destroy tok)
                   (error "Unsupported KONTINUUM_SSM_STATE / KONTINUUM_SSM_DECOUPLED for model"
-                         ssm-state-req ssm-decoupled))))
+                         (bp "ssm_state" "auto") ssm-decoupled))))
            (_ (if (string=? kv-dtype-req "auto")
                 (when (and is-hybrid-ssm? (fx= ssm-decoupled 1) (fx= det-flag 0))
                   (let ((q8-id (dtype-parse "q8_0")))
@@ -566,33 +495,16 @@
            (digit-tbl (build-digit-token-table tok (c-kont-model-vocab-size model)))
            (kv-bytes (c-kont-model-kv-block-bytes model))
            (ssm-slot-bytes (c-kont-model-ssm-pool-slot-bytes model))
-           ;; Declarative fail-closed physical memory budget governance:
-           ;; demand-paged virtual arena + prefix-bound decoupled SSM pool.
-           (min-ctx-blks (fxmax 16 (fx+ (fxquotient (fx+ max-seq-len tpb -1) tpb) 8)))
-           (arena-blocks-raw (if (and arena-blocks-env (fx> (string-length arena-blocks-env) 0))
-                               (env-int "KONTINUUM_ARENA_BLOCKS" 1024)
-                               (if (fx= ssm-decoupled 1)
-                                 (fxmin 1024 (fxmax min-ctx-blks (quotient (* 512 1024 1024) (fxmax 1 kv-bytes))))
-                                 (fxmin 1024 (fxmax 8 (quotient (* 2048 1024 1024) (fxmax 1 kv-bytes)))))))
-           (ssm-slots-raw (if (fx= ssm-decoupled 1)
-                            (if (and ssm-slots-env (fx> (string-length ssm-slots-env) 0))
-                              (env-int "KONTINUUM_SSM_SLOTS" 12)
-                              (fxmax 8 (fxmin 32 (fx* max-batch 2))))
-                            0))
-           ;; When `KONTINUUM_MAX_MEM_MB` is set (e.g. 4096--5120 MB for 27B 4G--5G deployment)
-           ;; and the caller did not explicitly pin pool capacities, auto-cap dynamic KV+SSM pools.
-           (caps-pair (let-values (((ca cs) (compute-budgeted-pool-caps
-                                              max-mem-mb ssm-decoupled kv-bytes ssm-slot-bytes
-                                              arena-blocks-raw ssm-slots-raw min-ctx-blks)))
-                        (cons (if (and arena-blocks-env (fx> (string-length arena-blocks-env) 0))
-                                arena-blocks-raw ca)
-                              (if (and ssm-slots-env (fx> (string-length ssm-slots-env) 0))
-                                ssm-slots-raw cs))))
-           (arena-blocks (car caps-pair))
-           (ssm-slots (cdr caps-pair))
-           (min-commit-mb (if (fx= ssm-decoupled 1)
-                            (quotient (+ (* (fxmin arena-blocks 8) kv-bytes) ssm-slot-bytes) (* 1024 1024))
-                            (quotient (* arena-blocks kv-bytes) (* 1024 1024))))
+           (sizing (let-values (((ab ss mc)
+                                 (resolve-serve-arena-sizing
+                                   max-seq-len tpb max-batch max-mem-mb
+                                   ssm-decoupled kv-bytes ssm-slot-bytes
+                                   (bp "arena_blocks_env" #f) (bp "ssm_slots_env" #f)
+                                   compute-budgeted-pool-caps)))
+                     (vector ab ss mc)))
+           (arena-blocks (vector-ref sizing 0))
+           (ssm-slots (vector-ref sizing 1))
+           (min-commit-mb (vector-ref sizing 2))
            (_ (when (and (fx> max-mem-mb 0) (> min-commit-mb max-mem-mb))
                 (c-kont-model-destroy model)
                 (c-kont-tok-destroy tok)
@@ -607,7 +519,7 @@
                   (error "Failed to attach decoupled SSM pool" ssm-slots ssm-slot-bytes))))
            (eff-gpu-batch (if is-hybrid-ssm?
                             gpu-batch
-                            (fxmax gpu-batch (env-int "KONTINUUM_SPEC_VERIFY_ROWS" 384))))
+                            (fxmax gpu-batch (bp "spec_verify_rows" 384))))
            (engine (c-kont-engine-create backend-req model arena eff-gpu-batch max-seq-len))
            (rss-after-init-mb (quotient (host-process-rss-kb) 1024))
            (_ (when (and (fx> max-mem-mb 0) (> rss-after-init-mb max-mem-mb))
@@ -694,19 +606,20 @@
                 (single-machine-residency-binding-floor-gov residency-bind)
                 moe-lazy-hdl))
            (_ (when has-draft-dir?
-                (let-values (((d-ok? d-rsn) (admit-external-draft-track! residency-bind (:- draft-model-dir :string) draft-dtype max-seq-len)))
-                  (unless (and d-ok?
-                               (attach-external-draft-model!
-                                 (:- draft-model-dir :string) draft-format draft-dtype active-backend tpb
-                                 (c-kont-model-vocab-size model) (c-kont-tok-eos-id tok)
-                                 draft-arena-blks max-seq-len (fxmax 64 prefill-chunk) draft-k det-flag))
+                (let ((ddt (bp "draft_dtype" "auto")))
+                  (let-values (((d-ok? d-rsn) (admit-external-draft-track! residency-bind (:- draft-model-dir :string) ddt max-seq-len)))
+                    (unless (and d-ok?
+                                 (attach-external-draft-model!
+                                   (:- draft-model-dir :string) (bp "draft_format" "auto") ddt active-backend tpb
+                                   (c-kont-model-vocab-size model) (c-kont-tok-eos-id tok)
+                                   (bp "draft_arena_blocks" 256) max-seq-len (fxmax 64 prefill-chunk) (bp "draft_k" 1) det-flag))
                     (for-each (lambda (f) (f))
                               (list (lambda () (shutdown-single-machine-residency! residency-bind))
                                     (lambda () (shutdown-default-moe-strata! model))
                                     shutdown-default-dual-slot-pipeline! shutdown-live-ascent-think-coprocessor!
                                     shutdown-live-server-cadence-evolution! shutdown-live-pareto-kdt-governor!))
                     (error "Fail-closed KONTINUUM_DRAFT_MODEL_DIR rejected (residency guard or vocab/EOS incompatible)"
-                           draft-model-dir d-rsn)))))
+                           draft-model-dir d-rsn))))))
            (_ (calibrate-hardware-wave-curve! st))
            (_ (unless (fx= (hw-b-ridge) 16)
                 (hotswap-server-dag! st 'mixed (hw-b-ridge))))
@@ -725,73 +638,58 @@
       (add-signal-handler! SIGINT (lambda () (request-server-shutdown! st)))
       (add-signal-handler! SIGTERM (lambda () (request-server-shutdown! st)))
       (Server-start! httpd)
-      (displayln "  READY on http://127.0.0.1:" port-num " (Gerbil :std/net/http/server + v0.19 Typed MOP)"
-                 " | Model: " model-name " | Backend: " (c-kont-engine-backend-name engine)
-                 " | Device: " (c-kont-engine-device-name engine) " | Dtype: " (dtype-name (c-kont-model-weight-dtype model))
-                 " | KV: " (dtype-name (c-kont-model-kv-dtype model))
-                 " | Plan: " (c-kont-engine-active-plan-id engine) " (" (c-kont-engine-active-plan-op-count engine) " ops)"
-                 " | DAG: " (number->string (c-kont-engine-active-dag-digest engine) 16)
-                 (if (fx> (or (hash-get staged-info "promoted") 0) 0)
-                   (string-append " | StagedMSL: " (number->string (hash-get staged-info "promoted"))
-                                  " (pso_gen=" (number->string (c-kont-metal-pso-generation)) ")") "")
-                 " | Footprint: " (quotient (host-process-rss-kb) 1024) " MB"
-                 " | MmapRes: " (quotient (c-kont-engine-mmap-resident-kb engine) 1024) "/"
-                 (quotient (c-kont-model-mmap-bytes model) (* 1024 1024)) " MB"
-                 (if (fx> max-mem-mb 0) (string-append " | MemGov: " (number->string max-mem-mb) " MB") "")
-                 " | FloorGuard: " (if (single-machine-residency-binding-primary-admitted? residency-bind) "active" "denied")
-                 (if (fx= (c-kont-model-ssm-decoupled model) 1)
-                   (string-append " | DecoupledSSM: "
-                                  (cond ((fx= (c-kont-model-ssm-state-mode model) 2) "q8_0")
-                                        ((fx= (c-kont-model-ssm-state-mode model) 1) "f16") (else "f32"))
-                                  "x" (number->string (emmu-arena-ssm-capacity arena))) "")
-                 (if (not (string=? (self-spec-mode) "off")) (string-append " | SelfSpec: " (self-spec-mode)) "")
-                 (if (decision-head? decision-head)
-                   (string-append " | DecisionHead: "
-                                  (if (live-decision-head-runtime? dh-live-rt) "mounted"
-                                      (symbol->string (single-machine-residency-binding-aux-reason residency-bind)))
-                                  " (mode=" (symbol->string (active-serve-fact-projection-mode 'dfa-constrained)) ")") "")
-                 " | Loaded in " (inexact->exact (round (* (- (now-s) t0) 1000.0))) " ms"
-                 (if (serve-ensemble-handle? ens-hdl)
-                   (string-append " | Ensemble: " (serve-ensemble-handle-did ens-hdl) " @ " (serve-ensemble-handle-listen-addr ens-hdl)) ""))
+      (displayln
+        (format-serve-ready-banner
+          (hash ("port" port-num) ("model" model-name)
+                ("backend" (c-kont-engine-backend-name engine)) ("device" (c-kont-engine-device-name engine))
+                ("dtype" (dtype-name (c-kont-model-weight-dtype model))) ("kv_dtype" (dtype-name (c-kont-model-kv-dtype model)))
+                ("plan_id" (c-kont-engine-active-plan-id engine)) ("plan_ops" (c-kont-engine-active-plan-op-count engine))
+                ("dag_hex" (number->string (c-kont-engine-active-dag-digest engine) 16))
+                ("staged_promoted" (or (hash-get staged-info "promoted") 0)) ("pso_gen" (c-kont-metal-pso-generation))
+                ("rss_mb" (quotient (host-process-rss-kb) 1024))
+                ("mmap_res_mb" (quotient (c-kont-engine-mmap-resident-kb engine) 1024))
+                ("mmap_total_mb" (quotient (c-kont-model-mmap-bytes model) (* 1024 1024)))
+                ("max_mem_mb" max-mem-mb) ("self_spec" (self-spec-mode)) ("preset" (hash-get boot-plan "preset"))
+                ("floor_admitted" (single-machine-residency-binding-primary-admitted? residency-bind))
+                ("load_ms" (inexact->exact (round (* (- (now-s) t0) 1000.0))))
+                ("decoupled_ssm"
+                 (and (fx= (c-kont-model-ssm-decoupled model) 1)
+                      (string-append (cond ((fx= (c-kont-model-ssm-state-mode model) 2) "q8_0")
+                                           ((fx= (c-kont-model-ssm-state-mode model) 1) "f16") (else "f32"))
+                                     "x" (number->string (emmu-arena-ssm-capacity arena)))))
+                ("decision_head"
+                 (and (decision-head? decision-head)
+                      (string-append (if (live-decision-head-runtime? dh-live-rt) "mounted"
+                                       (symbol->string (single-machine-residency-binding-aux-reason residency-bind)))
+                                     " (mode=" (symbol->string (active-serve-fact-projection-mode 'dfa-constrained)) ")")))
+                ("ensemble"
+                 (and (serve-ensemble-handle? ens-hdl)
+                      (string-append (serve-ensemble-handle-did ens-hdl) " @ " (serve-ensemble-handle-listen-addr ens-hdl)))))))
       (force-output)
       (scheduler-loop! st)
-      ;; Graceful SIGINT/SIGTERM drain completed: stop HTTP listener, close Ensemble
-      ;; actor host BEFORE arena teardown (`ProductionServeEnsembleDualPlane.lean`),
-      ;; flush all pinned HBM/DRAM sessions & spines, verify live_cow_slabs == 0.
-      (with-catch void (lambda () (Server-stop! httpd)))
-      (stop-serve-ensemble-listener! ens-hdl)
-      (shutdown-live-server-cadence-evolution!)
-      (shutdown-external-draft!)
-      (shutdown-default-moe-strata! model)
-      (shutdown-default-dual-slot-pipeline!)
-      (shutdown-live-ascent-think-coprocessor!)
-      (shutdown-live-decision-head-runtime!)
-      (shutdown-single-machine-residency! residency-bind)
-      (shutdown-live-pareto-kdt-governor!)
-      (shutdown-spec-actor-pool!)
-      (smp-exec-shutdown!)
-      (sweep-expired-sessions! st #t)
-      (c-kont-engine-reclaim-idle-gpu-mem engine)
-      (emmu-arena-dram-trim-pool! arena)
-      (shutdown-kv-disk-store!)
-      (clear-lineage-pool!)
+      ;; Graceful SIGINT/SIGTERM drain: stop HTTP & Ensemble BEFORE arena teardown.
+      (for-each (lambda (f) (f))
+                (list (lambda () (with-catch void (lambda () (Server-stop! httpd))))
+                      (lambda () (stop-serve-ensemble-listener! ens-hdl))
+                      shutdown-live-server-cadence-evolution! shutdown-external-draft!
+                      (lambda () (shutdown-default-moe-strata! model))
+                      shutdown-default-dual-slot-pipeline! shutdown-live-ascent-think-coprocessor!
+                      shutdown-live-decision-head-runtime!
+                      (lambda () (shutdown-single-machine-residency! residency-bind))
+                      shutdown-live-pareto-kdt-governor! shutdown-spec-actor-pool! smp-exec-shutdown!
+                      (lambda () (sweep-expired-sessions! st #t))
+                      (lambda () (c-kont-engine-reclaim-idle-gpu-mem engine))
+                      (lambda () (emmu-arena-dram-trim-pool! arena))
+                      shutdown-kv-disk-store! clear-lineage-pool!))
       (let ((live-hbm (emmu-arena-live-blocks arena))
             (live-ssm (emmu-arena-ssm-live-slots arena))
             (live-dram (emmu-arena-dram-live-blocks arena)))
-        (displayln "  SHUTDOWN_OK live_cow_slabs=" live-hbm
-                   " ssm_live_slots=" live-ssm
-                   " dram_live_slabs=" live-dram)
+        (displayln "  SHUTDOWN_OK live_cow_slabs=" live-hbm " ssm_live_slots=" live-ssm " dram_live_slabs=" live-dram)
         (force-output)
         (c-kont-engine-set-wake-fd engine -1)
-        (when (car wake-pair)
-          (with-catch void (lambda () (device-close (car wake-pair)))))
-        (radix-destroy! radix)
-        (c-kont-batch-ctx-destroy bctx-pf)
-        (c-kont-batch-ctx-destroy bctx)
-        (c-kont-engine-destroy engine)
-        (emmu-arena-destroy! arena)
-        (c-kont-model-destroy model)
-        (c-kont-tok-destroy tok)
-        (when (or (fx> live-hbm 0) (fx> live-ssm 0) (fx> live-dram 0))
-          (exit 2)))
-      (void))))
+        (when (car wake-pair) (with-catch void (lambda () (device-close (car wake-pair)))))
+        (radix-destroy! radix) (c-kont-batch-ctx-destroy bctx-pf) (c-kont-batch-ctx-destroy bctx)
+        (c-kont-engine-destroy engine) (emmu-arena-destroy! arena)
+        (c-kont-model-destroy model) (c-kont-tok-destroy tok)
+        (when (or (fx> live-hbm 0) (fx> live-ssm 0) (fx> live-dram 0)) (exit 2)))
+      (void)))))

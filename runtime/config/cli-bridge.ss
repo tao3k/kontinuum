@@ -25,6 +25,9 @@
   poll-serve-dynamic-config-throttled!
   set-serve-dynamic-config-poll-stride!
   active-serve-config-snapshot
+  active-serve-dynamic-config-runtime
+  active-serve-preset-id
+  set-active-serve-preset-id!
   active-serve-config-proto
   active-serve-config-desc
   active-serve-models-desc
@@ -48,8 +51,23 @@
 ;; Wait-free tear-free `:std/sync/atomic` single-snapshot boxes refreshed on generation flip.
 (def *active-serving-snapshot-ab* (make-atomic-box #f))
 (def *active-models-snapshot-ab*  (make-atomic-box #f))
+(def *active-serve-preset-ab*     (make-atomic-box #f))
 (def *serve-config-ticks-af*      (make-atomic-fxbox 0))
 (def *serve-config-stride-af*     (make-atomic-fxbox 64))
+
+(def (active-serve-dynamic-config-runtime)
+  (let ((snap (atomic-box-ref *active-serving-snapshot-ab* (memory-order acquire))))
+    (or (and snap (serve-config-snapshot-rt snap))
+        (unbox *active-serve-dynamic-config*))))
+
+(def (active-serve-preset-id)
+  (atomic-box-ref *active-serve-preset-ab* (memory-order acquire)))
+
+(def (set-active-serve-preset-id! preset-id)
+  (atomic-box-set! *active-serve-preset-ab*
+                   (and (string? preset-id) (fx> (string-length preset-id) 0) preset-id)
+                   (memory-order release))
+  #t)
 
 (def (%refresh-serve-hot-caches! rt)
   (if rt
@@ -87,16 +105,29 @@
   (atomic-fxbox-set! *serve-config-ticks-af* 0 (memory-order release))
   #t)
 
-(def (bootstrap-serve-dynamic-config! config-dir (iface DefaultConfigInterface.))
-  (if (and (string? config-dir) (fx> (string-length config-dir) 0))
-    (let ((rt (make-dynamic-config-runtime iface config-dir: config-dir)))
-      (dynamic-config-sync-dir! rt config-dir)
-      (let ((n (dynamic-config-load-dir! rt config-dir)))
-        (dynamic-config-watch-dir! rt config-dir)
+(def (bootstrap-serve-dynamic-config! config-dir
+                                      (iface DefaultConfigInterface.)
+                                      preset: (preset-id #f))
+  (let ((has-dir?    (and (string? config-dir) (fx> (string-length config-dir) 0)))
+        (has-preset? (and (string? preset-id)  (fx> (string-length preset-id) 0))))
+    (if (or has-dir? has-preset?)
+      (let ((rt (make-dynamic-config-runtime iface config-dir: (and has-dir? config-dir)))
+            (n  0))
+        (when has-preset?
+          (let-values (((ok? res) (dynamic-config-apply-preset! rt preset-id)))
+            (unless ok?
+              (error "Runtime.config: failed to apply startup workload preset"
+                     preset-id (hash-get res "error")))
+            (set-active-serve-preset-id! preset-id)
+            (set! n (fx+ n 1))))
+        (when has-dir?
+          (dynamic-config-sync-dir! rt config-dir)
+          (set! n (fx+ n (dynamic-config-load-dir! rt config-dir)))
+          (dynamic-config-watch-dir! rt config-dir))
         (set-box! *active-serve-dynamic-config* rt)
         (%refresh-serve-hot-caches! rt)
-        (values rt n)))
-    (values #f 0)))
+        (values rt n))
+      (values #f 0))))
 
 (def (%serve-snapshot-stale? rt)
   (let ((dids (dynamic-config-domain-ids rt)))

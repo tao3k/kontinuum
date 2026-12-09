@@ -25,8 +25,10 @@
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :std/sync/atomic
+        :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/http-plane/serve-boot-config
         :tao3k/kontinuum/server/epistemic-plane/fact-store
         :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
         :tao3k/kontinuum/server/kv-tiering-plane/kv-disk-store
@@ -249,6 +251,8 @@
             ("decision_head" (current-decision-head-telemetry-payload))
             ("post_bandwidth_boot_barrier"
              (post-bandwidth-health-summary (default-post-bandwidth-live-bridge)))
+            ("dynamic_config"
+             (build-dynamic-config-health-summary))
             ("structured_outputs_dfa" #t)
             ("openai_tool_calling_dfa" #t)
             ("streaming_tool_calls_sse" #t)
@@ -280,10 +284,7 @@
 
 (def (build-models-payload (st : server-state))
   (using (s st :- server-state)
-    (hash ("object" "list")
-          ("data" (list (hash ("id" s.model-name)
-                              ("object" "model")
-                              ("owned_by" "kontinuum")))))))
+    (build-dynamic-models-payload s.model-name)))
 
 (def (build-metrics-payload (st : server-state))
   (using (s st :- server-state)
@@ -463,7 +464,6 @@
         items)
       (when (pair? applied)
         (clear-lineage-pool!)
-        (mutex-lock! s.q-mutex)
-        (condition-variable-signal! s.q-cv)
-        (mutex-unlock! s.q-mutex))
+        (with-owned-mutex-wait s.q-mutex
+          (condition-variable-signal! s.q-cv)))
       (reverse applied))))

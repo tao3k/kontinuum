@@ -1,0 +1,75 @@
+#+TITLE: Production Server Unified POO Boot Configuration Plan & Live Catalog Surface
+#+AUTHOR: Kontinuum Architecture Team
+#+STARTUP: overview
+
+- Namespace: Server.HttpPlane
+- Feature: ServeBootConfigPlan
+
+* Overview
+
+Production =kontinuum serve= previously parsed ~40 flat =KONTINUUM_*= environment
+variables inline inside a 797-line =server/http-plane/kontinuum-serve.ss= =main=,
+ignored composable =WorkloadPreset.= prototypes at startup, skipped boot-time
+cross-domain =doctor= validation before checkpoint/arena allocation, returned only
+a single hardcoded =s.model-name= entry on =GET /v1/models=, omitted dynamic
+configuration visibility from =GET /health=, and retained one raw =mutex-lock!=
+in =server/http-plane/metrics-routes.ss=.
+
+This design unifies production server boot, observability, and CLI ergonomics
+directly onto =Profiles.Config= + =Runtime.Config= while modularizing
+=server/http-plane/kontinuum-serve.ss= well below 700 lines and converging all
+HTTP-plane synchronization onto native =:std/sync/*=.
+
+* Strict Formal Verification Division of Labor
+
+| Verification Tool | Owned Proof Scope (Zero Overlap) | Artifact |
+|-------------------+----------------------------------+----------|
+| Lean 4 on =tao3k/lean-poo= | Unbounded/universal four-layer boot precedence (=cli-env > config-dir > workload-preset > base-defaults= via =SlotSpec= + =C3=), arbitrary-length hot override cold-slot invariance (=Patch.frame=), =RecordDescription= field validity preservation, selective obligation recertification (=Invalidation.Obligation=), universal arbitrary-obligation boot refusal (=ComponentPublication.installChecked=), and arbitrary-length deduplicated =/v1/models= catalog union (=List.Nodup=). | =dev/proofs/lean/ServeBootConfigPlanSafety.lean= |
+| Quint | Bounded multi-actor concurrent interleavings among =bootActor=, wait-free =httpReaderActor=, and live =reloadActor= verifying arena-allocation gating (=arenaAllocated => doctorPassed && !dryRunMode=), dry-run zero live-snapshot mutation, monotonic tear-free =/health= and =/v1/models= reads, and failed-reload rollback isolation. | =dev/proofs/quint/serve_boot_config_plan_spec.qnt= |
+
+* Requirements Traceability (=REQ-SBCP-1..6=)
+
+- =REQ-SBCP-1= (Boot Precedence & Provenance): Four-layer POO boot resolution
+  (=cli-env > config-dir > workload-preset > base-defaults=) with per-parameter
+  origin attribution and cold-slot protection.
+- =REQ-SBCP-2= (Fail-Closed Boot Doctor Preflight): Cross-domain coupled =doctor=
+  obligations and SHA-256 =bundle_digest= execute before any model/arena load;
+  violations fail closed.
+- =REQ-SBCP-3= (Zero-GPU Dry-Run Boot): =kontinuum serve --dry-run-boot= prints
+  the deterministic JSON boot plan, provenance, coupled =doctor= verdict, and
+  =bundle_digest= without touching checkpoints or GPU memory.
+- =REQ-SBCP-4= (Live =/v1/models= Catalog Union): =build-models-payload= unites
+  the active loaded model ID with active =Runtime.config= =ModelProfile.= catalog
+  entries with zero duplicates and full OpenAI list schema compatibility.
+- =REQ-SBCP-5= (Wait-Free =/health= Dynamic Config Summary): =build-health-payload=
+  exposes atomic tear-free =dynamic_config= (=mounted=, =preset=, =bundle_digest=,
+  =doctor_ok=, =active_gens=, =active_model_profiles=).
+- =REQ-SBCP-6= (Post-Bandwidth Modularization & Native =:std/sync/*=): Extract
+  =server/http-plane/serve-boot-config.ss=, shrink =kontinuum-serve.ss= cleanly
+  below 700 lines while keeping its sealed 5-route contract intact, and replace
+  the last raw =mutex-lock!= in =metrics-routes.ss= with =with-owned-mutex-wait=.
+
+* Concrete Architecture
+
+1. =server/http-plane/serve-boot-config.ss=:
+   - Pure zero-GPU POO boot planner (=ServeBootConfigBase.=, =resolve-serve-boot-plan=,
+     =install-active-serve-boot-runtime!=, =run-serve-dry-run-boot!=,
+     =build-dynamic-models-payload=, =build-dynamic-config-health-summary=).
+   - Mounts a unified =Runtime.config= runtime even when launched bare or with
+     =--preset <id>= alone, applies optional =--config-dir <DIR>=, overlays explicit
+     CLI/env flags with provenance tracking, and enforces fail-closed =doctor=
+     preflight before any hardware allocation.
+2. =runtime/config/cli-bridge.ss=:
+   - Adds wait-free =:std/sync/atomic= preset box (=active-serve-preset-id=,
+     =set-active-serve-preset-id!=, =active-serve-dynamic-config-runtime=) and
+     optional =preset:= support in =bootstrap-serve-dynamic-config!=.
+3. =runtime/residency/manifests/cli-serve-flags.json= & =server/http-plane/kontinuum.ss=:
+   - Declares =--preset= (=KONTINUUM_PRESET=) and =--dry-run-boot=
+     (=KONTINUUM_DRY_RUN_BOOT=) in the single-source L1 =json-proto= manifest,
+     supports boolean =--dry-run-boot= zero-GPU preflight execution, and exposes
+     all scientific =kontinuum config= subcommands in =kontinuum --help=.
+4. =server/http-plane/metrics-routes.ss= & =server/http-plane/kontinuum-serve.ss=:
+   - Wires =/v1/models= and =/health= to the live wait-free dynamic config
+     catalog/summary, replaces the last raw =mutex-lock!= in =metrics-routes.ss=
+     with =with-owned-mutex-wait=, and delegates =kontinuum-serve.ss= startup
+     configuration resolution to =serve-boot-config.ss=.

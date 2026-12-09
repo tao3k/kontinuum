@@ -32,6 +32,7 @@
   (.o spec:
       `("http-json"
         "route-contract"
+        "serve-boot-config"
         "metrics-routes"
         "agent-context-shield"
         "emmu-resumable-silicon-serving"

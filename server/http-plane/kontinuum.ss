@@ -18,6 +18,7 @@
 
 (import :tao3k/kontinuum/runtime/residency/serving-manifest-proto
         :tao3k/kontinuum/runtime/config/cli-bridge
+        :tao3k/kontinuum/server/http-plane/serve-boot-config
         (rename-in :tao3k/kontinuum/server/http-plane/kontinuum-serve (main serve-main))
         (rename-in :tao3k/kontinuum/server/delimited-control/cli (main desktop-main))
         (rename-in :tao3k/kontinuum/server/idwr-mesh/idwr-mesh-serve (main mesh-main))
@@ -27,76 +28,6 @@
         apply-serve-cli-flags!
         kontinuum-usage-string
         main)
-
-(def (kontinuum-usage-string)
-  (string-append
-    "Kontinuum Unified True-SMP Binary\n\n"
-    "Usage:\n"
-    (proto-format-cli-serve-usage) "\n"
-    "  kontinuum gateway [http-port]\n"
-    (proto-format-cli-mesh-usage) "\n"
-    (proto-format-cli-router-usage) "\n"
-    "  kontinuum desktop [worker-port]\n"
-    "  kontinuum config <sync|show|check> --config-dir <DIR>\n"
-    "  kontinuum help | --help | -h\n"
-    "  kontinuum version | --version | -V\n"))
-
-;; Map ergonomic `serve` CLI flags directly onto the canonical `KONTINUUM_*` env vars,
-;; driven by L1 `json-proto` (`runtime/residency/manifests/cli-serve-flags.json`).
-;; Returns `(values ok? error-string-or-#f)`.
-(def (apply-serve-cli-flags! args)
-  (def flag->env (proto-cli-serve-flag-env-alist))
-  (let lp ((xs args))
-    (cond
-     ((null? xs) (values #t #f))
-     ((or (string=? (car xs) "--help") (string=? (car xs) "-h"))
-      (values 'help #f))
-     (else
-      (let ((p (assoc (car xs) flag->env)))
-        (cond
-         ((not p)
-          (values #f (string-append "unknown serve flag: " (car xs))))
-         ((null? (cdr xs))
-          (values #f (string-append "missing value for flag: " (car xs))))
-         (else
-          (setenv (cdr p) (cadr xs))
-          (lp (cddr xs)))))))))
-
-;; Pure subcommand classifier returning `(values mode-sym rest-args)`.
-(def (parse-kontinuum-cli-command args (has-model-env? #f))
-  (cond
-   ((null? args)
-    (if has-model-env?
-      (values 'serve '())
-      (values 'desktop '())))
-   ((or (string=? (car args) "help")
-        (string=? (car args) "--help")
-        (string=? (car args) "-h"))
-    (values 'help '()))
-   ((or (string=? (car args) "version")
-        (string=? (car args) "--version")
-        (string=? (car args) "-V"))
-    (values 'version '()))
-   ((string=? (car args) "serve")
-    (values 'serve (cdr args)))
-   ((string=? (car args) "config")
-    (values 'config (cdr args)))
-   ((string=? (car args) "gateway")
-    (values 'gateway (cdr args)))
-   ((or (string=? (car args) "mesh")
-        (string=? (car args) "mesh-serve"))
-    (values 'mesh (cdr args)))
-   ((or (string=? (car args) "router")
-        (string=? (car args) "cluster-router"))
-    (values 'router (cdr args)))
-   ((or (string=? (car args) "desktop")
-        (string=? (car args) "cli")
-        (string=? (car args) "repl"))
-    (values 'desktop (cdr args)))
-   ((string->number (car args))
-    (values 'desktop args))
-   (else
-    (values 'unknown args))))
 
 (def (main . args)
   (let ((model-env (getenv "KONTINUUM_MODEL_DIR" #f)))
@@ -121,10 +52,16 @@
              (display (string-append err " — run `kontinuum --help`\n") (current-error-port))
              (exit 2))
             (else
-             (let ((cdir (getenv "KONTINUUM_CONFIG_DIR" #f)))
-               (when (and (string? cdir) (fx> (string-length cdir) 0))
-                 (bootstrap-serve-dynamic-config! cdir)))
-             (serve-main)))))
+             (if (serve-boot-truthy-string? (getenv "KONTINUUM_DRY_RUN_BOOT" #f))
+               (let ((rc (run-serve-dry-run-boot!)))
+                 (unless (fx= rc 0) (exit rc)))
+               (begin
+                 (let ((cdir   (getenv "KONTINUUM_CONFIG_DIR" #f))
+                       (preset (getenv "KONTINUUM_PRESET" #f)))
+                   (when (or (and (string? cdir) (fx> (string-length cdir) 0))
+                             (and (string? preset) (fx> (string-length preset) 0)))
+                     (bootstrap-serve-dynamic-config! cdir preset: preset)))
+                 (serve-main)))))))
         ((config)
          (let ((rc (run-kontinuum-config-subcommand! rest)))
            (unless (fx= rc 0) (exit rc))))

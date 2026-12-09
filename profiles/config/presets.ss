@@ -174,3 +174,11 @@
     (when (and (string? expected-digest) (fx> (string-length expected-digest) 0))
       (hash-put! root "expected_digest" expected-digest))
     (json->string root)))
+
+;; Eagerly materialize all built-in POO workload preset slots at module load time
+;; so concurrent True-SMP (`GAMBOPT=p4`) readers never race on lazy slot memoization.
+(for-each
+  (lambda (pid)
+    (let ((p (resolve-workload-preset pid DefaultWorkloadPresetCatalog.)))
+      (when p (workload-preset->summary-hash p))))
+  (list-workload-presets DefaultWorkloadPresetCatalog.))
