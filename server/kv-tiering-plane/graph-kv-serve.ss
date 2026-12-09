@@ -10,8 +10,11 @@
 ;;;   Strictly ZERO `Any` types.
 
 (import :std/sync/atomic
+        :std/sync/mutex-guard
         :tao3k/kontinuum/compiler/stratum-graph-kv/core
         :tao3k/kontinuum/compiler/stratum-graph-kv/ascent-live
+        :tao3k/kontinuum/runtime/emmu-kv/delc-right-affine-algebra
+        :tao3k/kontinuum/runtime/emmu-kv/delc-zero-trust-ensemble
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/kv-tiering-plane/kv-scope)
 
@@ -217,6 +220,8 @@
                                 (retracted-facts : :list := '())
                                 (req-gov : kv-scope := (default-kv-scope live-producer-key)))
   (using (st store :- graph-kv-store)
+    (when (delc-kv-transfer-closed?)
+      (error "EMMU-KV transfer plane closed; refusing context_graph compilation"))
     (unless worker-healthy?
       (error "Evolution worker unhealthy; refusing context_graph compilation"))
     (let* ((sid (let ((r (json-get obj "session_id")))
@@ -243,9 +248,7 @@
            (task-suffix (let ((ts (json-get obj "task_suffix"))) (if (string? ts) ts ""))))
       (when (fx= (string-length root-id) 0)
         (error "Missing root_id in context_graph request"))
-      (dynamic-wind
-        (lambda () (mutex-lock! st.mu))
-        (lambda ()
+      (with-owned-mutex-wait st.mu
       (let* ((sess (or (hash-get st.sessions sid)
                        (let ((fresh (gkv-session (make-hash-table) 1 '() 0 0 0 0 live-epoch-id live-producer-key req-gov)))
                          (hash-put! st.sessions sid fresh)
@@ -481,14 +484,20 @@
                              ("pic_eligible_count" (length pic-ids))
                              ("dead_override_nodes" ascent-deads)
                              ("shared_spine_peers" shared-peers)))
-                      ("rendered_chars" total-chars))))))))
-        (lambda () (mutex-unlock! st.mu))))))
+                      ("emmu_kv_defuse_refresh"
+                       (let ((du (delc-record-defuse-cone-refresh! (length emit-ids) (length inv-ids))))
+                         (using (d du :- delc-defuse-cone-plan)
+                           (hash ("action" (symbol->string d.action))
+                                 ("total_nodes" d.total-nodes)
+                                 ("invalidated_nodes" d.invalidated-nodes)
+                                 ("preserved_nodes" d.preserved-nodes)
+                                 ("refresh_bps" d.refresh-bps)))))
+                      ("rendered_chars" total-chars)))))))))))
 
 (def (graph-kv-store-stats (store : graph-kv-store))
   (using (st store :- graph-kv-store)
-    (mutex-lock! st.mu)
-    (let ((n-sess (hash-length st.sessions)))
-      (mutex-unlock! st.mu)
+    (let ((n-sess (with-owned-mutex-wait st.mu
+                    (hash-length st.sessions))))
       (hash ("active_graph_sessions" n-sess)
             ("total_graph_execs" (atomic-fxbox-ref st.total-execs (memory-order acquire)))
             ("prefix_appends" (atomic-fxbox-ref st.prefix-appends (memory-order acquire)))
@@ -501,11 +510,12 @@
             ("ascent_invalidated_total" (atomic-fxbox-ref st.ascent-invalidated (memory-order acquire)))
             ("ascent_shared_spine_hits" (atomic-fxbox-ref st.ascent-shared-spines (memory-order acquire)))
             ("ascent_cycles_rejected" (atomic-fxbox-ref st.ascent-cycles-rej (memory-order acquire)))
-            ("ascent_memo" (c4-ascent-memo-stats))))))
+            ("ascent_memo" (c4-ascent-memo-stats))
+            ("emmu_kv_defuse_refresh" (delc-defuse-cone-refresh-stats))))))
 
 (def (graph-kv-store-clear! (store : graph-kv-store))
   => :void
   (using (st store :- graph-kv-store)
-    (mutex-lock! st.mu)
-    (set! st.sessions (make-hash-table))
-    (mutex-unlock! st.mu)))
+    (with-owned-mutex-wait st.mu
+      (set! st.sessions (make-hash-table))))
+  (void))

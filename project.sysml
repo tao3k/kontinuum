@@ -345,6 +345,9 @@ package 'Kontinuum' {
     requirement <'REQ-UNIFIED-SCHEME-SMP-CONCURRENCY'> 'unifiedSchemeSmpConcurrencyPlane' : 'KontinuumInvariant' {
         doc /* All Scheme True-SMP concurrent workloads (persistent worker pool, BPE tokenization, C4 DAG compilation, 152k/248k Byte-DFA masking, parallel host sampling, coalesced speculative verification, HBM<->DRAM sliced migration, async `F_RDADVISE` cold-weight prefetch, and Continuation VM wave quanta) MUST be unified under one POO-governed `ConcurrencyProfile.` and Delimited-Continuation cooperative fiber/SMP executor with live hot-swappable policy tuning and zero scattered hardcoded thresholds (ADR-0059). */
     }
+    requirement <'REQ-EMMU-KV-SINGLE-AUTHORITY'> 'singleAuthorityEmmuKvContract' : 'KontinuumInvariant' {
+        doc /* `runtime/emmu-kv/` is the sole authoritative KV storage, physical tiering, Sink-Tail paging (`delc-zero-trust-ensemble.ss`), AST Def-Use selective refresh (`delc-right-affine-algebra.ss`), Tier-2 Host-DRAM bank (`tier-dram-bank.ss`), Tier-3 disk persistence (`tier-disk-store.ss`), and DELC-GraphKV epistemic memory engine (`epistemic-arena.ss`, `delc-graph-session.ss`). Existing EMMU-KV contracts (`EmmuKvTierDramBankEngine.`, `DelcZeroTrustEnsembleEngine.`, `DelcRightAffineEngine.`) act as binding design constraints: `server/kv-tiering-plane/` MUST remain a thin scheduling, ingress-wake, and HTTP projection adapter delegating 100% of KV planning and transfer invariants to `runtime/emmu-kv/`, with ZERO parallel KV planners, ZERO duplicate Sink-Tail or Def-Use implementations, and ZERO raw unguarded mutexes outside `runtime/emmu-kv/`. */
+    }
 
     part 'placements' {
         part 'rootSelection' { doc /* init.ss + config.ss + build.ss + gerbil.pkg */ }

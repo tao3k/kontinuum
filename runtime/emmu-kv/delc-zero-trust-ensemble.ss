@@ -24,13 +24,15 @@
 ;;;      `[total-tail .. total-1]` preservation with exact compression ratio >= 1.0
 ;;;      (achieving >= 3.95x compression on long-context KV page tables).
 
-(import :std/crypto/digest
+(import :std/sync/atomic
+        :std/crypto/digest
         :std/crypto/hmac
         :std/sync/threads
         :std/vector/u8vector
         (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
+        :tao3k/kontinuum/std/algorithms/epistemic-fabric-governor
         :tao3k/kontinuum/runtime/emmu-kv/transport-single-flight)
 
 (export
@@ -39,7 +41,10 @@
   +delc-graft-flag-aead+
   +delc-graft-flag-audit-0ulp+
   +delc-graft-flag-sink-tail+
+  +delc-sink-tail-scale+
+  +delc-sink-tail-ratio-floor+
   (struct-out delc-burn-lease)
+  (struct-out delc-sink-tail-plan)
   delc-lease-create
   delc-lease-admissible?
   delc-lease-consume!
@@ -48,7 +53,24 @@
   delc-domain-single-flight-key
   delc-graft-pack-284b
   delc-graft-unpack-284b
+  delc-plan-sink-tail-fast
   delc-plan-sink-tail-paging
+  delc-bind-fabric-governor!
+  delc-fabric-governor-ref
+  delc-kv-transfer-closed?
+  delc-kv-transfer-close!
+  delc-kv-transfer-reopen!
+  delc-kv-post-close-blocks
+  delc-record-slice-overlap-block!
+  delc-slice-overlap-blocks
+  delc-record-offload-ms!
+  delc-offload-ms-total
+  delc-record-restore-ms!
+  delc-restore-ms-total
+  delc-record-sink-tail-transfer!
+  delc-sink-tail-transfer-conserved?
+  delc-sink-tail-transfer-stats
+  delc-reset-sink-tail-transfer-stats!
   delc-compute-pillar6-turn-metrics
   DelcZeroTrustEnsembleEngine.)
 
@@ -58,6 +80,8 @@
 (def +delc-graft-flag-aead+       1)
 (def +delc-graft-flag-audit-0ulp+ 2)
 (def +delc-graft-flag-sink-tail+  4)
+(def +delc-sink-tail-scale+       100)
+(def +delc-sink-tail-ratio-floor+ 395)
 
 (def +delc-u64-max+ #xFFFFFFFFFFFFFFFF)
 (def +delc-u32-max+ #xFFFFFFFF)
@@ -386,29 +410,213 @@
 
 ;; ── 4. L2 H20a Sink-Tail Compression Planner ────────────────────────────────
 
-;; Plan retained KV pages preserving mandatory Attention Sink `[0 .. sink-1]`
-;; and Recency Tail `[total-tail .. total-1]` plus optional AST Def-Use bridge pages.
+;; Fast typed Sink-Tail plan struct (zero POO allocation on hot offload/restore paths).
+(defstruct delc-sink-tail-plan
+  ((total-pages              : :fixnum)
+   (sink-pages               : :fixnum)
+   (tail-pages               : :fixnum)
+   (bridge-pages             : :fixnum)
+   (retained-pages           : :fixnum)
+   (evicted-pages            : :fixnum)
+   (effective-transfer-pages : :fixnum)
+   (effective-elided-pages   : :fixnum)
+   (avoided-bytes            : :integer)
+   (compression-x100         : :fixnum)
+   (target-met?              : :boolean))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum#delc-sink-tail-plan)
+
+;; Exact integer Sink-Tail certification `total * 100 >= retained * 395` with lossless
+;; full-transfer fallback on short spans (zero POO allocation).
+(def (delc-plan-sink-tail-fast (total-pages : :fixnum)
+                               (sink-pages : :fixnum := 4)
+                               (tail-pages : :fixnum := 24)
+                               (bridge-pages : :fixnum := 4)
+                               (page-bytes : :fixnum := 4096)) => delc-sink-tail-plan
+  (let* ((tot    (fxmax 1 total-pages))
+         (sk     (fxmin tot (fxmax 1 sink-pages)))
+         (tl     (fxmin (fx- tot sk) (fxmax 1 tail-pages)))
+         (br     (fxmin (fx- tot (fx+ sk tl)) (fxmax 0 bridge-pages)))
+         (ret    (fx+ sk tl br))
+         (ev     (fx- tot ret))
+         (rx100  (fxquotient (* tot +delc-sink-tail-scale+) (fxmax 1 ret)))
+         (met?   (>= (* tot +delc-sink-tail-scale+) (* ret +delc-sink-tail-ratio-floor+)))
+         (eff-tx (if met? ret tot))
+         (eff-el (if met? ev 0))
+         (pbytes (fxmax 1 page-bytes))
+         (saved  (if met? (* ev pbytes) 0)))
+    (make-delc-sink-tail-plan tot sk tl br ret ev eff-tx eff-el saved rx100 met?)))
+
+;; POO object projection of the exact single-source Sink-Tail plan.
 (def (delc-plan-sink-tail-paging (total-pages : :fixnum)
                                  (sink-pages : :fixnum := 4)
                                  (tail-pages : :fixnum := 24)
-                                 (bridge-pages : :fixnum := 4))
-  (let* ((tot (fxmax 1 total-pages))
-         (sk  (fxmin tot (fxmax 1 sink-pages)))
-         (tl  (fxmin (fx- tot sk) (fxmax 1 tail-pages)))
-         (br  (fxmin (fx- tot (fx+ sk tl)) (fxmax 0 bridge-pages)))
-         (ret (fx+ sk tl br))
-         (ev  (fx- tot ret))
-         (ratio (fl/ (exact->inexact tot) (exact->inexact ret))))
-    (.o (total-pages        := tot)
-        (sink-pages         := sk)
-        (tail-pages         := tl)
-        (bridge-pages       := br)
-        (retained-pages     := ret)
-        (evicted-pages      := ev)
-        (sink-preserved?    := (fx>= sk (fxmin tot 1)))
-        (tail-preserved?    := (or (fx<= tot sk) (fx>= tl 1)))
-        (compression-ratio  := ratio)
-        (h20a-target-met?   := (fl>= ratio 3.95)))))
+                                 (bridge-pages : :fixnum := 4)
+                                 (page-bytes : :fixnum := 4096))
+  (using (p (delc-plan-sink-tail-fast total-pages sink-pages tail-pages bridge-pages page-bytes)
+            :- delc-sink-tail-plan)
+    (let ((ratio (fl/ (exact->inexact p.total-pages) (exact->inexact p.retained-pages))))
+      (.o (total-pages              := p.total-pages)
+          (sink-pages               := p.sink-pages)
+          (tail-pages               := p.tail-pages)
+          (bridge-pages             := p.bridge-pages)
+          (retained-pages           := p.retained-pages)
+          (evicted-pages            := p.evicted-pages)
+          (effective-transfer-pages := p.effective-transfer-pages)
+          (effective-elided-pages   := p.effective-elided-pages)
+          (avoided-bytes            := p.avoided-bytes)
+          (compression-x100         := p.compression-x100)
+          (sink-preserved?          := (fx>= p.sink-pages (fxmin p.total-pages 1)))
+          (tail-preserved?          := (or (fx<= p.total-pages p.sink-pages) (fx>= p.tail-pages 1)))
+          (compression-ratio        := ratio)
+          (h20a-target-met?         := p.target-met?)))))
+
+(def %delc-efg-store-box            (make-atomic-box #f))
+(def %delc-kv-closed-b              (make-atomic-fxbox 0))
+(def %delc-kv-post-close-blocks     (make-atomic-fxbox 0))
+(def %delc-kv-slice-overlap-blocks  (make-atomic-fxbox 0))
+(def %delc-kv-offload-us-total      (make-atomic-fxbox 0))
+(def %delc-kv-restore-us-total      (make-atomic-fxbox 0))
+(def %delc-st-plans                 (make-atomic-fxbox 0))
+(def %delc-st-certified             (make-atomic-fxbox 0))
+(def %delc-st-total-pages           (make-atomic-fxbox 0))
+(def %delc-st-effective-pages       (make-atomic-fxbox 0))
+(def %delc-st-elided-pages          (make-atomic-fxbox 0))
+(def %delc-st-bytes-avoided         (make-atomic-fxbox 0))
+(def %delc-st-max-ratio-x100        (make-atomic-fxbox 0))
+
+(def (%delc-atomic-max! fxbox (cand : :fixnum)) => :fixnum
+  (let loop ()
+    (let ((cur (atomic-fxbox-ref fxbox (memory-order acquire))))
+      (if (fx<= cand cur)
+        cur
+        (let ((prev (atomic-fxbox-compare-and-swap! fxbox cur cand (memory-order acquire-release))))
+          (if (fx= prev cur) cand (loop)))))))
+
+(def (delc-bind-fabric-governor! efg-opt) => :void
+  (atomic-box-set! %delc-efg-store-box
+                   (if (efg-store? efg-opt) efg-opt #f)
+                   (memory-order release))
+  (void))
+
+(def (delc-fabric-governor-ref)
+  (atomic-box-ref %delc-efg-store-box (memory-order acquire)))
+
+(def (delc-kv-transfer-closed?) => :boolean
+  (fx= (atomic-fxbox-ref %delc-kv-closed-b (memory-order acquire)) 1))
+
+;; Exact-once atomic KV transfer close fence cascading into bound fabric governor.
+(def (delc-kv-transfer-close!) => :boolean
+  (let ((first? (fx= (atomic-fxbox-swap! %delc-kv-closed-b 1 (memory-order acquire-release)) 0))
+        (efg    (delc-fabric-governor-ref)))
+    (when (efg-store? efg)
+      (efg-close! efg))
+    first?))
+
+(def (delc-kv-transfer-reopen!) => :void
+  (atomic-fxbox-set! %delc-kv-closed-b 0 (memory-order release))
+  (void))
+
+(def (delc-kv-post-close-blocks) => :fixnum
+  (atomic-fxbox-ref %delc-kv-post-close-blocks (memory-order acquire)))
+
+(def (delc-record-slice-overlap-block!) => :void
+  (atomic-fxbox-fetch-add! %delc-kv-slice-overlap-blocks 1 (memory-order relaxed))
+  (void))
+
+(def (delc-slice-overlap-blocks) => :fixnum
+  (atomic-fxbox-ref %delc-kv-slice-overlap-blocks (memory-order acquire)))
+
+(def (%delc-ms->us (dt-ms : :flonum)) => :fixnum
+  (if (and (flfinite? dt-ms) (fl> dt-ms 0.0))
+    (let ((u (inexact->exact (floor (fl* dt-ms 1000.0)))))
+      (if (and (fixnum? u) (fx> u 0)) u 0))
+    0))
+
+(def (delc-record-offload-ms! (dt-ms : :flonum)) => :fixnum
+  (let ((us (%delc-ms->us dt-ms)))
+    (if (fx> us 0)
+      (fx+ (atomic-fxbox-fetch-add! %delc-kv-offload-us-total us (memory-order relaxed)) us)
+      (atomic-fxbox-ref %delc-kv-offload-us-total (memory-order acquire)))))
+
+(def (delc-offload-ms-total) => :flonum
+  (fl/ (fixnum->flonum (atomic-fxbox-ref %delc-kv-offload-us-total (memory-order acquire))) 1000.0))
+
+(def (delc-record-restore-ms! (dt-ms : :flonum)) => :fixnum
+  (let ((us (%delc-ms->us dt-ms)))
+    (if (fx> us 0)
+      (fx+ (atomic-fxbox-fetch-add! %delc-kv-restore-us-total us (memory-order relaxed)) us)
+      (atomic-fxbox-ref %delc-kv-restore-us-total (memory-order acquire)))))
+
+(def (delc-restore-ms-total) => :flonum
+  (fl/ (fixnum->flonum (atomic-fxbox-ref %delc-kv-restore-us-total (memory-order acquire))) 1000.0))
+
+;; Authoritative single-source Sink-Tail transfer recorder coupled to bound fabric governor.
+;; Runs strictly on the zero-POO fast struct path for sub-microsecond hot-path execution.
+(def (delc-record-sink-tail-transfer! (total-pages : :fixnum)
+                                      (page-bytes : :fixnum := 4096)
+                                      (sink-pages : :fixnum := 4)
+                                      (tail-pages : :fixnum := 24)
+                                      (bridge-pages : :fixnum := 4)) => delc-sink-tail-plan
+  (if (delc-kv-transfer-closed?)
+    (begin
+      (atomic-fxbox-fetch-add! %delc-kv-post-close-blocks 1 (memory-order relaxed))
+      (delc-plan-sink-tail-fast 1 sink-pages tail-pages bridge-pages page-bytes))
+    (let* ((plan (delc-plan-sink-tail-fast total-pages sink-pages tail-pages bridge-pages page-bytes))
+           (efg  (delc-fabric-governor-ref)))
+      (when (and (efg-store? efg) (not (efg-closed? efg)) (fx> total-pages 0) (fx> page-bytes 0))
+        (efg-certify-sink-tail-paging! efg total-pages sink-pages tail-pages bridge-pages page-bytes))
+      (using (p plan :- delc-sink-tail-plan)
+        (when (fx> total-pages 0)
+          (atomic-fxbox-fetch-add! %delc-st-plans 1 (memory-order relaxed))
+          (atomic-fxbox-fetch-add! %delc-st-total-pages p.total-pages (memory-order relaxed))
+          (atomic-fxbox-fetch-add! %delc-st-effective-pages p.effective-transfer-pages (memory-order relaxed))
+          (when p.target-met?
+            (atomic-fxbox-fetch-add! %delc-st-certified 1 (memory-order relaxed))
+            (atomic-fxbox-fetch-add! %delc-st-elided-pages p.effective-elided-pages (memory-order relaxed))
+            (when (and (fixnum? p.avoided-bytes) (fx> p.avoided-bytes 0))
+              (atomic-fxbox-fetch-add! %delc-st-bytes-avoided p.avoided-bytes (memory-order relaxed)))
+            (%delc-atomic-max! %delc-st-max-ratio-x100 p.compression-x100))))
+      plan)))
+
+(def (delc-sink-tail-transfer-conserved?) => :boolean
+  (let ((tot  (atomic-fxbox-ref %delc-st-total-pages (memory-order acquire)))
+        (eff  (atomic-fxbox-ref %delc-st-effective-pages (memory-order acquire)))
+        (elid (atomic-fxbox-ref %delc-st-elided-pages (memory-order acquire))))
+    (and (fx= (fx+ eff elid) tot)
+         (fx<= eff tot)
+         (fx>= elid 0))))
+
+(def (delc-sink-tail-transfer-stats)
+  (hash ("closed" (delc-kv-transfer-closed?))
+        ("plans" (atomic-fxbox-ref %delc-st-plans (memory-order acquire)))
+        ("certified" (atomic-fxbox-ref %delc-st-certified (memory-order acquire)))
+        ("total_pages" (atomic-fxbox-ref %delc-st-total-pages (memory-order acquire)))
+        ("effective_transfer_pages" (atomic-fxbox-ref %delc-st-effective-pages (memory-order acquire)))
+        ("elided_pages" (atomic-fxbox-ref %delc-st-elided-pages (memory-order acquire)))
+        ("avoided_bytes" (atomic-fxbox-ref %delc-st-bytes-avoided (memory-order acquire)))
+        ("max_ratio_x100" (atomic-fxbox-ref %delc-st-max-ratio-x100 (memory-order acquire)))
+        ("slice_overlap_blocks" (delc-slice-overlap-blocks))
+        ("post_close_blocks" (delc-kv-post-close-blocks))
+        ("offload_ms_total" (delc-offload-ms-total))
+        ("restore_ms_total" (delc-restore-ms-total))
+        ("conserved" (delc-sink-tail-transfer-conserved?))))
+
+(def (delc-reset-sink-tail-transfer-stats!) => :void
+  (atomic-fxbox-set! %delc-kv-closed-b 0 (memory-order release))
+  (atomic-fxbox-set! %delc-kv-post-close-blocks 0 (memory-order release))
+  (atomic-fxbox-set! %delc-kv-slice-overlap-blocks 0 (memory-order release))
+  (atomic-fxbox-set! %delc-kv-offload-us-total 0 (memory-order release))
+  (atomic-fxbox-set! %delc-kv-restore-us-total 0 (memory-order release))
+  (atomic-fxbox-set! %delc-st-plans 0 (memory-order release))
+  (atomic-fxbox-set! %delc-st-certified 0 (memory-order release))
+  (atomic-fxbox-set! %delc-st-total-pages 0 (memory-order release))
+  (atomic-fxbox-set! %delc-st-effective-pages 0 (memory-order release))
+  (atomic-fxbox-set! %delc-st-elided-pages 0 (memory-order release))
+  (atomic-fxbox-set! %delc-st-bytes-avoided 0 (memory-order release))
+  (atomic-fxbox-set! %delc-st-max-ratio-x100 0 (memory-order release))
+  (void))
 
 ;; Compute Pillar 6 live session turn telemetry (pure, zero side effects).
 (def (delc-compute-pillar6-turn-metrics (domain-tag : :fixnum)

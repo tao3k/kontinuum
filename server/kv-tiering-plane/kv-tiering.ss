@@ -23,10 +23,12 @@
 ;;; Strictly ZERO `Any` / `:t` types.
 
 (import :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
+        :tao3k/kontinuum/runtime/emmu-kv/delc-zero-trust-ensemble
         :std/sync/atomic
         :std/sync/atom
         :std/sync/channel
         :std/sync/completion
+        :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
@@ -48,15 +50,14 @@
 
 (def *kv-restore-events*     (make-atomic-fxbox 0))
 (def *kv-admission-defers*   (make-atomic-fxbox 0))
-(def *kv-restore-ms-total*   0.0)
 
-;; Thread-safe hint posted by HTTP worker threads BEFORE BPE tokenization finishes,
-;; waking the scheduler so Stage-1 slab reserve + Stage-2 SMP slice overlap tokenization & GPU!
-;; Carries optional `producer-key` so stale-ProducerDigest DRAM entries are never prefetched.
+;; Thread-safe hint posted by HTTP worker threads before tokenization finishes,
+;; waking the scheduler with unwind-safe locking under EMMU-KV close governance.
 (def (kv-tiering-hint-prefetch! (st : server-state) (sid :? :string) (spine-hash :? :integer)
                                 (producer-key :? :string := #f))
   => :void
-  (when (and (kv-async-prefetch-enabled?) *kv-pf-chan*
+  (when (and (not (delc-kv-transfer-closed?))
+             (kv-async-prefetch-enabled?) *kv-pf-chan*
              (or (and (string? sid) (fx> (string-length sid) 0))
                  (and (integer? spine-hash) (> spine-hash 0))))
     (channel-try-put *kv-pf-hint-ch* (vector sid spine-hash producer-key))
@@ -64,9 +65,8 @@
     (atomic-fxbox-fetch-add! *kv-pf-hint-count* 1 (memory-order relaxed))
     (when (server-ingress-sleeping? st)
       (using (s st :- server-state)
-        (mutex-lock! s.q-mutex)
-        (condition-variable-signal! s.q-cv)
-        (mutex-unlock! s.q-mutex))))
+        (with-owned-mutex-wait s.q-mutex
+          (condition-variable-signal! s.q-cv)))))
   (void))
 
 (def (reset-kv-tiering-stats!)
@@ -74,7 +74,6 @@
   (reset-kv-offload-stats!)
   (atomic-fxbox-set! *kv-restore-events* 0 (memory-order release))
   (atomic-fxbox-set! *kv-admission-defers* 0 (memory-order release))
-  (set! *kv-restore-ms-total* 0.0)
   (reset-kv-slice-worker-stats!)
   (void))
 
@@ -127,7 +126,10 @@
           (ps entry :- pinned-session))
     (if (not (and (kv-async-prefetch-enabled?) *kv-pf-chan*
                   (not ps.seq) ps.offload
-                  (fx= (atomic-fxbox-ref ps.pf-state (memory-order acquire)) 0)))
+                  (emmu-dram-slice-can-begin-restore?
+                    (delc-kv-transfer-closed?)
+                    (atomic-fxbox-ref ps.off-state (memory-order acquire))
+                    (atomic-fxbox-ref ps.pf-state (memory-order acquire)))))
       #f
       (let* ((need (emmu-offload-seq-block-count ps.offload))
              (new-need (emmu-offload-seq-restore-new-hbm-blocks s.arena ps.offload))
@@ -296,7 +298,7 @@
         (let ((t0 (now-s)))
           (if (commit-ready-prefetch! s ps is-session? now)
             (let ((dt (* (- (now-s) t0) 1000.0)))
-              (set! *kv-restore-ms-total* (+ *kv-restore-ms-total* dt))
+              (delc-record-restore-ms! dt)
               (atomic-fxbox-fetch-add! *kv-pf-zero-stall-hits* 1 (memory-order relaxed))
               (values #t #t dt))
             (values #f #f 0.0))))
@@ -314,7 +316,7 @@
               (atomic-fxbox-set! ps.pf-state fin (memory-order release))))
           (if (and (fx= fin 2) (commit-ready-prefetch! s ps is-session? now))
             (let ((dt (* (- (now-s) t0) 1000.0)))
-              (set! *kv-restore-ms-total* (+ *kv-restore-ms-total* dt))
+              (delc-record-restore-ms! dt)
               (values #t #t dt))
             (begin
               (when ps.pf-seq (emmu-seq-release-all! ps.pf-seq) (set! ps.pf-seq #f))
@@ -344,7 +346,7 @@
                       (radix-insert! s.radix ps.phash bid0 now)
                       (when (> ps.expire-ms now)
                         (radix-pin-ttl! s.radix ps.phash now (- ps.expire-ms now))))))
-                (set! *kv-restore-ms-total* (+ *kv-restore-ms-total* dt))
+                (delc-record-restore-ms! dt)
                 (when (fx> new-need 0)
                   (record-copy-rate-obs! new-need dt))
                 (atomic-fxbox-fetch-add! *kv-restore-events* 1 (memory-order relaxed))
@@ -579,7 +581,8 @@
             ("dram_evictions" (kv-dram-evictions-count))
             ("admission_defers" (atomic-fxbox-ref *kv-admission-defers* (memory-order acquire)))
             ("offload_ms_total" (kv-offload-ms-total-val))
-            ("restore_ms_total" *kv-restore-ms-total*)
+            ("restore_ms_total" (delc-restore-ms-total))
+            ("emmu_kv_sink_tail" (delc-sink-tail-transfer-stats))
             ("async_prefetch_enabled" (kv-async-prefetch-enabled?))
             ("prefetch_gate_mode" (kv-prefetch-gate-mode))
             ("copy_ms_per_slab_ewma" (current-copy-ms-per-blk))

@@ -22,7 +22,8 @@
 ;;;
 ;;; 100% pure Gerbil Scheme, ZERO C/FFI, ZERO `Any`, idiomatic POO + CLOS-MOP.
 
-(import (only-in :clan/poo/object .def .@)
+(import :std/sync/atomic
+        (only-in :clan/poo/object .def .@)
         (only-in :clan/poo/mop .defgeneric .defmethod prototype))
 
 (export
@@ -30,6 +31,7 @@
   (struct-out delc-gdn-step)
   (struct-out delc-affine-operator)
   (struct-out delc-bridge-plan)
+  (struct-out delc-defuse-cone-plan)
   (struct-out delc-rope-span)
   delc-gdn-step-stable?
   delc-affine-operator-valid?
@@ -41,9 +43,14 @@
   delc-gdn-step-apply-direct
   delc-affine-max-abs-diff
   delc-plan-ast-defuse-bridge
+  delc-plan-defuse-cone-refresh
+  delc-record-defuse-cone-refresh!
+  delc-defuse-cone-refresh-stats
+  delc-reset-defuse-cone-refresh-stats!
   delc-assign-equidistant-rope-layout
   compose-affine-blocks
   plan-ast-defuse-bridge
+  plan-defuse-cone-refresh
   assign-equidistant-rope-layout
   DelcRightAffineEngine.)
 
@@ -80,6 +87,16 @@
   transparent: #t
   final: #t
   id: tao3k/kontinuum#delc-bridge-plan)
+
+(defstruct delc-defuse-cone-plan
+  ((action            : :symbol) ;; 'invalid-input | 'zero-refresh | 'selective-refresh | 'full-rebase
+   (total-nodes       : :fixnum)
+   (invalidated-nodes : :fixnum)
+   (preserved-nodes   : :fixnum)
+   (refresh-bps       : :fixnum))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum#delc-defuse-cone-plan)
 
 (defstruct delc-rope-span
   ((block-id      : :string)
@@ -376,6 +393,59 @@
         (if ok? 'ast-micro-bridge 'full-recompute-fallback)
         tot-toks br-toks bps (reverse anchors)))))
 
+;; Exact integer Def-Use cone refresh gate strictly below `+delc-ast-bridge-max-bps+` (800 bps = 8%).
+(def (delc-plan-defuse-cone-refresh (total-nodes : :fixnum) (invalidated-nodes : :fixnum))
+  => delc-defuse-cone-plan
+  (cond
+    ((or (fx<= total-nodes 0) (fx< invalidated-nodes 0) (fx> invalidated-nodes total-nodes))
+     (make-delc-defuse-cone-plan 'invalid-input total-nodes invalidated-nodes 0 0))
+    ((fx= invalidated-nodes 0)
+     (make-delc-defuse-cone-plan 'zero-refresh total-nodes 0 total-nodes 0))
+    ((< (* invalidated-nodes 10000) (* total-nodes +delc-ast-bridge-max-bps+))
+     (let ((bps (fxquotient (* invalidated-nodes 10000) total-nodes)))
+       (make-delc-defuse-cone-plan 'selective-refresh
+                                   total-nodes
+                                   invalidated-nodes
+                                   (fx- total-nodes invalidated-nodes)
+                                   bps)))
+    (else
+     (let ((bps (fxquotient (* invalidated-nodes 10000) total-nodes)))
+       (make-delc-defuse-cone-plan 'full-rebase total-nodes invalidated-nodes 0 bps)))))
+
+(def %delc-du-zero-hits      (make-atomic-fxbox 0))
+(def %delc-du-selective-hits (make-atomic-fxbox 0))
+(def %delc-du-full-rebases   (make-atomic-fxbox 0))
+(def %delc-du-preserved      (make-atomic-fxbox 0))
+
+(def (delc-record-defuse-cone-refresh! (total-nodes : :fixnum) (invalidated-nodes : :fixnum))
+  => delc-defuse-cone-plan
+  (let ((plan (delc-plan-defuse-cone-refresh total-nodes invalidated-nodes)))
+    (using (p plan :- delc-defuse-cone-plan)
+      (cond
+        ((eq? p.action 'zero-refresh)
+         (atomic-fxbox-fetch-add! %delc-du-zero-hits 1 (memory-order relaxed))
+         (atomic-fxbox-fetch-add! %delc-du-preserved p.preserved-nodes (memory-order relaxed)))
+        ((eq? p.action 'selective-refresh)
+         (atomic-fxbox-fetch-add! %delc-du-selective-hits 1 (memory-order relaxed))
+         (atomic-fxbox-fetch-add! %delc-du-preserved p.preserved-nodes (memory-order relaxed)))
+        ((eq? p.action 'full-rebase)
+         (atomic-fxbox-fetch-add! %delc-du-full-rebases 1 (memory-order relaxed)))))
+    plan))
+
+(def (delc-defuse-cone-refresh-stats)
+  (hash ("zero_refresh_hits" (atomic-fxbox-ref %delc-du-zero-hits (memory-order acquire)))
+        ("selective_refresh_hits" (atomic-fxbox-ref %delc-du-selective-hits (memory-order acquire)))
+        ("full_rebase_escalations" (atomic-fxbox-ref %delc-du-full-rebases (memory-order acquire)))
+        ("nodes_preserved" (atomic-fxbox-ref %delc-du-preserved (memory-order acquire)))
+        ("ceiling_bps" +delc-ast-bridge-max-bps+)))
+
+(def (delc-reset-defuse-cone-refresh-stats!) => :void
+  (atomic-fxbox-set! %delc-du-zero-hits 0 (memory-order release))
+  (atomic-fxbox-set! %delc-du-selective-hits 0 (memory-order release))
+  (atomic-fxbox-set! %delc-du-full-rebases 0 (memory-order release))
+  (atomic-fxbox-set! %delc-du-preserved 0 (memory-order release))
+  (void))
+
 ;; ============================================================================
 ;; Segmented Equidistant Virtual RoPE Layout (`REQ-DELC-1`, `REQ-DELC-2`)
 ;; ============================================================================
@@ -399,6 +469,7 @@
 
 (.defgeneric compose-affine-blocks (engine op1 op2))
 (.defgeneric plan-ast-defuse-bridge (engine blocks def-use-edges))
+(.defgeneric plan-defuse-cone-refresh (engine total-nodes invalidated-nodes))
 (.defgeneric assign-equidistant-rope-layout (engine spine-len scope-len par-blocks frontier-len))
 
 (.def (DelcRightAffineEngine. self)
@@ -411,6 +482,9 @@
 
 (.defmethod (plan-ast-defuse-bridge (engine (prototype DelcRightAffineEngine.)) blocks def-use-edges)
   (delc-plan-ast-defuse-bridge blocks def-use-edges))
+
+(.defmethod (plan-defuse-cone-refresh (engine (prototype DelcRightAffineEngine.)) total-nodes invalidated-nodes)
+  (delc-plan-defuse-cone-refresh total-nodes invalidated-nodes))
 
 (.defmethod (assign-equidistant-rope-layout (engine (prototype DelcRightAffineEngine.))
                                             spine-len scope-len par-blocks frontier-len)

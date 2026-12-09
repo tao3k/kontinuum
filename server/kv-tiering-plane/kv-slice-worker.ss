@@ -12,6 +12,7 @@
         :std/sync/channel
         :std/sync/completion
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/delc-zero-trust-ensemble
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/compute-plane/worker-executor)
@@ -177,7 +178,7 @@
          (t0 (now-s))
          (rc (emmu-seq-copy-dram-slice! dst-seq off start-blk cnt))
          (dt (* (- (now-s) t0) 1000.0))
-         (end-blk (fxmin tot (fx+ start-blk cnt)))
+         (end-blk (emmu-dram-slice-cursor-advance start-blk cnt tot))
          (next-st (if (fx= rc 1)
                     (if (fx>= end-blk tot) 2 4)
                     3)))
@@ -202,7 +203,7 @@
          (t0 (now-s))
          (rc (emmu-seq-offload-copy-slice! off src-seq start-blk cnt))
          (dt (* (- (now-s) t0) 1000.0))
-         (end-blk (fxmin tot (fx+ start-blk cnt)))
+         (end-blk (emmu-dram-slice-cursor-advance start-blk cnt tot))
          (next-st (if (fx>= rc 0)
                     (if (fx>= end-blk tot) 2 4)
                     3)))
@@ -217,6 +218,7 @@
 
 (def (start-kv-prefetch-worker!)
   => :void
+  (delc-kv-transfer-reopen!)
   (smp-exec-io-register-handler! 'restore-slice %handle-restore-slice-msg!)
   (smp-exec-io-register-handler! 'offload-slice %handle-offload-slice-msg!)
   (smp-exec-start-io-lanes!)

@@ -391,6 +391,62 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             bridgePerEdgeAndValid;
     }
 
+    requirement def <'REQ-DELC-13'> SingleAuthorityEmmuKvConvergenceRequirement {
+        doc /* Single-Authority EMMU-KV Architectural Constraint:
+             * (1) `runtime/emmu-kv/` (with explicit Yuanxu Feature `(emmu-kv +kv-planner)`
+             *     under `runtime/emmu-kv/features/kv-planner/`) is the sole authoritative
+             *     KV engine. Every KV tiering, paging, and Graph-KV serving solution MUST
+             *     bind to the existing EMMU-KV contracts (`EmmuKvTierDramBankEngine.`,
+             *     `DelcZeroTrustEnsembleEngine.`, `DelcRightAffineEngine.`, and
+             *     `EmmuKvPlannerFeatureContract`) as hard architectural constraints rather
+             *     than introducing parallel KV planners or engines (`externalKvPlanners == 0`).
+             * (2) Serving adapters (`server/kv-tiering-plane/`) MUST delegate Sink-Tail
+             *     certification (`total * 100 >= retained * 395`) to
+             *     `delc-zero-trust-ensemble.ss`, Def-Use selective refresh (`< 8%`) to
+             *     `delc-right-affine-algebra.ss`, and sliced offload/restore ownership
+             *     exclusion plus bounded cursor advance to `tier-dram-bank.ss`.
+             * (3) Serving adapters MUST execute lock sections through `:std/sync/mutex-guard`,
+             *     accumulate latency via wait-free monotonic atomic microseconds, and enforce
+             *     exact-once close fences failing closed on post-close ingress or compilation. */
+    }
+
+    requirement <'REQ-DELC-13'> reqDelc13 : SingleAuthorityEmmuKvConvergenceRequirement;
+
+    calc def SingleAuthorityEmmuKvConvergenceSafe {
+        in externalKvPlanners : Integer;
+        in boundToEmmuKvSinkTailContract : Boolean;
+        in boundToEmmuKvDefUseContract : Boolean;
+        in boundToEmmuKvDramSliceContract : Boolean;
+        in unguardedAdapterLocks : Integer;
+        in nonAtomicLatencyAccumulators : Integer;
+        in exactOnceCloseFenceSafe : Boolean;
+        in offloadSliceActive : Boolean;
+        in restoreSliceActive : Boolean;
+        in totalPages : Integer;
+        in retainedPages : Integer;
+        in sinkTailCertified : Boolean;
+        in totalNodes : Integer;
+        in invalidatedNodes : Integer;
+        in defUseSelectiveAdmitted : Boolean;
+        return ok : Boolean =
+            (externalKvPlanners == 0) and
+            boundToEmmuKvSinkTailContract and
+            boundToEmmuKvDefUseContract and
+            boundToEmmuKvDramSliceContract and
+            (unguardedAdapterLocks == 0) and
+            (nonAtomicLatencyAccumulators == 0) and
+            exactOnceCloseFenceSafe and
+            not (offloadSliceActive and restoreSliceActive) and
+            (totalPages > 0) and
+            (retainedPages >= 1) and
+            (retainedPages <= totalPages) and
+            ((not sinkTailCertified) or ((totalPages * 100) >= (retainedPages * 395))) and
+            (totalNodes > 0) and
+            (invalidatedNodes >= 0) and
+            (invalidatedNodes <= totalNodes) and
+            ((not defUseSelectiveAdmitted) or ((invalidatedNodes * 100) < (totalNodes * 8)));
+    }
+
     // =========================================================================
     // Strict Positive + Adversarial Negative Audit Suite
     // =========================================================================
@@ -425,6 +481,8 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             SingleMachineMemoryFloorResidencySafe(true, true, true, true, true, 4608, 5120, 3584, 256, 15872, 10159, 1, 1);
         attribute p12Wave3RedTeamClosure : Boolean =
             Wave3RedTeamClosureSafe(true, true, true, true, true, true, true);
+        attribute p13SingleAuthorityEmmuKv : Boolean =
+            SingleAuthorityEmmuKvConvergenceSafe(0, true, true, true, 0, 0, true, false, true, 256, 32, true, 100, 5, true);
 
         // Adversarial negative witnesses (MUST REJECT 1D Radix, keyword hardcoding, & Red-Team exploits!)
         attribute n1Reject1DRadix : Boolean =
@@ -469,13 +527,19 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             not Wave3RedTeamClosureSafe(false, true, true, false, true, true, true);
         attribute n21RejectJtmsWipeOrGraftReplay : Boolean =
             not Wave3RedTeamClosureSafe(true, true, true, true, false, false, true);
+        attribute n22RejectParallelServerKvWheel : Boolean =
+            not SingleAuthorityEmmuKvConvergenceSafe(1, true, true, true, 0, 0, true, false, false, 256, 32, true, 100, 5, true);
+        attribute n23RejectUnwiredServerPlannerBypass : Boolean =
+            not SingleAuthorityEmmuKvConvergenceSafe(0, false, true, true, 0, 0, true, false, false, 256, 32, true, 100, 5, true);
+        attribute n24RejectConcurrentSliceClobberOrRawMutex : Boolean =
+            not SingleAuthorityEmmuKvConvergenceSafe(0, true, true, true, 1, 0, true, true, true, 256, 32, true, 100, 5, true);
 
         return passed : Boolean =
             p1GraphNoRadix and p2AstBridge and p3Superposition and p3DriftRepair and
             p4SymbolicEscape and p5PostBandwidth and p6ZeroTrustCapsule and
             p7RedTeamHardened and p8ZeroKeywordEndorsed and p8ZeroKeywordLowMarginBlocked and
             p9CoreRedTeamAndPillar35 and p10ServerRedTeamAndPillar6 and p11MemoryFloorResidency and
-            p12Wave3RedTeamClosure and
+            p12Wave3RedTeamClosure and p13SingleAuthorityEmmuKv and
             n1Reject1DRadix and n2RejectFullCascadeFlush and n3RejectExcessBridge and
             n4RejectUnrepairedDrift and n5RejectNonZeroSymbolicFlops and
             n6RejectTokenExhaustZeroEntropy and n7RejectCrossTenantAlias and
@@ -485,6 +549,8 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             n14RejectDiamondOverInvalidation and n15RejectConflictWithoutBase35bEscape and
             n16RejectInvertedKdtOrForeignProfile and n17RejectNon284bOrOverburnedGraft and
             n18RejectHeadroomSpoofOrHotPoolDoubleCommit and n19RejectPinningDeadlockOrFloorOverflow and
-            n20RejectBorrowHibernateOrSplitBrain and n21RejectJtmsWipeOrGraftReplay;
+            n20RejectBorrowHibernateOrSplitBrain and n21RejectJtmsWipeOrGraftReplay and
+            n22RejectParallelServerKvWheel and n23RejectUnwiredServerPlannerBypass and
+            n24RejectConcurrentSliceClobberOrRawMutex;
     }
 }

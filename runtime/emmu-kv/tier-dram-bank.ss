@@ -5,39 +5,18 @@
 ;;; Namespace: `:tao3k/kontinuum/runtime/emmu-kv/tier-dram-bank`
 ;;; File: `runtime/emmu-kv/tier-dram-bank.ss`
 ;;;
-;;; Feature Scope — Pure-Scheme Tier-2 Host-DRAM Reusable Slab Bank, COW HBM
-;;; Mirror Deduplication, Reconvergent Restore & Sliced Offload/Restore Engine:
-;;;   1. Lock-serialized double-checked lazy bank initialization under
-;;;      `emmu-slab-arena-mu` (zero split-brain dual bank allocation), binding
-;;;      each `dram-offload-seq` directly to its `dram-bank-state` at creation.
-;;;   2. Exact-once acquire-release atomic `destroyed-b` (`0 -> 1`) and
-;;;      `committed-b` (`0 -> 1`) fences on `dram-offload-seq`, paired with
-;;;      per-slot temporary refcount pinning across unlocked HBM slice I/O
-;;;      (zero concurrent destroy/slice UAF, zero double-release).
-;;;   3. O(1) `free-count` tracking and strict DRAM buffer pool conservation
-;;;      (`alloc-blocks = live-blocks + free-count + in-flight`,
-;;;      `free-count <= max-free-blocks`) across hit/miss, checked HBM/SSM read
-;;;      fault rollback, single-winner post-read COW dedup, pool trim, and
-;;;      immediate excess trimming on `emmu-arena-dram-set-pool-config!` shrink.
-;;;   4. Zombie-free COW `hbm-mirror-map` key rotation (deleting superseded keys
-;;;      before installing freshly restored `(bid . gen)` pairs), strict
-;;;      non-nested lock ordering (never calling `emmu-slab-arena` while holding
-;;;      `dram-bank-state-mu`), and origin-arena-isolated reconvergent restore.
-;;;   5. Canonical production return contracts for sliced tiering pipelines:
-;;;      - `emmu-seq-offload-copy-slice!` -> copied block count `>= 0` or `-1`
-;;;      - `emmu-seq-offload-commit!`     -> `1` on exact-once complete commit, `0` on failure
-;;;      - `emmu-seq-copy-dram-slice!`    -> `1` on full slice success, `0` on failure
-;;;      - Full HBM + SSM rollback on partial reserve/restore/offload failure.
-;;;   6. Zero-closure `unwind-protect` mutex macro (`with-dram-bank-lock`),
-;;;      Zero-FFI, Zero-`Any`, and tracked CLOS-MOP prototype
-;;;      `EmmuKvTierDramBankEngine.` inheriting `[AlgorithmEngineBase.]`.
+;;; Authoritative Tier-2 Host-DRAM slab bank, COW HBM mirror deduplication,
+;;; reconvergent restore, Sink-Tail transfer governance, and sliced ownership
+;;; exclusion (`EmmuKvTierDramBankEngine.`).
 
 (import :std/sync/atomic
+        :std/sync/mutex-guard
         :std/sync/threads
         (only-in :clan/poo/object .def .o)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
-        :tao3k/kontinuum/runtime/emmu-kv/emmu-slab-arena)
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-slab-arena
+        :tao3k/kontinuum/runtime/emmu-kv/delc-zero-trust-ensemble)
 
 (export (struct-out dram-bank-state)
         (struct-out dram-offload-seq)
@@ -64,17 +43,44 @@
         emmu-offload-seq-destroy!
         emmu-offload-seq-block-count
         emmu-offload-seq-restore-new-hbm-blocks
+        emmu-dram-slice-state-active?
+        emmu-dram-slice-ownership-exclusive?
+        emmu-dram-slice-can-begin-offload?
+        emmu-dram-slice-can-begin-restore?
+        emmu-dram-slice-cursor-advance
         EmmuKvTierDramBankEngine.)
 
-;; Zero-closure unwind-safe mutex macro for Tier-2 DRAM bank critical sections.
+;; Unwind-safe mutex guard macro for Tier-2 DRAM bank critical sections.
 (defsyntax (with-dram-bank-lock stx)
   (syntax-case stx ()
     ((_ mu body ...)
-     #'(let ((m mu))
-         (mutex-lock! m)
-         (unwind-protect
-           (begin body ...)
-           (mutex-unlock! m))))))
+     #'(with-owned-mutex-wait mu body ...))))
+
+;; Authoritative sliced offload/restore ownership exclusion and bounded cursor progress.
+(def (emmu-dram-slice-state-active? (st : :fixnum)) => :boolean
+  (or (fx= st 1) (fx= st 4)))
+
+(def (emmu-dram-slice-ownership-exclusive? (off-st : :fixnum) (pf-st : :fixnum)) => :boolean
+  (not (and (emmu-dram-slice-state-active? off-st)
+            (emmu-dram-slice-state-active? pf-st))))
+
+(def (emmu-dram-slice-can-begin-offload? (closed? : :boolean) (off-st : :fixnum) (pf-st : :fixnum)) => :boolean
+  (cond
+    ((or closed? (delc-kv-transfer-closed?)) #f)
+    ((emmu-dram-slice-state-active? pf-st) (delc-record-slice-overlap-block!) #f)
+    (else (fx= off-st 0))))
+
+(def (emmu-dram-slice-can-begin-restore? (closed? : :boolean) (off-st : :fixnum) (pf-st : :fixnum)) => :boolean
+  (cond
+    ((or closed? (delc-kv-transfer-closed?)) #f)
+    ((emmu-dram-slice-state-active? off-st) (delc-record-slice-overlap-block!) #f)
+    (else (fx= pf-st 0))))
+
+(def (emmu-dram-slice-cursor-advance (cursor : :fixnum) (count : :fixnum) (total : :fixnum)) => :fixnum
+  (let ((t (fxmax 0 total))
+        (c (fxmax 0 cursor))
+        (d (fxmax 0 count)))
+    (fxmin t (fx+ (fxmin c t) d))))
 
 (defstruct dram-slot
   ((data-u8    : :u8vector)
@@ -245,7 +251,7 @@
 ;; Begin a sliced HBM -> Tier-2 DRAM offload sequence.
 ;; Fails closed (`#f`) on invalid/released `seq`, closed arena, or failed SSM read.
 (def (emmu-seq-offload-begin (seq : :t))
-  (if (or (not (emmu-seq? seq)) (emmu-seq-released? seq))
+  (if (or (delc-kv-transfer-closed?) (not (emmu-seq? seq)) (emmu-seq-released? seq))
     #f
     (let ((a (emmu-seq-arena seq)))
       (if (not (emmu-arena-open? a))
@@ -268,11 +274,14 @@
                   #f)))
           (if (not ssm-ok?)
             #f
-            (make-dram-offload-seq a ds (emmu-seq-max-blocks seq) nb
-                                   (make-vector nb #f)
-                                   ssm-u8 seq 0 #f 0 #f
-                                   (make-atomic-fxbox 0)
-                                   (make-atomic-fxbox 0))))))))
+            (begin
+              (when (fx> nb 0)
+                (delc-record-sink-tail-transfer! nb (dram-bank-state-bpb ds)))
+              (make-dram-offload-seq a ds (emmu-seq-max-blocks seq) nb
+                                     (make-vector nb #f)
+                                     ssm-u8 seq 0 #f 0 #f
+                                     (make-atomic-fxbox 0)
+                                     (make-atomic-fxbox 0)))))))))
 
 ;; Copy slice `[start-blk, start-blk + count)` from HBM sequence into DRAM bank.
 ;; Canonical contract: returns copied block count `>= 0` on success, `-1` on error.
@@ -397,7 +406,8 @@
 ;; optional SSM state for a DRAM-resident offload sequence.
 ;; Rolls back all HBM + SSM allocations and returns `#f` on any error.
 (def (emmu-seq-reserve-for-restore a off (max-blocks : :fixnum := 0))
-  (if (or (not (emmu-slab-arena? a))
+  (if (or (delc-kv-transfer-closed?)
+          (not (emmu-slab-arena? a))
           (not (emmu-arena-open? a))
           (not (dram-offload-seq? off))
           (%offload-destroyed? off))
@@ -434,11 +444,15 @@
                                 #f)
                               (begin
                                 (set! (emmu-seq-ssm-slot-id seq) sid)
+                                (when (fx> nb 0)
+                                  (delc-record-sink-tail-transfer! nb (dram-bank-state-bpb ds)))
                                 (with-dram-bank-lock (dram-bank-state-mu ds)
                                   (set! (dram-offload-seq-restore-new-hbm off) new-hbm))
                                 seq)))))
                       (begin (emmu-seq-release-all! seq) #f))
                     (begin
+                      (when (fx> nb 0)
+                        (delc-record-sink-tail-transfer! nb (dram-bank-state-bpb ds)))
                       (with-dram-bank-lock (dram-bank-state-mu ds)
                         (set! (dram-offload-seq-restore-new-hbm off) new-hbm))
                       seq)))

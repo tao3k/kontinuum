@@ -89,7 +89,8 @@
     (fiber-scheduler)
     (batch-coalescer)
     (decode)
-    (emmu-kv)
+    (emmu-kv
+      +kv-planner)
     (recurrent-state)
     (inference-engine)
     (config)

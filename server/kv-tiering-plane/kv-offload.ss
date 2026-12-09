@@ -19,6 +19,7 @@
         :std/sync/channel
         :std/sync/completion
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/delc-zero-trust-ensemble
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/kv-tiering-plane/kv-slice-worker)
@@ -39,13 +40,12 @@
 
 (def *kv-offload-events*     (make-atomic-fxbox 0))
 (def *kv-dram-evictions*     (make-atomic-fxbox 0))
-(def *kv-offload-ms-total*   0.0)
 
 (def (reset-kv-offload-stats!)
   => :void
   (atomic-fxbox-set! *kv-offload-events* 0 (memory-order release))
   (atomic-fxbox-set! *kv-dram-evictions* 0 (memory-order release))
-  (set! *kv-offload-ms-total* 0.0)
+  (delc-reset-sink-tail-transfer-stats!)
   (void))
 
 (def (kv-offload-events-count)
@@ -58,7 +58,7 @@
 
 (def (kv-offload-ms-total-val)
   => :flonum
-  (:- *kv-offload-ms-total* :flonum))
+  (delc-offload-ms-total))
 
 (def (configure-kv-dram-pool! (st : server-state))
   => :void
@@ -238,7 +238,7 @@
                         (set! ps.seq #f)
                         (set! ps.offload off)
                         (set! ps.block-count nblks)
-                        (set! *kv-offload-ms-total* (fl+ *kv-offload-ms-total* dt))
+                        (delc-record-offload-ms! dt)
                         (when (fx> phys-copied 0)
                           (record-copy-rate-obs! phys-copied dt))
                         (atomic-fxbox-fetch-add! *kv-offload-events* 1 (memory-order relaxed))
@@ -310,22 +310,27 @@
                   (offload-pinned-entry! s ps is-sess?)
                   (lp (cdr xs)))
                  (else
-                  (evict-dram-for-cap! s nblks)
-                  (let ((off (emmu-seq-offload-begin (pinned-session-seq ps))))
-                    (if (not off)
-                      #f
-                      (let ((comp (make-completion)))
-                        (using (p ps :- pinned-session)
-                          (set! p.off-pending off)
-                          (set! p.off-done comp)
-                          (set! p.off-cursor 0)
-                          (set! p.off-total nblks)
-                          (set! p.off-is-session? is-sess?)
-                          (atomic-fxbox-set! p.off-state 1 (memory-order release))
-                          (kv-mark-scan-needed!)
-                          (channel-put *kv-pf-chan*
-                            (vector 'offload-slice p off p.seq 0 (fxmin slice-sz nblks) nblks comp)))
-                        #f)))))))))))))))
+                  (let ((ost (atomic-fxbox-ref (pinned-session-off-state ps) (memory-order acquire)))
+                        (pst (atomic-fxbox-ref (pinned-session-pf-state ps) (memory-order acquire))))
+                    (if (not (emmu-dram-slice-can-begin-offload? (delc-kv-transfer-closed?) ost pst))
+                      (lp (cdr xs))
+                      (begin
+                        (evict-dram-for-cap! s nblks)
+                        (let ((off (emmu-seq-offload-begin (pinned-session-seq ps))))
+                          (if (not off)
+                            #f
+                            (let ((comp (make-completion)))
+                              (using (p ps :- pinned-session)
+                                (set! p.off-pending off)
+                                (set! p.off-done comp)
+                                (set! p.off-cursor 0)
+                                (set! p.off-total nblks)
+                                (set! p.off-is-session? is-sess?)
+                                (atomic-fxbox-set! p.off-state 1 (memory-order release))
+                                (kv-mark-scan-needed!)
+                                (channel-put *kv-pf-chan*
+                                  (vector 'offload-slice p off p.seq 0 (fxmin slice-sz nblks) nblks comp)))
+                              #f))))))))))))))))))
 
 ;; Pressure-driven GPU-quiescent LRU offload across BOTH `s.session-seqs` and `s.spine-seqs`
 ;; until at least `need-free` HBM slabs are available (or no HBM-resident caches remain).
