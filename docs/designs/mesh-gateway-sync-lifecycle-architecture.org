@@ -1,0 +1,33 @@
+#+TITLE: Modular Dual-Model Mesh Serving Gateway Native std/sync Convergence & Lifecycle Architecture
+#+AUTHOR: Kontinuum Team
+#+OPTIONS: toc:3 num:t
+
+- Namespace: Kontinuum.Docs.Server.MeshGatewaySyncLifecycleArchitecture
+- Feature: Architecture specification for modularizing server/idwr-mesh/mesh-gateway.ss onto native Gerbil std/sync/atomic and std/sync/mutex-guard, exception-safe GPU/EMMU locking, off-lock SSE streaming, bounded four-state CAS HTTP lifecycle, tear-free telemetry snapshots, and fail-closed input and verdict firewalls.
+
+* 1. Problem Statement & Red-Team Audit Findings
+
+Legacy =server/idwr-mesh/mesh-gateway.ss= (=769= lines, =48= callers) combined request validation, dual-model lifecycle, GPU/EMMU execution, SSE streaming, HTTP routing, and TCP server management in one monolithic file with five concrete concurrency, security, and modularity hazards:
+
+1. *Unprotected EMMU Mutex Abandonment Deadlocks*: Six EMMU HTTP endpoints (=/v1/8d/emmu/{fork,park,recall,compact,feedback,super32-prune}=) called raw =(mutex-lock! mtx)= and =(mutex-unlock! mtx)= with no exception guard. Any exception inside an EMMU operation permanently abandoned =gpu-mutex=, deadlocking the entire serving gateway.
+2. *Slow-Client SSE Blocking Inside =gpu-mutex=*: Inference execution invoked TCP socket writes (=stream-cb= -> =display= + =force-output=) while holding =gpu-mutex=, allowing a stalled SSE client to head-of-line block every other request on the gateway.
+3. *Unbounded Per-Connection Thread Spawning, Double-Start Socket Leak & Partial-Init Resource Leak*: =start-mesh-gateway-http!= had no atomic lifecycle CAS state machine (double-start leaked the first listener socket; start-after-close resurrected a closed gateway), the accept loop spawned unbounded Gambit threads with zero active-connection limit, and =open-mesh-gateway!= only unwound =lock-fd= on partial initialization failure.
+4. *Torn Multi-Slot Unlocked Telemetry Vector Reads*: =mesh-gateway-telemetry-alist= read =16= mutable vector slots unsynchronized across SMP cores while inference mutated them one-by-one, exposing inconsistent cross-field snapshots (=total-requests != served-qwen + served-gemma=).
+5. *Unvalidated Inputs, Silent Verdict Coercion & Hardcoded Model Catalog*: =/v1/8d/emmu/feedback= silently coerced any unknown =verdict= string to ="absorb"= instead of failing closed with =400 Bad Request=; chat and EMMU endpoints lacked CR/LF/NUL and numeric range validation prior to opening SSE streams; and =GET /v1/models=, =GET /health=, and slot selection hardcoded specific model names/sizes instead of dynamically resolving user-configured models from =profiles/inference/objects.ss=.
+
+* 2. Blue-Team Modular Architecture
+
+The monolith is decomposed into five focused single-responsibility modules under =server/idwr-mesh/=, each well below =600= lines, with zero custom SMP abstractions and zero raw =mutex-lock!= calls:
+
+- =server/idwr-mesh/mesh-gateway-codec.ss=: Profile-driven model specification resolver bridging =profiles/inference/objects.ss= (=resolve-model-profile=, =list-model-profiles=) into =mesh-gateway-model-spec=, dynamic =/v1/models= / =/health= / =/v1/profiles= JSON builders (zero hardcoded model literals), fail-closed validators for model names, session IDs, prompt lengths, token/cluster bounds, strict ="absorb"= / ="reject"= feedback verdicts, top-expert extraction, and pure-Scheme =mesh-gateway-contract-admitted?=.
+- =server/idwr-mesh/mesh-gateway-state.ss=: Native =:std/sync/atomic= (=atomic-fxbox=, =atomic-box=) and =:std/sync/mutex-guard= (=with-owned-mutex-wait=) controller implementing four-state CAS HTTP lifecycle (=idle -> starting -> running -> stopping -> idle= and exact-once terminal =closed=), wait-free bounded connection admission with saturating floor-at-zero decrement, atomic active-model catalog registry (=active-models-ab=), exception-safe =mesh-gateway-with-gpu-lock=, tear-free immutable telemetry snapshot publication with dynamic per-model request accounting, and reverse-order partial-init unwind.
+- =server/idwr-mesh/mesh-gateway-exec.ss=: Primary Profile-driven multi-model loader (=open-mesh-gateway-from-profiles!=) plus backwards-compatible =open-mesh-gateway!= wrapper, dynamic multi-model =close-mesh-gateway!= & =mesh-gateway-select-slot=, and off-lock SSE inference executor (computes and decodes pieces inside =mesh-gateway-with-gpu-lock=, releases =gpu-mutex=, then streams chunks to the client).
+- =server/idwr-mesh/mesh-gateway-routes.ss=: Validated EMMU admin router, fail-closed chat/SSE router, dynamic =/v1/models= / =/health= / =/v1/profiles= HTTP client dispatcher, and bounded-admission CAS TCP server start/stop.
+- =server/idwr-mesh/mesh-gateway.ss=: Backwards-compatible facade re-exporting all legacy and modular symbols, eager POO slot materialization on =UnifiedMeshServingGateway.=, tracked CLOS-MOP =MeshGatewayEngine.= (=[AlgorithmEngineBase.]=), =MeshGatewayTelemetryCollector.= (=[TelemetryCollectorBase.]=), and =MeshGatewayPipeline.= (=MeshGatewayFirewallStage.= -> =MeshGatewayDispatchStage.=).
+
+* 3. Formal Verification Traceability
+
+- *Gate 1 (Lean 4)*: [[file:../../dev/proofs/lean/MeshGatewaySyncLifecycleSafety.lean][MeshGatewaySyncLifecycleSafety.lean]] — Red-Team counterexamples + Blue-Team inductive & trace theorems (=0= warnings).
+- *Gate 2 (Quint)*: [[file:../../dev/proofs/quint/mesh_gateway_sync_lifecycle_spec.qnt][mesh_gateway_sync_lifecycle_spec.qnt]] — =6/6= deterministic trace runs + =2,000 x 50= randomized simulation (=0= violations of =invAll=).
+- *Gate 3 (SysML v2)*: [[file:../../dev/sysml/compiler/structural-context/mesh-gateway-sync-lifecycle.sysml][mesh-gateway-sync-lifecycle.sysml]] — =REQ-MGW-1..6= validated strictly with =0= errors.
+- *Gate 4 (Runtime & True-SMP Verification)*: =t/yanxu/Server/mesh-gateway-sync-lifecycle-pbt-test.ss= (zero-GPU sub-second =Std.Testing= PBT, =O(1)= complexity law, microbenchmark, unit tests) + =GAMBOPT=p4= native =:std/sync/nursery= SMP stress verification.
