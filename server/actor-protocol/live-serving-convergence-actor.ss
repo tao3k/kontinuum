@@ -39,6 +39,7 @@
         :tao3k/kontinuum/server/continuation-plane/hole-dag-effects
         :tao3k/kontinuum/server/continuation-plane/bitplane-fastweight-effects
         :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
+        :tao3k/kontinuum/server/scheduler-plane/live-kbp-bilinear-decoder
         :tao3k/kontinuum/server/scheduler-plane/live-substrate-wave-actuator
         :tao3k/kontinuum/server/actor-protocol/span-serving-actor
         :tao3k/kontinuum/server/actor-protocol/mcone-hole-actor
@@ -411,7 +412,17 @@
                    (set! d-saved   (wave-f-turn-receipt-dram-bytes-saved wrcpt))
                    (set! p1-skip?  (and (fx> (wave-f-turn-receipt-msb-skips wrcpt) 0)
                                         (fx= (wave-f-turn-receipt-lsb-upgrades wrcpt) 0)))
-                   (set! p0-recomp 0)
+                   (let ((unw-dec (and req.kbp-decoder (interface-instance-object req.kbp-decoder))))
+                     (if (live-kbp-progressive-bitplane-decoder? unw-dec)
+                       (let ((raw-dec (:- unw-dec live-kbp-progressive-bitplane-decoder)))
+                         (when (fx> (wave-f-turn-receipt-msb-skips wrcpt) 0)
+                           (live-kbp-decoder-record-plane1-skip!
+                             raw-dec (wave-f-turn-receipt-msb-skips wrcpt)))
+                         (set! p0-recomp
+                               (atomic-fxbox-ref
+                                 (live-kbp-progressive-bitplane-decoder-plane0-recomp-b raw-dec)
+                                 (memory-order acquire))))
+                       (set! p0-recomp 0)))
                    (set! kbp-m     (if p1-skip? 30 5))
                    (set! kbp-e     10)
                    (set! done-cnt  (if (wave-f-turn-receipt-done-emitted? wrcpt) 1 0))

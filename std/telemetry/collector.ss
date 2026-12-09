@@ -29,6 +29,7 @@
 
 (import :std/interface
         :std/iter
+        :std/sync/mutex-guard
         (only-in :clan/poo/object .def .@ .call)
         (only-in :clan/poo/mop .defgeneric .defmethod)
         "../types/objects.ss"
@@ -116,23 +117,18 @@
   (let ((existing (hash-get (still-telemetry-sink-tag->slot sink) tag)))
     (if existing
       existing
-      (let ((mu (still-telemetry-sink-reg-mu sink)))
-        (mutex-lock! mu)
-        (with-catch
-          (lambda (e) (mutex-unlock! mu) (raise e))
-          (lambda ()
-            (let ((again (hash-get (still-telemetry-sink-tag->slot sink) tag)))
-              (if again
-                (begin (mutex-unlock! mu) again)
-                (let* ((idx (still-telemetry-sink-used sink))
-                       (cap (metric-slot-slab-capacity (still-telemetry-sink-slab sink))))
-                  (when (fx>= idx cap)
-                    (error "still-telemetry-sink capacity exhausted" tag cap))
-                  (hash-put! (still-telemetry-sink-tag->slot sink) tag idx)
-                  (vector-set! (still-telemetry-sink-slot->tag sink) idx tag)
-                  (set! (still-telemetry-sink-used sink) (fx+ idx 1))
-                  (mutex-unlock! mu)
-                  idx)))))))))
+      (with-owned-mutex-wait (still-telemetry-sink-reg-mu sink)
+        (let ((again (hash-get (still-telemetry-sink-tag->slot sink) tag)))
+          (if again
+            again
+            (let* ((idx (still-telemetry-sink-used sink))
+                   (cap (metric-slot-slab-capacity (still-telemetry-sink-slab sink))))
+              (when (fx>= idx cap)
+                (error "still-telemetry-sink capacity exhausted" tag cap))
+              (hash-put! (still-telemetry-sink-tag->slot sink) tag idx)
+              (vector-set! (still-telemetry-sink-slot->tag sink) idx tag)
+              (set! (still-telemetry-sink-used sink) (fx+ idx 1))
+              idx)))))))
 
 (def (telemetry-sink-slot-index (sink : still-telemetry-sink) (tag : :symbol)) => :fixnum
   (or (hash-get (still-telemetry-sink-tag->slot sink) tag) -1))
@@ -148,7 +144,7 @@
              (pad  (metric-slot-slab-pad slab))
              (base (metric-slot-slot-base pad slot-idx))
              (nv   (if (##fx< val 0) 0 val)))
-        (with-seqlock-write! ((metric-slot-slab-seqlock slab))
+        (with-seqlock-write-nothrow! ((metric-slot-slab-seqlock slab))
           (let ((c  (metric-slot-count-ref vec base))
                 (s  (metric-slot-sum-val-ref vec base))
                 (mx (metric-slot-max-val-ref vec base)))
@@ -189,7 +185,7 @@
          (cap  (metric-slot-slab-capacity slab))
          (vec  (metric-slot-slab-vec slab))
          (pad  (metric-slot-slab-pad slab)))
-    (with-seqlock-write! ((metric-slot-slab-seqlock slab))
+    (with-seqlock-write-nothrow! ((metric-slot-slab-seqlock slab))
       (let lp ((i 0))
         (when (##fx< i cap)
           (let ((base (metric-slot-slot-base pad i)))

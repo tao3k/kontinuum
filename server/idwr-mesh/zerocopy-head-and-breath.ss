@@ -87,7 +87,7 @@
       (dtype                  . ,(u64vector-ref u8 5)))))
 
 ;; Delegates single-token tiled argmax directly to ARM64 NEON `zerocopy-lm-head-neon-wave!`.
-(def (zerocopy-lm-head-tile-argmax! zh hidden-f32 tile-mb (n-threads 8))
+(def (zerocopy-lm-head-tile-argmax! zh hidden-f32 tile-mb (n-threads (fxmax 1 (##current-vm-processor-count))))
   (let* ((r  (zerocopy-lm-head-neon-wave! zh hidden-f32 1 tile-mb n-threads))
          (bl (cdr (assq 'best-logit-0 r)))
          (fh (cdr (assq 'full-head-mb r)))
@@ -151,7 +151,7 @@
          anon-b copy-b mtl-2l mtl-1l mtl-0l mtl-reexp
          head-tile-mb head-parity-ppm embd-peak-kb max-ab nan-inf)))
 
-(def (zerocopy-lm-head-neon-wave! zh hidden-wave-f32 wave-tokens tile-mb (n-threads 8))
+(def (zerocopy-lm-head-neon-wave! zh hidden-wave-f32 wave-tokens tile-mb (n-threads (fxmax 1 (##current-vm-processor-count))))
   (let* ((bx   (.@ zh handle-box))
          (gp   (.@ zh gguf-path))
          (hd   (.@ zh head-desc))
@@ -179,7 +179,7 @@
       (neon-used              . ,(u64vector-ref u8 6))
       (full-head-mb           . ,(u64vector-ref u8 7)))))
 
-(def (zerocopy-lm-head-shortlist-neon! zh hidden-wave-f32 wave-tokens start-id count (n-threads 8))
+(def (zerocopy-lm-head-shortlist-neon! zh hidden-wave-f32 wave-tokens start-id count (n-threads (fxmax 1 (##current-vm-processor-count))))
   (let* ((bx   (.@ zh handle-box))
          (gp   (.@ zh gguf-path))
          (hd   (.@ zh head-desc))

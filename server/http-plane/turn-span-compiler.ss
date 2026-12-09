@@ -536,6 +536,7 @@
                          (fx= (fastweight-match-result-residual-holes fw-hit) 0))
                   (let ((ans (fastweight-match-result-instantiated-text
                                (:- fw-hit fastweight-match-result))))
+                    (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 1 1)
                     (if stream?
                       (let ((writer (begin-sse-stream! resp)))
                         (let-values (((em-iface _raw) (make-live-sse-span-emitter-iface writer 0)))
@@ -569,6 +570,7 @@
                      (ans     (or (and (hash-table? msg) (json-get msg "content"))
                                   (and (hash-table? c0) (json-get c0 "text"))
                                   "")))
+                (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 0 1)
                 (if stream?
                   (let* ((sup    (default-http-span-kernel-supervisor))
                          (writer (begin-sse-stream! resp)))

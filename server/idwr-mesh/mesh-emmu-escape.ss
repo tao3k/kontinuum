@@ -17,7 +17,8 @@
         emmu-escape-try-http-route!
         mesh-emmu-escape-contract-admitted?)
 
-(import (only-in :clan/poo/object .def .o .@)
+(import :std/sync/mutex-guard
+        (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
         :tao3k/kontinuum/std/algorithms/interval-pruner
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
@@ -256,12 +257,13 @@
                                 (f32vector-ref hds (+ (* (modulo t 24) ehd) (modulo j ehd))))
                 (lp-j (+ j 1))))
             (lp-t (+ t 1))))
-        (let* ((ref  (bitplane-ref-q4-0-matmul! gguf E75-BP-TENSOR xwav wave 0 rows n-threads: 8))
-               (p0   (bitplane-matmul-plane0! bp xwav wave 0 rows n-threads: 8))
+        (let* ((nth  (default-bitplane-smp-threads))
+               (ref  (bitplane-ref-q4-0-matmul! gguf E75-BP-TENSOR xwav wave 0 rows n-threads: nth))
+               (p0   (bitplane-matmul-plane0! bp xwav wave 0 rows n-threads: nth))
                (y0   (.@ p0 y0-f32))
                (yref (.@ ref y-f32))
                (dmsk #x000000FF) ;; surgically upgrade 8/16 dirty slots via Plane-1 (0 Plane-0 recompute!)
-               (p1   (bitplane-upgrade-plane1! bp xwav dmsk wave 0 rows y0 n-threads: 8))
+               (p1   (bitplane-upgrade-plane1! bp xwav dmsk wave 0 rows y0 n-threads: nth))
                (yup  (.@ p1 y-f32))
                ;; Compute max relative error in ppm across upgraded dirty slots [0..7]
                (max-err 0.0)
@@ -316,9 +318,8 @@
 (def (emmu-escape-try-http-route! rl sid dom ec fb esc mtx)
   (cond
    ((http-rl-match? rl "POST" "/v1/8d/emmu/escape")
-    (let* ((res (begin (mutex-lock! mtx)
-                       (let ((r (emmu-escape-execute-session! ec fb esc sid dom)))
-                         (mutex-unlock! mtx) r)))
+    (let* ((res (with-owned-mutex-wait mtx
+                  (emmu-escape-execute-session! ec fb esc sid dom)))
            (code (%alist-ref res 'status)))
       (if (%alist-ref res 'ok)
         (cons "200 OK"
@@ -340,9 +341,8 @@
                 (list->hash-table
                   `(("ok" . #f) ("error" . ,(%alist-ref res 'error)))))))))
    ((http-rl-match? rl "POST" "/v1/8d/emmu/firewall-drill")
-    (let* ((res (begin (mutex-lock! mtx)
-                       (let ((r (emmu-escape-firewall-drill! ec fb esc sid dom)))
-                         (mutex-unlock! mtx) r)))
+    (let* ((res (with-owned-mutex-wait mtx
+                  (emmu-escape-firewall-drill! ec fb esc sid dom)))
            (code (%alist-ref res 'status)))
       (if (%alist-ref res 'ok)
         (cons "200 OK"
@@ -362,9 +362,8 @@
                 (list->hash-table
                   '(("ok" . #f) ("error" . "firewall_drill_failed"))))))))
    ((http-rl-match? rl "POST" "/v1/8d/emmu/bitplane-upgrade")
-    (let* ((res (begin (mutex-lock! mtx)
-                       (let ((r (emmu-escape-bitplane-upgrade! ec esc sid dom)))
-                         (mutex-unlock! mtx) r)))
+    (let* ((res (with-owned-mutex-wait mtx
+                  (emmu-escape-bitplane-upgrade! ec esc sid dom)))
            (code (%alist-ref res 'status)))
       (if (%alist-ref res 'ok)
         (cons "200 OK"

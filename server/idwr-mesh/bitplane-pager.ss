@@ -9,6 +9,7 @@
 ;;; Domain-4 ARM64 NEON bit-plane/Q4_0 primitives; ZERO opaque C struct or open/close FFI!).
 
 (export BitplanePager.
+        default-bitplane-smp-threads
         bitplane-split-gguf-tensor!
         bitplane-split-from-index!
         open-bitplane-pager!
@@ -38,6 +39,10 @@
   kbp-path:   "")
 
 (def (%now-ms) (* (time->seconds (current-time)) 1000.0))
+
+;; Hardware-dynamic True-SMP thread count derived from active Gambit VM cores.
+(def (default-bitplane-smp-threads) => :fixnum
+  (fxmax 1 (##current-vm-processor-count)))
 
 (def (bitplane-split-from-index! gidx tensor-name kbp-path)
   (let ((u8 (gguf-index->bitplane-split gidx tensor-name kbp-path)))
@@ -88,7 +93,7 @@
     (when bx (set-box! bx #f))))
 
 (def (bitplane-matmul-plane0! bp x-f32 wave-tokens row-start row-count
-                              n-threads: (n-threads 8)
+                              n-threads: (n-threads (default-bitplane-smp-threads))
                               out-y0-f32: (out-y0-f32 #f))
   (let* ((bx   (.@ bp handle-box))
          (hdr  (.@ bp hdr-u64))
@@ -135,7 +140,7 @@
               y0-f32:              y0))))))
 
 (def (bitplane-upgrade-plane1! bp x-f32 dirty-mask-u32 wave-tokens row-start row-count
-                               io-y-f32 n-threads: (n-threads 8))
+                               io-y-f32 n-threads: (n-threads (default-bitplane-smp-threads)))
   (let* ((bx   (.@ bp handle-box))
          (hdr  (.@ bp hdr-u64))
          (kbp  (.@ bp kbp-path)))
@@ -183,7 +188,7 @@
               y-f32:                 io-y-f32))))))
 
 (def (bitplane-ref-q4-0-matmul! gguf-path tensor-name x-f32 wave-tokens row-start row-count
-                                n-threads: (n-threads 8))
+                                n-threads: (n-threads (default-bitplane-smp-threads)))
   (let* ((gidx (if (string? gguf-path)
                  (gguf-parse-header-scheme-cached gguf-path)
                  gguf-path))

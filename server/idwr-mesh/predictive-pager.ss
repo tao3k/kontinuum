@@ -178,7 +178,7 @@
 ;; Pure-Scheme Top-K candidate selection + Stateless Domain-4 ARM64 NEON
 ;; Sparse Plane-1 residual refinement (`REQ-IDWR-114`: ZERO `idwr_predictive_pager.c`!).
 (def (bitplane-topk-refine! bp x-f32 wave-tokens row-start row-count topk-cand
-                            n-threads: (n-threads 8))
+                            n-threads: (n-threads (default-bitplane-smp-threads)))
   (let* ((bx   (.@ bp handle-box))
          (hdr  (.@ bp hdr-u64))
          (kbp  (.@ bp kbp-path)))

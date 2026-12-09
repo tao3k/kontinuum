@@ -62,6 +62,7 @@
   ;; Hygienic Zero-Closure SRFI-230 Seqlock Brackets & Schema Compiler
   with-seqlock-read
   with-seqlock-write!
+  with-seqlock-write-nothrow!
   define-still-slab-schema)
 
 ;; ============================================================================
@@ -167,8 +168,9 @@
                        (%seq-lp (##fx+ %tries 1)))))))))))))
 
 ;; Lock-free multi-writer-safe (MWMR) even-to-odd CAS seqlock write bracket with
-;; zero-closure `unwind-protect` release: guarantees mutual exclusion and strict
-;; odd/even parity across arbitrary concurrent True-SMP OS writer threads.
+;; exception-safe `unwind-protect` release for arbitrary bodies that may raise.
+;; For pure non-throwing unboxed primitive slab writes, use `with-seqlock-write-nothrow!`
+;; to achieve strictly 0 B/op (zero closures, zero `dynamic-wind` wind-frame).
 (defsyntax (with-seqlock-write! stx)
   (syntax-case stx ()
     ((_ (seq-box) body ...)
@@ -187,6 +189,29 @@
                    (unwind-protect
                      (begin body ...)
                      (atomic-fxbox-set! %sb %v-even (memory-order release)))
+                   (%acq-lp))))))))))
+
+;; Strictly zero-allocation (`0 B/op`, zero closures, zero `dynamic-wind`) MWMR
+;; even-to-odd CAS seqlock write bracket for non-throwing unboxed primitive
+;; `still`-slab updates (`##fx+`, `##u64vector-set!`, etc.).
+(defsyntax (with-seqlock-write-nothrow! stx)
+  (syntax-case stx ()
+    ((_ (seq-box) body ...)
+     #'(let ((%sb seq-box))
+         (let %acq-lp ()
+           (let ((%v0 (atomic-fxbox-ref %sb (memory-order acquire))))
+             (if (##fx= (##fxand %v0 1) 1)
+               (begin
+                 (thread-yield!)
+                 (%acq-lp))
+               (let ((%v-odd  (##fxand (##fx+ %v0 1) +still-slab-fixnum-mask+))
+                     (%v-even (##fxand (##fx+ %v0 2) +still-slab-fixnum-mask+)))
+                 (if (##fx= (atomic-fxbox-compare-and-swap!
+                              %sb %v0 %v-odd (memory-order acquire-release))
+                            %v0)
+                   (let ((%res (begin body ...)))
+                     (atomic-fxbox-set! %sb %v-even (memory-order release))
+                     %res)
                    (%acq-lp))))))))))
 
 ;; ============================================================================

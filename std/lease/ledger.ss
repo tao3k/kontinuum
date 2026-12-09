@@ -17,7 +17,7 @@
         (only-in :clan/poo/mop .defgeneric .defmethod)
         (only-in :tao3k/kontinuum/std/types/still-slab
                  define-still-slab-schema
-                 with-seqlock-write!
+                 with-seqlock-write-nothrow!
                  with-seqlock-read
                  +still-slab-default-retry-cap+)
         (only-in :tao3k/kontinuum/std/contracts/protocols
@@ -121,7 +121,7 @@
      (def (adder (slab : lease-stat-slot-slab) (delta : :fixnum)) => :void
        (let ((vec  (lease-stat-slot-slab-vec slab))
              (base (lease-stat-slot-slot-base (lease-stat-slot-slab-pad slab) 0)))
-         (with-seqlock-write! ((lease-stat-slot-slab-seqlock slab))
+         (with-seqlock-write-nothrow! ((lease-stat-slot-slab-seqlock slab))
            (raw-set! vec base (##fx+ (raw-ref vec base) delta))))
        (void)))))
 

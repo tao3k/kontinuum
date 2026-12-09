@@ -31,6 +31,7 @@
 (import :std/interface
         :std/iter
         :std/sync/atomic
+        :std/sync/mutex-guard
         "../types/objects.ss"
         "../contracts/objects.ss"
         "../protocols/types.ss"
@@ -184,14 +185,8 @@
   (void))
 
 (def (%with-cache-lock (s : bounded-cache-store) thunk)
-  (let ((mu (bounded-cache-store-mu s)))
-    (mutex-lock! mu)
-    (with-catch
-      (lambda (e) (mutex-unlock! mu) (raise e))
-      (lambda ()
-        (let ((res (thunk)))
-          (mutex-unlock! mu)
-          res)))))
+  (with-owned-mutex-wait (bounded-cache-store-mu s)
+    (thunk)))
 
 ;; Sync wait-free atomic counters (called strictly under `mu`).
 (def (%sync-live-count! (s : bounded-cache-store)) => :void
@@ -230,7 +225,7 @@
   (let* ((slab (bounded-cache-store-stats-slab s))
          (vec  (cache-stat-slot-slab-vec slab))
          (base (cache-stat-slot-slot-base (cache-stat-slot-slab-pad slab) 0)))
-    (with-seqlock-write! ((cache-stat-slot-slab-seqlock slab))
+    (with-seqlock-write-nothrow! ((cache-stat-slot-slab-seqlock slab))
       (case field
         ((hits)          (cache-stat-slot-hits-set! vec base (##fx+ (cache-stat-slot-hits-ref vec base) delta)))
         ((misses)        (cache-stat-slot-misses-set! vec base (##fx+ (cache-stat-slot-misses-ref vec base) delta)))
@@ -259,7 +254,7 @@
       (let* ((slab (bounded-cache-store-stats-slab s))
              (vec  (cache-stat-slot-slab-vec slab))
              (base (cache-stat-slot-slot-base (cache-stat-slot-slab-pad slab) 0)))
-        (with-seqlock-write! ((cache-stat-slot-slab-seqlock slab))
+        (with-seqlock-write-nothrow! ((cache-stat-slot-slab-seqlock slab))
           (cache-stat-slot-hits-set! vec base 0)
           (cache-stat-slot-misses-set! vec base 0)
           (cache-stat-slot-inserts-set! vec base 0)
