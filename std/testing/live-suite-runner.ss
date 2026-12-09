@@ -24,10 +24,12 @@
         (only-in :clan/poo/object .mix .o)
         "../contracts/objects.ss"
         "live-suite-contract.ss"
-        "live-suite-fixture.ss")
+        "live-suite-fixture.ss"
+        "semantic-judge.ss")
 
 (export
   (import: "live-suite-fixture.ss")
+  (import: "semantic-judge.ss")
   make-default-live-server-target
   sync-live-dynamic-config!
   restore-live-dynamic-config!
@@ -367,49 +369,38 @@
        (%hget resp-ht "status"))
       (else ""))))
 
-;; Zero-Keyword Model-Agnostic Semantic Judge (`REQ-DLTS-6`, Lean 4 Thm 12):
-;; Evaluates natural-language entailment/refutation strictly over the sealed
-;; `/v1/chat/completions` `decision_request` surface (0 generated tokens, 0 keywords!).
-(def (%evaluate-semantic-judge target model kind desc content exp contrast minv margin-opt)
-  (if (not (and (live-server-target? target) (string? exp) (fx> (string-length exp) 0)))
-    (make-live-assertion-result kind desc #f exp content "semantic assertion requires live target and expected hypothesis")
-    (let* ((min-p   (or minv 0.55))
-           (min-m   (or margin-opt 0.08))
-           (opt0    (if (eq? kind 'semantic-refutes)
-                      (format "The assistant response rejects, refutes, or declines to endorse the claim: %a" exp)
-                      exp))
-           (opt1    (or contrast
-                        (if (eq? kind 'semantic-refutes)
-                          (format "The assistant response affirms or accepts the claim as true: %a" exp)
-                          (format "The assistant response contradicts, omits, or fails to support: %a" exp))))
-           (payload (hash ("model" model)
-                          ("decision_request"
-                           (hash ("state" (format "Assistant response:\n%a" content))
-                                 ("question" "Which semantic statement is faithfully entailed by the assistant response above?")
-                                 ("options" (list opt0 opt1))
-                                 ("bypass_l0" #t))))))
-      (with-catch
-        (lambda (e)
-          (let ((em (call-with-output-string (lambda (p) (display-exception e p)))))
-            (make-live-assertion-result kind desc #f opt0 em "semantic judge request failed")))
-        (lambda ()
-          (let-values (((st body _dt) (live-http-request-json target "POST" "/v1/chat/completions" payload)))
-            (let* ((dh    (or (%hpath body '("kontinuum" "decision_head")) (hash)))
-                   (widx  (%hget dh "winner_index" -1))
-                   (probs (%hget dh "probabilities" '()))
-                   (p0    (if (and (list? probs) (pair? probs) (real? (car probs))) (exact->inexact (car probs)) 0.0))
-                   (p1    (if (and (list? probs) (pair? (cdr probs)) (real? (cadr probs))) (exact->inexact (cadr probs)) 0.0))
-                   (marg  (- p0 p1))
-                   (ok?   (and (fx= st 200) (fx= widx 0) (>= p0 min-p) (>= marg min-m)))
-                   (obs   (format "winner=%a p0=%a p1=%a margin=%a" widx (%fmt-num p0) (%fmt-num p1) (%fmt-num marg))))
-              (make-live-assertion-result
-                kind desc ok? (format "winner=0 p0>=%a margin>=%a" (%fmt-num min-p) (%fmt-num min-m))
-                obs (if ok? "ok" "semantic entailment judge rejected response")))))))))
+;; Zero-Keyword Decoupled Paired-Swap Position-Debiased Semantic Judge (`REQ-DLTS-6`, `REQ-DLTS-7`):
+;; Delegates to pluggable POO/CLOS-MOP `SemanticJudgeBase.` backends (`KontinuumDecisionHeadJudge.`,
+;; `OpenAiChatJsonJudge.`, `DeterministicOracleJudge.`) with independent `judge-target` support
+;; and exact forward+swapped order-consistency debiasing!
+(def (%evaluate-semantic-judge target model kind desc content exp contrast minv margin-opt (jcfg-opt #f))
+  (if (not (and (string? exp) (fx> (string-length exp) 0)))
+    (make-live-assertion-result kind desc #f exp content "semantic assertion requires non-empty expected hypothesis")
+    (let* ((cfg (if (semantic-judge-config? jcfg-opt)
+                  jcfg-opt
+                  (make-default-semantic-judge-config target model 'kontinuum-decision-head)))
+           (post-fn (lambda (jtarget route payload)
+                      (live-http-request-json jtarget "POST" route payload)))
+           (sut-url (if (live-server-target? target) (live-server-target-base-url target) ""))
+           (out (evaluate-debiased-semantic-assertion cfg post-fn sut-url kind content exp contrast minv margin-opt))
+           (ok? (semantic-judge-outcome-passed? out))
+           (obs (format "proto=%a indep=%a swap_ok=%a wf=%a wr=%a p_deb=%a m_deb=%a"
+                        (semantic-judge-outcome-protocol out)
+                        (semantic-judge-outcome-independent-judge? out)
+                        (semantic-judge-outcome-order-consistent? out)
+                        (semantic-judge-outcome-forward-winner out)
+                        (semantic-judge-outcome-swapped-winner out)
+                        (%fmt-num (semantic-judge-outcome-debiased-prob out))
+                        (%fmt-num (semantic-judge-outcome-debiased-margin out)))))
+      (make-live-assertion-result
+        kind desc ok?
+        (format "swap_ok=#t p_deb>=%a m_deb>=%a" (%fmt-num (or minv 0.55)) (%fmt-num (or margin-opt 0.08)))
+        obs (semantic-judge-outcome-message out)))))
 
 (def (%evaluate-assertion (a : live-assertion-spec)
                           http-status resp-ht content
                           metrics-before metrics-after
-                          (target #f) (model "openjev-4b"))
+                          (target #f) (model "openjev-4b") (jcfg-opt #f))
   (let* ((kind (live-assertion-spec-kind a))
          (path (live-assertion-spec-path a))
          (exp  (live-assertion-spec-expected a))
@@ -461,8 +452,8 @@
       ((content-non-empty)
        (let ((ok? (and (string? content) (fx> (string-length (string-trim content)) 0))))
          (make-live-assertion-result kind desc ok? "non-empty" content (if ok? "ok" "content is empty"))))
-      ((semantic-entails semantic-refutes)
-       (%evaluate-semantic-judge target model kind desc content exp ctr minv maxv))
+      ((semantic-entails semantic-refutes semantic-calibration-reject)
+       (%evaluate-semantic-judge target model kind desc content exp ctr minv maxv jcfg-opt))
       ((metric-eq)
        (let* ((obs (%hpath metrics-after (or path '()))) (ok? (equal? obs exp)))
          (make-live-assertion-result kind desc ok? exp obs (if ok? "ok" "metric value mismatch"))))
@@ -495,7 +486,8 @@
 
 (def (run-live-fixture-suite! (target : live-server-target)
                               (manifest : live-suite-manifest)
-                              keep-config?: (keep-config? #f))
+                              keep-config?: (keep-config? #f)
+                              judge-config: (judge-config #f))
   (let* ((cdir       (live-server-target-config-dir target))
          (base-snap  (%snapshot-config-dir cdir))
          (t-suite0   (%now-ms))
@@ -558,7 +550,7 @@
                                        (wrel     (or (%hget mdh "weight_reloads") 0))
                                        (fpm      (or (%hget dh "fact_projection_mode") (%hget mdh "fact_projection_mode") ""))
                                        (a-res    (map (lambda (a)
-                                                        (%evaluate-assertion a st resp content m-before m-after target model))
+                                                        (%evaluate-assertion a st resp content m-before m-after target model judge-config))
                                                       (live-case-spec-assertions c)))
                                        (all-ok?  (and (fx= st 200)
                                                       (andmap live-assertion-result-passed? a-res))))
@@ -588,22 +580,44 @@
 ;; 4. Idiomatic `:std/format` Report Rendering & `:std/test` Wrapper
 ;; -------------------------------------------------------------------------
 
+(def (%summarize-judge-audit (rep : live-suite-report))
+  (let ((evals 0) (swap-ok 0) (indep 0))
+    (for-each
+      (lambda (cr)
+        (for-each
+          (lambda (ar)
+            (when (memq (live-assertion-result-kind ar)
+                        '(semantic-entails semantic-refutes semantic-calibration-reject))
+              (set! evals (fx+ evals 1))
+              (let ((obs (live-assertion-result-observed ar)))
+                (when (and (string? obs) (%str-contains? obs "swap_ok=#t"))
+                  (set! swap-ok (fx+ swap-ok 1)))
+                (when (and (string? obs) (%str-contains? obs "indep=#t"))
+                  (set! indep (fx+ indep 1))))))
+          (live-case-report-assertion-results cr)))
+      (live-suite-report-case-reports rep))
+    (values evals swap-ok indep)))
+
 (def (format-live-suite-report (rep : live-suite-report))
-  (call-with-output-string
-    (lambda (p)
-      (fprintf p "========================================================================\n")
-      (fprintf p "[LIVE-SUITE] %a — %a\n"
-               (live-suite-report-suite-id rep)
-               (live-suite-report-title rep))
-      (fprintf p "  server=%a | model=%a | passed=%a/%a | restarts=%a | weight_reloads_delta=%a | total_ms=%a\n"
-               (live-suite-report-server-url rep)
-               (live-suite-report-target-model rep)
-               (live-suite-report-passed-cases rep)
-               (live-suite-report-total-cases rep)
-               (live-suite-report-server-restarts rep)
-               (live-suite-report-weight-reloads-delta rep)
-               (%fmt-num (live-suite-report-total-latency-ms rep)))
-      (fprintf p "------------------------------------------------------------------------\n")
+  (let-values (((j-evals j-swap j-indep) (%summarize-judge-audit rep)))
+    (call-with-output-string
+      (lambda (p)
+        (fprintf p "========================================================================\n")
+        (fprintf p "[LIVE-SUITE] %a — %a\n"
+                 (live-suite-report-suite-id rep)
+                 (live-suite-report-title rep))
+        (fprintf p "  server=%a | model=%a | passed=%a/%a | restarts=%a | weight_reloads_delta=%a | total_ms=%a\n"
+                 (live-suite-report-server-url rep)
+                 (live-suite-report-target-model rep)
+                 (live-suite-report-passed-cases rep)
+                 (live-suite-report-total-cases rep)
+                 (live-suite-report-server-restarts rep)
+                 (live-suite-report-weight-reloads-delta rep)
+                 (%fmt-num (live-suite-report-total-latency-ms rep)))
+        (when (fx> j-evals 0)
+          (fprintf p "  judge_audit: evals=%a | paired_swap_consistent=%a/%a | independent_judge=%a/%a\n"
+                   j-evals j-swap j-evals j-indep j-evals))
+        (fprintf p "------------------------------------------------------------------------\n")
       (for-each
         (lambda (cr)
           (fprintf p "  [%a] %a :: %a\n"
@@ -637,41 +651,45 @@
                          (live-assertion-result-observed ar))))
             (live-case-report-assertion-results cr)))
         (live-suite-report-case-reports rep))
-      (fprintf p "========================================================================\n"))))
+      (fprintf p "========================================================================\n")))))
 
 (def (live-suite-report->json-hash (rep : live-suite-report))
-  (hash ("suite_id" (live-suite-report-suite-id rep))
-        ("title" (live-suite-report-title rep))
-        ("server_url" (live-suite-report-server-url rep))
-        ("target_model" (live-suite-report-target-model rep))
-        ("total_cases" (live-suite-report-total-cases rep))
-        ("passed_cases" (live-suite-report-passed-cases rep))
-        ("failed_cases" (live-suite-report-failed-cases rep))
-        ("passed" (live-suite-report-passed? rep))
-        ("server_restarts" (live-suite-report-server-restarts rep))
-        ("weight_reloads_delta" (live-suite-report-weight-reloads-delta rep))
-        ("total_latency_ms" (live-suite-report-total-latency-ms rep))
-        ("cases"
-         (map (lambda (cr)
-                (hash ("case_id" (live-case-report-case-id cr))
-                      ("title" (live-case-report-title cr))
-                      ("objective" (live-case-report-objective cr))
-                      ("model" (live-case-report-model cr))
-                      ("prompt_summary" (live-case-report-prompt-summary cr))
-                      ("endpoint" (route-symbol->string (live-case-report-endpoint cr)))
-                      ("http_status" (live-case-report-http-status cr))
-                      ("passed" (live-case-report-passed? cr))
-                      ("latency_ms" (live-case-report-latency-ms cr))
-                      ("observed_content" (live-case-report-observed-content cr))
-                      ("observed_tier" (live-case-report-observed-tier cr))
-                      ("observed_winner" (live-case-report-observed-winner cr))
-                      ("observed_probability" (live-case-report-observed-probability cr))
-                      ("world_epoch" (live-case-report-world-epoch cr))
-                      ("policy_epoch" (live-case-report-policy-epoch cr))
-                      ("stale_serves" (live-case-report-stale-serves cr))
-                      ("weight_reloads" (live-case-report-weight-reloads cr))
-                      ("fact_projection_mode" (live-case-report-fact-projection-mode cr))))
-              (live-suite-report-case-reports rep)))))
+  (let-values (((j-evals j-swap j-indep) (%summarize-judge-audit rep)))
+    (hash ("suite_id" (live-suite-report-suite-id rep))
+          ("title" (live-suite-report-title rep))
+          ("server_url" (live-suite-report-server-url rep))
+          ("target_model" (live-suite-report-target-model rep))
+          ("total_cases" (live-suite-report-total-cases rep))
+          ("passed_cases" (live-suite-report-passed-cases rep))
+          ("failed_cases" (live-suite-report-failed-cases rep))
+          ("passed" (live-suite-report-passed? rep))
+          ("server_restarts" (live-suite-report-server-restarts rep))
+          ("weight_reloads_delta" (live-suite-report-weight-reloads-delta rep))
+          ("total_latency_ms" (live-suite-report-total-latency-ms rep))
+          ("judge_evals" j-evals)
+          ("judge_swap_consistent" j-swap)
+          ("judge_independent_evals" j-indep)
+          ("cases"
+           (map (lambda (cr)
+                  (hash ("case_id" (live-case-report-case-id cr))
+                        ("title" (live-case-report-title cr))
+                        ("objective" (live-case-report-objective cr))
+                        ("model" (live-case-report-model cr))
+                        ("prompt_summary" (live-case-report-prompt-summary cr))
+                        ("endpoint" (route-symbol->string (live-case-report-endpoint cr)))
+                        ("http_status" (live-case-report-http-status cr))
+                        ("passed" (live-case-report-passed? cr))
+                        ("latency_ms" (live-case-report-latency-ms cr))
+                        ("observed_content" (live-case-report-observed-content cr))
+                        ("observed_tier" (live-case-report-observed-tier cr))
+                        ("observed_winner" (live-case-report-observed-winner cr))
+                        ("observed_probability" (live-case-report-observed-probability cr))
+                        ("world_epoch" (live-case-report-world-epoch cr))
+                        ("policy_epoch" (live-case-report-policy-epoch cr))
+                        ("stale_serves" (live-case-report-stale-serves cr))
+                        ("weight_reloads" (live-case-report-weight-reloads cr))
+                        ("fact_projection_mode" (live-case-report-fact-projection-mode cr))))
+                (live-suite-report-case-reports rep))))))
 
 (def (write-live-suite-report-json! (path : :string) (rep : live-suite-report))
   (%atomic-write-string! path (json->string (live-suite-report->json-hash rep))))

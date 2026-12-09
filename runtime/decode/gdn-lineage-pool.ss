@@ -106,13 +106,15 @@
       (s64vector-set! ctrs 11 (+ (s64vector-ref ctrs 11) 1)))
     0))
 
+(defrule (%with-pool-lock mu thunk)
+  (begin
+    (mutex-lock! mu)
+    (try (thunk) (finally (mutex-unlock! mu)))))
+
 ;; Drain all pending async tickets on this pool.
 (def (gdn-pool-drain-tickets! pool)
-  (let ((mu (vector-ref pool 4)))
-    (mutex-lock! mu)
-    (let ((rc (%gdn-drain-tickets-locked! pool)))
-      (mutex-unlock! mu)
-      rc)))
+  (%with-pool-lock (vector-ref pool 4)
+    (lambda () (%gdn-drain-tickets-locked! pool))))
 
 ;; Caller must hold `mu`. Submits a blit-pairs tape asynchronously onto the
 ;; single serial Metal command queue without blocking the CPU.
@@ -144,20 +146,19 @@
         (mu   (vector-ref pool 4)))
     (if (or (< src-buf 0) (< dst-buf 0) (<= nbytes 0))
       -1
-      (begin
-        (mutex-lock! mu)
-        (when (>= (length (vector-ref pool 6)) +gdn-pool-async-soft-watermark+)
-          (%gdn-drain-tickets-locked! pool))
-        (let ((tape (make-u8vector +dev-disp-bytes+ 0)))
-          (%gdn-write-blit-copy! tape 0 src-buf dst-buf nbytes src-off dst-off)
-          (let ((tk (gpu-prog-submit-tape! prog tape 1 0)))
-            (if (< tk 0)
-              (begin (mutex-unlock! mu) -2)
-              (begin
-                (vector-set! pool 6 (cons tk (vector-ref pool 6)))
-                (s64vector-set! ctrs 10 (+ (s64vector-ref ctrs 10) 1))
-                (mutex-unlock! mu)
-                0))))))))
+      (%with-pool-lock mu
+        (lambda ()
+          (when (>= (length (vector-ref pool 6)) +gdn-pool-async-soft-watermark+)
+            (%gdn-drain-tickets-locked! pool))
+          (let ((tape (make-u8vector +dev-disp-bytes+ 0)))
+            (%gdn-write-blit-copy! tape 0 src-buf dst-buf nbytes src-off dst-off)
+            (let ((tk (gpu-prog-submit-tape! prog tape 1 0)))
+              (if (< tk 0)
+                -2
+                (begin
+                  (vector-set! pool 6 (cons tk (vector-ref pool 6)))
+                  (s64vector-set! ctrs 10 (+ (s64vector-ref ctrs 10) 1))
+                  0)))))))))
 
 (def (gdn-pool-slot-cap pool) (vector-ref pool 1))
 (def (gdn-pool-soft-slot-limit pool) (vector-ref pool 5))
@@ -171,35 +172,33 @@
          (svec (vector-ref pool 2))
          (mu   (vector-ref pool 4))
          (lim  (max 1 (min cap new-target))))
-    (mutex-lock! mu)
-    (vector-set! pool 5 lim)
-    (let lp ((s lim) (draining 0))
-      (if (>= s cap)
-        (begin
-          (mutex-unlock! mu)
-          (values lim draining))
-        (let ((sl (vector-ref svec s)))
-          (lp (+ s 1)
-              (if (and (vector-ref sl 0) (> (vector-ref sl 1) 0))
-                (+ draining 1)
-                draining)))))))
+    (%with-pool-lock mu
+      (lambda ()
+        (vector-set! pool 5 lim)
+        (let lp ((s lim) (draining 0))
+          (if (>= s cap)
+            (values lim draining)
+            (let ((sl (vector-ref svec s)))
+              (lp (+ s 1)
+                  (if (and (vector-ref sl 0) (> (vector-ref sl 1) 0))
+                    (+ draining 1)
+                    draining)))))))))
 
 (def (gdn-pool-draining-pinned-count pool)
   (let ((cap  (vector-ref pool 1))
         (svec (vector-ref pool 2))
         (mu   (vector-ref pool 4)))
-    (mutex-lock! mu)
-    (let ((lim (vector-ref pool 5)))
-      (let lp ((s lim) (draining 0))
-        (if (>= s cap)
-          (begin
-            (mutex-unlock! mu)
-            draining)
-          (let ((sl (vector-ref svec s)))
-            (lp (+ s 1)
-                (if (and (vector-ref sl 0) (> (vector-ref sl 1) 0))
-                  (+ draining 1)
-                  draining))))))))
+    (%with-pool-lock mu
+      (lambda ()
+        (let ((lim (vector-ref pool 5)))
+          (let lp ((s lim) (draining 0))
+            (if (>= s cap)
+              draining
+              (let ((sl (vector-ref svec s)))
+                (lp (+ s 1)
+                    (if (and (vector-ref sl 0) (> (vector-ref sl 1) 0))
+                      (+ draining 1)
+                      draining))))))))))
 
 (def (gdn-pool-slot-info pool slot-id)
   (let ((cap  (vector-ref pool 1))
@@ -216,55 +215,63 @@
               (cons 'next-in-tok (vector-ref sl 5))
               (cons 'layer-bufs (length (vector-ref sl 6))))))))
 
+;; Caller holds `mu`. Performs sync or async snapshot into `slot-id`.
+(def (%gdn-snapshot-slot-locked! pool slot-id parent-id epoch next-in-tok async?)
+  (let* ((prog (vector-ref pool 0))
+         (svec (vector-ref pool 2))
+         (ctrs (vector-ref pool 3))
+         (sl   (vector-ref svec slot-id)))
+    (cond
+     ((and (vector-ref sl 0) (> (vector-ref sl 1) 0))
+      (s64vector-set! ctrs 2 (+ (s64vector-ref ctrs 2) 1))
+      -1)
+     (else
+      (let* ((pairs (vector-ref sl 6))
+             (brc   (if async?
+                      (%gdn-submit-blit-pairs-async-locked! pool pairs)
+                      (gpu-prog-blit-pairs! prog pairs))))
+        (if (= brc 0)
+          (begin
+            (vector-set! sl 0 #t)
+            (vector-set! sl 1 1)
+            (vector-set! sl 2 epoch)
+            (vector-set! sl 3 (gpu-prog-pos prog))
+            (vector-set! sl 4 parent-id)
+            (vector-set! sl 5 next-in-tok)
+            (s64vector-set! ctrs 0 (+ (s64vector-ref ctrs 0) 1))
+            (s64vector-set! ctrs 6 (+ (s64vector-ref ctrs 6) 1))
+            (when async?
+              (s64vector-set! ctrs 8 (+ (s64vector-ref ctrs 8) 1)))
+            0)
+          brc))))))
+
 ;; Snapshot live Metal GDN recurrent state into explicit `slot-id`.
 ;; M15 Fail-Closed: returns `-1` if `slot-id` is already allocated with `refcount > 0`!
 (def (gdn-pool-snapshot-slot! pool slot-id parent-id epoch next-in-tok)
-  (let ((prog (vector-ref pool 0))
-        (cap  (vector-ref pool 1))
-        (svec (vector-ref pool 2))
-        (ctrs (vector-ref pool 3))
-        (mu   (vector-ref pool 4)))
+  (let ((cap (vector-ref pool 1))
+        (mu  (vector-ref pool 4)))
     (if (or (< slot-id 0) (>= slot-id cap))
       -2
-      (begin
-        (mutex-lock! mu)
-        (let* ((sl (vector-ref svec slot-id))
-               (rc (cond
-                    ((and (vector-ref sl 0) (> (vector-ref sl 1) 0))
-                     (s64vector-set! ctrs 2 (+ (s64vector-ref ctrs 2) 1))
-                     -1)
-                    (else
-                     (let* ((pairs (vector-ref sl 6))
-                            (brc   (gpu-prog-blit-pairs! prog pairs)))
-                       (if (= brc 0)
-                         (begin
-                           (vector-set! sl 0 #t)
-                           (vector-set! sl 1 1)
-                           (vector-set! sl 2 epoch)
-                           (vector-set! sl 3 (gpu-prog-pos prog))
-                           (vector-set! sl 4 parent-id)
-                           (vector-set! sl 5 next-in-tok)
-                           (s64vector-set! ctrs 0 (+ (s64vector-ref ctrs 0) 1))
-                           (s64vector-set! ctrs 6 (+ (s64vector-ref ctrs 6) 1))
-                           0)
-                         brc))))))
-          (mutex-unlock! mu)
-          rc)))))
+      (%with-pool-lock mu
+        (lambda () (%gdn-snapshot-slot-locked! pool slot-id parent-id epoch next-in-tok #f))))))
 
-;; Find a free slot (`refcount == 0`) strictly within `[0, soft-slot-limit)`,
-;; snapshot into it, and return `slot-id` (or `-1` if full).
+;; Atomically find a free slot (`refcount == 0`) strictly within `[0, soft-slot-limit)`
+;; UNDER `mu` (RT-3 TOCTOU hardening!), snapshot into it, and return `slot-id` (or `-1`).
 (def (gdn-pool-alloc-and-snapshot! pool parent-id epoch next-in-tok)
-  (let ((lim  (vector-ref pool 5))
-        (svec (vector-ref pool 2)))
-    (let lp ((s 0))
-      (cond
-       ((>= s lim) -1)
-       ((let ((sl (vector-ref svec s)))
-          (not (and (vector-ref sl 0) (> (vector-ref sl 1) 0))))
-        (if (= (gdn-pool-snapshot-slot! pool s parent-id epoch next-in-tok) 0)
-          s
-          (lp (+ s 1))))
-       (else (lp (+ s 1)))))))
+  (let ((svec (vector-ref pool 2))
+        (mu   (vector-ref pool 4)))
+    (%with-pool-lock mu
+      (lambda ()
+        (let ((lim (vector-ref pool 5)))
+          (let lp ((s 0))
+            (cond
+             ((>= s lim) -1)
+             ((let ((sl (vector-ref svec s)))
+                (not (and (vector-ref sl 0) (> (vector-ref sl 1) 0))))
+              (if (= (%gdn-snapshot-slot-locked! pool s parent-id epoch next-in-tok #f) 0)
+                s
+                (lp (+ s 1))))
+             (else (lp (+ s 1))))))))))
 
 (def (gdn-pool-retain-slot! pool slot-id)
   (let ((cap  (vector-ref pool 1))
@@ -272,14 +279,13 @@
         (mu   (vector-ref pool 4)))
     (if (or (< slot-id 0) (>= slot-id cap))
       #f
-      (begin
-        (mutex-lock! mu)
-        (let* ((sl  (vector-ref svec slot-id))
-               (ok? (and (vector-ref sl 0) (> (vector-ref sl 1) 0))))
-          (when ok?
-            (vector-set! sl 1 (+ (vector-ref sl 1) 1)))
-          (mutex-unlock! mu)
-          ok?)))))
+      (%with-pool-lock mu
+        (lambda ()
+          (let* ((sl  (vector-ref svec slot-id))
+                 (ok? (and (vector-ref sl 0) (> (vector-ref sl 1) 0))))
+            (when ok?
+              (vector-set! sl 1 (+ (vector-ref sl 1) 1)))
+            ok?))))))
 
 (def (gdn-pool-release-slot! pool slot-id)
   (let ((cap  (vector-ref pool 1))
@@ -288,25 +294,28 @@
         (mu   (vector-ref pool 4)))
     (if (or (< slot-id 0) (>= slot-id cap))
       #f
-      (begin
-        (mutex-lock! mu)
-        (let* ((sl  (vector-ref svec slot-id))
-               (rc  (vector-ref sl 1))
-               (ok? (and (vector-ref sl 0) (> rc 0))))
-          (when ok?
-            (let ((nr (- rc 1)))
-              (vector-set! sl 1 nr)
-              (when (<= nr 0)
-                (vector-set! sl 0 #f)
-                (s64vector-set! ctrs 6 (max 0 (- (s64vector-ref ctrs 6) 1))))))
-          (mutex-unlock! mu)
-          ok?)))))
+      (%with-pool-lock mu
+        (lambda ()
+          (let* ((sl  (vector-ref svec slot-id))
+                 (rc  (vector-ref sl 1))
+                 (ok? (and (vector-ref sl 0) (> rc 0))))
+            (when ok?
+              (let ((nr (- rc 1)))
+                (vector-set! sl 1 nr)
+                (when (<= nr 0)
+                  ;; RT-3 hardening: drain in-flight async Metal blits before recycling slot!
+                  (when (pair? (vector-ref pool 6))
+                    (%gdn-drain-tickets-locked! pool))
+                  (vector-set! sl 0 #f)
+                  (s64vector-set! ctrs 6 (max 0 (- (s64vector-ref ctrs 6) 1))))))
+            ok?))))))
 
 ;; Restore Metal GDN recurrent buffers + GQA attention position from `slot-id`.
-;; M15 Fail-Closed: refuses if `!allocated || refcount <= 0` (`-2`) OR if
-;; `slot.pos < unified-floor` (`-3`).
+;; M15 Fail-Closed: refuses if `!allocated || refcount <= 0` (`-2`), if
+;; `slot.pos < unified-floor` (`-3`), OR if `expected-epoch` is provided and
+;; mismatches `slot.epoch` (`-4`, RT-3 ABA guard!).
 ;; Returns `(values rc restored-pos restored-epoch restored-next-in-tok)`.
-(def (gdn-pool-restore-slot! pool slot-id (unified-floor 0))
+(def (gdn-pool-restore-slot! pool slot-id (unified-floor 0) (expected-epoch #f))
   (let ((prog (vector-ref pool 0))
         (cap  (vector-ref pool 1))
         (svec (vector-ref pool 2))
@@ -314,83 +323,58 @@
         (mu   (vector-ref pool 4)))
     (if (or (< slot-id 0) (>= slot-id cap))
       (values -2 0 0 -1)
-      (begin
-        (mutex-lock! mu)
-        (let* ((sl (vector-ref svec slot-id)))
-          (cond
-           ((not (and (vector-ref sl 0) (> (vector-ref sl 1) 0)))
-            (mutex-unlock! mu)
-            (values -2 0 0 -1))
-           ((< (vector-ref sl 3) unified-floor)
-            (s64vector-set! ctrs 3 (+ (s64vector-ref ctrs 3) 1))
-            (mutex-unlock! mu)
-            (values -3 (vector-ref sl 3) (vector-ref sl 2) (vector-ref sl 5)))
-           (else
-            (let* ((rev-pairs (map (lambda (p) (cons (cdr p) (car p))) (vector-ref sl 6)))
-                   (brc       (gpu-prog-blit-pairs! prog rev-pairs))
-                   (rpos      (vector-ref sl 3))
-                   (rep       (vector-ref sl 2))
-                   (rtok      (vector-ref sl 5)))
-              (when (= brc 0)
-                (gpu-prog-set-pos! prog rpos)
-                (s64vector-set! ctrs 1 (+ (s64vector-ref ctrs 1) 1)))
-              (mutex-unlock! mu)
-              (values brc rpos rep rtok)))))))))
+      (%with-pool-lock mu
+        (lambda ()
+          (let* ((sl (vector-ref svec slot-id)))
+            (cond
+             ((not (and (vector-ref sl 0) (> (vector-ref sl 1) 0)))
+              (values -2 0 0 -1))
+             ((and expected-epoch (not (= (vector-ref sl 2) expected-epoch)))
+              (s64vector-set! ctrs 7 (+ (s64vector-ref ctrs 7) 1))
+              (values -4 (vector-ref sl 3) (vector-ref sl 2) (vector-ref sl 5)))
+             ((< (vector-ref sl 3) unified-floor)
+              (s64vector-set! ctrs 3 (+ (s64vector-ref ctrs 3) 1))
+              (values -3 (vector-ref sl 3) (vector-ref sl 2) (vector-ref sl 5)))
+             (else
+              (let* ((rev-pairs (map (lambda (p) (cons (cdr p) (car p))) (vector-ref sl 6)))
+                     (brc       (gpu-prog-blit-pairs! prog rev-pairs))
+                     (rpos      (vector-ref sl 3))
+                     (rep       (vector-ref sl 2))
+                     (rtok      (vector-ref sl 5)))
+                (when (= brc 0)
+                  (gpu-prog-set-pos! prog rpos)
+                  (s64vector-set! ctrs 1 (+ (s64vector-ref ctrs 1) 1)))
+                (values brc rpos rep rtok))))))))))
 
 ;; M30: Async queue-ordered snapshot into explicit `slot-id` (0 CPU wait).
-;; Enforces the exact same M15 fail-closed live-slot guard as `gdn-pool-snapshot-slot!`.
 (def (gdn-pool-snapshot-slot-async! pool slot-id parent-id epoch next-in-tok)
-  (let ((prog (vector-ref pool 0))
-        (cap  (vector-ref pool 1))
-        (svec (vector-ref pool 2))
-        (ctrs (vector-ref pool 3))
-        (mu   (vector-ref pool 4)))
+  (let ((cap (vector-ref pool 1))
+        (mu  (vector-ref pool 4)))
     (if (or (< slot-id 0) (>= slot-id cap))
       -2
-      (begin
-        (mutex-lock! mu)
-        (let* ((sl (vector-ref svec slot-id))
-               (rc (cond
-                    ((and (vector-ref sl 0) (> (vector-ref sl 1) 0))
-                     (s64vector-set! ctrs 2 (+ (s64vector-ref ctrs 2) 1))
-                     -1)
-                    (else
-                     (let* ((pairs (vector-ref sl 6))
-                            (brc   (%gdn-submit-blit-pairs-async-locked! pool pairs)))
-                       (if (= brc 0)
-                         (begin
-                           (vector-set! sl 0 #t)
-                           (vector-set! sl 1 1)
-                           (vector-set! sl 2 epoch)
-                           (vector-set! sl 3 (gpu-prog-pos prog))
-                           (vector-set! sl 4 parent-id)
-                           (vector-set! sl 5 next-in-tok)
-                           (s64vector-set! ctrs 0 (+ (s64vector-ref ctrs 0) 1))
-                           (s64vector-set! ctrs 6 (+ (s64vector-ref ctrs 6) 1))
-                           (s64vector-set! ctrs 8 (+ (s64vector-ref ctrs 8) 1))
-                           0)
-                         brc))))))
-          (mutex-unlock! mu)
-          rc)))))
+      (%with-pool-lock mu
+        (lambda () (%gdn-snapshot-slot-locked! pool slot-id parent-id epoch next-in-tok #t))))))
 
-;; M30: Find a free slot strictly within `[0, soft-slot-limit)`, snapshot
-;; asynchronously onto the serial Metal queue, and return `slot-id` (or `-1`).
+;; M30: Atomically find a free slot strictly within `[0, soft-slot-limit)` UNDER `mu`,
+;; snapshot asynchronously onto the serial Metal queue, and return `slot-id` (or `-1`).
 (def (gdn-pool-alloc-and-snapshot-async! pool parent-id epoch next-in-tok)
-  (let ((lim  (vector-ref pool 5))
-        (svec (vector-ref pool 2)))
-    (let lp ((s 0))
-      (cond
-       ((>= s lim) -1)
-       ((let ((sl (vector-ref svec s)))
-          (not (and (vector-ref sl 0) (> (vector-ref sl 1) 0))))
-        (if (= (gdn-pool-snapshot-slot-async! pool s parent-id epoch next-in-tok) 0)
-          s
-          (lp (+ s 1))))
-       (else (lp (+ s 1)))))))
+  (let ((svec (vector-ref pool 2))
+        (mu   (vector-ref pool 4)))
+    (%with-pool-lock mu
+      (lambda ()
+        (let ((lim (vector-ref pool 5)))
+          (let lp ((s 0))
+            (cond
+             ((>= s lim) -1)
+             ((let ((sl (vector-ref svec s)))
+                (not (and (vector-ref sl 0) (> (vector-ref sl 1) 0))))
+              (if (= (%gdn-snapshot-slot-locked! pool s parent-id epoch next-in-tok #t) 0)
+                s
+                (lp (+ s 1))))
+             (else (lp (+ s 1))))))))))
 
-;; M30: Async queue-ordered restore from `slot-id` (0 CPU wait; strictly FIFO
-;; ordered before the subsequent compute wave on the same `MTLCommandQueue`).
-(def (gdn-pool-restore-slot-async! pool slot-id (unified-floor 0))
+;; M30: Async queue-ordered restore from `slot-id` with optional `expected-epoch` ABA guard.
+(def (gdn-pool-restore-slot-async! pool slot-id (unified-floor 0) (expected-epoch #f))
   (let ((prog (vector-ref pool 0))
         (cap  (vector-ref pool 1))
         (svec (vector-ref pool 2))
@@ -398,29 +382,29 @@
         (mu   (vector-ref pool 4)))
     (if (or (< slot-id 0) (>= slot-id cap))
       (values -2 0 0 -1)
-      (begin
-        (mutex-lock! mu)
-        (let* ((sl (vector-ref svec slot-id)))
-          (cond
-           ((not (and (vector-ref sl 0) (> (vector-ref sl 1) 0)))
-            (mutex-unlock! mu)
-            (values -2 0 0 -1))
-           ((< (vector-ref sl 3) unified-floor)
-            (s64vector-set! ctrs 3 (+ (s64vector-ref ctrs 3) 1))
-            (mutex-unlock! mu)
-            (values -3 (vector-ref sl 3) (vector-ref sl 2) (vector-ref sl 5)))
-           (else
-            (let* ((rev-pairs (map (lambda (p) (cons (cdr p) (car p))) (vector-ref sl 6)))
-                   (brc       (%gdn-submit-blit-pairs-async-locked! pool rev-pairs))
-                   (rpos      (vector-ref sl 3))
-                   (rep       (vector-ref sl 2))
-                   (rtok      (vector-ref sl 5)))
-              (when (= brc 0)
-                (gpu-prog-set-pos! prog rpos)
-                (s64vector-set! ctrs 1 (+ (s64vector-ref ctrs 1) 1))
-                (s64vector-set! ctrs 9 (+ (s64vector-ref ctrs 9) 1)))
-              (mutex-unlock! mu)
-              (values brc rpos rep rtok)))))))))
+      (%with-pool-lock mu
+        (lambda ()
+          (let* ((sl (vector-ref svec slot-id)))
+            (cond
+             ((not (and (vector-ref sl 0) (> (vector-ref sl 1) 0)))
+              (values -2 0 0 -1))
+             ((and expected-epoch (not (= (vector-ref sl 2) expected-epoch)))
+              (s64vector-set! ctrs 7 (+ (s64vector-ref ctrs 7) 1))
+              (values -4 (vector-ref sl 3) (vector-ref sl 2) (vector-ref sl 5)))
+             ((< (vector-ref sl 3) unified-floor)
+              (s64vector-set! ctrs 3 (+ (s64vector-ref ctrs 3) 1))
+              (values -3 (vector-ref sl 3) (vector-ref sl 2) (vector-ref sl 5)))
+             (else
+              (let* ((rev-pairs (map (lambda (p) (cons (cdr p) (car p))) (vector-ref sl 6)))
+                     (brc       (%gdn-submit-blit-pairs-async-locked! pool rev-pairs))
+                     (rpos      (vector-ref sl 3))
+                     (rep       (vector-ref sl 2))
+                     (rtok      (vector-ref sl 5)))
+                (when (= brc 0)
+                  (gpu-prog-set-pos! prog rpos)
+                  (s64vector-set! ctrs 1 (+ (s64vector-ref ctrs 1) 1))
+                  (s64vector-set! ctrs 9 (+ (s64vector-ref ctrs 9) 1)))
+                (values brc rpos rep rtok))))))))))
 
 (def (gdn-pool-stats pool)
   (let ((ctrs (vector-ref pool 3)))

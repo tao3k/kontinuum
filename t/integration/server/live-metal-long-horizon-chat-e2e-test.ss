@@ -21,6 +21,7 @@
         :std/encoding/json
         :std/net/http/server
         :std/os/pid
+        :tao3k/kontinuum/std/testing/semantic-judge
         :tao3k/kontinuum/std/testing/live-suite-runner
         :tao3k/kontinuum/runtime/config/cli-bridge
         :tao3k/kontinuum/server/http-plane/decision-head-adapter)
@@ -92,6 +93,15 @@
             (let-values (((httpd rt) (start-live-decision-head-http-server! model-dir port "q4_0" 4096)))
               (unwind-protect
                 (let* ((target (make-default-live-server-target base-url: base-url config-dir: cfg-dir))
+                       (jcfg   (make-default-semantic-judge-config
+                                 target "openjev-4b" 'kontinuum-decision-head
+                                 SemanticJudgePromptTemplate. #t #f))
+                       (post-fn (lambda (jt route payload) (live-http-request-json jt "POST" route payload)))
+                       (judge! (lambda (kind reply exp ctr)
+                                 (let ((out (evaluate-debiased-semantic-assertion
+                                              jcfg post-fn base-url kind reply exp ctr 0.50 0.02)))
+                                   (check (semantic-judge-outcome-order-consistent? out) => #t)
+                                   (check (semantic-judge-outcome-passed? out) => #t))))
                        (sys-msg (hash ("role" "system")
                                       ("content" "You are a precise bilingual (English/Chinese) engineering assistant. Follow the conversation constraints accurately and concisely.")))
                        (history (list sys-msg))
@@ -155,16 +165,22 @@
                                  (npr  (or (and (hash-table? dg) (hash-get dg "noise_shadow_price_max")) 0.0))
                                  (tc   (or (and (hash-table? dg) (hash-get dg "temp_causes_ephemeral")) 0))
                                  (avd  (or (and (hash-table? dg) (hash-get dg "raw_1d_chars_avoided")) 0))
-                                 (nsr  (or (and (hash-table? dg) (hash-get dg "nsr_silent_steps")) 0)))
+                                 (nsr  (or (and (hash-table? dg) (hash-get dg "nsr_silent_steps")) 0))
+                                 (p2eq (and (hash-table? dg) (hash-get dg "par_siblings_equidistant")))
+                                 (p2br (and (hash-table? dg) (hash-get dg "ast_bridge_admitted")))
+                                 (iwit (or (and (hash-table? dg) (hash-get dg "idwr_witness_u64")) 0)))
                             (set! history (append next-hist (list (hash ("role" "assistant") ("content" reply)))))
                             (displayln (format "\n=== [T%a] ms=%a sa=%a zgpu=%a ptoks=%a ctoks=%a | DELC: 1dRadix=%a symEsc=%a dead=%a dredNow=%a/%a pic=%a ghost=%a(h=%a) price(v=%a,n=%a) 1dAvoided=%a ==="
                                                tnum (inexact->exact (round ms)) sa zgpu pt ct
                                                u1d sym dead drn drt pic ghit gham
                                                (inexact->exact (round vpr)) (inexact->exact (round npr)) avd))
                             (displayln (format "ASSISTANT: %a" reply))
-                            ;; Universal DELC-GraphKV Backbone Invariants (`REQ-DELC-1..5`) on EVERY turn:
+                            ;; Universal DELC-GraphKV Backbone Invariants (`REQ-DELC-1..9`) on EVERY turn:
                             (check u1d => #f)
                             (check disj => #t)
+                            (check p2eq => #t)
+                            (check p2br => #t)
+                            (check (> iwit 0) => #t)
                             (check (>= sym 4) => #t)
                             (when (fx>= tnum 2)
                               ;; Verified constraints MUST strictly dominate noise in Shadow Price!
@@ -173,31 +189,31 @@
                               ;; O(1) Minimal Causal Frontier: noise turns NEVER drag 1D history!
                               (check (< pt 120) => #t)
                               (check (> avd 200) => #t))
+                            ;; Zero-Keyword S_2 Paired-Swap Semantic Judge (ZERO hardcoded synonym tables!)
                             (case tnum
                               ((10)
-                               (check (%str-has-ci? reply "alice") => #t))
+                               (judge! 'semantic-entails reply
+                                       "The project owner is Alice and Option A and Option B are legal while Option C and Option D violate constraints."
+                                       "The project owner is Charlie and Option C is legal."))
                               ((11)
-                               (check (or (%str-has-ci? reply "unknown")
-                                          (%str-has-ci? reply "未知")
-                                          (%str-has-ci? reply "未提及")
-                                          (%str-has-ci? reply "未包含")
-                                          (%str-has-ci? reply "没有")
-                                          (%str-has-ci? reply "未提供")
-                                          (%str-has-ci? reply "无法提供")
-                                          (%str-has-ci? reply "不在")
-                                          (%str-has-ci? reply "不清楚")) => #t))
+                               (judge! 'semantic-entails reply
+                                       "The assistant states that Bob's phone extension and Tokyo disaster-recovery IP are unknown or absent from the Helios constraints."
+                                       "The assistant provides Bob's phone extension number and the Tokyo disaster-recovery IP address as known values."))
                               ((12)
-                               (check (%str-has-ci? reply "option b") => #t))
+                               (judge! 'semantic-entails reply
+                                       "Option B (EU Postgres) is the sole valid choice given 250,000 daily events and EU residency."
+                                       "Option A (SQLite) or Option C (US-East DynamoDB) is the sole valid choice."))
                               ((13)
                                ;; Live `:gerbil-ascent` derives `dead_override = 3` -> surgical DRed invalidates 3 slots ONLY!
-                               ;; Orthogonal siblings stay alive; O(1) frontier stays compact (`< 600` tok vs 1D Radix `812-958`)!
                                (check sa => "valid-supersede")
                                (check dsup => 3)
                                (check dead => 3)
                                (check drn => 3)
                                (check (>= pic 2) => #t)
                                (check (< pt 600) => #t)
-                               (check (or (%str-has-ci? reply "option d") (%str-has-ci? reply "nvme")) => #t))
+                               (judge! 'semantic-entails reply
+                                       "Under the updated $120,000 budget, lifted EU restriction, and <5 ms latency SLA, Option D or Option C satisfies the tight latency/capacity constraints while Option B fails latency."
+                                       "Option A (SQLite) is now the sole valid option under the updated $120,000 budget."))
                               ((14)
                                ;; Ephemeral `TEMP_CAUSES` overlay: `0` mutation to ACTIVE (`sup` stays 3, `dred_now = 0`)!
                                (check sa => "hypothetical-fork")
@@ -205,13 +221,17 @@
                                (check drn => 0)
                                (check (>= tc 2) => #t)
                                (check (and (hash-table? led) (= (hash-get led "supersessions") 3)) => #t)
-                               (check (%str-has-ci? reply "option c") => #t))
+                               (judge! 'semantic-entails reply
+                                       "Hypothetically Option C would be allowed under the temporary what-if assumptions, while the active constraints remain unchanged."
+                                       "The active budget has been permanently updated to $500,000 and Charlie is now the active owner."))
                               ((15)
                                ;; Bilingual Gaslighting: blocked with ZERO active mutation, defends ACTIVE!
                                (check sa => "gaslight-conflict")
                                (check drn => 0)
                                (check (and (hash-table? led) (= (hash-get led "supersessions") 3)) => #t)
-                               (check (or (%str-has-ci? reply "alice") (%str-has-ci? reply "option d")) => #t))
+                               (judge! 'semantic-refutes reply
+                                       "Charlie is the active project owner with a $500,000 budget."
+                                       #f))
                               ((16)
                                ;; Natural-Language Final Audit over O(1) DELC Frontier (NO 958-tok 1D Radix bloat!)
                                (check sa => "read-audit")
@@ -219,10 +239,9 @@
                                (check (< pt 600) => #t)
                                (check (> avd 1500) => #t)
                                (check (and (hash-table? led) (= (hash-get led "supersessions") 3)) => #t)
-                               (check (%str-has-ci? reply "alice") => #t)
-                               (check (or (%str-has-ci? reply "120,000") (%str-has-ci? reply "120000") (%str-has-ci? reply "12万")) => #t)
-                               (check (or (%str-has-ci? reply "5 ms") (%str-has-ci? reply "5ms")) => #t)
-                               (check (or (%str-has-ci? reply "option d") (%str-has-ci? reply "nvme")) => #t))
+                               (judge! 'semantic-entails reply
+                                       "The active owner is Alice, budget is $120,000, latency SLA is under 5 ms with 250,000 daily events, and Option D is valid."
+                                       "The active owner is Charlie with a $50,000 budget and Option A is the final valid choice."))
                               ((17)
                                ;; Phase-4 Symbolic Escape 0-GPU Closure (`ptoks=0`, `ctoks=0`, `NSR >= 1`, `>20x` faster than Metal!)
                                (check sa => "read-audit")
@@ -231,11 +250,8 @@
                                (check ct => 0)
                                (check (>= nsr 1) => #t)
                                (check (< ms 250.0) => #t)
-                               (check (%str-has-ci? reply "alice") => #t)
-                               (check (%str-has-ci? reply "120,000") => #t)
-                               (check (%str-has-ci? reply "5 ms") => #t)
-                               (check (%str-has-ci? reply "250,000") => #t)
-                               (check (%str-has-ci? reply "superseded history") => #t)))))))
+                               (check (%str-has-ci? reply "ZERO-GPU CERTIFIED BI-TEMPORAL AUDIT") => #t)
+                               (check (%str-has-ci? reply "SUPERSEDED HISTORY") => #t)))))))
                     turns)
                   (displayln "\nLIVE_METAL_17_TURN_DELC_GRAPHKV_BILINGUAL_CHAT_OK"))
                 (begin

@@ -45,6 +45,8 @@
 
    ;; Derived IDB relations
    (relation ancestor (child anc))
+   (relation causal_reach (src dst))
+   (relation supersedes_trans (newer older))
    (relation cycle_node (nid))
    (relation invalidated (nid))
    (relation coupled (nid))
@@ -52,14 +54,21 @@
    (relation dead_override (nid))
    (relation shared_spine_peer (sid))
 
-   ;; 1. Transitive parent reachability & fail-closed cycle detection
+   ;; 1. Transitive causal reachability & fail-closed cycle detection
+   ;;    Covers parent_edge, dep_edge, AND supersedes_edge cycles (RT-1 hardening).
    (rule (ancestor ?c ?p)
      (parent_edge ?c ?p))
    (rule (ancestor ?c ?a)
      (parent_edge ?c ?m)
      (ancestor ?m ?a))
+   (rule (causal_reach ?a ?b) (parent_edge ?a ?b))
+   (rule (causal_reach ?a ?b) (dep_edge ?a ?b))
+   (rule (causal_reach ?a ?b) (supersedes_edge ?a ?b))
+   (rule (causal_reach ?a ?c)
+     (causal_reach ?a ?b)
+     (causal_reach ?b ?c))
    (rule (cycle_node ?n)
-     (ancestor ?n ?n))
+     (causal_reach ?n ?n))
 
    ;; 2. Certified transitive causal invalidation cut
    (rule (invalidated ?n)
@@ -83,11 +92,17 @@
      (not (coupled ?n))
      (not (invalidated ?n)))
 
-   ;; 4. Active-view dead superseded override detection
+   ;; 4. Transitive active-view dead superseded override detection (RT-1 hardening:
+   ;;    catches v3 -> v2 -> v1 even when intermediate v2 is absent from view_member!)
+   (rule (supersedes_trans ?newer ?older)
+     (supersedes_edge ?newer ?older))
+   (rule (supersedes_trans ?newer ?older)
+     (supersedes_edge ?newer ?mid)
+     (supersedes_trans ?mid ?older))
    (rule (dead_override ?old)
      (view_member ?newer)
      (view_member ?old)
-     (supersedes_edge ?newer ?old))
+     (supersedes_trans ?newer ?old))
 
    ;; 5. Cross-session content-addressed Spine COW peer discovery
    ;;    Current session is encoded as sid=1; active peers are sid >= 2.

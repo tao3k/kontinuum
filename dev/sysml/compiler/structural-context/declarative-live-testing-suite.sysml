@@ -51,13 +51,25 @@ package DeclarativeLiveTestingSuite {
     doc /* Std.Testing live-suite assertions MUST decouple natural-language
          * verification from hardcoded keyword/synonym lists via model-agnostic
          * semantic entailment and refutation assertions evaluated over the sealed
-         * OpenAI /v1/chat/completions decision_request surface, plus relational
-         * telemetry predicates and declarative stateful multi-turn sessions. */
+         * OpenAI /v1/chat/completions surface, plus relational telemetry predicates
+         * and declarative stateful multi-turn sessions. */
+  }
+
+  requirement <'REQ-DLTS-7'> DecoupledMultiProtocolPairedSwapDebiasedJudge {
+    doc /* Std.Testing semantic evaluation MUST decouple Judge Target from
+         * System-Under-Test (proposer != endorser), support pluggable CLOS-MOP
+         * judge protocols (KontinuumDecisionHeadJudge, standard OpenAiChatJsonJudge,
+         * and DeterministicOracleJudge) with overridable POO prompt templates,
+         * enforce exact Paired-Swap symmetry (forward [A,B] AND swapped [B,A]
+         * agreement) to reject first-option position bias fail-closed, support
+         * negative calibration controls (semantic-calibration-reject), and load
+         * persistent declarative fixture directories without restarting servers. */
   }
 
   part def LiveTestingSuiteArchitecture {
     part liveSuiteContract;
     part liveSuiteRunner;
+    part decoupledSemanticJudge;
     part fixtureDirectoryLoader;
     part dynamicConfigOverlaySync;
     part temporalCausalityFixtureSuite;
@@ -79,6 +91,7 @@ package DeclarativeLiveTestingSuite {
       satisfy requirement LiveTemporalCausalityQualification;
       satisfy requirement SealedPooStdTestingAndBenchmarksMount;
       satisfy requirement ZeroKeywordSemanticJudgeAndStatefulMultiTurnFixtures;
+      satisfy requirement DecoupledMultiProtocolPairedSwapDebiasedJudge;
     }
   }
 }

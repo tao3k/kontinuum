@@ -253,7 +253,8 @@
              (io-blocks      0)
              (vsync-slices   0)
              (vsync-yields   0)
-             (last-slice-us  1000))
+             (last-slice-us  1000)
+             (had-nan?       #f))
       (let* ((pos  (pos-fn))
              (mseq (mseq-fn))
              (rem  (fx- max-tokens emitted)))
@@ -271,7 +272,7 @@
               emitted l0-toks t0-toks t1-toks t2-hits t2-tries
               l3-waves sync-waves cn-bypasses io-blocks
               d-read d-saved vsync-slices vsync-yields
-              nsr vcv dt-ms tps #t))
+              nsr vcv dt-ms tps (not had-nan?)))
           ;; Step 1: Tier L0 — Pure-Gambit Short-Circuit Epistemic TLB Morphism Probe (~1.3 us, 0 B DRAM)
           (let-values (((l0-hit? l0-span io-blk?)
                         (if (and tlb tlb-qfn)
@@ -298,10 +299,10 @@
                   (if eos?
                     (lp lt max-tokens pk -1 (fx+ l0-toks cnt) t0-toks t1-toks t2-hits t2-tries
                         l3-waves sync-waves cn-bypasses (fx+ io-blocks (if io-blk? 1 0))
-                        vsync-slices vsync-yields last-slice-us)
+                        vsync-slices vsync-yields last-slice-us had-nan?)
                     (lp lt em pk -1 (fx+ l0-toks cnt) t0-toks t1-toks t2-hits t2-tries
                         l3-waves sync-waves cn-bypasses (fx+ io-blocks (if io-blk? 1 0))
-                        vsync-slices vsync-yields last-slice-us))
+                        vsync-slices vsync-yields last-slice-us had-nan?))
                   (let ((tk (car xs)))
                     (if (%eos? tk eos-ids)
                       (emit-l0 '() em lt pk cnt #t)
@@ -311,20 +312,24 @@
                         (when l2p (latent-propagator-observe-verified! l2p tk #f 0))
                         (emit-l0 (cdr xs) (fx+ em 1) tk (cons lt pk) (fx+ cnt 1) #f))))))
               ;; Step 2: Tier 0 — |O(C)| = 1 Forced Deterministic Span (P-Core direct, 0 GPU verify!)
+              ;; RT-4 hardening: enforce `autonomy-commit-allowed?` against `IntentOpen` firewall!
               (let-values (((f-span legal-s32 legal-n comp)
                             (if fspan-fn
                               (fspan-fn cur emitted)
                               (values '() #f 0 'spec-complete))))
-                (if (pair? f-span)
+                (let* ((t0-io-blk? (and (pair? f-span)
+                                        (not (autonomy-commit-allowed? (eq? comp 'spec-complete) #t))))
+                       (eff-io-blk? (or io-blk? t0-io-blk?)))
+                (if (and (pair? f-span) (not t0-io-blk?))
                   (let emit-t0 ((xs f-span) (em emitted) (lt cur) (pk pending-kv) (cnt 0) (eos? #f))
                     (if (or (null? xs) (fx>= em max-tokens) eos?)
                       (if eos?
                         (lp lt max-tokens pk -1 l0-toks (fx+ t0-toks cnt) t1-toks t2-hits t2-tries
-                            l3-waves sync-waves cn-bypasses (fx+ io-blocks (if io-blk? 1 0))
-                            vsync-slices vsync-yields last-slice-us)
+                            l3-waves sync-waves cn-bypasses (fx+ io-blocks (if eff-io-blk? 1 0))
+                            vsync-slices vsync-yields last-slice-us had-nan?)
                         (lp lt em pk -1 l0-toks (fx+ t0-toks cnt) t1-toks t2-hits t2-tries
-                            l3-waves sync-waves cn-bypasses (fx+ io-blocks (if io-blk? 1 0))
-                            vsync-slices vsync-yields last-slice-us))
+                            l3-waves sync-waves cn-bypasses (fx+ io-blocks (if eff-io-blk? 1 0))
+                            vsync-slices vsync-yields last-slice-us had-nan?))
                       (let ((tk (car xs)))
                         (if (%eos? tk eos-ids)
                           (emit-t0 '() em lt pk cnt #t)
@@ -354,14 +359,14 @@
                               (if (or (fx< nxt 0) (%eos? nxt eos-ids))
                                 (lp cur max-tokens '() -1 l0-toks t0-toks t1-toks t2-hits t2-tries
                                     l3-waves (fx+ sync-waves sw) cn-bypasses
-                                    (fx+ io-blocks (if io-blk? 1 0)) vs1 vy1 (fxmax 1 w-us))
+                                    (fx+ io-blocks (if eff-io-blk? 1 0)) vs1 vy1 (fxmax 1 w-us) had-nan?)
                                 (begin
                                   (when on-token-fn (on-token-fn nxt))
                                   (suffix-drafter-ingest! sd nxt)
                                   (when l2p (latent-propagator-observe-verified! l2p nxt #f 0))
                                   (lp nxt (fx+ emitted 1) '() -1 l0-toks t0-toks t1-toks t2-hits t2-tries
                                       l3-waves (fx+ sync-waves sw) cn-bypasses
-                                      (fx+ io-blocks (if io-blk? 1 0)) vs1 vy1 (fxmax 1 w-us))))))
+                                      (fx+ io-blocks (if eff-io-blk? 1 0)) vs1 vy1 (fxmax 1 w-us) had-nan?)))))
                           ;; No pending forced prefix: run Blue-Team R1 Fast-Bypass / Tier-1 / Tier-2 / L3!
                           (let* ((fast-bypass?
                                    (cold-novelty-fast-bypass? #f (or gram? (fx> legal-n 0)) nsr-pct))
@@ -392,12 +397,13 @@
                                  (B     (fx+ 1 dlen)))
                             (if (fx= B 1)
                               (let-values (((nxt nanf) (step-fn cur temp (+ seed l3-waves))))
-                                (let ((w-us (inexact->exact (flround (fl* (fl- (%now-ms) wt0) 1000.0)))))
+                                (let ((w-us (inexact->exact (flround (fl* (fl- (%now-ms) wt0) 1000.0))))
+                                      (nan? (or had-nan? (fx> nanf 0))))
                                   (if (or (fx< nxt 0) (fx> nanf 0) (%eos? nxt eos-ids))
                                     (lp cur max-tokens '() -1 l0-toks t0-toks t1-toks t2-hits t2-tries
                                         (fx+ l3-waves 1) sync-waves
                                         (fx+ cn-bypasses (if fast-bypass? 1 0))
-                                        (fx+ io-blocks (if io-blk? 1 0)) vs1 vy1 (fxmax 1 w-us))
+                                        (fx+ io-blocks (if eff-io-blk? 1 0)) vs1 vy1 (fxmax 1 w-us) nan?)
                                     (begin
                                       (when on-token-fn (on-token-fn nxt))
                                       (suffix-drafter-ingest! sd nxt)
@@ -405,7 +411,7 @@
                                       (lp nxt (fx+ emitted 1) '() -1 l0-toks t0-toks t1-toks t2-hits t2-tries
                                           (fx+ l3-waves 1) sync-waves
                                           (fx+ cn-bypasses (if fast-bypass? 1 0))
-                                          (fx+ io-blocks (if io-blk? 1 0)) vs1 vy1 (fxmax 1 w-us))))))
+                                          (fx+ io-blocks (if eff-io-blk? 1 0)) vs1 vy1 (fxmax 1 w-us) nan?)))))
                               (begin
                                 (s32vector-set! toks-in 0 cur)
                                 (let fill ((xs draft) (i 1))
@@ -413,12 +419,13 @@
                                     (s32vector-set! toks-in i (car xs))
                                     (fill (cdr xs) (fx+ i 1))))
                                 (let-values (((n-acc nanf) (ver-fn toks-in B temp (+ seed l3-waves) toks-out)))
-                                  (let ((w-us (inexact->exact (flround (fl* (fl- (%now-ms) wt0) 1000.0)))))
+                                  (let ((w-us (inexact->exact (flround (fl* (fl- (%now-ms) wt0) 1000.0))))
+                                        (nan? (or had-nan? (fx> nanf 0))))
                                     (if (or (fx<= n-acc 0) (fx> nanf 0))
                                       (lp cur max-tokens '() -1 l0-toks t0-toks t1-toks t2-hits t2-tries
                                           (fx+ l3-waves 1) sync-waves
                                           (fx+ cn-bypasses (if fast-bypass? 1 0))
-                                          (fx+ io-blocks (if io-blk? 1 0)) vs1 vy1 (fxmax 1 w-us))
+                                          (fx+ io-blocks (if eff-io-blk? 1 0)) vs1 vy1 (fxmax 1 w-us) nan?)
                                       (let ((t1-add (if (pair? t1-draft) (fxmax 0 (fx- n-acc 1)) 0))
                                             (t2-tr  (if use-t2? (fx+ t2-tries 1) t2-tries))
                                             (t2-ht  (if (and use-t2? (fx>= n-acc 2)) (fx+ t2-hits 1) t2-hits)))
@@ -428,7 +435,7 @@
                                                 l0-toks t0-toks (fx+ t1-toks t1-add) t2-ht t2-tr
                                                 (fx+ l3-waves 1) sync-waves
                                                 (fx+ cn-bypasses (if fast-bypass? 1 0))
-                                                (fx+ io-blocks (if io-blk? 1 0)) vs1 vy1 (fxmax 1 w-us))
+                                                (fx+ io-blocks (if eff-io-blk? 1 0)) vs1 vy1 (fxmax 1 w-us) nan?)
                                             (let ((tk (s32vector-ref toks-out i)))
                                               (if (%eos? tk eos-ids)
                                                 (emit-v n-acc em lt #t)
@@ -436,7 +443,7 @@
                                                   (when on-token-fn (on-token-fn tk))
                                                   (suffix-drafter-ingest! sd tk)
                                                   (when l2p (latent-propagator-observe-verified! l2p tk #f 0))
-                                                  (emit-v (fx+ i 1) (fx+ em 1) tk #f))))))))))))))))))))))))))
+                                                  (emit-v (fx+ i 1) (fx+ em 1) tk #f)))))))))))))))))))))))))))
 
 (.def (PostBandwidthDecodeOrchestrator. self [AlgorithmEngineBase.])
   feature-name:        'post-bandwidth-epistemic-decode

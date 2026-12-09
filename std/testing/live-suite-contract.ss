@@ -81,6 +81,7 @@
       (Exactly 'content-non-empty)
       (Exactly 'semantic-entails)
       (Exactly 'semantic-refutes)
+      (Exactly 'semantic-calibration-reject)
       (Exactly 'metric-eq)
       (Exactly 'metric-gte)
       (Exactly 'metric-delta-gte)

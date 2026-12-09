@@ -96,6 +96,23 @@ package KontinuumDelcGraphKvEpistemicBackbone {
              * endorsement, storing arbitrary open-row facts in Proto-Slot-Slab. */
     }
 
+    requirement def <'REQ-DELC-9'> CoreEngineRedTeamAndPillar35HardeningReq {
+        doc /* Core Engine Red-Team Hardening & Pillar 3/5 Closure:
+             * (a) Ascent Datalog MUST evaluate transitive supersedes_trans for dead_override
+             *     and full causal_reach (parent_edge + dep_edge + supersedes_edge) for cycle_node.
+             * (b) Epistemic Arena MUST zero routing-sketch on slot recycle, block recall while
+             *     quarantined or closed, clear verified & phys-pinned flags on DRed invalidation,
+             *     and snapshot quarantine/Plane-A state atomically under one lock.
+             * (c) GDN Lineage Pool MUST hold its mutex via try/finally across atomic soft-limit
+             *     allocation, drain pending async blit tickets on slot release, and reject ABA
+             *     epoch mismatches with -4.
+             * (d) Post-Bandwidth orchestrator MUST gate Tier-0 forced spans on IntentOpen and
+             *     report zero-ulp-verified = false whenever nanf > 0.
+             * (e) IDWR wavefront router MUST validate replay profile slots in {1,2,3}, block
+             *     early-exit when argmax == 0, and escalate to BASE_35B on 2-bit superposition
+             *     conflict (11), while PosBool JTMS preserves diamond-justified nodes at 0-recompute. */
+    }
+
     requirement <'REQ-DELC-1'> reqDelc1 : ProhibitPassive1DRadixPrefixBufferReq;
     requirement <'REQ-DELC-2'> reqDelc2 : HeterogeneousRightAffineAndAstBridgeReq;
     requirement <'REQ-DELC-3'> reqDelc3 : AscentDusaSuperpositionAndJtmsWitnessReq;
@@ -104,6 +121,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
     requirement <'REQ-DELC-6'> reqDelc6 : EnsembleDualSpeedZeroTrustClosureReq;
     requirement <'REQ-DELC-7'> reqDelc7 : RedTeamHardenedExcisionEvictionAndGhostIsolationReq;
     requirement <'REQ-DELC-8'> reqDelc8 : ZeroKeywordSemanticDecouplingReq;
+    requirement <'REQ-DELC-9'> reqDelc9 : CoreEngineRedTeamAndPillar35HardeningReq;
 
     // =========================================================================
     // Executable Architectural Constraints (Anti-Radix / Anti-vLLM Guards)
@@ -223,12 +241,37 @@ package KontinuumDelcGraphKvEpistemicBackbone {
              (proposedMutation and (marginBp >= 1500) and endorsedByStructuredDelta));
     }
 
+    // Red-Team Guard 9: Core Engine RT-1..RT-5 + Pillar 3 PosBool JTMS + Pillar 5 IDWR
+    calc def CoreEngineRedTeamAndPillar35Safe {
+        in routingSketchLeaked : Boolean;
+        in quarantinedRecalled : Boolean;
+        in gdnAbaRestored : Boolean;
+        in intentOpenBypassed : Boolean;
+        in nanClaimedZeroUlp : Boolean;
+        in idwrForgedProfile : Boolean;
+        in idwrOpt0EarlyExited : Boolean;
+        in backupWitnessAlive : Boolean;
+        in diamondConclusionAlive : Boolean;
+        in superpositionConflict : Boolean;
+        in idwrProfileSlot : Integer;
+        return ok : Boolean =
+            (not routingSketchLeaked) and
+            (not quarantinedRecalled) and
+            (not gdnAbaRestored) and
+            (not intentOpenBypassed) and
+            (not nanClaimedZeroUlp) and
+            (not idwrForgedProfile) and
+            (not idwrOpt0EarlyExited) and
+            ((not backupWitnessAlive) or diamondConclusionAlive) and
+            ((not superpositionConflict) or (idwrProfileSlot == 3));
+    }
+
     // =========================================================================
     // Strict Positive + Adversarial Negative Audit Suite
     // =========================================================================
 
     calc def Audit {
-        // Positive witnesses (all 8 DELC-GraphKV pillars & hardening contracts satisfied)
+        // Positive witnesses (all 9 DELC-GraphKV pillars & hardening contracts satisfied)
         attribute p1GraphNoRadix : Boolean =
             GraphAddressableWithout1DRadix(false, true, true, 3, 18);
         attribute p2AstBridge : Boolean =
@@ -249,6 +292,8 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             ZeroKeywordSemanticGateSafe(false, true, 3200, true, true);
         attribute p8ZeroKeywordLowMarginBlocked : Boolean =
             ZeroKeywordSemanticGateSafe(false, true, 400, true, false);
+        attribute p9CoreRedTeamAndPillar35 : Boolean =
+            CoreEngineRedTeamAndPillar35Safe(false, false, false, false, false, false, false, true, true, true, 3);
 
         // Adversarial negative witnesses (MUST REJECT 1D Radix, keyword hardcoding, & Red-Team exploits!)
         attribute n1Reject1DRadix : Boolean =
@@ -273,15 +318,26 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             not ZeroKeywordSemanticGateSafe(true, false, 0, false, false);
         attribute n11RejectLowMarginSpoofMutation : Boolean =
             not ZeroKeywordSemanticGateSafe(false, true, 400, true, true);
+        attribute n12RejectSketchLeakOrQuarantineRecall : Boolean =
+            not CoreEngineRedTeamAndPillar35Safe(true, false, false, false, false, false, false, true, true, false, 2);
+        attribute n13RejectGdnAbaOrIntentOpenBypass : Boolean =
+            not CoreEngineRedTeamAndPillar35Safe(false, false, true, true, false, false, false, true, true, false, 2);
+        attribute n14RejectDiamondOverInvalidation : Boolean =
+            not CoreEngineRedTeamAndPillar35Safe(false, false, false, false, false, false, false, true, false, false, 2);
+        attribute n15RejectConflictWithoutBase35bEscape : Boolean =
+            not CoreEngineRedTeamAndPillar35Safe(false, false, false, false, false, false, false, true, true, true, 1);
 
         return passed : Boolean =
             p1GraphNoRadix and p2AstBridge and p3Superposition and p3DriftRepair and
             p4SymbolicEscape and p5PostBandwidth and p6ZeroTrustCapsule and
             p7RedTeamHardened and p8ZeroKeywordEndorsed and p8ZeroKeywordLowMarginBlocked and
+            p9CoreRedTeamAndPillar35 and
             n1Reject1DRadix and n2RejectFullCascadeFlush and n3RejectExcessBridge and
             n4RejectUnrepairedDrift and n5RejectNonZeroSymbolicFlops and
             n6RejectTokenExhaustZeroEntropy and n7RejectCrossTenantAlias and
             n8RejectMultiGenAncestorLeak and n9RejectSpineWraparoundClobber and
-            n10RejectHardcodedKeywords and n11RejectLowMarginSpoofMutation;
+            n10RejectHardcodedKeywords and n11RejectLowMarginSpoofMutation and
+            n12RejectSketchLeakOrQuarantineRecall and n13RejectGdnAbaOrIntentOpenBypass and
+            n14RejectDiamondOverInvalidation and n15RejectConflictWithoutBase35bEscape;
     }
 }

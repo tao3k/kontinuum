@@ -228,23 +228,43 @@
             win-bp ru-bp marg-bp endorsed? fail-closed?
             head-ms tot-ms))))))
 
+(def (%trim-str (s : :string)) => :string
+  (let* ((n (string-length s))
+         (i (let lp ((k 0))
+              (if (and (fx< k n) (memv (string-ref s k) '(#\space #\tab #\newline #\return)))
+                (lp (fx+ k 1)) k)))
+         (j (let lp ((k (fx- n 1)))
+              (if (and (fx>= k i) (memv (string-ref s k) '(#\space #\tab #\newline #\return)))
+                (lp (fx- k 1)) k))))
+    (if (fx< j i) "" (substring s i (fx+ j 1)))))
+
+;; Paired-Swap (`S_2`) Position-Debiased Live Semantic Judge (`REQ-DLTS-7`):
+;; Scores BOTH `[target-hyp, contrast-hyp]` (expects winner 0) AND `[contrast-hyp, target-hyp]`
+;; (expects winner 1), failing closed on any position-bias flip!
 (.defmethod (semantic-judge-entailment-live! (engine (prototype SemanticRouterEngine.))
                                              head sess reply-text target-hyp contrast-hyp
                                              min-prob-bp min-margin-bp)
   (let* ((state-s (string-append "Assistant response:\n" (if (string? reply-text) reply-text "")))
-         (quest-s "Which semantic statement is faithfully entailed by the assistant response above?")
-         (opts    (list target-hyp contrast-hyp)))
-    (let-values (((win-idx probs _logits head-ms tot-ms)
-                  (decision-head-score-session! head sess state-s quest-s opts #f 1 1)))
-      (let* ((win-p   (f64vector-ref probs win-idx))
-             (ru-p    (%second-max-prob probs win-idx))
-             (win-bp  (%prob->bp win-p))
-             (ru-bp   (%prob->bp ru-p))
-             (marg-bp (fxmax 0 (fx- win-bp ru-bp)))
-             (pass?   (and (fx= win-idx 0)
-                           (fx>= win-bp min-prob-bp)
-                           (fx>= marg-bp min-margin-bp))))
-        (make-semantic-judge-verdict pass? win-idx win-bp ru-bp marg-bp head-ms tot-ms)))))
+         (quest-s "Which semantic statement is faithfully entailed by the assistant response above?"))
+    (let-values (((wf pf _lf hms1 tms1)
+                  (decision-head-score-session! head sess state-s quest-s (list target-hyp contrast-hyp) #f 1 1)))
+      (let-values (((wr pr _lr hms2 tms2)
+                    (decision-head-score-session! head sess state-s quest-s (list contrast-hyp target-hyp) #f 1 1)))
+        (let* ((pf0     (f64vector-ref pf 0))
+               (pf1     (f64vector-ref pf 1))
+               (pr0     (f64vector-ref pr 0))
+               (pr1     (f64vector-ref pr 1))
+               (deb-p   (fl* 0.5 (fl+ pf0 pr1)))
+               (deb-ru  (fl* 0.5 (fl+ pf1 pr0)))
+               (win-bp  (%prob->bp deb-p))
+               (ru-bp   (%prob->bp deb-ru))
+               (marg-bp (fxmax 0 (fx- win-bp ru-bp)))
+               (swap-ok? (and (fx= wf 0) (fx= wr 1)))
+               (pass?   (and swap-ok?
+                             (fx>= win-bp min-prob-bp)
+                             (fx>= marg-bp min-margin-bp))))
+          (make-semantic-judge-verdict pass? (if swap-ok? 0 1) win-bp ru-bp marg-bp
+                                       (fl+ hms1 hms2) (fl+ tms1 tms2)))))))
 
 ;; ============================================================================
 ;; Open-Row `Proto-Slot-Slab` Dynamic Fact Ledger (ZERO fixed business schema!)
@@ -267,14 +287,16 @@
     (let ((sup-delta 0))
       (for-each
         (lambda (d)
-          (let* ((k (cond
-                      ((pair? d) (format "%a" (car d)))
-                      ((hash-table? d) (or (hash-get d "slot") (hash-get d "key")))
-                      (else #f)))
-                 (v (cond
-                      ((pair? d) (format "%a" (cdr d)))
-                      ((hash-table? d) (let ((rv (hash-get d "value"))) (and rv (format "%a" rv))))
-                      (else #f))))
+          (let* ((rk (cond
+                       ((pair? d) (format "%a" (car d)))
+                       ((hash-table? d) (or (hash-get d "slot") (hash-get d "key")))
+                       (else #f)))
+                 (rv (cond
+                       ((pair? d) (format "%a" (cdr d)))
+                       ((hash-table? d) (let ((v0 (hash-get d "value"))) (and v0 (format "%a" v0))))
+                       (else #f)))
+                 (k  (and (string? rk) (%trim-str rk)))
+                 (v  (and (string? rv) (%trim-str rv))))
             (when (and (string? k) (fx> (string-length k) 0)
                        (string? v) (fx> (string-length v) 0))
               (let ((prev (hash-get l.active-by-key k)))
@@ -364,7 +386,7 @@
       (let* ((final-sa (cond
                          (has-hyp? 'hypothetical-fork)
                          ((fx> sup-delta 0) 'valid-supersede)
-                         ((and has-deltas? (eq? enforced 'binding-state-update)) 'assertion)
+                         (has-deltas? 'assertion)
                          (else (semantic-speech-act->ledger-symbol enforced sup-delta))))
              (led      (semantic-open-ledger->context-ledger-state ol))
              (cnl      (and (eq? final-sa 'read-audit)

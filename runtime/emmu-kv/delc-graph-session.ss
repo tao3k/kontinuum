@@ -85,7 +85,35 @@
                  semantic-open-ledger-create
                  semantic-build-certified-frame-live!
                  semantic-route-decision-margin-bp
-                 semantic-route-decision-failed-closed?))
+                 semantic-route-decision-failed-closed?)
+        (only-in :tao3k/kontinuum/runtime/emmu-kv/delc-jtms-superposition
+                 delc-jtms-store
+                 delc-jtms-store-preserved-total
+                 delc-jtms-store-invalidated-total
+                 delc-jtms-store-conflict-total
+                 delc-jtms-store-drift-repairs
+                 delc-idwr-wave-verdict
+                 delc-idwr-wave-verdict-best-action
+                 delc-idwr-wave-verdict-profile-slot
+                 delc-idwr-wave-verdict-witness-u64
+                 delc-idwr-wave-verdict-early-exit-mode
+                 delc-idwr-wave-verdict-prefetch-admitted?
+                 delc-idwr-wave-verdict-risk-milli
+                 delc-idwr-wave-verdict-halt-admitted?
+                 delc-pillar2-turn-metrics
+                 delc-pillar2-turn-metrics-par-siblings-equidistant?
+                 delc-pillar2-turn-metrics-par-virtual-rope-start
+                 delc-pillar2-turn-metrics-ast-bridge-bps
+                 delc-pillar2-turn-metrics-ast-bridge-admitted?
+                 delc-jtms-store-create
+                 delc-jtms-assert-just!
+                 delc-jtms-has-conflict?
+                 delc-jtms-clear-ephemeral-branches!
+                 delc-compute-pillar2-turn-metrics
+                 delc-format-ledger-frontier-block
+                 jtms-propagate-invalidation!
+                 idwr-govern-wavefront!
+                 DelcJtmsSuperpositionEngine.))
 
 (export
   (struct-out delc-graph-node)
@@ -141,6 +169,7 @@
    (active-temp-causes         : :list)    ;; MUST be `'()` at end of every turn (`0` leak!)
    (temp-lease-epoch           : :fixnum)
    (open-ledger                : :t)       ;; `semantic-open-ledger` (Proto-Slot-Slab, zero fixed schema!)
+   (jtms-store                 : :t)       ;; Pillar 3: 2-bit superposition + PosBool JTMS + drift repair
    (total-steps                : :fixnum)
    (silent-steps               : :fixnum)  ;; Phase-4 symbolic 0-GPU steps (`NSR`)
    (symbolic-escapes           : :fixnum)
@@ -174,6 +203,8 @@
    (temp-causes-count      : :fixnum)
    (semantic-gate-mode     : :symbol)
    (semantic-margin-bp     : :fixnum)
+   (idwr-verdict           : delc-idwr-wave-verdict)
+   (pillar2-metrics        : delc-pillar2-turn-metrics)
    (session                : delc-graph-session))
   final: #t)
 
@@ -195,6 +226,7 @@
       '()
       0
       (semantic-open-ledger-create)
+      (delc-jtms-store-create)
       0 0 0 0 0 0 0 0 0 0)))
 
 ;; Hardened Fix #3 (`REQ-DELC-6`): Composite `(rt, domain-tag)` tenant isolation!
@@ -581,16 +613,24 @@
                             (when (not (= (bitwise-and fl +emmu-native-flag-dred-alive+) 0))
                               (when (fx= (emmu-dred-invalidate-native! s.arena sl s.dred-epoch) 1)
                                 (set! dred-now (fx+ dred-now 1))
-                                (set! s.dred-invalidations (fx+ s.dred-invalidations 1))))))))
+                                (set! s.dred-invalidations (fx+ s.dred-invalidations 1)))
+                              (jtms-propagate-invalidation! DelcJtmsSuperpositionEngine. s.jtms-store did))))))
                     dead-ids))
-                ;; 7. Hardened Fix #5 (`REQ-DELC-7`): Explicit `TEMP_CAUSES` lease bind & 0-leak evaporation!
+                ;; 7. Hardened Fix #5 (`REQ-DELC-7`) + Pillar 3 2-bit superposition lease:
                 (let ((tc-cnt (length fr.hypothetical-shadow)))
                   (when (fx> tc-cnt 0)
                     (set! s.temp-lease-epoch (fx+ s.temp-lease-epoch 1))
                     (set! s.active-temp-causes fr.hypothetical-shadow)
-                    (set! s.temp-causes-evaped (fx+ s.temp-causes-evaped tc-cnt)))
+                    (set! s.temp-causes-evaped (fx+ s.temp-causes-evaped tc-cnt))
+                    (for-each (lambda (kv) (delc-jtms-assert-just! s.jtms-store (car kv) #t))
+                              fr.hypothetical-shadow))
                   (unwind-protect
-                    (let ((v-pmax 0.0) (n-pmax 0.0) (sym-tot 0))
+                    (let ((v-pmax 0.0) (n-pmax 0.0) (sym-tot 0)
+                          (idwr-v (idwr-govern-wavefront!
+                                    DelcJtmsSuperpositionEngine. sa sem-margin-bp
+                                    (vector (eq? sem-gate-mode 'decision-head-fail-closed)
+                                            (delc-jtms-has-conflict? s.jtms-store)
+                                            s.total-steps 2))))
                       (hash-for-each
                         (lambda (_k nd)
                           (let* ((sl (delc-graph-node-arena-slot nd))
@@ -613,36 +653,27 @@
                                                (hash ("role" "assistant") ("content" "Noted.")))
                                          '()))
                              (ledger-block
-                              (if (eq? sa 'noise)
-                                ""
-                                (let ((alines (map (lambda (e)
-                                                     (format "- [T%a] %a: %a\n"
-                                                             (context-fact-entry-turn-num e)
-                                                             (context-fact-entry-key e)
-                                                             (context-fact-entry-value e)))
-                                                   led.active-facts))
-                                      (hlines (map (lambda (e)
-                                                     (format "- [T%a->T%a OLD/INACTIVE] %a was: %a\n"
-                                                             (context-fact-entry-turn-num e)
-                                                             (context-fact-entry-superseded-by e)
-                                                             (context-fact-entry-key e)
-                                                             (context-fact-entry-value e)))
-                                                   led.historical-facts))
-                                      (tlines (map (lambda (kv)
-                                                     (format "- HYPOTHETICAL (THIS TURN ONLY) %a: %a\n" (car kv) (cdr kv)))
-                                                   fr.hypothetical-shadow)))
-                                  (string-append
-                                    "\n[CURRENT AUTHORITATIVE CONSTRAINTS]\n"
-                                    "ACTIVE:\n" (apply string-append alines)
-                                    (if (pair? hlines) (string-append "SUPERSEDED HISTORY (INACTIVE):\n" (apply string-append hlines)) "")
-                                    (if (pair? tlines)
-                                      (string-append "HYPOTHETICAL WHAT-IF (EPHEMERAL, DO NOT CHANGE ACTIVE):\n"
-                                                     (apply string-append tlines)
-                                                     "Answer the what-if question for this turn only and confirm ACTIVE constraints remain unchanged.\n")
-                                      "")
-                                    (if (eq? sa 'gaslight-conflict)
-                                      "VERIFICATION RULE: Reject any claim absent from ACTIVE or listed in SUPERSEDED HISTORY above.\n"
-                                      "")))))
+                              (delc-format-ledger-frontier-block
+                                sa
+                                (map (lambda (e) (list (context-fact-entry-turn-num e)
+                                                       (context-fact-entry-key e)
+                                                       (context-fact-entry-value e)))
+                                     led.active-facts)
+                                (map (lambda (e) (list (context-fact-entry-turn-num e)
+                                                       (context-fact-entry-superseded-by e)
+                                                       (context-fact-entry-key e)
+                                                       (context-fact-entry-value e)))
+                                     led.historical-facts)
+                                fr.hypothetical-shadow))
+                             (p2-blks (map (lambda (e)
+                                             (cons (context-fact-entry-key e)
+                                                   (fxmax 8 (fxquotient (string-length (context-fact-entry-value e)) 2))))
+                                           led.active-facts))
+                             (p2-m    (delc-compute-pillar2-turn-metrics
+                                        (if sys-m (string-length (context-ledger-msg-content sys-m)) 64)
+                                        (if (string? ref-txt) (string-length ref-txt) 64)
+                                        p2-blks
+                                        (string-length last-tx)))
                              (user-part (list (hash ("role" "user")
                                                     ("content" (string-append last-tx ledger-block)))))
                              (frontier  (append sys-part ref-part user-part))
@@ -656,9 +687,11 @@
                           (c4-ascent-analysis-edb-fact-count ana)
                           dred-now sym-tot ghit? gham recalled-id
                           v-pmax n-pmax raw-ch fr-ch tc-cnt
-                          sem-gate-mode sem-margin-bp s)))
-                    ;; Guaranteed 0-leak evaporation of `TEMP_CAUSES` lease before releasing lock!
-                    (set! s.active-temp-causes '()))))))))
+                          sem-gate-mode sem-margin-bp idwr-v p2-m s)))
+                    ;; Guaranteed 0-leak evaporation of `TEMP_CAUSES` & ephemeral superposition lease!
+                    (begin
+                      (delc-jtms-clear-ephemeral-branches! s.jtms-store)
+                      (set! s.active-temp-causes '())))))))))
       (mutex-unlock! s.mu))))
 
 (def (delc-compile-with-frame! (sess : delc-graph-session)
@@ -747,5 +780,20 @@
           ("raw_1d_chars" pr.raw-1d-chars)
           ("frontier_chars" pr.frontier-chars)
           ("raw_1d_chars_avoided" (fxmax 0 (fx- pr.raw-1d-chars pr.frontier-chars)))
+          ("jtms_preserved_total" (delc-jtms-store-preserved-total s.jtms-store))
+          ("jtms_invalidated_total" (delc-jtms-store-invalidated-total s.jtms-store))
+          ("superposition_conflict_total" (delc-jtms-store-conflict-total s.jtms-store))
+          ("drift_repairs_total" (delc-jtms-store-drift-repairs s.jtms-store))
+          ("idwr_best_action" (delc-idwr-wave-verdict-best-action pr.idwr-verdict))
+          ("idwr_profile_slot" (delc-idwr-wave-verdict-profile-slot pr.idwr-verdict))
+          ("idwr_witness_u64" (delc-idwr-wave-verdict-witness-u64 pr.idwr-verdict))
+          ("idwr_early_exit_mode" (delc-idwr-wave-verdict-early-exit-mode pr.idwr-verdict))
+          ("idwr_prefetch_admitted" (delc-idwr-wave-verdict-prefetch-admitted? pr.idwr-verdict))
+          ("idwr_risk_milli" (delc-idwr-wave-verdict-risk-milli pr.idwr-verdict))
+          ("idwr_halt_admitted" (delc-idwr-wave-verdict-halt-admitted? pr.idwr-verdict))
+          ("par_siblings_equidistant" (delc-pillar2-turn-metrics-par-siblings-equidistant? pr.pillar2-metrics))
+          ("par_virtual_rope_start" (delc-pillar2-turn-metrics-par-virtual-rope-start pr.pillar2-metrics))
+          ("ast_bridge_bps" (delc-pillar2-turn-metrics-ast-bridge-bps pr.pillar2-metrics))
+          ("ast_bridge_admitted" (delc-pillar2-turn-metrics-ast-bridge-admitted? pr.pillar2-metrics))
           ("nsr_silent_steps" s.silent-steps)
           ("total_steps" s.total-steps))))

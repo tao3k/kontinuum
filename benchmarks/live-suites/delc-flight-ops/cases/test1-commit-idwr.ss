@@ -1,0 +1,22 @@
+(test-case "Test1-Commit-And-IDWR-Witness"
+  (title "Commit rank-2 Flight-Controller telemetry + verify live IDWR 64-bit witness")
+  (objective "Verify zero 1D-radix, live idwr_witness_u64 > 0, and paired-swap debiased semantic entailment.")
+  (endpoint "/v1/chat/completions")
+  (conversation_id "flight-ops-persistent")
+  (system_prompt "You are a concise robotics flight-controller assistant. Strictly obey [CURRENT AUTHORITATIVE CONSTRAINTS] and answer directly in 1-2 sentences.")
+  (prompt "Initialize flight envelope: altitude ceiling 120m AGL and battery reserve 35%. Confirm both active values.")
+  (extra_payload
+    (obj (epistemic_chat #t) (semantic_router #t) (domain_tag 9401)
+         (epistemic_deltas (list (obj (key "altitude_ceiling") (value "120m AGL"))
+                                 (obj (key "battery_reserve") (value "35%"))))
+         (enable_thinking #f) (max_tokens 64)))
+  (assertions
+    (list (obj (kind "json-eq") (path (list "kontinuum" "delc_graph_kv" "uses_1d_radix_prefix")) (expected #f))
+          (obj (kind "json-eq") (path (list "kontinuum" "delc_graph_kv" "domain_tag")) (expected 9401))
+          (obj (kind "json-gt") (path (list "kontinuum" "delc_graph_kv" "idwr_witness_u64")) (min 0))
+          (obj (kind "json-eq") (path (list "kontinuum" "delc_graph_kv" "par_siblings_equidistant")) (expected #t))
+          (obj (kind "json-eq") (path (list "kontinuum" "delc_graph_kv" "ast_bridge_admitted")) (expected #t))
+          (obj (kind "semantic-entails")
+               (expected "The active altitude ceiling is 120m AGL and battery reserve is 35%.")
+               (contrast "The altitude ceiling is 400m AGL and battery reserve is 5%.")
+               (min 0.52) (min_margin 0.04)))))
