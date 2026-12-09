@@ -1,0 +1,74 @@
+#+TITLE: Ceiling XXXVIII: Seqlock-Consistent A/B Decision PackStore, Dual-Generation Sidecar Fallback, Monotonic Atomic Hydration & Serialized Multi-Thread Commits (Defects M37a-M37e)
+#+AUTHOR: Kontinuum Architecture Team
+#+OPTIONS: toc:3
+
+* 1. Problem Statement & Formal-Verification Blind Spot
+Audit of Ceiling XXXV (`UnifiedDecisionEscalationAndDurablePackstoreSafety.lean` and
+`std/algorithms/epistemic-decision-packstore.ss`) exposed five concrete True-SMP concurrency
+and durability blind spots:
+
+- *M37a (Unfenced Seqlock Torn Snapshot & Seal Policy Drift)*: `decision-packstore-slab->words`
+  read `k, cone, wep, pol, win, pbp, txt` without per-slot SRFI-230 seqlock verification
+  (`s1 == s2`, even) or post-snapshot epoch/policy/dirty fences, allowing a concurrent `seal!`
+  to persist a torn hybrid verdict (`old key + new winner-text`) that passes CRC32C and text-hash
+  verification on cold start. Moreover, `decision-packstore-commit!` recomputed `pol` after
+  `slab->words`, risking a mismatch between slot policy epochs and the `ProvenanceSeal`.
+- *M37b (Broken A/B Dual-Superblock Fallback on Sidecar Bit-Rot)*: `epistemic-slab-store-hydrate-raw`
+  returned only the highest valid superblock generation `G+1`. When `decision_texts_{G+1}.bin`
+  was missing, truncated, CRC32C-corrupted, or failed per-slot 56-bit text-hash checks,
+  `decision-packstore-hydrate!` failed closed (`gen = 0`) instead of automatically falling back
+  to the intact alternate A/B generation `G` (`slab_G.pack` + `decision_texts_G.bin`).
+- *M37c (Non-Atomic Hydration Wiping Monotonic `bit-epochs` & Dropping Concurrent Retractions)*:
+  `decision-packstore-hydrate!` sampled `dirty`, invoked `epistemic-decision-collapse-reset!`
+  (which zeroed all 52 `bit-epochs[0..51]` and cleared `dirty-mask` to `0`), sealed entries one
+  by one, and re-applied the stale `dirty` mask afterward. This created a zombie-resurrection
+  path for pre-mutation facts, a transient `dirty-mask == 0` visibility window, and lost
+  concurrent `retract-facts!` / `commit-fact-change!` updates. Furthermore,
+  `decision-collapse-attach-bridge-observer!` omitted `'commit-fact-change` / `'mutate` propagation.
+- *M37d (Same-Process Multi-Thread Commit Split-Brain, `.tmp.<pid>` Clobber & Duplicate Codec)*:
+  `%write-atomic-file!` used `.tmp.<pid>` without a per-thread nonce, and `decision-packstore-commit!`
+  allocated `next-gen` twice (once for `decision_texts_<gen>.bin` and again inside
+  `epistemic-slab-store-commit-raw!`) without per-directory serialization, allowing two concurrent
+  committers to overwrite each other's sidecar and pair `slab_G.pack` from Actor A with
+  `decision_texts_G.bin` from Actor B. `hydrate!` also lacked explicit `0 <= pbp <= 10000` and
+  `win >= 0` range checks and duplicated `Std.Ops` little-endian u32 codecs.
+- *M37e (Tracked CLOS-MOP & Modularity Closure)*: `EpistemicDecisionPackStore.` lacked ADR-0203
+  `defmethod/tracked` `engine-contract-admissible?` / `engine-capabilities` / `engine-specialize`
+  methods, and `epistemic-decision-collapse.ss` sat near the 800-line ceiling (`793L`).
+
+* 2. Blue-Team Architecture (REQ-SCAP-1..5)
+1. *`REQ-SCAP-1` (Lock-Free Per-Slot Seqlock Snapshot & Policy-Matched Seal)*:
+   `decision-packstore-slab->words` snapshots each slot under per-slot SRFI-230 `slot-seqs[s]`
+   (`s1` even, `s1 == s2 == s3`, bounded retries; fail-closed skip on sustained contention),
+   post-validates `pol == snap-pol == live-pol`, `(cone & dirty) == 0`, `%packstore-cone-fresh?`,
+   `0 <= pbp <= 10000`, `win >= 0`, and returns the exact `snap-pol` to `commit!`.
+2. *`REQ-SCAP-2` (True Dual-Generation A/B Sidecar Fallback)*:
+   `epistemic-slab-store-hydrate-raw-candidates` enumerates all verified A/B superblock+pack
+   generations in strict descending order (`max(A, B)` then `min(A, B)`). `decision-packstore-hydrate!`
+   verifies capacity, sidecar magic + Castagnoli CRC32C, bounds (`0 <= pbp <= 10000`, `win >= 0`),
+   and every active slot's 56-bit text-hash; if the newest generation fails, it falls back to the
+   intact alternate A/B generation (`status = 'hydrated-ab-fallback`), or fails closed with zero
+   mutation if both fail.
+3. *`REQ-SCAP-3` (Monotonic `bit-epochs`-Preserving Atomic Hydration & Bridge Mutation Propagation)*:
+   `epistemic-decision-collapse-hydrate-slots-atomic!` executes the full slot replacement under
+   `write-lock`, preserving `dirty-mask` and all 52 `bit-epochs[0..51]` monotonically, advancing
+   `world-epoch` by `+1`, aborting fail-closed if `policy-epoch` drifted, and skipping any disk
+   entry intersecting live `dirty-mask` or having `stored-wep < bit-epochs[b]` for any `b in cone`.
+   `decision-collapse-attach-bridge-observer!` propagates `'commit-fact-change` / `'mutate` and
+   `'reverify-mutated` to `epistemic-decision-collapse-commit-fact-change!`.
+4. *`REQ-SCAP-4` (Per-Directory Serialized Paired-Generation Commit & `Std.Ops` Convergence)*:
+   `decision-packstore-commit!` serializes per normalized `store-dir`, allocates a single `next-gen`
+   strictly past all existing `slab_<g>.pack` and `decision_texts_<g>.bin`, writes sidecar via
+   PID+atomic-nonce temp files (`path.tmp.<pid>.<nonce>` with `unwind-protect` cleanup), and passes
+   `explicit-gen` directly to `epistemic-slab-store-commit-raw!`. Little-endian u32 serialization
+   uses canonical `Std.Ops` `u8-put-u32-le!` / `u8-ref-u32-le`.
+5. *`REQ-SCAP-5` (Tracked CLOS-MOP, Sealed Zero-`Any` & Actuator Boundary v8)*:
+   `EpistemicDecisionPackStore.` registers `defmethod/tracked` `engine-contract-admissible?`
+   (`contract-and`), `engine-capabilities` (`policy-append`), and `engine-specialize`, with Zero-`Any`
+   sealed contracts, Zero-FFI, and all files `< 800L`.
+
+* 3. Formal Verification Anchors
+- *Lean 4*: [[file:../../dev/proofs/lean/SeqlockConsistentAbPackstoreAndAtomicHydrateSafety.lean][SeqlockConsistentAbPackstoreAndAtomicHydrateSafety.lean]]
+- *Quint*: [[file:../../dev/proofs/quint/seqlock_consistent_ab_packstore_atomic_hydrate_spec.qnt][seqlock_consistent_ab_packstore_atomic_hydrate_spec.qnt]]
+- *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/seqlock-consistent-ab-packstore-and-atomic-hydrate.sysml][seqlock-consistent-ab-packstore-and-atomic-hydrate.sysml]]
+- *Hygienic `Std.Testing` Suite*: [[file:../../t/yanxu/Std/std-wave-twenty-seqlock-ab-packstore-atomic-hydrate-pbt-test.ss][std-wave-twenty-seqlock-ab-packstore-atomic-hydrate-pbt-test.ss]]

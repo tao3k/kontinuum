@@ -61,6 +61,7 @@
   epistemic-slab-store-next-disk-gen
   epistemic-slab-store-commit-raw!
   epistemic-slab-store-commit!
+  epistemic-slab-store-hydrate-raw-candidates
   epistemic-slab-store-hydrate-raw
   epistemic-slab-store-hydrate
   EpistemicSlabPackStore.)
@@ -389,12 +390,16 @@
                                        (words : :u64vector)
                                        (pad : :fixnum)
                                        (seal : epistemic-provenance-seal)
-                                       (simulate-crash-stage 'none))
+                                       (simulate-crash-stage 'none)
+                                       (explicit-gen #f))
   (create-directory* store-dir)
   (let ((payload (%serialize-raw-words cap words pad)))
     (if (not payload)
       (make-slab-commit-result #f 0 0 "" "" 0 'invalid-word)
-      (let* ((gen        (epistemic-slab-store-next-disk-gen store-dir))
+      (let* ((min-gen    (epistemic-slab-store-next-disk-gen store-dir))
+             (gen        (if (and (fixnum? explicit-gen) (fx>= explicit-gen min-gen))
+                           explicit-gen
+                           min-gen))
              (parity     (fxand gen 1))
              (pay-crc    (crc32c-u8vector payload))
              (pack-hdr   (%encode-pack-header gen cap seal pay-crc))
@@ -576,11 +581,13 @@
                         #t #t (or attempted-any? (fx> corrupt-cnt 0) (fx> stale-cnt 0))
                         stale-cnt corrupt-cnt rebound sentinels))))))))))))
 
-;; Raw-slab cold-start hydration returning verified unboxed `u64vector` words (`cap * 16`)
-;; so any 128B still-slab runtime (e.g. `gambit-emmu-slab`) shares the exact A/B verifier.
-(def (epistemic-slab-store-hydrate-raw (store-dir : :string)
-                                       (live-seal : epistemic-provenance-seal)
-                                       (default-slots : :fixnum))
+;; Enumerate ALL verified A/B raw-slab generations in strict descending generation order
+;; (`max(A, B)` first, then intact alternate `min(A, B)`) so layered packstores with
+;; external sidecars (`EpistemicDecisionPackStore.`) can fall back to the intact older
+;; A/B generation if the newest generation's sidecar is bit-rotted or truncated (`REQ-SCAP-2`).
+;; Returns `(values verified-candidates rejected-stale rejected-corrupt)`.
+(def (epistemic-slab-store-hydrate-raw-candidates (store-dir : :string)
+                                                  (live-seal : epistemic-provenance-seal))
   (let* ((sa (epistemic-slab-store-read-superblock store-dir +superblock-slot-even+))
          (sb (epistemic-slab-store-read-superblock store-dir +superblock-slot-odd+))
          (ordered (if (and (slab-superblock-info-valid? sb)
@@ -594,21 +601,20 @@
     (let lp ((rest ordered)
              (stale-cnt 0)
              (corrupt-cnt init-corrupt)
-             (attempted-any? #f))
+             (attempted-any? #f)
+             (acc '()))
       (if (null? rest)
-        (make-slab-raw-hydrate-result
-          #f default-slots 0 #t #f
-          (or (fx> stale-cnt 0) (fx> corrupt-cnt 0))
-          stale-cnt corrupt-cnt)
+        (values (reverse acc) stale-cnt corrupt-cnt)
         (let ((cand (car rest)))
           (if (not (slab-superblock-info-valid? cand))
-            (lp (cdr rest) stale-cnt corrupt-cnt (or attempted-any? (slab-superblock-info-corrupted? cand)))
+            (lp (cdr rest) stale-cnt corrupt-cnt
+                (or attempted-any? (slab-superblock-info-corrupted? cand)) acc)
             (if (not (epistemic-provenance-seal-equal?
                        (slab-superblock-info-seal cand) live-seal))
-              (lp (cdr rest) (fx+ stale-cnt 1) corrupt-cnt #t)
+              (lp (cdr rest) (fx+ stale-cnt 1) corrupt-cnt #t acc)
               (let-values (((ok? pack-buf) (%verify-and-read-pack store-dir cand live-seal)))
                 (if (not ok?)
-                  (lp (cdr rest) stale-cnt (fx+ corrupt-cnt 1) #t)
+                  (lp (cdr rest) stale-cnt (fx+ corrupt-cnt 1) #t acc)
                   (let* ((cap     (slab-superblock-info-capacity-slots cand))
                          (pay-off (slab-superblock-info-payload-offset cand))
                          (n-w     (fx* cap +words-per-cell+))
@@ -617,10 +623,26 @@
                       (when (fx< i n-w)
                         (##u64vector-set! out-w i (%get-u64-le pack-buf (fx+ pay-off (fx* i 8))))
                         (lp-w (fx+ i 1))))
-                    (make-slab-raw-hydrate-result
-                      out-w cap (slab-superblock-info-generation cand)
-                      #t #t (or attempted-any? (fx> corrupt-cnt 0) (fx> stale-cnt 0))
-                      stale-cnt corrupt-cnt)))))))))))
+                    (lp (cdr rest) stale-cnt corrupt-cnt #t
+                        (cons (make-slab-raw-hydrate-result
+                                out-w cap (slab-superblock-info-generation cand)
+                                #t #t (or attempted-any? (fx> corrupt-cnt 0) (fx> stale-cnt 0))
+                                stale-cnt corrupt-cnt)
+                              acc))))))))))))
+
+;; Raw-slab cold-start hydration returning the highest verified unboxed `u64vector` words (`cap * 16`)
+;; so any 128B still-slab runtime (e.g. `gambit-emmu-slab`) shares the exact A/B verifier.
+(def (epistemic-slab-store-hydrate-raw (store-dir : :string)
+                                       (live-seal : epistemic-provenance-seal)
+                                       (default-slots : :fixnum))
+  (let-values (((cands stale-cnt corrupt-cnt)
+                (epistemic-slab-store-hydrate-raw-candidates store-dir live-seal)))
+    (if (null? cands)
+      (make-slab-raw-hydrate-result
+        #f default-slots 0 #t #f
+        (or (fx> stale-cnt 0) (fx> corrupt-cnt 0))
+        stale-cnt corrupt-cnt)
+      (car cands))))
 
 ;; ============================================================================
 ;; 5. POO Algorithm Engine Prototype (`Std.Algorithms` Engine #24)
@@ -636,6 +658,7 @@
   read-superblock: epistemic-slab-store-read-superblock
   next-disk-gen: epistemic-slab-store-next-disk-gen
   commit-raw!: epistemic-slab-store-commit-raw!
+  hydrate-raw-candidates: epistemic-slab-store-hydrate-raw-candidates
   hydrate-raw: epistemic-slab-store-hydrate-raw
   commit!: epistemic-slab-store-commit!
   hydrate: epistemic-slab-store-hydrate)
