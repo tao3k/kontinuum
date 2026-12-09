@@ -37,6 +37,8 @@
                  c4-ascent-analysis-pic-eligible-nodes
                  c4-ascent-analysis-dead-overrides
                  c4-ascent-analysis-edb-fact-count)
+        (only-in :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
+                 delc-session-residency-floor-telemetry)
         (only-in :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
                  +emmu-native-phase-liquid+
                  +emmu-native-phase-symbolic+
@@ -718,7 +720,8 @@
   (using ((pr p :- delc-turn-projection)
           (s pr.session :- delc-graph-session))
     (let ((p6 (delc-compute-pillar6-turn-metrics
-                s.domain-tag s.total-steps (fxmax 1 (hash-length s.nodes)) #t #t)))
+                s.domain-tag s.total-steps (fxmax 1 (hash-length s.nodes)) #t #t))
+          (rf (delc-session-residency-floor-telemetry)))
       (hash ("uses_1d_radix_prefix" #f)
             ("hmac_domain_isolated" #t)
           ("arena_planes_disjoint" (fx= (emmu-planes-disjoint-native s.arena) 1))
@@ -767,5 +770,8 @@
           ("pillar6_wire_bytes" (cdr (assq 'pillar6_wire_bytes p6)))
           ("pillar6_kdf_kat_ok" (cdr (assq 'pillar6_kdf_kat_ok p6)))
           ("pillar6_sink_tail_ratio" (cdr (assq 'pillar6_sink_tail_ratio p6)))
+          ("residency_floor_effective_mib" (cdr (assq 'effective-floor-mib rf)))
+          ("residency_floor_conserved" (cdr (assq 'conserved? rf)))
+          ("residency_floor_pressure" (symbol->string (cdr (assq 'pressure rf))))
           ("nsr_silent_steps" s.silent-steps)
           ("total_steps" s.total-steps)))))

@@ -19,11 +19,12 @@
     (if (file-exists? d) d (path-normalize (path-expand "../runtime" gp)))))
 
 (def %exe-cc-opts
-  (string-append "-I" (path-expand "csrc/include" %repo-root) " -D___SINGLE_HOST_LIMIT=512"))
+  (string-append "-I" (path-expand "csrc/include" %repo-root) " -D___SINGLE_HOST_LIMIT=512"
+                 (cond-expand (darwin " -fno-asynchronous-unwind-tables -fno-unwind-tables -Wno-disabled-optimization") (else ""))))
 
 (def %exe-ld-opts
   (string-append "-L" %runtime-dir " -lkontinuum_substrate"
-                 (cond-expand (darwin " -Wl,-rpath,@loader_path/../runtime")
+                 (cond-expand (darwin " -Wl,-rpath,@loader_path/../runtime -Wl,-no_compact_unwind")
                               (else   " -Wl,-rpath,$ORIGIN/../runtime"))))
 
 (.def Build

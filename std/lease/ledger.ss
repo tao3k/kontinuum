@@ -190,29 +190,28 @@
 
 (def (%s64vec-add! (dst : :s64vector) (delta : :s64vector))
   (let ((n (s64vector-length dst)))
-    (let lp ((i 0))
-      (when (fx< i n)
-        (s64vector-set! dst i (+ (s64vector-ref dst i) (s64vector-ref delta i)))
-        (lp (fx+ i 1))))))
-
+    (let lp ((i 0)) (when (fx< i n) (s64vector-set! dst i (+ (s64vector-ref dst i) (s64vector-ref delta i))) (lp (fx+ i 1))))))
 (def (%s64vec-sub! (dst : :s64vector) (delta : :s64vector))
   (let ((n (s64vector-length dst)))
-    (let lp ((i 0))
-      (when (fx< i n)
-        (s64vector-set! dst i (- (s64vector-ref dst i) (s64vector-ref delta i)))
-        (lp (fx+ i 1))))))
-
+    (let lp ((i 0)) (when (fx< i n) (s64vector-set! dst i (- (s64vector-ref dst i) (s64vector-ref delta i))) (lp (fx+ i 1))))))
 (def (%s64vec-zero! (dst : :s64vector))
   (let ((n (s64vector-length dst)))
     (let lp ((i 0)) (when (fx< i n) (s64vector-set! dst i 0) (lp (fx+ i 1))))))
-
 (def (%s64vec-clamp (req : :s64vector) (cap : :s64vector))
   (let* ((n (s64vector-length cap)) (out (make-s64vector n 0)))
-    (let lp ((i 0))
-      (when (fx< i n)
-        (s64vector-set! out i (max 0 (min (s64vector-ref req i) (s64vector-ref cap i))))
-        (lp (fx+ i 1))))
+    (let lp ((i 0)) (when (fx< i n) (s64vector-set! out i (max 0 (min (s64vector-ref req i) (s64vector-ref cap i)))) (lp (fx+ i 1))))
     out))
+(def (%s64vec-nonzero? (v : :s64vector)) => :boolean
+  (let ((n (s64vector-length v)))
+    (let lp ((i 0)) (cond ((fx>= i n) #f) ((> (s64vector-ref v i) 0) #t) (else (lp (fx+ i 1)))))))
+(def (%s64vec-max-floor pol-v ctx-v dims)
+  (let ((pf (and pol-v (%try-normalize-resource-vec pol-v dims)))
+        (cf (and ctx-v (%try-normalize-resource-vec ctx-v dims))))
+    (cond ((and pf cf)
+           (let ((out (make-s64vector dims 0)))
+             (let lp ((i 0)) (when (fx< i dims) (s64vector-set! out i (max (s64vector-ref pf i) (s64vector-ref cf i))) (lp (fx+ i 1))))
+             out))
+          (pf pf) (cf cf) (else #f))))
 
 (def (%ctx-ref ctx key default)
   (cond ((object? ctx) (if (.slot? ctx key) (.ref ctx key) default))
@@ -335,15 +334,18 @@
   implementation-name: 'os-headroom-and-pressure-circuit-breaker-policy
   policy-name: 'headroom-protected
   reject-critical-pressure?: #t
+  allow-critical-exempt?: #f
   headroom-floor-vec: #f)
 
 (.defmethod (lease-admissible? (policy (prototype HeadroomProtectedLeasePolicy.)) ledger req-vec ctx)
   (qualifier (contract-and))
   (let* ((pressure (%ctx-ref ctx 'pressure-level 'nominal))
-         (exempt?  (%ctx-ref ctx 'exempt-critical? #f))
-         (floor-v  (or (%ctx-ref ctx 'headroom-floor-vec #f)
-                       (.@ policy headroom-floor-vec)))
+         (exempt?  (and (.@ policy allow-critical-exempt?)
+                        (%ctx-ref ctx 'exempt-critical? #f)))
          (dims     (resource-lease-ledger-dims ledger))
+         (floor-v  (%s64vec-max-floor (.@ policy headroom-floor-vec)
+                                      (%ctx-ref ctx 'headroom-floor-vec #f)
+                                      dims))
          (rv       (if (s64vector? req-vec) req-vec (%try-normalize-resource-vec req-vec dims))))
     (and rv
          (or (not (.@ policy reject-critical-pressure?))
@@ -354,10 +356,12 @@
 (.defmethod (lease-diagnostics (policy (prototype HeadroomProtectedLeasePolicy.)) ledger req-vec ctx)
   (qualifier policy-append)
   (let* ((pressure (%ctx-ref ctx 'pressure-level 'nominal))
-         (exempt?  (%ctx-ref ctx 'exempt-critical? #f))
-         (floor-v  (or (%ctx-ref ctx 'headroom-floor-vec #f)
-                       (.@ policy headroom-floor-vec)))
+         (exempt?  (and (.@ policy allow-critical-exempt?)
+                        (%ctx-ref ctx 'exempt-critical? #f)))
          (dims     (resource-lease-ledger-dims ledger))
+         (floor-v  (%s64vec-max-floor (.@ policy headroom-floor-vec)
+                                      (%ctx-ref ctx 'headroom-floor-vec #f)
+                                      dims))
          (rv       (if (s64vector? req-vec) req-vec (%try-normalize-resource-vec req-vec dims)))
          (out      '()))
     (when (and (.@ policy reject-critical-pressure?)
@@ -470,11 +474,13 @@
   (atomic-fxbox-ref (resource-lease-ledger-epoch-box lg) (memory-order acquire)))
 
 (def (lease-ledger-bump-epoch! (lg : resource-lease-ledger)) => :fixnum
-  (let ((next (fx+ (atomic-fxbox-fetch-add! (resource-lease-ledger-epoch-box lg)
-                                            1 (memory-order acquire-release))
-                   1)))
-    (lease-stat-slot-epoch-bumps-add! (resource-lease-ledger-stat-slab lg) 1)
-    next))
+  (with-spin-lock (resource-lease-ledger-mu lg)
+    (lambda ()
+      (let ((next (fx+ (atomic-fxbox-fetch-add! (resource-lease-ledger-epoch-box lg)
+                                                1 (memory-order acquire-release))
+                       1)))
+        (lease-stat-slot-epoch-bumps-add! (resource-lease-ledger-stat-slab lg) 1)
+        next))))
 
 (def (%ledger-conserved-unlocked? (lg : resource-lease-ledger)) => :boolean
   (let* ((dims   (resource-lease-ledger-dims lg))
@@ -626,6 +632,7 @@
                               (and (not reclaim-vec) (lease-reclaim-vector pol h))))
                    (clamped (and raw-r (%s64vec-clamp raw-r (lease-handle-held-vec h)))))
               (if (and clamped
+                       (%s64vec-nonzero? clamped)
                        (fx= (atomic-fxbox-compare-and-swap!
                               (lease-handle-state-box h)
                               +lease-state-active+ +lease-state-hibernated+
@@ -656,7 +663,10 @@
                         (lease-handle-hibernated? h)))
             #f
             (let* ((need (lease-handle-reclaim-vec h))
-                   (ctx  (%augment-ctx-epoch policy-ctx (lease-handle-epoch h))))
+                   (ctx0 (%augment-ctx-epoch policy-ctx (lease-handle-epoch h)))
+                   (ctx  (if (list? ctx0)
+                           (cons (cons 'rehydrate-handle h) ctx0)
+                           (list (cons 'rehydrate-handle h)))))
               (if (and (%policy-admissible-fast? pol lg need ctx)
                        (fx= (atomic-fxbox-compare-and-swap!
                               (lease-handle-state-box h)

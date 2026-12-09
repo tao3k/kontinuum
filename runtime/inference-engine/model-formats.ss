@@ -331,7 +331,7 @@
                                 (max 16 (hash-ref meta "kontinuum.mla_kv_lora_rank" 32))
                                 (max 8  (hash-ref meta "kontinuum.mla_qk_nope_dim" 16))
                                 (max 8  (hash-ref meta "kontinuum.mla_qk_rope_dim" 16))
-                                nexp topk moed shd vsz tpb 1))
+                                nexp topk moed shd vsz tpb -1))
                              ((fx= sk +state-ssm-snapshot+)
                               (model-create-hybrid-ssm nl hdim nh nkv has-qkn
                                 (max 1 (hash-ref meta "kontinuum.ssm_n_heads" nh))
@@ -339,11 +339,11 @@
                                 (max 8 (hash-ref meta "kontinuum.ssm_head_v_dim" (quotient hdim nh)))
                                 (max 1 (hash-ref meta "kontinuum.ssm_conv_kernel" 4))
                                 (hash-ref meta "kontinuum.layer_schedule" "SSSG")
-                                nexp topk moed shd vsz tpb 1))
+                                nexp topk moed shd vsz tpb -1))
                              ((> nexp 0)
-                              (model-create-gqa-moe nl hdim nh nkv has-qkn nexp topk moed shd vsz tpb 1))
+                              (model-create-gqa-moe nl hdim nh nkv has-qkn nexp topk moed shd vsz tpb -1))
                              (else
-                              (model-create nl hdim nh nkv ffn-d vsz tpb 1)))))
+                              (model-create nl hdim nh nkv ffn-d vsz tpb -1)))))
             (when m
               (model-set-prop! m 'weight-dtype wdt)
               (model-set-prop! m 'arch-name arch)
@@ -584,18 +584,18 @@
                            (max 16 (hash-ref cfg "kv_lora_rank" 32))
                            (max 8  (hash-ref cfg "qk_nope_head_dim" 16))
                            (max 8  (hash-ref cfg "qk_rope_head_dim" 16))
-                           nexp topk moed shd vsz tpb 1))
+                           nexp topk moed shd vsz tpb -1))
                         ((fx= sk +state-ssm-snapshot+)
                          (model-create-hybrid-ssm nl hdim nh nkv qkn
                            (max 1 (hash-ref cfg "linear_num_value_heads" nh))
                            (max 8 (hash-ref cfg "linear_key_head_dim" (quotient hdim nh)))
                            (max 8 (hash-ref cfg "linear_value_head_dim" (quotient hdim nh)))
                            (max 1 (hash-ref cfg "linear_conv_kernel_dim" 4))
-                           (hash-ref cfg "kontinuum_layer_schedule" "SSSG") nexp topk moed shd vsz tpb 1))
+                           (hash-ref cfg "kontinuum_layer_schedule" "SSSG") nexp topk moed shd vsz tpb -1))
                         ((> nexp 0)
-                         (model-create-gqa-moe nl hdim nh nkv qkn nexp topk moed shd vsz tpb 1))
+                         (model-create-gqa-moe nl hdim nh nkv qkn nexp topk moed shd vsz tpb -1))
                         (else
-                         (model-create nl hdim nh nkv ffn-d vsz tpb 1)))))
+                         (model-create nl hdim nh nkv ffn-d vsz tpb -1)))))
           (when m
             (model-set-prop! m 'arch-name arch)
             (model-set-prop! m 'weight-dtype wdt)

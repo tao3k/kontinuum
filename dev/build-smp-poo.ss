@@ -52,16 +52,18 @@
     "table/rationaldict" "table" "trie" "type"))
 
 (def (mk-poo-spec m)
-  (let ((cc "-O1 -D___SINGLE_HOST_LIMIT=512"))
+  (let ((cc (cond-expand (darwin "-O1 -D___SINGLE_HOST_LIMIT=512 -fno-asynchronous-unwind-tables -fno-unwind-tables -Wno-disabled-optimization")
+                         (else   "-O1 -D___SINGLE_HOST_LIMIT=512")))
+        (ld (cond-expand (darwin '("-ld-options" "-Wl,-no_compact_unwind")) (else '()))))
     (cond
      ((or (string=? m "io") (string=? m "object/slot-layout"))
-      `(gxc: ,m "-cc-options" ,cc ,@(include-gambit-sharp)))
+      `(gxc: ,m "-cc-options" ,cc ,@ld ,@(include-gambit-sharp)))
      ((string=? m "number/finite-field")
       (cond-expand
-       (darwin `(gxc: ,m "-cc-options" ,cc "-ld-options" "-Wl,-undefined,dynamic_lookup"))
+       (darwin `(gxc: ,m "-cc-options" ,cc "-ld-options" "-Wl,-undefined,dynamic_lookup -Wl,-no_compact_unwind"))
        (else `(gxc: ,m "-cc-options" ,cc))))
      (else
-      `(gxc: ,m "-cc-options" ,cc)))))
+      `(gxc: ,m "-cc-options" ,cc ,@ld)))))
 
 (def (main srcdir libdir)
   (let* ((existing (filter (lambda (m) (file-exists? (string-append srcdir "/" m ".ss")))

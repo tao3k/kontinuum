@@ -94,18 +94,22 @@
 ;; Byte-level LE FNV-1a helpers (`fnv64-mix-u16-le`, `fnv64-mix-u32-le`,
 ;; `fnv64-f32vector`) re-exported directly from `std/ops/binary-cursor-ops`.
 
-;; Deterministic SplitMix64 seeded f32vector delegating to `std/ops/hash-ops::splitmix64-step`
+;; Deterministic SplitMix64 seeded f32vector delegating to `std/ops/hash-ops::splitmix64-step`.
+;; When `rng-box` holds `< 0` (disk checkpoint load path), skip wasted PRNG work via C `calloc`.
 (def (alloc-seeded-f32 count scale rng-box)
-  (let ((out (make-f32vector count 0.0))
-        (sc  (exact->inexact scale)))
-    (let lp ((i 0) (st (unbox rng-box)))
-      (if (fx>= i count)
-        (begin (set-box! rng-box st) out)
-        (let-values (((val nxt) (splitmix64-step st)))
-          (let* ((r (arithmetic-shift val -40))
-                 (u (fl- (fl* (fl/ (exact->inexact r) 16777216.0) 2.0) 1.0)))
-            (f32vector-set! out i (fl* u sc))
-            (lp (fx+ i 1) nxt)))))))
+  (let ((st0 (unbox rng-box)))
+    (if (and (fixnum? st0) (fx< st0 0))
+      (make-f32vector count 0.0)
+      (let ((out (make-f32vector count 0.0))
+            (sc  (exact->inexact scale)))
+        (let lp ((i 0) (st st0))
+          (if (fx>= i count)
+            (begin (set-box! rng-box st) out)
+            (let-values (((val nxt) (splitmix64-step st)))
+              (let* ((r (arithmetic-shift val -40))
+                     (u (fl- (fl* (fl/ (exact->inexact r) 16777216.0) 2.0) 1.0)))
+                (f32vector-set! out i (fl* u sc))
+                (lp (fx+ i 1) nxt)))))))))
 
 (def (alloc-ones-f32 count)
   (make-f32vector count 1.0))

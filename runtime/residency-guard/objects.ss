@@ -24,8 +24,10 @@
                  SinglePrimaryMutexLeasePolicy.
                  lease-admissible? lease-admissible?$clos-generic
                  lease-diagnostics lease-diagnostics$clos-generic
+                 lease-reclaim-vector lease-reclaim-vector$clos-generic
                  make-lease-ledger
                  make-lease-telemetry-collector)
+        (only-in :tao3k/kontinuum/std/lease/types lease-handle-held-vec)
         "types.ss")
 
 (export +residency-guard-contract-version+
@@ -110,35 +112,92 @@
              (pct-mib (quotient (+ (* total-ram-mib pct) 99) 100)))
         (max flr pct-mib))))
 
-;; Extend `Std.Lease` `contract-and` admission to enforce auxiliary-model cap
-;; & warn-pressure aux-blocking on 3D residency ledgers `[primaries, aux, mib]`.
-(.defmethod (lease-admissible? (policy (prototype PlatformHeadroomPolicy.)) _ledger req-vec ctx)
+;; Extend `Std.Lease` `contract-and` admission to enforce role attribution,
+;; auxiliary-model cap, warn-pressure aux-blocking, and live-RAM headroom on
+;; residency ledgers `[primaries, aux, mib, ...]`.
+(def (%residency-ctx-ref ctx key default)
+  (let ((p (and (list? ctx) (assq key ctx))))
+    (if p (cdr p) default)))
+
+(.defmethod (lease-admissible? (policy (prototype PlatformHeadroomPolicy.)) ledger req-vec ctx)
   (qualifier (contract-and))
   (if (and (s64vector? req-vec) (fx>= (s64vector-length req-vec) 3))
-    (let* ((aux-req   (s64vector-ref req-vec 1))
+    (let* ((prim-req  (s64vector-ref req-vec 0))
+           (aux-req   (s64vector-ref req-vec 1))
            (mib-req   (s64vector-ref req-vec 2))
-           (pressure  (let ((p (and (list? ctx) (assq 'pressure-level ctx))))
-                        (if p (cdr p) 'nominal)))
-           (aux-cap   (.@ policy default-aux-cap-mib)))
-      (and (or (<= aux-req 0) (not (eq? pressure 'warn)))
-           (or (<= aux-req 0) (<= mib-req aux-cap))))
+           (pressure  (%residency-ctx-ref ctx 'pressure-level 'nominal))
+           (res-kind  (%residency-ctx-ref ctx 'residency-kind #f))
+           (reh-h     (%residency-ctx-ref ctx 'rehydrate-handle #f))
+           (reh-aux?  (and reh-h (> (s64vector-ref (lease-handle-held-vec reh-h) 1) 0)))
+           (live-av   (%residency-ctx-ref ctx 'live-avail-mib #f))
+           (aux-cap   (.@ policy default-aux-cap-mib))
+           (fl-vec    (.@ policy headroom-floor-vec))
+           (os-rsv    (cond
+                        ((and (.slot? policy 'os-reserve-mib) (> (.ref policy 'os-reserve-mib) 0))
+                         (.ref policy 'os-reserve-mib))
+                        ((and (list? fl-vec) (>= (length fl-vec) 3)) (list-ref fl-vec 2))
+                        (else 0)))
+           (valid-role? (cond
+                          ((and (> prim-req 0) (> aux-req 0)) #f)
+                          ((or (> prim-req 0) (> aux-req 0) reh-h) #t)
+                          ((and (memq res-kind '(weight-spine layer-slice delc-kv scratch))
+                                (> mib-req 0)) #t)
+                          (else (= mib-req 0))))
+           (eff-aux?  (or (> aux-req 0) reh-aux?))
+           (live-ok?  (or (not (and (exact-integer? live-av) (> mib-req 0) (> os-rsv 0)))
+                          (live-available-ram-admit? mib-req live-av os-rsv pressure))))
+      (and valid-role?
+           live-ok?
+           (or (not eff-aux?) (not (eq? pressure 'warn)))
+           (or (not eff-aux?) (<= mib-req aux-cap))))
     #t))
 
-(.defmethod (lease-diagnostics (policy (prototype PlatformHeadroomPolicy.)) _ledger req-vec ctx)
+(.defmethod (lease-diagnostics (policy (prototype PlatformHeadroomPolicy.)) ledger req-vec ctx)
   (qualifier policy-append)
   (if (and (s64vector? req-vec) (fx>= (s64vector-length req-vec) 3))
-    (let* ((aux-req   (s64vector-ref req-vec 1))
+    (let* ((prim-req  (s64vector-ref req-vec 0))
+           (aux-req   (s64vector-ref req-vec 1))
            (mib-req   (s64vector-ref req-vec 2))
-           (pressure  (let ((p (and (list? ctx) (assq 'pressure-level ctx))))
-                        (if p (cdr p) 'nominal)))
+           (pressure  (%residency-ctx-ref ctx 'pressure-level 'nominal))
+           (res-kind  (%residency-ctx-ref ctx 'residency-kind #f))
+           (reh-h     (%residency-ctx-ref ctx 'rehydrate-handle #f))
+           (reh-aux?  (and reh-h (> (s64vector-ref (lease-handle-held-vec reh-h) 1) 0)))
+           (eff-aux?  (or (> aux-req 0) reh-aux?))
+           (live-av   (%residency-ctx-ref ctx 'live-avail-mib #f))
            (aux-cap   (.@ policy default-aux-cap-mib))
+           (fl-vec    (.@ policy headroom-floor-vec))
+           (os-rsv    (cond
+                        ((and (.slot? policy 'os-reserve-mib) (> (.ref policy 'os-reserve-mib) 0))
+                         (.ref policy 'os-reserve-mib))
+                        ((and (list? fl-vec) (>= (length fl-vec) 3)) (list-ref fl-vec 2))
+                        (else 0)))
            (out       '()))
-      (when (and (> aux-req 0) (eq? pressure 'warn))
+      (when (and (> prim-req 0) (> aux-req 0))
+        (set! out (cons (cons 'ambiguous-multi-role-request #t) out)))
+      (when (and (= prim-req 0) (= aux-req 0) (not reh-h) (> mib-req 0)
+                 (not (memq res-kind '(weight-spine layer-slice delc-kv scratch))))
+        (set! out (cons (cons 'unattributed-residency-role mib-req) out)))
+      (when (and (exact-integer? live-av) (> mib-req 0) (> os-rsv 0)
+                 (not (live-available-ram-admit? mib-req live-av os-rsv pressure)))
+        (set! out (cons (cons 'live-ram-headroom-breached live-av) out)))
+      (when (and eff-aux? (eq? pressure 'warn))
         (set! out (cons (cons 'os-pressure-warn-deny-aux pressure) out)))
-      (when (and (> aux-req 0) (> mib-req aux-cap))
+      (when (and eff-aux? (> mib-req aux-cap))
         (set! out (cons (cons 'aux-cap-exceeded aux-cap) out)))
       out)
     '()))
+
+;; RT-11a: Hibernating a residency lease reclaims memory dimensions `[2..n-1]`
+;; ONLY while retaining `[primaries (0), aux (1)]` role mutex ownership!
+(.defmethod (lease-reclaim-vector (_policy (prototype PlatformHeadroomPolicy.)) handle)
+  (let* ((held (lease-handle-held-vec handle))
+         (n    (s64vector-length held))
+         (out  (make-s64vector n 0)))
+    (let lp ((i 2))
+      (when (fx< i n)
+        (s64vector-set! out i (s64vector-ref held i))
+        (lp (fx+ i 1))))
+    out))
 
 ;;; Desktop unified-memory policy (e.g., macOS 32 GiB desktop):
 ;;; Reserves >= 30% (and at least 10 GiB on 32 GiB systems) strictly for the OS,
@@ -257,6 +316,12 @@
   (unless (and (> total-ram-mib 0) (element? PlatformHeadroomPolicyContract policy))
     (error "make-residency-lease-ledger: invalid RAM or policy" total-ram-mib policy))
   (let* ((res-mib (.call PlatformHeadroomPolicy. .compute-os-reserve-mib policy total-ram-mib))
+         (budget  (- total-ram-mib res-mib))
+         (_       (unless (and (> budget 0)
+                               (>= (* res-mib 100) (* total-ram-mib 25))
+                               (= (.@ policy max-active-primaries) 1))
+                    (error "make-residency-lease-ledger: insufficient OS headroom or invalid mutex"
+                           total-ram-mib res-mib policy)))
          (pol-with-floor (.mix (.o headroom-floor-vec: (list 0 0 res-mib)
                                    max-primaries: (.@ policy max-active-primaries))
                                policy)))

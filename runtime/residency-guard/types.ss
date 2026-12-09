@@ -35,9 +35,13 @@
                desktop-unified: [PlatformHeadroomPolicyRecord]
                server-discrete-vram: [PlatformHeadroomPolicyRecord]
                edge-constrained: [PlatformHeadroomPolicyRecord]
+               memory-floor-policy: [PlatformHeadroomPolicyRecord]
+               five-gib-floor: [PlatformHeadroomPolicyRecord]
+               co-residency-floor: [PlatformHeadroomPolicyRecord]
                tdp-envelope: [Object]
                desktop-tdp-efficiency: [Object]
-               guard: [Object])
+               guard: [Object]
+               floor-engine: [Object])
        identity: 'kontinuum.residency-guard.prototypes
        sealed: #t))
 
@@ -60,6 +64,9 @@
                apply-os-pressure-sample: [(.cc Function. inputs: [StructRecordType Integer] outputs: [StructRecordType])]
                select-tdp-paced-qos-tier: [(.cc Function. inputs: [Integer Integer] optional: [Object] outputs: [Symbol])]
                live-available-ram-admit?: [(.cc Function. inputs: [Integer Integer Integer Symbol] outputs: [Bool])]
+               make-memory-floor-governor: [(.cc Function. inputs: [Integer] optional: [PlatformHeadroomPolicyRecord] outputs: [StructRecordType])]
+               floor-governor-admit-model!: [(.cc Function. inputs: [StructRecordType StructRecordType] outputs: [StructRecordType])]
+               floor-governor-release-model!: [(.cc Function. inputs: [StructRecordType Symbol] outputs: [Bool])]
                prototypes: [ResidencyGuardPrototypesType]
                contracts: [ResidencyGuardContractsType])
        identity: 'kontinuum.residency-guard.exports

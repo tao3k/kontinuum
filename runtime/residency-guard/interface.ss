@@ -7,7 +7,8 @@
 
 (import (only-in :clan/poo/object .def .o)
         "types.ss"
-        (prefix-in "objects.ss" impl.))
+        (prefix-in "objects.ss" impl.)
+        (prefix-in "memory-floor-governor.ss" floor.))
 
 (export ResidencyGuard)
 
@@ -34,13 +35,20 @@
           apply-os-pressure-sample: impl.apply-os-pressure-sample
           select-tdp-paced-qos-tier: impl.select-tdp-paced-qos-tier
           live-available-ram-admit?: impl.live-available-ram-admit?
+          make-memory-floor-governor: floor.make-memory-floor-governor
+          floor-governor-admit-model!: floor.floor-governor-admit-model!
+          floor-governor-release-model!: floor.floor-governor-release-model!
           prototypes: (.o base-policy: impl.PlatformHeadroomPolicy.
                           desktop-unified: impl.DesktopUnifiedMemoryPolicy.
                           server-discrete-vram: impl.DedicatedVramServerPolicy.
                           edge-constrained: impl.EdgeConstrainedMemoryPolicy.
+                          memory-floor-policy: floor.MemoryFloorPolicy.
+                          five-gib-floor: floor.SingleMachineFiveGigFloorPolicy.
+                          co-residency-floor: floor.SingleMachineCoResidencyFloorPolicy.
                           tdp-envelope: impl.TdpPowerEnvelopePolicy.
                           desktop-tdp-efficiency: impl.DesktopEfficiencyTdpPolicy.
-                          guard: impl.PlatformResidencyGuard.)
+                          guard: impl.PlatformResidencyGuard.
+                          floor-engine: floor.UnifiedMemoryFloorGovernorEngine.)
           contracts: (.o platform-headroom-policy: impl.PlatformHeadroomPolicyContract
                          admission-state: impl.ResidencyAdmissionStateType)))
   features: (.o))

@@ -19,8 +19,10 @@
                                          (string-split (getenv "GERBIL_LOADPATH" "") #\:)))))))
     (or (find file-exists? cands) (car cands))))
 
-(def (%cc) (string-append "-I" (path-expand "csrc/include" %root) " -D___SINGLE_HOST_LIMIT=512"))
-(def (%ld) (string-append "-L" (native-runtime-dir) " -lkontinuum_substrate"))
+(def %darwin-cc (cond-expand (darwin " -fno-asynchronous-unwind-tables -fno-unwind-tables -Wno-disabled-optimization") (else "")))
+(def %darwin-ld (cond-expand (darwin "-Wl,-no_compact_unwind") (else "")))
+(def (%cc) (string-append "-I" (path-expand "csrc/include" %root) " -D___SINGLE_HOST_LIMIT=512" %darwin-cc))
+(def (%ld) (string-append "-L" (native-runtime-dir) " -lkontinuum_substrate" (if (fx> (string-length %darwin-ld) 0) (string-append " " %darwin-ld) "")))
 
 (def (%ffi-row m) `(gxc: ,m "-cc-options" ,(%cc) "-ld-options" ,(%ld)))
 
@@ -34,7 +36,11 @@
                                 mid
                                 (if (member "csrc/ffi" mods) '("csrc/ffi") '()))))))
 
-(def %scheme-cc "-D___SINGLE_HOST_LIMIT=512")
+(def %scheme-cc (string-append "-D___SINGLE_HOST_LIMIT=512" %darwin-cc))
+(def (%scheme-row m extra)
+  (if (fx> (string-length %darwin-ld) 0)
+    `(gxc: ,m "-cc-options" ,%scheme-cc "-ld-options" ,%darwin-ld ,@extra)
+    `(gxc: ,m "-cc-options" ,%scheme-cc ,@extra)))
 
 ;; Only `csrc/ffi*` sidecar entries get `-lkontinuum_substrate`; pure Scheme caps GCC single-host
 ;; blocks (`-D___SINGLE_HOST_LIMIT=512`) without C sidecar linkage; `exe:` passes through unchanged.
@@ -45,8 +51,8 @@
                  ((and (pair? e) (memq (car e) '(gxc gxc:)) (string-prefix? "csrc/ffi" (cadr e)))
                   (%ffi-row (cadr e)))
                  ((and (pair? e) (memq (car e) '(gxc gxc:)) (pair? (cdr e)) (string? (cadr e)))
-                  `(gxc: ,(cadr e) "-cc-options" ,%scheme-cc ,@(cddr e)))
+                  (%scheme-row (cadr e) (cddr e)))
                  ((string? e)
-                  `(gxc: ,e "-cc-options" ,%scheme-cc))
+                  (%scheme-row e '()))
                  (else e)))
               raw))

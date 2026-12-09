@@ -309,6 +309,52 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             ((sinkTailTotalPages * 100) >= (sinkTailRetainedPages * 395));
     }
 
+    requirement def <'REQ-DELC-11'> SingleMachineLowMemoryFloorResidencyRequirement {
+        doc /* Unified Single-Machine Low-Memory Floor Residency & Red-Team Closures (RT-10..RT-14):
+             * (1) RT-10: Std.Lease headroom floor is strictly monotone-tightening (`max(policy, ctx)`),
+             *     critical pressure circuit-breaker cannot be bypassed by untrusted ctx, zero-role
+             *     ghost allocations `[0,0,mib>0]` are blocked, and `bump-epoch!` is lock-serialized.
+             * (2) RT-11: Residency hibernate reclaims memory dims only while preserving role mutex slots,
+             *     and zero-reclaim hibernation is rejected fail-closed.
+             * (3) RT-12: `lazy-model-attach-ctx` fails closed when `floor+eb > usable`, negative
+             *     overclock deltas are rejected, and shedding lane 0 evicts `hot-pool-slabs` in lockstep.
+             * (4) RT-13: Shrinking `rolling-cold-layers` clears stale `reclaimable-cold-mb`, and
+             *     hot-swapped envelope watermarks are strictly ordered `50 <= soft < hard < crit <= 100`.
+             * (5) RT-14: Unified 7D conserved `MemoryFloorGovernor` enforces `resident <= effFloor`,
+             *     anti-pinning-deadlock reserve (`pinned + minScratch <= effFloor`), 4-stage reclaim
+             *     ladder, and live-RAM co-residency gating before admitting any primary/aux role. */
+    }
+
+    calc def SingleMachineMemoryFloorResidencySafe {
+        in monotoneHeadroomAndCritSafe : Boolean;
+        in roleAttributionAndEpochSafe : Boolean;
+        in hibernateRoleMutexPreserved : Boolean;
+        in lazyFloorAndHotPoolSyncSafe : Boolean;
+        in nonStickyColdAndWatermarkSafe : Boolean;
+        in residentTotalMib : Integer;
+        in effFloorMib : Integer;
+        in pinnedMib : Integer;
+        in minScratchMib : Integer;
+        in liveAvailMib : Integer;
+        in osReserveMib : Integer;
+        in activePrimaries : Integer;
+        in activeAux : Integer;
+        return ok : Boolean =
+            monotoneHeadroomAndCritSafe and
+            roleAttributionAndEpochSafe and
+            hibernateRoleMutexPreserved and
+            lazyFloorAndHotPoolSyncSafe and
+            nonStickyColdAndWatermarkSafe and
+            (residentTotalMib >= 0) and
+            (residentTotalMib <= effFloorMib) and
+            (pinnedMib >= 0) and
+            (minScratchMib > 0) and
+            (pinnedMib + minScratchMib <= effFloorMib) and
+            (liveAvailMib >= osReserveMib) and
+            (activePrimaries >= 0 and activePrimaries <= 1) and
+            (activeAux >= 0 and activeAux <= 1);
+    }
+
     // =========================================================================
     // Strict Positive + Adversarial Negative Audit Suite
     // =========================================================================
@@ -339,6 +385,8 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             CoreEngineRedTeamAndPillar35Safe(false, false, false, false, false, false, false, true, true, true, 3);
         attribute p10ServerRedTeamAndPillar6 : Boolean =
             ServerRedTeamAndPillar6Safe(true, true, true, true, true, 284, true, 4, 20, 128, 32);
+        attribute p11MemoryFloorResidency : Boolean =
+            SingleMachineMemoryFloorResidencySafe(true, true, true, true, true, 4608, 5120, 3584, 256, 15872, 10159, 1, 1);
 
         // Adversarial negative witnesses (MUST REJECT 1D Radix, keyword hardcoding, & Red-Team exploits!)
         attribute n1Reject1DRadix : Boolean =
@@ -375,12 +423,16 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             not ServerRedTeamAndPillar6Safe(false, false, true, true, true, 284, true, 4, 20, 128, 32);
         attribute n17RejectNon284bOrOverburnedGraft : Boolean =
             not ServerRedTeamAndPillar6Safe(true, true, true, true, true, 280, true, 25, 20, 128, 32);
+        attribute n18RejectHeadroomSpoofOrHotPoolDoubleCommit : Boolean =
+            not SingleMachineMemoryFloorResidencySafe(false, true, true, false, true, 4608, 5120, 3584, 256, 15872, 10159, 1, 1);
+        attribute n19RejectPinningDeadlockOrFloorOverflow : Boolean =
+            not SingleMachineMemoryFloorResidencySafe(true, true, true, true, true, 5400, 5120, 4950, 256, 9000, 10159, 1, 1);
 
         return passed : Boolean =
             p1GraphNoRadix and p2AstBridge and p3Superposition and p3DriftRepair and
             p4SymbolicEscape and p5PostBandwidth and p6ZeroTrustCapsule and
             p7RedTeamHardened and p8ZeroKeywordEndorsed and p8ZeroKeywordLowMarginBlocked and
-            p9CoreRedTeamAndPillar35 and p10ServerRedTeamAndPillar6 and
+            p9CoreRedTeamAndPillar35 and p10ServerRedTeamAndPillar6 and p11MemoryFloorResidency and
             n1Reject1DRadix and n2RejectFullCascadeFlush and n3RejectExcessBridge and
             n4RejectUnrepairedDrift and n5RejectNonZeroSymbolicFlops and
             n6RejectTokenExhaustZeroEntropy and n7RejectCrossTenantAlias and
@@ -388,6 +440,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             n10RejectHardcodedKeywords and n11RejectLowMarginSpoofMutation and
             n12RejectSketchLeakOrQuarantineRecall and n13RejectGdnAbaOrIntentOpenBypass and
             n14RejectDiamondOverInvalidation and n15RejectConflictWithoutBase35bEscape and
-            n16RejectInvertedKdtOrForeignProfile and n17RejectNon284bOrOverburnedGraft;
+            n16RejectInvertedKdtOrForeignProfile and n17RejectNon284bOrOverburnedGraft and
+            n18RejectHeadroomSpoofOrHotPoolDoubleCommit and n19RejectPinningDeadlockOrFloorOverflow;
     }
 }

@@ -54,6 +54,7 @@
         memory-governor-rolling-cold-layers
         memory-governor-reclaimable-cold-mb
         memory-governor-record-reclaimable-cold-bytes!
+        memory-governor-set-reclaimable-cold-bytes!
         memory-governor-admit-allowed?
         memory-governor-set-test-probe!
         memory-governor-tick!
@@ -148,6 +149,8 @@
   (void))
 
 ;;; Atomically apply a POO-compiled `memory-envelope-desc` (startup or live hot-swap).
+;;; RT-13a/b: Strictly clamps `50 <= soft < hard < crit <= 100` AND clears stale
+;;; `reclaimable-cold-mb` whenever `rolling-cold-layers` shrinks (fail-closed!).
 (def (apply-memory-envelope-policy! (env : memory-envelope-desc))
   => :void
   (using (e env :- memory-envelope-desc)
@@ -156,26 +159,30 @@
            (old-h  (atomic-fxbox-ref %gov-hard-pct (memory-order acquire)))
            (old-c  (atomic-fxbox-ref %gov-crit-pct (memory-order acquire)))
            (old-rc (atomic-fxbox-ref %gov-rolling-layers (memory-order acquire)))
-           (new-b  (fxmax 0 e.max-unified-mb)))
+           (new-b  (fxmax 0 e.max-unified-mb))
+           (eff-s  (fxmax 50 (fxmin 95 e.soft-pct)))
+           (eff-h  (fxmax (fx+ eff-s 1) (fxmin 98 e.hard-pct)))
+           (eff-c  (fxmax (fx+ eff-h 1) (fxmin 100 e.crit-pct)))
+           (eff-pm (fxmax 10 (fxmin 5000 e.probe-interval-ms))))
       (atomic-fxbox-set! %gov-budget-mb new-b (memory-order release))
-      (atomic-fxbox-set! %gov-soft-pct e.soft-pct (memory-order release))
-      (atomic-fxbox-set! %gov-hard-pct e.hard-pct (memory-order release))
-      (atomic-fxbox-set! %gov-crit-pct e.crit-pct (memory-order release))
-      (atomic-fxbox-set! %gov-probe-ms e.probe-interval-ms (memory-order release))
+      (atomic-fxbox-set! %gov-soft-pct eff-s (memory-order release))
+      (atomic-fxbox-set! %gov-hard-pct eff-h (memory-order release))
+      (atomic-fxbox-set! %gov-crit-pct eff-c (memory-order release))
+      (atomic-fxbox-set! %gov-probe-ms eff-pm (memory-order release))
       (atomic-fxbox-set! %gov-preempt-hard (if e.preempt-on-hard? 1 0) (memory-order release))
-      (when (fx<= e.max-unified-mb 0)
-        (atomic-fxbox-set! %gov-analytic-floor 0 (memory-order release)))
+      (when (or (fx<= e.max-unified-mb 0) (fx< e.rolling-cold-layers old-rc))
+        (atomic-fxbox-set! %gov-analytic-floor (fxmax 0 e.rolling-cold-layers) (memory-order release)))
       (let* ((afloor (if (fx> e.max-unified-mb 0)
                        (atomic-fxbox-ref %gov-analytic-floor (memory-order acquire))
                        0))
              (rc     (fxmax afloor (fxmax 0 e.rolling-cold-layers))))
         (atomic-fxbox-set! %gov-rolling-layers rc (memory-order release))
-        (when (fx<= rc 0)
+        (when (or (fx<= rc 0) (fx< rc old-rc))
           (atomic-fxbox-set! %gov-reclaim-cold 0 (memory-order release)))
         (when (or (not (fx= new-b old-b))
-                  (not (fx= e.soft-pct old-s))
-                  (not (fx= e.hard-pct old-h))
-                  (not (fx= e.crit-pct old-c))
+                  (not (fx= eff-s old-s))
+                  (not (fx= eff-h old-h))
+                  (not (fx= eff-c old-c))
                   (not (fx= rc old-rc)))
           (set-box! %gov-last-probe-ms 0)))))
   (void))
@@ -214,16 +221,18 @@
 ;;; read by Metal remain reported in `mincore()` on unpressured hosts even after
 ;;; `MADV_DONTNEED`, which would otherwise trigger false HTTP 503 under 4--5 GB
 ;;; 27B budgets. Fail-closed: resets to 0 whenever `rolling-cold-layers <= 0`.
-(def (memory-governor-record-reclaimable-cold-bytes! (bytes : :fixnum))
+;; RT-13a: Non-sticky exact update for verified cold-layer eviction span.
+(def (memory-governor-set-reclaimable-cold-bytes! (bytes : :fixnum))
   => :void
   (let ((rc (atomic-fxbox-ref %gov-rolling-layers (memory-order acquire))))
     (if (or (fx<= rc 0) (fx<= bytes 0))
       (atomic-fxbox-set! %gov-reclaim-cold 0 (memory-order release))
-      (let ((mb   (fxquotient bytes (* 1024 1024)))
-            (prev (atomic-fxbox-ref %gov-reclaim-cold (memory-order acquire))))
-        (when (fx> mb prev)
-          (atomic-fxbox-set! %gov-reclaim-cold mb (memory-order release))))))
+      (atomic-fxbox-set! %gov-reclaim-cold (fxquotient bytes (* 1024 1024)) (memory-order release))))
   (void))
+
+(def (memory-governor-record-reclaimable-cold-bytes! (bytes : :fixnum))
+  => :void
+  (memory-governor-set-reclaimable-cold-bytes! bytes))
 
 (def (memory-governor-admit-allowed?)
   => :boolean

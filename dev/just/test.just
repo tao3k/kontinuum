@@ -51,8 +51,8 @@ verify-script script model_dir=".cache/models/Qwen2.5-3B-Instruct" workers="4": 
     @test -x "{{ smp_gerbil_bin }}/gxc" || { echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; }
     @out="{{ gerbil_path }}/bin/kontinuum-$(basename "{{ script }}" .ss)"; \
     {{ smp_env }} "{{ smp_gerbil_bin }}/gxc" -O -exe -o "$out" \
-      -cc-options "-I{{ justfile_directory() }}/csrc/include -D___SINGLE_HOST_LIMIT=512" \
-      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" "{{ script }}"; \
+      -cc-options "-I{{ justfile_directory() }}/csrc/include -D___SINGLE_HOST_LIMIT=512{{ smp_cc_extra }}" \
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_ld_extra }}" "{{ script }}"; \
     KONTINUUM_SERVE_BIN="{{ gerbil_path }}/bin/kontinuum" KONTINUUM_MODEL_DIR="{{ model_dir }}" "$out" "-:p{{ workers }},max-heap={{ gerbil_max_heap }}"
 
 [group('verification')]

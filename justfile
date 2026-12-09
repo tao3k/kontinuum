@@ -31,7 +31,8 @@ smp_gerbil_path := gerbil_path + "/smp-home"
 smp_lib_dir := gerbil_path + "/smp-lib"
 
 homebrew_openssl := `if command -v brew >/dev/null 2>&1; then brew --prefix openssl@3 2>/dev/null || true; fi`
-darwin_env := if os() == "macos" { "env -u SDKROOT -u DEVELOPER_DIR -u CPATH -u LIBRARY_PATH COMPILER_PATH=/usr/bin CPATH='" + homebrew_openssl + "/include' LIBRARY_PATH='" + homebrew_openssl + "/lib'" } else { "env" }
+darwin_host_macos := if os() == "macos" { `sw_vers -productVersion 2>/dev/null | awk -F. '{print $1".0"}'` } else { "" }
+darwin_env := if os() == "macos" { "env -u SDKROOT -u DEVELOPER_DIR -u CPATH -u LIBRARY_PATH MACOSX_DEPLOYMENT_TARGET='" + darwin_host_macos + "' MACOSX_DEPLOYMENT_TARGET_arm64_apple_darwin='" + darwin_host_macos + "' COMPILER_PATH=/usr/bin CPATH='" + homebrew_openssl + "/include' LIBRARY_PATH='" + homebrew_openssl + "/lib'" } else { "env" }
 
 native_runtime_dir := gerbil_path + "/runtime"
 native_lib_ext := if os() == "macos" { "dylib" } else { "so" }

@@ -371,15 +371,20 @@
                     kv-blk-bytes mmap-bytes rolling-window-layers active-batch-cap))
          (eb      (max 4096 (hash-get rep "per_expert_bytes")))
          (floor-b (hash-get rep "emergent_floor_bytes"))
-         (eff-use (max usable-bytes (+ floor-b eb)))
-         (ne      (max 1 n-experts))
-         (ctx     (lazy-overclock-create n-layers ne eb eff-use floor-b (max 1 cooldown-epochs))))
-    (when ctx
-      (let ((bk (make-lazy-model-backing
-                  gguf-idx n-layers ne n-experts-per-tok
-                  (hash-get rep "total_routed_expert_bytes"))))
-        (lazy-overclock-ctx-backing-set! ctx bk)))
-    ctx))
+         (min-req (+ floor-b eb)))
+    ;; RT-12a: Fail closed whenever a positive hard memory ceiling `usable-bytes`
+    ;; cannot even cover `emergent_floor_bytes + per_expert_bytes` (zero silent inflation!).
+    (if (and (> usable-bytes 0) (> min-req usable-bytes))
+      #f
+      (let* ((eff-use (if (> usable-bytes 0) usable-bytes min-req))
+             (ne      (max 1 n-experts))
+             (ctx     (lazy-overclock-create n-layers ne eb eff-use floor-b (max 1 cooldown-epochs))))
+        (when ctx
+          (let ((bk (make-lazy-model-backing
+                      gguf-idx n-layers ne n-experts-per-tok
+                      (hash-get rep "total_routed_expert_bytes"))))
+            (lazy-overclock-ctx-backing-set! ctx bk)))
+        ctx))))
 
 (def (lazy-model-slot-segment-count ctx (layer : :fixnum) (expert : :fixnum)) => :fixnum
   (let ((bk (and (lazy-overclock-ctx? ctx) (lazy-overclock-ctx-backing ctx))))
@@ -519,7 +524,8 @@
                  (ents  (lazy-overclock-ctx-entries ctx))
                  (hits  (lazy-overclock-ctx-slot-hits ctx))
                  (slabs (lazy-overclock-ctx-hot-pool-slabs ctx))
-                 (acts  0))
+                 (acts  (lazy-overclock-ctx-hot-pool-auto-evicts ctx)))
+            (lazy-overclock-ctx-hot-pool-auto-evicts-set! ctx 0)
             ;; 1. Evict excess promoted hot slabs in descending C4 rank (leaf-first)
             (let evict-lp ()
               (when (fx> (lazy-overclock-ctx-hot-pool-slots ctx) cap)

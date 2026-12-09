@@ -43,6 +43,8 @@
         lazy-overclock-ctx-hot-pool-promotions-set!
         lazy-overclock-ctx-hot-pool-evictions
         lazy-overclock-ctx-hot-pool-evictions-set!
+        lazy-overclock-ctx-hot-pool-auto-evicts
+        lazy-overclock-ctx-hot-pool-auto-evicts-set!
         lazy-overclock-ctx-hot-pool-dispatch-hits
         lazy-overclock-ctx-hot-pool-dispatch-hits-set!
         lazy-pack-word
@@ -124,6 +126,7 @@
    hot-pool-bytes
    hot-pool-promotions
    hot-pool-evictions
+   (hot-pool-auto-evicts   : :fixnum)
    hot-pool-dispatch-hits
    (slot-hits             : :u64vector)
    (hot-pool-slabs        : :vector)
@@ -151,6 +154,41 @@
 (def (%used-headroom (ctx : lazy-overclock-ctx))
   (+ (lazy-overclock-ctx-hot-expert-bytes ctx) (%total-oc-bytes ctx)))
 
+;; RT-12c: Synchronize Tier-1 hot-pool slabs with `oc-lane-bytes[0]` whenever lane 0
+;; is shed so `hot-pool-bytes <= oc-lane-bytes[0]` holds strictly (0 double-commit RAM).
+(def (%evict-excess-hot-pool-locked! (ctx : lazy-overclock-ctx))
+  (let* ((eb    (lazy-overclock-ctx-expert-bytes ctx))
+         (oc0   (u64vector-ref (lazy-overclock-ctx-oc-lane-bytes ctx) 0))
+         (tot   (fx* (lazy-overclock-ctx-n-layers ctx) (lazy-overclock-ctx-n-experts ctx)))
+         (cap   (if (> eb 0) (min tot (quotient oc0 eb)) 0))
+         (ents  (lazy-overclock-ctx-entries ctx))
+         (hits  (lazy-overclock-ctx-slot-hits ctx))
+         (slabs (lazy-overclock-ctx-hot-pool-slabs ctx)))
+    (let lp-ev ()
+      (when (fx> (lazy-overclock-ctx-hot-pool-slots ctx) cap)
+        (let ((vic -1) (best-r -1) (worst-h #xFFFFFFFFFFFFFFFF))
+          (let lp ((i 0 :- :fixnum))
+            (when (fx< i tot)
+              (when (vector-ref slabs i)
+                (let ((r (lazy-unpack-c4-rank (u64vector-ref ents i)))
+                      (h (u64vector-ref hits i)))
+                  (when (or (fx< vic 0)
+                            (fx> r best-r)
+                            (and (fx= r best-r) (< h worst-h)))
+                    (set! vic i) (set! best-r r) (set! worst-h h))))
+              (lp (fx+ i 1))))
+          (when (fx>= vic 0)
+            (vector-set! slabs vic #f)
+            (set! (lazy-overclock-ctx-hot-pool-slots ctx)
+              (fx- (lazy-overclock-ctx-hot-pool-slots ctx) 1))
+            (set! (lazy-overclock-ctx-hot-pool-bytes ctx)
+              (max 0 (- (lazy-overclock-ctx-hot-pool-bytes ctx) eb)))
+            (set! (lazy-overclock-ctx-hot-pool-evictions ctx)
+              (+ (lazy-overclock-ctx-hot-pool-evictions ctx) 1))
+            (set! (lazy-overclock-ctx-hot-pool-auto-evicts ctx)
+              (fx+ (lazy-overclock-ctx-hot-pool-auto-evicts ctx) 1))
+            (lp-ev)))))))
+
 (def (%shed-overclock-locked! (ctx : lazy-overclock-ctx) target-bytes)
   (if (<= target-bytes 0)
     0
@@ -168,6 +206,7 @@
                       (u64vector-set! lanes lane (- cur take))
                       (lp (fx- lane 1) (+ acc take)))))))))
       (when (> freed 0)
+        (%evict-excess-hot-pool-locked! ctx)
         (set! (lazy-overclock-ctx-oc-shed-events ctx)
           (+ (lazy-overclock-ctx-oc-shed-events ctx) 1))
         (set! (lazy-overclock-ctx-oc-shed-bytes ctx)
@@ -178,6 +217,7 @@
                                  expert-bytes usable-bytes floor-bytes cooldown-epochs)
   (let ((total (fx* n-layers n-experts)))
     (if (or (fx<= n-layers 0) (fx<= n-experts 0) (<= expert-bytes 0)
+            (< usable-bytes 0) (< floor-bytes 0) (< cooldown-epochs 1)
             (> floor-bytes usable-bytes) (fx<= total 0) (fx> total 1048576))
       #f
       (let* ((init-word (lazy-pack-word +lazy-cold-mmap+ 0 255 0))
@@ -189,7 +229,7 @@
           (- usable-bytes floor-bytes) cooldown-epochs
           entries 0 +oc-default-lanes+ lanes
           0 0 0 0 1 0 0 0 0 0 0 0 0
-          0 0 0 0 0 0 0 0 0 0 0
+          0 0 0 0 0 0 0 0 0 0 0 0
           (make-u64vector total 0)
           (make-vector total #f)
           #f)))))
@@ -224,7 +264,9 @@
           0)))))
 
 (def (lazy-alloc-overclock! ctx (lane : :fixnum) delta-bytes) => :fixnum
-  (if (or (not (lazy-overclock-ctx? ctx)) (fx< lane 0) (fx>= lane +oc-max-lanes+))
+  (if (or (not (lazy-overclock-ctx? ctx))
+          (fx< lane 0) (fx>= lane +oc-max-lanes+)
+          (< delta-bytes 0))
     0
     (if (= delta-bytes 0)
       1
