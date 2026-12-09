@@ -1,0 +1,67 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Design: Unified Post-Bandwidth Live Frontier Governance Plane & Eight-Engine Still-Slab Serving Composition
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:2
+
+* Design: Unified Post-Bandwidth Live Frontier Governance Plane & Eight-Engine Still-Slab Serving Composition :design:server:epistemic-plane:sdd:
+:PROPERTIES:
+:ID: kont-design-frontier-governance-cross-pillar
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: architecture
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-arch-init-components-post-bandwidth-rethink][Post-Bandwidth init.ss Architecture Matrix]]
+:SYSML_PACKAGE: KontinuumFrontierGovernanceCrossPillar
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/FrontierGovernanceCrossPillarSafety.lean
+:QUINT_SPEC: dev/proofs/quint/frontier_governance_cross_pillar_spec.qnt
+:END:
+
+** 1. Architectural Motivation & Namespace Scope
+
+- *Primary Scheme Namespaces*:
+  - `:tao3k/kontinuum/server/epistemic-plane/frontier-governance` ([[file:../../server/epistemic-plane/frontier-governance.ss][frontier-governance.ss]])
+  - `:tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-pipeline` ([[file:../../server/scheduler-plane/post-bandwidth-live-pipeline.ss][post-bandwidth-live-pipeline.ss]])
+- *Feature Responsibility*: Closes the live Post-Bandwidth `.org`-to-Scheme landing gap by wiring all eight formally verified Still-Slab / Still-Bitset `Std.Algorithms` frontier engines directly into `Server.epistemic-plane` and `Server.scheduler-plane` with zero C/FFI, zero `Any`, tracked CLOS-MOP specialization (`FrontierGovernanceEngine.`), and SRFI-226 pipeline composition (`LiveFrontierGovernanceStage.`).
+
+Prior to this convergence, all eight Still-Slab / Still-Bitset engines (`graph-diff-morphism`, `reversible-epistemic-continuation`, `counterfactual-causal-refutation`, `proof-carrying-skill-cartridge`, `byzantine-epistemic-mesh`, `self-evolving-verifier`, `epistemic-silicon-synthesis`, `semantic-residual-transport`) had zero live callers outside `std/algorithms/` and unit tests, while live `frontier-governance.ss` ran on an older toy coordinator with an unbounded heap hash table, eleven exception-unsafe raw mutex sites, no atomic shutdown fence, missing silicon synthesis and residual transport execution paths, and no cross-pillar causal-rewind or Sovereign Godelian epoch fencing.
+
+** 2. Red-Team Cross-Pillar Failure Modes Exposed
+
+1. *Causal-Rewind Silicon Synthesis & Residual Transport Stale-Epoch Leak*: Rewinding a causal cone left `live-graph-epoch` unchanged and left fused silicon synthesis kernels and semantic residual transport frames unfenced against pre-rewind graph state.
+2. *Unbounded Heap Unsat-Core & Exception-Unsafe Raw Mutex Deadlocks*: Every coordinator mutation used raw `(mutex-lock! mu) ... (mutex-unlock! mu)` without `unwind-protect`, permanently deadlocking on any OOB cone ID or malformed payload, while storing Unsat-Core entries in a mutex-serialized heap hash table.
+3. *Missing Atomic Shutdown Fence*: No atomic `closed-b` fence existed to block concurrent post-teardown mutations or close open silicon synthesis fences.
+4. *Negative `slice-us` Depth-Adaptive Early-Exit Bypass*: Legacy `depth-adaptive-exit-safe?` omitted `slice-us >= 0` and perturbation-bound overflow caps.
+5. *Unfenced Sovereign Godelian Epoch Amendments*: Advancing `godelian-root-epoch` did not invalidate open silicon certificates or enforce synchronized `sev-store` TCB refinement (`fastOracleMask subseteq rootTcbMask`).
+
+** 3. Blue-Team Unified Cross-Pillar Architecture
+
+1. *Eight-Engine Still-Slab / Still-Bitset Backing*:
+   - `graph-diff-morphism` (`gdm`): confluent disjoint-cone waves (`1..16` ops, `<= 2` retries).
+   - `reversible-slab` (`rec-slab`): bit-exact XOR/ADD causal-cone delta log & surgical `O(k)` rewind (`0` clean-cone pollution).
+   - `cccr-store` (`cccr`): zero-GC Still-Bitset monotonic Unsat-Core with wait-free O(1) `frontier-motif-refuted?`, witness-verified censorship firewall, and unlocked `lineage-pool-quarantine!` coupling.
+   - `skill-cartridge-bank` (`cartridge-bank`): capability-confined portable skill cartridge admission, probation, and `O(1)` foreign namespace revocation.
+   - `byzantine-epistemic-mesh` (`mesh`): Super-Byzantine CRDT join-semilattice with `<= 500 us` E-core anti-DoS cap and revocation-epoch gate.
+   - `sev-store` (`sev`): inductively sound verifier tactic refinement (`fastOracleMask subseteq rootTcbMask`) and human-signed Sovereign Godelian root-epoch boundary.
+   - `esjs-store` (`esjs`): proof-carrying epistemic-to-silicon joint synthesis with fusion witness, bounds/alias/VSync (`<= 1500 us`)/SLC (`<= 24 MiB`) verification, and rewind-coupled effect fence.
+   - `srt-store` (`srt`): bijective semantic residual transport enforcing exact `symPred + residual == raw`, MDL bit dominance, and live `(graphEpoch, rewindEpoch)` parity.
+2. *Triple-Epoch Causal-Rewind & Godelian Fence*:
+   - `frontier-rewind-causal-cone!` atomically bumps `causal-rewind-epoch` and triggers `esjs-rewind-fence!`.
+   - `frontier-commit-graph-diff-wave!` and human-signed `frontier-advance-godelian-epoch!` also close the open silicon fence (`esjs-rewind-fence!`) so fused silicon kernels re-certify against the active `(graphEpoch, rewindEpoch, godelianEpoch)` triple.
+3. *Zero-Closure `unwind-protect` Locking & Exact-Once Atomic Shutdown*:
+   - Macro `with-frontier-lock` guarantees deterministic mutex release across exceptions.
+   - Atomic `closed-b` (`frontier-governance-close!`, `frontier-governance-closed?`) closes the silicon fence exact-once and freezes all mutating and certifying paths.
+4. *CLOS-MOP & Live Serving Pipeline Composition*:
+   - `FrontierGovernanceEngine.` inherits `[AlgorithmEngineBase.]` with `defmethod/tracked` `engine-contract-admissible?` (`contract-and`), `engine-capabilities` (`policy-append`), and regime specializations for `PostBandwidthServingRegime.` and `ColdNoveltyServingRegime.`.
+   - `LiveFrontierGovernanceStage.` composes directly inside `PostBandwidthLiveServingPipeline.` (`LiveConfigCoherencyGuardStage. -> LiveFrontierGovernanceStage. -> LiveGraduatedShortCircuitStage. -> LiveUmaAnchorAuditStage.`) with 128B `Std.Telemetry` slots (`6` admits, `7` blocks).
+
+** 4. Four-Gate Formal Verification Closure
+
+- *Gate 1 (Lean 4)*: [[file:../../dev/proofs/lean/FrontierGovernanceCrossPillarSafety.lean::namespace FrontierGovernanceCrossPillarSafety][FrontierGovernanceCrossPillarSafety.lean]] (`-DwarningAsError=true`, `0` sorry, `0` custom axioms, 5 Red-Team counterexamples + 13 Blue-Team theorems).
+- *Gate 2 (Quint)*: [[file:../../dev/proofs/quint/frontier_governance_cross_pillar_spec.qnt::module frontier_governance_cross_pillar_spec][frontier_governance_cross_pillar_spec.qnt]] (`6/6` adversarial runs + `100,000` Rust-backend steps, `0` violations).
+- *Gate 3 (SysML v2)*: [[file:../../dev/sysml/compiler/structural-context/frontier-governance-cross-pillar.sysml::package KontinuumFrontierGovernanceCrossPillar][frontier-governance-cross-pillar.sysml]] (`sysml -strict -no-record-cache -validate`, `0` errors).
+- *Gate 4 (Pure-Scheme + PBT + SMP)*: `gxc -O` (`0` warnings, `< 800L`, Zero-`Any`, Zero-FFI), `t/yanxu/Server/frontier-governance-cross-pillar-pbt-test.ss`, `t/integration/server/post-bandwidth-server-spine-test.ss`, `t/yanxu/Std/std-wave-sixteen-governors-mop-and-pipeline-pbt-test.ss`, `GAMBOPT=p4` True-SMP stress, and Actuator Boundary v8.

@@ -2,24 +2,12 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Unified `Std.{Types,Contracts,Telemetry,Pipelines}` Live Serving Pipeline
-;;; for `PostBandwidthLiveBridge` (`server/scheduler-plane/post-bandwidth-live-pipeline.ss`).
-;;;
-;;; Composes the Wave-13..15 Pillar-1 still-slab governors (`TurnQuiescentConfigEngine.`,
-;;; `CoherentServingLeaseEngine.`, `DecisionHeadUmaLeaseEngine.`) directly onto
-;;; ADR-0201's canonical top-level `Std` domains with strictly ZERO C/FFI:
-;;;   1. `Std.Types` (`StillSlabIface` + `:std/iter` `in-still-slab-slots`):
-;;;      uniform zero-allocation audit of all live bridge 128B-aligned still slabs.
-;;;   2. `Std.Contracts` (CLOS `contract-and`, `policy-append`, `ReactiveConfigLensMixin.`,
-;;;      `ProtocolBundleRegistry.`): fail-closed cross-governor admission, reactive
-;;;      semantic-vs-resource causal-cone dependency tracing, and idempotent bundle activation.
-;;;   3. `Std.Telemetry` (`make-still-telemetry-sink`, `ServingPlaneTelemetryMixin.`):
-;;;      128B cache-line-isolated immortal telemetry sink + CLOS `policy-append`
-;;;      `telemetry-collect` & `telemetry-prometheus-lines` integration.
-;;;   4. `Std.Pipelines` (`define-pipeline-stage`, `define-composed-pipeline`,
-;;;      SRFI-226 `with-epistemic-escape` + `with-telemetry-sink`):
-;;;      `LiveConfigCoherencyGuardStage.` -> `LiveGraduatedShortCircuitStage.`
-;;;      -> `LiveUmaAnchorAuditStage.` with `ColdNoveltyServingRegime.` zero-probe bypass.
+;;; Namespace: :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-pipeline
+;;; Feature: Unified `Std.{Types,Contracts,Telemetry,Pipelines}` Live Serving Pipeline
+;;;          composing live Post-Bandwidth still-slab governors (`TurnQuiescentConfigEngine.`,
+;;;          `CoherentServingLeaseEngine.`, `DecisionHeadUmaLeaseEngine.`) and the unified
+;;;          eight-engine Epistemic Frontier Governance plane (`FrontierGovernanceEngine.`)
+;;;          into SRFI-226 short-circuit serving with `Std.Telemetry` 128B sinks.
 
 (import :std/interface
         :std/iter
@@ -32,6 +20,7 @@
         :tao3k/kontinuum/std/algorithms/turn-quiescent-config-governor
         :tao3k/kontinuum/std/algorithms/coherent-serving-lease-governor
         :tao3k/kontinuum/std/algorithms/decision-head-uma-lease-governor
+        :tao3k/kontinuum/server/epistemic-plane/frontier-governance
         "post-bandwidth-live-bridge.ss")
 
 (export
@@ -48,6 +37,7 @@
   PostBandwidthLiveTelemetryCollector.
   ;; 4. `Std.Pipelines` Composed SRFI-226 Live Serving Pipeline & Runner
   LiveConfigCoherencyGuardStage.
+  LiveFrontierGovernanceStage.
   LiveGraduatedShortCircuitStage.
   LiveUmaAnchorAuditStage.
   PostBandwidthLiveServingPipeline.
@@ -106,7 +96,7 @@
     (causal-cone-affected? deps mutated-keys)))
 
 ;; Protocol-guarded `.defmethod-bundle` extending `engine-extension-tags` across
-;; the Wave-13..15 migrated Pillar-1 governors idempotently.
+;; the live still-slab governors and unified frontier governance plane idempotently.
 (.defmethod-bundle post-bandwidth-live-governors-bundle +std-contract-protocol+
   (.defmethod (engine-extension-tags (e (prototype TurnQuiescentConfigEngine.)))
     (qualifier policy-append)
@@ -116,20 +106,25 @@
     '(dual-mask-dirty-fence semantic-policy-epoch))
   (.defmethod (engine-extension-tags (e (prototype DecisionHeadUmaLeaseEngine.)))
     (qualifier policy-append)
-    '(srfi-atomic-uma-lease watermark-aba-anchor)))
+    '(srfi-atomic-uma-lease watermark-aba-anchor))
+  (.defmethod (engine-extension-tags (e (prototype FrontierGovernanceEngine.)))
+    (qualifier policy-append)
+    '(eight-engine-still-slab-frontier triple-epoch-silicon-fence)))
 
 (def (activate-post-bandwidth-live-governors-bundle!) => :boolean
-  (activate-contract-bundle-once!
-    'post-bandwidth-live-governors-tags
-    engine-extension-tags$clos-generic
-    post-bandwidth-live-governors-bundle))
+  (and (activate-contract-bundle-once!
+         'post-bandwidth-live-governors-tags
+         engine-extension-tags$clos-generic
+         post-bandwidth-live-governors-bundle)
+       #t))
 
 ;; ============================================================================
 ;; 3. `Std.Telemetry` 128B-Isolated Live Bridge Telemetry Sink & Collector
 ;; ============================================================================
 
 ;; Slots: 0=pipeline-runs, 1=config-guard-admits, 2=config-guard-rejects,
-;;        3=short-circuit-hits, 4=short-circuit-misses, 5=uma-anchor-audits
+;;        3=short-circuit-hits, 4=short-circuit-misses, 5=uma-anchor-audits,
+;;        6=frontier-guard-admits, 7=frontier-guard-rejects
 (def default-live-bridge-telemetry-sink
   (make-still-telemetry-sink
     16
@@ -138,7 +133,9 @@
       live-config-guard-rejects
       live-short-circuit-hits
       live-short-circuit-misses
-      live-uma-anchor-audits)))
+      live-uma-anchor-audits
+      live-frontier-guard-admits
+      live-frontier-guard-rejects)))
 
 (.def (PostBandwidthLiveTelemetryCollector. self [ServingPlaneTelemetryMixin.])
   feature-name:        'post-bandwidth-live-bridge-telemetry
@@ -166,6 +163,32 @@
   (step: (ctx _escape!)
     (%emit-slot! ctx 1 1)
     (cons (cons 'config-guard-passed? #t) (if (list? ctx) ctx '()))))
+
+(def (%live-ctx-frontier ctx)
+  (and (list? ctx)
+       (let ((fp (assq 'frontier ctx)))
+         (if (and fp (frontier-governance-coord? (cdr fp)))
+           (cdr fp)
+           (let ((bp (assq 'bridge ctx)))
+             (and bp (post-bandwidth-live-bridge? (cdr bp))
+                  (post-bandwidth-live-bridge-frontier (cdr bp))))))))
+
+(define-pipeline-stage LiveFrontierGovernanceStage. (GuardStageMixin.)
+  (feature: 'live-frontier-governance-guard-stage)
+  (implementation: 'eight-engine-still-slab-frontier-health-and-unsat-guard)
+  (stage-name: 'live-frontier-governance-guard)
+  (guard: (ctx)
+    (let* ((fg (and (list? ctx) (%live-ctx-frontier ctx)))
+           (enriched (if (and fg (not (assq 'frontier ctx)))
+                       (cons (cons 'frontier fg) ctx)
+                       ctx))
+           (ok? (engine-contract-admissible? FrontierGovernanceEngine. enriched)))
+      (unless ok?
+        (%emit-slot! ctx 7 1))
+      ok?))
+  (step: (ctx _escape!)
+    (%emit-slot! ctx 6 1)
+    (cons (cons 'frontier-guard-passed? #t) (if (list? ctx) ctx '()))))
 
 (define-pipeline-stage LiveGraduatedShortCircuitStage. (ShortCircuitStageMixin.)
   (feature: 'live-graduated-short-circuit-stage)
@@ -216,8 +239,9 @@
 
 (define-composed-pipeline PostBandwidthLiveServingPipeline.
   (feature: 'post-bandwidth-live-serving-pipeline)
-  (implementation: 'config-guard-l0-shortcircuit-uma-audit-srfi226-pipeline)
+  (implementation: 'config-guard-frontier-guard-l0-shortcircuit-uma-audit-srfi226-pipeline)
   (stages: LiveConfigCoherencyGuardStage.
+           LiveFrontierGovernanceStage.
            LiveGraduatedShortCircuitStage.
            LiveUmaAnchorAuditStage.))
 
