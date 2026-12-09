@@ -2,17 +2,41 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Pure-Scheme Tier-2 Host-DRAM Reusable Slab Bank & COW-Dedup Offload Engine
-;;; (`runtime/emmu-kv/tier-dram-bank.ss`, ADR-0191).
+;;; Namespace: `:tao3k/kontinuum/runtime/emmu-kv/tier-dram-bank`
+;;; File: `runtime/emmu-kv/tier-dram-bank.ss`
 ;;;
-;;; Zero FFI imports! Replaces `csrc/core/arena_dram.c` completely:
-;;;   - Reusable `u8vector` slab bank with configurable soft/hard byte limits & trim.
-;;;   - Phase Q1 lazy per-slot refcount + HBM mirror `(hbm-bid, hbm-gen)` COW-dedup
-;;;     & reconvergent restore (0 duplicate DRAM copies for shared prefix blocks!).
-;;;   - Stage-3A sliced non-blocking offload (`begin`/`copy-slice`/`commit`) and
-;;;     sliced restore (`reserve-for-restore`/`copy-dram-slice`/`restore-from-dram`).
+;;; Feature Scope — Pure-Scheme Tier-2 Host-DRAM Reusable Slab Bank, COW HBM
+;;; Mirror Deduplication, Reconvergent Restore & Sliced Offload/Restore Engine:
+;;;   1. Lock-serialized double-checked lazy bank initialization under
+;;;      `emmu-slab-arena-mu` (zero split-brain dual bank allocation), binding
+;;;      each `dram-offload-seq` directly to its `dram-bank-state` at creation.
+;;;   2. Exact-once acquire-release atomic `destroyed-b` (`0 -> 1`) and
+;;;      `committed-b` (`0 -> 1`) fences on `dram-offload-seq`, paired with
+;;;      per-slot temporary refcount pinning across unlocked HBM slice I/O
+;;;      (zero concurrent destroy/slice UAF, zero double-release).
+;;;   3. O(1) `free-count` tracking and strict DRAM buffer pool conservation
+;;;      (`alloc-blocks = live-blocks + free-count + in-flight`,
+;;;      `free-count <= max-free-blocks`) across hit/miss, checked HBM/SSM read
+;;;      fault rollback, single-winner post-read COW dedup, pool trim, and
+;;;      immediate excess trimming on `emmu-arena-dram-set-pool-config!` shrink.
+;;;   4. Zombie-free COW `hbm-mirror-map` key rotation (deleting superseded keys
+;;;      before installing freshly restored `(bid . gen)` pairs), strict
+;;;      non-nested lock ordering (never calling `emmu-slab-arena` while holding
+;;;      `dram-bank-state-mu`), and origin-arena-isolated reconvergent restore.
+;;;   5. Canonical production return contracts for sliced tiering pipelines:
+;;;      - `emmu-seq-offload-copy-slice!` -> copied block count `>= 0` or `-1`
+;;;      - `emmu-seq-offload-commit!`     -> `1` on exact-once complete commit, `0` on failure
+;;;      - `emmu-seq-copy-dram-slice!`    -> `1` on full slice success, `0` on failure
+;;;      - Full HBM + SSM rollback on partial reserve/restore/offload failure.
+;;;   6. Zero-closure `unwind-protect` mutex macro (`with-dram-bank-lock`),
+;;;      Zero-FFI, Zero-`Any`, and tracked CLOS-MOP prototype
+;;;      `EmmuKvTierDramBankEngine.` inheriting `[AlgorithmEngineBase.]`.
 
-(import :std/sync/threads
+(import :std/sync/atomic
+        :std/sync/threads
+        (only-in :clan/poo/object .def .o)
+        :tao3k/kontinuum/std/contracts/objects
+        :tao3k/kontinuum/std/protocols/objects
         :tao3k/kontinuum/runtime/emmu-kv/emmu-slab-arena)
 
 (export (struct-out dram-bank-state)
@@ -29,6 +53,7 @@
         emmu-arena-dram-set-cow-dedup!
         emmu-arena-dram-dedup-offload-hits
         emmu-arena-dram-reconverge-restore-hits
+        emmu-arena-dram-mirror-entries
         emmu-seq-offload-to-dram
         emmu-seq-offload-begin
         emmu-seq-offload-copy-slice!
@@ -38,7 +63,18 @@
         emmu-seq-restore-from-dram
         emmu-offload-seq-destroy!
         emmu-offload-seq-block-count
-        emmu-offload-seq-restore-new-hbm-blocks)
+        emmu-offload-seq-restore-new-hbm-blocks
+        EmmuKvTierDramBankEngine.)
+
+;; Zero-closure unwind-safe mutex macro for Tier-2 DRAM bank critical sections.
+(defsyntax (with-dram-bank-lock stx)
+  (syntax-case stx ()
+    ((_ mu body ...)
+     #'(let ((m mu))
+         (mutex-lock! m)
+         (unwind-protect
+           (begin body ...)
+           (mutex-unlock! m))))))
 
 (defstruct dram-slot
   ((data-u8    : :u8vector)
@@ -56,44 +92,62 @@
    (restored-blocks       : :fixnum)
    (max-free-blocks       : :fixnum)
    (alloc-blocks          : :fixnum)
-   (free-list             : :t)       ;; list of u8vector
+   (free-count            : :fixnum)
+   (free-list             : :t)       ;; list of reusable u8vector slabs
    (pool-hits             : :fixnum)
    (pool-misses           : :fixnum)
    (cow-dedup?            : :boolean)
    (dedup-offload-hits    : :fixnum)
    (reconverge-hits       : :fixnum)
-   (hbm-mirror-map        : :t))      ;; hash-table: (cons bid gen) -> dram-slot
+   (hbm-mirror-map        : :t))      ;; hash-table: (cons bid gen) -> live dram-slot
   final: #t)
 
 (defstruct dram-offload-seq
   ((arena              : emmu-slab-arena)
+   (bank               : dram-bank-state)
    (max-blocks         : :fixnum)
    (num-blocks         : :fixnum)
-   (slots              : :t)       ;; vector of dram-slot
-   (ssm-u8             : :t)       ;; #f or u8vector
-   (src-seq            : :t)       ;; for sliced offload
+   (slots              : :t)          ;; vector of (#f | dram-slot)
+   (ssm-u8             : :t)          ;; #f or u8vector SSM snapshot
+   (src-seq            : :t)          ;; #f or source emmu-seq for sliced offload
    (copied-blocks      : :fixnum)
    (committed?         : :boolean)
    (restore-new-hbm    : :fixnum)
-   (destroyed?         : :boolean))
+   (destroyed?         : :boolean)
+   (destroyed-b        : :t)          ;; atomic-fxbox: 0 live, 1 destroyed
+   (committed-b        : :t))         ;; atomic-fxbox: 0 open, 1 committed
   final: #t)
 
+(def (%offload-destroyed? (off : dram-offload-seq))
+  (not (fx= (atomic-fxbox-ref (dram-offload-seq-destroyed-b off) (memory-order acquire)) 0)))
+
+(def (%offload-committed? (off : dram-offload-seq))
+  (not (fx= (atomic-fxbox-ref (dram-offload-seq-committed-b off) (memory-order acquire)) 0)))
+
+;; Double-checked lazy initialization serialized under `emmu-slab-arena-mu` so
+;; concurrent Actors always converge onto a single `dram-bank-state` per arena.
+;; Never acquires `dram-bank-state-mu`, keeping `arena.mu` and `ds.mu` disjoint.
 (def (%ensure-dram-state! (a : emmu-slab-arena))
   (let ((ds (emmu-slab-arena-dram-state a)))
     (if (dram-bank-state? ds)
       ds
-      (let ((nds (make-dram-bank-state
-                  (make-mutex 'dram-bank)
-                  (emmu-slab-arena-bytes-per-block a)
-                  0 0 0 256 0 '() 0 0 #t 0 0 (make-hash-table))))
-        (set! (emmu-slab-arena-dram-state a) nds)
-        nds))))
+      (with-dram-bank-lock (emmu-slab-arena-mu a)
+        (let ((cur (emmu-slab-arena-dram-state a)))
+          (if (dram-bank-state? cur)
+            cur
+            (let ((nds (make-dram-bank-state
+                        (make-mutex 'emmu-kv-tier-dram-bank)
+                        (emmu-slab-arena-bytes-per-block a)
+                        0 0 0 256 0 0 '() 0 0 #t 0 0 (make-hash-table))))
+              (set! (emmu-slab-arena-dram-state a) nds)
+              nds)))))))
 
 (def (%acquire-dram-u8-locked! (ds : dram-bank-state))
   (let ((fl (dram-bank-state-free-list ds)))
     (if (pair? fl)
       (begin
         (set! (dram-bank-state-free-list ds) (cdr fl))
+        (set! (dram-bank-state-free-count ds) (fx- (dram-bank-state-free-count ds) 1))
         (set! (dram-bank-state-pool-hits ds) (fx+ (dram-bank-state-pool-hits ds) 1))
         (car fl))
       (begin
@@ -102,296 +156,618 @@
         (make-u8vector (dram-bank-state-bpb ds) 0)))))
 
 (def (%release-dram-u8-locked! (ds : dram-bank-state) (buf : :u8vector))
-  (if (fx< (length (dram-bank-state-free-list ds)) (dram-bank-state-max-free-blocks ds))
-    (set! (dram-bank-state-free-list ds) (cons buf (dram-bank-state-free-list ds)))
-    (set! (dram-bank-state-alloc-blocks ds) (fxmax 0 (fx- (dram-bank-state-alloc-blocks ds) 1)))))
+  (if (fx< (dram-bank-state-free-count ds) (dram-bank-state-max-free-blocks ds))
+    (begin
+      (set! (dram-bank-state-free-list ds) (cons buf (dram-bank-state-free-list ds)))
+      (set! (dram-bank-state-free-count ds) (fx+ (dram-bank-state-free-count ds) 1)))
+    (set! (dram-bank-state-alloc-blocks ds)
+          (fxmax 0 (fx- (dram-bank-state-alloc-blocks ds) 1)))))
+
+(def (%remove-slot-mirror-locked! (ds : dram-bank-state) (slot : dram-slot))
+  (let ((mk (dram-slot-mirror-key slot)))
+    (when mk
+      (when (eq? (hash-get (dram-bank-state-hbm-mirror-map ds) mk) slot)
+        (hash-remove! (dram-bank-state-hbm-mirror-map ds) mk))
+      (set! (dram-slot-mirror-key slot) #f))))
 
 (def (%release-dram-slot-locked! (ds : dram-bank-state) (slot : dram-slot))
-  (let ((nxt (fx- (dram-slot-refcount slot) 1)))
-    (set! (dram-slot-refcount slot) nxt)
-    (when (fx<= nxt 0)
-      (let ((mk (dram-slot-mirror-key slot)))
-        (when (and mk (eq? (hash-get (dram-bank-state-hbm-mirror-map ds) mk) slot))
-          (hash-remove! (dram-bank-state-hbm-mirror-map ds) mk)))
-      (set! (dram-bank-state-live-blocks ds) (fxmax 0 (fx- (dram-bank-state-live-blocks ds) 1)))
-      (%release-dram-u8-locked! ds (dram-slot-data-u8 slot)))))
+  (let ((cur (dram-slot-refcount slot)))
+    (when (fx> cur 0)
+      (let ((nxt (fx- cur 1)))
+        (set! (dram-slot-refcount slot) nxt)
+        (when (fx= nxt 0)
+          (%remove-slot-mirror-locked! ds slot)
+          (set! (dram-bank-state-live-blocks ds)
+                (fxmax 0 (fx- (dram-bank-state-live-blocks ds) 1)))
+          (%release-dram-u8-locked! ds (dram-slot-data-u8 slot)))))))
 
+;; Offload one HBM slab block into the DRAM bank with:
+;;   - fast-path COW mirror deduplication under `ds.mu`
+;;   - checked HBM read outside `ds.mu` with `unwind-protect` buffer rollback
+;;   - post-read single-winner COW dedup recheck (zero duplicate slabs / clobbers)
 (def (%offload-one-block! (a : emmu-slab-arena) (ds : dram-bank-state) (bid : :fixnum))
-  (let* ((gen (emmu-slab-gen a bid))
-         (mkey (cons bid gen)))
-    (let ((existing
-           (with-lock (dram-bank-state-mu ds)
-             (lambda ()
-               (and (dram-bank-state-cow-dedup? ds)
-                    (let ((s (hash-get (dram-bank-state-hbm-mirror-map ds) mkey)))
-                      (when (dram-slot? s)
-                        (set! (dram-slot-refcount s) (fx+ (dram-slot-refcount s) 1))
-                        (set! (dram-bank-state-dedup-offload-hits ds)
-                              (fx+ (dram-bank-state-dedup-offload-hits ds) 1))
-                        (set! (dram-bank-state-offloaded-blocks ds)
-                              (fx+ (dram-bank-state-offloaded-blocks ds) 1)))
-                      s))))))
-      (if (dram-slot? existing)
-        existing
-        (let ((buf (with-lock (dram-bank-state-mu ds) (lambda () (%acquire-dram-u8-locked! ds)))))
-          (emmu-slab-read-bytes! a bid buf 0 (dram-bank-state-bpb ds))
-          (with-lock (dram-bank-state-mu ds)
-            (lambda ()
-              (let ((slot (make-dram-slot buf 1 bid gen mkey)))
-                (when (dram-bank-state-cow-dedup? ds)
-                  (hash-put! (dram-bank-state-hbm-mirror-map ds) mkey slot))
-                (set! (dram-bank-state-live-blocks ds) (fx+ (dram-bank-state-live-blocks ds) 1))
-                (set! (dram-bank-state-offloaded-blocks ds) (fx+ (dram-bank-state-offloaded-blocks ds) 1))
-                slot))))))))
+  (if (or (fx< bid 0) (not (emmu-arena-open? a)))
+    #f
+    (let ((gen (emmu-slab-gen a bid)))
+      (if (fx< gen 0)
+        #f
+        (let* ((mkey (cons bid gen))
+               (existing
+                (with-dram-bank-lock (dram-bank-state-mu ds)
+                  (and (dram-bank-state-cow-dedup? ds)
+                       (let ((s (hash-get (dram-bank-state-hbm-mirror-map ds) mkey)))
+                         (if (and (dram-slot? s) (fx> (dram-slot-refcount s) 0))
+                           (begin
+                             (set! (dram-slot-refcount s) (fx+ (dram-slot-refcount s) 1))
+                             (set! (dram-bank-state-dedup-offload-hits ds)
+                                   (fx+ (dram-bank-state-dedup-offload-hits ds) 1))
+                             (set! (dram-bank-state-offloaded-blocks ds)
+                                   (fx+ (dram-bank-state-offloaded-blocks ds) 1))
+                             s)
+                           #f))))))
+          (if (dram-slot? existing)
+            existing
+            (let* ((buf (with-dram-bank-lock (dram-bank-state-mu ds)
+                          (%acquire-dram-u8-locked! ds)))
+                   (committed-buf? #f))
+              (unwind-protect
+                (let ((rc (emmu-slab-read-bytes! a bid buf 0 (dram-bank-state-bpb ds))))
+                  (if (fx< rc 0)
+                    #f
+                    (with-dram-bank-lock (dram-bank-state-mu ds)
+                      (let ((winner (and (dram-bank-state-cow-dedup? ds)
+                                         (hash-get (dram-bank-state-hbm-mirror-map ds) mkey))))
+                        (if (and (dram-slot? winner) (fx> (dram-slot-refcount winner) 0))
+                          (begin
+                            (%release-dram-u8-locked! ds buf)
+                            (set! committed-buf? #t)
+                            (set! (dram-slot-refcount winner)
+                                  (fx+ (dram-slot-refcount winner) 1))
+                            (set! (dram-bank-state-dedup-offload-hits ds)
+                                  (fx+ (dram-bank-state-dedup-offload-hits ds) 1))
+                            (set! (dram-bank-state-offloaded-blocks ds)
+                                  (fx+ (dram-bank-state-offloaded-blocks ds) 1))
+                            winner)
+                          (let* ((mk (if (dram-bank-state-cow-dedup? ds) mkey #f))
+                                 (slot (make-dram-slot buf 1 bid gen mk)))
+                            (when mk
+                              (hash-put! (dram-bank-state-hbm-mirror-map ds) mk slot))
+                            (set! (dram-bank-state-live-blocks ds)
+                                  (fx+ (dram-bank-state-live-blocks ds) 1))
+                            (set! (dram-bank-state-offloaded-blocks ds)
+                                  (fx+ (dram-bank-state-offloaded-blocks ds) 1))
+                            (set! committed-buf? #t)
+                            slot))))))
+                (unless committed-buf?
+                  (with-dram-bank-lock (dram-bank-state-mu ds)
+                    (%release-dram-u8-locked! ds buf)))))))))))
 
-(def (emmu-seq-offload-begin (seq : emmu-seq))
+;; Begin a sliced HBM -> Tier-2 DRAM offload sequence.
+;; Fails closed (`#f`) on invalid/released `seq`, closed arena, or failed SSM read.
+(def (emmu-seq-offload-begin (seq : :t))
   (if (or (not (emmu-seq? seq)) (emmu-seq-released? seq))
     #f
-    (let* ((a (emmu-seq-arena seq))
-           (_ (%ensure-dram-state! a))
-           (nb (emmu-seq-block-count seq))
-           (ssm-u8
-            (let ((sid (emmu-seq-ssm-slot-id seq))
-                  (sp (emmu-slab-arena-ssm-pool a)))
-              (if (and (fx>= sid 0) (emmu-slab-arena? sp))
-                (let ((buf (make-u8vector (emmu-slab-arena-bytes-per-block sp) 0)))
-                  (emmu-slab-read-bytes! sp sid buf 0 (u8vector-length buf))
-                  buf)
-                #f))))
-      (make-dram-offload-seq a (emmu-seq-max-blocks seq) nb (make-vector nb #f)
-                             ssm-u8 seq 0 #f 0 #f))))
+    (let ((a (emmu-seq-arena seq)))
+      (if (not (emmu-arena-open? a))
+        #f
+        (let* ((ds (%ensure-dram-state! a))
+               (nb (emmu-seq-block-count seq))
+               (sid (emmu-seq-ssm-slot-id seq))
+               (sp (emmu-slab-arena-ssm-pool a))
+               (ssm-ok? #t)
+               (ssm-u8
+                (if (fx>= sid 0)
+                  (if (and (emmu-slab-arena? sp) (emmu-arena-open? sp))
+                    (let* ((sbpb (emmu-slab-arena-bytes-per-block sp))
+                           (buf (make-u8vector sbpb 0))
+                           (rc (emmu-slab-read-bytes! sp sid buf 0 sbpb)))
+                      (if (fx< rc 0)
+                        (begin (set! ssm-ok? #f) #f)
+                        buf))
+                    (begin (set! ssm-ok? #f) #f))
+                  #f)))
+          (if (not ssm-ok?)
+            #f
+            (make-dram-offload-seq a ds (emmu-seq-max-blocks seq) nb
+                                   (make-vector nb #f)
+                                   ssm-u8 seq 0 #f 0 #f
+                                   (make-atomic-fxbox 0)
+                                   (make-atomic-fxbox 0))))))))
 
+;; Copy slice `[start-blk, start-blk + count)` from HBM sequence into DRAM bank.
+;; Canonical contract: returns copied block count `>= 0` on success, `-1` on error.
 (def (emmu-seq-offload-copy-slice! off seq (start-blk : :fixnum) (count : :fixnum))
-  (if (or (not (dram-offload-seq? off)) (dram-offload-seq-destroyed? off)
-          (not (or (emmu-seq? seq) (emmu-seq? (dram-offload-seq-src-seq off)))))
-    0
-    (let* ((a (dram-offload-seq-arena off))
-           (ds (%ensure-dram-state! a))
-           (use-seq (if (emmu-seq? seq) seq (dram-offload-seq-src-seq off)))
-           (nb (dram-offload-seq-num-blocks off))
-           (end (fxmin nb (fx+ start-blk count)))
-           (slots (dram-offload-seq-slots off)))
-      (let lp ((i (fxmax 0 start-blk)) (done 0))
-        (if (fx>= i end)
-          done
-          (begin
-            (unless (vector-ref slots i)
-              (let ((bid (emmu-seq-block-at use-seq i)))
-                (vector-set! slots i (%offload-one-block! a ds bid))
-                (set! (dram-offload-seq-copied-blocks off)
-                      (fx+ (dram-offload-seq-copied-blocks off) 1))))
-            (lp (fx+ i 1) (fx+ done 1))))))))
-
-(def (emmu-seq-offload-commit! off (seq #f))
-  (if (or (not (dram-offload-seq? off)) (dram-offload-seq-destroyed? off))
+  (if (or (not (dram-offload-seq? off))
+          (%offload-destroyed? off)
+          (fx< start-blk 0)
+          (fx< count 0))
     -1
-    (let ((use-seq (if (emmu-seq? seq) seq (dram-offload-seq-src-seq off))))
-      (let ((nb (dram-offload-seq-num-blocks off)))
-        (when (fx< (dram-offload-seq-copied-blocks off) nb)
-          (emmu-seq-offload-copy-slice! off use-seq 0 nb)))
-      (when (emmu-seq? use-seq)
-        (emmu-seq-release-all! use-seq)
-        (set! (dram-offload-seq-src-seq off) #f))
-      (set! (dram-offload-seq-committed? off) #t)
-      (dram-offload-seq-num-blocks off))))
+    (let* ((a (dram-offload-seq-arena off))
+           (ds (dram-offload-seq-bank off))
+           (use-seq (if (emmu-seq? seq) seq (dram-offload-seq-src-seq off))))
+      (if (or (not (emmu-arena-open? a))
+              (not (emmu-seq? use-seq))
+              (emmu-seq-released? use-seq)
+              (not (eq? (emmu-seq-arena use-seq) a)))
+        -1
+        (let* ((nb (dram-offload-seq-num-blocks off))
+               (end (fxmin nb (fx+ start-blk count)))
+               (slots (dram-offload-seq-slots off)))
+          (let lp ((i start-blk) (done 0))
+            (if (fx>= i end)
+              done
+              (let ((already-copied?
+                     (with-dram-bank-lock (dram-bank-state-mu ds)
+                       (cond
+                        ((%offload-destroyed? off) 'destroyed)
+                        ((dram-slot? (vector-ref slots i)) #t)
+                        (else #f)))))
+                (cond
+                 ((eq? already-copied? 'destroyed) -1)
+                 (already-copied? (lp (fx+ i 1) (fx+ done 1)))
+                 (else
+                  (let ((bid (emmu-seq-block-at use-seq i)))
+                    (if (fx< bid 0)
+                      -1
+                      (let ((slot (%offload-one-block! a ds bid)))
+                        (if (not (dram-slot? slot))
+                          -1
+                          (let ((published?
+                                 (with-dram-bank-lock (dram-bank-state-mu ds)
+                                   (cond
+                                    ((%offload-destroyed? off)
+                                     (%release-dram-slot-locked! ds slot)
+                                     #f)
+                                    ((dram-slot? (vector-ref slots i))
+                                     ;; Another worker published index `i` first.
+                                     (%release-dram-slot-locked! ds slot)
+                                     #t)
+                                    (else
+                                     (vector-set! slots i slot)
+                                     (set! (dram-offload-seq-copied-blocks off)
+                                           (fx+ (dram-offload-seq-copied-blocks off) 1))
+                                     #t)))))
+                            (if published?
+                              (lp (fx+ i 1) (fx+ done 1))
+                              -1))))))))))))))))
 
+(def (%all-offload-slots-present-locked? (off : dram-offload-seq))
+  (let ((slots (dram-offload-seq-slots off))
+        (nb (dram-offload-seq-num-blocks off)))
+    (and (fx= (dram-offload-seq-copied-blocks off) nb)
+         (let lp ((i 0))
+           (if (fx>= i nb)
+             #t
+             (if (dram-slot? (vector-ref slots i))
+               (lp (fx+ i 1))
+               #f))))))
+
+;; Exact-once commit of a sliced HBM -> DRAM offload.
+;; Canonical contract: returns `1` on success (releasing source HBM sequence
+;; strictly after all `num-blocks` DRAM slots are durably populated), `0` on failure.
+(def (emmu-seq-offload-commit! off (seq #f))
+  (if (or (not (dram-offload-seq? off))
+          (%offload-destroyed? off)
+          (%offload-committed? off))
+    0
+    (let* ((ds (dram-offload-seq-bank off))
+           (nb (dram-offload-seq-num-blocks off))
+           (use-seq (if (emmu-seq? seq) seq (dram-offload-seq-src-seq off)))
+           (need-copy?
+            (with-dram-bank-lock (dram-bank-state-mu ds)
+              (and (not (%offload-destroyed? off))
+                   (not (%offload-committed? off))
+                   (fx< (dram-offload-seq-copied-blocks off) nb)))))
+      (if (and need-copy?
+               (fx< (emmu-seq-offload-copy-slice! off use-seq 0 nb) 0))
+        0
+        (let ((release-target
+               (with-dram-bank-lock (dram-bank-state-mu ds)
+                 (if (and (not (%offload-destroyed? off))
+                          (%all-offload-slots-present-locked? off)
+                          (fx= (atomic-fxbox-swap! (dram-offload-seq-committed-b off)
+                                                   1 (memory-order acquire-release))
+                               0))
+                   (let ((s (or (and (emmu-seq? seq) seq)
+                                (dram-offload-seq-src-seq off))))
+                     (set! (dram-offload-seq-src-seq off) #f)
+                     (set! (dram-offload-seq-committed? off) #t)
+                     (if (emmu-seq? s) s 'committed-no-seq))
+                   #f))))
+          (if (not release-target)
+            0
+            (begin
+              (when (emmu-seq? release-target)
+                (emmu-seq-release-all! release-target))
+              1)))))))
+
+;; Synchronous HBM -> DRAM offload convenience helper.
+;; Destroys transient `off` and returns `#f` if commit fails.
 (def (emmu-seq-offload-to-dram seq)
   (let ((off (emmu-seq-offload-begin seq)))
     (if (not off)
       #f
-      (begin
-        (emmu-seq-offload-commit! off seq)
-        off))))
+      (if (fx= (emmu-seq-offload-commit! off seq) 1)
+        off
+        (begin
+          (emmu-offload-seq-destroy! off)
+          #f)))))
 
+;; Reserve HBM blocks (with origin-arena-scoped COW reconvergence) and restore
+;; optional SSM state for a DRAM-resident offload sequence.
+;; Rolls back all HBM + SSM allocations and returns `#f` on any error.
 (def (emmu-seq-reserve-for-restore a off (max-blocks : :fixnum := 0))
-  (if (or (not (emmu-slab-arena? a)) (not (dram-offload-seq? off)) (dram-offload-seq-destroyed? off))
+  (if (or (not (emmu-slab-arena? a))
+          (not (emmu-arena-open? a))
+          (not (dram-offload-seq? off))
+          (%offload-destroyed? off))
     #f
-    (let* ((ds (%ensure-dram-state! a))
+    (let* ((ds (dram-offload-seq-bank off))
+           (same-arena? (eq? a (dram-offload-seq-arena off)))
            (nb (dram-offload-seq-num-blocks off))
            (slots (dram-offload-seq-slots off))
-           (cap (if (fx> max-blocks 0) (fxmax max-blocks nb) (dram-offload-seq-max-blocks off)))
-           (seq (emmu-seq-create a cap))
-           (new-hbm 0))
-      (if (not seq)
+           (cap (if (fx> max-blocks 0)
+                  (fxmax max-blocks nb)
+                  (fxmax 1 (dram-offload-seq-max-blocks off)))))
+      (if (not (fx= (emmu-slab-arena-bytes-per-block a) (dram-bank-state-bpb ds)))
         #f
-        (let lp ((i 0))
-          (if (fx>= i nb)
-            (begin
-              (set! (dram-offload-seq-restore-new-hbm off) new-hbm)
-              ;; Restore SSM slot if present
-              (let ((ssm-u8 (dram-offload-seq-ssm-u8 off))
-                    (sp (emmu-slab-arena-ssm-pool a)))
-                (when (and (u8vector? ssm-u8) (emmu-slab-arena? sp))
-                  (let ((sid (emmu-slab-alloc! sp)))
-                    (when (fx>= sid 0)
-                      (emmu-slab-write-bytes! sp sid ssm-u8 0 (u8vector-length ssm-u8))
-                      (set! (emmu-seq-ssm-slot-id seq) sid)))))
-              seq)
-            (let* ((slot (vector-ref slots i))
-                   (reconv? (and (dram-slot? slot)
-                                 (with-lock (dram-bank-state-mu ds) (lambda () (dram-bank-state-cow-dedup? ds)))
-                                 (fx= (emmu-slab-retain-if-live-gen! a (dram-slot-hbm-bid slot) (dram-slot-hbm-gen slot)) 1))))
-              (if reconv?
-                (begin
-                  (s32vector-set! (emmu-seq-block-ids seq) i (dram-slot-hbm-bid slot))
-                  (set! (emmu-seq-num-blocks seq) (fx+ i 1))
-                  (with-lock (dram-bank-state-mu ds)
-                    (lambda ()
-                      (set! (dram-bank-state-reconverge-hits ds) (fx+ (dram-bank-state-reconverge-hits ds) 1))
-                      (set! (dram-bank-state-restored-blocks ds) (fx+ (dram-bank-state-restored-blocks ds) 1))))
-                  (lp (fx+ i 1)))
-                (let ((bid (emmu-slab-alloc! a)))
-                  (if (fx< bid 0)
-                    (begin (emmu-seq-release-all! seq) #f)
+        (let ((seq (emmu-seq-create a cap))
+              (new-hbm 0))
+          (if (not seq)
+            #f
+            (let lp ((i 0))
+              (if (fx>= i nb)
+                (let ((ssm-u8 (dram-offload-seq-ssm-u8 off))
+                      (sp (emmu-slab-arena-ssm-pool a)))
+                  (if (u8vector? ssm-u8)
+                    (if (and (emmu-slab-arena? sp)
+                             (emmu-arena-open? sp)
+                             (fx= (emmu-slab-arena-bytes-per-block sp) (u8vector-length ssm-u8)))
+                      (let ((sid (emmu-slab-alloc! sp)))
+                        (if (fx< sid 0)
+                          (begin (emmu-seq-release-all! seq) #f)
+                          (let ((wrc (emmu-slab-write-bytes! sp sid ssm-u8 0 (u8vector-length ssm-u8))))
+                            (if (fx< wrc 0)
+                              (begin
+                                (emmu-slab-release! sp sid)
+                                (emmu-seq-release-all! seq)
+                                #f)
+                              (begin
+                                (set! (emmu-seq-ssm-slot-id seq) sid)
+                                (with-dram-bank-lock (dram-bank-state-mu ds)
+                                  (set! (dram-offload-seq-restore-new-hbm off) new-hbm))
+                                seq)))))
+                      (begin (emmu-seq-release-all! seq) #f))
                     (begin
-                      (set! new-hbm (fx+ new-hbm 1))
-                      (s32vector-set! (emmu-seq-block-ids seq) i bid)
-                      (set! (emmu-seq-num-blocks seq) (fx+ i 1))
-                      (lp (fx+ i 1)))))))))))))
+                      (with-dram-bank-lock (dram-bank-state-mu ds)
+                        (set! (dram-offload-seq-restore-new-hbm off) new-hbm))
+                      seq)))
+                (let-values (((valid? dedup? hbm-bid hbm-gen)
+                              (with-dram-bank-lock (dram-bank-state-mu ds)
+                                (if (%offload-destroyed? off)
+                                  (values #f #f -1 -1)
+                                  (let ((s (vector-ref slots i)))
+                                    (if (and (dram-slot? s) (fx> (dram-slot-refcount s) 0))
+                                      (values #t
+                                              (dram-bank-state-cow-dedup? ds)
+                                              (dram-slot-hbm-bid s)
+                                              (dram-slot-hbm-gen s))
+                                      (values #f #f -1 -1)))))))
+                  (if (not valid?)
+                    (begin (emmu-seq-release-all! seq) #f)
+                    (let ((reconv?
+                           (and same-arena?
+                                dedup?
+                                (fx>= hbm-bid 0)
+                                (fx= (emmu-slab-retain-if-live-gen! a hbm-bid hbm-gen) 1))))
+                      (if reconv?
+                        (begin
+                          (s32vector-set! (emmu-seq-block-ids seq) i hbm-bid)
+                          (set! (emmu-seq-num-blocks seq) (fx+ i 1))
+                          (with-dram-bank-lock (dram-bank-state-mu ds)
+                            (set! (dram-bank-state-reconverge-hits ds)
+                                  (fx+ (dram-bank-state-reconverge-hits ds) 1))
+                            (set! (dram-bank-state-restored-blocks ds)
+                                  (fx+ (dram-bank-state-restored-blocks ds) 1)))
+                          (lp (fx+ i 1)))
+                        (let ((bid (emmu-slab-alloc! a)))
+                          (if (fx< bid 0)
+                            (begin (emmu-seq-release-all! seq) #f)
+                            (begin
+                              (set! new-hbm (fx+ new-hbm 1))
+                              (s32vector-set! (emmu-seq-block-ids seq) i bid)
+                              (set! (emmu-seq-num-blocks seq) (fx+ i 1))
+                              (lp (fx+ i 1)))))))))))))))))
 
-(def (emmu-seq-copy-dram-slice! (seq : emmu-seq) (off : dram-offload-seq)
+;; Pin slot `i` under `ds.mu` before unlocked HBM write so concurrent
+;; `emmu-offload-seq-destroy!` cannot recycle `data-u8` mid-copy.
+(def (%pin-offload-slot! (ds : dram-bank-state) (off : dram-offload-seq) (idx : :fixnum))
+  (with-dram-bank-lock (dram-bank-state-mu ds)
+    (if (%offload-destroyed? off)
+      (values #f #f -1 -1)
+      (let ((s (vector-ref (dram-offload-seq-slots off) idx)))
+        (if (and (dram-slot? s) (fx> (dram-slot-refcount s) 0))
+          (begin
+            (set! (dram-slot-refcount s) (fx+ (dram-slot-refcount s) 1))
+            (values s (dram-slot-data-u8 s) (dram-slot-hbm-bid s) (dram-slot-hbm-gen s)))
+          (values #f #f -1 -1))))))
+
+;; Copy slice `[start-blk, start-blk + count)` from DRAM bank into reserved HBM seq.
+;; Canonical contract: returns `1` on success, `0` on error.
+;; Performs zombie-free mirror-key rotation strictly when `targetArena eq? originArena`.
+(def (emmu-seq-copy-dram-slice! (seq : :t) (off : :t)
                                 (start-blk : :fixnum) (count : :fixnum))
-  (if (or (not (emmu-seq? seq)) (not (dram-offload-seq? off)) (dram-offload-seq-destroyed? off))
+  (if (or (not (emmu-seq? seq))
+          (emmu-seq-released? seq)
+          (not (dram-offload-seq? off))
+          (%offload-destroyed? off)
+          (fx< start-blk 0)
+          (fx< count 0))
     0
     (let* ((a (emmu-seq-arena seq))
-           (ds (%ensure-dram-state! a))
-           (nb (fxmin (emmu-seq-block-count seq) (dram-offload-seq-num-blocks off)))
-           (end (fxmin nb (fx+ start-blk count)))
-           (slots (dram-offload-seq-slots off)))
-      (let lp ((i (fxmax 0 start-blk)) (done 0))
-        (if (fx>= i end)
-          done
-          (let ((slot (vector-ref slots i))
-                (bid (emmu-seq-block-at seq i)))
-            (when (and (dram-slot? slot)
-                       (not (and (fx= bid (dram-slot-hbm-bid slot))
-                                 (= (emmu-slab-gen a bid) (dram-slot-hbm-gen slot)))))
-              (emmu-slab-write-bytes! a bid (dram-slot-data-u8 slot) 0 (dram-bank-state-bpb ds))
-              (with-lock (dram-bank-state-mu ds)
-                (lambda ()
-                  (set! (dram-bank-state-restored-blocks ds) (fx+ (dram-bank-state-restored-blocks ds) 1))
-                  ;; Update HBM mirror to the freshly restored block for subsequent reconvergent restores!
-                  (when (dram-bank-state-cow-dedup? ds)
-                    (let ((ngen (emmu-slab-gen a bid)))
-                      (set! (dram-slot-hbm-bid slot) bid)
-                      (set! (dram-slot-hbm-gen slot) ngen)
-                      (let ((mk (cons bid ngen)))
-                        (set! (dram-slot-mirror-key slot) mk)
-                        (hash-put! (dram-bank-state-hbm-mirror-map ds) mk slot)))))))
-            (lp (fx+ i 1) (fx+ done 1))))))))
+           (ds (dram-offload-seq-bank off))
+           (same-arena? (eq? a (dram-offload-seq-arena off))))
+      (if (or (not (emmu-arena-open? a))
+              (not (fx= (emmu-slab-arena-bytes-per-block a) (dram-bank-state-bpb ds))))
+        0
+        (let* ((nb (fxmin (emmu-seq-block-count seq) (dram-offload-seq-num-blocks off)))
+               (end (fxmin nb (fx+ start-blk count)))
+               (slots (dram-offload-seq-slots off)))
+          (let lp ((i start-blk))
+            (if (fx>= i end)
+              1
+              (let-values (((slot data-u8 snap-bid snap-gen) (%pin-offload-slot! ds off i)))
+                (if (not (dram-slot? slot))
+                  0
+                  (let ((step-ok? #f))
+                    (unwind-protect
+                      (let ((bid (emmu-seq-block-at seq i)))
+                        (when (fx>= bid 0)
+                          (let ((already-live?
+                                 (and same-arena?
+                                      (fx= bid snap-bid)
+                                      (fx>= snap-bid 0)
+                                      (equal? (emmu-slab-gen a bid) snap-gen))))
+                            (if already-live?
+                              (set! step-ok? #t)
+                              (let ((wrc (emmu-slab-write-bytes! a bid data-u8 0 (dram-bank-state-bpb ds))))
+                                (when (fx>= wrc 0)
+                                  (let ((ngen (if same-arena? (emmu-slab-gen a bid) -1)))
+                                    (with-dram-bank-lock (dram-bank-state-mu ds)
+                                      (set! (dram-bank-state-restored-blocks ds)
+                                            (fx+ (dram-bank-state-restored-blocks ds) 1))
+                                      ;; Rotate mirror key only while `off` is live and owns `slot`
+                                      ;; in the same arena, removing the superseded key first.
+                                      (when (and same-arena?
+                                                 (dram-bank-state-cow-dedup? ds)
+                                                 (fx>= ngen 0)
+                                                 (not (%offload-destroyed? off))
+                                                 (eq? (vector-ref slots i) slot))
+                                        (%remove-slot-mirror-locked! ds slot)
+                                        (let ((mk (cons bid ngen)))
+                                          (set! (dram-slot-hbm-bid slot) bid)
+                                          (set! (dram-slot-hbm-gen slot) ngen)
+                                          (set! (dram-slot-mirror-key slot) mk)
+                                          (hash-put! (dram-bank-state-hbm-mirror-map ds) mk slot))))
+                                    (set! step-ok? #t))))))))
+                      (with-dram-bank-lock (dram-bank-state-mu ds)
+                        (%release-dram-slot-locked! ds slot)))
+                    (if step-ok?
+                      (lp (fx+ i 1))
+                      0)))))))))))
 
+;; Synchronous DRAM -> HBM restore convenience helper.
+;; Releases reserved `seq` and returns `#f` if slice copy fails.
 (def (emmu-seq-restore-from-dram a off (max-blocks : :fixnum := 0))
   (let ((seq (emmu-seq-reserve-for-restore a off max-blocks)))
     (if (not seq)
       #f
-      (begin
-        (emmu-seq-copy-dram-slice! seq off 0 (dram-offload-seq-num-blocks off))
-        seq))))
+      (if (fx= (emmu-seq-copy-dram-slice! seq off 0 (dram-offload-seq-num-blocks off)) 1)
+        seq
+        (begin
+          (emmu-seq-release-all! seq)
+          #f)))))
 
+;; Exact-once atomic destruction of a `dram-offload-seq`.
+;; Safe under concurrent slice transfers (pinned slots reclaim upon final unpin)
+;; and safe even after the originating `emmu-slab-arena` has been destroyed.
 (def (emmu-offload-seq-destroy! off)
-  (when (and (dram-offload-seq? off) (not (dram-offload-seq-destroyed? off)))
-    (set! (dram-offload-seq-destroyed? off) #t)
-    (let* ((a (dram-offload-seq-arena off))
-           (ds (%ensure-dram-state! a))
+  (when (and (dram-offload-seq? off)
+             (fx= (atomic-fxbox-swap! (dram-offload-seq-destroyed-b off)
+                                      1 (memory-order acquire-release))
+                  0))
+    (let* ((ds (dram-offload-seq-bank off))
            (slots (dram-offload-seq-slots off))
            (nb (vector-length slots)))
-      (with-lock (dram-bank-state-mu ds)
-        (lambda ()
-          (let lp ((i 0))
-            (when (fx< i nb)
-              (let ((s (vector-ref slots i)))
-                (when (dram-slot? s)
-                  (%release-dram-slot-locked! ds s)
-                  (vector-set! slots i #f)))
-              (lp (fx+ i 1)))))))))
+      (with-dram-bank-lock (dram-bank-state-mu ds)
+        (set! (dram-offload-seq-destroyed? off) #t)
+        (set! (dram-offload-seq-src-seq off) #f)
+        (let lp ((i 0))
+          (when (fx< i nb)
+            (let ((s (vector-ref slots i)))
+              (when (dram-slot? s)
+                (vector-set! slots i #f)
+                (%release-dram-slot-locked! ds s)))
+            (lp (fx+ i 1))))))))
 
 (def (emmu-offload-seq-block-count off)
   (if (dram-offload-seq? off) (dram-offload-seq-num-blocks off) 0))
 
+;; Estimate new HBM blocks required to restore `off` into arena `a`.
+;; Reconvergence counts strictly when `a eq? originArena`.
 (def (emmu-offload-seq-restore-new-hbm-blocks a off)
-  (if (not (and (emmu-slab-arena? a) (dram-offload-seq? off) (not (dram-offload-seq-destroyed? off))))
+  (if (not (and (emmu-slab-arena? a)
+                (emmu-arena-open? a)
+                (dram-offload-seq? off)
+                (not (%offload-destroyed? off))))
     0
-    (let* ((ds (%ensure-dram-state! a))
-           (dedup? (with-lock (dram-bank-state-mu ds) (lambda () (dram-bank-state-cow-dedup? ds))))
+    (let* ((ds (dram-offload-seq-bank off))
+           (same-arena? (eq? a (dram-offload-seq-arena off)))
+           (dedup? (with-dram-bank-lock (dram-bank-state-mu ds)
+                     (dram-bank-state-cow-dedup? ds)))
            (slots (dram-offload-seq-slots off))
            (nb (dram-offload-seq-num-blocks off)))
-      (if (not dedup?)
+      (if (or (not dedup?) (not same-arena?))
         nb
         (let lp ((i 0) (need 0))
           (if (fx>= i nb)
             need
-            (let* ((s (vector-ref slots i))
-                   (live? (and (dram-slot? s)
-                               (fx>= (dram-slot-hbm-bid s) 0)
-                               (fx> (emmu-slab-refcount a (dram-slot-hbm-bid s)) 0)
-                               (= (emmu-slab-gen a (dram-slot-hbm-bid s)) (dram-slot-hbm-gen s)))))
-              (lp (fx+ i 1) (if live? need (fx+ need 1))))))))))
+            (let-values (((has-mirror? bid gen)
+                          (with-dram-bank-lock (dram-bank-state-mu ds)
+                            (if (%offload-destroyed? off)
+                              (values #f -1 -1)
+                              (let ((s (vector-ref slots i)))
+                                (if (and (dram-slot? s) (fx> (dram-slot-refcount s) 0))
+                                  (values #t (dram-slot-hbm-bid s) (dram-slot-hbm-gen s))
+                                  (values #f -1 -1)))))))
+              (let ((live? (and has-mirror?
+                                (fx>= bid 0)
+                                (fx> (emmu-slab-refcount a bid) 0)
+                                (equal? (emmu-slab-gen a bid) gen))))
+                (lp (fx+ i 1) (if live? need (fx+ need 1)))))))))))
 
-;; --- Arena DRAM Bank Telemetry & Config ---
+;; --- Arena DRAM Bank Telemetry & Pool Governance ---
+
 (def (emmu-arena-dram-live-blocks (a : emmu-slab-arena))
   (let ((ds (%ensure-dram-state! a)))
-    (with-lock (dram-bank-state-mu ds) (lambda () (dram-bank-state-live-blocks ds)))))
+    (with-dram-bank-lock (dram-bank-state-mu ds)
+      (dram-bank-state-live-blocks ds))))
 
 (def (emmu-arena-dram-offloaded-blocks (a : emmu-slab-arena))
   (let ((ds (%ensure-dram-state! a)))
-    (with-lock (dram-bank-state-mu ds) (lambda () (dram-bank-state-offloaded-blocks ds)))))
+    (with-dram-bank-lock (dram-bank-state-mu ds)
+      (dram-bank-state-offloaded-blocks ds))))
 
 (def (emmu-arena-dram-restored-blocks (a : emmu-slab-arena))
   (let ((ds (%ensure-dram-state! a)))
-    (with-lock (dram-bank-state-mu ds) (lambda () (dram-bank-state-restored-blocks ds)))))
+    (with-dram-bank-lock (dram-bank-state-mu ds)
+      (dram-bank-state-restored-blocks ds))))
 
 (def (emmu-arena-dram-set-pool-config! (a : emmu-slab-arena) (max-free-blocks : :fixnum) (prewarm : :fixnum := 0))
-  (let ((ds (%ensure-dram-state! a)))
-    (with-lock (dram-bank-state-mu ds)
-      (lambda ()
-        (set! (dram-bank-state-max-free-blocks ds) (fxmax 0 max-free-blocks))
-        (let lp ((k (fxmax 0 prewarm)))
-          (when (and (fx> k 0) (fx< (length (dram-bank-state-free-list ds)) (dram-bank-state-max-free-blocks ds)))
+  (let ((ds (%ensure-dram-state! a))
+        (cap (fxmax 0 max-free-blocks)))
+    (with-dram-bank-lock (dram-bank-state-mu ds)
+      (set! (dram-bank-state-max-free-blocks ds) cap)
+      ;; Immediately trim excess free blocks when lowering `max-free-blocks`.
+      (let ((cur (dram-bank-state-free-count ds)))
+        (when (fx> cur cap)
+          (let ((drop (fx- cur cap)))
             (set! (dram-bank-state-free-list ds)
-                  (cons (make-u8vector (dram-bank-state-bpb ds) 0) (dram-bank-state-free-list ds)))
-            (set! (dram-bank-state-alloc-blocks ds) (fx+ (dram-bank-state-alloc-blocks ds) 1))
-            (lp (fx- k 1))))
-        0))))
+                  (list-tail (dram-bank-state-free-list ds) drop))
+            (set! (dram-bank-state-free-count ds) cap)
+            (set! (dram-bank-state-alloc-blocks ds)
+                  (fxmax 0 (fx- (dram-bank-state-alloc-blocks ds) drop))))))
+      ;; Bounded O(1)-per-block prewarm up to `cap`.
+      (let lp ((k (fxmax 0 prewarm)))
+        (when (and (fx> k 0)
+                   (fx< (dram-bank-state-free-count ds) cap))
+          (set! (dram-bank-state-free-list ds)
+                (cons (make-u8vector (dram-bank-state-bpb ds) 0)
+                      (dram-bank-state-free-list ds)))
+          (set! (dram-bank-state-free-count ds)
+                (fx+ (dram-bank-state-free-count ds) 1))
+          (set! (dram-bank-state-alloc-blocks ds)
+                (fx+ (dram-bank-state-alloc-blocks ds) 1))
+          (lp (fx- k 1))))
+      0)))
 
 (def (emmu-arena-dram-trim-pool! (a : emmu-slab-arena) (keep-blocks : :fixnum := 0))
   (let ((ds (%ensure-dram-state! a)))
-    (with-lock (dram-bank-state-mu ds)
-      (lambda ()
-        (let* ((fl (dram-bank-state-free-list ds))
-               (cur (length fl))
-               (keep (fxmax 0 (fxmin cur keep-blocks)))
-               (drop (fx- cur keep)))
+    (with-dram-bank-lock (dram-bank-state-mu ds)
+      (let* ((fl (dram-bank-state-free-list ds))
+             (cur (dram-bank-state-free-count ds))
+             (keep (fxmax 0 (fxmin cur keep-blocks)))
+             (drop (fx- cur keep)))
+        (when (fx> drop 0)
           (set! (dram-bank-state-free-list ds) (list-tail fl drop))
-          (set! (dram-bank-state-alloc-blocks ds) (fxmax 0 (fx- (dram-bank-state-alloc-blocks ds) drop)))
-          drop)))))
+          (set! (dram-bank-state-free-count ds) keep)
+          (set! (dram-bank-state-alloc-blocks ds)
+                (fxmax 0 (fx- (dram-bank-state-alloc-blocks ds) drop))))
+        drop))))
 
 (def (emmu-arena-dram-pool-alloc-blocks (a : emmu-slab-arena))
   (let ((ds (%ensure-dram-state! a)))
-    (with-lock (dram-bank-state-mu ds) (lambda () (dram-bank-state-alloc-blocks ds)))))
+    (with-dram-bank-lock (dram-bank-state-mu ds)
+      (dram-bank-state-alloc-blocks ds))))
 
 (def (emmu-arena-dram-pool-free-blocks (a : emmu-slab-arena))
   (let ((ds (%ensure-dram-state! a)))
-    (with-lock (dram-bank-state-mu ds) (lambda () (length (dram-bank-state-free-list ds))))))
+    (with-dram-bank-lock (dram-bank-state-mu ds)
+      (dram-bank-state-free-count ds))))
 
 (def (emmu-arena-dram-pool-hits (a : emmu-slab-arena))
   (let ((ds (%ensure-dram-state! a)))
-    (with-lock (dram-bank-state-mu ds) (lambda () (dram-bank-state-pool-hits ds)))))
+    (with-dram-bank-lock (dram-bank-state-mu ds)
+      (dram-bank-state-pool-hits ds))))
 
 (def (emmu-arena-dram-pool-misses (a : emmu-slab-arena))
   (let ((ds (%ensure-dram-state! a)))
-    (with-lock (dram-bank-state-mu ds) (lambda () (dram-bank-state-pool-misses ds)))))
+    (with-dram-bank-lock (dram-bank-state-mu ds)
+      (dram-bank-state-pool-misses ds))))
 
 (def (emmu-arena-dram-set-cow-dedup! (a : emmu-slab-arena) enable)
   (let ((ds (%ensure-dram-state! a)))
-    (with-lock (dram-bank-state-mu ds)
-      (lambda ()
-        (set! (dram-bank-state-cow-dedup? ds) (and enable (not (equal? enable 0))))
-        0))))
+    (with-dram-bank-lock (dram-bank-state-mu ds)
+      (set! (dram-bank-state-cow-dedup? ds) (and enable (not (equal? enable 0))))
+      0)))
 
 (def (emmu-arena-dram-dedup-offload-hits (a : emmu-slab-arena))
   (let ((ds (%ensure-dram-state! a)))
-    (with-lock (dram-bank-state-mu ds) (lambda () (dram-bank-state-dedup-offload-hits ds)))))
+    (with-dram-bank-lock (dram-bank-state-mu ds)
+      (dram-bank-state-dedup-offload-hits ds))))
 
 (def (emmu-arena-dram-reconverge-restore-hits (a : emmu-slab-arena))
   (let ((ds (%ensure-dram-state! a)))
-    (with-lock (dram-bank-state-mu ds) (lambda () (dram-bank-state-reconverge-hits ds)))))
+    (with-dram-bank-lock (dram-bank-state-mu ds)
+      (dram-bank-state-reconverge-hits ds))))
+
+(def (emmu-arena-dram-mirror-entries (a : emmu-slab-arena))
+  (let ((ds (%ensure-dram-state! a)))
+    (with-dram-bank-lock (dram-bank-state-mu ds)
+      (hash-length (dram-bank-state-hbm-mirror-map ds)))))
+
+;; --- Tracked CLOS-MOP Prototype & Regime Specialization ---
+
+(.def (EmmuKvTierDramBankEngine. self [AlgorithmEngineBase.])
+  feature-name: 'emmu-kv-tier-dram-bank
+  implementation-name: 'pure-scheme-emmu-kv-tier-dram-bank-cow-sliced
+  zero-ffi?: #t
+  zero-ulp-exact?: #t
+  default-max-free-blocks: 256)
+
+(def (%dram-bank-ctx-get ctx key default)
+  (let ((p (and (list? ctx) (assq key ctx))))
+    (if p (cdr p) default)))
+
+(defmethod/tracked (engine-contract-admissible? (eng (prototype EmmuKvTierDramBankEngine.)) ctx)
+  (qualifier contract-and)
+  (let ((bpb     (%dram-bank-ctx-get ctx 'bytes-per-block 4096))
+        (maxfree (%dram-bank-ctx-get ctx 'max-free-blocks 256))
+        (open?   (%dram-bank-ctx-get ctx 'arena-open? #t))
+        (pin?    (%dram-bank-ctx-get ctx 'pin-safe-slices? #t)))
+    (and (fixnum? bpb) (fx> bpb 0)
+         (fixnum? maxfree) (fx>= maxfree 0)
+         (boolean? open?) open?
+         (boolean? pin?) pin?)))
+
+(defmethod/tracked (engine-capabilities (eng (prototype EmmuKvTierDramBankEngine.)))
+  (qualifier policy-append)
+  '(single-bank-serialized-init
+    exact-once-atomic-offload-destroy
+    refcount-pinned-sliced-restore
+    o-const-pool-buffer-conservation
+    zombie-free-cow-mirror-rotation
+    origin-arena-reconverge-isolation
+    canonical-sliced-status-contracts))
+
+(defmethod/tracked (engine-specialize (eng (prototype EmmuKvTierDramBankEngine.))
+                                      (regime (prototype PostBandwidthServingRegime.)))
+  '((strategy . cow-dedup-reconvergent-dram-bank)
+    (sliced-transfer? . #t)
+    (pin-safe-slices? . #t)))
+
+(defmethod/tracked (engine-specialize (eng (prototype EmmuKvTierDramBankEngine.))
+                                      (regime (prototype ColdNoveltyServingRegime.)))
+  '((strategy . reusable-slab-pool-dram-bank)
+    (sliced-transfer? . #t)
+    (pin-safe-slices? . #t)))

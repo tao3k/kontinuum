@@ -1,0 +1,45 @@
+#+TITLE: Pure-Scheme Tier-2 DRAM KV Offload/Restore Slab Bank Architecture
+#+AUTHOR: Kontinuum Runtime Architecture
+#+OPTIONS: toc:t num:t
+
+* 1. Namespace & Feature Scope
+
+- *Target Namespace*: =:tao3k/kontinuum/runtime/emmu-kv/tier-dram-bank= (=runtime/emmu-kv/tier-dram-bank.ss=)
+- *Primary Upstream Callers*:
+  - =:tao3k/kontinuum/server/kv-tiering-plane/kv-offload=
+  - =:tao3k/kontinuum/server/kv-tiering-plane/kv-tiering=
+  - =:tao3k/kontinuum/server/kv-tiering-plane/kv-slice-worker=
+  - =:tao3k/kontinuum/server/speculative-plane/spec-pipeline=
+- *Core Features*:
+  1. Reusable Host-DRAM =u8vector= slab pool with =O(1)= free-count tracking, bounded soft cap, immediate shrink trim, and exact buffer conservation.
+  2. Copy-On-Write (COW) HBM mirror deduplication keyed by =(hbm-bid . hbm-gen)= with zombie-free mirror-key rotation and origin-arena-isolated reconvergent restore.
+  3. Non-blocking sliced offload (=begin= / =copy-slice!= / =commit!=) and sliced restore (=reserve-for-restore= / =copy-dram-slice!= / =restore-from-dram=) with exact-once atomic lifecycle fences and refcount-pinned concurrent slice transfers.
+  4. Tracked CLOS-MOP engine prototype =EmmuKvTierDramBankEngine.= inheriting =[AlgorithmEngineBase.]= (=defmethod/tracked=, Zero-=Any=, Zero-FFI, strictly =< 800= lines).
+
+* 2. Red-Team Audit Findings & Blue-Team Invariants
+
+| Defect Class | Exposed Failure Mode | Blue-Team Hardened Mechanism |
+|---|---|---|
+| *Split-Brain Lazy Bank Init & Concurrent Destroy/Slice UAF* | Unlocked =%ensure-dram-state!= allowed concurrent Actors to allocate duplicate =dram-bank-state= instances; non-atomic =destroyed?= allowed double-release and concurrent buffer recycling during slice copy | Double-checked lazy init under =emmu-slab-arena-mu= + direct =bank= field on =dram-offload-seq= + acquire-release CAS =destroyed-b= (=0 -> 1=) + temporary slot refcount pinning across unlocked HBM I/O |
+| *Pool Conservation Drift & Unchecked HBM/SSM I/O* | =%offload-one-block!= ignored failed =emmu-slab-read-bytes!= (leaking =u8vector=s and poisoning =hbm-mirror-map=); concurrent mirror misses clobbered entries; =set-pool-config!= left excess free blocks on shrink | Exact conservation =allocBlocks = liveBlocks + freeCount + inFlightBuffers= & =freeCount <= maxFreeBlocks= via =O(1)= =free-count=, =unwind-protect= rollback on HBM read failure, post-read single-winner COW dedup recheck, and immediate shrink trim |
+| *Zombie Mirror-Map Keys, Dead-Slot Re-Insertion, Cross-Arena Reconverge & Lock Inversion* | =emmu-seq-copy-dram-slice!= overwrote =mirror-key= without removing the old key, re-inserted destroyed slots, ignored write failures, called =emmu-slab-gen= inside =ds.mu= (AB-BA risk vs =a.mu=), and =reserve-for-restore= reconverged across unrelated arenas | Non-nested lock discipline (never acquire =a.mu= while holding =ds.mu=), remove old =mirror-key= before inserting new =(bid . gen)= only while =off= is live and =targetArena eq? originArena=, check =emmu-slab-write-bytes!= return code, and restrict reconvergence to =originArena= |
+| *Sliced Return-Contract Split-Brain & Partial-Failure Corruption* | =emmu-seq-offload-commit!= returned =nb= instead of =1= and =emmu-seq-copy-dram-slice!= returned =done= instead of =1=, causing =kv-offload.ss= and =kv-slice-worker.ss= to abort every multi-block (=nb >= 2=) transfer; failed commit still released source HBM blocks; failed SSM restore was silently ignored | Canonical status contracts: =offload-copy-slice!= returns copied count = >= 0 = or =-1= on error; =offload-commit!= is exact-once (=committed-b= CAS =0 -> 1= only after all =nb= slots are populated) and returns =1= on success / =0= on failure; =copy-dram-slice!= returns =1= on success / =0= on failure; full HBM+SSM rollback on any reserve/restore failure |
+| *Closure-Allocating Locks & Unmanaged Engine Surface* | =20+= =(with-lock mu (lambda () ...))= sites allocated hot-path closures without explicit engine contract telemetry | Zero-closure =unwind-protect= =with-dram-bank-lock= macro + =EmmuKvTierDramBankEngine.= with =defmethod/tracked= |
+
+* 3. Canonical Sliced Transfer Contracts
+
+- =emmu-seq-offload-begin (seq)=: Returns =dram-offload-seq= on success, =#f= on invalid/released =seq=, closed arena, or failed SSM snapshot read.
+- =emmu-seq-offload-copy-slice! (off seq start-blk count)=: Returns non-negative block count copied on success, =-1= on invalid/destroyed =off=, invalid/released =seq=, closed arena, negative range, or HBM read failure.
+- =emmu-seq-offload-commit! (off [seq])=: Exact-once commit; returns =1= on success (after ensuring all =num-blocks= slots are durably copied and releasing source =seq= outside =ds.mu=), =0= on failure (never releasing source =seq= if incomplete or already destroyed/committed).
+- =emmu-seq-offload-to-dram (seq)=: Convenience wrapper calling =begin= + =commit!=; destroys =off= and returns =#f= if commit does not return =1=.
+- =emmu-seq-reserve-for-restore (a off [max-blocks])=: Validates open arena, matching =bytes-per-block=, live complete =off=, origin-arena-scoped reconvergence, and checked SSM slot alloc+write; rolls back all HBM/SSM allocations on failure and returns =#f=.
+- =emmu-seq-copy-dram-slice! (seq off start-blk count)=: Pins each slot refcount across unlocked HBM write, checks write status, rotates mirror key cleanly without zombies, and returns =1= on success / =0= on failure.
+- =emmu-seq-restore-from-dram (a off [max-blocks])=: Calls =reserve-for-restore= + =copy-dram-slice!=; releases reserved =seq= and returns =#f= if slice copy does not return =1=.
+
+* 4. Formal Verification Anchors
+
+- *Lean 4 Proof (Zero imports, =-DwarningAsError=true=, 0 sorry)*: [[file:../../dev/proofs/lean/EmmuKvTierDramBankOffloadRestoreSafety.lean][EmmuKvTierDramBankOffloadRestoreSafety.lean]]
+- *Quint Multi-Actor Adversarial Spec (=100,000= Rust-backend steps)*: [[file:../../dev/proofs/quint/emmu_kv_tier_dram_bank_offload_restore_spec.qnt][emmu_kv_tier_dram_bank_offload_restore_spec.qnt]]
+- *SysML v2 Structural & Verification Model (=strict=)*: [[file:../../dev/sysml/compiler/structural-context/emmu-kv-tier-dram-bank-offload-restore.sysml][emmu-kv-tier-dram-bank-offload-restore.sysml]]
+- *Pure-Scheme Runtime Implementation*: [[file:../../runtime/emmu-kv/tier-dram-bank.ss][tier-dram-bank.ss]]
+- *Hygienic PBT, Complexity & Benchmark Suite*: [[file:../../t/yanxu/Runtime/emmu-kv-tier-dram-bank-offload-restore-pbt-test.ss][emmu-kv-tier-dram-bank-offload-restore-pbt-test.ss]]
