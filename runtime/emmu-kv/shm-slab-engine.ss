@@ -128,6 +128,17 @@
 (def (%slot-data-off (h : shm-ring-handle) (sl : :fixnum))
   (+ h.data-offset (* sl h.slot-bytes)))
 
+(def (%handle-open? (h : shm-ring-handle)) => :boolean
+  (fx= (atomic-fxbox-ref h.closed-b (memory-order acquire)) 0))
+
+(def (%copy-ok? r) => :boolean
+  (and (fixnum? r) (fx= r 1)))
+
+(def (%memcpy-ok? r) => :boolean
+  (or (eq? r #t)
+      (eq? r (void))
+      (and (fixnum? r) (fx> r 0))))
+
 (def (%load-u64 (h : shm-ring-handle) off)
   ((shm-mmap-ops-atomic-fn h.ops) h.base-addr off +op-load+ 0 0))
 
@@ -191,14 +202,17 @@
                    (rid   (%u64-hi vr))
                    (nsl   (%u64-lo ns))
                    (sb    (%u64-hi ns)))
-              (if (or (not (= magic +shm-ring-magic+))
-                      (not (fx= ver +shm-ring-version+))
-                      (fx<= nsl 0) (fx> nsl +shm-max-slots+)
-                      (fx<= sb 0) (fx> sb +shm-max-slot-bytes+)
-                      (> tot mapped))
-                (begin ((shm-mmap-ops-close-fn ops) base mapped path 0) #f)
-                (make-shm-ring-handle ops base mapped doff path
-                                      rid nsl sb (make-atomic-fxbox 0))))))))))
+              (let ((min-meta (+ +shm-hdr-bytes+ (* nsl +shm-slot-bytes-meta+))))
+                (if (or (not (= magic +shm-ring-magic+))
+                        (not (fx= ver +shm-ring-version+))
+                        (fx<= nsl 0) (fx> nsl +shm-max-slots+)
+                        (fx<= sb 0) (fx> sb +shm-max-slot-bytes+)
+                        (< doff min-meta)
+                        (> (+ doff (* nsl sb)) mapped)
+                        (> tot mapped))
+                  (begin ((shm-mmap-ops-close-fn ops) base mapped path 0) #f)
+                  (make-shm-ring-handle ops base mapped doff path
+                                        rid nsl sb (make-atomic-fxbox 0)))))))))))
 
 (def (shm-engine-close! (h : shm-ring-handle) (unlink? : :boolean)) => :void
   (when (fx= (atomic-fxbox-swap! h.closed-b 1 (memory-order acquire-release)) 0)
@@ -216,29 +230,33 @@
   (if (or (fx< sl 0) (fx>= sl h.n-slots)) 0 (+ h.base-addr (%slot-data-off h sl))))
 
 (def (shm-engine-slot-word (h : shm-ring-handle) (sl : :fixnum))
-  (if (or (fx< sl 0) (fx>= sl h.n-slots)) 0 (%load-u64 h (%slot-meta-off sl))))
+  (if (or (not (%handle-open? h)) (fx< sl 0) (fx>= sl h.n-slots))
+    0
+    (%load-u64 h (%slot-meta-off sl))))
 
 (def (shm-engine-acquire-write! (h : shm-ring-handle))
-  (let ((start (:- (modulo (%fetch-add-u64! h 40 1) h.n-slots) :fixnum)))
-    (let lp ((k 0))
-      (if (fx>= k h.n-slots)
-        (values #f 0)
-        (let* ((sl (fxremainder (fx+ start k) h.n-slots))
-               (off (%slot-meta-off sl))
-               (w (%load-u64 h off))
-               (st (%word-state w))
-               (pins (%word-pins w))
-               (ep (%word-epoch w)))
-          (if (and (fx= st +shm-state-free+) (fx= pins 0))
-            (let* ((want (%pack-word +shm-state-writing+ 0 ep))
-                   (prev (%cas-u64! h off w want)))
-              (if (= prev w)
-                (values sl ep)
-                (lp (fx+ k 1))))
-            (lp (fx+ k 1))))))))
+  (if (not (%handle-open? h))
+    (values #f 0)
+    (let ((start (:- (modulo (%fetch-add-u64! h 40 1) h.n-slots) :fixnum)))
+      (let lp ((k 0))
+        (if (fx>= k h.n-slots)
+          (values #f 0)
+          (let* ((sl (fxremainder (fx+ start k) h.n-slots))
+                 (off (%slot-meta-off sl))
+                 (w (%load-u64 h off))
+                 (st (%word-state w))
+                 (pins (%word-pins w))
+                 (ep (%word-epoch w)))
+            (if (and (fx= st +shm-state-free+) (fx= pins 0))
+              (let* ((want (%pack-word +shm-state-writing+ 0 ep))
+                     (prev (%cas-u64! h off w want)))
+                (if (= prev w)
+                  (values sl ep)
+                  (lp (fx+ k 1))))
+              (lp (fx+ k 1)))))))))
 
 (def (shm-engine-abort-write! (h : shm-ring-handle) (sl : :fixnum) ep) => :boolean
-  (if (or (fx< sl 0) (fx>= sl h.n-slots))
+  (if (or (not (%handle-open? h)) (fx< sl 0) (fx>= sl h.n-slots))
     #f
     (let* ((off (%slot-meta-off sl))
            (exp (%pack-word +shm-state-writing+ 0 ep))
@@ -264,18 +282,22 @@
                              (src : :u8vector) (len : :fixnum)
                              (stream-id : :fixnum) (block-idx : :fixnum)
                              (audit? : :boolean))
-  (if (or (fx< sl 0) (fx>= sl h.n-slots)
+  (if (or (not (%handle-open? h))
+          (fx< sl 0) (fx>= sl h.n-slots)
           (fx< len 0) (fx> len h.slot-bytes) (fx> len (u8vector-length src)))
     #f
     (let ((exp (%pack-word +shm-state-writing+ 0 ep)))
       (if (not (= (%load-u64 h (%slot-meta-off sl)) exp))
         #f
-        (begin
-          (when (fx> len 0)
-            ((shm-mmap-ops-copy-u8-fn h.ops) h.base-addr (%slot-data-off h sl)
-                                             src 0 len +dir-to-mmap+))
-          (let ((dig (if audit? (crc32c-4lane-digest64 src len) 0)))
-            (and (%seal-slot! h sl ep len stream-id block-idx audit? dig) dig)))))))
+        (let ((copy-ok? (if (fx> len 0)
+                          (%copy-ok? ((shm-mmap-ops-copy-u8-fn h.ops)
+                                      h.base-addr (%slot-data-off h sl)
+                                      src 0 len +dir-to-mmap+))
+                          #t)))
+          (if (not copy-ok?)
+            #f
+            (let ((dig (if audit? (crc32c-4lane-digest64 src len) 0)))
+              (and (%seal-slot! h sl ep len stream-id block-idx audit? dig) dig))))))))
 
 (def (%build-pattern-u8 (seed-byte : :fixnum) (len : :fixnum)
                         (stream-id : :fixnum) (block-idx : :fixnum)) => :u8vector
@@ -290,50 +312,61 @@
                             (seed-byte : :fixnum) (len : :fixnum)
                             (stream-id : :fixnum) (block-idx : :fixnum)
                             (audit? : :boolean))
-  (if (or (fx< sl 0) (fx>= sl h.n-slots) (fx< len 0) (fx> len h.slot-bytes))
+  (if (or (not (%handle-open? h))
+          (fx< sl 0) (fx>= sl h.n-slots) (fx< len 0) (fx> len h.slot-bytes))
     #f
     (let ((exp (%pack-word +shm-state-writing+ 0 ep)))
       (if (not (= (%load-u64 h (%slot-meta-off sl)) exp))
         #f
-        (let ((buf (%build-pattern-u8 seed-byte len stream-id block-idx)))
-          (when (fx> len 0)
-            ((shm-mmap-ops-copy-u8-fn h.ops) h.base-addr (%slot-data-off h sl)
-                                             buf 0 len +dir-to-mmap+))
-          (let ((dig (if audit? (crc32c-4lane-digest64 buf len) 0)))
-            (and (%seal-slot! h sl ep len stream-id block-idx audit? dig) dig)))))))
+        (let* ((buf (%build-pattern-u8 seed-byte len stream-id block-idx))
+               (copy-ok? (if (fx> len 0)
+                           (%copy-ok? ((shm-mmap-ops-copy-u8-fn h.ops)
+                                       h.base-addr (%slot-data-off h sl)
+                                       buf 0 len +dir-to-mmap+))
+                           #t)))
+          (if (not copy-ok?)
+            #f
+            (let ((dig (if audit? (crc32c-4lane-digest64 buf len) 0)))
+              (and (%seal-slot! h sl ep len stream-id block-idx audit? dig) dig))))))))
 
 (def (shm-engine-seal-raw! (h : shm-ring-handle) (sl : :fixnum) ep (len : :fixnum)
                            (stream-id : :fixnum) (block-idx : :fixnum)
                            (audit? : :boolean))
-  (if (or (fx< sl 0) (fx>= sl h.n-slots) (fx< len 0) (fx> len h.slot-bytes))
+  (if (or (not (%handle-open? h))
+          (fx< sl 0) (fx>= sl h.n-slots) (fx< len 0) (fx> len h.slot-bytes))
     #f
     (let ((dig (if audit?
-                 (let ((tmp (make-u8vector len 0)))
-                   (when (fx> len 0)
-                     ((shm-mmap-ops-copy-u8-fn h.ops) h.base-addr (%slot-data-off h sl)
-                                                      tmp 0 len +dir-from-mmap+))
-                   (crc32c-4lane-digest64 tmp len))
+                 (let* ((tmp (make-u8vector len 0))
+                        (ok? (if (fx> len 0)
+                               (%copy-ok? ((shm-mmap-ops-copy-u8-fn h.ops)
+                                           h.base-addr (%slot-data-off h sl)
+                                           tmp 0 len +dir-from-mmap+))
+                               #t)))
+                   (and ok? (crc32c-4lane-digest64 tmp len)))
                  0)))
-      (and (%seal-slot! h sl ep len stream-id block-idx audit? dig) dig))))
+      (and dig (%seal-slot! h sl ep len stream-id block-idx audit? dig) dig))))
 
 (def (shm-engine-copy-from-addr-seal! (h : shm-ring-handle) (sl : :fixnum) ep
                                       src-addr (len : :fixnum)
                                       (stream-id : :fixnum) (block-idx : :fixnum)
                                       (audit? : :boolean))
-  (if (or (fx< sl 0) (fx>= sl h.n-slots) (fx< len 0) (fx> len h.slot-bytes)
+  (if (or (not (%handle-open? h))
+          (fx< sl 0) (fx>= sl h.n-slots) (fx< len 0) (fx> len h.slot-bytes)
           (and (fx> len 0) (= src-addr 0)))
     #f
     (let ((exp (%pack-word +shm-state-writing+ 0 ep)))
       (if (not (= (%load-u64 h (%slot-meta-off sl)) exp))
         #f
-        (begin
-          (when (fx> len 0)
-            ((shm-mmap-ops-memcpy-fn h.ops) (+ h.base-addr (%slot-data-off h sl)) src-addr len))
-          (shm-engine-seal-raw! h sl ep len stream-id block-idx audit?))))))
+        (let ((ok? (if (fx> len 0)
+                     (%memcpy-ok? ((shm-mmap-ops-memcpy-fn h.ops)
+                                   (+ h.base-addr (%slot-data-off h sl)) src-addr len))
+                     #t)))
+          (and ok? (shm-engine-seal-raw! h sl ep len stream-id block-idx audit?)))))))
 
 (def (shm-engine-copy-to-addr! (h : shm-ring-handle) (sl : :fixnum) want-ep
                                dst-addr (max-len : :fixnum)) => :fixnum
-  (if (or (fx< sl 0) (fx>= sl h.n-slots) (= dst-addr 0) (fx< max-len 0))
+  (if (or (not (%handle-open? h))
+          (fx< sl 0) (fx>= sl h.n-slots) (= dst-addr 0) (fx< max-len 0))
     -1
     (let* ((off (%slot-meta-off sl))
            (w (%load-u64 h off)))
@@ -344,13 +377,14 @@
         (let ((plen (%u64-lo (%load-u64 h (+ off 8)))))
           (if (or (fx> plen h.slot-bytes) (fx> plen max-len))
             -1
-            (begin
-              (when (fx> plen 0)
-                ((shm-mmap-ops-memcpy-fn h.ops) dst-addr (+ h.base-addr (%slot-data-off h sl)) plen))
-              plen)))))))
+            (let ((ok? (if (fx> plen 0)
+                         (%memcpy-ok? ((shm-mmap-ops-memcpy-fn h.ops)
+                                       dst-addr (+ h.base-addr (%slot-data-off h sl)) plen))
+                         #t)))
+              (if ok? plen -1))))))))
 
 (def (shm-engine-try-pin! (h : shm-ring-handle) (sl : :fixnum) want-ep) => :boolean
-  (if (or (fx< sl 0) (fx>= sl h.n-slots))
+  (if (or (not (%handle-open? h)) (fx< sl 0) (fx>= sl h.n-slots))
     #f
     (let ((off (%slot-meta-off sl)))
       (let lp ((w (%load-u64 h off)))
@@ -366,7 +400,7 @@
               (if (= prev w) #t (lp prev)))))))))
 
 (def (shm-engine-unpin! (h : shm-ring-handle) (sl : :fixnum) (mode : :fixnum)) => :boolean
-  (if (or (fx< sl 0) (fx>= sl h.n-slots))
+  (if (or (not (%handle-open? h)) (fx< sl 0) (fx>= sl h.n-slots))
     #f
     (let ((off (%slot-meta-off sl)))
       (let lp ((w (%load-u64 h off)))
@@ -396,7 +430,7 @@
                   (lp prev))))))))))
 
 (def (shm-engine-try-recycle! (h : shm-ring-handle) (sl : :fixnum)) => :boolean
-  (if (or (fx< sl 0) (fx>= sl h.n-slots))
+  (if (or (not (%handle-open? h)) (fx< sl 0) (fx>= sl h.n-slots))
     #f
     (let ((off (%slot-meta-off sl)))
       (let lp ((w (%load-u64 h off)))
@@ -414,20 +448,23 @@
                 (lp prev)))))))))
 
 (def (shm-engine-reclaim-unpinned! (h : shm-ring-handle)) => :fixnum
-  (let lp ((i 0) (acc 0))
-    (if (fx>= i h.n-slots)
-      acc
-      (let ((w (%load-u64 h (%slot-meta-off i))))
-        (lp (fx+ i 1)
-            (if (and (fx= (%word-state w) +shm-state-retired+)
-                     (fx= (%word-pins w) 0)
-                     (shm-engine-try-recycle! h i))
-              (fx+ acc 1)
-              acc))))))
+  (if (not (%handle-open? h))
+    0
+    (let lp ((i 0) (acc 0))
+      (if (fx>= i h.n-slots)
+        acc
+        (let ((w (%load-u64 h (%slot-meta-off i))))
+          (lp (fx+ i 1)
+              (if (and (fx= (%word-state w) +shm-state-retired+)
+                       (fx= (%word-pins w) 0)
+                       (shm-engine-try-recycle! h i))
+                (fx+ acc 1)
+                acc)))))))
 
 (def (shm-engine-read-copy! (h : shm-ring-handle) (sl : :fixnum) want-ep
                             (dst : :u8vector) (max-len : :fixnum)) => :fixnum
-  (if (or (fx< sl 0) (fx>= sl h.n-slots) (fx< max-len 0) (fx> max-len (u8vector-length dst)))
+  (if (or (not (%handle-open? h))
+          (fx< sl 0) (fx>= sl h.n-slots) (fx< max-len 0) (fx> max-len (u8vector-length dst)))
     -1
     (let* ((off (%slot-meta-off sl))
            (w (%load-u64 h off)))
@@ -438,15 +475,16 @@
         (let ((plen (%u64-lo (%load-u64 h (+ off 8)))))
           (if (or (fx> plen h.slot-bytes) (fx> plen max-len))
             -1
-            (begin
-              (when (fx> plen 0)
-                ((shm-mmap-ops-copy-u8-fn h.ops) h.base-addr (%slot-data-off h sl)
-                                                 dst 0 plen +dir-from-mmap+))
-              plen)))))))
+            (let ((ok? (if (fx> plen 0)
+                         (%copy-ok? ((shm-mmap-ops-copy-u8-fn h.ops)
+                                     h.base-addr (%slot-data-off h sl)
+                                     dst 0 plen +dir-from-mmap+))
+                         #t)))
+              (if ok? plen -1))))))))
 
 (def (shm-engine-verify-digest64? (h : shm-ring-handle) (sl : :fixnum)
                                   want-ep want-dig (require-0ulp? : :boolean)) => :boolean
-  (if (or (fx< sl 0) (fx>= sl h.n-slots))
+  (if (or (not (%handle-open? h)) (fx< sl 0) (fx>= sl h.n-slots))
     #f
     (let* ((off (%slot-meta-off sl))
            (w (%load-u64 h off)))
@@ -463,28 +501,45 @@
                     (and (not (fx= (fxand flags +shm-flag-has-digest+) 0))
                          (not (= stored-dig want-dig))))
               #f
-              (let ((tmp (make-u8vector plen 0)))
-                (when (fx> plen 0)
-                  ((shm-mmap-ops-copy-u8-fn h.ops) h.base-addr (%slot-data-off h sl)
-                                                   tmp 0 plen +dir-from-mmap+))
-                (= (crc32c-4lane-digest64 tmp plen) want-dig)))))))))
+              (let* ((tmp (make-u8vector plen 0))
+                     (ok? (if (fx> plen 0)
+                            (%copy-ok? ((shm-mmap-ops-copy-u8-fn h.ops)
+                                        h.base-addr (%slot-data-off h sl)
+                                        tmp 0 plen +dir-from-mmap+))
+                            #t)))
+                (and ok? (= (crc32c-4lane-digest64 tmp plen) want-dig))))))))))
 
 (def (shm-engine-stats (h : shm-ring-handle)) => :list
-  (let lp ((i 0) (sealed 0) (pins 0))
-    (if (fx>= i h.n-slots)
-      `((region-id . ,h.region-id)
-        (n-slots . ,h.n-slots)
-        (slot-bytes . ,h.slot-bytes)
-        (published . ,(%load-u64 h 48))
-        (recycled . ,(%load-u64 h 56))
-        (active-sealed . ,sealed)
-        (total-pins . ,pins))
-      (let ((w (%load-u64 h (%slot-meta-off i))))
-        (lp (fx+ i 1)
-            (if (fx= (%word-state w) +shm-state-sealed+) (fx+ sealed 1) sealed)
-            (fx+ pins (%word-pins w)))))))
+  (if (not (%handle-open? h))
+    `((region-id . ,h.region-id)
+      (n-slots . ,h.n-slots)
+      (slot-bytes . ,h.slot-bytes)
+      (published . 0)
+      (recycled . 0)
+      (active-sealed . 0)
+      (total-pins . 0))
+    (let lp ((i 0) (sealed 0) (pins 0))
+      (if (fx>= i h.n-slots)
+        `((region-id . ,h.region-id)
+          (n-slots . ,h.n-slots)
+          (slot-bytes . ,h.slot-bytes)
+          (published . ,(%load-u64 h 48))
+          (recycled . ,(%load-u64 h 56))
+          (active-sealed . ,sealed)
+          (total-pins . ,pins))
+        (let ((w (%load-u64 h (%slot-meta-off i))))
+          (lp (fx+ i 1)
+              (if (fx= (%word-state w) +shm-state-sealed+) (fx+ sealed 1) sealed)
+              (fx+ pins (%word-pins w))))))))
 
 ;; --- Atomic Batch Acquisition, Seal & Consume ---
+
+(def (%abort-batch-range! (h : shm-ring-handle) slots epochs (from : :fixnum) (count : :fixnum)) => :void
+  (let rb ((j from))
+    (when (fx< j count)
+      (shm-engine-abort-write! h (s32vector-ref slots j) (u64vector-ref epochs j))
+      (rb (fx+ j 1))))
+  (void))
 
 (def (%acquire-batch-slots! (h : shm-ring-handle) (count : :fixnum))
   (let ((slots (make-s32vector count 0))
@@ -499,10 +554,7 @@
               (u64vector-set! epochs i ep)
               (lp (fx+ i 1)))
             (begin
-              (let rb ((j 0))
-                (when (fx< j i)
-                  (shm-engine-abort-write! h (s32vector-ref slots j) (u64vector-ref epochs j))
-                  (rb (fx+ j 1))))
+              (%abort-batch-range! h slots epochs 0 i)
               (values #f #f))))))))
 
 (def (%write-batch-entry! out-u64 (i : :fixnum) ep (sl : :fixnum) (blen : :fixnum) dig (bidx : :fixnum))
@@ -515,7 +567,8 @@
 (def (shm-engine-seal-raw-batch! (h : shm-ring-handle) (count : :fixnum) (blen : :fixnum)
                                  (stream-id : :fixnum) (b0 : :fixnum)
                                  (audit? : :boolean) out-u64) => :boolean
-  (if (or (fx<= count 0) (fx< blen 0) (fx> blen h.slot-bytes)
+  (if (or (not (%handle-open? h))
+          (fx<= count 0) (fx< blen 0) (fx> blen h.slot-bytes)
           (< (u64vector-length out-u64) (fx* count 4)))
     #f
     (let-values (((slots epochs) (%acquire-batch-slots! h count)))
@@ -530,20 +583,21 @@
                    (dig (shm-engine-seal-raw! h sl ep blen stream-id bidx audit?)))
               (if dig
                 (begin (%write-batch-entry! out-u64 i ep sl blen dig bidx) (lp (fx+ i 1)))
-                #f))))))))
+                (begin (%abort-batch-range! h slots epochs i count) #f)))))))))
 
 (def (shm-engine-fill-batch! (h : shm-ring-handle) (count : :fixnum) (seed-base : :fixnum)
                              (blen : :fixnum) (stream-id : :fixnum) (b0 : :fixnum)
                              (audit? : :boolean) out-u64) => :boolean
-  (if (or (fx<= count 0) (fx< blen 0) (fx> blen h.slot-bytes)
+  (if (or (not (%handle-open? h))
+          (fx<= count 0) (fx< blen 0) (fx> blen h.slot-bytes)
           (< (u64vector-length out-u64) (fx* count 4)))
     #f
     (let-values (((slots epochs) (%acquire-batch-slots! h count)))
       (if (not slots)
         #f
-        (let lp ((i 0) (ok? #t))
+        (let lp ((i 0))
           (if (fx>= i count)
-            ok?
+            #t
             (let* ((sl (s32vector-ref slots i))
                    (ep (u64vector-ref epochs i))
                    (bidx (fx+ b0 i))
@@ -551,12 +605,13 @@
                    (dig (shm-engine-fill-seal! h sl ep seed blen stream-id bidx audit?)))
               (if dig
                 (begin (%write-batch-entry! out-u64 i ep sl blen dig bidx)
-                       (lp (fx+ i 1) ok?))
-                (lp (fx+ i 1) #f)))))))))
+                       (lp (fx+ i 1)))
+                (begin (%abort-batch-range! h slots epochs i count) #f)))))))))
 
 (def (shm-engine-consume-batch! (h : shm-ring-handle) (count : :fixnum) entries-u64
                                 (audit? : :boolean) (unpin-mode : :fixnum)) => :fixnum
-  (if (or (fx<= count 0) (< (u64vector-length entries-u64) (fx* count 4)))
+  (if (or (not (%handle-open? h))
+          (fx<= count 0) (< (u64vector-length entries-u64) (fx* count 4)))
     0
     (let lp ((i 0) (ok 0))
       (if (fx>= i count)
