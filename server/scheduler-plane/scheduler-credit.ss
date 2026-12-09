@@ -13,6 +13,32 @@
 ;;;   - `REQ-ANIP-1`, `REQ-ANIP-6`, `REQ-ANIP-7`.
 
 (import :std/sync/concurrent
+        (only-in :clan/poo/object .def .o .mix .ref .slot?)
+        (only-in :clan/poo/mop .defmethod)
+        (only-in :tao3k/kontinuum/std/contracts/protocols policy-append)
+        (only-in :tao3k/kontinuum/std/telemetry/types make-metric-entry)
+        (only-in :tao3k/kontinuum/std/lease/objects
+                 make-lease-stat-slot
+                 lease-stat-slot?
+                 lease-stat-slot-admitted
+                 lease-stat-slot-deferred
+                 lease-stat-slot-released
+                 lease-stat-slot-hibernated
+                 lease-stat-slot-rehydrated
+                 lease-stat-slot-admitted-add!
+                 lease-stat-slot-deferred-add!
+                 lease-stat-slot-released-add!
+                 lease-stat-slot-hibernated-add!
+                 lease-stat-slot-rehydrated-add!)
+        (only-in :tao3k/kontinuum/std/telemetry/objects
+                 TelemetryCollectorBase.
+                 telemetry-collect telemetry-collect$clos-generic
+                 make-still-telemetry-sink
+                 still-telemetry-sink?
+                 telemetry-sink-record-slot!
+                 telemetry-sink-read-slot
+                 telemetry-sink-slot-index
+                 telemetry-sink-snapshot)
         :tao3k/kontinuum/std/algorithms/epistemic-governor
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/concurrency/continuation-registry
@@ -32,6 +58,9 @@
         server-credit-rehydrate-parked!
         server-credit-conserved?
         server-credit-metrics
+        server-credit-telemetry-collector
+        SchedulerCreditTelemetryCollector.
+        SchedulerFastpathTelemetryCollector.
         server-actor-ingress-metrics
         scheduler-fastpath-record-mutex!
         scheduler-fastpath-record-sweep!
@@ -57,11 +86,7 @@
    (frame-bank       : frame-quantum-bank)
    (req-leases-ct    : :object)   ;; ConcurrentTable[req-id -> credit-lease]
    (parked-leases-ct : :object)   ;; ConcurrentTable[cont-id -> credit-lease]
-   (stat-admitted-b  : :object)
-   (stat-deferred-b  : :object)
-   (stat-released-b  : :object)
-   (stat-hib-b       : :object)
-   (stat-rehyd-b     : :object))
+   (stat-slab        : :object))  ;; Compiled 128B `still` `lease-stat-slot` (`Std.Lease`)
   final: #t)
 
 (def %server-credit-ct (new-eq-concurrent-table 32))
@@ -91,11 +116,7 @@
               (frame-quantum-bank-create)
               (make-concurrent-table 128 equal? equal?-hash)
               (new-eq-concurrent-table 128)
-              (make-fx-counter 0)
-              (make-fx-counter 0)
-              (make-fx-counter 0)
-              (make-fx-counter 0)
-              (make-fx-counter 0)))))
+              (make-lease-stat-slot)))))
       %server-credit-state))
 
 (def (server-credit-ensure! (st : server-state)) => credit-ledger
@@ -140,12 +161,12 @@
               (if ls
                 (begin
                   (concurrent-table-update! c.req-leases-ct r.id (lambda (_f _o) ls))
-                  (fx-counter-add! c.stat-admitted-b 1)
+                  (lease-stat-slot-admitted-add! c.stat-slab 1)
                   (when (pair? hibs)
-                    (fx-counter-add! c.stat-hib-b (length hibs)))
+                    (lease-stat-slot-hibernated-add! c.stat-slab (length hibs)))
                   (values #t hibs))
                 (begin
-                  (fx-counter-add! c.stat-deferred-b 1)
+                  (lease-stat-slot-deferred-add! c.stat-slab 1)
                   (values #f '()))))))))))
 
 ;; Idempotent single-release CAS invoked on every `finish-req!` exit path.
@@ -160,7 +181,7 @@
             (begin
               (concurrent-table-delete! c.req-leases-ct req-id)
               (let ((ok? (credit-lease-release! c.ledger (:- ls credit-lease))))
-                (when ok? (fx-counter-add! c.stat-released-b 1))
+                (when ok? (lease-stat-slot-released-add! c.stat-slab 1))
                 ok?))))))))
 
 ;; Bind a parked `WARM-PINNED` continuation (in `continuation-registry`) to a hibernatable
@@ -203,7 +224,7 @@
           (if (not (credit-lease? ls))
             #f
             (let ((ok? (credit-lease-rehydrate! c.ledger (:- ls credit-lease) new-epoch)))
-              (when ok? (fx-counter-add! c.stat-rehyd-b 1))
+              (when ok? (lease-stat-slot-rehydrated-add! c.stat-slab 1))
               ok?)))))))
 
 (def (server-credit-conserved? (st : server-state)) => :boolean
@@ -230,9 +251,9 @@
         (hash ("enabled" #t)
               ("native_concurrent_table" +NATIVE-CREDIT-STOCK-CONCURRENT-TABLE+)
               ("conserved" (and (%al-get ns 'conserved #t) #t))
-              ("admitted" (fx-counter-ref c.stat-admitted-b))
-              ("deferred" (fx-counter-ref c.stat-deferred-b))
-              ("released" (fx-counter-ref c.stat-released-b))
+              ("admitted" (lease-stat-slot-admitted c.stat-slab))
+              ("deferred" (lease-stat-slot-deferred c.stat-slab))
+              ("released" (lease-stat-slot-released c.stat-slab))
               ("hibernations" (%al-get ns 'hibernations 0))
               ("rehydrations" (%al-get ns 'rehydrations 0))
               ("warm_hibernatable" (%al-get ns 'warm-hibernatable 0))
@@ -257,97 +278,146 @@
       al)
     h))
 
-;; Lock-free steady-state scheduler fast-path telemetry (`T_sync` per GPU wave).
-(def %sched-fp-q-skipped    (make-fx-counter 0))
-(def %sched-fp-q-taken      (make-fx-counter 0))
-(def %sched-fp-sweep-skip   (make-fx-counter 0))
-(def %sched-fp-sweep-run    (make-fx-counter 0))
-(def %sched-fp-shadow-drain (make-fx-counter 0))
-(def %sched-fp-cold-dfa-ws  (make-fx-counter 0))
-(def %sched-fp-host-us      (make-fx-counter 0))
-(def %sched-fp-host-steps   (make-fx-counter 0))
-(def %sched-fp-dec-us       (make-fx-counter 0))
-(def %sched-fp-dec-steps    (make-fx-counter 0))
-(def %sched-fp-plain-fast   (make-fx-counter 0))
-(def %sched-fp-dag-skip     (make-fx-counter 0))
-(def %sched-fp-tuner-skip   (make-fx-counter 0))
+;; Compiled 128B `still-telemetry-sink` for steady-state scheduler fast-path
+;; telemetry (`T_sync` per GPU wave, replacing 13 loose global atomic boxes).
+(def %sched-fp-tags
+  '(q-mutex-skipped q-mutex-taken sweeps-skipped sweeps-run
+    shadow-ingress-drained cold-dfa-ws-waves host-step-us-total
+    host-step-count decode-host-us-total decode-host-step-count
+    plain-decode-fast-waves dag-sync-skipped tuner-ticks-skipped))
+
+(def (%make-sched-fp-sink)
+  (make-still-telemetry-sink 16 %sched-fp-tags))
+
+(def %sched-fp-sink-box (box (%make-sched-fp-sink)))
+(def %slot-q-skipped    0)
+(def %slot-q-taken      1)
+(def %slot-sweep-skip   2)
+(def %slot-sweep-run    3)
+(def %slot-shadow-drain 4)
+(def %slot-cold-dfa-ws  5)
+(def %slot-host-us      6)
+(def %slot-host-steps   7)
+(def %slot-dec-us       8)
+(def %slot-dec-steps    9)
+(def %slot-plain-fast   10)
+(def %slot-dag-skip     11)
+(def %slot-tuner-skip   12)
+
+(def (%sched-fp-sum (slot : :fixnum)) => :fixnum
+  (let-values (((_cnt sum _mx _last)
+                (telemetry-sink-read-slot (unbox %sched-fp-sink-box) slot)))
+    (fxmax 0 sum)))
 
 (def (scheduler-fastpath-record-mutex! (skipped? : :boolean)) => :void
-  (fx-counter-add! (if skipped? %sched-fp-q-skipped %sched-fp-q-taken) 1)
+  (telemetry-sink-record-slot! (unbox %sched-fp-sink-box)
+                               (if skipped? %slot-q-skipped %slot-q-taken) 1)
   (void))
 
 (def (scheduler-fastpath-record-sweep! (skipped? : :boolean)) => :void
-  (fx-counter-add! (if skipped? %sched-fp-sweep-skip %sched-fp-sweep-run) 1)
+  (telemetry-sink-record-slot! (unbox %sched-fp-sink-box)
+                               (if skipped? %slot-sweep-skip %slot-sweep-run) 1)
   (void))
 
 (def (scheduler-fastpath-record-shadow-drain! (n : :fixnum)) => :void
-  (when (fx> n 0) (fx-counter-add! %sched-fp-shadow-drain n))
+  (when (fx> n 0)
+    (telemetry-sink-record-slot! (unbox %sched-fp-sink-box) %slot-shadow-drain n))
   (void))
 
 (def (scheduler-fastpath-record-cold-dfa-ws!) => :void
-  (fx-counter-add! %sched-fp-cold-dfa-ws 1)
+  (telemetry-sink-record-slot! (unbox %sched-fp-sink-box) %slot-cold-dfa-ws 1)
   (void))
 
 (def (scheduler-fastpath-record-host-us! (us : :fixnum)) => :void
-  (fx-counter-add! %sched-fp-host-us (fxmax 0 us))
-  (fx-counter-add! %sched-fp-host-steps 1)
+  (let ((sk (unbox %sched-fp-sink-box)))
+    (telemetry-sink-record-slot! sk %slot-host-us (fxmax 0 us))
+    (telemetry-sink-record-slot! sk %slot-host-steps 1))
   (void))
 
 (def (scheduler-fastpath-record-decode-host-us! (us : :fixnum)) => :void
-  (fx-counter-add! %sched-fp-dec-us (fxmax 0 us))
-  (fx-counter-add! %sched-fp-dec-steps 1)
+  (let ((sk (unbox %sched-fp-sink-box)))
+    (telemetry-sink-record-slot! sk %slot-dec-us (fxmax 0 us))
+    (telemetry-sink-record-slot! sk %slot-dec-steps 1))
   (void))
 
 (def (scheduler-fastpath-record-plain-fast!) => :void
-  (fx-counter-add! %sched-fp-plain-fast 1)
+  (telemetry-sink-record-slot! (unbox %sched-fp-sink-box) %slot-plain-fast 1)
   (void))
 
 (def (scheduler-fastpath-record-dag-skip!) => :void
-  (fx-counter-add! %sched-fp-dag-skip 1)
+  (telemetry-sink-record-slot! (unbox %sched-fp-sink-box) %slot-dag-skip 1)
   (void))
 
 (def (scheduler-fastpath-record-tuner-skip!) => :void
-  (fx-counter-add! %sched-fp-tuner-skip 1)
+  (telemetry-sink-record-slot! (unbox %sched-fp-sink-box) %slot-tuner-skip 1)
   (void))
 
 (def (scheduler-fastpath-reset!) => :void
-  (fx-counter-set! %sched-fp-q-skipped 0)
-  (fx-counter-set! %sched-fp-q-taken 0)
-  (fx-counter-set! %sched-fp-sweep-skip 0)
-  (fx-counter-set! %sched-fp-sweep-run 0)
-  (fx-counter-set! %sched-fp-shadow-drain 0)
-  (fx-counter-set! %sched-fp-cold-dfa-ws 0)
-  (fx-counter-set! %sched-fp-host-us 0)
-  (fx-counter-set! %sched-fp-host-steps 0)
-  (fx-counter-set! %sched-fp-dec-us 0)
-  (fx-counter-set! %sched-fp-dec-steps 0)
-  (fx-counter-set! %sched-fp-plain-fast 0)
-  (fx-counter-set! %sched-fp-dag-skip 0)
-  (fx-counter-set! %sched-fp-tuner-skip 0)
+  (set-box! %sched-fp-sink-box (%make-sched-fp-sink))
   (void))
 
 (def (scheduler-fastpath-metrics)
-  (let* ((us  (fx-counter-ref %sched-fp-host-us))
-         (st  (fx-counter-ref %sched-fp-host-steps))
-         (dus (fx-counter-ref %sched-fp-dec-us))
-         (dst (fx-counter-ref %sched-fp-dec-steps))
+  (let* ((us  (%sched-fp-sum %slot-host-us))
+         (st  (%sched-fp-sum %slot-host-steps))
+         (dus (%sched-fp-sum %slot-dec-us))
+         (dst (%sched-fp-sum %slot-dec-steps))
          (avg  (if (fx> st 0) (/ (exact->inexact us) (exact->inexact st)) 0.0))
          (davg (if (fx> dst 0) (/ (exact->inexact dus) (exact->inexact dst)) 0.0)))
-    (hash ("q_mutex_skipped" (fx-counter-ref %sched-fp-q-skipped))
-          ("q_mutex_taken" (fx-counter-ref %sched-fp-q-taken))
-          ("sweeps_skipped" (fx-counter-ref %sched-fp-sweep-skip))
-          ("sweeps_run" (fx-counter-ref %sched-fp-sweep-run))
-          ("shadow_ingress_drained" (fx-counter-ref %sched-fp-shadow-drain))
-          ("cold_dfa_ws_waves" (fx-counter-ref %sched-fp-cold-dfa-ws))
-          ("plain_decode_fast_waves" (fx-counter-ref %sched-fp-plain-fast))
-          ("dag_sync_skipped" (fx-counter-ref %sched-fp-dag-skip))
-          ("tuner_ticks_skipped" (fx-counter-ref %sched-fp-tuner-skip))
+    (hash ("q_mutex_skipped" (%sched-fp-sum %slot-q-skipped))
+          ("q_mutex_taken" (%sched-fp-sum %slot-q-taken))
+          ("sweeps_skipped" (%sched-fp-sum %slot-sweep-skip))
+          ("sweeps_run" (%sched-fp-sum %slot-sweep-run))
+          ("shadow_ingress_drained" (%sched-fp-sum %slot-shadow-drain))
+          ("cold_dfa_ws_waves" (%sched-fp-sum %slot-cold-dfa-ws))
+          ("plain_decode_fast_waves" (%sched-fp-sum %slot-plain-fast))
+          ("dag_sync_skipped" (%sched-fp-sum %slot-dag-skip))
+          ("tuner_ticks_skipped" (%sched-fp-sum %slot-tuner-skip))
           ("host_step_us_total" us)
           ("host_step_count" st)
           ("avg_host_step_us" avg)
           ("decode_host_us_total" dus)
           ("decode_host_step_count" dst)
           ("avg_decode_host_step_us" davg))))
+
+;; `Std.Telemetry` collectors for Scheduler Credit (`lease-stat-slot`) & Fastpath (`still-telemetry-sink`).
+(.def (SchedulerCreditTelemetryCollector. self [TelemetryCollectorBase.])
+  feature-name: 'scheduler-credit-telemetry-collector
+  implementation-name: 'still-lease-slab-scheduler-credit-collector
+  collector-name: 'scheduler-credit
+  metric-prefix: "kontinuum_scheduler_credit_"
+  credit-stat-slab: #f)
+
+(.defmethod (telemetry-collect (c (prototype SchedulerCreditTelemetryCollector.)))
+  (qualifier policy-append)
+  (let ((slab (and (.slot? c 'credit-stat-slab) (.ref c 'credit-stat-slab))))
+    (if (lease-stat-slot? slab)
+      (map (lambda (kv)
+             (let ((v (cdr kv)))
+               (make-metric-entry (car kv) 1 v v v)))
+           (list (cons 'scheduler-credit-admitted   (lease-stat-slot-admitted slab))
+                 (cons 'scheduler-credit-deferred   (lease-stat-slot-deferred slab))
+                 (cons 'scheduler-credit-released   (lease-stat-slot-released slab))
+                 (cons 'scheduler-credit-hibernated (lease-stat-slot-hibernated slab))
+                 (cons 'scheduler-credit-rehydrated (lease-stat-slot-rehydrated slab))))
+      '())))
+
+(def (server-credit-telemetry-collector (st : server-state))
+  (let ((cs (%get-credit-state st)))
+    (.mix (.o credit-stat-slab: (%server-credit-state-stat-slab cs))
+          SchedulerCreditTelemetryCollector.)))
+
+(.def (SchedulerFastpathTelemetryCollector. self [TelemetryCollectorBase.])
+  feature-name: 'scheduler-fastpath-telemetry-collector
+  implementation-name: 'still-slab-scheduler-fastpath-collector
+  collector-name: 'scheduler-fastpath
+  metric-prefix: "kontinuum_scheduler_fastpath_")
+
+(.defmethod (telemetry-collect (_c (prototype SchedulerFastpathTelemetryCollector.)))
+  (qualifier policy-append)
+  (let ((sk (unbox %sched-fp-sink-box)))
+    (if (still-telemetry-sink? sk)
+      (telemetry-sink-snapshot sk)
+      '())))
 
 ;; ============================================================================
 ;; Post-Bandwidth 120Hz Global FrameQuantumBank (`+epistemic-governor`)

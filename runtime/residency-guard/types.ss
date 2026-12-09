@@ -2,21 +2,69 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Scope Contract Types for Standalone `runtime/residency-guard/` Module (`REQ-EMMU-55`).
+;;; Sealed `Record` + `Function.` Scope Contract Types for Standalone
+;;; `runtime/residency-guard/` Module (`REQ-EMMU-55`, ZERO `ObjectContract.`, ZERO `Any`).
 
-(import (only-in :clan/poo/type define-type Object)
-        :clan/poo/object
-        :clan/poo/types/object-contract)
+(import (only-in :clan/poo/object .cc .mix)
+        (only-in :clan/poo/type define-type Type Function. Record Object Symbol String Bool)
+        (only-in :clan/poo/number Integer)
+        (only-in :tao3k/kontinuum/std/contracts/types StructRecordType)
+        (only-in :tao3k/kontinuum/std/lease/types LeasePolicyRecord LeaseLedgerType)
+        (only-in :tao3k/kontinuum/std/telemetry/types TelemetryCollectorRecord))
 
-(export ResidencyGuardScopeType)
+(export PlatformHeadroomPolicyRecord
+        ResidencyGuardExportsType
+        ResidencyGuardScopeType)
 
-(def ResidencyGuardScopeType
-  (.cc ObjectContract.
-       identity: 'kontinuum.residency-guard.scope
-       extra-fields: 'delegate
-       constraints: (list Object)
-       responsibilities:
-       (.o identity: Object
-           tags: Object
-           core: Object
-           features: Object)))
+;; Composable open `Record` contract for platform headroom policies
+;; extending `Std.Lease`'s `LeasePolicyRecord` via `.mix`.
+(define-type PlatformHeadroomPolicyRecord
+  (.cc (.mix (Record policy-id: [String]
+                     platform-kind: [Symbol]
+                     min-os-reserve-pct: [Integer]
+                     min-os-reserve-floor-mib: [Integer]
+                     max-active-primaries: [Integer]
+                     max-active-aux: [Integer]
+                     default-aux-cap-mib: [Integer]
+                     unified-memory?: [Bool])
+             LeasePolicyRecord)
+       identity: 'kontinuum.residency-guard.platform-headroom-policy))
+
+(define-type ResidencyGuardPrototypesType
+  (.cc (Record base-policy: [PlatformHeadroomPolicyRecord]
+               desktop-unified: [PlatformHeadroomPolicyRecord]
+               server-discrete-vram: [PlatformHeadroomPolicyRecord]
+               edge-constrained: [PlatformHeadroomPolicyRecord]
+               tdp-envelope: [Object]
+               desktop-tdp-efficiency: [Object]
+               guard: [Object])
+       identity: 'kontinuum.residency-guard.prototypes
+       sealed: #t))
+
+(define-type ResidencyGuardContractsType
+  (.cc (Record platform-headroom-policy: [Type]
+               admission-state: [Type])
+       identity: 'kontinuum.residency-guard.contracts
+       sealed: #t))
+
+(define-type ResidencyGuardExportsType
+  (.cc (Record make-platform-headroom-policy: [(.cc Function. inputs: [] optional: [PlatformHeadroomPolicyRecord] outputs: [PlatformHeadroomPolicyRecord])]
+               make-residency-guard-state: [(.cc Function. inputs: [Integer] optional: [PlatformHeadroomPolicyRecord] outputs: [StructRecordType])]
+               make-residency-lease-ledger: [(.cc Function. inputs: [Integer] optional: [PlatformHeadroomPolicyRecord] outputs: [LeaseLedgerType])]
+               make-residency-telemetry-collector: [(.cc Function. inputs: [Symbol LeaseLedgerType] outputs: [TelemetryCollectorRecord])]
+               evaluate-residency-admission: [(.cc Function. inputs: [StructRecordType Symbol Integer] outputs: [StructRecordType])]
+               admit-model-residency: [(.cc Function. inputs: [StructRecordType Symbol Integer] outputs: [StructRecordType])]
+               release-model-residency: [(.cc Function. inputs: [StructRecordType Symbol Integer] outputs: [StructRecordType])]
+               update-os-memory-pressure: [(.cc Function. inputs: [StructRecordType Symbol] outputs: [StructRecordType])]
+               classify-os-pressure-from-avail-pct: [(.cc Function. inputs: [Integer] outputs: [Symbol])]
+               apply-os-pressure-sample: [(.cc Function. inputs: [StructRecordType Integer] outputs: [StructRecordType])]
+               select-tdp-paced-qos-tier: [(.cc Function. inputs: [Integer Integer] optional: [Object] outputs: [Symbol])]
+               live-available-ram-admit?: [(.cc Function. inputs: [Integer Integer Integer Symbol] outputs: [Bool])]
+               prototypes: [ResidencyGuardPrototypesType]
+               contracts: [ResidencyGuardContractsType])
+       identity: 'kontinuum.residency-guard.exports
+       sealed: #t))
+
+;; Sealed Yuanxu DI Scope Contract for `Runtime.ResidencyGuard` (replaces `ObjectContract.`).
+(define-type ResidencyGuardScopeType
+  ResidencyGuardExportsType)

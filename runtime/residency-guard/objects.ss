@@ -15,9 +15,18 @@
 ;;;   - Pure Plane-2 Gerbil-POO (ZERO direct native FFI imports; ZERO server-layer imports).
 
 (import :clan/poo/object
+        (only-in :clan/poo/mop .defmethod)
         (only-in :clan/poo/type Type. define-type String Bool Symbol Object element?)
         (only-in :clan/poo/number Integer)
-        :clan/poo/types/object-contract)
+        (only-in :tao3k/kontinuum/std/contracts/protocols
+                 contract-and policy-append)
+        (only-in :tao3k/kontinuum/std/lease/objects
+                 SinglePrimaryMutexLeasePolicy.
+                 lease-admissible? lease-admissible?$clos-generic
+                 lease-diagnostics lease-diagnostics$clos-generic
+                 make-lease-ledger
+                 make-lease-telemetry-collector)
+        "types.ss")
 
 (export +residency-guard-contract-version+
         (struct-out residency-admission-state)
@@ -33,6 +42,8 @@
         DesktopEfficiencyTdpPolicy.
         make-platform-headroom-policy
         make-residency-guard-state
+        make-residency-lease-ledger
+        make-residency-telemetry-collector
         evaluate-residency-admission
         admit-model-residency
         release-model-residency
@@ -72,25 +83,16 @@
   .element?: residency-admission-state?)
 
 (def PlatformHeadroomPolicyContract
-  (.cc ObjectContract.
-       identity: 'kontinuum.residency-guard.platform-headroom-policy
-       extra-fields: 'delegate
-       constraints: (list Object)
-       responsibilities:
-       (.o policy-id: String
-           platform-kind: Symbol
-           min-os-reserve-pct: Integer
-           min-os-reserve-floor-mib: Integer
-           max-active-primaries: Integer
-           max-active-aux: Integer
-           default-aux-cap-mib: Integer
-           unified-memory?: Bool)))
+  PlatformHeadroomPolicyRecord)
 
 ;;; =========================================================================
-;;; 1. Open-World Platform-Specific Headroom Policies (Extensible via `.cc`)
+;;; 1. Open-World Platform-Specific Headroom Policies (Inheriting `Std.Lease`)
 ;;; =========================================================================
 
-(.def PlatformHeadroomPolicy.
+(.def (PlatformHeadroomPolicy. self [SinglePrimaryMutexLeasePolicy.])
+  feature-name: 'platform-headroom-residency-policy
+  implementation-name: 'clos-mop-platform-headroom-and-single-primary-policy
+  policy-name: 'platform-headroom-residency
   policy-id: "abstract-platform-headroom-policy"
   platform-kind: 'generic
   min-os-reserve-pct: 25
@@ -99,12 +101,44 @@
   max-active-aux: 1
   default-aux-cap-mib: 4096
   unified-memory?: #t
+  primary-dim-index: 0
+  max-primaries: 1
   .compute-os-reserve-mib:
     (lambda (policy total-ram-mib)
       (let* ((pct (.@ policy min-os-reserve-pct))
              (flr (.@ policy min-os-reserve-floor-mib))
              (pct-mib (quotient (+ (* total-ram-mib pct) 99) 100)))
         (max flr pct-mib))))
+
+;; Extend `Std.Lease` `contract-and` admission to enforce auxiliary-model cap
+;; & warn-pressure aux-blocking on 3D residency ledgers `[primaries, aux, mib]`.
+(.defmethod (lease-admissible? (policy (prototype PlatformHeadroomPolicy.)) _ledger req-vec ctx)
+  (qualifier (contract-and))
+  (if (and (s64vector? req-vec) (fx>= (s64vector-length req-vec) 3))
+    (let* ((aux-req   (s64vector-ref req-vec 1))
+           (mib-req   (s64vector-ref req-vec 2))
+           (pressure  (let ((p (and (list? ctx) (assq 'pressure-level ctx))))
+                        (if p (cdr p) 'nominal)))
+           (aux-cap   (.@ policy default-aux-cap-mib)))
+      (and (or (<= aux-req 0) (not (eq? pressure 'warn)))
+           (or (<= aux-req 0) (<= mib-req aux-cap))))
+    #t))
+
+(.defmethod (lease-diagnostics (policy (prototype PlatformHeadroomPolicy.)) _ledger req-vec ctx)
+  (qualifier policy-append)
+  (if (and (s64vector? req-vec) (fx>= (s64vector-length req-vec) 3))
+    (let* ((aux-req   (s64vector-ref req-vec 1))
+           (mib-req   (s64vector-ref req-vec 2))
+           (pressure  (let ((p (and (list? ctx) (assq 'pressure-level ctx))))
+                        (if p (cdr p) 'nominal)))
+           (aux-cap   (.@ policy default-aux-cap-mib))
+           (out       '()))
+      (when (and (> aux-req 0) (eq? pressure 'warn))
+        (set! out (cons (cons 'os-pressure-warn-deny-aux pressure) out)))
+      (when (and (> aux-req 0) (> mib-req aux-cap))
+        (set! out (cons (cons 'aux-cap-exceeded aux-cap) out)))
+      out)
+    '()))
 
 ;;; Desktop unified-memory policy (e.g., macOS 32 GiB desktop):
 ;;; Reserves >= 30% (and at least 10 GiB on 32 GiB systems) strictly for the OS,
@@ -217,6 +251,25 @@
       (error "make-residency-guard-state: insufficient OS headroom" total-ram-mib res-mib))
     (make-residency-admission-state
       (.@ policy platform-kind) total-ram-mib res-mib eff-aux 0 0 0 'nominal)))
+
+(def (make-residency-lease-ledger (total-ram-mib : :fixnum)
+                                  (policy DesktopUnifiedMemoryPolicy.))
+  (unless (and (> total-ram-mib 0) (element? PlatformHeadroomPolicyContract policy))
+    (error "make-residency-lease-ledger: invalid RAM or policy" total-ram-mib policy))
+  (let* ((res-mib (.call PlatformHeadroomPolicy. .compute-os-reserve-mib policy total-ram-mib))
+         (pol-with-floor (.mix (.o headroom-floor-vec: (list 0 0 res-mib)
+                                   max-primaries: (.@ policy max-active-primaries))
+                               policy)))
+    (make-lease-ledger
+      (list (.@ policy max-active-primaries)
+            (.@ policy max-active-aux)
+            total-ram-mib)
+      pol-with-floor
+      #f
+      (.@ policy platform-kind))))
+
+(def (make-residency-telemetry-collector (collector-name : :symbol) ledger)
+  (make-lease-telemetry-collector collector-name ledger))
 
 (def (evaluate-residency-admission st (role : :symbol) (model-mib : :fixnum))
   => residency-admission-decision

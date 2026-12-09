@@ -10,7 +10,7 @@
 ;;;   - Quint:  `dev/proofs/quint/speculative-decode-engine/speculative_decode_engine.qnt`
 
 (import (only-in :clan/poo/object .cc)
-        (only-in :clan/poo/type define-type Type. Function. Record String Bool Any)
+        (only-in :clan/poo/type define-type Type. Function. Record String List Bool)
         (only-in :clan/poo/number Integer Real)
         :tao3k/kontinuum/std/algorithms/spec-roofline)
 
@@ -80,8 +80,8 @@
 
 (define-type DecodeEngineScopeType
   (.cc (Record
-        registered-decode-strategies: [(.cc Function. inputs: [] outputs: [Any])]
-        resolve-decode-strategy:      [(.cc Function. inputs: [String] outputs: [Any])]
+        registered-decode-strategies: [(.cc Function. inputs: [] outputs: [(List String)])]
+        resolve-decode-strategy:      [(.cc Function. inputs: [String] outputs: [DecodeStrategyContract])]
         estimate-decode-roofline:     [(.cc Function. inputs: [MoeModelHwSpecType Integer Real Real] optional: [Real Integer] outputs: [RooflineEstimateType])]
         run-decode-lossless-parity-check: [(.cc Function. inputs: [String] optional: [Integer] outputs: [DecodeTelemetryType])])
        identity: 'decode-engine/scope

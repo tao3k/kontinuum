@@ -128,7 +128,8 @@
 (def (build-std-telemetry-prometheus-metrics) => :list
   (append (telemetry-prometheus-lines AscentSchedulerTelemetryCollector.)
           (telemetry-prometheus-lines SubblockPrefixCacheCollector.)
-          (telemetry-prometheus-lines PostBandwidthTelemetryCollector.)))
+          (telemetry-prometheus-lines PostBandwidthTelemetryCollector.)
+          (telemetry-prometheus-lines SchedulerFastpathTelemetryCollector.)))
 
 (def (epoch->producer-key (ep :~ hash-table?) (kv-dtype-name : :string := ""))
   => :string

@@ -21,6 +21,7 @@
     (ops)
     (telemetry)
     (cache)
+    (lease)
     (pipelines)
     (testing)
     (algorithms

@@ -8,10 +8,9 @@
 ;;;
 ;;; Strictly ZERO C/FFI imports.
 
-(import (only-in :clan/poo/object .o .cc .mix)
+(import (only-in :clan/poo/object .cc .mix)
         (only-in :clan/poo/number Integer)
-        (only-in :clan/poo/type define-type Type Type. Function. Record Object Symbol Bool Or Exactly List)
-        (only-in :clan/poo/types/object-contract ObjectContract.)
+        (only-in :clan/poo/type define-type Type Type. Function. Record Object Symbol String Bool Or Exactly List)
         "../contracts/types.ss"
         "../protocols/types.ss")
 
@@ -22,12 +21,16 @@
   slot-kind-symbol->code
   slot-kind-code->symbol
   (struct-out staged-json-plan)
-  ;; Native `:clan/poo/type` domain descriptors
+  ;; Native `:clan/poo/type` domain descriptors (ZERO `Any`)
   WireFormatSymbol
   NonDefaultCodecSymbol
   SlotSpecListType
   U8VectorType
   StagedJsonPlanType
+  SlotScalarValueType
+  SlotValuesInputType
+  SlotPlaceholderFnType
+  SchemaNodeType
   SchemaBuilderFnType
   ;; Composable `Record` via `.mix` onto `ProtocolComponentRecordType` + `sealed: #t`
   StagedCodecRecordType
@@ -107,10 +110,22 @@
   identity: 'std/staged-json-plan
   .element?: staged-json-plan?)
 
+(define-type SlotScalarValueType
+  (Or String Integer Bool))
+
+(define-type SlotValuesInputType
+  (Or VectorType (List SlotScalarValueType)))
+
+(define-type SlotPlaceholderFnType
+  (.cc Function. inputs: [Symbol] outputs: [SlotScalarValueType]))
+
+(define-type SchemaNodeType
+  (Or SlotScalarValueType Symbol Object StructRecordType (List DomainValueType)))
+
 (define-type SchemaBuilderFnType
   (.cc Function.
-       inputs: [(.cc Function. inputs: [Symbol] outputs: [DomainValueType])]
-       outputs: [DomainValueType]))
+       inputs: [SlotPlaceholderFnType]
+       outputs: [SchemaNodeType]))
 
 ;; Native `:clan/poo/type` Record composed via `.mix` onto `ProtocolComponentRecordType`!
 (define-type StagedCodecRecordType
@@ -126,22 +141,12 @@
        identity: 'std/staged-codec-sealed-record
        sealed: #t))
 
+;; Native `Record` contract alias (replaces legacy `ObjectContract.`).
 (def StagedCodecContract
-  (.cc ObjectContract.
-       identity: 'kontinuum.std.staged-json-codec
-       extra-fields: 'delegate
-       constraints: (list StagedCodecRecordType)
-       responsibilities:
-       (.o component-id: NonDefaultComponentSymbol
-           protocol-version: PositiveInt
-           zero-ffi?: ZeroFfiTrueType
-           codec-id: NonDefaultCodecSymbol
-           wire-format: WireFormatSymbol
-           slot-specs: SlotSpecListType
-           .build-schema: SchemaBuilderFnType)))
+  StagedCodecRecordType)
 
 ;; -------------------------------------------------------------------------
-;; Sealed Yuanxu DI Scope Contracts (`Record` + `Function.` + `sealed: #t`)
+;; Sealed Yuanxu DI Scope Contracts (`Record` + `Function.` + `sealed: #t`, ZERO `Any`)
 ;; -------------------------------------------------------------------------
 
 (define-type StdCodecPrototypesType
@@ -155,7 +160,7 @@
        sealed: #t))
 
 (define-type StdCodecGenericsType
-  (.cc (Record encode-wire-frame: [(.cc Function. inputs: [WireFormatSymbol Object U8VectorType Integer VectorType] outputs: [Integer])])
+  (.cc (Record encode-wire-frame: [(.cc Function. inputs: [WireFormatSymbol Object U8VectorType Integer SlotValuesInputType] outputs: [Integer])])
        identity: 'std/codec-generics
        sealed: #t))
 
@@ -163,8 +168,8 @@
   (.cc (Record make-still-scratch-u8: [(.cc Function. inputs: [] optional: [Integer] outputs: [U8VectorType])]
                compile-json-plan: [(.cc Function. inputs: [Symbol SlotSpecListType SchemaBuilderFnType] outputs: [StagedJsonPlanType])]
                compile-sse-plan: [(.cc Function. inputs: [Symbol SlotSpecListType SchemaBuilderFnType] optional: [Bool] outputs: [StagedJsonPlanType])]
-               encode-into!: [(.cc Function. inputs: [StagedJsonPlanType U8VectorType Integer VectorType] outputs: [Integer])]
-               encode-u8: [(.cc Function. inputs: [StagedJsonPlanType VectorType] outputs: [U8VectorType])])
+               encode-into!: [(.cc Function. inputs: [StagedJsonPlanType U8VectorType Integer SlotValuesInputType] outputs: [Integer])]
+               encode-u8: [(.cc Function. inputs: [StagedJsonPlanType SlotValuesInputType] outputs: [U8VectorType])])
        identity: 'std/codec-compiler
        sealed: #t))
 

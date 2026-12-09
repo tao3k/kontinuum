@@ -10,17 +10,18 @@
 ;;;   - Gerbil v0.19 native `interface` contracts (compile-time unboxed `using` dispatch)
 ;;;   - Native `:clan/poo/type` `Record` + `.mix` composition + `Function.` signatures
 ;;;     + `sealed: #t` scope contracts (zero ad-hoc manual `.has?` chains!)
-;;;   - Strict `ObjectContract.` delegating to composed `Record` constraints for `.new/checked`
+;;;   - Native composed `Record` contracts for `.new/checked` (ZERO `ObjectContract.`, ZERO `Any`)
 ;;;
 ;;; Strictly ZERO C/FFI imports.
 
 (import :std/sync/atomic
         :std/sync/spinlock
-        (only-in :clan/poo/object .o .cc .mix)
+        (only-in :clan/poo/object .cc .mix)
         (only-in :clan/poo/number Integer)
-        (only-in :clan/poo/type define-type Type Type. Function. Record Object Symbol Bool Or OrFalse Exactly List)
-        (only-in :clan/poo/types/object-contract ObjectContract.)
-        "../contracts/types.ss")
+        (only-in :clan/poo/type define-type Type Type. Function. Record Object Symbol Bool Exactly List Or OrFalse)
+        (only-in :clan/poo/mop ClosGenericFunction)
+        "../contracts/types.ss"
+        "../telemetry/types.ss")
 
 (export
   ;; Gerbil v0.19 native interfaces (for unboxed `(using (x :- Iface) ...)`)
@@ -28,17 +29,22 @@
   (interface-out StagedWireCodec)
   (interface-out EpistemicStage)
   (interface-out TelemetryObservable)
-  ;; Reusable POO atomic domain types
+  ;; Reusable POO atomic domain types (ZERO `Any`)
   NonDefaultComponentSymbol
   NonDefaultStageSymbol
   ZeroFfiTrueType
   StageRunnerFnType
+  ClosGenericRefType
+  ClosDispatchCacheType
+  ClosDispatchFastFnType
+  ClosDispatchResolverFnType
+  EpistemicStageHandleType
   ;; Composable native `:clan/poo/type` Records (open for `.mix` + sealed snapshots)
   ProtocolComponentRecordType
   ProtocolComponentSealedRecordType
   PipelineStageRecordType
   PipelineStageSealedRecordType
-  ;; Construction-time ObjectContracts (for `.new/checked`)
+  ;; Native Record contracts (for `.new/checked`, replacing legacy `ObjectContract.`)
   ProtocolComponentContract
   PipelineStageContract
   ;; Lock-Free Atomic CLOS Epoch Mirror (`ADR-0203` Wave-16)
@@ -90,6 +96,21 @@
 
 (define-type StageRunnerFnType
   (.cc Function. inputs: [ProtocolContextType] outputs: [DomainValueType]))
+(define-type ClosGenericRefType
+  (Or ClosGenericFunction Object))
+
+(define-type ClosDispatchCacheType
+  StructRecordType)
+
+(define-type ClosDispatchFastFnType
+  (.cc Function. inputs: [Symbol Object ProtocolContextType] outputs: [DomainValueType]))
+
+(define-type ClosDispatchResolverFnType
+  (.cc Function. inputs: [ClosGenericRefType Integer] outputs: [ClosDispatchFastFnType]))
+
+(define-type (EpistemicStageHandleType @ Type.)
+  identity: 'std/protocols/epistemic-stage-handle
+  .element?: (lambda (x) (or (EpistemicStage? x) (is-EpistemicStage? x) (##structure? x))))
 
 ;; Open base Record composed via `.mix` onto `AlgorithmRecordType` (`Std.Contracts`)!
 (define-type ProtocolComponentRecordType
@@ -119,31 +140,14 @@
        sealed: #t))
 
 ;; -------------------------------------------------------------------------
-;; 3. Construction-Time `ObjectContract.` Backed by Native Composed `Record`s
+;; 3. Native Composed `Record` Contracts (replaces legacy `ObjectContract.`)
 ;; -------------------------------------------------------------------------
 
 (def ProtocolComponentContract
-  (.cc ObjectContract.
-       identity: 'kontinuum.std.protocol-component
-       extra-fields: 'delegate
-       constraints: (list ProtocolComponentRecordType)
-       responsibilities:
-       (.o component-id: NonDefaultComponentSymbol
-           protocol-version: PositiveInt
-           zero-ffi?: ZeroFfiTrueType)))
+  ProtocolComponentRecordType)
 
 (def PipelineStageContract
-  (.cc ObjectContract.
-       identity: 'kontinuum.std.pipeline-stage
-       extra-fields: 'delegate
-       constraints: (list PipelineStageRecordType)
-       responsibilities:
-       (.o component-id: NonDefaultComponentSymbol
-           protocol-version: PositiveInt
-           zero-ffi?: ZeroFfiTrueType
-           stage-id: NonDefaultStageSymbol
-           deterministic?: Bool
-           .execute: StageRunnerFnType)))
+  PipelineStageRecordType)
 
 ;; -------------------------------------------------------------------------
 ;; 3.5 Lock-Free Atomic CLOS Epoch Mirror (`ADR-0203` Wave-16)
@@ -200,17 +204,19 @@
        sealed: #t))
 
 (define-type StdProtocolsDispatchCacheType
-  (.cc (Record make: [(.cc Function. inputs: [Symbol (.cc Function. inputs: [DomainValueType Integer] outputs: [DomainValueType])] outputs: [StructRecordType])]
-               call!: [(.cc Function. inputs: [StructRecordType DomainValueType DomainValueType ProtocolContextType] outputs: [DomainValueType])]
-               call-fast!: [(.cc Function. inputs: [StructRecordType DomainValueType DomainValueType ProtocolContextType] outputs: [DomainValueType])]
-               sync!: [(.cc Function. inputs: [StructRecordType] outputs: [Bool])]
-               generation: [(.cc Function. inputs: [StructRecordType] outputs: [Integer])]
-               epoch: [(.cc Function. inputs: [StructRecordType] outputs: [Integer])]
+  (.cc (Record make: [(.cc Function. inputs: [Symbol ClosDispatchResolverFnType] outputs: [ClosDispatchCacheType])]
+               call!: [(.cc Function. inputs: [ClosDispatchCacheType Symbol Object ProtocolContextType] outputs: [DomainValueType])]
+               call-fast!: [(.cc Function. inputs: [ClosDispatchCacheType Symbol Object ProtocolContextType] outputs: [DomainValueType])]
+               sync!: [(.cc Function. inputs: [ClosDispatchCacheType] outputs: [Bool])]
+               generation: [(.cc Function. inputs: [ClosDispatchCacheType] outputs: [Integer])]
+               epoch: [(.cc Function. inputs: [ClosDispatchCacheType] outputs: [Integer])]
                bump-epoch!: [(.cc Function. inputs: [Symbol] outputs: [Integer])]
-               hits: [(.cc Function. inputs: [StructRecordType] outputs: [Integer])]
-               misses: [(.cc Function. inputs: [StructRecordType] outputs: [Integer])]
-               refreshes: [(.cc Function. inputs: [StructRecordType] outputs: [Integer])]
-               make-cached-stage: [(.cc Function. inputs: [Symbol Symbol DomainValueType DomainValueType DomainValueType] optional: [DomainValueType Integer] outputs: [StructRecordType])])
+               hits: [(.cc Function. inputs: [ClosDispatchCacheType] outputs: [Integer])]
+               misses: [(.cc Function. inputs: [ClosDispatchCacheType] outputs: [Integer])]
+               refreshes: [(.cc Function. inputs: [ClosDispatchCacheType] outputs: [Integer])]
+               make-cached-stage: [(.cc Function. inputs: [Symbol Symbol ClosDispatchCacheType Symbol Object]
+                                         optional: [(OrFalse TelemetrySinkType) Integer]
+                                         outputs: [EpistemicStageHandleType])])
        identity: 'std/protocols-dispatch-cache
        sealed: #t))
 

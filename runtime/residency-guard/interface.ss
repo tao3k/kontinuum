@@ -24,6 +24,8 @@
       exports:
       (.o make-platform-headroom-policy: impl.make-platform-headroom-policy
           make-residency-guard-state: impl.make-residency-guard-state
+          make-residency-lease-ledger: impl.make-residency-lease-ledger
+          make-residency-telemetry-collector: impl.make-residency-telemetry-collector
           evaluate-residency-admission: impl.evaluate-residency-admission
           admit-model-residency: impl.admit-model-residency
           release-model-residency: impl.release-model-residency

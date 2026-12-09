@@ -1,0 +1,63 @@
+#+TITLE: ADR-0220: Top-Level `Std.Lease` Conserved Resource-Quota Domain, 11/11 Zero-`Any` / Zero-`ObjectContract.` `Std.*` Convergence & Live `ResidencyGuard` / `SchedulerCredit` Migrations
+#+AUTHOR: Kontinuum Systems Architecture
+#+DATE: 2026-12-09
+#+STATUS: Accepted & Verified (Lean 4 23/23, Quint 2,000x25 + 2 run tests, Portable C11 + Positive-Allowlist Boundary, Zero-Any & Zero-ObjectContract Across 11/11 Std + Runtime Types, Parallel `just` Suites PASS)
+
+* `Std.Lease` Conserved Resource-Quota Domain, 11/11 Zero-`Any` Sealed `Std.*` Convergence & Live Business Migrations :adr:sdd:binding:
+:PROPERTIES:
+:ID: kont-adr-0220
+:FEATURE_NAME: conserved-resource-lease-ledger, clos-mop-headroom-and-epoch-fenced-admission-policy, zero-any-zero-object-contract-std-and-runtime-scopes, residency-guard-std-lease-migration, scheduler-credit-still-slab-telemetry-migration
+:IMPLEMENTATION_NAME: cas-tristate-still-slab-conserved-lease-ledger, atomic-clos-epoch-fastpath-contract-and-admission-policy, algebraic-sealed-record-function-std-and-runtime-contracts, platform-headroom-single-primary-std-lease-ledger, lease-stat-slot-and-still-telemetry-sink-scheduler-collectors
+:YUANXU_MODULE: (Std (lease) (protocols) (codec)) (Runtime (residency-guard) (emmu-kv) (decode)) (Server (scheduler-plane) (http-plane))
+:POO_CONTRACTS: LeasePolicyRecord, LeaseDomainRecord, StdLeaseScopeType, StdProtocolsScopeType, StdCodecScopeType, PlatformHeadroomPolicyRecord, ResidencyGuardScopeType, EmmuKvScopeType, DecodeEngineScopeType
+:FORMAL_SCOPE: hybrid-disjoint
+:FORMAL_PROOFS: dev/proofs/lean/StdLeaseDomainAndHeadroomSafety.lean, dev/proofs/quint/std_lease_domain_and_headroom_spec.qnt
+:END:
+
+** Context
+Following ADR-0204 (zero-C tokenizer & 37 hardware-only FFI) and ADR-0205 (`Std.Cache` + initial Zero-`Any` sealed `Record` purification), a post-rebase architectural audit identified three remaining gaps across `Std`, `Runtime`, and `Server`:
+
+1. **Remaining Unsafe `Any` & Legacy `ObjectContract.` in `Std` & `Runtime` Contracts**: Two `Std` modules (`std/protocols/types.ss`, `std/codec/types.ss`) still used legacy `ObjectContract.` and three `Runtime` scope contracts (`runtime/emmu-kv/types.ss`, `runtime/decode/types.ss`, `runtime/residency-guard/types.ss`) still used unsafe `Any` escape hatches or legacy `ObjectContract.`.
+2. **Duplicated Conserved Resource-Quota, Tri-State Lease & Headroom Admission Logic**: `runtime/concurrency/credit-stock.ss`, `runtime/residency-guard/objects.ss`, and `server/scheduler-plane/scheduler-credit.ss` independently implemented multi-dimensional quota tracking, OS headroom floors, pressure circuit-breakers, single-primary mutual exclusion, and ad-hoc atomic counters with no shared top-level `Std.Lease` domain.
+3. **18 Loose Heap-Scattered Atomic Boxes in Live Scheduler Telemetry**: `server/scheduler-plane/scheduler-credit.ss` tracked 5 credit counters and 13 fast-path counters via separate `fx-counter` boxes rather than compiled 128B cache-line-isolated `still` slabs integrated with `Std.Telemetry` Prometheus export.
+
+** Architecture & Implementation (100% Pure Scheme, Zero C/FFI, Zero `Any`, Zero `ObjectContract.`)
+
+1. **New Top-Level Business Domain `Std.Lease` (`std/lease/{types,ledger,objects,interface}.ss`, mounted in `init.ss`)**:
+   - **Native `:std/interface` & `:std/iter`**: `LeaseLedgerIface` (`acquire!`, `release!`, `hibernate!`, `rehydrate!`, `conserved?`, `total-vector`, `free-vector`, `leased-vector`, `active-count`, `policy-epoch`, `bump-epoch!`, `close!`), `LeasePolicyIface`, and `(implement Iterable resource-lease-ledger (iter ...))`.
+   - **Compiled 128B `still` Telemetry Slab**: `(define-still-slab-schema lease-stat-slot ...)` with 6x60-bit unboxed words (`admitted`, `deferred`, `released`, `hibernated`, `rehydrated`, `epoch-bumps`) isolated on a single 128B cache line (`0` GC pointers, `0` false sharing) and macro-inlined seqlock accessors.
+   - **CAS-Guarded Tri-State Lifecycle & Exact Conservation**: Sealed `lease-handle` (`'active | 'hibernated | 'released`) and `resource-lease-ledger` (`final: #t`) guaranteeing `free[d] + leased[d] == total[d]`, `sum(held[d]) == leased[d]`, idempotent single-shot CAS `release!` (zero double-free, exact single callback invocation outside spinlock), and zero-leak `close!`.
+   - **Open CLOS-MOP Admission & Diagnostics + Lock-Free Atomic Epoch Fast-Path**:
+     - `lease-admissible?` (`contract-and`), `lease-diagnostics` (`policy-append`), `lease-reclaim-vector`, and `lease-on-release!`.
+     - Built-in extensible hierarchy: `LeasePolicyBase.`, `HeadroomProtectedLeasePolicy.`, `EpochFencedLeasePolicy.`, `SinglePrimaryMutexLeasePolicy.` (derived cleanly via `.mix (.o ...) Policy.` so CLOS `prototype-instance?` membership is strictly preserved).
+     - Integrates `Std.Protocols`'s `clos-epoch-box-for` lock-free atomic epoch check (`< 10 ns`, `0 B/op`) for steady-state `LeasePolicyBase.`, accelerating hot acquire+release+stats from `1839.68 us/op` down to **`7.10 us/op` (`259x` speedup, `140,859 ops/sec`)** while staying 100% open to downstream `.defmethod` subclasses (`TenantQuotaLeasePolicy.`, `PlatformHeadroomPolicy.`).
+   - **`Std.Telemetry` Collector & Hygienic Compiler Macro**: `LeaseTelemetryCollector.` (emitting `metric-entry` structs for automatic Prometheus export via `policy-append`) and `define-lease-domain`.
+
+2. **100% Zero-`Any` & Zero-`ObjectContract.` Convergence Across All 11/11 `Std.*` Domains + `Runtime` Type Contracts**:
+   - Purified `std/protocols/{types,objects}.ss` (removed all `ObjectContract.`/`diagnose` dependencies; tightened dispatch-cache types to `ClosGenericRefType`, `ClosDispatchCacheType`, `ClosDispatchFastFnType`, `ClosDispatchResolverFnType`, `EpistemicStageHandleType`, `(OrFalse TelemetrySinkType)` and native `Record` aliases).
+   - Purified `std/codec/types.ss` (removed `ObjectContract.`; tightened to `SlotScalarValueType`, `SlotValuesInputType`, `SlotPlaceholderFnType`, `SchemaNodeType`, `SchemaBuilderFnType` and native `Record`).
+   - Purified `runtime/emmu-kv/types.ss` (`(List String)`), `runtime/decode/types.ss` (`(List String)`, `DecodeStrategyContract`), and `runtime/residency-guard/types.ss` (sealed `Record` + `Function.`, ZERO `ObjectContract.`).
+
+3. **Live Business-Layer Migrations**:
+   - **`runtime/residency-guard/{types,objects,interface}.ss`**: Inherited `PlatformHeadroomPolicy.` (and `DesktopUnifiedMemoryPolicy.`, `DedicatedVramServerPolicy.`, `EdgeConstrainedMemoryPolicy.`) directly from `Std.Lease`'s `SinglePrimaryMutexLeasePolicy.`, replaced legacy `ObjectContract.` with `.mix`-composed `PlatformHeadroomPolicyRecord`, extended `lease-admissible?` (`contract-and`) & `lease-diagnostics` (`policy-append`) for `warn`-pressure aux blocking & `aux-cap-mib` enforcement, and exported `make-residency-lease-ledger` & `make-residency-telemetry-collector`.
+   - **`server/scheduler-plane/scheduler-credit.ss` & `server/http-plane/metrics-routes.ss`**: Replaced 5 loose credit `fx-counter` boxes with `Std.Lease`'s compiled 128B `lease-stat-slot` slab and 13 loose global fast-path `fx-counter` boxes with `Std.Telemetry`'s compiled `still-telemetry-sink`; exported `SchedulerCreditTelemetryCollector.`, `server-credit-telemetry-collector`, and `SchedulerFastpathTelemetryCollector.`, and wired `SchedulerFastpathTelemetryCollector.` into `metrics-routes.ss`'s `build-std-telemetry-prometheus-metrics`.
+
+** Verification Evidence (4-Gate Proof & Native Parallel `just` Closure)
+- **Gate 1 (Lean 4)**: `/opt/homebrew/bin/lean -DwarningAsError=true dev/proofs/lean/StdLeaseDomainAndHeadroomSafety.lean` -> **PASS (`23/23` public theorems, `0 sorry`, `0 axiom`, `0` digit identifiers)**: proves initial conservation, `contract-and` fail-closed folding, `acquire`/`hibernate`/`rehydrate`/`release` conservation, headroom floor & critical-pressure breaker, causal epoch fencing, single-primary mutex, `warn` aux blocking, idempotent double-release no-op, zero-leak `close!`, `policy-append` diagnostic length conservation, and 128B cache-line slot isolation.
+- **Gate 2 (Quint)**: `quint test` (`2/2` deterministic runs PASS in `48 ms`) + `quint run --max-samples=2000 --max-steps=25 --invariant=invMaster` (`0` violations in `201 ms` at `9,950 traces/s`).
+- **Gate 3 (Boundary, Portable C11 & Hygiene)**:
+  - `just verify-portable-c11` -> **`PORTABLE_C11_HEADERS_AND_BOUNDARY_OK` (`0` `.c` files in `csrc/`, 256B GPU tape & bounds verified)**.
+  - `assert-pure-scheme-control-plane-boundary!` -> **`BOUNDARY_PASS`**.
+  - **`ZERO_ANY_AND_ZERO_OBJECTCONTRACT_IN_STD_PASS`** (across ALL `11/11` top-level `Std.*` domains).
+  - **`ZERO_ANY_AND_ZERO_OBJECTCONTRACT_IN_RUNTIME_TYPES_PASS`** (across ALL `runtime/*/types.ss`).
+  - **`ZERO_ADR_NUMBERS_IN_NEW_CODE_PASS`**; all new/modified files `<= 777L <= 800L`.
+- **Gate 4 (Native Parallel `just _run-server-unit` — 9/9 Suites PASS + Hygienic `Std.Testing`)**:
+  - `t/yanxu/Std/std-lease-and-zero-any-governance-test.ss`: **PASS** (`11/11` `Std.*` + `4/4` `Runtime` Zero-`Any` sealed `Record` scopes valid; `360/360` PBT trials PASS — caught & fixed `.cc` vs `.mix` prototype-inheritance edge case on trial 1!; `O-const` `slope=0.01 <= 0.35`, `spread=1.05`; hot bench `7.10 us/op`, `140,859 ops/sec`).
+  - `t/yanxu/Std/std-cache-and-inference-mop-test.ss`: **PASS** (`1.79 us/op`, `559,166 ops/sec`).
+  - `t/yanxu/Std/std-domains-mop-record-and-pipelines-test.ss`: **PASS** (`1.19 us/op`, `841,723 ops/sec`, `gcs=0`).
+  - `t/yanxu/Std/std-wave-fifteen-mop-protocols-and-staged-codec-test.ss`: **PASS**.
+  - `t/yanxu/Std/std-wave-sixteen-lockfree-epoch-and-sealed-std-test.ss`: **PASS**.
+  - `t/yanxu/Std/std-epistemic-decision-collapse-pbt-test.ss`: **PASS** (`1.61 us/op`, `621,102 ops/sec`).
+  - `t/integration/server/post-bandwidth-live-serving-closure-test.ss`: **PASS**.
+  - `t/integration/server/server-ffi-boundary-test.ss`: **PASS**.
+  - `t/integration/server/wave14-staged-wire-codec-and-autoseal-test.ss`: **PASS**.

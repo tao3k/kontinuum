@@ -26,12 +26,11 @@
 (import :std/sync/atomic
         :std/encoding/json
         :std/list/walist
-        (only-in :clan/poo/object .def .o .@ .cc .call .mix .has? object?)
+        (only-in :clan/poo/object .def .o .@ .cc .call .ref .mix .has? object?)
         (only-in :clan/poo/type define-type Type. element?)
         (only-in :clan/poo/mop
           .defgeneric .defmethod .new/checked prototype-instance?
           clos-find-generic-function clos-generic-generation clos-generic-methods)
-        (only-in :clan/poo/types/object-contract diagnose)
         "../contracts/objects.ss"
         "../telemetry/types.ss"
         "types.ss"
@@ -110,7 +109,7 @@
                  (unless (element? c self)
                    (error "ProtocolComponentContract violation"
                           (.@ self component-id)
-                          (diagnose c self)))
+                          (if (.has? c identity) (.@ c identity) c)))
                  self))
   ;; Memoized validated self (receiver-slot `.defgeneric` target)
   .validated: (.call self .validate)
@@ -175,7 +174,7 @@
                  (if (element? contract x)
                    x
                    (error "CheckedProtoClass contract violation"
-                          (diagnose contract x)))))
+                          (if (.has? contract identity) (.@ contract identity) contract)))))
   CheckedProtoClass)
 
 (def ProtocolComponentClass
