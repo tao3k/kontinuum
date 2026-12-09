@@ -129,7 +129,10 @@
   (append (telemetry-prometheus-lines AscentSchedulerTelemetryCollector.)
           (telemetry-prometheus-lines SubblockPrefixCacheCollector.)
           (telemetry-prometheus-lines PostBandwidthTelemetryCollector.)
-          (telemetry-prometheus-lines SchedulerFastpathTelemetryCollector.)))
+          (telemetry-prometheus-lines SchedulerFastpathTelemetryCollector.)
+          (telemetry-prometheus-lines ComputePlaneExecutorTelemetryCollector.)
+          (telemetry-prometheus-lines RuntimeProfileTelemetryCollector.)
+          (telemetry-prometheus-lines OnlineProfileTunerTelemetryCollector.)))
 
 (def (epoch->producer-key (ep :~ hash-table?) (kv-dtype-name : :string := ""))
   => :string

@@ -15,13 +15,33 @@
 
 (declare (not safe))
 
-(import :std/sync/atomic
+(import :std/interface
+        :std/sync/atomic
         :std/list/walist
+        (only-in :clan/poo/object .def)
+        :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/codec/objects)
 
 (export
   make-epistemic-wire-scratch-u8
   build-epistemic-short-circuit-openai-walist
+  ;; Native `:std/interface` Unboxed Live Streaming SSE Encoder (`0 B/op`, `0 GC`)
+  (interface-out LiveSseEncoderIface)
+  (struct-out staged-live-sse-encoder)
+  LiveSseWireCodecEngine.
+  default-live-sse-wire-ring
+  default-live-sse-encoder
+  encode-live-sse-delta-batch!
+  +sse-done-still-u8+
+  +sse-keepalive-still-u8+
+  encode-live-sse-delta-into!
+  encode-live-sse-delta-u8
+  encode-live-sse-tool-hdr-into!
+  encode-live-sse-tool-hdr-u8
+  encode-live-sse-tool-arg-into!
+  encode-live-sse-tool-arg-u8
+  encode-live-sse-meta-simple-into!
+  encode-live-sse-meta-simple-u8
   ;; Extensible POO Codec Prototypes & Plane-3 `StagedWireCodec` Plans (from `defstaged-json-codec`)
   openai-chat-jsonProto.
   openai-text-jsonProto.
@@ -422,3 +442,337 @@
     (decision-hit-text-json-encode-u8
       req-id model-name winner-text created-s wep pol cone
       hkind hprof mounted? win-idx prob-bp win-lbl sid proj-mode)))
+
+;; -------------------------------------------------------------------------
+;; 5. Zero-Alloc Live Streaming OpenAI SSE Wire Codecs & `LiveSseEncoderIface`
+;;    Replaces per-token heap hash-table + `json->string` churn in `http-json.ss`
+;;    with compiled `Std.Codec` `still` byte-slice plans (`0 B/op`, `0 GC`).
+;; -------------------------------------------------------------------------
+
+(def +sse-done-still-u8+      (##still-copy (string->utf8 "data: [DONE]\n\n")))
+(def +sse-keepalive-still-u8+ (##still-copy (string->utf8 ": keepalive\n\n")))
+
+(defstaged-json-codec live-chat-sse-delta
+  format: 'sse
+  include-done?: #f
+  slots: ((req-id :str) (created-s :fx) (model-name :str) (choice-idx :fx) (piece :str))
+  schema:
+    (lambda (s)
+      (list
+        (walist
+          (list (cons "id"      (s 'req-id))
+                (cons "object"  "chat.completion.chunk")
+                (cons "created" (s 'created-s))
+                (cons "model"   (s 'model-name))
+                (cons "choices"
+                      (list
+                        (walist
+                          (list (cons "index"         (s 'choice-idx))
+                                (cons "delta"         (walist (list (cons "content" (s 'piece)))))
+                                (cons "finish_reason" #!void))))))))))
+
+(defstaged-json-codec live-chat-sse-delta-nomodel
+  format: 'sse
+  include-done?: #f
+  slots: ((req-id :str) (created-s :fx) (choice-idx :fx) (piece :str))
+  schema:
+    (lambda (s)
+      (list
+        (walist
+          (list (cons "id"      (s 'req-id))
+                (cons "object"  "chat.completion.chunk")
+                (cons "created" (s 'created-s))
+                (cons "choices"
+                      (list
+                        (walist
+                          (list (cons "index"         (s 'choice-idx))
+                                (cons "delta"         (walist (list (cons "content" (s 'piece)))))
+                                (cons "finish_reason" #!void))))))))))
+
+(defstaged-json-codec live-text-sse-delta
+  format: 'sse
+  include-done?: #f
+  slots: ((req-id :str) (created-s :fx) (model-name :str) (choice-idx :fx) (piece :str))
+  schema:
+    (lambda (s)
+      (list
+        (walist
+          (list (cons "id"      (s 'req-id))
+                (cons "object"  "text_completion")
+                (cons "created" (s 'created-s))
+                (cons "model"   (s 'model-name))
+                (cons "choices"
+                      (list
+                        (walist
+                          (list (cons "index"         (s 'choice-idx))
+                                (cons "text"          (s 'piece))
+                                (cons "finish_reason" #!void))))))))))
+
+(defstaged-json-codec live-text-sse-delta-nomodel
+  format: 'sse
+  include-done?: #f
+  slots: ((req-id :str) (created-s :fx) (choice-idx :fx) (piece :str))
+  schema:
+    (lambda (s)
+      (list
+        (walist
+          (list (cons "id"      (s 'req-id))
+                (cons "object"  "text_completion")
+                (cons "created" (s 'created-s))
+                (cons "choices"
+                      (list
+                        (walist
+                          (list (cons "index"         (s 'choice-idx))
+                                (cons "text"          (s 'piece))
+                                (cons "finish_reason" #!void))))))))))
+
+(defstaged-json-codec live-tool-hdr-first-sse
+  format: 'sse
+  include-done?: #f
+  slots: ((req-id :str) (created-s :fx) (model-name :str) (choice-idx :fx)
+          (tool-idx :fx) (tool-id :str) (fn-name :str))
+  schema:
+    (lambda (s)
+      (list
+        (walist
+          (list (cons "id"      (s 'req-id))
+                (cons "object"  "chat.completion.chunk")
+                (cons "created" (s 'created-s))
+                (cons "model"   (s 'model-name))
+                (cons "choices"
+                      (list
+                        (walist
+                          (list (cons "index" (s 'choice-idx))
+                                (cons "delta"
+                                      (walist
+                                        (list (cons "role"    "assistant")
+                                              (cons "content" #!void)
+                                              (cons "tool_calls"
+                                                    (list
+                                                      (walist
+                                                        (list (cons "index" (s 'tool-idx))
+                                                              (cons "id"    (s 'tool-id))
+                                                              (cons "type"  "function")
+                                                              (cons "function"
+                                                                    (walist
+                                                                      (list (cons "name"      (s 'fn-name))
+                                                                            (cons "arguments" "")))))))))))
+                                (cons "finish_reason" #!void))))))))))
+
+(defstaged-json-codec live-tool-hdr-next-sse
+  format: 'sse
+  include-done?: #f
+  slots: ((req-id :str) (created-s :fx) (model-name :str) (choice-idx :fx)
+          (tool-idx :fx) (tool-id :str) (fn-name :str))
+  schema:
+    (lambda (s)
+      (list
+        (walist
+          (list (cons "id"      (s 'req-id))
+                (cons "object"  "chat.completion.chunk")
+                (cons "created" (s 'created-s))
+                (cons "model"   (s 'model-name))
+                (cons "choices"
+                      (list
+                        (walist
+                          (list (cons "index" (s 'choice-idx))
+                                (cons "delta"
+                                      (walist
+                                        (list (cons "tool_calls"
+                                                    (list
+                                                      (walist
+                                                        (list (cons "index" (s 'tool-idx))
+                                                              (cons "id"    (s 'tool-id))
+                                                              (cons "type"  "function")
+                                                              (cons "function"
+                                                                    (walist
+                                                                      (list (cons "name"      (s 'fn-name))
+                                                                            (cons "arguments" "")))))))))))
+                                (cons "finish_reason" #!void))))))))))
+
+(defstaged-json-codec live-tool-arg-sse
+  format: 'sse
+  include-done?: #f
+  slots: ((req-id :str) (created-s :fx) (model-name :str) (choice-idx :fx)
+          (tool-idx :fx) (arg-seg :str))
+  schema:
+    (lambda (s)
+      (list
+        (walist
+          (list (cons "id"      (s 'req-id))
+                (cons "object"  "chat.completion.chunk")
+                (cons "created" (s 'created-s))
+                (cons "model"   (s 'model-name))
+                (cons "choices"
+                      (list
+                        (walist
+                          (list (cons "index" (s 'choice-idx))
+                                (cons "delta"
+                                      (walist
+                                        (list (cons "tool_calls"
+                                                    (list
+                                                      (walist
+                                                        (list (cons "index" (s 'tool-idx))
+                                                              (cons "function"
+                                                                    (walist
+                                                                      (list (cons "arguments" (s 'arg-seg))))))))))))
+                                (cons "finish_reason" #!void))))))))))
+
+(defstaged-json-codec live-chat-meta-simple-sse
+  format: 'sse
+  include-done?: #f
+  slots: ((req-id :str) (created-s :fx) (model-name :str) (choice-idx :fx) (reason :str))
+  schema:
+    (lambda (s)
+      (list
+        (walist
+          (list (cons "id"      (s 'req-id))
+                (cons "object"  "chat.completion.chunk")
+                (cons "created" (s 'created-s))
+                (cons "model"   (s 'model-name))
+                (cons "choices"
+                      (list
+                        (walist
+                          (list (cons "index"         (s 'choice-idx))
+                                (cons "delta"         (walist '()))
+                                (cons "finish_reason" (s 'reason)))))))))))
+
+(defstaged-json-codec live-text-meta-simple-sse
+  format: 'sse
+  include-done?: #f
+  slots: ((req-id :str) (created-s :fx) (model-name :str) (choice-idx :fx) (reason :str))
+  schema:
+    (lambda (s)
+      (list
+        (walist
+          (list (cons "id"      (s 'req-id))
+                (cons "object"  "text_completion")
+                (cons "created" (s 'created-s))
+                (cons "model"   (s 'model-name))
+                (cons "choices"
+                      (list
+                        (walist
+                          (list (cons "index"         (s 'choice-idx))
+                                (cons "text"          "")
+                                (cons "finish_reason" (s 'reason)))))))))))
+
+(def default-live-sse-wire-ring
+  (still-wire-ring-create 32 8192))
+
+(def (encode-live-sse-delta-into! (dst : :u8vector) (off : :fixnum)
+                                  (is-chat? : :boolean) (req-id : :string)
+                                  (created-s : :fixnum) model-name
+                                  (choice-idx : :fixnum) (piece : :string)) => :fixnum
+  (if (string? model-name)
+    (if is-chat?
+      (live-chat-sse-delta-encode-into! dst off req-id created-s (:- model-name :string) choice-idx piece)
+      (live-text-sse-delta-encode-into! dst off req-id created-s (:- model-name :string) choice-idx piece))
+    (if is-chat?
+      (live-chat-sse-delta-nomodel-encode-into! dst off req-id created-s choice-idx piece)
+      (live-text-sse-delta-nomodel-encode-into! dst off req-id created-s choice-idx piece))))
+
+(def (encode-live-sse-delta-u8 (is-chat? : :boolean) (req-id : :string)
+                               (created-s : :fixnum) model-name
+                               (choice-idx : :fixnum) (piece : :string)) => :u8vector
+  (if (string? model-name)
+    (if is-chat?
+      (live-chat-sse-delta-encode-u8 req-id created-s (:- model-name :string) choice-idx piece)
+      (live-text-sse-delta-encode-u8 req-id created-s (:- model-name :string) choice-idx piece))
+    (if is-chat?
+      (live-chat-sse-delta-nomodel-encode-u8 req-id created-s choice-idx piece)
+      (live-text-sse-delta-nomodel-encode-u8 req-id created-s choice-idx piece))))
+
+(def (encode-live-sse-tool-hdr-into! (dst : :u8vector) (off : :fixnum)
+                                     (req-id : :string) (created-s : :fixnum)
+                                     (model-name : :string) (choice-idx : :fixnum)
+                                     (tool-idx : :fixnum) (tool-id : :string)
+                                     (fn-name : :string)) => :fixnum
+  (if (fx= tool-idx 0)
+    (live-tool-hdr-first-sse-encode-into! dst off req-id created-s model-name choice-idx tool-idx tool-id fn-name)
+    (live-tool-hdr-next-sse-encode-into!  dst off req-id created-s model-name choice-idx tool-idx tool-id fn-name)))
+
+(def (encode-live-sse-tool-hdr-u8 (req-id : :string) (created-s : :fixnum)
+                                  (model-name : :string) (choice-idx : :fixnum)
+                                  (tool-idx : :fixnum) (tool-id : :string)
+                                  (fn-name : :string)) => :u8vector
+  (if (fx= tool-idx 0)
+    (live-tool-hdr-first-sse-encode-u8 req-id created-s model-name choice-idx tool-idx tool-id fn-name)
+    (live-tool-hdr-next-sse-encode-u8  req-id created-s model-name choice-idx tool-idx tool-id fn-name)))
+
+(def (encode-live-sse-tool-arg-into! (dst : :u8vector) (off : :fixnum)
+                                     (req-id : :string) (created-s : :fixnum)
+                                     (model-name : :string) (choice-idx : :fixnum)
+                                     (tool-idx : :fixnum) (arg-seg : :string)) => :fixnum
+  (live-tool-arg-sse-encode-into! dst off req-id created-s model-name choice-idx tool-idx arg-seg))
+
+(def (encode-live-sse-tool-arg-u8 (req-id : :string) (created-s : :fixnum)
+                                  (model-name : :string) (choice-idx : :fixnum)
+                                  (tool-idx : :fixnum) (arg-seg : :string)) => :u8vector
+  (live-tool-arg-sse-encode-u8 req-id created-s model-name choice-idx tool-idx arg-seg))
+
+(def (encode-live-sse-meta-simple-into! (dst : :u8vector) (off : :fixnum)
+                                        (is-chat? : :boolean) (req-id : :string)
+                                        (created-s : :fixnum) (model-name : :string)
+                                        (choice-idx : :fixnum) (reason : :string)) => :fixnum
+  (if is-chat?
+    (live-chat-meta-simple-sse-encode-into! dst off req-id created-s model-name choice-idx reason)
+    (live-text-meta-simple-sse-encode-into! dst off req-id created-s model-name choice-idx reason)))
+
+(def (encode-live-sse-meta-simple-u8 (is-chat? : :boolean) (req-id : :string)
+                                     (created-s : :fixnum) (model-name : :string)
+                                     (choice-idx : :fixnum) (reason : :string)) => :u8vector
+  (if is-chat?
+    (live-chat-meta-simple-sse-encode-u8 req-id created-s model-name choice-idx reason)
+    (live-text-meta-simple-sse-encode-u8 req-id created-s model-name choice-idx reason)))
+
+;; Gerbil v0.19 native `:std/interface` unboxed hot-path SSE encoder vtable.
+(interface LiveSseEncoderIface
+  (encode-delta-into! dst off is-chat? req-id created-s model-name choice-idx piece) => :fixnum
+  (encode-tool-hdr-into! dst off req-id created-s model-name choice-idx tool-idx tool-id fn-name) => :fixnum
+  (encode-tool-arg-into! dst off req-id created-s model-name choice-idx tool-idx arg-seg) => :fixnum
+  (encode-meta-simple-into! dst off is-chat? req-id created-s model-name choice-idx reason) => :fixnum
+  (done-bytes) => :u8vector
+  (keepalive-bytes) => :u8vector)
+
+(defstruct staged-live-sse-encoder
+  ((ring : still-wire-ring))
+  final: #t)
+
+(implement LiveSseEncoderIface staged-live-sse-encoder
+  (encode-delta-into!
+    (lambda (self dst off is-chat? req-id created-s model-name choice-idx piece)
+      (encode-live-sse-delta-into! dst off is-chat? req-id created-s model-name choice-idx piece)))
+  (encode-tool-hdr-into!
+    (lambda (self dst off req-id created-s model-name choice-idx tool-idx tool-id fn-name)
+      (encode-live-sse-tool-hdr-into! dst off req-id created-s model-name choice-idx tool-idx tool-id fn-name)))
+  (encode-tool-arg-into!
+    (lambda (self dst off req-id created-s model-name choice-idx tool-idx arg-seg)
+      (encode-live-sse-tool-arg-into! dst off req-id created-s model-name choice-idx tool-idx arg-seg)))
+  (encode-meta-simple-into!
+    (lambda (self dst off is-chat? req-id created-s model-name choice-idx reason)
+      (encode-live-sse-meta-simple-into! dst off is-chat? req-id created-s model-name choice-idx reason)))
+  (done-bytes
+    (lambda (_self) (:- +sse-done-still-u8+ :u8vector)))
+  (keepalive-bytes
+    (lambda (_self) (:- +sse-keepalive-still-u8+ :u8vector))))
+
+(def default-live-sse-encoder
+  (LiveSseEncoderIface (make-staged-live-sse-encoder default-live-sse-wire-ring)))
+
+(def (encode-live-sse-delta-batch! (buf : :u8vector) (iters : :fixnum)
+                                   (is-chat? : :boolean) (req-id : :string)
+                                   (created-s : :fixnum) model-name
+                                   (choice-idx : :fixnum) (piece : :string)) => :fixnum
+  (using (enc default-live-sse-encoder :- LiveSseEncoderIface)
+    (let lp ((i 0) (acc 0))
+      (if (fx>= i iters)
+        acc
+        (lp (fx+ i 1)
+            (fx+ acc (enc.encode-delta-into! buf 0 is-chat? req-id created-s model-name choice-idx piece)))))))
+
+(.def (LiveSseWireCodecEngine. self [AlgorithmEngineBase.])
+  feature-name:        'live-sse-zero-alloc-wire-codec
+  implementation-name: 'staged-still-wire-ring-live-sse-encoder
+  zero-ulp-exact?:     #t
+  encoder:             default-live-sse-encoder
+  wire-ring:           default-live-sse-wire-ring)

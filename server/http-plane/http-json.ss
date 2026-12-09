@@ -13,6 +13,7 @@
         :std/encoding/json
         :std/net/http/server
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-int-vector fnv64-int-vector-salted)
+        (only-in :tao3k/kontinuum/std/codec/objects still-wire-ring-acquire-slot!)
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/http-plane/epistemic-wire-codec)
@@ -373,26 +374,24 @@
                           '(("Content-Type" . "text/event-stream")
                             ("Cache-Control" . "no-cache"))))
 
+(def (%write-sse-ring-bytes! (writer : BufferedWriter) (buf : :u8vector) (len : :fixnum) fallback-fn)
+  => :void
+  (if (fx>= len 0)
+    (BufferedWriter-write writer buf 0 len)
+    (let ((fb (:- (fallback-fn) :u8vector)))
+      (BufferedWriter-write writer fb 0 (u8vector-length fb))))
+  (BufferedWriter-flush writer))
+
 (def (write-sse-chunk! (writer : BufferedWriter) (req-id : :string) (piece : :string)
                        (model-name #f) (choice-idx : :fixnum := 0) (is-chat? : :boolean := #t))
   => :void
-  (let* ((choice-obj
-          (if is-chat?
-            (hash ("index" choice-idx)
-                  ("delta" (hash ("content" piece)))
-                  ("finish_reason" #!void))
-            (hash ("index" choice-idx)
-                  ("text" piece)
-                  ("finish_reason" #!void))))
-         (chunk-obj
-          (hash ("id" req-id)
-                ("object" (if is-chat? "chat.completion.chunk" "text_completion"))
-                ("created" (now-epoch-s))
-                ("choices" (list choice-obj))))
-         (_ (when (string? model-name) (hash-put! chunk-obj "model" model-name)))
-         (payload (string-append "data: " (json->string chunk-obj) "\n\n")))
-    (BufferedWriter-write-string-utf8 writer payload)
-    (BufferedWriter-flush writer)))
+  (let* ((ts  (now-epoch-s))
+         (buf (still-wire-ring-acquire-slot! default-live-sse-wire-ring))
+         (len (using (enc default-live-sse-encoder :- LiveSseEncoderIface)
+                (enc.encode-delta-into! buf 0 is-chat? req-id ts model-name choice-idx piece))))
+    (%write-sse-ring-bytes!
+      writer buf len
+      (lambda () (encode-live-sse-delta-u8 is-chat? req-id ts model-name choice-idx piece)))))
 
 (def (write-sse-tool-call-deltas! (writer : BufferedWriter)
                                   (req-id : :string)
@@ -402,23 +401,6 @@
                                   (usage-obj #f)
                                   (choice-idx : :fixnum := 0))
   => :void
-  (def (%emit-chunk! delta fin meta?)
-    (let ((chunk-obj
-           (hash ("id" req-id)
-                 ("object" "chat.completion.chunk")
-                 ("created" (now-epoch-s))
-                 ("model" model-name)
-                 ("choices"
-                  (list (hash ("index" choice-idx)
-                              ("delta" delta)
-                              ("finish_reason" fin)))))))
-      (when (and meta? kont-meta)
-        (hash-put! chunk-obj "kontinuum" kont-meta))
-      (when (and meta? usage-obj)
-        (hash-put! chunk-obj "usage" usage-obj))
-      (BufferedWriter-write-string-utf8
-        writer (string-append "data: " (json->string chunk-obj) "\n\n"))
-      (BufferedWriter-flush writer)))
   (let lp ((xs tool-calls) (idx 0))
     (when (pair? xs)
       (let* ((tc (car xs))
@@ -427,35 +409,35 @@
              (fn (json-get tc "function"))
              (fname (or (and (hash-table? fn) (json-get fn "name")) ""))
              (fargs (or (and (hash-table? fn) (json-get fn "arguments")) "{}"))
-             (tc-hdr (hash ("index" idx)
-                           ("id" tc-id)
-                           ("type" "function")
-                           ("function" (hash ("name" fname)
-                                             ("arguments" "")))))
-             (hdr-delta (if (fx= idx 0)
-                          (hash ("role" "assistant")
-                                ("content" #!void)
-                                ("tool_calls" (list tc-hdr)))
-                          (hash ("tool_calls" (list tc-hdr))))))
-        (%emit-chunk! hdr-delta #!void #f)
+             (ts-h  (now-epoch-s))
+             (buf-h (still-wire-ring-acquire-slot! default-live-sse-wire-ring))
+             (len-h (using (enc default-live-sse-encoder :- LiveSseEncoderIface)
+                      (enc.encode-tool-hdr-into! buf-h 0 req-id ts-h model-name choice-idx idx tc-id fname))))
+        (%write-sse-ring-bytes!
+          writer buf-h len-h
+          (lambda () (encode-live-sse-tool-hdr-u8 req-id ts-h model-name choice-idx idx tc-id fname)))
         (let ((alen (string-length fargs))
               (step 24))
           (let clp ((pos 0))
             (when (fx< pos alen)
-              (let* ((end (fxmin alen (fx+ pos step)))
-                     (seg (substring fargs pos end))
-                     (arg-delta (hash ("tool_calls"
-                                       (list (hash ("index" idx)
-                                                   ("function" (hash ("arguments" seg)))))))))
-                (%emit-chunk! arg-delta #!void #f)
+              (let* ((end   (fxmin alen (fx+ pos step)))
+                     (seg   (substring fargs pos end))
+                     (ts-a  (now-epoch-s))
+                     (buf-a (still-wire-ring-acquire-slot! default-live-sse-wire-ring))
+                     (len-a (using (enc default-live-sse-encoder :- LiveSseEncoderIface)
+                              (enc.encode-tool-arg-into! buf-a 0 req-id ts-a model-name choice-idx idx seg))))
+                (%write-sse-ring-bytes!
+                  writer buf-a len-a
+                  (lambda () (encode-live-sse-tool-arg-u8 req-id ts-a model-name choice-idx idx seg)))
                 (clp end))))))
       (lp (cdr xs) (fx+ idx 1))))
-  (%emit-chunk! (hash) "tool_calls" #t))
+  (write-sse-meta-chunk! writer req-id 'tool_calls kont-meta model-name usage-obj choice-idx #t))
 
 (def (write-sse-keepalive! (writer : BufferedWriter))
   => :void
-  (BufferedWriter-write-string-utf8 writer ": keepalive\n\n")
-  (BufferedWriter-flush writer))
+  (let ((ka (using (enc default-live-sse-encoder :- LiveSseEncoderIface) (enc.keepalive-bytes))))
+    (BufferedWriter-write writer ka 0 (u8vector-length ka))
+    (BufferedWriter-flush writer)))
 
 (def (write-sse-meta-chunk! (writer : BufferedWriter)
                             (req-id : :string)
@@ -466,25 +448,35 @@
                             (choice-idx : :fixnum := 0)
                             (is-chat? : :boolean := #t))
   => :void
-  (let* ((choice-obj
-          (if is-chat?
-            (hash ("index" choice-idx)
-                  ("delta" (hash))
-                  ("finish_reason" (symbol->string reason)))
-            (hash ("index" choice-idx)
-                  ("text" "")
-                  ("finish_reason" (symbol->string reason)))))
-         (chunk-obj
-          (hash ("id" req-id)
-                ("object" (if is-chat? "chat.completion.chunk" "text_completion"))
-                ("created" (now-epoch-s))
-                ("choices" (list choice-obj))))
-         (_ (when kont-meta (hash-put! chunk-obj "kontinuum" kont-meta)))
-         (_ (when (string? model-name) (hash-put! chunk-obj "model" model-name)))
-         (_ (when usage-obj (hash-put! chunk-obj "usage" usage-obj)))
-         (payload (string-append "data: " (json->string chunk-obj) "\n\n")))
-    (BufferedWriter-write-string-utf8 writer payload)
-    (BufferedWriter-flush writer)))
+  (if (and (not kont-meta) (not usage-obj) (string? model-name))
+    (let* ((ts   (now-epoch-s))
+           (rstr (symbol->string reason))
+           (mstr (:- model-name :string))
+           (buf  (still-wire-ring-acquire-slot! default-live-sse-wire-ring))
+           (len  (using (enc default-live-sse-encoder :- LiveSseEncoderIface)
+                   (enc.encode-meta-simple-into! buf 0 is-chat? req-id ts mstr choice-idx rstr))))
+      (%write-sse-ring-bytes!
+        writer buf len
+        (lambda () (encode-live-sse-meta-simple-u8 is-chat? req-id ts mstr choice-idx rstr))))
+    (let* ((choice-obj
+            (if is-chat?
+              (hash ("index" choice-idx)
+                    ("delta" (hash))
+                    ("finish_reason" (symbol->string reason)))
+              (hash ("index" choice-idx)
+                    ("text" "")
+                    ("finish_reason" (symbol->string reason)))))
+           (chunk-obj
+            (hash ("id" req-id)
+                  ("object" (if is-chat? "chat.completion.chunk" "text_completion"))
+                  ("created" (now-epoch-s))
+                  ("choices" (list choice-obj))))
+           (_ (when kont-meta (hash-put! chunk-obj "kontinuum" kont-meta)))
+           (_ (when (string? model-name) (hash-put! chunk-obj "model" model-name)))
+           (_ (when usage-obj (hash-put! chunk-obj "usage" usage-obj)))
+           (payload (string-append "data: " (json->string chunk-obj) "\n\n")))
+      (BufferedWriter-write-string-utf8 writer payload)
+      (BufferedWriter-flush writer))))
 
 (def (write-sse-event! (writer : BufferedWriter) (event-name : :string) obj)
   => :void
@@ -494,8 +486,9 @@
 
 (def (write-sse-done! (writer : BufferedWriter))
   => :void
-  (BufferedWriter-write-string-utf8 writer "data: [DONE]\n\n")
-  (BufferedWriter-flush writer))
+  (let ((dn (using (enc default-live-sse-encoder :- LiveSseEncoderIface) (enc.done-bytes))))
+    (BufferedWriter-write writer dn 0 (u8vector-length dn))
+    (BufferedWriter-flush writer)))
 
 ;;; Lightweight LogSink for `:std/net/http/server` that suppresses per-request
 ;;; INFO chatter during benchmarks while retaining ERROR diagnostics on stderr.

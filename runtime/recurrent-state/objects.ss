@@ -9,9 +9,8 @@
 (import :std/crypto/digest
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode)
         :clan/poo/object
-        (only-in :clan/poo/type Type. define-type String Bool List Or Exactly element? validate)
-        (only-in :clan/poo/number Integer)
-        :clan/poo/types/object-contract)
+        (only-in :clan/poo/type Type. Record define-type String Bool List Or Exactly element? validate)
+        (only-in :clan/poo/number Integer))
 
 (def (with-mutex-lock (mtx : :mutex) (thunk : :procedure))
   (dynamic-wind
@@ -219,18 +218,16 @@
 (define-type (KVPoolType @ Type.)
   .element?: kv-pool?)
 
-(def RecurrentStateContract
-  (.cc ObjectContract.
-       identity: 'kontinuum.recurrent-state
-       responsibilities:
-       (.o kind: StateKind
-           model-id: String
-           pool: KVPoolType
-           tokens: (List String)
-           block-ids: (List Integer)
-           prefix-hash: String
-           bytes-per-block: Integer
-           reclaimed?: Bool)))
+(define-type RecurrentStateContract
+  (.cc (Record kind: [StateKind]
+               model-id: [String]
+               pool: [KVPoolType]
+               tokens: [(List String)]
+               block-ids: [(List Integer)]
+               prefix-hash: [String]
+               bytes-per-block: [Integer]
+               reclaimed?: [Bool])
+       identity: 'kontinuum.recurrent-state))
 
 (def (bytes->hex-string (u8v : :u8vector)) => :string
   (hex-encode u8v))
@@ -276,7 +273,7 @@
                  prefix-hash: (merkle-extend "genesis" (.@ prototype kind) model-name)
                  reclaimed?: #f)))
     (unless (element? RecurrentStateContract st)
-      (error "Invalid RecurrentState" (diagnose RecurrentStateContract st)))
+      (error "Invalid RecurrentState" 'kontinuum.recurrent-state))
     st))
 
 (def (state-kind st) => :symbol (:- (.@ st kind) :symbol))

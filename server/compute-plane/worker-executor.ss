@@ -18,11 +18,11 @@
 
 (import :std/sync/atomic
         (only-in :clan/poo/object .def .@)
+        (only-in :clan/poo/mop .defmethod)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/pipelines/objects
-        :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/runtime/concurrency/micro-stream
         :tao3k/kontinuum/profiles/inference/concurrency-core
@@ -125,10 +125,18 @@
       #f
       0)))
 
-;; Lane A metrics
-(def %exec-lane-a-parallel (make-fx-counter 0))
-(def %exec-lane-a-ws       (make-fx-counter 0))
-(def %exec-lane-a-inline   (make-fx-counter 0))
+;; Compiled 128B cache-line-isolated `still-telemetry-sink` for Lane A counters.
+(def %lane-a-tags '(lane-a-parallel-waves lane-a-ws-waves lane-a-inline-waves))
+(def (%make-lane-a-sink) (make-still-telemetry-sink 4 %lane-a-tags))
+(def %lane-a-sink-box (box (%make-lane-a-sink)))
+(def %lane-a-slot-parallel 0)
+(def %lane-a-slot-ws       1)
+(def %lane-a-slot-inline   2)
+
+(def (%lane-a-sum (slot : :fixnum)) => :fixnum
+  (let-values (((_cnt sum _mx _last)
+                (telemetry-sink-read-slot (unbox %lane-a-sink-box) slot)))
+    (fxmax 0 sum)))
 
 ;; Wait-free acquire snapshot of the coherent `(conc, mem, installed?, gen)` tuple.
 (def (smp-exec-policy-snapshot) => exec-policy-snapshot
@@ -200,11 +208,11 @@
                       (concurrency-profile-desc-pool-workers pol))))
       (if (and (fx>= n eff-min) (fx> eff-w 1))
         (begin
-          (fx-counter-add! %exec-lane-a-parallel 1)
+          (telemetry-sink-record-slot! (unbox %lane-a-sink-box) %lane-a-slot-parallel 1)
           (smp-pool-for-each-range! (ensure-default-smp-pool! eff-w) n worker-fn)
           #t)
         (begin
-          (fx-counter-add! %exec-lane-a-inline 1)
+          (telemetry-sink-record-slot! (unbox %lane-a-sink-box) %lane-a-slot-inline 1)
           (worker-fn 0 #f 0 n)
           #f)))))
 
@@ -226,11 +234,11 @@
                       (concurrency-profile-desc-pool-workers pol))))
       (if (and (fx>= n eff-min) (fx> eff-w 1))
         (begin
-          (fx-counter-add! %exec-lane-a-ws 1)
+          (telemetry-sink-record-slot! (unbox %lane-a-sink-box) %lane-a-slot-ws 1)
           (ws-pool-for-each-range! (ensure-default-ws-pool! eff-w) n worker-fn chunk-size)
           #t)
         (begin
-          (fx-counter-add! %exec-lane-a-inline 1)
+          (telemetry-sink-record-slot! (unbox %lane-a-sink-box) %lane-a-slot-inline 1)
           (worker-fn 0 #f 0 n)
           #f)))))
 
@@ -240,7 +248,7 @@
                                (workers-override : :fixnum := -1))
   => ws-async-handle
   (let ((eff-w (if (fx> workers-override 0) workers-override (smp-exec-pool-workers))))
-    (fx-counter-add! %exec-lane-a-ws 1)
+    (telemetry-sink-record-slot! (unbox %lane-a-sink-box) %lane-a-slot-ws 1)
     (ws-pool-submit-async! (ensure-default-ws-pool! (fxmax 1 eff-w)) n worker-fn chunk-size)))
 
 (def (smp-exec-await-overlap! (h : ws-async-handle)) => :fixnum
@@ -306,9 +314,7 @@
         #f
         0)
       (memory-order release)))
-  (fx-counter-set! %exec-lane-a-parallel 0)
-  (fx-counter-set! %exec-lane-a-ws 0)
-  (fx-counter-set! %exec-lane-a-inline 0)
+  (set-box! %lane-a-sink-box (%make-lane-a-sink))
   (smp-exec-reset-continuation-counters!)
   (void))
 
@@ -339,9 +345,9 @@
                      ("cont_vm_quanta_per_tick" p.cont-vm-quanta-per-tick)
                      ("preempt_on_hard" e.preempt-on-hard?)
                      ("rolling_cold_layers" e.rolling-cold-layers)
-                     ("lane_a_parallel_waves" (fx-counter-ref %exec-lane-a-parallel))
-                     ("lane_a_ws_waves" (fx-counter-ref %exec-lane-a-ws))
-                     ("lane_a_inline_waves" (fx-counter-ref %exec-lane-a-inline))
+                     ("lane_a_parallel_waves" (%lane-a-sum %lane-a-slot-parallel))
+                     ("lane_a_ws_waves" (%lane-a-sum %lane-a-slot-ws))
+                     ("lane_a_inline_waves" (%lane-a-sum %lane-a-slot-inline))
                      ("lane_b_submitted" (io-lane-submitted-count))
                      ("lane_b_completed" (io-lane-completed-count))
                      ("lane_b_errors" (io-lane-error-count))
@@ -404,8 +410,16 @@
 
 (.def (ComputePlaneExecutorTelemetryCollector. self [TelemetryCollectorBase.])
   feature-name:        'compute-plane-executor-telemetry
-  implementation-name: 'wait-free-three-lane-executor-telemetry-collector
+  implementation-name: 'still-slab-three-lane-executor-telemetry-collector
+  collector-name:      'compute-plane-executor
+  metric-prefix:       "kontinuum_compute_plane_"
   collect:             (lambda () (smp-exec-metrics)))
+
+(.defmethod (telemetry-collect (_c (prototype ComputePlaneExecutorTelemetryCollector.)))
+  (qualifier policy-append)
+  (append (telemetry-sink-snapshot (unbox %lane-a-sink-box))
+          (io-lane-telemetry-entries)
+          (smp-exec-continuation-telemetry-entries)))
 
 (define-pipeline-stage ComputePlaneAdmissionStage. (GuardStageMixin.)
   (feature: 'compute-plane-admission-stage)

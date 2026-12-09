@@ -15,9 +15,8 @@
 ;;;     binary graph-header quant ids into canonical symbolic dtypes at entry.
 
 (import (only-in :clan/poo/object .cc .o .@ object?)
-        (only-in :clan/poo/type define-type Type. Object Symbol String Bool Or Exactly)
+        (only-in :clan/poo/type define-type Type. Record Object Symbol String Bool Or Exactly)
         (only-in :clan/poo/number Integer)
-        :clan/poo/types/object-contract
         :tao3k/kontinuum/std/contracts/types
         :tao3k/kontinuum/std/contracts/objects)
 
@@ -141,36 +140,28 @@
 (define-type (PositiveInt @ Type.)
   .element?: (lambda (v) (and (exact-integer? v) (> v 0))))
 
-(def TileKernelDescriptorContract
-  (.cc ObjectContract.
-       identity: 'kontinuum.kernel.tile-kernel-descriptor
-       extra-fields: 'delegate
-       constraints: (list Object)
-       responsibilities:
-       (.o feature-name: Symbol
-           implementation-name: Symbol
-           family: TileFamilySymbol
-           op-kind: TileOperatorSymbol
-           weight-dtype: QuantDtypeSymbol
-           pso-name: String
-           tile-m: PositiveInt
-           tile-n: PositiveInt
-           tile-k: PositiveInt
-           tg-threads: PositiveInt
-           sram-bytes: NonNegativeInt
-           live-mma-accumulators: NonNegativeInt
-           accumulator-precision: AccumulatorPrecisionSymbol
-           batch-coverage-mode: BatchCoverageModeSymbol)))
+(define-type TileKernelDescriptorContract
+  (.cc (Record feature-name: [Symbol]
+               implementation-name: [Symbol]
+               family: [TileFamilySymbol]
+               op-kind: [TileOperatorSymbol]
+               weight-dtype: [QuantDtypeSymbol]
+               pso-name: [String]
+               tile-m: [PositiveInt]
+               tile-n: [PositiveInt]
+               tile-k: [PositiveInt]
+               tg-threads: [PositiveInt]
+               sram-bytes: [NonNegativeInt]
+               live-mma-accumulators: [NonNegativeInt]
+               accumulator-precision: [AccumulatorPrecisionSymbol]
+               batch-coverage-mode: [BatchCoverageModeSymbol])
+       identity: 'kontinuum.kernel.tile-kernel-descriptor))
 
-(def TileEngineContract
-  (.cc ObjectContract.
-       identity: 'kontinuum.kernel.unified-tile-engine
-       extra-fields: 'delegate
-       constraints: (list Object)
-       responsibilities:
-       (.o feature-name: Symbol
-           implementation-name: Symbol
-           dag-algorithm: Symbol)))
+(define-type TileEngineContract
+  (.cc (Record feature-name: [Symbol]
+               implementation-name: [Symbol]
+               dag-algorithm: [Symbol])
+       identity: 'kontinuum.kernel.unified-tile-engine))
 
 ;; Compact runtime struct mirroring `TileKernelDescriptorContract` for O(1) hot solving.
 (defstruct tile-kernel-descriptor

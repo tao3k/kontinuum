@@ -19,9 +19,8 @@
 ;;;   Gerbil's module system with zero `gpu-dsl` expansion overhead.
 
 (import (only-in :clan/poo/object .def .def/ctx .@ .cc .o object?)
-        (only-in :clan/poo/type define-type Type. Symbol String Bool element?)
+        (only-in :clan/poo/type define-type Type. Record Symbol String Bool element?)
         (only-in :clan/poo/number Integer)
-        :clan/poo/types/object-contract
         (only-in :clan/poo/mop .defgeneric .defmethod)
         :tao3k/kontinuum/profiles/inference/kernel-profile
         "./msl-staging-core.ss")
@@ -156,55 +155,63 @@
                     (> (.@ v default-bm) 0)
                     (> (.@ v max-sram-bytes) 0))))
 
-(def DequantAxisContract
-  (.cc ObjectContract.
-       identity: 'kontinuum.tile-axis.dequant
-       extra-fields: 'delegate
-       constraints: (list DequantAxisValidConstraint)
-       responsibilities:
-       (.o axis: Symbol
-           dtype-id: Symbol
-           audit-0ulp?: Bool)))
+(define-type DequantAxisRecord
+  (.cc (Record axis: [Symbol]
+               dtype-id: [Symbol]
+               audit-0ulp?: [Bool])
+       identity: 'kontinuum.tile-axis.dequant.record))
 
-(def AccumAxisContract
-  (.cc ObjectContract.
-       identity: 'kontinuum.tile-axis.accum
-       extra-fields: 'delegate
-       constraints: (list PositiveTileConstraint)
-       responsibilities:
-       (.o axis: Symbol
-           accum-id: Symbol
-           tile-m: Integer
-           tile-n: Integer
-           mt-tiles: Integer
-           audit-0ulp?: Bool)))
+(define-type (DequantAxisContract @ Type.)
+  identity: 'kontinuum.tile-axis.dequant
+  .element?: (lambda (v)
+               (and (element? DequantAxisRecord v)
+                    (element? DequantAxisValidConstraint v))))
 
-(def EpilogueAxisContract
-  (.cc ObjectContract.
-       identity: 'kontinuum.tile-axis.epilogue
-       extra-fields: 'delegate
-       constraints: (list EpilogueAxisValidConstraint)
-       responsibilities:
-       (.o axis: Symbol
-           epilogue-id: Symbol
-           dual-weight?: Bool
-           audit-0ulp?: Bool)))
+(define-type AccumAxisRecord
+  (.cc (Record axis: [Symbol]
+               accum-id: [Symbol]
+               tile-m: [Integer]
+               tile-n: [Integer]
+               mt-tiles: [Integer]
+               audit-0ulp?: [Bool])
+       identity: 'kontinuum.tile-axis.accum.record))
 
-(def GpuKernelContract
-  (.cc ObjectContract.
-       identity: 'kontinuum.gpu-kernel
-       extra-fields: 'delegate
-       constraints: (list KernelGeometryConstraint)
-       responsibilities:
-       (.o op-key: Symbol
-           eval-op: String
-           dim-role: Symbol
-           min-dim: Integer
-           dim-align: Integer
-           default-bm: Integer
-           require-0ulp?: Bool
-           promotable?: Bool
-           max-sram-bytes: Integer)))
+(define-type (AccumAxisContract @ Type.)
+  identity: 'kontinuum.tile-axis.accum
+  .element?: (lambda (v)
+               (and (element? AccumAxisRecord v)
+                    (element? PositiveTileConstraint v))))
+
+(define-type EpilogueAxisRecord
+  (.cc (Record axis: [Symbol]
+               epilogue-id: [Symbol]
+               dual-weight?: [Bool]
+               audit-0ulp?: [Bool])
+       identity: 'kontinuum.tile-axis.epilogue.record))
+
+(define-type (EpilogueAxisContract @ Type.)
+  identity: 'kontinuum.tile-axis.epilogue
+  .element?: (lambda (v)
+               (and (element? EpilogueAxisRecord v)
+                    (element? EpilogueAxisValidConstraint v))))
+
+(define-type GpuKernelRecord
+  (.cc (Record op-key: [Symbol]
+               eval-op: [String]
+               dim-role: [Symbol]
+               min-dim: [Integer]
+               dim-align: [Integer]
+               default-bm: [Integer]
+               require-0ulp?: [Bool]
+               promotable?: [Bool]
+               max-sram-bytes: [Integer])
+       identity: 'kontinuum.gpu-kernel.record))
+
+(define-type (GpuKernelContract @ Type.)
+  identity: 'kontinuum.gpu-kernel
+  .element?: (lambda (v)
+               (and (element? GpuKernelRecord v)
+                    (element? KernelGeometryConstraint v))))
 
 (defsyntax (def-gpu-kernel stx)
   (syntax-case stx (@)
@@ -333,11 +340,11 @@
               _target &key ((dim: _dim) 5120) ((op-str: _op) "") ((fn-prefix: _pfx) ""))
   (qualifier (before))
   (unless (element? DequantAxisContract deq)
-    (error "Dequant prototype violated DequantAxisContract" (diagnose DequantAxisContract deq)))
+    (error "Dequant prototype violated DequantAxisContract" 'kontinuum.tile-axis.dequant))
   (unless (element? AccumAxisContract acc)
-    (error "Accum prototype violated AccumAxisContract" (diagnose AccumAxisContract acc)))
+    (error "Accum prototype violated AccumAxisContract" 'kontinuum.tile-axis.accum))
   (unless (element? EpilogueAxisContract epi)
-    (error "Epilogue prototype violated EpilogueAxisContract" (diagnose EpilogueAxisContract epi))))
+    (error "Epilogue prototype violated EpilogueAxisContract" 'kontinuum.tile-axis.epilogue)))
 
 (def (compose-tile-kernel deq acc epi tgt
                           dim: (dim : :fixnum := 5120)
@@ -410,7 +417,7 @@
 
 (.defmethod (validate-gpu-kernel! (kernel (prototype GpuKernel.)))
   (unless (element? GpuKernelContract kernel)
-    (error "GPU kernel violated GpuKernelContract" (diagnose GpuKernelContract kernel)))
+    (error "GPU kernel violated GpuKernelContract" 'kontinuum.gpu-kernel))
   #t)
 
 (.defmethod (lower-gpu-kernel->spec (kernel (prototype GpuKernel.)))

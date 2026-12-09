@@ -17,6 +17,7 @@
 ;;; Strictly ZERO C/FFI imports, ZERO `Any`, ZERO `(thread-sleep!)`.
 
 (import :std/sync/atomic
+        :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/runtime/concurrency/continuation-core
@@ -57,6 +58,7 @@
   smp-exec-lane-c-dirty-drain-aborts
   smp-exec-lane-c-closed-rejects
   smp-exec-continuation-metrics-alist
+  smp-exec-continuation-telemetry-entries
   smp-exec-reset-continuation-counters!)
 
 (defrules with-sched-lock ()
@@ -74,17 +76,33 @@
 (def +FIBER-ABORTED+ +CONT-STATE-ABORTED+)
 (def +FIBER-CLONING+ +CONT-STATE-CLONING+)
 
-;; Lane C metrics (aggregate across continuation schedulers)
-(def %exec-lane-c-yields             (make-fx-counter 0))
-(def %exec-lane-c-resumes            (make-fx-counter 0))
-(def %exec-lane-c-preempts           (make-fx-counter 0))
-(def %exec-lane-c-aborts             (make-fx-counter 0))
-(def %exec-lane-c-clones             (make-fx-counter 0))
-(def %exec-lane-c-invalidations      (make-fx-counter 0))
-(def %exec-lane-c-res-drops          (make-fx-counter 0))
-(def %exec-lane-c-barriers           (make-fx-counter 0))
-(def %exec-lane-c-dirty-drain-aborts (make-fx-counter 0))
-(def %exec-lane-c-closed-rejects     (make-fx-counter 0))
+;; Compiled 128B cache-line-isolated `still-telemetry-sink` for Lane C counters.
+(def %lane-c-tags
+  '(lane-c-yields lane-c-resumes lane-c-mem-preemptions lane-c-aborts
+    lane-c-clones lane-c-invalidations lane-c-resource-drops
+    lane-c-barrier-rejections lane-c-dirty-drain-aborts lane-c-closed-rejections))
+(def (%make-lane-c-sink) (make-still-telemetry-sink 16 %lane-c-tags))
+(def %lane-c-sink-box (box (%make-lane-c-sink)))
+(def %lane-c-slot-yields            0)
+(def %lane-c-slot-resumes           1)
+(def %lane-c-slot-preempts          2)
+(def %lane-c-slot-aborts            3)
+(def %lane-c-slot-clones            4)
+(def %lane-c-slot-invalidations     5)
+(def %lane-c-slot-res-drops         6)
+(def %lane-c-slot-barriers          7)
+(def %lane-c-slot-dirty-drain-abort 8)
+(def %lane-c-slot-closed-rejects    9)
+
+(def (%lane-c-sum (slot : :fixnum)) => :fixnum
+  (let-values (((_cnt sum _mx _last)
+                (telemetry-sink-read-slot (unbox %lane-c-sink-box) slot)))
+    (fxmax 0 sum)))
+
+(def (%lane-c-add! (slot : :fixnum) (delta : :fixnum := 1)) => :void
+  (when (fx> delta 0)
+    (telemetry-sink-record-slot! (unbox %lane-c-sink-box) slot delta))
+  (void))
 
 (defstruct suspended-fiber
   ((id        : :fixnum)
@@ -136,7 +154,7 @@
   (make-kont-fiber-scheduler
     (make-prompt-token name)
     (make-mutex 'kont-actor-sched)
-    (make-fx-counter 1)
+    (make-atomic-fxbox 1)
     (make-hash-table-eq)
     (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)
@@ -165,7 +183,7 @@
       (with-sched-lock sc.mu
         (cond
          ((fx= (:- (atomic-fxbox-ref sc.closed-b (memory-order acquire)) :fixnum) 1)
-          (fx-counter-add! %exec-lane-c-closed-rejects 1)
+          (%lane-c-add! %lane-c-slot-closed-rejects 1)
           'scheduler-closed)
          ((fx>= (:- (atomic-fxbox-ref sc.suspended-count-b (memory-order acquire)) :fixnum) sc.max-parked)
           'capacity-exceeded)
@@ -206,11 +224,11 @@
                            release))
   (struct-atomic-set! suspended-fiber fb cont #f release)
   (struct-atomic-set! suspended-fiber fb promote #f release)
-  (fx-counter-add! %exec-lane-c-aborts 1)
+  (%lane-c-add! %lane-c-slot-aborts 1)
   (let ((rs (suspended-fiber-resources fb)))
     (when (pair? rs)
       (let ((nd (drop-continuation-resources! rs)))
-        (fx-counter-add! %exec-lane-c-res-drops nd))))
+        (%lane-c-add! %lane-c-slot-res-drops nd))))
   (void))
 
 (def (%eval-inside-wave-prompt (sched : kont-fiber-scheduler)
@@ -218,7 +236,7 @@
                                (thunk : :procedure))
   (if (smp-exec-continuation-scheduler-closed? sched)
     (begin
-      (fx-counter-add! %exec-lane-c-closed-rejects 1)
+      (%lane-c-add! %lane-c-slot-closed-rejects 1)
       (values 'scheduler-closed #f))
     (using (sc sched :- kont-fiber-scheduler)
       (let ((outcome
@@ -242,13 +260,13 @@
                         (resources  (:- (vector-ref yield-vec 4) :list))
                         (demand     (:- (vector-ref yield-vec 5) frame-demand-descriptor))
                         (cap-ep     (:- (vector-ref yield-vec 6) :fixnum))
-                        (fid        (fx-counter-add! sc.next-id 1))
+                        (fid        (:- (atomic-fxbox-fetch-add! sc.next-id 1 (memory-order acquire-release)) :fixnum))
                         (hdr        (cont-word-pack +FIBER-PENDING+ +CONT-MODE-ONE-SHOT+ #f 0 cap-ep))
                         (fb         (make-suspended-fiber
                                       fid priority reason payload hdr k promote-fn resources demand)))
-                   (fx-counter-add! %exec-lane-c-yields 1)
+                   (%lane-c-add! %lane-c-slot-yields 1)
                    (when (eq? reason 'mem-pressure)
-                     (fx-counter-add! %exec-lane-c-preempts 1))
+                     (%lane-c-add! %lane-c-slot-preempts 1))
                    (let ((enq-st (%try-enqueue-suspended-actor! sched fb)))
                      (if (eq? enq-st 'ok)
                        (cons 'suspended fb)
@@ -269,7 +287,7 @@
   (using (sc sched :- kont-fiber-scheduler)
     (let ((crossed (find-crossed-commit-barrier sc.prompt-token)))
       (when crossed
-        (fx-counter-add! %exec-lane-c-barriers 1)
+        (%lane-c-add! %lane-c-slot-barriers 1)
         (raise (make-commit-barrier-error (:- crossed :symbol) 'fiber-yield reason))))
     (let* ((cap-ep    (current-continuation-epoch))
            (resources (capture-continuation-resources sc.prompt-token))
@@ -290,24 +308,24 @@
   (with-effect-handlers/kind 'tail handler-table thunk prompt-name #t))
 
 (def (smp-exec-record-lane-c-resume!) => :void
-  (fx-counter-add! %exec-lane-c-resumes 1)
+  (%lane-c-add! %lane-c-slot-resumes 1)
   (void))
 
 (def (smp-exec-perform-effect! (tag : :symbol) payload)
-  (fx-counter-add! %exec-lane-c-yields 1)
+  (%lane-c-add! %lane-c-slot-yields 1)
   (when (eq? tag 'mem-pressure)
-    (fx-counter-add! %exec-lane-c-preempts 1))
+    (%lane-c-add! %lane-c-slot-preempts 1))
   (perform! tag payload))
 
 (def (smp-exec-resume-effect! (ek : effect-continuation) val)
-  (fx-counter-add! %exec-lane-c-resumes 1)
+  (%lane-c-add! %lane-c-slot-resumes 1)
   (resume-effect-k! ek val))
 
 (def (smp-exec-tail-handler (fn : :procedure)) => tail-effect-handler
   (make-tail-effect-handler
     (lambda (payload)
       (let ((res (fn payload)))
-        (fx-counter-add! %exec-lane-c-resumes 1)
+        (%lane-c-add! %lane-c-slot-resumes 1)
         res))))
 
 (def (%claim-actor-header! (fb : suspended-fiber) (target : :fixnum) (require-clean? : :boolean))
@@ -348,7 +366,7 @@
                          :fixnum)))
           (if (fx= prev cur)
             (begin
-              (fx-counter-add! %exec-lane-c-invalidations 1)
+              (%lane-c-add! %lane-c-slot-invalidations 1)
               #t)
             (lp))))))))
 
@@ -364,7 +382,7 @@
                       :procedure)))
         (struct-atomic-set! suspended-fiber fiber promote #f release)
         (%remove-suspended-actor! sched fiber)
-        (fx-counter-add! %exec-lane-c-resumes 1)
+        (%lane-c-add! %lane-c-slot-resumes 1)
         (let ((outcome (proc val)))
           (values (car outcome) (cdr outcome)))))
      ((eq? status 'invalidated)
@@ -382,11 +400,11 @@
         (struct-atomic-set! suspended-fiber fiber cont #f release)
         (struct-atomic-set! suspended-fiber fiber promote #f release)
         (%remove-suspended-actor! sched fiber)
-        (fx-counter-add! %exec-lane-c-aborts 1)
+        (%lane-c-add! %lane-c-slot-aborts 1)
         (let ((rs (suspended-fiber-resources fiber)))
           (when (pair? rs)
             (let ((nd (drop-continuation-resources! rs)))
-              (fx-counter-add! %exec-lane-c-res-drops nd))))
+              (%lane-c-add! %lane-c-slot-res-drops nd))))
         #t)
       #f)))
 
@@ -396,7 +414,7 @@
 (def (smp-exec-clone-fiber! (sched : kont-fiber-scheduler) (fiber : suspended-fiber))
   (if (smp-exec-continuation-scheduler-closed? sched)
     (begin
-      (fx-counter-add! %exec-lane-c-closed-rejects 1)
+      (%lane-c-add! %lane-c-slot-closed-rejects 1)
       'scheduler-closed)
     (let-values (((status locked-w) (%claim-actor-header! fiber +FIBER-CLONING+ #t)))
       (cond
@@ -433,7 +451,7 @@
                   (struct-atomic-set! suspended-fiber fiber promote #f release))
                 (using ((sc sched :- kont-fiber-scheduler)
                         (fb fiber :- suspended-fiber))
-                  (let* ((fid (fx-counter-add! sc.next-id 1))
+                  (let* ((fid (:- (atomic-fxbox-fetch-add! sc.next-id 1 (memory-order acquire-release)) :fixnum))
                          (hdr (cont-word-pack +FIBER-PENDING+ +CONT-MODE-MULTI-SHOT+ #f 0 orig-ep))
                          (dup (make-suspended-fiber
                                 fid fb.priority fb.reason fb.payload hdr proc #f rs dem))
@@ -443,7 +461,7 @@
                         ;; Disarm rollback strictly upon publish so concurrent abort
                         ;; of `dup` and parent cleanup can NEVER double-drop `rs`.
                         (set! rollback-rs? #f)
-                        (fx-counter-add! %exec-lane-c-clones 1)
+                        (%lane-c-add! %lane-c-slot-clones 1)
                         (struct-atomic-fx-set! suspended-fiber fiber header
                                                (cont-word-promote-pending lw +CONT-MODE-MULTI-SHOT+)
                                                release)
@@ -453,7 +471,7 @@
                           (set! rollback-rs? #f)
                           (when (pair? rs)
                             (let ((nd (drop-continuation-resources! rs)))
-                              (fx-counter-add! %exec-lane-c-res-drops nd))))
+                              (%lane-c-add! %lane-c-slot-res-drops nd))))
                         (struct-atomic-fx-set! suspended-fiber fiber header
                                                (cont-word-promote-pending lw orig-mode)
                                                release)
@@ -521,7 +539,7 @@
                 (cond
                  ((eq? st 'invalidated)
                   (when (smp-exec-abort-fiber! sched fb)
-                    (fx-counter-add! %exec-lane-c-dirty-drain-aborts 1))
+                    (%lane-c-add! %lane-c-slot-dirty-drain-abort 1))
                   (rlp (cdr xs) cnt (cons (list fb 'invalidated #f) outs)))
                  ((eq? st 'already-settled)
                   (rlp (cdr xs) cnt (cons (list fb 'already-settled #f) outs)))
@@ -552,33 +570,27 @@
                 (lp (cdr xs) (if ok? (fx+ aborted 1) aborted))))))))))
 
 (def (smp-exec-lane-c-dirty-drain-aborts) => :fixnum
-  (:- (fx-counter-ref %exec-lane-c-dirty-drain-aborts) :fixnum))
+  (%lane-c-sum %lane-c-slot-dirty-drain-abort))
 
 (def (smp-exec-lane-c-closed-rejects) => :fixnum
-  (:- (fx-counter-ref %exec-lane-c-closed-rejects) :fixnum))
+  (%lane-c-sum %lane-c-slot-closed-rejects))
 
 (def (smp-exec-continuation-metrics-alist) => :list
-  (list (cons "lane_c_yields" (fx-counter-ref %exec-lane-c-yields))
-        (cons "lane_c_resumes" (fx-counter-ref %exec-lane-c-resumes))
-        (cons "lane_c_mem_preemptions" (fx-counter-ref %exec-lane-c-preempts))
-        (cons "lane_c_aborts" (fx-counter-ref %exec-lane-c-aborts))
-        (cons "lane_c_clones" (fx-counter-ref %exec-lane-c-clones))
-        (cons "lane_c_invalidations" (fx-counter-ref %exec-lane-c-invalidations))
-        (cons "lane_c_resource_drops" (fx-counter-ref %exec-lane-c-res-drops))
-        (cons "lane_c_barrier_rejections" (fx-counter-ref %exec-lane-c-barriers))
-        (cons "lane_c_dirty_drain_aborts" (fx-counter-ref %exec-lane-c-dirty-drain-aborts))
-        (cons "lane_c_closed_rejections" (fx-counter-ref %exec-lane-c-closed-rejects))))
+  (list (cons "lane_c_yields" (%lane-c-sum %lane-c-slot-yields))
+        (cons "lane_c_resumes" (%lane-c-sum %lane-c-slot-resumes))
+        (cons "lane_c_mem_preemptions" (%lane-c-sum %lane-c-slot-preempts))
+        (cons "lane_c_aborts" (%lane-c-sum %lane-c-slot-aborts))
+        (cons "lane_c_clones" (%lane-c-sum %lane-c-slot-clones))
+        (cons "lane_c_invalidations" (%lane-c-sum %lane-c-slot-invalidations))
+        (cons "lane_c_resource_drops" (%lane-c-sum %lane-c-slot-res-drops))
+        (cons "lane_c_barrier_rejections" (%lane-c-sum %lane-c-slot-barriers))
+        (cons "lane_c_dirty_drain_aborts" (%lane-c-sum %lane-c-slot-dirty-drain-abort))
+        (cons "lane_c_closed_rejections" (%lane-c-sum %lane-c-slot-closed-rejects))))
+
+(def (smp-exec-continuation-telemetry-entries) => :list
+  (telemetry-sink-snapshot (unbox %lane-c-sink-box)))
 
 (def (smp-exec-reset-continuation-counters!) => :void
-  (fx-counter-set! %exec-lane-c-yields 0)
-  (fx-counter-set! %exec-lane-c-resumes 0)
-  (fx-counter-set! %exec-lane-c-preempts 0)
-  (fx-counter-set! %exec-lane-c-aborts 0)
-  (fx-counter-set! %exec-lane-c-clones 0)
-  (fx-counter-set! %exec-lane-c-invalidations 0)
-  (fx-counter-set! %exec-lane-c-res-drops 0)
-  (fx-counter-set! %exec-lane-c-barriers 0)
-  (fx-counter-set! %exec-lane-c-dirty-drain-aborts 0)
-  (fx-counter-set! %exec-lane-c-closed-rejects 0)
+  (set-box! %lane-c-sink-box (%make-lane-c-sink))
   (reset-effect-handler-metrics!)
   (void))

@@ -24,10 +24,9 @@
 ;;;     (6/6 transition-rule mutants, exhaustive 17-step Apalache 16 VCs NoError)
 ;;;   - `dev/sysml/compiler/structural-context/escape-velocity-formal-challenges.sysml`
 
-(import (only-in :clan/poo/object .def .@ .call .cc .o object?)
-        (only-in :clan/poo/type Type Type. Bool Symbol List define-type element?)
+(import (only-in :clan/poo/object .def .@ .call .cc .o .has? object?)
+        (only-in :clan/poo/type Type Type. Record Bool Symbol List define-type element?)
         (only-in :clan/poo/number Integer)
-        (only-in :clan/poo/types/object-contract ObjectContract. diagnose)
         (only-in :clan/poo/mop
                  .defgeneric .defmethod .new/checked prototype-instance?)
         :tao3k/kontinuum/compiler/abi/c/tree
@@ -92,18 +91,20 @@
                 (fixnum? eb) (fx> eb 0)
                 (fixnum? pad) (fx= pad 0))))))
 
-(def C4TileSwizzleContract
-  (.cc ObjectContract.
-       identity: 'kontinuum.c4-tile.swizzle-layout
-       extra-fields: 'delegate
-       constraints: (list C4TileSwizzleSafetyConstraint)
-       responsibilities:
-       (.o layout-id: Symbol
-           bank-width: Integer
-           rows: Integer
-           cols: Integer
-           elem-bytes: Integer
-           sram-pad-elems: Integer)))
+(define-type C4TileSwizzleRecord
+  (.cc (Record layout-id: [Symbol]
+               bank-width: [Integer]
+               rows: [Integer]
+               cols: [Integer]
+               elem-bytes: [Integer]
+               sram-pad-elems: [Integer])
+       identity: 'kontinuum.c4-tile.swizzle-layout.record))
+
+(define-type (C4TileSwizzleContract @ Type.)
+  identity: 'kontinuum.c4-tile.swizzle-layout
+  .element?: (lambda (x)
+               (and (element? C4TileSwizzleRecord x)
+                    (element? C4TileSwizzleSafetyConstraint x))))
 
 (.def (StratumTileSwizzleLayout. self [])
   layout-id: 'xor-swizzle-8
@@ -139,18 +140,20 @@
            (and (fixnum? st) (boolean? ov?) (fixnum? kt) (fixnum? pb) (fixnum? cb)
                 (c4-tile-pipeline-contract-ok? st ov? kt pb cb))))))
 
-(def C4TilePipelineContract
-  (.cc ObjectContract.
-       identity: 'kontinuum.c4-tile.pipeline
-       extra-fields: 'delegate
-       constraints: (list C4TilePipelineSafetyConstraint)
-       responsibilities:
-       (.o pipeline-id: Symbol
-           stages: Integer
-           overlaps?: Bool
-           k-tiles: Integer
-           prod-barriers: Integer
-           cons-barriers: Integer)))
+(define-type C4TilePipelineRecord
+  (.cc (Record pipeline-id: [Symbol]
+               stages: [Integer]
+               overlaps?: [Bool]
+               k-tiles: [Integer]
+               prod-barriers: [Integer]
+               cons-barriers: [Integer])
+       identity: 'kontinuum.c4-tile.pipeline.record))
+
+(define-type (C4TilePipelineContract @ Type.)
+  identity: 'kontinuum.c4-tile.pipeline
+  .element?: (lambda (x)
+               (and (element? C4TilePipelineRecord x)
+                    (element? C4TilePipelineSafetyConstraint x))))
 
 (.def (StratumTilePipelineSpec. self [])
   pipeline-id: 'double-buffer-s2
@@ -182,17 +185,19 @@
                 (or (fx= tpr 8) (fx= tpr 32))
                 (fixnum? sram) (fx= sram 0))))))
 
-(def FastDecodeScheduleContract
-  (.cc ObjectContract.
-       identity: 'kontinuum.fast-decode-schedule
-       extra-fields: 'delegate
-       constraints: (list FastDecodeScheduleSafetyConstraint)
-       responsibilities:
-       (.o schedule-id: Symbol
-           rows-per-sg: Integer
-           sg-per-tg: Integer
-           threads-per-row: Integer
-           sram-bytes: Integer)))
+(define-type FastDecodeScheduleRecord
+  (.cc (Record schedule-id: [Symbol]
+               rows-per-sg: [Integer]
+               sg-per-tg: [Integer]
+               threads-per-row: [Integer]
+               sram-bytes: [Integer])
+       identity: 'kontinuum.fast-decode-schedule.record))
+
+(define-type (FastDecodeScheduleContract @ Type.)
+  identity: 'kontinuum.fast-decode-schedule
+  .element?: (lambda (x)
+               (and (element? FastDecodeScheduleRecord x)
+                    (element? FastDecodeScheduleSafetyConstraint x))))
 
 ;;; =========================================================================
 ;;; 2. Three Orthogonal Self-Bound Zero-SRAM `FastDecode` Axes
@@ -237,7 +242,9 @@
                     (if (element? contract x)
                       x
                       (error "Construction-time C4-Tile contract violation"
-                             label (diagnose contract x))))))
+                             label (if (and (object? contract) (.has? contract identity))
+                                     (.@ contract identity)
+                                     contract))))))
 
 (def FastDecodeScheduleClass
   (%make-checked-tile-class FastDecodeSchedule. FastDecodeScheduleContract 'FastDecodeScheduleClass))

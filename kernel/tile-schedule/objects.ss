@@ -12,9 +12,8 @@
 ;;;      execution plan lowering.
 
 (import :clan/poo/object
-        (only-in :clan/poo/type Type. define-type String Bool Symbol Or Exactly element?)
+        (only-in :clan/poo/type Type. Record define-type String Bool Symbol Or Exactly element?)
         (only-in :clan/poo/number Integer)
-        :clan/poo/types/object-contract
         :gerbil-ascent/program/api
         "./funcs.ss")
 
@@ -87,15 +86,13 @@
       (Exactly 'mma-consumer)
       (Exactly 'reduction-epilogue)))
 
-(def TileTaskContract
-  (.cc ObjectContract.
-       identity: 'kontinuum.kernel.tile-task
-       responsibilities:
-       (.o task-id: Integer
-           op-kind: TileOpKind
-           warp-role: WarpRoleKind
-           depends-on: Integer
-           batch-invariant?: Bool)))
+(define-type TileTaskContract
+  (.cc (Record task-id: [Integer]
+               op-kind: [TileOpKind]
+               warp-role: [WarpRoleKind]
+               depends-on: [Integer]
+               batch-invariant?: [Bool])
+       identity: 'kontinuum.kernel.tile-task))
 
 (.def TileTaskDescriptor.
   task-id: 1

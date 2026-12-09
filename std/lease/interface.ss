@@ -14,7 +14,7 @@
 (export Lease)
 
 (.def Lease
-  identity: 'std/lease
+  identity: 'lease
   tags: '(kontinuum
           kontinuum.layer.std
           kontinuum.cap.conserved-resource-lease

@@ -19,9 +19,8 @@
 ;;;   completely out of the AOT True-SMP `kontinuum-serve` closure.
 
 (import :clan/poo/object
-        (only-in :clan/poo/type define-type Type. Bool Symbol String List element?)
+        (only-in :clan/poo/type define-type Type. Record Bool Symbol String List element?)
         (only-in :clan/poo/number Integer)
-        :clan/poo/types/object-contract
         :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c/audit
         :tao3k/kontinuum/compiler/abi/c/parser
@@ -72,20 +71,22 @@
 (define-type (RoundtripValidConstraint @ Type.)
   .element?: (lambda (self) (and (object? self) (eq? (.@ self roundtrip-ok?) #t))))
 
-(def ParsedGpuUnitContract
-  (.cc ObjectContract.
-       identity: 'kontinuum.kernel.parsed-gpu-unit
-       extra-fields: 'delegate
-       constraints: (list RoundtripValidConstraint)
-       responsibilities:
-       (.o backend:           ParsedBackendId
-           struct-names:      SymbolList
-           inline-fn-names:   SymbolList
-           kernel-names:      SymbolList
-           shared-sram-bytes: NonNegInt
-           forbidden-calls:   SymbolList
-           roundtrip-ok?:     Bool
-           audit-0ulp-ok?:    Bool)))
+(define-type ParsedGpuUnitRecord
+  (.cc (Record backend: [ParsedBackendId]
+               struct-names: [SymbolList]
+               inline-fn-names: [SymbolList]
+               kernel-names: [SymbolList]
+               shared-sram-bytes: [NonNegInt]
+               forbidden-calls: [SymbolList]
+               roundtrip-ok?: [Bool]
+               audit-0ulp-ok?: [Bool])
+       identity: 'kontinuum.kernel.parsed-gpu-unit.record))
+
+(define-type (ParsedGpuUnitContract @ Type.)
+  identity: 'kontinuum.kernel.parsed-gpu-unit
+  .element?: (lambda (v)
+               (and (element? ParsedGpuUnitRecord v)
+                    (element? RoundtripValidConstraint v))))
 
 ;;; =========================================================================
 ;;; 2. Unified CST Projection & Literal Forward==Reverse CST Proof
@@ -111,7 +112,7 @@
                      audit-0ulp-ok?:    (cdr (assq 'audit-0ulp-ok? sum)))))
     (unless (element? ParsedGpuUnitContract obj)
       (error "Projected GPU CST violated ParsedGpuUnitContract"
-             (diagnose ParsedGpuUnitContract obj)))
+             'kontinuum.kernel.parsed-gpu-unit))
     obj))
 
 ;;; Exact CST Isomorphism Proof: Forward `c-node` CST == Reverse `parse-c-gpu` CST!

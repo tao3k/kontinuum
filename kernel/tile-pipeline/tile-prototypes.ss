@@ -10,9 +10,8 @@
 ;;;   `CudaSm89TargetProto.`, `CudaSm90TargetProto.`) for full 4-axis composition.
 
 (import (only-in :clan/poo/object .def .@ .cc .o object?)
-        (only-in :clan/poo/type define-type Type. Symbol List element?)
+        (only-in :clan/poo/type define-type Type. Record Symbol List element?)
         (only-in :clan/poo/number Integer)
-        :clan/poo/types/object-contract
         "./msl-staging.ss"
         "./cross-backend-ast.ss"
         "./tile-algebra.ss"
@@ -67,16 +66,18 @@
 (define-type (PositiveSramConstraint @ Type.)
   .element?: (lambda (v) (and (object? v) (> (.@ v max-tg-sram-bytes) 0))))
 
-(def SiliconTargetContract
-  (.cc ObjectContract.
-       identity: 'kontinuum.silicon-target
-       extra-fields: 'delegate
-       constraints: (list PositiveSramConstraint)
-       responsibilities:
-       (.o axis: Symbol
-           target-id: Symbol
-           max-tg-sram-bytes: Integer
-           dispatch-rules: KernelRuleListType)))
+(define-type SiliconTargetRecord
+  (.cc (Record axis: [Symbol]
+               target-id: [Symbol]
+               max-tg-sram-bytes: [Integer]
+               dispatch-rules: [KernelRuleListType])
+       identity: 'kontinuum.silicon-target.record))
+
+(define-type (SiliconTargetContract @ Type.)
+  identity: 'kontinuum.silicon-target
+  .element?: (lambda (v)
+               (and (element? SiliconTargetRecord v)
+                    (element? PositiveSramConstraint v))))
 
 (.def SiliconTargetProto.
   axis: 'target
@@ -143,8 +144,7 @@
                             dim: (dim : :fixnum := 5120))
   => staged-msl-kernel
   (unless (element? SiliconTargetContract tgt-proto)
-    (error "Target prototype violated SiliconTargetContract"
-           (diagnose SiliconTargetContract tgt-proto)))
+    (error "Target prototype violated SiliconTargetContract" 'kontinuum.silicon-target))
   (compose-tile-kernel deq-proto acc-proto epi-proto tgt-proto dim: dim))
 
 (def (select-target-dispatch-rule tgt-proto
@@ -153,7 +153,7 @@
                                   require-0ulp?: (req0 : :boolean := #t))
   => kernel-dispatch-rule
   (unless (element? SiliconTargetContract tgt-proto)
-    (error "Target prototype violated SiliconTargetContract" (diagnose SiliconTargetContract tgt-proto)))
+    (error "Target prototype violated SiliconTargetContract" 'kontinuum.silicon-target))
   (select-kernel-dispatch-rule
     (.@ tgt-proto dispatch-rules)
     op dtype regime b n
@@ -166,7 +166,7 @@
                              bm: (bm : :fixnum := 8))
   => :list
   (unless (element? SiliconTargetContract tgt-proto)
-    (error "Target prototype violated SiliconTargetContract" (diagnose SiliconTargetContract tgt-proto)))
+    (error "Target prototype violated SiliconTargetContract" 'kontinuum.silicon-target))
   (let ((budget (.@ tgt-proto max-tg-sram-bytes))
         (suite  (stage-gpu-27b-suite (.@ tgt-proto target-id) h d bm)))
     (for-each

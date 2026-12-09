@@ -166,22 +166,28 @@
                        %res
                        (%seq-lp (##fx+ %tries 1)))))))))))))
 
+;; Lock-free multi-writer-safe (MWMR) even-to-odd CAS seqlock write bracket with
+;; zero-closure `unwind-protect` release: guarantees mutual exclusion and strict
+;; odd/even parity across arbitrary concurrent True-SMP OS writer threads.
 (defsyntax (with-seqlock-write! stx)
   (syntax-case stx ()
     ((_ (seq-box) body ...)
-     #'(let* ((%sb seq-box)
-              (%v0 (atomic-fxbox-ref %sb (memory-order acquire)))
-              (%v-odd  (##fxand (##fx+ %v0 1) +still-slab-fixnum-mask+))
-              (%v-even (##fxand (##fx+ %v0 2) +still-slab-fixnum-mask+)))
-         (atomic-fxbox-set! %sb %v-odd (memory-order release))
-         (with-catch
-           (lambda (%e)
-             (atomic-fxbox-set! %sb %v-even (memory-order release))
-             (raise %e))
-           (lambda ()
-             (let ((%res (let () body ...)))
-               (atomic-fxbox-set! %sb %v-even (memory-order release))
-               %res)))))))
+     #'(let ((%sb seq-box))
+         (let %acq-lp ()
+           (let ((%v0 (atomic-fxbox-ref %sb (memory-order acquire))))
+             (if (##fx= (##fxand %v0 1) 1)
+               (begin
+                 (thread-yield!)
+                 (%acq-lp))
+               (let ((%v-odd  (##fxand (##fx+ %v0 1) +still-slab-fixnum-mask+))
+                     (%v-even (##fxand (##fx+ %v0 2) +still-slab-fixnum-mask+)))
+                 (if (##fx= (atomic-fxbox-compare-and-swap!
+                              %sb %v0 %v-odd (memory-order acquire-release))
+                            %v0)
+                   (unwind-protect
+                     (begin body ...)
+                     (atomic-fxbox-set! %sb %v-even (memory-order release)))
+                   (%acq-lp))))))))))
 
 ;; ============================================================================
 ;; 4. Compile-Time `define-still-slab-schema` Macro Compiler (`syntax-case`)

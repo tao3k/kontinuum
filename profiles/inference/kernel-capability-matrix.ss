@@ -14,7 +14,6 @@
 (import (only-in :clan/poo/object .def .o .@ .cc .call .mix)
         (only-in :clan/poo/type element?)
         (only-in :clan/poo/mop .defgeneric .defmethod .new/checked prototype-instance?)
-        (only-in :clan/poo/types/object-contract diagnose)
         (only-in :tao3k/kontinuum/compiler/abi/spec-tables +dtype-capability-specs+)
         "types.ss"
         "configs.ss")

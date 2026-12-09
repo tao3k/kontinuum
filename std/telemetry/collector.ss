@@ -136,7 +136,7 @@
 (def (telemetry-sink-slot-index (sink : still-telemetry-sink) (tag : :symbol)) => :fixnum
   (or (hash-get (still-telemetry-sink-tag->slot sink) tag) -1))
 
-;; Hot-path O(1) zero-GC unboxed slot update (`0.00 B/op`, 60-bit masked fixnums).
+;; Hot-path O(1) MWMR lock-free CAS zero-GC unboxed slot update (`0.00 B/op`, 60-bit masked fixnums).
 (def (telemetry-sink-record-slot! (sink : still-telemetry-sink)
                                   (slot-idx : :fixnum)
                                   (val : :fixnum)) => :void

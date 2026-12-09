@@ -26,7 +26,12 @@
 ;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
 
 (import :std/sync/atomic
-        :tao3k/kontinuum/runtime/concurrency/atomic
+        :std/interface
+        :std/iter
+        (only-in :clan/poo/object .def)
+        (only-in :clan/poo/mop .defmethod)
+        :tao3k/kontinuum/std/types/objects
+        :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/profiles/inference/runtime-core
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/scheduler-plane/serve-types
@@ -45,71 +50,91 @@
         resume-preempted-reqs-if-headroom!
         drain-preempted-reqs-on-shutdown!
         online-tuner-preempted-count
-        online-profile-tuner-metrics)
+        online-profile-tuner-metrics
+        TunerStateSchema.
+        OnlineProfileTunerTelemetryCollector.)
 
 ;;; =========================================================================
-;;; 1. Tuner State, Hysteresis & Lock-Free Telemetry
+;;; 1. Compiled 128B Still-Slab Tuner State & Isolated Telemetry Sink
 ;;; =========================================================================
 
-(def %tuner-enabled?       (make-fx-counter 1))
-(def %tuner-cooldown-ms    (make-fx-counter 500))
-(def %tuner-hyst-ticks     (make-fx-counter 2))
+;; All 12 non-negative tuner config/baseline/EWMA scalars live in a single
+;; immortal 128B-aligned `still` slab (0 GC pointers, 0 loose heap boxes).
+(define-still-slab-schema tuner-state
+  (feature: 'online-profile-tuner-state-slab)
+  (implementation: 'cacheline-aligned-still-tuner-config-and-ewma-slab)
+  (cacheline-bytes: 128)
+  (fields:
+    (enabled      60)
+    (cooldown-ms  60)
+    (hyst-ticks   60)
+    (cand-streak  60)
+    (base-spec-w  60)
+    (base-ring    60)
+    (base-chunk   60)
+    (base-slice   60)
+    (base-cold-l  60)
+    (prev-drafted 60)
+    (prev-accept  60)
+    (accept-milli 60)))
+
+(def %tuner-state-slab (make-tuner-state-slab 1))
+(def %tuner-svec       (tuner-state-slab-vec %tuner-state-slab))
+(def %tuner-sbase      (tuner-state-slot-base (tuner-state-slab-pad %tuner-state-slab) 0))
+
+(def (%init-tuner-state-slab!) => :void
+  (tuner-state-enabled-set!      %tuner-svec %tuner-sbase 1)
+  (tuner-state-cooldown-ms-set!  %tuner-svec %tuner-sbase 500)
+  (tuner-state-hyst-ticks-set!   %tuner-svec %tuner-sbase 2)
+  (tuner-state-cand-streak-set!  %tuner-svec %tuner-sbase 0)
+  (tuner-state-base-spec-w-set!  %tuner-svec %tuner-sbase 4)
+  (tuner-state-base-ring-set!    %tuner-svec %tuner-sbase 512)
+  (tuner-state-base-chunk-set!   %tuner-svec %tuner-sbase 512)
+  (tuner-state-base-slice-set!   %tuner-svec %tuner-sbase 192)
+  (tuner-state-base-cold-l-set!  %tuner-svec %tuner-sbase 0)
+  (tuner-state-prev-drafted-set! %tuner-svec %tuner-sbase 0)
+  (tuner-state-prev-accept-set!  %tuner-svec %tuner-sbase 0)
+  (tuner-state-accept-milli-set! %tuner-svec %tuner-sbase 500)
+  (void))
+
+(%init-tuner-state-slab!)
+
 (def %tuner-last-swap-ms   (box 0))
 (def %tuner-cur-regime     (box 'balanced-normal))
 (def %tuner-cand-regime    (box 'balanced-normal))
-(def %tuner-cand-streak    (make-fx-counter 0))
 (def %tuner-last-patch     (box '()))
-
-;; Baseline snapshot captured on first tick so normal regime restores cleanly.
-(def %tuner-base-spec-w    (make-fx-counter 4))
-(def %tuner-base-ring-mib  (make-fx-counter 512))
-(def %tuner-base-chunk     (make-fx-counter 512))
-(def %tuner-base-kv-slice  (make-fx-counter 192))
-(def %tuner-base-cold-l    (make-fx-counter 0))
 (def %tuner-base-captured? (box #f))
 
-;; Speculative acceptance EWMA (in milli-units 0..1000)
-(def %tuner-prev-drafted   (make-fx-counter 0))
-(def %tuner-prev-accepted  (make-fx-counter 0))
-(def %tuner-accept-milli   (make-fx-counter 500))
+;; Compiled 128B cache-line-isolated `still-telemetry-sink` for tuner counters.
+(def %tuner-metric-tags
+  '(tuner-ticks tuner-hotswaps tuner-hotswap-failures tuner-rollbacks
+    tuner-preemptions tuner-resumes tuner-shutdown-drains))
+(def (%make-tuner-metrics-sink) (make-still-telemetry-sink 8 %tuner-metric-tags))
+(def %tuner-metrics-sink-box (box (%make-tuner-metrics-sink)))
+(def %tuner-slot-ticks       0)
+(def %tuner-slot-hotswaps    1)
+(def %tuner-slot-hs-fails    2)
+(def %tuner-slot-rollbacks   3)
+(def %tuner-slot-preemptions 4)
+(def %tuner-slot-resumes     5)
+(def %tuner-slot-drops       6)
 
-;; Metrics counters
-(def %tuner-ticks          (make-fx-counter 0))
-(def %tuner-hotswaps       (make-fx-counter 0))
-(def %tuner-hotswap-fails  (make-fx-counter 0))
-(def %tuner-rollbacks      (make-fx-counter 0))
-(def %tuner-preemptions    (make-fx-counter 0))
-(def %tuner-resumes        (make-fx-counter 0))
-(def %tuner-shutdown-drops (make-fx-counter 0))
+(def (%tuner-metric-sum (slot : :fixnum)) => :fixnum
+  (let-values (((_cnt sum _mx _last)
+                (telemetry-sink-read-slot (unbox %tuner-metrics-sink-box) slot)))
+    (fxmax 0 sum)))
 
 ;; Lane C SRFI-226 Delimited-Continuation scheduler for live hard-pressure preemption.
 (def %tuner-fiber-sched    (create-kont-fiber-scheduler 'kont-mem-preempt-prompt))
 
 (def (reset-online-profile-tuner!) => :void
-  (fx-counter-set! %tuner-enabled? 1)
-  (fx-counter-set! %tuner-cooldown-ms 500)
-  (fx-counter-set! %tuner-hyst-ticks 2)
+  (%init-tuner-state-slab!)
   (set-box! %tuner-last-swap-ms 0)
   (set-box! %tuner-cur-regime 'balanced-normal)
   (set-box! %tuner-cand-regime 'balanced-normal)
-  (fx-counter-set! %tuner-cand-streak 0)
   (set-box! %tuner-last-patch '())
-  (fx-counter-set! %tuner-base-spec-w 4)
-  (fx-counter-set! %tuner-base-ring-mib 512)
-  (fx-counter-set! %tuner-base-chunk 512)
-  (fx-counter-set! %tuner-base-kv-slice 192)
-  (fx-counter-set! %tuner-base-cold-l 0)
   (set-box! %tuner-base-captured? #f)
-  (fx-counter-set! %tuner-prev-drafted 0)
-  (fx-counter-set! %tuner-prev-accepted 0)
-  (fx-counter-set! %tuner-accept-milli 500)
-  (fx-counter-set! %tuner-ticks 0)
-  (fx-counter-set! %tuner-hotswaps 0)
-  (fx-counter-set! %tuner-hotswap-fails 0)
-  (fx-counter-set! %tuner-rollbacks 0)
-  (fx-counter-set! %tuner-preemptions 0)
-  (fx-counter-set! %tuner-resumes 0)
-  (fx-counter-set! %tuner-shutdown-drops 0)
+  (set-box! %tuner-metrics-sink-box (%make-tuner-metrics-sink))
   (set! %tuner-fiber-sched (create-kont-fiber-scheduler 'kont-mem-preempt-prompt))
   (void))
 
@@ -117,13 +142,13 @@
                                       (cooldown-ms : :fixnum := 500)
                                       (hyst-ticks : :fixnum := 2))
   => :void
-  (fx-counter-set! %tuner-enabled? (if enabled? 1 0))
-  (fx-counter-set! %tuner-cooldown-ms (fxmax 0 (fxmin 60000 cooldown-ms)))
-  (fx-counter-set! %tuner-hyst-ticks (fxmax 1 (fxmin 16 hyst-ticks)))
+  (tuner-state-enabled-set!     %tuner-svec %tuner-sbase (if enabled? 1 0))
+  (tuner-state-cooldown-ms-set! %tuner-svec %tuner-sbase (fxmax 0 (fxmin 60000 cooldown-ms)))
+  (tuner-state-hyst-ticks-set!  %tuner-svec %tuner-sbase (fxmax 1 (fxmin 16 hyst-ticks)))
   (void))
 
 (def (online-profile-tuner-enabled?) => :boolean
-  (fx> (fx-counter-ref %tuner-enabled?) 0))
+  (fx> (:- (tuner-state-enabled-ref %tuner-svec %tuner-sbase) :fixnum) 0))
 
 (def (online-tuner-preempted-count) => :fixnum
   (smp-exec-fiber-scheduler-suspended-count %tuner-fiber-sched))
@@ -137,11 +162,11 @@
     (using (c cp :- compiled-runtime-profile)
       (using ((cc c.concurrency-policy :- concurrency-profile-desc)
               (me c.memory-envelope :- memory-envelope-desc))
-        (fx-counter-set! %tuner-base-spec-w c.spec-window)
-        (fx-counter-set! %tuner-base-ring-mib c.ssm-ring-max-mib)
-        (fx-counter-set! %tuner-base-chunk c.prefill-chunk-tokens)
-        (fx-counter-set! %tuner-base-kv-slice cc.kv-slice-slabs)
-        (fx-counter-set! %tuner-base-cold-l me.rolling-cold-layers)
+        (tuner-state-base-spec-w-set! %tuner-svec %tuner-sbase (fxmax 0 c.spec-window))
+        (tuner-state-base-ring-set!   %tuner-svec %tuner-sbase (fxmax 0 c.ssm-ring-max-mib))
+        (tuner-state-base-chunk-set!  %tuner-svec %tuner-sbase (fxmax 0 c.prefill-chunk-tokens))
+        (tuner-state-base-slice-set!  %tuner-svec %tuner-sbase (fxmax 0 cc.kv-slice-slabs))
+        (tuner-state-base-cold-l-set! %tuner-svec %tuner-sbase (fxmax 0 me.rolling-cold-layers))
         (set-box! %tuner-base-captured? #t))))
   (void))
 
@@ -195,11 +220,11 @@
   (using (c cp :- compiled-runtime-profile)
     (using ((cc c.concurrency-policy :- concurrency-profile-desc)
             (me c.memory-envelope :- memory-envelope-desc))
-      (let* ((base-w     (fx-counter-ref %tuner-base-spec-w))
-             (base-ring  (fx-counter-ref %tuner-base-ring-mib))
-             (base-chunk (fx-counter-ref %tuner-base-chunk))
-             (base-slice (fx-counter-ref %tuner-base-kv-slice))
-             (base-cold  (fx-counter-ref %tuner-base-cold-l))
+      (let* ((base-w     (:- (tuner-state-base-spec-w-ref %tuner-svec %tuner-sbase) :fixnum))
+             (base-ring  (:- (tuner-state-base-ring-ref   %tuner-svec %tuner-sbase) :fixnum))
+             (base-chunk (:- (tuner-state-base-chunk-ref  %tuner-svec %tuner-sbase) :fixnum))
+             (base-slice (:- (tuner-state-base-slice-ref  %tuner-svec %tuner-sbase) :fixnum))
+             (base-cold  (:- (tuner-state-base-cold-l-ref %tuner-svec %tuner-sbase) :fixnum))
              (bounded-5g? (and (fx> me.max-unified-mb 0) (fx<= me.max-unified-mb 5632)))
              (tight-4g?   (and (fx> me.max-unified-mb 0) (fx<= me.max-unified-mb 4608)))
              (regime
@@ -242,18 +267,18 @@
   (using (s st :- server-state)
     (let* ((d-now  (atomic-fxbox-ref s.spec-drafted-t (memory-order acquire)))
            (a-now  (atomic-fxbox-ref s.spec-accepted-t (memory-order acquire)))
-           (d-prev (fx-counter-ref %tuner-prev-drafted))
-           (a-prev (fx-counter-ref %tuner-prev-accepted))
+           (d-prev (:- (tuner-state-prev-drafted-ref %tuner-svec %tuner-sbase) :fixnum))
+           (a-prev (:- (tuner-state-prev-accept-ref  %tuner-svec %tuner-sbase) :fixnum))
            (dd     (fxmax 0 (fx- d-now d-prev)))
            (da     (fxmax 0 (fx- a-now a-prev)))
-           (cur    (fx-counter-ref %tuner-accept-milli)))
+           (cur    (:- (tuner-state-accept-milli-ref %tuner-svec %tuner-sbase) :fixnum)))
       (if (fx< dd 4)
         cur
         (let* ((obs  (fxmin 1000 (fxquotient (fx* da 1000) dd)))
                (next (fxquotient (fx+ (fx* cur 7) (fx* obs 3)) 10)))
-          (fx-counter-set! %tuner-prev-drafted d-now)
-          (fx-counter-set! %tuner-prev-accepted a-now)
-          (fx-counter-set! %tuner-accept-milli next)
+          (tuner-state-prev-drafted-set! %tuner-svec %tuner-sbase (fxmax 0 d-now))
+          (tuner-state-prev-accept-set!  %tuner-svec %tuner-sbase (fxmax 0 a-now))
+          (tuner-state-accept-milli-set! %tuner-svec %tuner-sbase (fxmax 0 next))
           next)))))
 
 ;;; Closed-loop scheduler tick: evaluates live telemetry, enforces hysteresis &
@@ -272,7 +297,7 @@
       (if (not (compiled-runtime-profile? cp))
         #f
         (using (s st :- server-state)
-          (fx-counter-add! %tuner-ticks 1)
+          (telemetry-sink-record-slot! (unbox %tuner-metrics-sink-box) %tuner-slot-ticks 1)
           (%capture-baseline-if-needed! cp)
           (let* ((pressure (memory-governor-pressure-code))
                  (n-act    (length active))
@@ -287,18 +312,18 @@
                 (begin
                   (set-box! %tuner-cur-regime target)
                   (set-box! %tuner-cand-regime target)
-                  (fx-counter-set! %tuner-cand-streak 0)
+                  (tuner-state-cand-streak-set! %tuner-svec %tuner-sbase 0)
                   #f)
                 (let* ((prev-cand (unbox %tuner-cand-regime))
                        (streak    (if (eq? target prev-cand)
-                                    (fx+ (fx-counter-ref %tuner-cand-streak) 1)
+                                    (fx+ (:- (tuner-state-cand-streak-ref %tuner-svec %tuner-sbase) :fixnum) 1)
                                     1))
                        (_         (begin
                                     (set-box! %tuner-cand-regime target)
-                                    (fx-counter-set! %tuner-cand-streak streak)))
+                                    (tuner-state-cand-streak-set! %tuner-svec %tuner-sbase streak)))
                        (last-ms   (unbox %tuner-last-swap-ms))
-                       (cool-ms   (fx-counter-ref %tuner-cooldown-ms))
-                       (hyst-req  (fx-counter-ref %tuner-hyst-ticks))
+                       (cool-ms   (:- (tuner-state-cooldown-ms-ref %tuner-svec %tuner-sbase) :fixnum))
+                       (hyst-req  (:- (tuner-state-hyst-ticks-ref  %tuner-svec %tuner-sbase) :fixnum))
                        (cool-ok?  (or urgent? (<= last-ms 0) (>= (- now last-ms) cool-ms)))
                        (hyst-ok?  (or urgent? (fx>= streak hyst-req))))
                   (if (not (and cool-ok? hyst-ok?))
@@ -309,11 +334,11 @@
                           (set-box! %tuner-cur-regime target)
                           (set-box! %tuner-last-swap-ms now)
                           (set-box! %tuner-last-patch patch)
-                          (fx-counter-set! %tuner-cand-streak 0)
-                          (fx-counter-add! %tuner-hotswaps 1)
+                          (tuner-state-cand-streak-set! %tuner-svec %tuner-sbase 0)
+                          (telemetry-sink-record-slot! (unbox %tuner-metrics-sink-box) %tuner-slot-hotswaps 1)
                           #t)
                         (begin
-                          (fx-counter-add! %tuner-hotswap-fails 1)
+                          (telemetry-sink-record-slot! (unbox %tuner-metrics-sink-box) %tuner-slot-hs-fails 1)
                           #f)))))))))))))
 
 ;;; =========================================================================
@@ -362,7 +387,7 @@
                                           %tuner-fiber-sched pressure-level r.priority-boost)))
                                 (cons ev r))))))
               (if (eq? st 'suspended)
-                (fx-counter-add! %tuner-preemptions 1)
+                (telemetry-sink-record-slot! (unbox %tuner-metrics-sink-box) %tuner-slot-preemptions 1)
                 (set! kept (cons r kept))))))
         active)
       (reverse kept))))
@@ -387,7 +412,7 @@
               (let ((st  (cadr entry))
                     (res (caddr entry)))
                 (when (and (eq? st 'done) (pair? res) (gen-req? (cdr res)))
-                  (fx-counter-add! %tuner-resumes 1)
+                  (telemetry-sink-record-slot! (unbox %tuner-metrics-sink-box) %tuner-slot-resumes 1)
                   (set! restored (cons (cdr res) restored)))))
             outs)
           (append active (reverse restored)))))))
@@ -409,7 +434,7 @@
                 (when (and (eq? s-tag 'done) (pair? res) (gen-req? (cdr res)))
                   (finish-req! st (cdr res) 'cancelled)
                   (set! dropped (fx+ dropped 1))
-                  (fx-counter-add! %tuner-shutdown-drops 1))))
+                  (telemetry-sink-record-slot! (unbox %tuner-metrics-sink-box) %tuner-slot-drops 1))))
             outs)
           dropped)))))
 
@@ -429,26 +454,36 @@
       #f
       (let-values (((ok? _res) (rollback-server-runtime-profile!)))
         (when ok?
-          (fx-counter-add! %tuner-rollbacks 1))
+          (telemetry-sink-record-slot! (unbox %tuner-metrics-sink-box) %tuner-slot-rollbacks 1))
         (if ok? #t #f)))))
 
 ;;; =========================================================================
-;;; 4. Observability Payload (`/health` & `/metrics`)
+;;; 4. Observability Payload (`/health` & `/metrics`) & Std.Telemetry Collector
 ;;; =========================================================================
 
 (def (online-profile-tuner-metrics)
   (let ((lp (unbox %tuner-last-patch)))
     (hash ("enabled" (online-profile-tuner-enabled?))
           ("regime" (symbol->string (unbox %tuner-cur-regime)))
-          ("ticks" (fx-counter-ref %tuner-ticks))
-          ("tuning_hotswaps" (fx-counter-ref %tuner-hotswaps))
-          ("tuning_hotswap_failures" (fx-counter-ref %tuner-hotswap-fails))
-          ("tuning_rollbacks" (fx-counter-ref %tuner-rollbacks))
-          ("spec_accept_milli" (fx-counter-ref %tuner-accept-milli))
-          ("cooldown_ms" (fx-counter-ref %tuner-cooldown-ms))
-          ("hysteresis_ticks" (fx-counter-ref %tuner-hyst-ticks))
+          ("ticks" (%tuner-metric-sum %tuner-slot-ticks))
+          ("tuning_hotswaps" (%tuner-metric-sum %tuner-slot-hotswaps))
+          ("tuning_hotswap_failures" (%tuner-metric-sum %tuner-slot-hs-fails))
+          ("tuning_rollbacks" (%tuner-metric-sum %tuner-slot-rollbacks))
+          ("spec_accept_milli" (:- (tuner-state-accept-milli-ref %tuner-svec %tuner-sbase) :fixnum))
+          ("cooldown_ms" (:- (tuner-state-cooldown-ms-ref %tuner-svec %tuner-sbase) :fixnum))
+          ("hysteresis_ticks" (:- (tuner-state-hyst-ticks-ref %tuner-svec %tuner-sbase) :fixnum))
           ("preempted_requests_active" (online-tuner-preempted-count))
-          ("preemptions_total" (fx-counter-ref %tuner-preemptions))
-          ("resumes_total" (fx-counter-ref %tuner-resumes))
-          ("shutdown_drains" (fx-counter-ref %tuner-shutdown-drops))
+          ("preemptions_total" (%tuner-metric-sum %tuner-slot-preemptions))
+          ("resumes_total" (%tuner-metric-sum %tuner-slot-resumes))
+          ("shutdown_drains" (%tuner-metric-sum %tuner-slot-drops))
           ("last_patch_slots" (map (lambda (kv) (symbol->string (car kv))) lp)))))
+
+(.def (OnlineProfileTunerTelemetryCollector. self [TelemetryCollectorBase.])
+  feature-name:        'online-profile-tuner-telemetry-collector
+  implementation-name: 'still-slab-online-profile-tuner-collector
+  collector-name:      'online-profile-tuner
+  metric-prefix:       "kontinuum_online_tuner_")
+
+(.defmethod (telemetry-collect (_c (prototype OnlineProfileTunerTelemetryCollector.)))
+  (qualifier policy-append)
+  (telemetry-sink-snapshot (unbox %tuner-metrics-sink-box)))

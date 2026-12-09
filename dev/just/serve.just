@@ -11,17 +11,17 @@ build_gxi := run_env + " gerbil env gxi \"-:p" + GERBIL_BUILD_CORES + ",max-heap
 
 [group('serve')]
 [positional-arguments]
-build-serve-libs *args: build-native-lib
+build-serve-libs *args: build-substrate
     @{{ build_gxi }} build.ss --server-libs compile "$@"
 
 [group('serve')]
 [positional-arguments]
-build-serve *args: build-native-lib
+build-serve *args: build-substrate
     @{{ build_gxi }} build.ss --server compile "$@"
 
 [group('serve')]
 [positional-arguments]
-build-serve-debug *args: build-native-lib
+build-serve-debug *args: build-substrate
     @{{ build_gxi }} build.ss --server compile --debug "$@"
 
 [group('serve')]

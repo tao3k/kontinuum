@@ -2,14 +2,15 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-(import (only-in :clan/poo/object .ref .slot? object?)
-        (only-in :clan/poo/type Type. define-type))
+(import (only-in :clan/poo/object .cc)
+        (only-in :clan/poo/type define-type Record String))
+
 (export FeatureContract)
 
-(define-type (FeatureContract @ Type.)
-  identity: 'delimited-control/http-sse-feature
-  .element?: (lambda (scope)
-               (and (object? scope)
-                    (.slot? scope 'http-sse)
-                    (object? (.ref scope 'http-sse))
-                    (.slot? (.ref scope 'http-sse) 'requirement-id))))
+(define-type HttpSseFeatureRecord
+  (.cc (Record requirement-id: [String])
+       identity: 'delimited-control/http-sse-record))
+
+(define-type FeatureContract
+  (.cc (Record http-sse: [HttpSseFeatureRecord])
+       identity: 'delimited-control/http-sse-feature))

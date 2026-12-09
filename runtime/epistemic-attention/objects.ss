@@ -18,9 +18,8 @@
 ;;;     actuators bind exclusively via `EpistemicAttentionActuatorPort.`).
 
 (import :clan/poo/object
-        (only-in :clan/poo/type Type. define-type String Bool List Symbol Object element?)
-        (only-in :clan/poo/number Integer)
-        :clan/poo/types/object-contract)
+        (only-in :clan/poo/type Type. Record define-type String Bool List Symbol Object element?)
+        (only-in :clan/poo/number Integer))
 
 (export +epistemic-attn-contract-version+
         +epistemic-attn-max-blocks+
@@ -102,16 +101,12 @@
 (define-type (EpistemicAttnDispatchSpecType @ Type.)
   .element?: epistemic-attn-dispatch-spec?)
 
-(def SequenceMixingLayerContract
-  (.cc ObjectContract.
-       identity: 'kontinuum.epistemic-attention.sequence-mixing-layer
-       extra-fields: 'delegate
-       constraints: (list Object)
-       responsibilities:
-       (.o kind: Symbol
-           max-chunk-tokens: Integer
-           supports-ro-speculative?: Bool
-           zero-host-sync?: Bool)))
+(define-type SequenceMixingLayerContract
+  (.cc (Record kind: [Symbol]
+               max-chunk-tokens: [Integer]
+               supports-ro-speculative?: [Bool]
+               zero-host-sync?: [Bool])
+       identity: 'kontinuum.epistemic-attention.sequence-mixing-layer))
 
 ;;; =========================================================================
 ;;; 1. Open-World Sequence-Mixing Layer Prototypes (N >= 1 Extensible)

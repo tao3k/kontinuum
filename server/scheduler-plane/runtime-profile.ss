@@ -12,12 +12,14 @@
 ;;;   governance floor, validates fail-closed, and exposes zero-alloc getters
 ;;;   for `continuation-vm-spec.ss`, `serve-types.ss`, and `metrics-routes.ss`.
 
-(import
+(import :std/sync/atomic
+        (only-in :clan/poo/object .def)
+        (only-in :clan/poo/mop .defmethod)
+        :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :tao3k/kontinuum/runtime/emmu-kv/profile-bundle
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/profiles/inference/runtime-core
         :tao3k/kontinuum/profiles/inference/spec-profile
         :tao3k/kontinuum/profiles/platforms/macos-apple-silicon
@@ -46,7 +48,8 @@
         server-runtime-profile-hotswap-count
         server-runtime-profile-rollback-count
         runtime-profile-health-payload
-        runtime-profile-metrics-payload)
+        runtime-profile-metrics-payload
+        RuntimeProfileTelemetryCollector.)
 
 (def *active-runtime-profile* #f)
 (def *active-spec-policy* +spec-policy-gqa-code-edit+)
@@ -60,20 +63,30 @@
 (def *active-floor-0ulp?* #f)
 (def *active-ssm-pool-slots* -1)
 (def *active-plan-digest* 0)
-(def *server-gpu-batch-cap* (make-fx-counter 384))
+(def *server-gpu-batch-cap* (make-atomic-fxbox 384))
 
 (def (set-server-gpu-batch-cap! (cap : :fixnum)) => :void
-  (fx-counter-set! *server-gpu-batch-cap* (fxmax 16 cap))
+  (atomic-fxbox-set! *server-gpu-batch-cap* (fxmax 16 cap) (memory-order release))
   (void))
 
 (def (server-gpu-batch-cap) => :fixnum
-  (fx-counter-ref *server-gpu-batch-cap*))
+  (:- (atomic-fxbox-ref *server-gpu-batch-cap* (memory-order acquire)) :fixnum))
 (def *prev-runtime-profile* #f)
 (def *prev-serving-desc* #f)
 (def *prev-concurrency-desc* +ref-concurrency-default+)
 (def *prev-memory-envelope* +ref-mem-envelope-unbounded+)
-(def *runtime-profile-hotswaps* (make-fx-counter 0))
-(def *runtime-profile-rollbacks* (make-fx-counter 0))
+
+;; Compiled 128B cache-line-isolated `still-telemetry-sink` for profile swap counters.
+(def %runtime-profile-tags '(runtime-profile-hotswaps runtime-profile-rollbacks))
+(def (%make-runtime-profile-sink) (make-still-telemetry-sink 4 %runtime-profile-tags))
+(def %runtime-profile-sink-box (box (%make-runtime-profile-sink)))
+(def %rp-slot-hotswaps  0)
+(def %rp-slot-rollbacks 1)
+
+(def (%rp-slot-sum (slot : :fixnum)) => :fixnum
+  (let-values (((_cnt sum _mx _last)
+                (telemetry-sink-read-slot (unbox %runtime-profile-sink-box) slot)))
+    (fxmax 0 sum)))
 
 (def (active-runtime-profile)
   *active-runtime-profile*)
@@ -110,10 +123,10 @@
   *active-memory-envelope*)
 
 (def (server-runtime-profile-hotswap-count) => :fixnum
-  (fx-counter-ref *runtime-profile-hotswaps*))
+  (%rp-slot-sum %rp-slot-hotswaps))
 
 (def (server-runtime-profile-rollback-count) => :fixnum
-  (fx-counter-ref *runtime-profile-rollbacks*))
+  (%rp-slot-sum %rp-slot-rollbacks))
 
 (def (reset-server-runtime-profile!) => :void
   (profile-bundle-reset!)
@@ -135,8 +148,7 @@
   (set! *prev-serving-desc* #f)
   (set! *prev-concurrency-desc* +ref-concurrency-default+)
   (set! *prev-memory-envelope* +ref-mem-envelope-unbounded+)
-  (fx-counter-set! *runtime-profile-hotswaps* 0)
-  (fx-counter-set! *runtime-profile-rollbacks* 0)
+  (set-box! %runtime-profile-sink-box (%make-runtime-profile-sink))
   (unregister-frontier-lookahead-hook!)
   (smp-exec-reset!)
   (void))
@@ -388,7 +400,7 @@
                 (set! *active-runtime-profile* next-cp)
                 (smp-exec-install-policy! next-conc next-mem)
                 (apply-memory-envelope-policy! next-mem)
-                (fx-counter-add! *runtime-profile-hotswaps* 1)
+                (telemetry-sink-record-slot! (unbox %runtime-profile-sink-box) %rp-slot-hotswaps 1)
                 (values #t next-cp)))))))))
 
 ;;; O(1) atomic rollback to the immediately prior profile bundle generation
@@ -414,7 +426,7 @@
           (set! *active-memory-envelope* prev-mem)
           (smp-exec-install-policy! prev-conc prev-mem)
           (apply-memory-envelope-policy! prev-mem)
-          (fx-counter-add! *runtime-profile-rollbacks* 1)
+          (telemetry-sink-record-slot! (unbox %runtime-profile-sink-box) %rp-slot-rollbacks 1)
           (values #t prev))))))
 
 ;;; Zero-alloc hot-path getters for `continuation-vm-spec.ss` & `serve-types.ss`.
@@ -515,3 +527,13 @@
 
 (def (runtime-profile-metrics-payload)
   (runtime-profile-health-payload))
+
+(.def (RuntimeProfileTelemetryCollector. self [TelemetryCollectorBase.])
+  feature-name:        'runtime-profile-telemetry-collector
+  implementation-name: 'still-slab-runtime-profile-swap-collector
+  collector-name:      'runtime-profile
+  metric-prefix:       "kontinuum_runtime_profile_")
+
+(.defmethod (telemetry-collect (_c (prototype RuntimeProfileTelemetryCollector.)))
+  (qualifier policy-append)
+  (telemetry-sink-snapshot (unbox %runtime-profile-sink-box)))

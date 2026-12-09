@@ -15,10 +15,9 @@
 ;;;       on every axis (`*ProfileClass`).
 ;;;     - POO-lowered AOT lowering into `final: #t` structs for Plane-3 `server/` hot paths.
 
-(import (only-in :clan/poo/object .def .o .@ .cc .call .has? .mix object<-alist)
+(import (only-in :clan/poo/object .def .o .@ .cc .call .has? .mix object? object<-alist)
         (only-in :clan/poo/type define-type Type. element?)
         (only-in :clan/poo/mop .defgeneric .defmethod .new/checked prototype-instance?)
-        (only-in :clan/poo/types/object-contract diagnose)
         "runtime-core.ss"
         "kernel-profile.ss"
         "spec-profile.ss"
@@ -100,7 +99,9 @@
                (let ((c (.@ self .contract)))
                  (unless (and c (element? c self))
                    (error "ProfileContract violation"
-                          (if c (diagnose c self) 'missing-contract)))
+                          (if (and c (object? c) (.has? c identity))
+                            (.@ c identity)
+                            (or c 'missing-contract))))
                  self))
   .validated: (.call self .validate)
   .lowered:   (.call self .lower)
@@ -121,7 +122,9 @@
                     (if (element? contract x)
                       x
                       (error "Construction-time ProfileContract violation"
-                             label (diagnose contract x))))))
+                             label (if (and (object? contract) (.has? contract identity))
+                                     (.@ contract identity)
+                                     contract))))))
 
 ;;; =========================================================================
 ;;; 1. All 8 Self-Bound Declarative POO Profile Prototypes
@@ -129,7 +132,7 @@
 
 (def (%lower-model-runtime-config cfg) => model-profile-desc
   (unless (element? ModelRuntimeConfigContract cfg)
-    (error "Profile contract violation" (diagnose ModelRuntimeConfigContract cfg)))
+    (error "Profile contract violation" 'kontinuum.model-runtime-config))
   (model-profile-desc
     (.@ cfg profile-id)
     (.@ cfg family)
@@ -567,20 +570,20 @@
 
 ;; Zero `with-catch` probing: delegates directly to `KernelProfile.` / `KernelDispatchProfile.` `.lower`!
 (def (lower-kernel-profile kp) => kernel-profile-desc
-  (.call kp .lower))
+  (:- (.call kp .lower) kernel-profile-desc))
 
 (def (lower-spec-profile sp) => spec-policy-desc
   (if (prototype-instance? SpeculationProfile. sp)
-    (.call sp .lower)
+    (:- (.call sp .lower) spec-policy-desc)
     (begin
       (unless (element? SpeculationProfileContract sp)
-        (error "Invalid SpeculationProfile config" (diagnose SpeculationProfileContract sp)))
+        (error "Invalid SpeculationProfile config" 'kontinuum.speculation-profile-config))
       (let ((pol (lower-spec-profile-slots sp)))
         (validate-spec-policy! pol 0)
         pol))))
 
 (def (lower-bundle bundle) => compiled-runtime-profile
-  (.call bundle .lower))
+  (:- (.call bundle .lower) compiled-runtime-profile))
 
 (def (patch-bundle bundle (patch-alist : :list))
   (.call bundle .patch patch-alist))
@@ -606,8 +609,8 @@
 
 (def (validate-bundle bundle)
   (if (not (element? ProfileBundleContract bundle))
-    (list 'invalid 'profile-bundle-contract (diagnose ProfileBundleContract bundle))
+    (list 'invalid 'profile-bundle-contract 'kontinuum.profile-bundle-config)
     (validate-compiled-runtime-profile (.call bundle .lower))))
 
 (def (explain-bundle bundle) => :list
-  (.call bundle .explain))
+  (:- (.call bundle .explain) :list))

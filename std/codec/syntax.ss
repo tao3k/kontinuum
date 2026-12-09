@@ -38,11 +38,18 @@
 ;; Syntax:
 ;;   (defstaged-json-codec <name>
 ;;     format: 'json            ;; or 'sse
+;;     [include-done?: #t|#f]   ;; optional for 'sse (defaults to #t)
 ;;     slots: ((arg1 :str) (arg2 :fx) (arg3 :bool) ...)
 ;;     schema: (lambda (slot-ref) ...))
 (defsyntax (defstaged-json-codec stx)
   (syntax-case stx ()
     ((_ name format: fmt-expr slots: ((sname skind) ...) schema: schema-fn)
+     #'(defstaged-json-codec name
+         format: fmt-expr
+         include-done?: #t
+         slots: ((sname skind) ...)
+         schema: schema-fn))
+    ((_ name format: fmt-expr include-done?: done-expr slots: ((sname skind) ...) schema: schema-fn)
      (let* ((slot-names  (syntax->list #'(sname ...)))
             (slot-kinds  (syntax->list #'(skind ...)))
             (proto-id    (%stx-id #'name #'name "Proto."))
@@ -101,6 +108,7 @@
             (len-dispatch   (build-fx-tree len-items   #'0)))
        (with-syntax ((name           #'name)
                      (fmt-expr       #'fmt-expr)
+                     (done-expr      #'done-expr)
                      (schema-fn      #'schema-fn)
                      (proto-id       proto-id)
                      (plan-id        plan-id)
@@ -116,6 +124,7 @@
                component-id: 'name
                codec-id: 'name
                wire-format: fmt-expr
+               include-sse-done?: done-expr
                slot-specs: (list sa ...)
                .build-schema: schema-fn)
              (def plan-id (.call proto-id .lowered))

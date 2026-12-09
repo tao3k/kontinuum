@@ -13,9 +13,8 @@
 ;;;   - Consumes `runtime/epistemic-attention/` cleanly by `SequenceMixingLayerContract`.
 
 (import :clan/poo/object
-        (only-in :clan/poo/type Type. define-type String Bool List Symbol Object element?)
+        (only-in :clan/poo/type Type. Record define-type String Bool List Symbol Object element?)
         (only-in :clan/poo/number Integer)
-        :clan/poo/types/object-contract
         (only-in "../epistemic-attention/objects.ss"
                  SequenceMixingLayerContract
                  SuperWarpSparseAttention.
@@ -143,16 +142,14 @@
 (define-type (OoppHybridScheduleType @ Type.)
   .element?: oopp-hybrid-schedule?)
 
-(def OoppPrefillSchedulerContract
-  (.cc ObjectContract.
-       identity: 'kontinuum.oopp-prefill.scheduler
-       responsibilities:
-       (.o scheduler-id: String
-           chunk-size: Integer
-           pyramidal-retention-bps: Integer
-           layer-kinds: (List Object)
-           fp16-xnorm-direct?: Bool
-           zero-host-sync?: Bool)))
+(define-type OoppPrefillSchedulerContract
+  (.cc (Record scheduler-id: [String]
+               chunk-size: [Integer]
+               pyramidal-retention-bps: [Integer]
+               layer-kinds: [(List Object)]
+               fp16-xnorm-direct?: [Bool]
+               zero-host-sync?: [Bool])
+       identity: 'kontinuum.oopp-prefill.scheduler))
 
 ;;; =========================================================================
 ;;; 1. OOPP Prefill Boundary Contract (Zero-Rollback Commit & Disjoint Masks)

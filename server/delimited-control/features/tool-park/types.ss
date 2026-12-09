@@ -2,14 +2,15 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-(import (only-in :clan/poo/object .ref .slot? object?)
-        (only-in :clan/poo/type Type. define-type))
+(import (only-in :clan/poo/object .cc)
+        (only-in :clan/poo/type define-type Record String))
+
 (export FeatureContract)
 
-(define-type (FeatureContract @ Type.)
-  identity: 'delimited-control/tool-park-feature
-  .element?: (lambda (scope)
-               (and (object? scope)
-                    (.slot? scope 'tool-park)
-                    (object? (.ref scope 'tool-park))
-                    (.slot? (.ref scope 'tool-park) 'requirement-id))))
+(define-type ToolParkFeatureRecord
+  (.cc (Record requirement-id: [String])
+       identity: 'delimited-control/tool-park-record))
+
+(define-type FeatureContract
+  (.cc (Record tool-park: [ToolParkFeatureRecord])
+       identity: 'delimited-control/tool-park-feature))
