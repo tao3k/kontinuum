@@ -89,7 +89,7 @@
   final: #t)
 
 (defstruct residency-vm
-  ((mtx                     : :t)
+  ((mtx                     : :mutex)
    (shards                  : :vector)
    (n-shards                : :fixnum)
    (slots                   : :vector)
@@ -106,14 +106,16 @@
    (n-resident-experts      : :fixnum)
    (prefetch-hits           : :fixnum)
    (evictions               : :fixnum)
-   (host-ram-fn             : :t)
-   (proc-rss-fn             : :t)
+   (host-ram-fn             : :procedure)
+   (proc-rss-fn             : :procedure)
    (closed?                 : :boolean))
   final: #t)
 
 (defrule (%with-vm-lock vm body ...)
-  (with-owned-mutex-wait (residency-vm-mtx vm)
-    body ...))
+  (with-owned-mutex-wait (residency-vm-mtx vm) body ...))
+
+(def (%vm-lstat-info (path : :string))
+  (with-catch (lambda (_) #f) (lambda () (file-info path #f))))
 
 (def (%fault-in-slot! (vm : residency-vm) (s : vm-slot-rec))
   (unless (u8vector? (vm-slot-rec-buf s))
@@ -210,26 +212,30 @@
         (let lp ((i 0))
           (when (fx< i ns)
             (let ((s (vector-ref slots i)))
-              (when s (vm-slot-rec-buf-set! s #f)))
+              (when s
+                (vm-slot-rec-buf-set! s #f)
+                (vm-slot-rec-state-set! s +vm-slot-cold+)
+                (vm-slot-rec-retire-epoch-set! s 0)))
             (lp (fx+ i 1)))))
+      (residency-vm-resident-expert-bytes-set! vm 0)
+      (residency-vm-n-resident-experts-set! vm 0)
       (residency-vm-closed?-set! vm #t)))
   (void))
 
 (def (residency-vm-attach-shard! (vm : residency-vm) (path : :string))
-  (if (or (fx= (string-length path) 0) (not (file-exists? path)))
-    -1
-    (%with-vm-lock vm
-      (let ((ns (residency-vm-n-shards vm)))
-        (if (or (residency-vm-closed? vm) (fx>= ns +vm-max-shards+))
-          -1
-          (let ((len (with-catch (lambda (_) 0) (lambda () (file-info-size (file-info path #t))))))
-            (if (<= len 0)
-              -1
-              (begin
-                (vector-set! (residency-vm-shards vm) ns (make-vm-shard-rec path len))
-                (residency-vm-n-shards-set! vm (fx+ ns 1))
-                (residency-vm-total-mapped-bytes-set! vm (+ (residency-vm-total-mapped-bytes vm) len))
-                ns))))))))
+  (let ((info (and (fx> (string-length path) 0) (%vm-lstat-info path))))
+    (if (not (and info (eq? (file-info-type info) 'regular)))
+      -1
+      (%with-vm-lock vm
+        (let ((ns  (residency-vm-n-shards vm))
+              (len (file-info-size info)))
+          (if (or (residency-vm-closed? vm) (fx>= ns +vm-max-shards+) (<= len 0))
+            -1
+            (begin
+              (vector-set! (residency-vm-shards vm) ns (make-vm-shard-rec path len))
+              (residency-vm-n-shards-set! vm (fx+ ns 1))
+              (residency-vm-total-mapped-bytes-set! vm (+ (residency-vm-total-mapped-bytes vm) len))
+              ns)))))))
 
 (def (residency-vm-register-slot! (vm : residency-vm) (shard-idx : :fixnum)
                                   (file-off : :fixnum) (byte-len : :fixnum)
@@ -241,6 +247,7 @@
       (if (or (residency-vm-closed? vm)
               (fx< shard-idx 0)
               (fx>= shard-idx ns)
+              (fx< file-off 0)
               (<= byte-len 0)
               (fx>= idx (residency-vm-max-slots vm))
               (> (+ file-off byte-len) (vm-shard-rec-len (vector-ref (residency-vm-shards vm) shard-idx))))
@@ -304,7 +311,7 @@
 (def (residency-vm-set-budget! (vm : residency-vm) (new-budget : :fixnum)
                                (cpu-ep : :fixnum) (gpu-ep : :fixnum))
   (%with-vm-lock vm
-    (if (residency-vm-closed? vm)
+    (if (or (residency-vm-closed? vm) (< new-budget 0))
       -1
       (begin
         (residency-vm-max-expert-budget-bytes-set! vm new-budget)
@@ -331,22 +338,25 @@
 (def (residency-vm-stats! (vm : residency-vm) (out14 : :u64vector))
   (if (fx< (u64vector-length out14) 14)
     0
-    (%with-vm-lock vm
-      (u64vector-set! out14 0  ((residency-vm-host-ram-fn vm)))
-      (u64vector-set! out14 1  (residency-vm-os-page-bytes vm))
-      (u64vector-set! out14 2  ((residency-vm-proc-rss-fn vm)))
-      (u64vector-set! out14 3  (residency-vm-max-expert-budget-bytes vm))
-      (u64vector-set! out14 4  (residency-vm-pinned-backbone-bytes vm))
-      (u64vector-set! out14 5  (residency-vm-resident-expert-bytes vm))
-      (u64vector-set! out14 6  (residency-vm-total-mapped-bytes vm))
-      (u64vector-set! out14 7  (residency-vm-prefetched-bytes vm))
-      (u64vector-set! out14 8  (residency-vm-reclaimed-bytes vm))
-      (u64vector-set! out14 9  (residency-vm-n-shards vm))
-      (u64vector-set! out14 10 (residency-vm-n-slots vm))
-      (u64vector-set! out14 11 (residency-vm-n-resident-experts vm))
-      (u64vector-set! out14 12 (residency-vm-prefetch-hits vm))
-      (u64vector-set! out14 13 (residency-vm-evictions vm))
-      1)))
+    ;; Invoke telemetry callbacks strictly outside VM mutex (flat depth-1 lock discipline).
+    (let ((host-ram ((residency-vm-host-ram-fn vm)))
+          (proc-rss ((residency-vm-proc-rss-fn vm))))
+      (%with-vm-lock vm
+        (u64vector-set! out14 0  host-ram)
+        (u64vector-set! out14 1  (residency-vm-os-page-bytes vm))
+        (u64vector-set! out14 2  proc-rss)
+        (u64vector-set! out14 3  (residency-vm-max-expert-budget-bytes vm))
+        (u64vector-set! out14 4  (residency-vm-pinned-backbone-bytes vm))
+        (u64vector-set! out14 5  (residency-vm-resident-expert-bytes vm))
+        (u64vector-set! out14 6  (residency-vm-total-mapped-bytes vm))
+        (u64vector-set! out14 7  (residency-vm-prefetched-bytes vm))
+        (u64vector-set! out14 8  (residency-vm-reclaimed-bytes vm))
+        (u64vector-set! out14 9  (residency-vm-n-shards vm))
+        (u64vector-set! out14 10 (residency-vm-n-slots vm))
+        (u64vector-set! out14 11 (residency-vm-n-resident-experts vm))
+        (u64vector-set! out14 12 (residency-vm-prefetch-hits vm))
+        (u64vector-set! out14 13 (residency-vm-evictions vm))
+        1))))
 
 ;; Post-Bandwidth Shared SLC 3-Partition Quota (`REQ-KVRS-2..3`, `REQ-EMMU-SC-5`):
 ;; `tlb <= 8 MiB`, `lattice <= 6 MiB`, `core <= 12 MiB`, combined `<= 24 MiB`,

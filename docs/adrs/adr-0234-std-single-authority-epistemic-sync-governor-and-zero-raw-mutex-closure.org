@@ -1,0 +1,80 @@
+#+TITLE: ADR-0234: Single-Authority Std Epistemic Sync Governor & Total Zero-Raw-Mutex Std Foundation Closure
+#+STATUS: Accepted
+#+DATE: 2026-12-10
+#+PROPERTIES:
+:SYSML_REQ: REQ-DELC-35, REQ-STD-EPISTEMIC-SYNC-SINGLE-AUTHORITY
+:YUANXU_FEATURE: (algorithms +epistemic-sync-governor)
+:LEAN_PROOF: dev/proofs/lean/StdEpistemicSyncSafety.lean
+:QUINT_SPEC: dev/proofs/quint/std_epistemic_sync_spec.qnt
+:END:
+
+* Context
+
+Following complete zero-raw-mutex closure across `runtime/` (`RAW_MUTEX_RUNTIME = 0`),
+an audit of the foundational `std/` library revealed twenty remaining raw
+unguarded `mutex-lock!` call sites concentrated across nine modules:
+
+1. `std/algorithms/latent-micro-propagator.ss` (7 raw mutexes): unguarded worker
+   proposal execution causing permanent `join-overlap!` deadlock on exception,
+   `%ensure-overlap-actor!` unconditionally resetting `ov-closed?` to `#f`
+   (allowing post-close resurrection of leaked zombie actors), stale result
+   delivery after close, and unlocked `total-overlap-ms` mutation.
+2. `std/algorithms/epistemic-tlb-slab.ss` (3 raw mutexes): dead raw-mutex
+   `%FallbackSeqCell` branch, unserialized concurrent seqlock writers capable of
+   committing an even sequence while a second writer is mid-update (torn reads),
+   unprotected `record-hit!` probation-to-graduated state updates, and missing
+   acquire fence prior to the closing seqlock check on hot probes.
+3. `std/algorithms/content-packstore.ss`, `std/algorithms/epistemic-slab-packstore.ss`,
+   and `std/algorithms/epistemic-decision-packstore.ss` (5 raw mutexes): raw
+   temp-file counter mutexes, an unbounded global `*packstore-dir-locks*` hash
+   table leaking mutexes per directory path, and symlink-following unbounded file
+   reads and atomic writes (`file-info path #t` without regular-file or size cap).
+4. `std/algorithms/residency-vm.ss` (1 raw mutex): missing `file-off >= 0` check
+   on `register-slot!`, missing `new-budget >= 0` check on `set-budget!`,
+   symlink-following shard attachment, user telemetry callbacks invoked while
+   holding the VM mutex (re-entrant lock-inversion risk), and uncleared resident
+   counters on `residency-vm-close!`.
+5. `std/algorithms/epistemic-fabric-governor.ss` and
+   `std/algorithms/epistemic-state-algebra.ss` (2 raw mutexes): raw mutex
+   macros, missing acquire fences prior to closing seqlock loads in wait-free
+   readers, missing post-close guard in `efg-revoke-tenant-lease!`, and
+   `esa-close!` returning without draining in-flight writers under `write-lock`.
+6. `std/contracts/protocols.ss` (2 raw mutexes): continuation-escape-unsafe
+   `with-catch` mutex locking around `%activated-bundle-table`.
+
+* Decision
+
+1. *Modular SysML v2 Specification*:
+   Add cohesive domain package `KontinuumDelcStdEpistemicSync` (`REQ-DELC-35`,
+   `p35SingleAuthorityStdEpistemicSync`, `n75..n77`) in
+   `dev/sysml/compiler/structural-context/delc-backbone/std-epistemic-sync.sysml`
+   imported by the thin `delc-graph-kv-epistemic-backbone.sysml` umbrella, plus
+   positive `REQ-STD-EPISTEMIC-SYNC-SINGLE-AUTHORITY` in `project.sysml` and
+   `dev/sysml/system-requirements.sysml`.
+2. *Formal-First Mechanization*:
+   Verify all six defect families, counterexample rejections, single-step
+   invariants, and unbounded interleaved trace induction in
+   `dev/proofs/lean/StdEpistemicSyncSafety.lean` (55/55 standalone zero-import
+   theorems under `lean -DwarningAsError=true`) and explore multi-actor
+   interleavings in `dev/proofs/quint/std_epistemic_sync_spec.qnt` (3/3 unit
+   runs + 100,000 x 60 Rust traces under `invAll`).
+3. *Total Zero-Raw-Mutex `std/` Closure & Single-Authority Feature*:
+   - Converge all nine `std/` modules onto native Gerbil Actor and `:std/sync`
+     (`atomic`, `mutex-guard`, `threads`), closing all six defect families and
+     reaching `RAW_MUTEX_STD = 0` alongside `RAW_MUTEX_RUNTIME = 0`.
+   - Publish `EpistemicSyncGovernorCoordinator.` (`StdEpistemicSyncContract`) in
+     `std/algorithms/epistemic-sync-governor.ss` specializing
+     `ColdNoveltyServingRegime.` and `RecurrentBarrierServingRegime.`, mounted
+     via Yuanxu Feature `(algorithms +epistemic-sync-governor)` with sealed
+     `StdAlgorithmsPrototypesType` and `StdAlgorithmsScopeType` registration.
+
+* Consequences
+
+- The entire `std/ + profiles/ + runtime/` foundation achieves zero raw
+  unguarded `mutex-lock!` calls (`RAW_MUTEX_STD = 0`, `RAW_MUTEX_RUNTIME = 0`)
+  while preserving `<= 800 LOC` per file, zero C/FFI additions, zero `Any`
+  types on new contracts, and strict `RUNTIME_IMPORTS_SERVER = 0`.
+- Concurrent actors exercising overlap drafting, TLB seqlock updates, durable
+  packstore commits, residency VM telemetry, slab teardown, and CLOS bundle
+  activation operate under unwind-safe and continuation-escape-safe native
+  Gerbil synchronization with machine-checked invariants end-to-end.

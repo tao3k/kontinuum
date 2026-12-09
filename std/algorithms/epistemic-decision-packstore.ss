@@ -96,21 +96,26 @@
 ;; 1. Per-Directory Commit Serialization & PID+Atomic-Nonce Staging (`REQ-SCAP-4`)
 ;; ============================================================================
 
+;; Fixed-stripe owned-mutex commit table (64 stripes, zero unbounded map leak).
+(def +packstore-dir-lock-stripes+ 64)
+(def +packstore-max-sidecar-bytes+ 67108864) ;; 64 MiB fail-closed read cap
 (def *packstore-tmp-nonce* (make-atomic-fxbox 0))
-(def *packstore-dir-locks-mu* (make-mutex 'decision-packstore-dir-locks))
-(def *packstore-dir-locks* (make-hash-table))
+(def *packstore-dir-lock-stripes*
+  (let ((v (make-vector +packstore-dir-lock-stripes+ #f)))
+    (let lp ((i 0))
+      (when (fx< i +packstore-dir-lock-stripes+)
+        (vector-set! v i (make-mutex 'decision-packstore-stripe))
+        (lp (fx+ i 1))))
+    v))
 
 (def (%store-dir-mutex (store-dir : :string))
-  (let ((key (with-catch (lambda (_) store-dir) (lambda () (path-normalize store-dir)))))
-    (with-owned-mutex-wait *packstore-dir-locks-mu*
-      (or (hash-get *packstore-dir-locks* key)
-          (let ((m (make-mutex 'decision-packstore-store)))
-            (hash-put! *packstore-dir-locks* key m)
-            m)))))
+  (let* ((key (with-catch (lambda (_) store-dir) (lambda () (path-normalize store-dir))))
+         (h   (decision-collapse-fnv-mix-string 2166136261 key))
+         (idx (fxand h (fx- +packstore-dir-lock-stripes+ 1))))
+    (vector-ref *packstore-dir-lock-stripes* idx)))
 
 (def (%with-store-dir-lock (store-dir : :string) thunk)
-  (with-owned-mutex-wait (%store-dir-mutex store-dir)
-    (thunk)))
+  (with-owned-mutex-wait (%store-dir-mutex store-dir) (thunk)))
 
 (def (%next-paired-disk-gen (store-dir : :string)) => :fixnum
   (let lp ((g (epistemic-slab-store-next-disk-gen store-dir)))
@@ -293,39 +298,48 @@
                            (hash-put! ht sid txt)
                            (lp (fx+ i 1) (fx+ off 8 blen))))))))))))))))
 
-;; Thread-safe atomic write using PID + SRFI-230 atomic nonce (`REQ-SCAP-4` / M37d).
+(def (%decision-lstat-info (path : :string))
+  (with-catch (lambda (_e) #f) (lambda () (file-info path #f))))
+
+;; Wait-free atomic staging with lstat no-follow target verification.
 (def (%write-atomic-file! (path : :string) (bytes : :u8vector)) => :boolean
-  (let* ((nonce (fx+ (atomic-fxbox-fetch-add! *packstore-tmp-nonce* 1 (memory-order relaxed)) 1))
-         (tmp   (string-append path ".tmp." (number->string (getpid)) "." (number->string nonce))))
-    (with-catch
-      (lambda (_e)
-        (with-catch (lambda (_e2) #f)
-          (lambda () (when (file-exists? tmp) (delete-file tmp))))
-        #f)
-      (lambda ()
-        (let ((p (open-output-file (list path: tmp create: 'maybe truncate: #t))))
-          (unwind-protect
-            (begin
-              (write-subu8vector bytes 0 (u8vector-length bytes) p)
-              (force-output p))
-            (close-output-port p)))
-        (rename-file tmp path)
-        #t))))
+  (let ((existing (%decision-lstat-info path)))
+    (if (and existing (not (eq? (file-info-type existing) 'regular)))
+      #f
+      (let* ((nonce (fx+ (atomic-fxbox-fetch-add! *packstore-tmp-nonce* 1 (memory-order acquire-release)) 1))
+             (tmp   (string-append path ".tmp." (number->string (getpid)) "." (number->string nonce))))
+        (with-catch
+          (lambda (_e)
+            (with-catch (lambda (_e2) #f)
+              (lambda () (when (file-exists? tmp) (delete-file tmp))))
+            #f)
+          (lambda ()
+            (let ((p (open-output-file (list path: tmp create: 'maybe truncate: #t))))
+              (unwind-protect
+                (begin
+                  (write-subu8vector bytes 0 (u8vector-length bytes) p)
+                  (force-output p))
+                (close-output-port p)))
+            (rename-file tmp path)
+            #t))))))
 
 (def (%read-file-bytes (path : :string))
-  (if (not (file-exists? path))
-    #f
-    (with-catch
-      (lambda (_e) #f)
-      (lambda ()
-        (let* ((info (file-info path))
-               (sz   (file-info-size info))
-               (buf  (make-u8vector sz 0))
-               (p    (open-input-file path)))
-          (unwind-protect
-            (let ((n (read-subu8vector buf 0 sz p)))
-              (if (fx= n sz) buf #f))
-            (close-input-port p)))))))
+  (let ((info (%decision-lstat-info path)))
+    (if (not (and info
+                  (eq? (file-info-type info) 'regular)
+                  (>= (file-info-size info) 0)
+                  (<= (file-info-size info) +packstore-max-sidecar-bytes+)))
+      #f
+      (with-catch
+        (lambda (_e) #f)
+        (lambda ()
+          (let* ((sz   (file-info-size info))
+                 (buf  (make-u8vector sz 0))
+                 (p    (open-input-file path)))
+            (unwind-protect
+              (let ((n (read-subu8vector buf 0 sz p)))
+                (if (fx= n sz) buf #f))
+              (close-input-port p))))))))
 
 ;; ============================================================================
 ;; 4. Serialized Paired A/B Commit & Dual-Gen Fallback Atomic Hydrate

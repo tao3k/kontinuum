@@ -92,24 +92,24 @@
 (def +efg-t-rejected+      8) (def +efg-t-avoided-bytes+ 9)
 
 (defrules %with-efg-lock ()
-  ((_ mu body ...)
-   (with-owned-mutex-wait mu
-     body ...)))
+  ((_ mu body ...) (with-owned-mutex-wait mu body ...)))
 
 (defrules %with-efg-seqlock-write ()
   ((_ seq-b body ...)
    (let* ((__sb seq-b)
           (__s0 (atomic-fxbox-ref __sb (memory-order relaxed))))
-     (atomic-fxbox-set! __sb (fx+ __s0 1) (memory-order release))
+     (atomic-fxbox-set! __sb (fx+ __s0 1) (memory-order acquire-release))
      (unwind-protect
        (begin body ...)
-       (atomic-fxbox-set! __sb (fx+ __s0 2) (memory-order release))))))
+       (begin
+         (atomic-fence (memory-order release))
+         (atomic-fxbox-set! __sb (fx+ __s0 2) (memory-order release)))))))
 
 (def (%make-still-u64 (n : :fixnum)) => :u64vector
   (##still-copy (make-u64vector n 0)))
 
 (defstruct efg-store
-  ((mu             : :t)
+  ((mu             : :mutex)
    (seq-b          : :t)          ;; ARM64 acquire-release seqlock version
    (closed-b       : :t)          ;; exact-once atomic shutdown fence (0=open, 1=closed)
    (rewind-epoch-b : :t)          ;; monotonic global rewind-epoch floor
@@ -339,17 +339,19 @@
                   #t)))))))))
 
 (def (efg-revoke-tenant-lease! (st : efg-store) (domain-tag : :fixnum)) => :boolean
-  (if (fx<= domain-tag 0)
+  (if (or (efg-closed? st) (fx<= domain-tag 0))
     #f
     (%with-efg-lock (efg-store-mu st)
-      (let* ((slab (efg-store-lease-slab st))
-             (idx  (%efg-find-slot slab (efg-store-tenant-cap st) domain-tag)))
-        (if (fx< idx 0)
-          #f
-          (let ((base (fx* idx +efg-tenant-stride+)))
-            (%with-efg-seqlock-write (efg-store-seq-b st)
-              (u64vector-set! slab (fx+ base +efg-t-revoked+) 1))
-            #t))))))
+      (if (efg-closed? st)
+        #f
+        (let* ((slab (efg-store-lease-slab st))
+               (idx  (%efg-find-slot slab (efg-store-tenant-cap st) domain-tag)))
+          (if (fx< idx 0)
+            #f
+            (let ((base (fx* idx +efg-tenant-stride+)))
+              (%with-efg-seqlock-write (efg-store-seq-b st)
+                (u64vector-set! slab (fx+ base +efg-t-revoked+) 1))
+              #t)))))))
 
 (def (%efg-read-slot-snap (slab : :u64vector) (cap : :fixnum) (domain-tag : :fixnum)) => efg-lease-snapshot
   (let ((idx (%efg-find-slot slab cap domain-tag)))
@@ -382,6 +384,7 @@
               (begin (thread-yield!) (retry (fx+ attempt 1)))
               (%with-efg-lock (efg-store-mu st) (%efg-read-slot-snap slab cap domain-tag)))
             (let* ((snap (%efg-read-slot-snap slab cap domain-tag))
+                   (_acq (atomic-fence (memory-order acquire)))
                    (s2   (atomic-fxbox-ref sb (memory-order acquire))))
               (if (fx= s1 s2)
                 snap

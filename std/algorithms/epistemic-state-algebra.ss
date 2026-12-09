@@ -99,9 +99,7 @@
 (def +ESA-MIN-SAFE-S64+           -4611686018427387904)
 
 (defrules %with-esa-lock ()
-  ((_ lk body ...)
-   (with-owned-mutex-wait lk
-     body ...)))
+  ((_ lk body ...) (with-owned-mutex-wait lk body ...)))
 
 ;; ============================================================================
 ;; 1. Pure Exact Algebraic & Lattice Predicates (Zero-ULP Exact)
@@ -142,7 +140,7 @@
 ;; ============================================================================
 
 (defstruct esa-store
-  ((write-lock           : :t)
+  ((write-lock           : :mutex)
    (seq-box              : :t)          ;; ARM64 acquire-release seqlock version
    (closed-b             : :t)          ;; atomic-fxbox: 0=open, 1=closed exact-once
    (lane-cap             : :fixnum)
@@ -284,7 +282,11 @@
   (fx= (atomic-fxbox-ref (esa-store-closed-b st) (memory-order acquire)) 1))
 
 (def (esa-close! (st : esa-store)) => :boolean
-  (fx= (atomic-fxbox-swap! (esa-store-closed-b st) 1 (memory-order acquire-release)) 0))
+  (if (fx= (atomic-fxbox-swap! (esa-store-closed-b st) 1 (memory-order acquire-release)) 0)
+    (begin
+      ;; Acquire write-lock once to drain any in-flight writer before returning.
+      (%with-esa-lock (esa-store-write-lock st) #t))
+    #f))
 
 (def (esa-seqlock-version (st : esa-store)) => :fixnum
   (atomic-fxbox-ref (esa-store-seq-box st) (memory-order acquire)))
@@ -312,8 +314,9 @@
         (let ((s1 (atomic-fxbox-ref sb (memory-order acquire))))
           (if (fx= (fxand s1 1) 1)
             (if (fx< tries 64) (lp (fx+ tries 1)) -1)
-            (let ((val (%esa-lane-get-unlocked lanes lane))
-                  (s2  (atomic-fxbox-ref sb (memory-order acquire))))
+            (let* ((val  (%esa-lane-get-unlocked lanes lane))
+                   (_acq (atomic-fence (memory-order acquire)))
+                   (s2   (atomic-fxbox-ref sb (memory-order acquire))))
               (if (fx= s1 s2)
                 val
                 (if (fx< tries 64) (lp (fx+ tries 1)) -1)))))))))
@@ -328,9 +331,10 @@
         (let ((s1 (atomic-fxbox-ref sb (memory-order acquire))))
           (if (fx= (fxand s1 1) 1)
             (if (fx< tries 64) (lp (fx+ tries 1)) (values #f #f))
-            (let ((sup? (%esa-bit-get-unlocked supp lane))
-                  (def? (%esa-bit-get-unlocked defv lane))
-                  (s2   (atomic-fxbox-ref sb (memory-order acquire))))
+            (let* ((sup? (%esa-bit-get-unlocked supp lane))
+                   (def? (%esa-bit-get-unlocked defv lane))
+                   (_acq (atomic-fence (memory-order acquire)))
+                   (s2   (atomic-fxbox-ref sb (memory-order acquire))))
               (if (fx= s1 s2)
                 (values sup? def?)
                 (if (fx< tries 64) (lp (fx+ tries 1)) (values #f #f))))))))))
@@ -347,11 +351,12 @@
         (let ((s1 (atomic-fxbox-ref sb (memory-order acquire))))
           (if (fx= (fxand s1 1) 1)
             (if (fx< tries 64) (lp (fx+ tries 1)) (values #f 0 0 0))
-            (let ((ok? (fx= (u8vector-ref op-ok slot) 1))
-                  (m   (s64vector-ref sc-m slot))
-                  (d   (s64vector-ref sh-d slot))
-                  (ep  (s64vector-ref op-ep slot))
-                  (s2  (atomic-fxbox-ref sb (memory-order acquire))))
+            (let* ((ok?  (fx= (u8vector-ref op-ok slot) 1))
+                   (m    (s64vector-ref sc-m slot))
+                   (d    (s64vector-ref sh-d slot))
+                   (ep   (s64vector-ref op-ep slot))
+                   (_acq (atomic-fence (memory-order acquire)))
+                   (s2   (atomic-fxbox-ref sb (memory-order acquire))))
               (if (fx= s1 s2)
                 (values ok? m d ep)
                 (if (fx< tries 64) (lp (fx+ tries 1)) (values #f 0 0 0))))))))))

@@ -49,7 +49,8 @@
           kontinuum.cap.epistemic-decision-packstore
           kontinuum.cap.reversible-epistemic-continuation
           kontinuum.cap.byzantine-epistemic-mesh
-          kontinuum.cap.graph-diff-morphism)
+          kontinuum.cap.graph-diff-morphism
+          kontinuum.cap.epistemic-sync-governor)
   core:
   (.o admissions: (.o)
       scope-contract: StdAlgorithmsScopeType
@@ -96,7 +97,8 @@
                           epistemic-silicon-synthesis: impl.EpistemicSiliconSynthesisEngine.
                           margin-certified-depth-exit: impl.MarginCertifiedDepthExitEngine.
                           epistemic-state-algebra: impl.EpistemicStateAlgebraEngine.
-                          epistemic-fabric-governor: impl.EpistemicFabricGovernorEngine.)))
+                          epistemic-fabric-governor: impl.EpistemicFabricGovernorEngine.
+                          epistemic-sync-governor: impl.EpistemicSyncGovernorCoordinator.)))
   features: '(smooth-roofline
               csr-graph
               spherical-cone-gumbel
@@ -139,4 +141,5 @@
               epistemic-silicon-synthesis
               margin-certified-depth-exit
               epistemic-state-algebra
-              epistemic-fabric-governor))
+              epistemic-fabric-governor
+              epistemic-sync-governor))

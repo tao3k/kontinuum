@@ -99,7 +99,7 @@
    ov-req-seq           ;; monotonic request epoch
    ov-done-seq          ;; monotonic completion epoch
    ov-result            ;; latest result list
-   ov-closed?           ;; shutdown flag
+   ov-closed?           ;; monotonic once-closed shutdown flag
    ov-spawns            ;; diagnostic counter (stays <= 1 across entire session!)
    ;; Telemetry counters
    total-drafts
@@ -563,17 +563,19 @@
                 (lp (fx+ i 1) j))))
           out)))))
 
-;; Lazy persistent reusable P-Core Overlap Actor (spawned at most ONCE per open session!).
+;; Lazy persistent reusable overlap Actor (spawned at most ONCE per open session;
+;; monotonic once-closed latch forbids post-close resurrection).
 ;; Caller MUST hold `(latent-propagator-state-ov-mu st)` via `with-owned-mutex-wait`.
 ;; Uses native `:std/sync/channel` FIFO queue + per-handle one-shot `:std/sync/completion`
 ;; so proposal exceptions or continuation escapes wake joiners cleanly instead of deadlocking,
 ;; pipelined launches never clobber arguments or alias results, and `close-overlap!` drains
 ;; all queued handles before EOF exit.
 (def (%ensure-overlap-actor! (st : latent-propagator-state))
-  (unless (latent-propagator-state-ov-actor st)
-    (let ((ch (make-channel)))
+  (when (and (not (latent-propagator-state-ov-closed? st))
+             (not (latent-propagator-state-ov-actor st)))
+    (let ((ch (make-channel))
+          (mu (latent-propagator-state-ov-mu st)))
       (set! (latent-propagator-state-ov-req-ch st) ch)
-      (set! (latent-propagator-state-ov-closed? st) #f)
       (set! (latent-propagator-state-ov-spawns st)
             (fx+ (latent-propagator-state-ov-spawns st) 1))
       (set! (latent-propagator-state-ov-actor st)
@@ -596,8 +598,9 @@
                                 (completion-try-error! comp e))
                               (lambda ()
                                 (let ((xs (latent-propagator-propose st mk tp sd)))
-                                  (set! (latent-propagator-state-ov-result st) xs)
-                                  (set! (latent-propagator-state-ov-done-seq st) req-seq)
+                                  (with-owned-mutex-wait mu
+                                    (set! (latent-propagator-state-ov-result st) xs)
+                                    (set! (latent-propagator-state-ov-done-seq st) req-seq))
                                   (set! settled? #t)
                                   (completion-try-post! comp xs))))
                             (unless settled?
@@ -607,31 +610,44 @@
                 'latent-overlap-actor
                 (make-detached-thread-group 'latent-overlap-actor)))))))
 
-;; Dispatch async P-Core draft proposal on persistent Actor via lock-free `:std/sync/channel`
+;; Dispatch async draft proposal on persistent Actor via lock-free `:std/sync/channel`
 ;; and per-handle one-shot `:std/sync/completion`.
+;; Fails closed with sentinel handle (`seq = -1`, pre-posted `'()`) once closed so
+;; closed sessions can never resurrect a background actor.
 (def (latent-propagator-launch-overlap! (st : latent-propagator-state) (max-k : :fixnum)
                                         (temp 0.0) (seed 0))
   (let ((mu (latent-propagator-state-ov-mu st))
         (t0 (%now-ms)))
     (with-owned-mutex-wait mu
-      (%ensure-overlap-actor! st)
-      (let* ((seq  (fx+ (latent-propagator-state-ov-req-seq st) 1))
-             (comp (make-completion 'latent-overlap))
-             (ch   (latent-propagator-state-ov-req-ch st)))
-        (set! (latent-propagator-state-ov-req-seq st) seq)
-        (channel-put ch (vector seq max-k temp seed comp))
-        (make-latent-overlap-handle seq t0 comp)))))
+      (if (latent-propagator-state-ov-closed? st)
+        (let ((comp (make-completion 'latent-overlap-closed)))
+          (completion-try-post! comp '())
+          (make-latent-overlap-handle -1 t0 comp))
+        (begin
+          (%ensure-overlap-actor! st)
+          (let* ((seq  (fx+ (latent-propagator-state-ov-req-seq st) 1))
+                 (comp (make-completion 'latent-overlap))
+                 (ch   (latent-propagator-state-ov-req-ch st)))
+            (set! (latent-propagator-state-ov-req-seq st) seq)
+            (channel-put ch (vector seq max-k temp seed comp))
+            (make-latent-overlap-handle seq t0 comp)))))))
 
-;; Join persistent async P-Core draft proposal on its dedicated one-shot `:std/sync/completion`.
+;; Join persistent async draft proposal on its dedicated one-shot `:std/sync/completion`,
+;; synchronizing `total-overlap-ms` under `ov-mu`.
 (def (latent-propagator-join-overlap! (st : latent-propagator-state) (hdl : latent-overlap-handle))
-  (let* ((res (completion-wait! (latent-overlap-handle-comp hdl)))
-         (dt  (max 0.0 (- (%now-ms) (latent-overlap-handle-t0-ms hdl)))))
-    (set! (latent-propagator-state-total-overlap-ms st)
-          (+ (latent-propagator-state-total-overlap-ms st) dt))
-    res))
+  (let* ((seq (latent-overlap-handle-seq hdl)))
+    (if (fx<= seq 0)
+      '()
+      (let* ((res (completion-wait! (latent-overlap-handle-comp hdl)))
+             (dt  (max 0.0 (- (%now-ms) (latent-overlap-handle-t0-ms hdl)))))
+        (with-owned-mutex-wait (latent-propagator-state-ov-mu st)
+          (set! (latent-propagator-state-total-overlap-ms st)
+                (+ (latent-propagator-state-total-overlap-ms st) dt)))
+        res))))
 
 ;; Cleanly shut down the persistent overlap Actor: closes `:std/sync/channel` under
-;; `with-owned-mutex-wait` so all queued handles drain in FIFO order before worker EOF exit.
+;; `ov-mu` so any already-queued requests drain in FIFO order before worker EOF exit,
+;; while latching `ov-closed?` monotonically to prevent post-close resurrection.
 (def (latent-propagator-close-overlap! (st : latent-propagator-state))
   (let ((act (with-owned-mutex-wait (latent-propagator-state-ov-mu st)
                (let ((a  (latent-propagator-state-ov-actor st))

@@ -46,7 +46,8 @@
         (only-in "epistemic-silicon-synthesis.ss" EpistemicSiliconSynthesisEngine.)
         (only-in "margin-certified-depth-exit.ss" MarginCertifiedDepthExitEngine.)
         (only-in "epistemic-state-algebra.ss" EpistemicStateAlgebraEngine.)
-        (only-in "epistemic-fabric-governor.ss" EpistemicFabricGovernorEngine.))
+        (only-in "epistemic-fabric-governor.ss" EpistemicFabricGovernorEngine.)
+        (only-in "epistemic-sync-governor.ss" EpistemicSyncGovernorCoordinator.))
 
 (export
   SmoothRooflineOptimizer.
@@ -93,4 +94,5 @@
   EpistemicSiliconSynthesisEngine.
   MarginCertifiedDepthExitEngine.
   EpistemicStateAlgebraEngine.
-  EpistemicFabricGovernorEngine.)
+  EpistemicFabricGovernorEngine.
+  EpistemicSyncGovernorCoordinator.)

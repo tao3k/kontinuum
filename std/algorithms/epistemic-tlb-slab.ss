@@ -36,6 +36,22 @@
 (def (%seq-cas! cell exp des)
   (atomic-fxbox-compare-and-swap! cell exp des (memory-order acquire-release)))
 
+;; Lock-free per-slot seqlock writer exclusion via even-to-odd atomic CAS with
+;; unwind-safe release-fenced even commit (at most one active writer per slot).
+(def (%with-slot-seqlock-write! seq-cell thunk)
+  (let claim ()
+    (let ((s0 (%seq-load-acq seq-cell)))
+      (if (fx= (##fxand s0 1) 1)
+        (begin (thread-yield!) (claim))
+        (let ((s-odd (mask-sixty-bit (fx+ s0 1))))
+          (if (fx= (%seq-cas! seq-cell s0 s-odd) s0)
+            (unwind-protect
+              (thunk)
+              (begin
+                (atomic-fence (memory-order release))
+                (%seq-store-rel! seq-cell (seqlock-next-even s0))))
+            (begin (thread-yield!) (claim))))))))
+
 (export
   +gambit-fixnum-limit+
   +gambit-fixnum-mask+
@@ -305,41 +321,36 @@
          (w        (epistemic-tlb-slab-words slab))
          (seq-cell (vector-ref (epistemic-tlb-slab-seqlocks slab) slot))
          (disp     (epistemic-tlb-slab-dispatch-table slab))
-         (prev-st  (##u64vector-ref w (fx+ base +cell-off-state+)))
          (radius   (fxmax 0 (fxmin +tlb-default-trust-radius+ init-radius)))
          (flags    (if spec-complete? +flag-spec-complete+ 0))
-         (fn       (if (procedure? handler) handler %emmu-deopt-sentinel))
-         (s0       (%seq-load-acq seq-cell))
-         (s-odd    (mask-sixty-bit (fx+ s0 1)))
-         (s-even   (seqlock-next-even s0)))
-    ;; Begin odd seqlock epoch (release fence).
-    (%seq-store-rel! seq-cell s-odd)
-    (##u64vector-set! w (fx+ base +cell-off-bisim+)     (mask-sixty-bit bisim-hash))
-    (##u64vector-set! w (fx+ base +cell-off-invmask+)   (mask-sixty-bit inv-mask))
-    (##u64vector-set! w (fx+ base +cell-off-domain+)    (mask-sixty-bit domain-scope))
-    (##u64vector-set! w (fx+ base +cell-off-fwht-a+)    (mask-sixty-bit fwht-a))
-    (##u64vector-set! w (fx+ base +cell-off-fwht-b+)    (mask-sixty-bit fwht-b))
-    (##u64vector-set! w (fx+ base +cell-off-fwht-c+)    (mask-sixty-bit fwht-c))
-    (##u64vector-set! w (fx+ base +cell-off-fwht-d+)    (mask-sixty-bit fwht-d))
-    (##u64vector-set! w (fx+ base +cell-off-fwht-e+)    (##fxand fwht-e +fwht-tail-mask+))
-    (##u64vector-set! w (fx+ base +cell-off-rule-id+)   (mask-sixty-bit rule-id))
-    (##u64vector-set! w (fx+ base +cell-off-guard-ir+)  (mask-sixty-bit guard-ir-digest))
-    (##u64vector-set! w (fx+ base +cell-off-state+)     +tlb-state-probation+)
-    (##u64vector-set! w (fx+ base +cell-off-hits+)      0)
-    (##u64vector-set! w (fx+ base +cell-off-radius+)    radius)
-    (##u64vector-set! w (fx+ base +cell-off-footprint+) (mask-sixty-bit footprint-mask))
-    (##u64vector-set! w (fx+ base +cell-off-flags+)     flags)
-    (vector-set! disp slot fn)
-    ;; Commit even seqlock epoch (release fence).
-    (%seq-store-rel! seq-cell s-even)
-    (when (fx= prev-st +tlb-state-graduated+)
-      (epistemic-tlb-slab-graduated-cnt-set!
-        slab (fxmax 0 (fx- (epistemic-tlb-slab-graduated-cnt slab) 1))))
-    (when (not (fx= prev-st +tlb-state-probation+))
-      (epistemic-tlb-slab-probation-cnt-set!
-        slab (fx+ (epistemic-tlb-slab-probation-cnt slab) 1)))
-    (epistemic-tlb-slab-writer-epoch-set!
-      slab (fx+ (epistemic-tlb-slab-writer-epoch slab) 1))
+         (fn       (if (procedure? handler) handler %emmu-deopt-sentinel)))
+    (%with-slot-seqlock-write! seq-cell
+      (lambda ()
+        (let ((prev-st (##u64vector-ref w (fx+ base +cell-off-state+))))
+          (##u64vector-set! w (fx+ base +cell-off-bisim+)     (mask-sixty-bit bisim-hash))
+          (##u64vector-set! w (fx+ base +cell-off-invmask+)   (mask-sixty-bit inv-mask))
+          (##u64vector-set! w (fx+ base +cell-off-domain+)    (mask-sixty-bit domain-scope))
+          (##u64vector-set! w (fx+ base +cell-off-fwht-a+)    (mask-sixty-bit fwht-a))
+          (##u64vector-set! w (fx+ base +cell-off-fwht-b+)    (mask-sixty-bit fwht-b))
+          (##u64vector-set! w (fx+ base +cell-off-fwht-c+)    (mask-sixty-bit fwht-c))
+          (##u64vector-set! w (fx+ base +cell-off-fwht-d+)    (mask-sixty-bit fwht-d))
+          (##u64vector-set! w (fx+ base +cell-off-fwht-e+)    (##fxand fwht-e +fwht-tail-mask+))
+          (##u64vector-set! w (fx+ base +cell-off-rule-id+)   (mask-sixty-bit rule-id))
+          (##u64vector-set! w (fx+ base +cell-off-guard-ir+)  (mask-sixty-bit guard-ir-digest))
+          (##u64vector-set! w (fx+ base +cell-off-state+)     +tlb-state-probation+)
+          (##u64vector-set! w (fx+ base +cell-off-hits+)      0)
+          (##u64vector-set! w (fx+ base +cell-off-radius+)    radius)
+          (##u64vector-set! w (fx+ base +cell-off-footprint+) (mask-sixty-bit footprint-mask))
+          (##u64vector-set! w (fx+ base +cell-off-flags+)     flags)
+          (vector-set! disp slot fn)
+          (when (fx= prev-st +tlb-state-graduated+)
+            (epistemic-tlb-slab-graduated-cnt-set!
+              slab (fxmax 0 (fx- (epistemic-tlb-slab-graduated-cnt slab) 1))))
+          (when (not (fx= prev-st +tlb-state-probation+))
+            (epistemic-tlb-slab-probation-cnt-set!
+              slab (fx+ (epistemic-tlb-slab-probation-cnt slab) 1)))
+          (epistemic-tlb-slab-writer-epoch-set!
+            slab (fx+ (epistemic-tlb-slab-writer-epoch slab) 1)))))
     slot))
 
 ;; Zero-allocation IRQ-enabled bounded-retry SRFI-230 Seqlock L0 probe.
@@ -382,6 +393,7 @@
                    (fe    (##u64vector-ref w (fx+ base +cell-off-fwht-e+)))
                    (rad   (##u64vector-ref w (fx+ base +cell-off-radius+)))
                    (flags (##u64vector-ref w (fx+ base +cell-off-flags+)))
+                   (_acq  (atomic-fence (memory-order acquire)))
                    (s2    (%seq-load-acq seq-cell)))
               (if (not (fx= s1 s2))
                 (begin
@@ -409,32 +421,35 @@
 ;; Returns `'graduated-evict-residual`, `'graduated`, `'probation`, or `'inactive`.
 (def (epistemic-tlb-record-hit! (slab : epistemic-tlb-slab)
                                 (slot-idx : :fixnum)) => :symbol
-  (let* ((slot  (##fxand slot-idx (epistemic-tlb-slab-slot-mask slab)))
-         (base  (epistemic-tlb-cell-base slab slot))
-         (w     (epistemic-tlb-slab-words slab))
-         (st    (##u64vector-ref w (fx+ base +cell-off-state+))))
-    (cond
-     ((fx= st +tlb-state-probation+)
-      (let ((hits (fx+ (##u64vector-ref w (fx+ base +cell-off-hits+)) 1)))
-        (##u64vector-set! w (fx+ base +cell-off-hits+) hits)
-        (if (fx>= hits +tlb-probation-hits-required+)
-          (let ((flags (##u64vector-ref w (fx+ base +cell-off-flags+))))
-            (##u64vector-set! w (fx+ base +cell-off-state+) +tlb-state-graduated+)
-            (##u64vector-set! w (fx+ base +cell-off-flags+)
-                              (##fxior flags +flag-nvme-evicted+))
-            (epistemic-tlb-slab-probation-cnt-set!
-              slab (fxmax 0 (fx- (epistemic-tlb-slab-probation-cnt slab) 1)))
-            (epistemic-tlb-slab-graduated-cnt-set!
-              slab (fx+ (epistemic-tlb-slab-graduated-cnt slab) 1))
-            (epistemic-tlb-slab-nvme-evicted-set!
-              slab (fx+ (epistemic-tlb-slab-nvme-evicted slab) 1))
-            'graduated-evict-residual)
-          'probation)))
-     ((fx= st +tlb-state-graduated+)
-      (let ((hits (fx+ (##u64vector-ref w (fx+ base +cell-off-hits+)) 1)))
-        (##u64vector-set! w (fx+ base +cell-off-hits+) (mask-sixty-bit hits))
-        'graduated))
-     (else 'inactive))))
+  (let* ((slot     (##fxand slot-idx (epistemic-tlb-slab-slot-mask slab)))
+         (base     (epistemic-tlb-cell-base slab slot))
+         (w        (epistemic-tlb-slab-words slab))
+         (seq-cell (vector-ref (epistemic-tlb-slab-seqlocks slab) slot)))
+    (%with-slot-seqlock-write! seq-cell
+      (lambda ()
+        (let ((st (##u64vector-ref w (fx+ base +cell-off-state+))))
+          (cond
+           ((fx= st +tlb-state-probation+)
+            (let ((hits (fx+ (##u64vector-ref w (fx+ base +cell-off-hits+)) 1)))
+              (##u64vector-set! w (fx+ base +cell-off-hits+) hits)
+              (if (fx>= hits +tlb-probation-hits-required+)
+                (let ((flags (##u64vector-ref w (fx+ base +cell-off-flags+))))
+                  (##u64vector-set! w (fx+ base +cell-off-state+) +tlb-state-graduated+)
+                  (##u64vector-set! w (fx+ base +cell-off-flags+)
+                                    (##fxior flags +flag-nvme-evicted+))
+                  (epistemic-tlb-slab-probation-cnt-set!
+                    slab (fxmax 0 (fx- (epistemic-tlb-slab-probation-cnt slab) 1)))
+                  (epistemic-tlb-slab-graduated-cnt-set!
+                    slab (fx+ (epistemic-tlb-slab-graduated-cnt slab) 1))
+                  (epistemic-tlb-slab-nvme-evicted-set!
+                    slab (fx+ (epistemic-tlb-slab-nvme-evicted slab) 1))
+                  'graduated-evict-residual)
+                'probation)))
+           ((fx= st +tlb-state-graduated+)
+            (let ((hits (fx+ (##u64vector-ref w (fx+ base +cell-off-hits+)) 1)))
+              (##u64vector-set! w (fx+ base +cell-off-hits+) (mask-sixty-bit hits))
+              'graduated))
+           (else 'inactive)))))))
 
 ;; Semantic counterexample caught at FWHT distance `delta`:
 ;; monotonically shrink `trustRadius` to `min(cur, delta - 1)` (never widens!).
@@ -444,41 +459,39 @@
   (let* ((slot     (##fxand slot-idx (epistemic-tlb-slab-slot-mask slab)))
          (base     (epistemic-tlb-cell-base slab slot))
          (w        (epistemic-tlb-slab-words slab))
-         (seq-cell (vector-ref (epistemic-tlb-slab-seqlocks slab) slot))
-         (cur-r    (##u64vector-ref w (fx+ base +cell-off-radius+)))
-         (new-r    (shrink-trust-radius cur-r delta))
-         (s0       (%seq-load-acq seq-cell)))
-    (%seq-store-rel! seq-cell (mask-sixty-bit (fx+ s0 1)))
-    (##u64vector-set! w (fx+ base +cell-off-radius+) new-r)
-    (%seq-store-rel! seq-cell (seqlock-next-even s0))
-    (epistemic-tlb-slab-deopt-cnt-set!
-      slab (fx+ (epistemic-tlb-slab-deopt-cnt slab) 1))
-    new-r))
+         (seq-cell (vector-ref (epistemic-tlb-slab-seqlocks slab) slot)))
+    (%with-slot-seqlock-write! seq-cell
+      (lambda ()
+        (let* ((cur-r (##u64vector-ref w (fx+ base +cell-off-radius+)))
+               (new-r (shrink-trust-radius cur-r delta)))
+          (##u64vector-set! w (fx+ base +cell-off-radius+) new-r)
+          (epistemic-tlb-slab-deopt-cnt-set!
+            slab (fx+ (epistemic-tlb-slab-deopt-cnt slab) 1))
+          new-r)))))
 
 ;; Revoke a slot safely: restores `%emmu-deopt-sentinel` (never `#f`!) so
-;; concurrent power-of-two masked flat dispatch never SIGSEGVs.
+;; concurrent power-of-two masked flat dispatch never dereferences null.
 (def (epistemic-tlb-revoke-slot! (slab : epistemic-tlb-slab)
                                  (slot-idx : :fixnum))
   (let* ((slot     (##fxand slot-idx (epistemic-tlb-slab-slot-mask slab)))
          (base     (epistemic-tlb-cell-base slab slot))
          (w        (epistemic-tlb-slab-words slab))
          (seq-cell (vector-ref (epistemic-tlb-slab-seqlocks slab) slot))
-         (disp     (epistemic-tlb-slab-dispatch-table slab))
-         (prev-st  (##u64vector-ref w (fx+ base +cell-off-state+)))
-         (s0       (%seq-load-acq seq-cell)))
-    (%seq-store-rel! seq-cell (mask-sixty-bit (fx+ s0 1)))
-    (##u64vector-set! w (fx+ base +cell-off-state+) +tlb-state-revoked+)
-    (vector-set! disp slot %emmu-deopt-sentinel)
-    (%seq-store-rel! seq-cell (seqlock-next-even s0))
-    (cond
-     ((fx= prev-st +tlb-state-probation+)
-      (epistemic-tlb-slab-probation-cnt-set!
-        slab (fxmax 0 (fx- (epistemic-tlb-slab-probation-cnt slab) 1))))
-     ((fx= prev-st +tlb-state-graduated+)
-      (epistemic-tlb-slab-graduated-cnt-set!
-        slab (fxmax 0 (fx- (epistemic-tlb-slab-graduated-cnt slab) 1)))))
-    (epistemic-tlb-slab-invalidated-set!
-      slab (fx+ (epistemic-tlb-slab-invalidated slab) 1))))
+         (disp     (epistemic-tlb-slab-dispatch-table slab)))
+    (%with-slot-seqlock-write! seq-cell
+      (lambda ()
+        (let ((prev-st (##u64vector-ref w (fx+ base +cell-off-state+))))
+          (##u64vector-set! w (fx+ base +cell-off-state+) +tlb-state-revoked+)
+          (vector-set! disp slot %emmu-deopt-sentinel)
+          (cond
+           ((fx= prev-st +tlb-state-probation+)
+            (epistemic-tlb-slab-probation-cnt-set!
+              slab (fxmax 0 (fx- (epistemic-tlb-slab-probation-cnt slab) 1))))
+           ((fx= prev-st +tlb-state-graduated+)
+            (epistemic-tlb-slab-graduated-cnt-set!
+              slab (fxmax 0 (fx- (epistemic-tlb-slab-graduated-cnt slab) 1)))))
+          (epistemic-tlb-slab-invalidated-set!
+            slab (fx+ (epistemic-tlb-slab-invalidated slab) 1)))))))
 
 ;; Surgical Bi-Temporal Causal-Cone Invalidation (Red-Blue R3):
 ;; Revokes ONLY active slots whose minimal `read-footprint-mask` overlaps

@@ -67,7 +67,8 @@
       +epistemic-silicon-synthesis
       +margin-certified-depth-exit
       +epistemic-state-algebra
-      +epistemic-fabric-governor)
+      +epistemic-fabric-governor
+      +epistemic-sync-governor)
 
   ;; ── 3-Axis Orthogonal Profile Registry (exec.*, tiering.*, assurance.*) ──
   :load-modules "./profiles"

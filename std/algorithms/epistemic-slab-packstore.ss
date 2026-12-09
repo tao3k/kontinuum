@@ -188,17 +188,27 @@
            ((fx= (##u8vector-ref buf i) (##u8vector-ref magic i)) (lp (fx+ i 1)))
            (else #f)))))
 
+(def +slab-packstore-max-file-bytes+ 67108864) ;; 64 MiB fail-closed read cap
+
+(def (%slab-lstat-info (path : :string))
+  (with-catch (lambda (_) #f) (lambda () (file-info path #f))))
+
 (def (%read-file-u8 (path : :string))
-  (with-catch
-    (lambda (_) #f)
-    (lambda ()
-      (and (file-exists? path)
-           (let* ((sz  (file-info-size (file-info path #t)))
-                  (buf (make-u8vector sz 0)))
-             (call-with-input-file path
-               (lambda (p)
-                 (let ((n (read-subu8vector buf 0 sz p)))
-                   (and (fx= n sz) buf)))))))))
+  (let ((info (%slab-lstat-info path)))
+    (if (not (and info
+                  (eq? (file-info-type info) 'regular)
+                  (>= (file-info-size info) 0)
+                  (<= (file-info-size info) +slab-packstore-max-file-bytes+)))
+      #f
+      (with-catch
+        (lambda (_) #f)
+        (lambda ()
+          (let* ((sz  (file-info-size info))
+                 (buf (make-u8vector sz 0)))
+            (call-with-input-file path
+              (lambda (p)
+                (let ((n (read-subu8vector buf 0 sz p)))
+                  (and (fx= n sz) buf))))))))))
 
 (def *slab-tmp-seq* (make-atomic-fxbox 0))
 
@@ -220,16 +230,19 @@
       #t)))
 
 (def (%write-atomic-u8s! (path : :string) (tag : :string) (chunks : :list)) => :boolean
-  (let ((tmp (%next-tmp-path path tag)))
-    (and (%write-tmp-u8s! tmp chunks)
-         (with-catch
-           (lambda (_)
-             (with-catch (lambda (_e) #f)
-               (lambda () (when (file-exists? tmp) (delete-file tmp))))
-             #f)
-           (lambda ()
-             (rename-file tmp path)
-             #t)))))
+  (let ((existing (%slab-lstat-info path)))
+    (if (and existing (not (eq? (file-info-type existing) 'regular)))
+      #f
+      (let ((tmp (%next-tmp-path path tag)))
+        (and (%write-tmp-u8s! tmp chunks)
+             (with-catch
+               (lambda (_)
+                 (with-catch (lambda (_e) #f)
+                   (lambda () (when (file-exists? tmp) (delete-file tmp))))
+                 #f)
+               (lambda ()
+                 (rename-file tmp path)
+                 #t)))))))
 
 (def (epistemic-slab-pack-path (store-dir : :string) (gen : :fixnum)) => :string
   (path-expand (string-append "slab_" (number->string gen) ".pack") store-dir))

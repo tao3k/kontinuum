@@ -81,16 +81,27 @@
       ((fx= (u8vector-ref a (fx+ aoff i)) (u8vector-ref b (fx+ boff i))) (lp (fx+ i 1)))
       (else #f))))
 
+(def +packstore-max-file-bytes+ 67108864) ;; 64 MiB fail-closed read ceiling
+
+(def (%lstat-info (path : :string))
+  (with-catch (lambda (_) #f) (lambda () (file-info path #f))))
+
 (def (%read-file-u8 (path : :string))
-  (with-catch
-    (lambda (_) #f)
-    (lambda ()
-      (let* ((sz  (file-info-size (file-info path #t)))
-             (buf (make-u8vector sz 0)))
-        (call-with-input-file path
-          (lambda (p)
-            (let ((n (read-subu8vector buf 0 sz p)))
-              (and (fx= n sz) buf))))))))
+  (let ((info (%lstat-info path)))
+    (if (not (and info
+                  (eq? (file-info-type info) 'regular)
+                  (>= (file-info-size info) 0)
+                  (<= (file-info-size info) +packstore-max-file-bytes+)))
+      #f
+      (with-catch
+        (lambda (_) #f)
+        (lambda ()
+          (let* ((sz  (file-info-size info))
+                 (buf (make-u8vector sz 0)))
+            (call-with-input-file path
+              (lambda (p)
+                (let ((n (read-subu8vector buf 0 sz p)))
+                  (and (fx= n sz) buf))))))))))
 
 (def *tmp-seq* (make-atomic-fxbox 0))
 
@@ -99,18 +110,21 @@
     (string-append base "." tag "." (number->string (getpid)) "." (number->string n) ".tmp")))
 
 (def (%write-atomic-u8s! (path : :string) (tag : :string) (chunks : :list)) => :boolean
-  (let ((tmp (%next-tmp-path path tag)))
-    (with-catch
-      (lambda (_)
-        (with-catch (lambda (_2) #f) (lambda () (when (file-exists? tmp) (delete-file tmp))))
-        #f)
-      (lambda ()
-        (call-with-output-file tmp
-          (lambda (p)
-            (for-each (lambda (c) (write-subu8vector c 0 (u8vector-length c) p)) chunks)
-            (force-output p)))
-        (rename-file tmp path)
-        #t))))
+  (let ((existing (%lstat-info path)))
+    (if (and existing (not (eq? (file-info-type existing) 'regular)))
+      #f
+      (let ((tmp (%next-tmp-path path tag)))
+        (with-catch
+          (lambda (_)
+            (with-catch (lambda (_2) #f) (lambda () (when (file-exists? tmp) (delete-file tmp))))
+            #f)
+          (lambda ()
+            (call-with-output-file tmp
+              (lambda (p)
+                (for-each (lambda (c) (write-subu8vector c 0 (u8vector-length c) p)) chunks)
+                (force-output p)))
+            (rename-file tmp path)
+            #t))))))
 
 ;; --- Crash-Atomic Write-Once 4 KiB-Aligned Cartridge (`KEMMUC1\0`) ---
 
@@ -138,7 +152,7 @@
             (fx< (f32vector-length heads-f32) (fx* n-heads head-elems))
             (fx< (f32vector-length conv1d-seam) conv1d-elems)
             (fx< (u64vector-length out6) 6)
-            (file-exists? path)) ;; write-once immutability
+            (%lstat-info path)) ;; write-once immutability (rejects symlinks too)
       0
       (let lp-chk ((h 0) (cow-cnt 0) (heads-bytes 0))
         (if (fx< h n-heads)
@@ -311,7 +325,7 @@
 
 (defstruct content-packstore
   ((path              : :string)
-   (mtx               : :t)
+   (mtx               : :mutex)
    (dir-cap           : :fixnum)
    (blob-cap          : :fixnum)
    (arena-cap-bytes   : :fixnum)
@@ -320,14 +334,13 @@
    (retracted-entries : :fixnum)
    (arena-used-bytes  : :fixnum)
    (total-file-bytes  : :fixnum)
-   (entries-ht        : :t)   ;; (domain . h-spine-u8v) -> pack-entry-rec
-   (blobs-ht          : :t)   ;; (domain tier crc len) -> list of pack-blob-rec
+   (entries-ht        :~ hash-table?) ;; (domain . h-spine-u8v) -> pack-entry-rec
+   (blobs-ht          :~ hash-table?) ;; (domain tier crc len) -> list of pack-blob-rec
    (closed?           : :boolean))
   final: #t)
 
 (defrule (%with-ps-lock ps body ...)
-  (with-owned-mutex-wait (content-packstore-mtx ps)
-    body ...))
+  (with-owned-mutex-wait (content-packstore-mtx ps) body ...))
 
 (def (%align8 (n : :fixnum)) => :fixnum
   (fxand (fx+ n 7) (fxnot 7)))
@@ -503,13 +516,18 @@
           (fx<= blob-cap 0)
           (<= arena-cap-bytes 0))
     #f
-    (if (and (file-exists? path) (> (file-info-size (file-info path #t)) 0))
-      (let ((buf (%read-file-u8 path)))
-        (and buf (%pack-hydrate-from-bytes path buf)))
-      (let ((ps (make-content-packstore
-                 path (make-mutex 'packstore) (%next-pow2 dir-cap) (%next-pow2 blob-cap)
-                 arena-cap-bytes 1 0 0 0 0 (make-hash-table) (make-hash-table) #f)))
-        (and (%pack-persist-locked! ps) ps)))))
+    (let ((existing (%lstat-info path)))
+      (cond
+        ((and existing (not (eq? (file-info-type existing) 'regular)))
+         #f)
+        ((and existing (> (file-info-size existing) 0))
+         (let ((buf (%read-file-u8 path)))
+           (and buf (%pack-hydrate-from-bytes path buf))))
+        (else
+         (let ((ps (make-content-packstore
+                    path (make-mutex 'packstore) (%next-pow2 dir-cap) (%next-pow2 blob-cap)
+                    arena-cap-bytes 1 0 0 0 0 (make-hash-table) (make-hash-table) #f)))
+           (and (%pack-persist-locked! ps) ps)))))))
 
 (def (packstore-close! (ps : content-packstore))
   (%with-ps-lock ps
