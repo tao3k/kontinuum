@@ -50,4 +50,11 @@
       (lean-proof "dev/proofs/lean/BitemporalEvidenceLineageAuditMeshQuotaSafety.lean")
       (quint-spec "dev/proofs/quint/bitemporal_evidence_lineage_audit_mesh_quota_spec.qnt")
       (case-file "t/integration/server/fixtures/adversarial-closure/cases/bitemporal-evidence-lineage-audit-mesh-quota.ss")
-      (suite-export bitemporal-evidence-lineage-audit-mesh-quota-test))))
+      (suite-export bitemporal-evidence-lineage-audit-mesh-quota-test))
+    (fixture "causal-ir-think-mcone-proof-serving-span"
+      (requirement "REQ-DELC-23")
+      (domain "temporal-causality/causal-ir-kernel, temporal-causality/think-stream, actor-protocol/mcone-hole-actor, delimited-control/proof-ledger, http-plane/emmu-unified-serving-plane, http-plane/turn-span-compiler")
+      (lean-proof "dev/proofs/lean/CausalIrThinkMconeProofServingSpanSafety.lean")
+      (quint-spec "dev/proofs/quint/causal_ir_think_mcone_proof_serving_span_spec.qnt")
+      (case-file "t/integration/server/fixtures/adversarial-closure/cases/causal-ir-think-mcone-proof-serving-span.ss")
+      (suite-export causal-ir-think-mcone-proof-serving-span-test))))

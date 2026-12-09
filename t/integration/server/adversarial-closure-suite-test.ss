@@ -15,7 +15,8 @@
         ./fixtures/adversarial-closure/cases/mcone-coalescing-continuation-strata-admission
         ./fixtures/adversarial-closure/cases/lazy-overclock-governance-short-circuit
         ./fixtures/adversarial-closure/cases/graceful-drain-quorum-rollback-epistemic-guard
-        ./fixtures/adversarial-closure/cases/bitemporal-evidence-lineage-audit-mesh-quota)
+        ./fixtures/adversarial-closure/cases/bitemporal-evidence-lineage-audit-mesh-quota
+        ./fixtures/adversarial-closure/cases/causal-ir-think-mcone-proof-serving-span)
 
 (export adversarial-closure-suite-test)
 
@@ -35,7 +36,9 @@
     (cons 'graceful-drain-quorum-rollback-epistemic-guard-test
           graceful-drain-quorum-rollback-epistemic-guard-test)
     (cons 'bitemporal-evidence-lineage-audit-mesh-quota-test
-          bitemporal-evidence-lineage-audit-mesh-quota-test)))
+          bitemporal-evidence-lineage-audit-mesh-quota-test)
+    (cons 'causal-ir-think-mcone-proof-serving-span-test
+          causal-ir-think-mcone-proof-serving-span-test)))
 
 (def (%field-ref fields key)
   (let ((entry (assq key fields)))

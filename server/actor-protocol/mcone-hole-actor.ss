@@ -3,23 +3,8 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: :tao3k/kontinuum/server/actor-protocol/mcone-hole-actor
-;;; Feature:   Native `:std/actor` Supervised Space-Like M-Cone Parallel
-;;;            Curry-Howard Hole-Filling & Parked-Continuation Batch-Coalescing
-;;;            Serving Kernel (`proto:/tao3k/kontinuum/mcone-hole/v1`).
-;;;
-;;; Unites:
-;;;   - Native `:std/actor` `LocalActor` supervisor + `with-actor-context` +
-;;;     `with-actor-nursery` zero-orphan per-hole actor spawning
-;;;   - Compile-time certified algebraic effects (`with-full-hole-dag-effects` +
-;;;     `with-hole-certified-frame`) across ALL 4 KUse modes (`'tail-resumptive`,
-;;;     `'abort-only`, linear `'one-shot` `park-effect-k!` coalescing barrier,
-;;;     and COW `'multi-shot` `clone-effect-k!` speculative branch race)
-;;;   - 4D conserved `Std.Lease` single-wave batch admission
-;;;   - 12-engine `EpistemicExecutionBackbone` + live DRED epoch invalidation
-;;;   - Progressive Bit-Plane 0-ULP MSB interval exactness oracle
-;;;   - Exact causal-order topological merge into `SpanEmitterIface` (`0 B/op` SSE)
-;;;   - Live Executable Quint Trace-Refinement verification on every turn!
-;;;
+;;; Native `:std/actor` Supervised Space-Like M-Cone Parallel Hole-Filling &
+;;; Parked-Continuation Batch-Coalescing Serving Kernel (`proto:/tao3k/kontinuum/mcone-hole/v1`).
 ;;; Strictly ZERO C/FFI imports, ZERO `Any`, ZERO `ObjectContract.`.
 
 (import :std/actor
@@ -28,6 +13,7 @@
         :std/interface
         :std/sync/atomic
         :std/sync/completion
+        :std/sync/mutex-guard
         :std/sync/threads
         (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/telemetry/objects
@@ -121,6 +107,7 @@
    (active-turns-b     : :t)                       ;; atomic-fxbox
    (active-holes-b     : :t)                       ;; atomic-fxbox
    (closed-b           : :t)                       ;; atomic-fxbox exact-once
+   (resources-closed-b : :t)                       ;; atomic-fxbox exact-once ledger+backbone close
    (peer               : :t))                      ;; `:std/actor` `LocalActor` Peer
   final: #t)
 
@@ -189,6 +176,30 @@
         (record-mcone-trace-event! trace-rec 'dred-invalidate 0 new-ep #t))
       new-ep)))
 
+(def (%mcone-abort-results-vec (slots-vec : :vector) (bn : :fixnum) (status : :symbol)) => :vector
+  (let ((rv (make-vector bn #f)))
+    (let lp ((i 0 :- :fixnum))
+      (when (fx< i bn)
+        (let ((sl (:- (vector-ref slots-vec i) mcone-parked-slot)))
+          (vector-set! rv i (make-mcone-wave-hole-result (mcone-parked-slot-hole-id sl) status 0 -1 0 #f #f)))
+        (lp (fx+ i 1))))
+    rv))
+
+(def (%mcone-hole-ids-valid? (holes : :vector) (n-holes : :fixnum)) => :boolean
+  (if (fx= n-holes 0)
+    #t
+    (let ((seen (make-vector n-holes #f)))
+      (let lp ((i 0 :- :fixnum))
+        (if (fx>= i n-holes)
+          #t
+          (let ((h (vector-ref holes i)))
+            (if (not (typed-hole-spec? h))
+              #f
+              (let ((hid (typed-hole-spec-id h)))
+                (if (or (fx< hid 0) (fx>= hid n-holes) (vector-ref seen hid))
+                  #f
+                  (begin (vector-set! seen hid #t) (lp (fx+ i 1))))))))))))
+
 ;; ============================================================================
 ;; 4. Core Space-Like M-Cone Parallel Actor-Effect Executor
 ;; ============================================================================
@@ -200,13 +211,16 @@
     (let* ((dag      rq.dag)
            (holes    (mcone-hole-dag-holes dag))
            (n-holes  (vector-length holes))
-           (ni?      (and (mcone-hole-dag-non-interfering? dag)
+           (ids-ok?  (%mcone-hole-ids-valid? holes n-holes))
+           (ni?      (and ids-ok?
+                          (mcone-hole-dag-non-interfering? dag)
                           (certify-mcone-non-interference? holes)))
            (emitter  (:- rq.emitter SpanEmitterIface))
            (b-act    (:- rq.batched-actuator BatchedWaveActuatorIface))
            (bp-orcl  (:- rq.bitplane-oracle BitPlaneIntervalOracleIface))
            (lease-if (:- sp.lease-iface LeaseLedgerIface))
            (lvec     rq.lease-vec-4d)
+           (lvec-ok? (and (s64vector? lvec) (fx>= (s64vector-length lvec) 4)))
            (reg-name (mcone-hole-dag-regime-name dag))
            (dred-ep0 (epistemic-backbone-dred-epoch sp.backbone))
            (trace-r  (make-mcone-trace-recorder-empty))
@@ -217,7 +231,9 @@
            (hole-ok  (make-vector n-holes #f))
            (hole-st  (make-vector n-holes 'pending))
            (abort-reason-b (box #f))
+           (coalescer-info-b (box (vector 0 0 0)))
            (skel-toks (mcone-hole-dag-skeleton-tokens dag))
+           (base-wb   (max 0 rq.base-wave-bytes))
            (hole-toks-sum 0)
            (bitplane-cert 0)
            (dred-inv-holes 0)
@@ -225,7 +241,7 @@
            (contract-fails 0)
            (actor-forks 0)
            (dram-read 0)
-           (dram-saved (* skel-toks rq.base-wave-bytes))
+           (dram-saved (* skel-toks base-wb))
            (sse-frames 0)
            (final-status 'ok)
            (final-reason 'stop)
@@ -241,18 +257,16 @@
                  (using (em emitter :- SpanEmitterIface)
                    (em.emit-final! rq.req-id rq.model-name rq.is-chat? fin-reason #f #f)
                    (em.emit-done!))
-                 (mutex-lock! stat-mu)
-                 (set! sse-frames (fx+ sse-frames 1))
-                 (mutex-unlock! stat-mu))))
+                 (with-owned-mutex-wait stat-mu
+                   (set! sse-frames (fx+ sse-frames 1))))))
            (emit-text!
              (lambda ((txt : :string))
                (when (fx> (string-length txt) 0)
                  (using (em emitter :- SpanEmitterIface)
                    (em.emit-delta! rq.req-id rq.model-name rq.is-chat? txt))
-                 (mutex-lock! stat-mu)
-                 (set! sse-frames (fx+ sse-frames 1))
-                 (set! out-parts-rev (cons txt out-parts-rev))
-                 (mutex-unlock! stat-mu)))))
+                 (with-owned-mutex-wait stat-mu
+                   (set! sse-frames (fx+ sse-frames 1))
+                   (set! out-parts-rev (cons txt out-parts-rev)))))))
       (atomic-fxbox-fetch-add! sp.active-turns-b 1 (memory-order acquire-release))
       (record-mcone-trace-event! trace-r 'start-turn n-holes dred-ep0 ni?)
       (unwind-protect
@@ -266,6 +280,11 @@
               (set! final-status 'aborted)
               (set! final-reason 'backbone_closed)
               (emit-done-once! 'backbone_closed 'abort-close))
+             ;; RT-54a: Fail closed on duplicate/OOB hole IDs or malformed lease vector
+             ((or (not ids-ok?) (not lvec-ok?))
+              (set! final-status 'aborted)
+              (set! final-reason 'invalid_hole_dag)
+              (emit-done-once! 'invalid_hole_dag 'abort-close))
              ;; Fail closed if non-interference check fails for multi-hole DAG
              ((and (fx> n-holes 1) (not ni?))
               (set! final-status 'aborted)
@@ -304,27 +323,11 @@
                                 (adm?   (admit-mcone-parallel-batch?-fast
                                           sp.admission-policy sp.lease-ledger areq)))
                            (if (not adm?)
-                             (let ((rv (make-vector bn #f)))
-                               (let lp ((i 0))
-                                 (when (fx< i bn)
-                                   (let ((sl (:- (vector-ref slots-vec i) mcone-parked-slot)))
-                                     (vector-set! rv i
-                                       (make-mcone-wave-hole-result
-                                         (mcone-parked-slot-hole-id sl) 'pressure-abort 0 -1 0 #f #f)))
-                                   (lp (fx+ i 1))))
-                               rv)
+                             (%mcone-abort-results-vec slots-vec bn 'pressure-abort)
                              (let ((dec (using (lg lease-if :- LeaseLedgerIface)
                                           (lg.acquire! (string->symbol rq.req-id) lvec #f '()))))
                                (if (not (lease-decision-admitted? dec))
-                                 (let ((rv (make-vector bn #f)))
-                                   (let lp ((i 0))
-                                     (when (fx< i bn)
-                                       (let ((sl (:- (vector-ref slots-vec i) mcone-parked-slot)))
-                                         (vector-set! rv i
-                                           (make-mcone-wave-hole-result
-                                             (mcone-parked-slot-hole-id sl) 'pressure-abort 0 -1 0 #f #f)))
-                                       (lp (fx+ i 1))))
-                                   rv)
+                                 (%mcone-abort-results-vec slots-vec bn 'pressure-abort)
                                  (let ((lh (lease-decision-handle dec)))
                                    (unwind-protect
                                      (let ((hids   (make-s32vector bn 0))
@@ -351,34 +354,37 @@
                                                         (act.exec-batched-mcone-wave!
                                                           hids svecs slens dvecs dlens cmasks bn mflags)))
                                               (rvec   (:- (vector-ref wout 0) :vector))
-                                              (dbytes (:- (vector-ref wout 1) :integer))
+                                              (dbytes (max 0 (:- (vector-ref wout 1) :integer)))
                                               (out-rv (make-vector bn #f)))
-                                         (mutex-lock! stat-mu)
-                                         (set! dram-read (+ dram-read dbytes))
-                                         (when (fx> bn 1)
-                                           ;; Coalescing M holes saves (M - 1) full weight reads!
-                                           (set! dram-saved (+ dram-saved (* (fx- bn 1) rq.base-wave-bytes))))
-                                         (mutex-unlock! stat-mu)
+                                         (with-owned-mutex-wait stat-mu
+                                           (set! dram-read (+ dram-read dbytes))
+                                           (when (fx> bn 1)
+                                             ;; Coalescing M holes saves (M - 1) full weight reads!
+                                             (set! dram-saved (+ dram-saved (* (fx- bn 1) base-wb)))))
                                          (let unpack ((i 0 :- :fixnum))
                                            (when (fx< i bn)
-                                             (let* ((sl   (:- (vector-ref slots-vec i) mcone-parked-slot))
-                                                    (hid  (mcone-parked-slot-hole-id sl))
-                                                    (ent  (:- (vector-ref rvec i) :vector))
-                                                    (acc  (:- (vector-ref ent 0) :fixnum))
-                                                    (ntok (:- (vector-ref ent 1) :fixnum))
-                                                    (ecb  (:- (vector-ref ent 2) :fixnum))
-                                                    (dex? (and (vector-ref ent 3) #t))
-                                                    (m1   (if (fx>= (vector-length ent) 7) (:- (vector-ref ent 4) :fixnum) 1000))
-                                                    (m2   (if (fx>= (vector-length ent) 7) (:- (vector-ref ent 5) :fixnum) 200))
-                                                    (eb   (if (fx>= (vector-length ent) 7) (:- (vector-ref ent 6) :fixnum) 100))
-                                                    (bp?  (using (bp bp-orcl :- BitPlaneIntervalOracleIface)
-                                                            (bp.certify-msb-argmax? m1 m2 eb))))
-                                               (when bp?
-                                                 (mutex-lock! stat-mu)
-                                                 (set! bitplane-cert (fx+ bitplane-cert 1))
-                                                 (mutex-unlock! stat-mu))
-                                               (vector-set! out-rv i
-                                                 (make-mcone-wave-hole-result hid 'ok acc ntok ecb dex? bp?)))
+                                             (let* ((sl  (:- (vector-ref slots-vec i) mcone-parked-slot))
+                                                    (hid (mcone-parked-slot-hole-id sl)))
+                                               (if (or (fx>= i (vector-length rvec))
+                                                       (not (vector? (vector-ref rvec i)))
+                                                       (fx< (vector-length (vector-ref rvec i)) 4))
+                                                 (vector-set! out-rv i
+                                                   (make-mcone-wave-hole-result hid 'actuator-error 0 -1 0 #f #f))
+                                                 (let* ((ent  (:- (vector-ref rvec i) :vector))
+                                                        (acc  (:- (vector-ref ent 0) :fixnum))
+                                                        (ntok (:- (vector-ref ent 1) :fixnum))
+                                                        (ecb  (:- (vector-ref ent 2) :fixnum))
+                                                        (dex? (and (vector-ref ent 3) #t))
+                                                        (m1   (if (fx>= (vector-length ent) 7) (:- (vector-ref ent 4) :fixnum) 1000))
+                                                        (m2   (if (fx>= (vector-length ent) 7) (:- (vector-ref ent 5) :fixnum) 200))
+                                                        (eb   (if (fx>= (vector-length ent) 7) (:- (vector-ref ent 6) :fixnum) 100))
+                                                        (bp?  (using (bp bp-orcl :- BitPlaneIntervalOracleIface)
+                                                                (bp.certify-msb-argmax? m1 m2 eb))))
+                                                   (when bp?
+                                                     (with-owned-mutex-wait stat-mu
+                                                       (set! bitplane-cert (fx+ bitplane-cert 1))))
+                                                   (vector-set! out-rv i
+                                                     (make-mcone-wave-hole-result hid 'ok acc ntok ecb dex? bp?)))))
                                              (unpack (fx+ i 1))))
                                          out-rv))
                                      (when (lease-handle? lh)
@@ -446,9 +452,8 @@
                                                (vector-set! hole-st cr.hole-id 'committed)
                                                (unless used-gpu?
                                                  (record-mcone-trace-event! trace-r 'resolve-det cr.hole-id cr.token-count #t))
-                                               (mutex-lock! stat-mu)
-                                               (set! hole-toks-sum (fx+ hole-toks-sum cr.token-count))
-                                               (mutex-unlock! stat-mu)
+                                               (with-owned-mutex-wait stat-mu
+                                                 (set! hole-toks-sum (fx+ hole-toks-sum cr.token-count)))
                                                #t)))
                                          ;; 5. await-mcone-wave ('one-shot parked linear CAS continuation!)
                                          (lambda ((pr :- mcone-wave-park-effect) (ek :- effect-continuation))
@@ -460,22 +465,19 @@
                                                (invalidate-effect-k! ek)
                                                (let ((rstat (resume-effect-k! ek wres)))
                                                  (when (eq? rstat 'invalidated)
-                                                   (mutex-lock! stat-mu)
-                                                   (set! stale-rej (fx+ stale-rej 1))
-                                                   (mutex-unlock! stat-mu)))
+                                                   (with-owned-mutex-wait stat-mu
+                                                     (set! stale-rej (fx+ stale-rej 1)))))
                                                (abort-effect-k! ek)
                                                (vector-set! hole-st hid 'invalidated)
-                                               (mutex-lock! stat-mu)
-                                               (set! dred-inv-holes (fx+ dred-inv-holes 1))
-                                               (mutex-unlock! stat-mu)
+                                               (with-owned-mutex-wait stat-mu
+                                                 (set! dred-inv-holes (fx+ dred-inv-holes 1)))
                                                'dred-invalidated)
                                               ((not (eq? (mcone-wave-hole-result-status wres) 'ok))
                                                (abort-effect-k! ek)
                                                (vector-set! hole-st hid 'aborted)
                                                (let ((st-sym (mcone-wave-hole-result-status wres)))
-                                                 (mutex-lock! stat-mu)
-                                                 (unless (unbox abort-reason-b) (set-box! abort-reason-b st-sym))
-                                                 (mutex-unlock! stat-mu)
+                                                 (with-owned-mutex-wait stat-mu
+                                                   (unless (unbox abort-reason-b) (set-box! abort-reason-b st-sym)))
                                                  (mcone-coalescer-abort-all! coalescer st-sym)
                                                  st-sym))
                                               (else
@@ -483,16 +485,14 @@
                                                  (when (or (eq? rstat 'invalidated) (eq? rstat 'already-settled))
                                                    (abort-effect-k! ek)
                                                    (vector-set! hole-st hid 'invalidated)
-                                                   (mutex-lock! stat-mu)
-                                                   (set! stale-rej (fx+ stale-rej 1))
-                                                   (set! dred-inv-holes (fx+ dred-inv-holes 1))
-                                                   (mutex-unlock! stat-mu)
+                                                   (with-owned-mutex-wait stat-mu
+                                                     (set! stale-rej (fx+ stale-rej 1))
+                                                     (set! dred-inv-holes (fx+ dred-inv-holes 1)))
                                                    'dred-invalidated))))))
                                          ;; 6. speculate-hole-branch ('multi-shot COW `clone-effect-k!`)
                                          (lambda ((sr :- hole-branch-speculate-effect) k dup)
-                                           (mutex-lock! stat-mu)
-                                           (set! actor-forks (fx+ actor-forks 1))
-                                           (mutex-unlock! stat-mu)
+                                           (with-owned-mutex-wait stat-mu
+                                             (set! actor-forks (fx+ actor-forks 1)))
                                            (when (effect-continuation? dup)
                                              (abort-effect-k! dup))
                                            (let ((win-b (make-atomic-fxbox -1))
@@ -510,12 +510,11 @@
                                          ;; 7. abort-hole-dag ('abort-only, zero capture, fail-closed!)
                                          (lambda ((ar :- hole-dag-abort-effect))
                                            (vector-set! hole-st hid 'aborted)
-                                           (mutex-lock! stat-mu)
-                                           (when (eq? ar.reason 'contract_unsat)
-                                             (set! contract-fails (fx+ contract-fails 1)))
-                                           (unless (unbox abort-reason-b)
-                                             (set-box! abort-reason-b ar.reason))
-                                           (mutex-unlock! stat-mu)
+                                           (with-owned-mutex-wait stat-mu
+                                             (when (eq? ar.reason 'contract_unsat)
+                                               (set! contract-fails (fx+ contract-fails 1)))
+                                             (unless (unbox abort-reason-b)
+                                               (set-box! abort-reason-b ar.reason)))
                                            (mcone-coalescer-abort-all! coalescer ar.reason)
                                            ar.reason)
                                          ;; Hole Actor Continuation Body
@@ -598,9 +597,8 @@
                                                (unless (perform-commit-hole-span!
                                                          (make-hole-commit-span-effect hid final-txt tok-cnt dred-ep0))
                                                  (vector-set! hole-st hid 'invalidated)
-                                                 (mutex-lock! stat-mu)
-                                                 (set! dred-inv-holes (fx+ dred-inv-holes 1))
-                                                 (mutex-unlock! stat-mu))))))))))))))))
+                                                 (with-owned-mutex-wait stat-mu
+                                                   (set! dred-inv-holes (fx+ dred-inv-holes 1))))))))))))))))))
                 ;; Supervised `:std/actor` zero-orphan nursery spawning all M hole actors concurrently!
                 (with-actor-nursery
                   (lambda (an)
@@ -613,9 +611,8 @@
                               (unwind-protect
                                 (with-catch
                                   (lambda (_e)
-                                    (mutex-lock! stat-mu)
-                                    (unless (unbox abort-reason-b) (set-box! abort-reason-b 'worker_error))
-                                    (mutex-unlock! stat-mu)
+                                    (with-owned-mutex-wait stat-mu
+                                      (unless (unbox abort-reason-b) (set-box! abort-reason-b 'worker_error)))
                                     (mcone-coalescer-abort-all! coalescer 'worker_error))
                                   (lambda () (run-hole-worker! hs)))
                                 (begin
@@ -657,17 +654,17 @@
                       (set! final-status 'aborted)
                       (set! final-reason r)
                       (emit-done-once! r (if (eq? r 'contract_unsat) 'contract-fail 'abort-close))))))
-                ;; Capture coalescer stats into local closure for receipt construction
+                ;; Capture coalescer stats into dedicated box (`RT-54a`: never clobber `abort-reason-b`!)
                 (let* ((cstats (mcone-coalescer-stats coalescer))
                        (g-waves (cdr (assq 'gpu-waves cstats)))
                        (c-batch (cdr (assq 'batches-fired cstats)))
                        (max-b   (cdr (assq 'max-batch-size cstats)))
                        (c-stale (cdr (assq 'stale-rejected cstats))))
                   (set! stale-rej (fxmax stale-rej c-stale))
-                  (set-box! abort-reason-b (vector g-waves c-batch max-b))))))))
+                  (set-box! coalescer-info-b (vector g-waves c-batch max-b))))))))
         (atomic-fxbox-fetch-add! sp.active-turns-b -1 (memory-order acquire-release)))
       ;; Build final receipt + run Live Executable Quint Trace-Refinement Check!
-      (let* ((cinfo   (let ((v (unbox abort-reason-b))) (if (vector? v) v (vector 0 0 0))))
+      (let* ((cinfo   (let ((v (unbox coalescer-info-b))) (if (vector? v) v (vector 0 0 0))))
              (g-waves (:- (vector-ref cinfo 0) :fixnum))
              (c-batch (:- (vector-ref cinfo 1) :fixnum))
              (max-b   (:- (vector-ref cinfo 2) :fixnum))
@@ -679,32 +676,18 @@
                         (fl/ (exact->inexact tot-tok) (exact->inexact g-waves))
                         (exact->inexact (fxmax 1 tot-tok)))))
         (let-values (((ref-ok? ref-steps ref-reason) (verify-mcone-refinement-trace evts)))
-          ;; Record 128B still telemetry
-          (cond
-           ((eq? final-status 'pure-skeleton)
-            (telemetry-sink-record-slot! default-mcone-actor-telemetry-sink 0 1)
-            (telemetry-sink-record-slot! default-mcone-actor-telemetry-sink 1 1))
-           ((eq? final-status 'ok)
-            (telemetry-sink-record-slot! default-mcone-actor-telemetry-sink 0 1))
-           ((eq? final-status 'dred-invalidated)
-            (telemetry-sink-record-slot! default-mcone-actor-telemetry-sink 3 1))
-           (else
-            (telemetry-sink-record-slot! default-mcone-actor-telemetry-sink 2 1)))
-          (when (fx> n-holes 0)
-            (let ((committed-n (let clp ((i 0) (acc 0))
-                                 (if (fx>= i n-holes) acc
-                                     (clp (fx+ i 1) (if (vector-ref hole-ok i) (fx+ acc 1) acc))))))
-              (when (fx> committed-n 0)
-                (telemetry-sink-record-slot! default-mcone-actor-telemetry-sink 4 committed-n))))
-          (when (fx> g-waves 0)
-            (telemetry-sink-record-slot! default-mcone-actor-telemetry-sink 5 g-waves))
-          (when (fx> max-b 0)
-            (telemetry-sink-record-slot! default-mcone-actor-telemetry-sink 6 max-b))
-          (when (fx> bitplane-cert 0)
-            (telemetry-sink-record-slot! default-mcone-actor-telemetry-sink 7 bitplane-cert))
-          (when (fx> actor-forks 0)
-            (telemetry-sink-record-slot! default-mcone-actor-telemetry-sink 8 actor-forks))
-          (telemetry-sink-record-slot! default-mcone-actor-telemetry-sink (if ref-ok? 9 10) 1)
+          (let ((rec! (lambda (s v) (when (fx> v 0) (telemetry-sink-record-slot! default-mcone-actor-telemetry-sink s v)))))
+            (cond
+             ((eq? final-status 'pure-skeleton) (rec! 0 1) (rec! 1 1))
+             ((eq? final-status 'ok) (rec! 0 1))
+             ((eq? final-status 'dred-invalidated) (rec! 3 1))
+             (else (rec! 2 1)))
+            (when (fx> n-holes 0)
+              (let clp ((i 0) (acc 0))
+                (if (fx>= i n-holes) (rec! 4 acc)
+                    (clp (fx+ i 1) (if (vector-ref hole-ok i) (fx+ acc 1) acc)))))
+            (rec! 5 g-waves) (rec! 6 max-b) (rec! 7 bitplane-cert) (rec! 8 actor-forks)
+            (rec! (if ref-ok? 9 10) 1))
           (make-mcone-turn-receipt
             rq.req-id reg-name final-status final-reason
             n-holes ni? skel-toks hole-toks-sum tot-tok
@@ -733,6 +716,19 @@
           (cons 'backbone-safe?      (epistemic-backbone-all-engines-safe? sp.backbone))
           (cons 'dred-epoch          (epistemic-backbone-dred-epoch sp.backbone)))))
 
+(def (%mcone-supervisor-close-resources! (sup : mcone-hole-supervisor)) => :void
+  ;; RT-54b: Bounded drain of inflight turns + unified exact-once close of BOTH ledger & backbone!
+  (using (sp sup :- mcone-hole-supervisor)
+    (let wait ((tries 0 :- :fixnum))
+      (when (and (fx< tries 200)
+                 (fx> (atomic-fxbox-ref sp.active-turns-b (memory-order acquire)) 0))
+        (thread-sleep! 0.001)
+        (wait (fx+ tries 1))))
+    (when (fx= (atomic-fxbox-swap! sp.resources-closed-b 1 (memory-order acquire-release)) 0)
+      (lease-ledger-close! sp.lease-ledger)
+      (epistemic-backbone-close! sp.backbone)))
+  (void))
+
 (def (start-mcone-hole-supervisor!
        uma-cap-mib:    (uma-mib : :fixnum := 16384)
        vsync-cap-us:   (vsync-us : :fixnum := 8333)
@@ -747,7 +743,8 @@
          (creg     (make-parked-continuation-registry))
          (sup      (make-mcone-hole-supervisor
                      ledger l-iface bb pol creg
-                     (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                     (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                     (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                      #f))
          (ready    (make-completion 'mcone-hole-supervisor-ready))
          (th       (spawn/name 'kontinuum-mcone-hole-supervisor
@@ -759,17 +756,21 @@
                               (--> (mcone-hole-supervisor-stats sup))
                               (serve))
                              (['serve-mcone-turn treq]
-                              (let ((in-reply @envelope))
-                                (spawn/name 'kontinuum-mcone-turn-actor
-                                  (lambda ()
-                                    (let ((rcpt (with-catch
-                                                  (lambda (e) (list 'error (error-message e)))
-                                                  (lambda () (execute-mcone-turn-actor! sup (:- treq mcone-turn-request))))))
-                                      (send-reply! rcpt in-reply)))))
-                              (serve))
+                              (if (mcone-hole-supervisor-closed? sup)
+                                (begin
+                                  (--> (execute-mcone-turn-actor! sup (:- treq mcone-turn-request)))
+                                  (serve))
+                                (let ((in-reply @envelope))
+                                  (spawn/name 'kontinuum-mcone-turn-actor
+                                    (lambda ()
+                                      (let ((rcpt (with-catch
+                                                    (lambda (e) (list 'error (error-message e)))
+                                                    (lambda () (execute-mcone-turn-actor! sup (:- treq mcone-turn-request))))))
+                                        (send-reply! rcpt in-reply))))
+                                  (serve))))
                              ('stop
-                              (when (fx= (atomic-fxbox-swap! (mcone-hole-supervisor-closed-b sup) 1 (memory-order acquire-release)) 0)
-                                (lease-ledger-close! ledger))
+                              (atomic-fxbox-swap! (mcone-hole-supervisor-closed-b sup) 1 (memory-order acquire-release))
+                              (%mcone-supervisor-close-resources! sup)
                               (--> 'stopped))))))))
     (completion-wait! ready)
     (set! (mcone-hole-supervisor-peer sup) (LocalActor th))
@@ -790,7 +791,8 @@
   (if (fx= (atomic-fxbox-swap! (mcone-hole-supervisor-closed-b sup) 1 (memory-order acquire-release)) 0)
     (begin
       (with-catch void (lambda () (mcone-hole-call sup 'stop timeout: 5.0)))
-      (lease-ledger-close! (mcone-hole-supervisor-lease-ledger sup))
-      (epistemic-backbone-close! (mcone-hole-supervisor-backbone sup))
+      (%mcone-supervisor-close-resources! sup)
       #t)
-    #f))
+    (begin
+      (%mcone-supervisor-close-resources! sup)
+      #f)))

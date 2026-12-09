@@ -14,6 +14,7 @@
         :std/interface
         :std/net/http/server
         :std/sync/atomic
+        :std/sync/mutex-guard
         (only-in :clan/poo/object .def .@)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops +fnv32-offset+ fnv32-string)
         :tao3k/kontinuum/std/cache/objects
@@ -73,6 +74,7 @@
 
 (defstruct live-sse-span-emitter
   ((writer     : BufferedWriter)
+   (write-mu   : :mutex)          ;; RT-57b: serializes BufferedWriter & post-DONE fence
    (encoder    : :t)              ;; `LiveSseEncoderIface`
    (wire-ring  : still-wire-ring)
    (choice-idx : :fixnum)
@@ -85,33 +87,37 @@
                                (encode-into-fn : :procedure)
                                (fallback-fn : :procedure)) => :fixnum
   (using (em e :- live-sse-span-emitter)
-    (let ((ring em.wire-ring))
-      (let-values (((idx sbuf) (still-wire-ring-try-borrow-slot! ring)))
-        (if (fx>= idx 0)
-          (unwind-protect
-            (let ((n (:- (encode-into-fn (:- sbuf :u8vector)) :fixnum)))
-              (if (fx>= n 0)
-                (begin
-                  (BufferedWriter-write em.writer (:- sbuf :u8vector) 0 n)
-                  (BufferedWriter-flush em.writer)
-                  (atomic-fxbox-fetch-add! em.bytes-b n (memory-order relaxed))
-                  (atomic-fxbox-fetch-add! em.frames-b 1 (memory-order relaxed))
-                  n)
-                (let* ((u8 (:- (fallback-fn) :u8vector))
-                       (un (u8vector-length u8)))
-                  (BufferedWriter-write em.writer u8 0 un)
-                  (BufferedWriter-flush em.writer)
-                  (atomic-fxbox-fetch-add! em.bytes-b un (memory-order relaxed))
-                  (atomic-fxbox-fetch-add! em.frames-b 1 (memory-order relaxed))
-                  un)))
-            (still-wire-ring-release-slot! ring idx))
-          (let* ((u8 (:- (fallback-fn) :u8vector))
-                 (un (u8vector-length u8)))
-            (BufferedWriter-write em.writer u8 0 un)
-            (BufferedWriter-flush em.writer)
-            (atomic-fxbox-fetch-add! em.bytes-b un (memory-order relaxed))
-            (atomic-fxbox-fetch-add! em.frames-b 1 (memory-order relaxed))
-            un))))))
+    (:- (with-owned-mutex-wait em.write-mu
+          (if (not (fx= (atomic-fxbox-ref em.done-b (memory-order acquire)) 0))
+            0
+            (let ((ring em.wire-ring))
+              (let-values (((idx sbuf) (still-wire-ring-try-borrow-slot! ring)))
+                (if (fx>= idx 0)
+                  (unwind-protect
+                    (let ((n (:- (encode-into-fn (:- sbuf :u8vector)) :fixnum)))
+                      (if (fx>= n 0)
+                        (begin
+                          (BufferedWriter-write em.writer (:- sbuf :u8vector) 0 n)
+                          (BufferedWriter-flush em.writer)
+                          (atomic-fxbox-fetch-add! em.bytes-b n (memory-order relaxed))
+                          (atomic-fxbox-fetch-add! em.frames-b 1 (memory-order relaxed))
+                          n)
+                        (let* ((u8 (:- (fallback-fn) :u8vector))
+                               (un (u8vector-length u8)))
+                          (BufferedWriter-write em.writer u8 0 un)
+                          (BufferedWriter-flush em.writer)
+                          (atomic-fxbox-fetch-add! em.bytes-b un (memory-order relaxed))
+                          (atomic-fxbox-fetch-add! em.frames-b 1 (memory-order relaxed))
+                          un)))
+                    (still-wire-ring-release-slot! ring idx))
+                  (let* ((u8 (:- (fallback-fn) :u8vector))
+                         (un (u8vector-length u8)))
+                    (BufferedWriter-write em.writer u8 0 un)
+                    (BufferedWriter-flush em.writer)
+                    (atomic-fxbox-fetch-add! em.bytes-b un (memory-order relaxed))
+                    (atomic-fxbox-fetch-add! em.frames-b 1 (memory-order relaxed))
+                    un))))))
+        :fixnum)))
 
 (def (%live-sse-emit-delta! (self : live-sse-span-emitter)
                             (req-id : :string)
@@ -135,9 +141,14 @@
                            (model-name : :string)
                            tcalls meta usage) => :fixnum
   (using (e self :- live-sse-span-emitter)
-    (write-sse-tool-call-deltas! e.writer req-id model-name tcalls meta usage e.choice-idx)
-    (atomic-fxbox-fetch-add! e.frames-b 1 (memory-order relaxed))
-    1))
+    (:- (with-owned-mutex-wait e.write-mu
+          (if (not (fx= (atomic-fxbox-ref e.done-b (memory-order acquire)) 0))
+            0
+            (begin
+              (write-sse-tool-call-deltas! e.writer req-id model-name tcalls meta usage e.choice-idx)
+              (atomic-fxbox-fetch-add! e.frames-b 1 (memory-order relaxed))
+              1)))
+        :fixnum)))
 
 (def (%live-sse-emit-final! (self : live-sse-span-emitter)
                             (req-id : :string)
@@ -155,24 +166,30 @@
               (using (le enc :- LiveSseEncoderIface)
                 (le.encode-meta-simple-into! sbuf 0 is-chat? req-id ts model-name e.choice-idx rstr)))
             (lambda () (encode-live-sse-meta-simple-u8 is-chat? req-id ts model-name e.choice-idx rstr))))
-        (begin
-          (write-sse-meta-chunk! e.writer req-id (if (symbol? reason) reason 'stop)
-                                 meta model-name usage e.choice-idx is-chat?)
-          (atomic-fxbox-fetch-add! e.frames-b 1 (memory-order relaxed))
-          1)))))
+        (:- (with-owned-mutex-wait e.write-mu
+              (if (not (fx= (atomic-fxbox-ref e.done-b (memory-order acquire)) 0))
+                0
+                (begin
+                  (write-sse-meta-chunk! e.writer req-id (if (symbol? reason) reason 'stop)
+                                         meta model-name usage e.choice-idx is-chat?)
+                  (atomic-fxbox-fetch-add! e.frames-b 1 (memory-order relaxed))
+                  1)))
+            :fixnum)))))
 
 (def (%live-sse-emit-done! (self : live-sse-span-emitter)) => :fixnum
   (using (e self :- live-sse-span-emitter)
-    (if (fx= (atomic-fxbox-swap! e.done-b 1 (memory-order acquire-release)) 0)
-      (let* ((enc (:- e.encoder LiveSseEncoderIface))
-             (db  (using (le enc :- LiveSseEncoderIface) (le.done-bytes)))
-             (dn  (u8vector-length db)))
-        (BufferedWriter-write e.writer db 0 dn)
-        (BufferedWriter-flush e.writer)
-        (atomic-fxbox-fetch-add! e.bytes-b dn (memory-order relaxed))
-        (atomic-fxbox-fetch-add! e.frames-b 1 (memory-order relaxed))
-        dn)
-      0)))
+    (:- (with-owned-mutex-wait e.write-mu
+          (if (fx= (atomic-fxbox-swap! e.done-b 1 (memory-order acquire-release)) 0)
+            (let* ((enc (:- e.encoder LiveSseEncoderIface))
+                   (db  (using (le enc :- LiveSseEncoderIface) (le.done-bytes)))
+                   (dn  (u8vector-length db)))
+              (BufferedWriter-write e.writer db 0 dn)
+              (BufferedWriter-flush e.writer)
+              (atomic-fxbox-fetch-add! e.bytes-b dn (memory-order relaxed))
+              (atomic-fxbox-fetch-add! e.frames-b 1 (memory-order relaxed))
+              dn)
+            0))
+        :fixnum)))
 
 (implement SpanEmitterIface live-sse-span-emitter
   (emit-delta!      %live-sse-emit-delta!)
@@ -185,7 +202,7 @@
                                        (encoder default-live-sse-encoder)
                                        (wire-ring default-live-sse-wire-ring))
   (let ((raw (make-live-sse-span-emitter
-               writer encoder wire-ring choice-idx
+               writer (make-mutex 'live-sse-span-emitter) encoder wire-ring choice-idx
                (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
     (values (SpanEmitterIface raw) raw)))
 
@@ -314,9 +331,11 @@
                              (%hash->cone-bit hist-h 32 12)
                              (%hash->cone-bit int-h  44 8)))
            (cone-mask (fxior base-mask auto-mask))
+           (safe-temp (if (and (flfinite? temperature) (fl>= temperature 0.0)) temperature 1.0))
+           (safe-n    (fxmax 1 n-choices))
            (summary   (make-request-signal-summary
                         has-tools? has-rf? fences diff? enable-thinking?
-                        exp-cold? mcnt pbytes temperature n-choices)))
+                        exp-cold? mcnt pbytes safe-temp safe-n)))
       (values summary cone-mask sys-h file-h hist-h int-h (reverse code-chunks-rev)))))
 
 ;; ============================================================================
@@ -343,25 +362,32 @@
 
 ;; Lookup or build a workspace `suffix-drafter` keyed by `(sys-h, file-h)` so
 ;; multi-turn coding edits reuse unchanged workspace files in O(1)!
+;; RT-57a: When BOTH `sys-h == 0` and `file-h == 0`, return an isolated ephemeral
+;; drafter without sharing `key = 0` in `default-workspace-suffix-cache`!
 (def (workspace-suffix-drafter-for-turn! (sys-h : :fixnum)
                                          (file-h : :fixnum)
                                          (chunks : :list)
                                          (prompt-tokens : :list := '()))
-  (let* ((key (fxior (fxarithmetic-shift-left (fxand sys-h #xFFFFFF) 24)
-                     (fxand file-h #xFFFFFF)))
-         (now (now-ms))
-         (hit (cache-store-lookup! default-workspace-suffix-cache key now)))
-    (if (suffix-drafter? hit)
-      hit
-      (let ((sd (make-suffix-drafter 2 8 8192)))
-        (if (pair? prompt-tokens)
-          (suffix-drafter-ingest-list! sd prompt-tokens)
-          (for-each (lambda (ch)
-                      (when (string? ch)
-                        (%ingest-str-bytes-into-drafter! sd ch 2048)))
-                    chunks))
-        (cache-store-insert! default-workspace-suffix-cache key "workspace-suffix" sd now)
-        sd))))
+  (let ((populate!
+         (lambda (sd)
+           (if (pair? prompt-tokens)
+             (suffix-drafter-ingest-list! sd prompt-tokens)
+             (for-each (lambda (ch)
+                         (when (string? ch)
+                           (%ingest-str-bytes-into-drafter! sd ch 2048)))
+                       chunks))
+           sd)))
+    (if (and (fx= sys-h 0) (fx= file-h 0))
+      (populate! (make-suffix-drafter 2 8 8192))
+      (let* ((key (fxior (fxarithmetic-shift-left (fxand sys-h #xFFFFFF) 24)
+                         (fxand file-h #xFFFFFF)))
+             (now (now-ms))
+             (hit (cache-store-lookup! default-workspace-suffix-cache key now)))
+        (if (suffix-drafter? hit)
+          hit
+          (let ((sd (populate! (make-suffix-drafter 2 8 8192))))
+            (cache-store-insert! default-workspace-suffix-cache key "workspace-suffix" sd now)
+            sd))))))
 
 ;; Compile ANY OpenAI request JSON into a complete `turn-span-plan` via CLOS-MOP!
 (def (compile-turn-span-plan-from-openai obj
@@ -405,25 +431,20 @@
   (let ((cur (unbox %http-span-sup)))
     (if (and (span-kernel-supervisor? cur) (not (span-kernel-supervisor-closed? cur)))
       (:- cur span-kernel-supervisor)
-      (begin
-        (mutex-lock! %http-span-sup-mu)
-        (:- (unwind-protect
-              (let ((again (unbox %http-span-sup)))
-                (if (and (span-kernel-supervisor? again) (not (span-kernel-supervisor-closed? again)))
-                  again
-                  (let ((fresh (start-span-kernel-supervisor!)))
-                    (set-box! %http-span-sup fresh)
-                    fresh)))
-              (mutex-unlock! %http-span-sup-mu))
-            span-kernel-supervisor)))))
+      (:- (with-owned-mutex-wait %http-span-sup-mu
+            (let ((again (unbox %http-span-sup)))
+              (if (and (span-kernel-supervisor? again) (not (span-kernel-supervisor-closed? again)))
+                again
+                (let ((fresh (start-span-kernel-supervisor!)))
+                  (set-box! %http-span-sup fresh)
+                  fresh))))
+          span-kernel-supervisor))))
 
 (def (reset-default-http-span-kernel-supervisor!) => :void
-  (mutex-lock! %http-span-sup-mu)
-  (let ((old (unwind-protect
+  (let ((old (with-owned-mutex-wait %http-span-sup-mu
                (let ((cur (unbox %http-span-sup)))
                  (set-box! %http-span-sup #f)
-                 cur)
-               (mutex-unlock! %http-span-sup-mu))))
+                 cur))))
     (when (span-kernel-supervisor? old)
       (stop-span-kernel-supervisor! old)))
   (void))
@@ -463,7 +484,8 @@
     (if (or (turn-span-plan-cold-bypass? plan)
             (not (fx= n-choices 1))
             contaminated?
-            (not (fl<= temperature 0.0)))
+            ;; RT-57b: Require finite exact zero temperature (reject NaN, -Inf, negative!)
+            (not (and (flfinite? temperature) (fl= temperature 0.0))))
       (values #f plan summary)
       (let* ((br (default-post-bandwidth-live-bridge)))
         (let-values (((hit? _status payload meta)
@@ -539,25 +561,20 @@
   (let ((cur (unbox %http-mcone-sup)))
     (if (and (mcone-hole-supervisor? cur) (not (mcone-hole-supervisor-closed? cur)))
       (:- cur mcone-hole-supervisor)
-      (begin
-        (mutex-lock! %http-mcone-sup-mu)
-        (:- (unwind-protect
-              (let ((again (unbox %http-mcone-sup)))
-                (if (and (mcone-hole-supervisor? again) (not (mcone-hole-supervisor-closed? again)))
-                  again
-                  (let ((fresh (start-mcone-hole-supervisor!)))
-                    (set-box! %http-mcone-sup fresh)
-                    fresh)))
-              (mutex-unlock! %http-mcone-sup-mu))
-            mcone-hole-supervisor)))))
+      (:- (with-owned-mutex-wait %http-mcone-sup-mu
+            (let ((again (unbox %http-mcone-sup)))
+              (if (and (mcone-hole-supervisor? again) (not (mcone-hole-supervisor-closed? again)))
+                again
+                (let ((fresh (start-mcone-hole-supervisor!)))
+                  (set-box! %http-mcone-sup fresh)
+                  fresh))))
+          mcone-hole-supervisor))))
 
 (def (reset-default-http-mcone-hole-supervisor!) => :void
-  (mutex-lock! %http-mcone-sup-mu)
-  (let ((old (unwind-protect
+  (let ((old (with-owned-mutex-wait %http-mcone-sup-mu
                (let ((cur (unbox %http-mcone-sup)))
                  (set-box! %http-mcone-sup #f)
-                 cur)
-               (mutex-unlock! %http-mcone-sup-mu))))
+                 cur))))
     (when (mcone-hole-supervisor? old)
       (stop-mcone-hole-supervisor! old)))
   (void))
@@ -600,26 +617,21 @@
   (let ((cur (unbox %http-wave-f-sup)))
     (if (and (wave-f-kernel-supervisor? cur) (not (wave-f-kernel-supervisor-closed? cur)))
       (:- cur wave-f-kernel-supervisor)
-      (begin
-        (mutex-lock! %http-wave-f-sup-mu)
-        (:- (unwind-protect
-              (let ((again (unbox %http-wave-f-sup)))
-                (if (and (wave-f-kernel-supervisor? again)
-                         (not (wave-f-kernel-supervisor-closed? again)))
-                  again
-                  (let ((fresh (start-wave-f-kernel-supervisor!)))
-                    (set-box! %http-wave-f-sup fresh)
-                    fresh)))
-              (mutex-unlock! %http-wave-f-sup-mu))
-            wave-f-kernel-supervisor)))))
+      (:- (with-owned-mutex-wait %http-wave-f-sup-mu
+            (let ((again (unbox %http-wave-f-sup)))
+              (if (and (wave-f-kernel-supervisor? again)
+                       (not (wave-f-kernel-supervisor-closed? again)))
+                again
+                (let ((fresh (start-wave-f-kernel-supervisor!)))
+                  (set-box! %http-wave-f-sup fresh)
+                  fresh))))
+          wave-f-kernel-supervisor))))
 
 (def (reset-default-http-wave-f-supervisor!) => :void
-  (mutex-lock! %http-wave-f-sup-mu)
-  (let ((old (unwind-protect
+  (let ((old (with-owned-mutex-wait %http-wave-f-sup-mu
                (let ((cur (unbox %http-wave-f-sup)))
                  (set-box! %http-wave-f-sup #f)
-                 cur)
-               (mutex-unlock! %http-wave-f-sup-mu))))
+                 cur))))
     (when (wave-f-kernel-supervisor? old)
       (stop-wave-f-kernel-supervisor! old)))
   (void))
@@ -630,7 +642,9 @@
                                            (regime-sym : :symbol := 'any))
   (let ((cur (unbox %http-wave-f-sup)))
     (if (and (wave-f-kernel-supervisor? cur) (not (wave-f-kernel-supervisor-closed? cur)))
-      (wave-f-supervisor-match-fastweight (:- cur wave-f-kernel-supervisor) prompt-str regime-sym)
+      (with-catch (lambda (_e) #f)
+        (lambda ()
+          (wave-f-supervisor-match-fastweight (:- cur wave-f-kernel-supervisor) prompt-str regime-sym)))
       #f)))
 
 (def (serve-openai-wave-f-turn-actor! (sup : wave-f-kernel-supervisor)

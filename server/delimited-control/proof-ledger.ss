@@ -23,6 +23,8 @@
         :std/algorithm/graph
         :std/algorithm/scc
         :std/algorithm/witness
+        :std/sync/atomic
+        :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
         :tao3k/kontinuum/server/delimited-control/session-timeline
@@ -401,20 +403,25 @@
                       (if (not ok?)
                         #f
                         (let ((after (timeline-merkle-audit store session-id)))
-                          `((rolled-back         . #t)
-                            (session-id          . ,session-id)
-                            (active-branch       . ,act)
-                            (restored-turn       . ,tgt-turn)
-                            (restored-cursor     . ,tgt-cur)
-                            (restored-proof-cert . ,tgt-cert)
-                            (dropped-turns       . ,(length dropped-rev))
-                            (dirty-cone-nodes    . ,dirty-cone)
-                            (dirty-cone-dropped  . ,(length dirty-cone))
-                            (scc-acyclic         . ,(and after (cdr (assq 'scc-acyclic after))))
-                            (chain-valid         . ,(and after (cdr (assq 'chain-valid after))))
-                            (dag-merkle-root     . ,(if after (cdr (assq 'dag-merkle-root after)) 0))
-                            (active-turns        . ,(if after (cdr (assq 'active-turns after)) 0))
-                            (verified-cuts       . ,(if after (cdr (assq 'verified-cuts after)) 0)))))))))
+                          ;; RT-55b: Fail closed if post-rollback Merkle audit or acyclicity fails!
+                          (if (not (and after
+                                        (cdr (assq 'chain-valid after))
+                                        (cdr (assq 'scc-acyclic after))))
+                            #f
+                            `((rolled-back         . #t)
+                              (session-id          . ,session-id)
+                              (active-branch       . ,act)
+                              (restored-turn       . ,tgt-turn)
+                              (restored-cursor     . ,tgt-cur)
+                              (restored-proof-cert . ,tgt-cert)
+                              (dropped-turns       . ,(length dropped-rev))
+                              (dirty-cone-nodes    . ,dirty-cone)
+                              (dirty-cone-dropped  . ,(length dirty-cone))
+                              (scc-acyclic         . ,(cdr (assq 'scc-acyclic after)))
+                              (chain-valid         . ,(cdr (assq 'chain-valid after)))
+                              (dag-merkle-root     . ,(cdr (assq 'dag-merkle-root after)))
+                              (active-turns        . ,(cdr (assq 'active-turns after)))
+                              (verified-cuts       . ,(cdr (assq 'verified-cuts after)))))))))))
                (else
                 (lp (cdr xs) (cons (car xs) dropped-rev)))))))))))
 
@@ -438,13 +445,10 @@
     misses-box: (box 0)))
 
 (def (proof-cache-stats cache)
-  (let ((mtx (.@ cache mtx)))
-    (mutex-lock! mtx)
-    (let ((res `((hits    . ,(unbox (.@ cache hits-box)))
-                 (misses  . ,(unbox (.@ cache misses-box)))
-                 (entries . ,(hash-length (.@ cache tbl))))))
-      (mutex-unlock! mtx)
-      res)))
+  (with-owned-mutex-wait (.@ cache mtx)
+    `((hits    . ,(unbox (.@ cache hits-box)))
+      (misses  . ,(unbox (.@ cache misses-box)))
+      (entries . ,(hash-length (.@ cache tbl))))))
 
 (def (%derive-cert-from-verdict verdict)
   (let* ((ok? (and (pair? verdict) (let ((p (assq 'passed verdict))) (and p (cdr p)))))
@@ -470,12 +474,10 @@
            (mtx  (.@ cache mtx))
            (tbl  (.@ cache tbl))
            (hit  (and (not bypass-cache?)
-                      (begin
-                        (mutex-lock! mtx)
+                      (with-owned-mutex-wait mtx
                         (let ((v (hash-get tbl key)))
                           (when v
                             (set-box! (.@ cache hits-box) (+ (unbox (.@ cache hits-box)) 1)))
-                          (mutex-unlock! mtx)
                           v)))))
       (if hit
         `((passed         . ,(cdr (assq 'passed hit)))
@@ -493,11 +495,10 @@
                (rec  `((passed     . ,ok?)
                        (oracle-bin . ,obin)
                        (proof-cert . ,cert))))
-          (mutex-lock! mtx)
-          (set-box! (.@ cache misses-box) (+ (unbox (.@ cache misses-box)) 1))
-          (unless bypass-cache?
-            (hash-put! tbl key rec))
-          (mutex-unlock! mtx)
+          (with-owned-mutex-wait mtx
+            (set-box! (.@ cache misses-box) (+ (unbox (.@ cache misses-box)) 1))
+            (unless bypass-cache?
+              (hash-put! tbl key rec)))
           (if (pair? raw)
             (append raw `((cache-hit . #f) (proof-cert . ,cert)))
             `((passed . ,ok?) (subprocess . #f) (sysml-subprocs . 0) (cbmc-subprocs . 0)
@@ -514,44 +515,35 @@
   (and (list? k)
        (= (length k) 6)
        (string? (list-ref k 0))
-       (integer? (list-ref k 1))
-       (integer? (list-ref k 2))
-       (integer? (list-ref k 3))
-       (integer? (list-ref k 4))
-       (integer? (list-ref k 5))))
+       (exact-integer? (list-ref k 1)) (>= (list-ref k 1) 0)
+       (exact-integer? (list-ref k 2))
+       (exact-integer? (list-ref k 3)) (>= (list-ref k 3) 0)
+       (exact-integer? (list-ref k 4)) (>= (list-ref k 4) 0)
+       (exact-integer? (list-ref k 5)) (>= (list-ref k 5) 0)))
 
-(def %proof-tmp-mtx (make-mutex 'kont-proof-ledger-tmp))
-(def %proof-tmp-seq 0)
+(def %proof-tmp-seq-b (make-atomic-fxbox 0))
 
 (def (proof-cache-save-disk! cache path)
   ;; Atomically persists all content-addressed proof verdicts with per-entry AND
-  ;; whole-ledger FNV-1a cryptographic seals (PID + mutex seq `.tmp -> rename-file`).
+  ;; whole-ledger FNV-1a cryptographic seals (PID + lock-free atomic seq `.tmp -> rename-file`).
   (let* ((mtx (.@ cache mtx))
          (tbl (.@ cache tbl))
          (rows
-           (begin
-             (mutex-lock! mtx)
-             (let ((out (map (lambda (k)
-                               (let* ((rec  (hash-get tbl k))
-                                      (ok?  (cdr (assq 'passed rec)))
-                                      (obin (cdr (assq 'oracle-bin rec)))
-                                      (cert (cdr (assq 'proof-cert rec)))
-                                      (body (list k ok? obin cert))
-                                      (esl  (%sexp-seal body)))
-                                 (list body esl)))
-                             (hash-keys tbl))))
-               (mutex-unlock! mtx)
-               out))))
+           (with-owned-mutex-wait mtx
+             (map (lambda (k)
+                    (let* ((rec  (hash-get tbl k))
+                           (ok?  (cdr (assq 'passed rec)))
+                           (obin (cdr (assq 'oracle-bin rec)))
+                           (cert (cdr (assq 'proof-cert rec)))
+                           (body (list k ok? obin cert))
+                           (esl  (%sexp-seal body)))
+                      (list body esl)))
+                  (hash-keys tbl)))))
     (if (or (null? rows) (not (string? path)) (= (string-length path) 0))
       #f
       (let* ((payload (list 'kont-idwr-proof-ledger-v1 rows))
              (eseal   (%sexp-seal payload))
-             (seq     (begin
-                        (mutex-lock! %proof-tmp-mtx)
-                        (dynamic-wind
-                          (lambda () (void))
-                          (lambda () (set! %proof-tmp-seq (+ %proof-tmp-seq 1)) %proof-tmp-seq)
-                          (lambda () (mutex-unlock! %proof-tmp-mtx)))))
+             (seq     (fx+ (atomic-fxbox-fetch-add! %proof-tmp-seq-b 1 (memory-order relaxed)) 1))
              (tmp     (string-append path ".pl." (number->string (##os-getpid)) "." (number->string seq) ".tmp"))
              (renamed? #f))
         (try
@@ -568,8 +560,9 @@
           (envelope-seal . ,eseal))))))
 
 (def (proof-cache-load-disk! cache path)
-  ;; Fail-closed proof ledger reloader: verifies whole-ledger envelope FNV-1a seal
-  ;; AND every single entry's per-record FNV-1a seal before admitting into cache!
+  ;; Fail-closed proof ledger reloader (`RT-55a`): verifies whole-ledger envelope FNV-1a seal,
+  ;; every per-record FNV-1a seal, AND proof-carrying obligation soundness
+  ;; (`passed == #t` requires non-empty `proof-cert`, `nan == 0`, and `ple >= min-ple`).
   (with-catch
     (lambda (_e) #f)
     (lambda ()
@@ -591,25 +584,32 @@
                                     (list? (car r)) (= (length (car r)) 4)
                                     (integer? (cadr r))
                                     (= (cadr r) (%sexp-seal (car r)))
-                                    (%valid-proof-key? (list-ref (car r) 0))
-                                    (boolean? (list-ref (car r) 1))
-                                    (string? (list-ref (car r) 2))
-                                    (string? (list-ref (car r) 3))))
+                                    (let ((k    (list-ref (car r) 0))
+                                          (pass (list-ref (car r) 1))
+                                          (obin (list-ref (car r) 2))
+                                          (cert (list-ref (car r) 3)))
+                                      (and (%valid-proof-key? k)
+                                           (boolean? pass)
+                                           (string? obin)
+                                           (string? cert)
+                                           (or (not pass)
+                                               (and (> (string-length cert) 0)
+                                                    (= (list-ref k 5) 0)
+                                                    (>= (list-ref k 4) (list-ref k 1))))))))
                              rows)))
                 (if (not ok?)
                   #f
                   (let ((mtx (.@ cache mtx))
                         (tbl (.@ cache tbl)))
-                    (mutex-lock! mtx)
-                    (for-each
-                      (lambda (r)
-                        (let ((b (car r)))
-                          (hash-put! tbl (list-ref b 0)
-                            `((passed     . ,(list-ref b 1))
-                              (oracle-bin . ,(list-ref b 2))
-                              (proof-cert . ,(list-ref b 3))))))
-                      rows)
-                    (mutex-unlock! mtx)
+                    (with-owned-mutex-wait mtx
+                      (for-each
+                        (lambda (r)
+                          (let ((b (car r)))
+                            (hash-put! tbl (list-ref b 0)
+                              `((passed     . ,(list-ref b 1))
+                                (oracle-bin . ,(list-ref b 2))
+                                (proof-cert . ,(list-ref b 3))))))
+                        rows))
                     `((loaded         . #t)
                       (seal-verified  . #t)
                       (entries-loaded . ,(length rows))
@@ -631,12 +631,22 @@
   (if (or (not (pair? task-specs)) (null? task-specs))
     #f
     (let* ((spec-tbl (make-hash-table))
+           (dup-or-bad? #f)
            (ids      (map (lambda (s)
-                            (let ((id (cdr (assq 'id s))))
-                              (hash-put! spec-tbl id s)
+                            (let* ((ip (and (pair? s) (assq 'id s)))
+                                   (id (and ip (cdr ip)))
+                                   (wp (and (pair? s) (assq 'weight s)))
+                                   (w  (if wp (cdr wp) 1)))
+                              ;; RT-55b: Reject duplicate task IDs or non-finite weights fail-closed!
+                              (if (or (not id) (hash-key? spec-tbl id)
+                                      (not (real? w)) (not (finite? w)))
+                                (set! dup-or-bad? #t)
+                                (hash-put! spec-tbl id s))
                               id))
-                          task-specs))
-           (g0       (make-compact-graph
+                          task-specs)))
+      (if dup-or-bad?
+        #f
+        (let* ((g0       (make-compact-graph
                        ids
                        (lambda (id)
                          (let* ((s (hash-get spec-tbl id))
@@ -778,4 +788,4 @@
                     (lambda (dep-u)
                       (vector-set! rem-dep dep-u (- (vector-ref rem-dep dep-u) 1))))
                   (loop (cons (append s `((cp-weight . ,cp))) scheduled)
-                        mid sw+ (+ count 1)))))))))))
+                        mid sw+ (+ count 1)))))))))))))

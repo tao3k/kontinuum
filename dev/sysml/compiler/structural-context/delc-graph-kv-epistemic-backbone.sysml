@@ -916,6 +916,56 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             quotaRejectNegAtomicSignalSafe;
     }
 
+    requirement def CausalIrThinkMconeProofServingSpanRequirement {
+        doc /* Causal IR Kernel, Think-Stream Co-Processor, M-Cone Hole Actor Supervisor,
+             * Proof-Carrying Merkle Ledger, Unified EMMU Serving Firewall & Turn-Span
+             * SSE/Drafter Isolation Hardening (RT-52..RT-57):
+             * (1) RT-52: `reasoning/temporal-causality/causal-ir-kernel.ss` blocks DRed
+             *     derivation override of `'false` tombstones and empty-premise rules,
+             *     rejects non-finite resources & malformed distilled premises, fails closed
+             *     on inverted NL lifter intervals, preserves remaining `unknown-fact`
+             *     open assumptions, and eliminates all 19 raw mutexes.
+             * (2) RT-53: `reasoning/temporal-causality/think-stream.ss` serializes stream
+             *     state via `:std/sync/mutex-guard`, propagates C5/C7/C8 frontier/opaque/rewind
+             *     state into async `'probe-stream` and fallback deduction, blocks post-close
+             *     rewinds, and resets wedged `pending-state == 1` on probe failures.
+             * (3) RT-54: `server/actor-protocol/mcone-hole-actor.ss` validates hole ID
+             *     uniqueness/bounds and 4D lease vectors, separates `coalescer-info-b` from
+             *     `abort-reason-b`, drains active turns before symmetric ledger+backbone close,
+             *     rejects post-close turn spawns, and eliminates all 13 raw mutexes.
+             * (4) RT-55: `server/delimited-control/proof-ledger.ss` enforces proof-carrying
+             *     soundness (`cert != ""`, `nan == 0`, `ple >= min-ple`) on disk reload,
+             *     verifies post-rollback Merkle audit before claiming `rolled-back`, rejects
+             *     duplicate task IDs & non-finite weights, and eliminates all 6 raw mutexes.
+             * (5) RT-56: `server/http-plane/emmu-unified-serving-plane.ss` enforces per-tenant
+             *     causal firewall quarantine across `/unified-wave`, `/sessions/wave`, and
+             *     `/sessions/governed-wave`, requires strict JSON booleans on firewall reset,
+             *     bounds tenant tables (`<= 4096`), resets all 12 child planes, and eliminates
+             *     all 7 raw mutexes.
+             * (6) RT-57: `server/http-plane/turn-span-compiler.ss` isolates `sys-h == 0 && file-h == 0`
+             *     drafters from shared `key = 0`, serializes `LiveSseSpanEmitter` and blocks
+             *     post-`[DONE]` frames, rejects non-finite/negative temperature on R0 fast-path,
+             *     and eliminates all 6 raw mutexes. */
+    }
+
+    requirement <'REQ-DELC-23'> reqDelc23 : CausalIrThinkMconeProofServingSpanRequirement;
+
+    calc def CausalIrThinkMconeProofServingSpanSafe {
+        in causalIrTombstoneFiniteSafe : Boolean;
+        in thinkStreamFrontierNoWedgeSafe : Boolean;
+        in mconeHoleBoundsUnifiedCloseSafe : Boolean;
+        in proofLedgerAntiForgeRollbackSafe : Boolean;
+        in servingFirewallStrictBoolBoundedSafe : Boolean;
+        in turnSpanZeroKeyPostDoneTempSafe : Boolean;
+        return ok : Boolean =
+            causalIrTombstoneFiniteSafe and
+            thinkStreamFrontierNoWedgeSafe and
+            mconeHoleBoundsUnifiedCloseSafe and
+            proofLedgerAntiForgeRollbackSafe and
+            servingFirewallStrictBoolBoundedSafe and
+            turnSpanZeroKeyPostDoneTempSafe;
+    }
+
     // =========================================================================
     // Strict Positive + Adversarial Negative Audit Suite
     // =========================================================================
@@ -970,6 +1020,8 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             SingleAuthorityThreadSchedulerSafe(0, 0, true, true, true, true, true, true, true, 0, 0, 0, 0, 0, 4, 16, true);
         attribute p22BitemporalEvidenceLineageAuditMeshQuota : Boolean =
             BitemporalEvidenceLineageAuditMeshQuotaSafe(true, true, true, true, true, true);
+        attribute p23CausalIrThinkMconeProofServingSpan : Boolean =
+            CausalIrThinkMconeProofServingSpanSafe(true, true, true, true, true, true);
 
         // Adversarial negative witnesses (MUST REJECT 1D Radix, keyword hardcoding, & Red-Team exploits!)
         attribute n1Reject1DRadix : Boolean =
@@ -1064,6 +1116,10 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             not BitemporalEvidenceLineageAuditMeshQuotaSafe(false, false, false, true, true, true);
         attribute n46RejectAuditTailForgeMeshHijackOrNegQuota : Boolean =
             not BitemporalEvidenceLineageAuditMeshQuotaSafe(true, true, true, false, false, false);
+        attribute n47RejectTombstoneOverrideWedgeOrPartialMconeClose : Boolean =
+            not CausalIrThinkMconeProofServingSpanSafe(false, false, false, true, true, true);
+        attribute n48RejectForgedProofBypassFirewallOrZeroKeyLeak : Boolean =
+            not CausalIrThinkMconeProofServingSpanSafe(true, true, true, false, false, false);
 
         return passed : Boolean =
             p1GraphNoRadix and p2AstBridge and p3Superposition and p3DriftRepair and
@@ -1076,6 +1132,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             p18LazyOverclockGovernanceServing and p19SingleAuthorityDecodeSpeculative and
             p20GracefulDrainQuorumRollbackGuard and
             p21SingleAuthorityThreadScheduler and p22BitemporalEvidenceLineageAuditMeshQuota and
+            p23CausalIrThinkMconeProofServingSpan and
             n1Reject1DRadix and n2RejectFullCascadeFlush and n3RejectExcessBridge and
             n4RejectUnrepairedDrift and n5RejectNonZeroSymbolicFlops and
             n6RejectTokenExhaustZeroEntropy and n7RejectCrossTenantAlias and
@@ -1099,6 +1156,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             n40RejectTakeoverWipeOrCrossTenantHijack and n41RejectRollbackBypassOrUnsoundMconeVerifier and
             n42RejectParallelServerPoolOrRawMutex and n43RejectPoolUafResizeOrOrphanSpawnLeak and
             n44RejectPrematureIoReturnOrPostCloseFiberResume and
-            n45RejectCallbackDeadlockSpoofEndorseOrPoisonChamp and n46RejectAuditTailForgeMeshHijackOrNegQuota;
+            n45RejectCallbackDeadlockSpoofEndorseOrPoisonChamp and n46RejectAuditTailForgeMeshHijackOrNegQuota and
+            n47RejectTombstoneOverrideWedgeOrPartialMconeClose and n48RejectForgedProofBypassFirewallOrZeroKeyLeak;
     }
 }
