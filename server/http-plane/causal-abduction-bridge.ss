@@ -18,6 +18,10 @@
         :tao3k/kontinuum/reasoning/temporal-causality/causal-ir-kernel
         :tao3k/kontinuum/reasoning/temporal-causality/causal-dag-planner
         :tao3k/kontinuum/reasoning/temporal-causality/causal-abduction-loop
+        :tao3k/kontinuum/reasoning/temporal-causality/causal-cert-verifier
+        :tao3k/kontinuum/reasoning/evidence/store
+        :tao3k/kontinuum/reasoning/evidence/confidence-gradient
+        :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge
         :tao3k/kontinuum/server/http-plane/http-json)
 
 (export
@@ -25,7 +29,8 @@
   causal-ir-parse-belief-worlds
   causal-ir-parse-abduced-line
   causal-run-metal-abduction-ping-pong!
-  causal-ir-attach-lt2-meta!)
+  causal-ir-attach-lt2-meta!
+  causal-ir-attach-quality-certification!)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -219,9 +224,83 @@
                    (let-values (((txt ng) (decode-fn 36 stop-fn)))
                      (set! gtoks (fx+ gtoks ng))
                      (set! raw-lines (cons txt raw-lines))
-                     (causal-ir-parse-abduced-line txt vt)))))
+                     (let ((prop (causal-ir-parse-abduced-line txt vt)))
+                       (if (and (abduced-proposal? prop)
+                                (abduction-budget-verdict-budget-ok?
+                                  (causal-check-abduction-budget-and-minimality
+                                    w prop actions vt (make-default-physical-abduction-budget) egress-cap)))
+                         prop
+                         #f))))))
              max-rounds egress-cap)))
       (values rep (reverse raw-lines) ptoks saved gtoks (- (%now-ms) t0)))))
+
+(def %quality-lineage-mu (make-mutex 'kont-quality-lineage-sess))
+(def %quality-lineage-sess #f)
+
+(def (%get-quality-lineage-session!)
+  (mutex-lock! %quality-lineage-mu)
+  (unwind-protect
+    (begin
+      (unless %quality-lineage-sess
+        (set! %quality-lineage-sess (create-causal-lineage-session 8 3)))
+      %quality-lineage-sess)
+    (mutex-unlock! %quality-lineage-mu)))
+
+;; Attach Ceiling XXXIX Unified Quality Certification (`Independent PCC`,
+;; `Anti-Degeneracy Completeness & Pareto Ratio`, `Evidence Confidence Gradient
+;; Quarantine Promotion (proposer != endorser)`, and `Ascent Lineage DAG Oracle`)
+;; directly onto live serving responses (`cir-meta`).
+(def (causal-ir-attach-quality-certification! cir-meta (w : causal-world) (plan : causal-dag-plan)
+                                              (actions : :list) (vt : :fixnum)
+                                              (egress-cap : :real := 10.0)
+                                              (selected-id : :t := #f)
+                                              (model-name : :string := "OpenJEV-4B-Q4_0"))
+  (let* ((sess (%get-quality-lineage-session!))
+         (cert (causal-build-proof-certificate plan egress-cap))
+         (emitted (proof-certificate-emitted-ids cert))
+         (sel (or (and (symbol? selected-id) selected-id)
+                  (and (pair? emitted) (car emitted))))
+         (qdig (begin
+                 (mutex-lock! %quality-lineage-mu)
+                 (let ((n (fx+ (causal-lineage-session-qdig-seq sess) 1)))
+                   (causal-lineage-session-qdig-seq-set! sess n)
+                   (mutex-unlock! %quality-lineage-mu)
+                   n)))
+         (seal-rep (evidence-endorse-and-seal-pcc!
+                     (causal-lineage-session-estore sess)
+                     w actions cert qdig "causal-ir-serving-bridge"
+                     +PCC-INDEPENDENT-ENDORSER-ID+ '() model-name))
+         (pcc (pcc-evidence-seal-report-verdict seal-rep))
+         (audit (causal-audit-anti-degeneracy w actions vt emitted sel egress-cap))
+         (_ep (begin
+                (mutex-lock! %quality-lineage-mu)
+                (unwind-protect
+                  (causal-lineage-step-and-seal! sess 1 (fxmodulo qdig 40) #f)
+                  (mutex-unlock! %quality-lineage-mu))))
+         (lsum (begin
+                 (mutex-lock! %quality-lineage-mu)
+                 (unwind-protect
+                   (causal-lineage-session-summary sess)
+                   (mutex-unlock! %quality-lineage-mu)))))
+    (hash-put! cir-meta "quality_certification"
+      (hash ("pcc_valid" (pcc-verdict-valid? pcc))
+            ("pcc_sound_waves" (pcc-verdict-sound-waves? pcc))
+            ("pcc_complete_quotient" (pcc-verdict-complete-quotient? pcc))
+            ("pcc_verified_waves" (pcc-verdict-verified-waves pcc))
+            ("pcc_verified_unsat" (pcc-verdict-verified-unsat pcc))
+            ("pcc_endorser" (pcc-verdict-endorser-id pcc))
+            ("pcc_digest" (pcc-verdict-cert-digest pcc))
+            ("anti_degeneracy_exact" (anti-degeneracy-audit-exact-completeness? audit))
+            ("false_pruned_count" (anti-degeneracy-audit-false-pruned-count audit))
+            ("pareto_utility_ratio" (anti-degeneracy-audit-pareto-ratio audit))
+            ("utility_regret" (anti-degeneracy-audit-regret audit))
+            ("evidence_sealed" (pcc-evidence-seal-report-sealed? seal-rep))
+            ("evidence_promoted" (pcc-evidence-seal-report-promoted? seal-rep))
+            ("evidence_promotion_reason" (pcc-evidence-seal-report-reason seal-rep))
+            ("lineage_epoch" (hash-get lsum "lineage_epoch"))
+            ("lineage_sealed_milestones" (hash-get lsum "sealed_milestones"))
+            ("lineage_dead_reads" (hash-get lsum "dead_reads"))
+            ("lineage_ascent_dag_valid" (hash-get lsum "ascent_dag_valid"))))))
 
 ;; Attach Long-Thinking 2.0 telemetry (Telemetry Short-Circuit, Belief Lattice,
 ;; Abduction Ping-Pong, and Proof-AST CNL mode) into `cir-meta`.

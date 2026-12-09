@@ -435,9 +435,10 @@
                     (hash-put! fresh (list (car k) (cdr k) t) 0)))))
             cw.facts)))
       instants)
-    ;; Iterative semi-naive closure up to finite monotone rank bound
-    (let lp ((rank 1) (changed? #t))
-      (when (and changed? (fx<= rank 64))
+    ;; Iterative semi-naive closure up to exact rule-set completeness bound (`|rules| + 1`)
+    (let ((max-rank (fxmax 64 (fx+ (length cw.derivation-rules) 1))))
+      (let lp ((rank 1) (changed? #t))
+        (when (and changed? (fx<= rank max-rank))
         (let ((next-changed? #f))
           (for-each
             (lambda (t)
@@ -457,7 +458,7 @@
                           (set! next-changed? #t))))))
                 cw.derivation-rules))
             instants)
-          (lp (fx+ rank 1) next-changed?))))
+          (lp (fx+ rank 1) next-changed?)))))
     (set! cw.slice-bounds bounds)
     (set! cw.derived-cache fresh)
     (set! cw.dred-recomputes (fx+ cw.dred-recomputes 1))

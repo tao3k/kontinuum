@@ -12,6 +12,7 @@
         "causal-ir-kernel.ss"
         "causal-dag-planner.ss"
         "causal-abduction-loop.ss"
+        "causal-cert-verifier.ss"
         "expert-trigger.ss"
         "think-deduction.ss"
         "think-stream.ss"
@@ -22,6 +23,7 @@
         (import: "causal-ir-kernel.ss")
         (import: "causal-dag-planner.ss")
         (import: "causal-abduction-loop.ss")
+        (import: "causal-cert-verifier.ss")
         (import: "expert-trigger.ss")
         (import: "think-deduction.ss")
         (import: "think-stream.ss")

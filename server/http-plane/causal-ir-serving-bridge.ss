@@ -731,6 +731,12 @@
                              ""))
                 (hash-put! cir-meta "residual_probs" residual-probs))
               (causal-ir-attach-lt2-meta! cir-meta lifter-sc? render-mode belief-rep abduct-rep abduct-raw abduct-ms abduct-saved)
+              (causal-ir-attach-quality-certification!
+                cir-meta w plan actions vt egress-cap
+                (and (residual-selection? residual-sel)
+                     (causal-action? (residual-selection-action residual-sel))
+                     (causal-action-id (residual-selection-action residual-sel)))
+                model-name)
               (let ((kont (hash ("causal_ir" cir-meta)))
                     (usage (hash ("prompt_tokens" ptoks)
                                  ("completion_tokens" gtoks)

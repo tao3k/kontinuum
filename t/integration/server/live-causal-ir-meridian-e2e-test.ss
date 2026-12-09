@@ -442,9 +442,19 @@
                       (check (hash-get m "gpu_invoked") => #f)
                       (check (hash-get m "render_mode") => "proof-ast")
                       (check (hash-get m "waves") => (list (list "read-only-circuit-breaker" "eu-west-gdpr-analytics")))
-                      (displayln (format "[Test8 Short-Circuit + Zero-GPU Proof-AST CNL SSE] rtt_ms=%a ir_ms=%a render_ms=%a gpu=%a short_circuited=%a"
-                                         ms8 (hash-get m "causal_ir_ms") (hash-get m "render_ms")
-                                         (hash-get m "gpu_invoked") (hash-get m "lifter_short_circuited")))
+                      (let ((qc (hash-get m "quality_certification")))
+                        (check (hash-table? qc) => #t)
+                        (check (hash-get qc "pcc_valid") => #t)
+                        (check (hash-get qc "pcc_complete_quotient") => #t)
+                        (check (hash-get qc "false_pruned_count") => 0)
+                        (check (hash-get qc "evidence_promoted") => #t)
+                        (check (hash-get qc "pcc_endorser") => "independent-pcc-verifier")
+                        (check (hash-get qc "lineage_dead_reads") => 0)
+                        (check (hash-get qc "lineage_ascent_dag_valid") => #t)
+                        (displayln (format "[Test8 Short-Circuit + Zero-GPU Proof-AST CNL + PCC/Evidence/Lineage] rtt_ms=%a ir_ms=%a render_ms=%a pcc=%a ev_promoted=%a dag=%a epoch=%a"
+                                           ms8 (hash-get m "causal_ir_ms") (hash-get m "render_ms")
+                                           (hash-get qc "pcc_valid") (hash-get qc "evidence_promoted")
+                                           (hash-get qc "lineage_ascent_dag_valid") (hash-get qc "lineage_epoch"))))
                       (displayln txt8)))
 
                   ;; ----------------------------------------------------------
@@ -510,7 +520,16 @@
                       (check (hash-get m "gpu_invoked") => #t)
                       (check (hash-get m "abduction_status") => "breakthrough-certified")
                       (check (fx> (hash-get m "abduction_prefix_saved") 0) => #t)
-                      (check (fx>= (length (hash-get m "abduction_waves")) 1) => #t)))
+                      (check (fx>= (length (hash-get m "abduction_waves")) 1) => #t)
+                      (let ((qc (hash-get m "quality_certification")))
+                        (check (hash-table? qc) => #t)
+                        (check (hash-get qc "pcc_valid") => #t)
+                        (check (hash-get qc "evidence_promoted") => #t)
+                        (check (hash-get qc "lineage_ascent_dag_valid") => #t)
+                        (displayln (format "[Test10 QualityCert] pcc=%a false_pruned=%a ev_promoted=%a lineage_milestones=%a dag=%a"
+                                           (hash-get qc "pcc_valid") (hash-get qc "false_pruned_count")
+                                           (hash-get qc "evidence_promoted") (hash-get qc "lineage_sealed_milestones")
+                                           (hash-get qc "lineage_ascent_dag_valid"))))))
 
                   ;; Confirm strictly 0 weight reloads across the entire 11-test run!
                   (let-values (((stm bodym _msm) (live-http-request-json target "GET" "/metrics" #f)))

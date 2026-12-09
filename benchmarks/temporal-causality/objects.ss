@@ -13,13 +13,15 @@
         (only-in :clan/poo/type element?)
         :tao3k/kontinuum/std/testing/live-suite-contract
         :tao3k/kontinuum/std/testing/live-suite-runner
-        "types.ss")
+        "types.ss"
+        "complexity-ladder.ss")
 
 (export
   +temporal-causality-fixture-dir+
   TemporalCausalityLiveSuite.
   derive-temporal-causality-suite
-  list-temporal-causality-case-ids)
+  list-temporal-causality-case-ids
+  (import: "complexity-ladder.ss"))
 
 (def +temporal-causality-fixture-dir+
   "benchmarks/temporal-causality/fixtures/live-openai-temporal-causality")

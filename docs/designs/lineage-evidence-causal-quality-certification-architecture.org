@@ -1,0 +1,55 @@
+#+TITLE: Ceiling XXXIX: Unified Lineage, Evidence Confidence Gradients & Complexity-Scaled Quality Certification
+#+AUTHOR: Kontinuum Engineering
+#+DATE: 2026-12-09
+#+OPTIONS: toc:3 num:t
+
+* Executive Summary
+
+This architecture unifies Kontinuum's three ~Reasoning~ pillars (~Reasoning.temporal-causality~,
+~Reasoning.evidence~, and ~Reasoning.lineage~) with an independent Proof-Carrying Certificate
+(PCC) verifier and a parameterized Complexity Scaling Ladder (~C1..C4~) to mathematically
+certify *both* hard correctness and non-degrading reasoning quality as problem complexity scales.
+
+* Architectural Requirements (REQ-LECQC-1 .. REQ-LECQC-7)
+
+- *REQ-LECQC-1 (Independent Proof-Carrying Correctness)*: Every emitted Causal DAG plan
+  carries a ~ProofCert~ verified by a zero-search, solver-independent verifier
+  (~causal-cert-verifier.ss~) checking both positive wave feasibility (valid-time preconditions,
+  resource floors, joint egress caps) and negative Minimal Unsat Core witnesses for every
+  pruned action.
+- *REQ-LECQC-2 (Anti-Degeneracy Exact Completeness & Utility Regret)*: The system MUST NOT
+  achieve vacuous 100% soundness via trivial fail-closed refusal. Exact completeness requires
+  zero false-pruning against the exact feasible set, positive Expected Value of Information
+  (~VoI > 0~) for emitted disambiguation probes, and bounded Pareto utility regret.
+- *REQ-LECQC-3 (Evidence-Owned Confidence Gradients & Conservative Epistemic Lifting)*:
+  Confidence gradients (~credence_bp~, ~gradient_bp~, ~margin_bp~, ~modality~, ~origin_trust~,
+  ~memory_tier~, ~open_defeaters~, and upstream ASCENT Dusa ~evidence-assess-calibration~)
+  live first-class inside ~Reasoning.evidence~ (~confidence-gradient.ss~). Whenever margin
+  falls below the collapse threshold or defeaters/calibration fail, argmax collapse is forbidden
+  and the slot MUST lift to ~kUnknown~ or a Dusa multi-world Belief Lattice.
+- *REQ-LECQC-4 (Quarantine Promotion & Self-Endorsement Impossibility)*: Verified ~ProofCert~
+  artifacts seal into ~EvidenceStore~ with 4-tuple provenance seals; promotion from
+  ~quarantined~ to ~recallable~ requires ~proposer != endorser~ (independent PCC verifier)
+  and zero open defeaters.
+- *REQ-LECQC-5 (Bidirectional Round-Trip Semantic Grounding Gate)*: Extracted IR facts are
+  audited against authoritative ~rank-3~ Evidence anchors and deterministic numeric/polarity
+  bounds in source NL before commit; polarity flips or dropped bounds block commit and escalate
+  to multi-world disambiguation.
+- *REQ-LECQC-6 (Lineage-Governed Branching, Confidence Decay & Multi-Round Lyapunov Abduction)*:
+  Multi-world belief splits and multi-round Counterfactual Abduction Ping-Pong execute inside
+  ~Reasoning.lineage~ (~causal-lineage-bridge.ss~) backed by ~long-horizon-resumable-coordinator~
+  and ~ascent-verify-lineage-dag~. Unverified speculative depth strictly decays confidence;
+  abduced proposals MUST satisfy physical feasibility budgets (anti-god-mode), causal minimality,
+  and strict Lyapunov Unsat-Core shrinkage (~|Core_{r+1}| < |Core_r|~) or undergo 0-byte
+  Lineage dead-branch excision.
+- *REQ-LECQC-7 (100-Step Zero-Degradation & Complexity Ladder C1..C4)*: Verified milestones seal
+  in lock-step across Lineage/Ascent/Evolution epochs (resetting sub-horizon drift to 0 with
+  ~dead_reads == 0~), empirically validated across procedural complexity axes ~C1~ (horizon depth),
+  ~C2~ (concurrency/slack phase transition), ~C3~ (100-step epistemic entropy + poisoning), and
+  ~C4~ (multi-round composite abduction).
+
+* Formal Verification Artifacts
+
+- SysML v2: ~dev/sysml/compiler/structural-context/lineage-evidence-causal-quality-certification.sysml~
+- Lean 4:   ~dev/proofs/lean/LineageEvidenceCausalQualityCertificationSafety.lean~
+- Quint:    ~dev/proofs/quint/lineage_evidence_causal_quality_spec.qnt~
