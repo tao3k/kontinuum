@@ -115,11 +115,12 @@
   final: #t
   id: tao3k/kontinuum#post-bandwidth-telemetry)
 
-;; Ceiling IX: Margin-Certified Depth-Adaptive Early-Exit Gate (`REQ-MCDE-1..4`).
-;; Certifies early exit at `layer < total-layers` strictly iff:
-;;   1. `logit-top - logit-second > 2 * rem-perturb-bound` (`0` argmax flips!),
-;;   2. Recurrent sync barrier satisfied (`not has-recurrent?` OR `layer >= min-sync-layer` OR `tail-rec-delta == 0`),
-;;   3. Check overhead `<= 40 us` and slice budget `<= 1500 us`.
+;; Margin-Certified Depth-Adaptive Early-Exit Gate (`REQ-MCDE-1..4`, `REQ-FDEVC-3`).
+;; Certifies early exit at `0 < layer < total-layers` strictly iff:
+;;   1. `logit-top`, `logit-second`, `rem-perturb-bound` are finite and `rem-perturb-bound >= 0.0`,
+;;   2. `logit-top - logit-second > 2 * rem-perturb-bound` (`0` argmax flips!),
+;;   3. Recurrent sync barrier satisfied (`not has-recurrent?` OR `layer >= min-sync-layer` OR `tail-rec-delta == 0`),
+;;   4. Check overhead `0 <= check-overhead-us <= 40` and slice budget `0 < slice-us <= 1500`.
 (def (margin-certified-depth-exit-admissible? (layer : :fixnum)
                                               (total-layers : :fixnum)
                                               (logit-top : :flonum)
@@ -130,16 +131,22 @@
                                               (tail-recurrent-delta : :fixnum := 0)
                                               (check-overhead-us : :fixnum := 15)
                                               (slice-us : :fixnum := 1200)) => :boolean
-  (let ((margin-ok? (eq? (margin-safe-attention-certify logit-top logit-second rem-perturb-bound)
-                         'skip-safe))
+  (let ((finite-ok? (and (flfinite? logit-top)
+                         (flfinite? logit-second)
+                         (flfinite? rem-perturb-bound)
+                         (fl>= rem-perturb-bound 0.0)))
         (rec-ok?    (or (not has-recurrent?)
                         (fx>= layer min-recurrent-sync-layer)
                         (fx= tail-recurrent-delta 0))))
-    (and (fx> layer 0)
+    (and finite-ok?
+         (fx> layer 0)
          (fx< layer total-layers)
-         margin-ok?
+         (eq? (margin-safe-attention-certify logit-top logit-second rem-perturb-bound)
+              'skip-safe)
          rec-ok?
+         (fx>= check-overhead-us 0)
          (fx<= check-overhead-us 40)
+         (fx> slice-us 0)
          (fx<= slice-us +vsync-slice-max-us+))))
 
 (def (%now-ms) (fl* 1000.0 (time->seconds (current-time))))

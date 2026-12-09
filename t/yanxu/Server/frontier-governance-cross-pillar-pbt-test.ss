@@ -259,11 +259,11 @@
           (check (pipeline-outcome-terminal-stage out-blk) => 'live-frontier-governance-guard))
         ;; Tracked CLOS-MOP engine specialization and capabilities check
         (check (.@ FrontierGovernanceEngine. zero-ffi?) => #t)
-        (check (.@ FrontierGovernanceEngine. backed-engines) => 8)
+        (check (.@ FrontierGovernanceEngine. backed-engines) => 9)
         (let ((caps (engine-capabilities FrontierGovernanceEngine.))
               (pb   (engine-specialize FrontierGovernanceEngine. PostBandwidthServingRegime.))
               (cn   (engine-specialize FrontierGovernanceEngine. ColdNoveltyServingRegime.)))
           (check (and (memq 'epistemic-silicon-joint-synthesis-fence caps) #t) => #t)
           (check (and (memq 'bijective-semantic-residual-transport caps) #t) => #t)
-          (check (cdr (assq 'mode pb)) => 'full-eight-engine-still-slab-frontier)
+          (check (cdr (assq 'mode pb)) => 'full-nine-engine-still-slab-frontier)
           (check (cdr (assq 'mode cn)) => 'cold-novelty-fast-bypass-with-depth-exit))))))

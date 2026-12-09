@@ -4,9 +4,9 @@
 ;;;
 ;;; Namespace: :tao3k/kontinuum/server/epistemic-plane/frontier-governance-core
 ;;; Feature:   Core Still-Slab / Still-Bitset `frontier-governance-coord` state,
-;;;            zero-closure `unwind-protect` locking, wait-free triple-epoch
-;;;            readers, exact-once atomic shutdown freeze, eight-engine live
-;;;            invariant audit, and collision-free direct/overflow motif routing.
+;;;            zero-closure `unwind-protect` locking, wait-free epoch readers,
+;;;            exact-once atomic shutdown freeze, nine-engine live invariant
+;;;            audit, and collision-free direct/overflow motif routing.
 ;;;
 ;;; Strictly ZERO C/FFI imports, ZERO `Any`, ZERO spin-wait loops.
 
@@ -18,7 +18,8 @@
         :tao3k/kontinuum/std/algorithms/byzantine-epistemic-mesh
         :tao3k/kontinuum/std/algorithms/self-evolving-verifier
         :tao3k/kontinuum/std/algorithms/epistemic-silicon-synthesis
-        :tao3k/kontinuum/std/algorithms/semantic-residual-transport)
+        :tao3k/kontinuum/std/algorithms/semantic-residual-transport
+        :tao3k/kontinuum/std/algorithms/margin-certified-depth-exit)
 
 (export
   +frontier-direct-motif-cap+
@@ -39,6 +40,7 @@
   frontier-graph-epoch
   frontier-rewind-epoch
   frontier-godelian-epoch
+  frontier-mcde-profile-epoch
   frontier-governance-epochs
   frontier-governance-all-engines-safe?
   %frontier-lookup-motif-slot)
@@ -71,6 +73,7 @@
    (rewind-epoch-b        : :t)
    (godelian-epoch-b      : :t)
    (foreign-rev-epoch-b   : :t)
+   (mcde-profile-epoch-b  : :t)
    ;; Governance ceilings and masks
    (host-cap-ceiling      : :fixnum)
    (root-tcb-mask         : :fixnum)
@@ -81,7 +84,7 @@
    (cert-graph-epoch      : :fixnum)
    (cert-rewind-epoch     : :fixnum)
    (cert-godelian-epoch   : :fixnum)
-   ;; Eight verified Still-Slab / Still-Bitset `Std.Algorithms` engines
+   ;; Nine verified Still-Slab / Still-Bitset `Std.Algorithms` engines
    (gdm-engine            : graph-diff-morphism)
    (rec-engine            : reversible-slab)
    (cccr-engine           : cccr-store)
@@ -90,6 +93,7 @@
    (sev-engine            : sev-store)
    (esjs-engine           : esjs-store)
    (srt-engine            : srt-store)
+   (mcde-engine           : mcde-store)
    ;; Zero-GC still open-addressed exact-key overflow table for motif-key outside [0, 2047]
    (unsat-overflow-keys   : :s64vector)
    (unsat-count-b         : :t)
@@ -110,6 +114,7 @@
    (antidos-dropped       : :t)
    (reward-hacks-blk      : :t)
    (depth-exits-cert      : :t)
+   (depth-exit-blocks     : :t)
    (silicon-certified     : :t)
    (silicon-executed      : :t)
    (stale-silicon-blk     : :t)
@@ -139,6 +144,7 @@
          (sev        (sev-store-create 64 1))
          (esjs       (esjs-store-create 64))
          (srt        (srt-store-create 64 64))
+         (mcde       (mcde-store-create))
          (ovf-keys   (##still-copy (make-s64vector +frontier-direct-motif-cap+ 0))))
     (sev-seed-root-word! sev 0 safe-root)
     (when (fx= init-fast 1)
@@ -151,12 +157,13 @@
       (make-atomic-fxbox 1)
       (make-atomic-fxbox 1)
       (make-atomic-fxbox 1)
+      (make-atomic-fxbox 1)
       safe-cap
       safe-root
       (make-atomic-fxbox init-fast)
       (make-atomic-fxbox 0)
       #f 0 0 0
-      gdm rec cccr cbank mesh sev esjs srt
+      gdm rec cccr cbank mesh sev esjs srt mcde
       ovf-keys
       (make-atomic-fxbox 0)
       (make-atomic-fxbox 0)
@@ -167,7 +174,7 @@
       (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
       (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
       (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0))))
+      (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
 
 (def (frontier-governance-closed? (coord : frontier-governance-coord)) => :boolean
   (fx= (atomic-fxbox-ref (frontier-governance-coord-closed-b coord) (memory-order acquire)) 1))
@@ -194,6 +201,9 @@
 (def (frontier-godelian-epoch (coord : frontier-governance-coord)) => :fixnum
   (atomic-fxbox-ref (frontier-governance-coord-godelian-epoch-b coord) (memory-order acquire)))
 
+(def (frontier-mcde-profile-epoch (coord : frontier-governance-coord)) => :fixnum
+  (atomic-fxbox-ref (frontier-governance-coord-mcde-profile-epoch-b coord) (memory-order acquire)))
+
 ;; Wait-free snapshot of live cross-pillar epochs:
 ;; (values graph-epoch rewind-epoch godelian-epoch foreign-rev-epoch)
 (def (frontier-governance-epochs (coord : frontier-governance-coord))
@@ -203,7 +213,7 @@
     (frontier-godelian-epoch coord)
     (atomic-fxbox-ref (frontier-governance-coord-foreign-rev-epoch-b coord) (memory-order acquire))))
 
-;; Live health audit verifying all eight Still-Slab / Still-Bitset engines + TCB subset invariant.
+;; Live health audit verifying all nine Still-Slab / Still-Bitset engines + TCB subset invariant.
 (def (frontier-governance-all-engines-safe? (coord : frontier-governance-coord)) => :boolean
   (let* ((fast (atomic-fxbox-ref (frontier-governance-coord-fast-oracle-mask-b coord) (memory-order acquire)))
          (root (frontier-governance-coord-root-tcb-mask coord)))
@@ -216,7 +226,8 @@
          (byzantine-mesh-safe? (frontier-governance-coord-mesh-engine coord))
          (sev-safe? (frontier-governance-coord-sev-engine coord))
          (esjs-safe? (frontier-governance-coord-esjs-engine coord))
-         (srt-safe? (frontier-governance-coord-srt-engine coord)))))
+         (srt-safe? (frontier-governance-coord-srt-engine coord))
+         (mcde-safe? (frontier-governance-coord-mcde-engine coord)))))
 
 ;; Resolve motif-key into a collision-free slot in `cccr-store`.
 ;; Keys in [0, 2047] direct-map 1-to-1; out-of-range keys probe still `unsat-overflow-keys`

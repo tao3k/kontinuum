@@ -5,7 +5,8 @@
 ;;; Namespace: :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-bridge-telemetry
 ;;; Feature:   Live `/health` readiness summary and `/metrics` JSON telemetry
 ;;;            aggregator for `post-bandwidth-live-bridge`, unifying serving
-;;;            plane, eight-engine frontier governance, probationary distiller,
+;;;            plane, nine-engine frontier governance (including Still-Slab MCDE
+;;;            depth-exit), lock-safe VSync wave guard, probationary distiller,
 ;;;            world-drift, coherent lease, config fence, and tool-effect health.
 ;;;
 ;;; Strictly ZERO direct C/FFI imports.
@@ -15,6 +16,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/byte-dfa
         :tao3k/kontinuum/server/scheduler-plane/epistemic-frame-scheduler
         :tao3k/kontinuum/server/epistemic-plane/frontier-governance
+        :tao3k/kontinuum/server/epistemic-plane/vsync-wave-guard
         :tao3k/kontinuum/server/epistemic-plane/short-circuit-serving
         :tao3k/kontinuum/server/epistemic-plane/probationary-distiller
         :tao3k/kontinuum/reasoning/lineage/long-horizon-coordinator
@@ -125,8 +127,16 @@
         ("frontier_all_engines_safe" (frontier-governance-all-engines-safe? fg))
         ("frontier_rewind_epoch" (frontier-rewind-epoch fg))
         ("frontier_godelian_epoch" (frontier-godelian-epoch fg))
-        ("frontier_silicon_executions" (al gtel 'silicon-executions 0))
-        ("frontier_residual_admits" (al gtel 'residual-admits 0))
+        ("frontier_mcde_profile_epoch" (frontier-mcde-profile-epoch fg))
+        ("frontier_mcde_early_exits" (al gtel 'mcde-early-exits 0))
+        ("frontier_mcde_saved_layers" (al gtel 'mcde-saved-layers 0))
+        ("frontier_mcde_saved_bytes" (al gtel 'mcde-saved-bytes 0))
+        ("frontier_mcde_saved_us" (al gtel 'mcde-saved-us 0))
+        ("frontier_depth_exit_blocks" (al gtel 'depth-exit-blocks 0))
+        ("frontier_silicon_executions" (al gtel 'silicon-executed 0))
+        ("frontier_residual_admits" (al gtel 'residuals-admitted 0))
+        ("vsync_ui_headroom_us" (vsync-pre-wave-ui-headroom-us (default-vsync-pre-wave-guard)))
+        ("vsync_closed" (vsync-pre-wave-closed? (default-vsync-pre-wave-guard)))
         ("long_horizon_epoch" lh-ep) ("long_horizon_steps" lh-st) ("long_horizon_peak_drift" lh-dr)
         ("long_horizon_peak_bytes" lh-by) ("defect_m6_blocked" lh-m6) ("defect_m7_rejected" lh-m7)
         ("resumable_milestones" rr-dur) ("resumable_active_bytes" rr-by)

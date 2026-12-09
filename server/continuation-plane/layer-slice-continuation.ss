@@ -55,6 +55,7 @@
         run-cooperative-hot-cold-wave!
         live-slice-fiber-min-parked-epoch
         layer-slice-certify-early-exit?
+        layer-slice-certify-mcde-early-exit!
         reset-layer-slice-continuation-metrics!
         layer-slice-continuation-metrics)
 
@@ -130,10 +131,17 @@
         ("rolling_cold_layers_live"  (memory-governor-rolling-cold-layers))
         ("stratum_early_exit_probes" (cdr (assq 'probes (stratum-early-exit-telemetry))))
         ("stratum_early_exits"       (cdr (assq 'certified-exits (stratum-early-exit-telemetry))))
-        ("stratum_recurrent_blocks"  (cdr (assq 'recurrent-barrier-blocks (stratum-early-exit-telemetry))))))
+        ("stratum_recurrent_blocks"  (cdr (assq 'recurrent-barrier-blocks (stratum-early-exit-telemetry))))
+        ("stratum_saved_layers"      (cdr (assq 'saved-layers (stratum-early-exit-telemetry))))
+        ("mcde_early_exits"          (cdr (assq 'mcde-early-exits (stratum-early-exit-telemetry))))
+        ("mcde_saved_layers"         (cdr (assq 'mcde-saved-layers (stratum-early-exit-telemetry))))
+        ("mcde_saved_bytes"          (cdr (assq 'mcde-saved-bytes (stratum-early-exit-telemetry))))
+        ("mcde_saved_us"             (cdr (assq 'mcde-saved-us (stratum-early-exit-telemetry))))
+        ("mcde_safe"                 (cdr (assq 'mcde-safe? (stratum-early-exit-telemetry))))))
 
 ;; Margin-certified depth-adaptive stratum early-exit gate (`margin > 2 * remBound`,
-;; recurrent sync barrier, `<= 40 us` check overhead, `<= 1500 us` VSync slice bound).
+;; recurrent sync barrier, `0 <= check-overhead-us <= 40`, `0 < slice-us <= 1500`,
+;; optional frontier shutdown & motif fencing).
 (def (layer-slice-certify-early-exit? (layer : :fixnum)
                                       (total-layers : :fixnum)
                                       (top1-logit : :flonum)
@@ -142,10 +150,24 @@
                                       (recurrent? : :boolean)
                                       (recurrent-sync-layer : :fixnum)
                                       (check-overhead-us : :fixnum := 15)
-                                      (slice-us : :fixnum := 1200)) => :boolean
+                                      (slice-us : :fixnum := 1200)
+                                      (frontier #f)
+                                      (motif-key : :fixnum := -1)) => :boolean
   (stratum-margin-certified-early-exit?
     layer total-layers top1-logit top2-logit rem-lipschitz-bound
-    recurrent? recurrent-sync-layer check-overhead-us slice-us))
+    recurrent? recurrent-sync-layer check-overhead-us slice-us frontier motif-key))
+
+;; Direct Still-Slab `mcde-store` certification for live layer-slice continuations,
+;; optionally fenced by `frontier-governance-coord` shutdown & motif refutation.
+(def (layer-slice-certify-mcde-early-exit! (layer : :fixnum)
+                                           (z-top : :fixnum)
+                                           (z-second : :fixnum)
+                                           (check-us : :fixnum := 15)
+                                           (slice-us : :fixnum := 1200)
+                                           (frontier #f)
+                                           (motif-key : :fixnum := -1))
+  (stratum-certify-depth-exit-slab!
+    layer z-top z-second check-us slice-us frontier motif-key))
 
 ;;; =========================================================================
 ;;; 2. Pure Declarative Multi-Segment Slice Plan Compiler

@@ -4,12 +4,14 @@
 ;;;
 ;;; Namespace: :tao3k/kontinuum/server/epistemic-plane/frontier-governance
 ;;; Feature: Unified Post-Bandwidth Live Epistemic Frontier Governance Coordinator
-;;;          wiring all eight verified Still-Slab / Still-Bitset `Std.Algorithms`
-;;;          engines into `Server.epistemic-plane` with triple-epoch causal-rewind
-;;;          and Sovereign Godelian fencing, zero-GC Unsat-Core refutation with
-;;;          unlocked lineage-pool quarantine, bounds-safe depth-adaptive early
-;;;          exit, zero-closure `unwind-protect` locking, exact-once atomic
-;;;          shutdown freeze, and tracked CLOS-MOP engine specialization.
+;;;          wiring all nine verified Still-Slab / Still-Bitset `Std.Algorithms`
+;;;          engines (including `margin-certified-depth-exit`) into
+;;;          `Server.epistemic-plane` with triple-epoch causal-rewind and
+;;;          Sovereign Godelian fencing, zero-GC Unsat-Core refutation with
+;;;          unlocked lineage-pool quarantine, Still-Slab depth-adaptive early
+;;;          exit coupled to SEV/ESJS/SRT, zero-closure `unwind-protect` locking,
+;;;          exact-once atomic shutdown freeze, and tracked CLOS-MOP engine
+;;;          specialization.
 ;;;
 ;;; Strictly ZERO C/FFI imports, ZERO `Any`, ZERO spin-wait loops.
 
@@ -26,9 +28,11 @@
         :tao3k/kontinuum/std/algorithms/self-evolving-verifier
         :tao3k/kontinuum/std/algorithms/epistemic-silicon-synthesis
         :tao3k/kontinuum/std/algorithms/semantic-residual-transport
+        :tao3k/kontinuum/std/algorithms/margin-certified-depth-exit
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/std/algorithms/interval-pruner
-        "frontier-governance-core.ss")
+        "frontier-governance-core.ss"
+        "frontier-governance-depth-exit.ss")
 
 (export
   (struct-out frontier-governance-coord)
@@ -38,8 +42,15 @@
   frontier-graph-epoch
   frontier-rewind-epoch
   frontier-godelian-epoch
+  frontier-mcde-profile-epoch
   frontier-governance-epochs
   frontier-governance-all-engines-safe?
+  frontier-certify-depth-exit-slab!
+  frontier-certify-depth-exit-via-sev!
+  frontier-depth-exit-and-fuse-silicon!
+  frontier-depth-exit-and-pack-residual!
+  frontier-calibrate-depth-profile!
+  frontier-depth-exit-telemetry
   frontier-commit-graph-diff-wave!
   frontier-rewind-causal-cone!
   frontier-fence-rewind-epoch!
@@ -513,47 +524,55 @@
           (atomic-fxbox-fetch-add! (frontier-governance-coord-stale-residual-blk coord) 1)
           'reject-stale-residual-epoch)))))
 
-;; 10. Wait-Free Telemetry Snapshot across all unified pillars
+;; 10. Wait-Free Telemetry Snapshot across all nine unified frontier engines
 (def (frontier-governance-telemetry (coord : frontier-governance-coord)) => :list
   (let-values (((gep rep ggep frep) (frontier-governance-epochs coord)))
-    (list
-      (cons 'live-graph-epoch       gep)
-      (cons 'causal-rewind-epoch    rep)
-      (cons 'godelian-root-epoch    ggep)
-      (cons 'foreign-rev-epoch      frep)
-      (cons 'closed?                (frontier-governance-closed? coord))
-      (cons 'all-engines-safe?      (frontier-governance-all-engines-safe? coord))
-      (cons 'crdt-verified-mask     (atomic-fxbox-ref (frontier-governance-coord-crdt-verified-mask-b coord) (memory-order acquire)))
-      (cons 'fast-oracle-mask       (atomic-fxbox-ref (frontier-governance-coord-fast-oracle-mask-b coord) (memory-order acquire)))
-      (cons 'root-tcb-mask          (frontier-governance-coord-root-tcb-mask coord))
-      (cons 'unsat-core-size        (atomic-fxbox-ref (frontier-governance-coord-unsat-count-b coord) (memory-order acquire)))
-      (cons 'waves-committed        (atomic-fxbox-ref (frontier-governance-coord-waves-committed coord)))
-      (cons 'waves-rejected         (atomic-fxbox-ref (frontier-governance-coord-waves-rejected coord)))
-      (cons 'cones-rewound          (atomic-fxbox-ref (frontier-governance-coord-cones-rewound coord)))
-      (cons 'motifs-refuted         (atomic-fxbox-ref (frontier-governance-coord-motifs-refuted coord)))
-      (cons 'unsat-cache-blocks     (atomic-fxbox-ref (frontier-governance-coord-unsat-cache-blocks coord)))
-      (cons 'censorship-blocked     (atomic-fxbox-ref (frontier-governance-coord-censorship-blocked coord)))
-      (cons 'cartridges-l0          (atomic-fxbox-ref (frontier-governance-coord-cartridges-l0 coord)))
-      (cons 'cartridges-prob        (atomic-fxbox-ref (frontier-governance-coord-cartridges-prob coord)))
-      (cons 'cartridges-rej         (atomic-fxbox-ref (frontier-governance-coord-cartridges-rej coord)))
-      (cons 'byzantine-merged       (atomic-fxbox-ref (frontier-governance-coord-byzantine-merged coord)))
-      (cons 'byzantine-rejected     (atomic-fxbox-ref (frontier-governance-coord-byzantine-rejected coord)))
-      (cons 'antidos-dropped        (atomic-fxbox-ref (frontier-governance-coord-antidos-dropped coord)))
-      (cons 'reward-hacks-blk       (atomic-fxbox-ref (frontier-governance-coord-reward-hacks-blk coord)))
-      (cons 'depth-exits-cert       (atomic-fxbox-ref (frontier-governance-coord-depth-exits-cert coord)))
-      (cons 'silicon-certified      (atomic-fxbox-ref (frontier-governance-coord-silicon-certified coord)))
-      (cons 'silicon-executed       (atomic-fxbox-ref (frontier-governance-coord-silicon-executed coord)))
-      (cons 'stale-silicon-blocked  (atomic-fxbox-ref (frontier-governance-coord-stale-silicon-blk coord)))
-      (cons 'residuals-admitted     (atomic-fxbox-ref (frontier-governance-coord-residuals-admitted coord)))
-      (cons 'stale-residual-blocked (atomic-fxbox-ref (frontier-governance-coord-stale-residual-blk coord))))))
+    (let ((mcde (frontier-governance-coord-mcde-engine coord)))
+      (list
+        (cons 'live-graph-epoch       gep)
+        (cons 'causal-rewind-epoch    rep)
+        (cons 'godelian-root-epoch    ggep)
+        (cons 'foreign-rev-epoch      frep)
+        (cons 'mcde-profile-epoch     (frontier-mcde-profile-epoch coord))
+        (cons 'closed?                (frontier-governance-closed? coord))
+        (cons 'all-engines-safe?      (frontier-governance-all-engines-safe? coord))
+        (cons 'mcde-safe?             (mcde-safe? mcde))
+        (cons 'crdt-verified-mask     (atomic-fxbox-ref (frontier-governance-coord-crdt-verified-mask-b coord) (memory-order acquire)))
+        (cons 'fast-oracle-mask       (atomic-fxbox-ref (frontier-governance-coord-fast-oracle-mask-b coord) (memory-order acquire)))
+        (cons 'root-tcb-mask          (frontier-governance-coord-root-tcb-mask coord))
+        (cons 'unsat-core-size        (atomic-fxbox-ref (frontier-governance-coord-unsat-count-b coord) (memory-order acquire)))
+        (cons 'waves-committed        (atomic-fxbox-ref (frontier-governance-coord-waves-committed coord)))
+        (cons 'waves-rejected         (atomic-fxbox-ref (frontier-governance-coord-waves-rejected coord)))
+        (cons 'cones-rewound          (atomic-fxbox-ref (frontier-governance-coord-cones-rewound coord)))
+        (cons 'motifs-refuted         (atomic-fxbox-ref (frontier-governance-coord-motifs-refuted coord)))
+        (cons 'unsat-cache-blocks     (atomic-fxbox-ref (frontier-governance-coord-unsat-cache-blocks coord)))
+        (cons 'censorship-blocked     (atomic-fxbox-ref (frontier-governance-coord-censorship-blocked coord)))
+        (cons 'cartridges-l0          (atomic-fxbox-ref (frontier-governance-coord-cartridges-l0 coord)))
+        (cons 'cartridges-prob        (atomic-fxbox-ref (frontier-governance-coord-cartridges-prob coord)))
+        (cons 'cartridges-rej         (atomic-fxbox-ref (frontier-governance-coord-cartridges-rej coord)))
+        (cons 'byzantine-merged       (atomic-fxbox-ref (frontier-governance-coord-byzantine-merged coord)))
+        (cons 'byzantine-rejected     (atomic-fxbox-ref (frontier-governance-coord-byzantine-rejected coord)))
+        (cons 'antidos-dropped        (atomic-fxbox-ref (frontier-governance-coord-antidos-dropped coord)))
+        (cons 'reward-hacks-blk       (atomic-fxbox-ref (frontier-governance-coord-reward-hacks-blk coord)))
+        (cons 'depth-exits-cert       (atomic-fxbox-ref (frontier-governance-coord-depth-exits-cert coord)))
+        (cons 'depth-exit-blocks      (atomic-fxbox-ref (frontier-governance-coord-depth-exit-blocks coord)))
+        (cons 'mcde-early-exits       (mcde-early-exits-fast mcde))
+        (cons 'mcde-saved-layers      (mcde-saved-layers-total-fast mcde))
+        (cons 'mcde-saved-bytes       (mcde-saved-bytes-total-fast mcde))
+        (cons 'mcde-saved-us          (mcde-saved-us-total-fast mcde))
+        (cons 'silicon-certified      (atomic-fxbox-ref (frontier-governance-coord-silicon-certified coord)))
+        (cons 'silicon-executed       (atomic-fxbox-ref (frontier-governance-coord-silicon-executed coord)))
+        (cons 'stale-silicon-blocked  (atomic-fxbox-ref (frontier-governance-coord-stale-silicon-blk coord)))
+        (cons 'residuals-admitted     (atomic-fxbox-ref (frontier-governance-coord-residuals-admitted coord)))
+        (cons 'stale-residual-blocked (atomic-fxbox-ref (frontier-governance-coord-stale-residual-blk coord)))))))
 
 ;; 11. Tracked CLOS-MOP Engine Registration (`AlgorithmEngineBase.`)
 (.def (FrontierGovernanceEngine. self [AlgorithmEngineBase.])
   feature-name:        'epistemic-frontier-governance
-  implementation-name: 'unified-eight-engine-still-slab-frontier-coordinator
+  implementation-name: 'unified-nine-engine-still-slab-frontier-coordinator
   zero-ffi?:           #t
   zero-ulp-exact?:     #t
-  backed-engines:      8)
+  backed-engines:      9)
 
 (defmethod/tracked (engine-contract-admissible? (eng (prototype FrontierGovernanceEngine.)) ctx)
   (qualifier contract-and)
@@ -582,8 +601,9 @@
 
 (defmethod/tracked (engine-specialize (eng (prototype FrontierGovernanceEngine.))
                                       (regime (prototype PostBandwidthServingRegime.)))
-  (list (cons 'mode 'full-eight-engine-still-slab-frontier)
+  (list (cons 'mode 'full-nine-engine-still-slab-frontier)
         (cons 'silicon-triple-epoch-fence? #t)
+        (cons 'mcde-depth-exit-still-slab? #t)
         (cons 'wait-free-unsat-precheck? #t)
         (cons 'max-vsync-slice-us +frontier-max-vsync-us+)))
 
@@ -591,5 +611,6 @@
                                       (regime (prototype ColdNoveltyServingRegime.)))
   (list (cons 'mode 'cold-novelty-fast-bypass-with-depth-exit)
         (cons 'silicon-triple-epoch-fence? #t)
+        (cons 'mcde-depth-exit-still-slab? #t)
         (cons 'wait-free-unsat-precheck? #t)
         (cons 'max-vsync-slice-us +frontier-max-vsync-us+)))
