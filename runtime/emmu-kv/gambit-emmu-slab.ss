@@ -3,21 +3,25 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Pure-Gambit Zero-FFI EMMU Short-Circuit Substrate
-;;; (`runtime/emmu-kv/gambit-emmu-slab.ss`, ADR-0191).
+;;; (`runtime/emmu-kv/gambit-emmu-slab.ss`, ADR-0191 / Ceiling XXXIX).
 ;;;
-;;; Directly realizes `docs/designs/epistemic-mmu-short-circuit-architecture.org`,
-;;; `dev/proofs/lean/GambitZeroFfiEmmuSlabSafety.lean`, and
-;;; `dev/proofs/quint/gambit_zero_ffi_emmu_slab_spec.qnt`:
+;;; Directly realizes:
+;;;   - `docs/designs/epistemic-mmu-short-circuit-architecture.org`
+;;;   - `docs/designs/emmu-seqlock-directory-and-atomic-hydrate-architecture.org`
+;;;   - `dev/proofs/lean/EmmuSeqlockDirectoryAndAtomicHydrateSafety.lean` (M38a-M38e)
+;;;   - `dev/proofs/quint/emmu_seqlock_directory_atomic_hydrate_spec.qnt`
+;;;
+;;; Guarantees:
 ;;;   - Exact 60-bit unboxed Gambit fixnum ceiling (`< 2^60`, 0 Bignum boxing)
 ;;;     and 30-dimension 2-bit Dusa choice packing (`30 * 2 = 60`).
 ;;;   - Lossless 5-lane 256-bit FWHT (`4 * 60 + 1 * 16 = 256`) + Hamming distance.
-;;;   - 128-byte cache-line header-compensated `still` `u64vector` slab
-;;;     (`0` GC-scanned pointer words) with hardware-doorbell pin refcount.
-;;;   - Modulo-`2^60` even-parity Seqlock via `:std/sync/atomic` with IRQ-enabled
-;;;     bounded retry (`max-retries = 8`) preventing True-SMP STW-GC deadlocks.
-;;;   - Power-of-two flat dispatch table prefilled with fail-closed
-;;;     `%emmu-deopt-sentinel` (never `#f`, zero SIGSEGV) + Dual-Anchor
-;;;     shrink-only FWHT trust radius & Probationary Upward Compilation (`N = 3`).
+;;;   - 128-byte cache-line header-compensated `still` `u64vector` slab (`0` GC pointers).
+;;;   - Textbook ARM64-fenced even-parity Seqlocks via `:std/sync/atomic`
+;;;     (`atomic-fence release` after odd publish; `atomic-fence acquire` before `s2`).
+;;;   - Knuth Algorithm R tombstone-free backward-shift open-addressed flat `still`
+;;;     directory with exact 1-to-1 live-slot bijection (`slot-dir-keys`, `dir-count-box`).
+;;;   - Single-pass atomic slab+directory hydration (`hydrate-atomic-with-dir!`)
+;;;     and exact-once probationary graduation (`record-clean-hit-ex!`).
 
 (import :std/control
         :std/sync/atomic
@@ -25,98 +29,61 @@
 
 (declare (not safe) (block))
 
-(export +gambit-fixnum-bits+
-        +gambit-fixnum-limit+
-        +gambit-fixnum-mask+
-        +emmu-slab-cell-words+
-        +emmu-max-seqlock-retries+
-        +emmu-probation-hits-required+
-        +emmu-default-trust-radius+
+(export +gambit-fixnum-bits+ +gambit-fixnum-limit+ +gambit-fixnum-mask+
+        +emmu-slab-cell-words+ +emmu-max-seqlock-retries+
+        +emmu-probation-hits-required+ +emmu-default-trust-radius+
         +epistemic-fault-prompt-tag+
-        emmu-slab-cell-base
-        emmu-slab-cell-ref
-        emmu-slab-cell-set!
-        emmu-slab-fwht-hamming-inline
-        mask-unboxed-lane
-        dusa-pack-lanes
-        dusa-unpack-lane
-        fwht-pack-five-lanes
-        fwht-hamming-five-lanes
-        pad-u64-slots-cacheline
-        seqlock-next-even
-        %emmu-deopt-sentinel
-        with-epistemic-fault-prompt
-        epistemic-suspend-l2-fault!
+        emmu-slab-cell-base emmu-slab-cell-ref emmu-slab-cell-set!
+        emmu-slab-fwht-hamming-inline mask-unboxed-lane
+        dusa-pack-lanes dusa-unpack-lane
+        fwht-pack-five-lanes fwht-hamming-five-lanes
+        pad-u64-slots-cacheline seqlock-next-even %emmu-deopt-sentinel
+        with-epistemic-fault-prompt epistemic-suspend-l2-fault!
         (struct-out gambit-emmu-slab)
-        gambit-emmu-slab-create
-        gambit-emmu-slab-cell-offset
-        gambit-emmu-slab-dir-put!
-        gambit-emmu-slab-dir-clear!
-        gambit-emmu-slab-dir-lookup
-        gambit-emmu-slab-pin-doorbell!
-        gambit-emmu-slab-unpin-doorbell!
+        gambit-emmu-slab-create gambit-emmu-slab-cell-offset
+        gambit-emmu-slab-dir-put! gambit-emmu-slab-dir-delete!
+        gambit-emmu-slab-dir-clear! gambit-emmu-slab-dir-lookup
+        gambit-emmu-slab-dir-count
+        gambit-emmu-slab-pin-doorbell! gambit-emmu-slab-unpin-doorbell!
         gambit-emmu-slab-doorbell-pins
-        gambit-emmu-slab-install-morphism!
-        gambit-emmu-slab-revoke-morphism!
-        gambit-emmu-slab-dispatch
-        gambit-emmu-slab-tail-dispatch
+        gambit-emmu-slab-install-morphism! gambit-emmu-slab-install-with-dir!
+        gambit-emmu-slab-revoke-morphism! gambit-emmu-slab-revoke-with-dir!
+        gambit-emmu-slab-dispatch gambit-emmu-slab-tail-dispatch
         gambit-emmu-slab-tail-cascade
-        gambit-emmu-slab-lookup-tlb
-        gambit-emmu-slab-lookup-proc-fast
+        gambit-emmu-slab-lookup-tlb gambit-emmu-slab-lookup-proc-fast
         gambit-emmu-slab-record-counterexample!
-        gambit-emmu-slab-record-clean-hit!
-        gambit-emmu-slab-graduated?
-        gambit-emmu-slab-trust-radius
-        gambit-emmu-slab-cell-rule-id
-        gambit-emmu-slab-cell-guard-ir
+        gambit-emmu-slab-record-clean-hit! gambit-emmu-slab-record-clean-hit-ex!
+        gambit-emmu-slab-graduated? gambit-emmu-slab-trust-radius
+        gambit-emmu-slab-cell-rule-id gambit-emmu-slab-cell-guard-ir
         gambit-emmu-slab-cell-choice-context
         gambit-emmu-slab-snapshot-words
-        gambit-emmu-slab-hydrate-words!
+        gambit-emmu-slab-hydrate-words! gambit-emmu-slab-hydrate-atomic-with-dir!
         gambit-emmu-slab-stats
-        make-padded-cpu-stripes
-        padded-cpu-stripe-add!
-        padded-cpu-stripe-inc!
-        padded-cpu-stripe-sum)
+        make-padded-cpu-stripes padded-cpu-stripe-add!
+        padded-cpu-stripe-inc! padded-cpu-stripe-sum)
 
-(def +gambit-fixnum-bits+          60)
-(def +gambit-fixnum-limit+         (arithmetic-shift 1 60))
-(def +gambit-fixnum-mask+          (- +gambit-fixnum-limit+ 1))
-(def +fwht-tail-mask+              #xFFFF)
-(def +emmu-slab-cell-words+        16) ;; 16 * 8B = 128B per cognitive cell
-(def +emmu-max-seqlock-retries+    8)
+(def +gambit-fixnum-bits+           60)
+(def +gambit-fixnum-limit+          (arithmetic-shift 1 60))
+(def +gambit-fixnum-mask+           (- +gambit-fixnum-limit+ 1))
+(def +fwht-tail-mask+               #xFFFF)
+(def +emmu-slab-cell-words+         16) ;; 16 * 8B = 128B per cognitive cell
+(def +emmu-max-seqlock-retries+     8)
 (def +emmu-probation-hits-required+ 3)
-(def +emmu-default-trust-radius+   16)
+(def +emmu-default-trust-radius+    16)
 
 ;; Cell word layout (16 x 60-bit-safe u64 lanes per 128B cell):
-;;   [0]  bisim-hash (60b)
-;;   [1]  invariant-mask (60b)
-;;   [2]  domain-tag (60b)
-;;   [3]  fwht lane 0 (60b)
-;;   [4]  fwht lane 1 (60b)
-;;   [5]  fwht lane 2 (60b)
-;;   [6]  fwht lane 3 (60b)
-;;   [7]  fwht lane 4 (16b)
-;;   [8]  trust-radius (60b)
-;;   [9]  probation-clean-hits (60b)
-;;   [10] graduated-flag (0 = probation, 1 = graduated)
-;;   [11] dusa-choice-word (30 x 2b = 60b)
-;;   [12] canonical rule-id (60b, ASLR-safe persistence handle)
-;;   [13] canonical guard-ir-digest (60b, ASLR-safe persistence handle)
-;;   [14] canonical choice-context (60b, EVA slot-index reconstruction)
-;;   [15] reserved metadata (0)
+;;   [0] bisim-hash [1] invariant-mask [2] domain-tag [3..7] fwht5
+;;   [8] trust-radius [9] probation-clean-hits [10] graduated-flag
+;;   [11] dusa-choice-word [12] rule-id [13] guard-ir-digest [14] choice-context [15] rsv
 
-;; ── Compile-Time Offset Addressing Macros (0 ns GC scan, register-native shift) ──
 (defrules emmu-slab-cell-base ()
-  ((_ pad idx)
-   (##fx+ pad (##fxarithmetic-shift-left idx 4))))
+  ((_ pad idx) (##fx+ pad (##fxarithmetic-shift-left idx 4))))
 
 (defrules emmu-slab-cell-ref ()
-  ((_ vec base field-off)
-   (##u64vector-ref vec (##fx+ base field-off))))
+  ((_ vec base field-off) (##u64vector-ref vec (##fx+ base field-off))))
 
 (defrules emmu-slab-cell-set! ()
-  ((_ vec base field-off val)
-   (##u64vector-set! vec (##fx+ base field-off) val)))
+  ((_ vec base field-off val) (##u64vector-set! vec (##fx+ base field-off) val)))
 
 (defrules emmu-slab-fwht-hamming-inline ()
   ((_ vec base q5)
@@ -126,15 +93,11 @@
           (bit-count (##fxxor (emmu-slab-cell-ref vec base 6) (##u64vector-ref q5 3)))
           (bit-count (##fxxor (emmu-slab-cell-ref vec base 7) (##u64vector-ref q5 4))))))
 
-;; ── SRFI-226 Native Delimited-Continuation Epistemic Fault Prompt ──
 (def +epistemic-fault-prompt-tag+
   (make-continuation-prompt-tag 'epistemic-l2-fault))
 
 (def (with-epistemic-fault-prompt thunk on-fault)
-  (call-with-continuation-prompt
-    thunk
-    +epistemic-fault-prompt-tag+
-    on-fault))
+  (call-with-continuation-prompt thunk +epistemic-fault-prompt-tag+ on-fault))
 
 (def (epistemic-suspend-l2-fault! slot ctx)
   (call-with-one-shot-composable-continuation
@@ -162,7 +125,6 @@
 (def (fwht-pack-five-lanes (sig32 : :u8vector)) => :u64vector
   (let ((out (make-u64vector 5 0)))
     (when (fx>= (u8vector-length sig32) 32)
-      ;; Convert 32 bytes (256 bits LE) into exact 4x60b + 1x16b unboxed lanes.
       (let ((full
              (let lp ((i 31) (acc 0))
                (if (fx< i 0)
@@ -188,20 +150,15 @@
 (def (seqlock-next-even (seq : :fixnum)) => :fixnum
   (:- (bitwise-and (fx+ seq 2) +gambit-fixnum-mask+) :fixnum))
 
-;; Fail-closed flat dispatch sentinel (NEVER `#f`, 0 SIGSEGV on revoked slots).
 (def (%emmu-deopt-sentinel ctx)
   (values 'deopt ctx))
 
 (def (%next-pow2 (n : :fixnum)) => :fixnum
-  (let lp ((p 1))
-    (if (fx>= p n) p (lp (fxarithmetic-shift-left p 1)))))
+  (let lp ((p 1)) (if (fx>= p n) p (lp (fxarithmetic-shift-left p 1)))))
 
 (def +emmu-counter-stripes+ 16)
 (def +emmu-counter-stripe-mask+ 15)
 
-;; Allocate 16 `atomic-fxbox` counters physically separated by 128-byte `still`
-;; padding slabs so each Apple Silicon M-series CPU core updates its own
-;; dedicated 128B cache line (`0` cross-core false sharing, `0` FFI).
 (def (make-padded-cpu-stripes)
   (let ((stripes (make-vector +emmu-counter-stripes+))
         (pads    (make-vector +emmu-counter-stripes+)))
@@ -228,113 +185,204 @@
           (##fx+ acc (atomic-fxbox-ref (##vector-ref stripes i) (memory-order acquire)))))))
 
 (defstruct gambit-emmu-slab
-  ((capacity       : :fixnum)
-   (index-mask     : :fixnum)
-   (pad-slots      : :fixnum)
-   (cells-u64      : :u64vector)    ;; non-pointer `still` u64vector (`0` GC pointers)
-   (dir-mask       : :fixnum)       ;; open-addressed flat still directory mask (`2*cap - 1`)
-   (dir-keys       : :u64vector)    ;; non-pointer `still` u64vector (`0` = empty, `key | 1`)
-   (dir-slots      : :s32vector)    ;; non-pointer `still` s32vector (`-1` = empty)
-   (dir-seqlock    : :t)            ;; SRFI-230 atomic-fxbox for lock-free directory reads
-   (seqlocks       : :vector)       ;; vector of atomic-fxbox (modulo-2^60 even parity)
-   (dispatch-table : :vector)       ;; power-of-two flat table prefilled with `%emmu-deopt-sentinel`
-   (doorbell-pins-box : :t)         ;; atomic-fxbox pinning `still` slab across GPU doorbells
-   (l0-hits        : :t)
-   (l0-hit-stripes : :vector)       ;; 16-way 128B-separated Per-CPU hit counters
-   (l0-hit-pads    : :vector)       ;; retained 128B `still` spacers preventing GC compaction
-   (deopt-count    : :t)
-   (radius-shrinks : :t)
-   (graduations    : :t)
-   (mu             : :t))
+  ((capacity          : :fixnum)
+   (index-mask        : :fixnum)
+   (pad-slots         : :fixnum)
+   (cells-u64         : :u64vector) ;; non-pointer `still` u64vector (`0` GC pointers)
+   (dir-mask          : :fixnum)    ;; open-addressed flat still directory mask (`2*cap - 1`)
+   (dir-keys          : :u64vector) ;; non-pointer `still` u64vector (`0` = empty, `key | 1`)
+   (dir-slots         : :s32vector) ;; non-pointer `still` s32vector (`-1` = empty)
+   (slot-dir-keys     : :u64vector) ;; reverse map `slot -> ekey | 0` (exact 1-to-1 bijection)
+   (dir-count-box     : :t)         ;; SRFI-230 atomic-fxbox live directory occupancy
+   (dir-seqlock       : :t)         ;; SRFI-230 atomic-fxbox for ARM64-fenced dir reads
+   (seqlocks          : :vector)    ;; per-slot atomic-fxbox seqlocks
+   (dispatch-table    : :vector)    ;; flat dispatch table prefilled with `%emmu-deopt-sentinel`
+   (doorbell-pins-box : :t)
+   (l0-hits           : :t)
+   (l0-hit-stripes    : :vector)
+   (l0-hit-pads       : :vector)
+   (deopt-count       : :t)
+   (radius-shrinks    : :t)
+   (graduations       : :t)
+   (mu                : :t))
   final: #t)
 
 (def (gambit-emmu-slab-create (want-cells : :fixnum := 256)) => gambit-emmu-slab
-  (let* ((cap (fxmax 4 (%next-pow2 (fxmax 1 want-cells))))
-         (pad (pad-u64-slots-cacheline 1)) ;; compensate 8B Gambit header -> 128B cache-line
-         (raw (make-u64vector (fx+ pad (fx* cap +emmu-slab-cell-words+)) 0))
-         (still-raw (##still-copy raw))
-         (dcap (fxarithmetic-shift-left cap 1))
-         (dkeys (##still-copy (make-u64vector dcap 0)))
-         (dslots (##still-copy (make-s32vector dcap -1)))
-         (seqs (make-vector cap))
-         (disp (make-vector cap %emmu-deopt-sentinel))
-         (sp-pair (make-padded-cpu-stripes)))
+  (let* ((cap       (fxmax 4 (%next-pow2 (fxmax 1 want-cells))))
+         (pad       (pad-u64-slots-cacheline 1))
+         (still-raw (##still-copy (make-u64vector (fx+ pad (fx* cap +emmu-slab-cell-words+)) 0)))
+         (dcap      (fxarithmetic-shift-left cap 1))
+         (dkeys     (##still-copy (make-u64vector dcap 0)))
+         (dslots    (##still-copy (make-s32vector dcap -1)))
+         (skeys     (##still-copy (make-u64vector cap 0)))
+         (seqs      (make-vector cap))
+         (disp      (make-vector cap %emmu-deopt-sentinel))
+         (sp-pair   (make-padded-cpu-stripes)))
     (let lp ((i 0))
       (when (fx< i cap)
         (vector-set! seqs i (make-atomic-fxbox 0))
         (lp (fx+ i 1))))
     (make-gambit-emmu-slab cap (fx- cap 1) pad still-raw
-                           (fx- dcap 1) dkeys dslots (make-atomic-fxbox 0)
-                           seqs disp
-                           (make-atomic-fxbox 1)
-                           (make-atomic-fxbox 0)
-                           (car sp-pair)
-                           (cdr sp-pair)
-                           (make-atomic-fxbox 0)
-                           (make-atomic-fxbox 0)
-                           (make-atomic-fxbox 0)
-                           (make-mutex 'gambit-emmu-slab))))
+                           (fx- dcap 1) dkeys dslots skeys
+                           (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                           seqs disp (make-atomic-fxbox 1)
+                           (make-atomic-fxbox 0) (car sp-pair) (cdr sp-pair)
+                           (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                           (make-atomic-fxbox 0) (make-mutex 'gambit-emmu-slab))))
 
 (def (gambit-emmu-slab-cell-offset (s : gambit-emmu-slab) (slot : :fixnum)) => :fixnum
-  (let ((idx (##fxand slot s.index-mask)))
-    (emmu-slab-cell-base s.pad-slots idx)))
+  (emmu-slab-cell-base s.pad-slots (##fxand slot s.index-mask)))
+
+(def (gambit-emmu-slab-dir-count (s : gambit-emmu-slab)) => :fixnum
+  (atomic-fxbox-ref s.dir-count-box (memory-order acquire)))
 
 (def (%dir-encode-key key) => :fixnum
   (##fxior (mask-unboxed-lane key) 1))
 
-;; Flat `still` open-addressed EVA directory update (`0` heap hash-table, `0` GC pointers).
-;; Returns `#t` if a new entry was inserted, `#f` if an existing key was updated.
-(def (gambit-emmu-slab-dir-put! (s : gambit-emmu-slab) key (slot : :fixnum)) => :boolean
-  (let* ((ekey  (%dir-encode-key key))
-         (dmask s.dir-mask)
+;; ── ARM64-Fenced Seqlock Writer Helpers (REQ-ESDH-1 / M38a) ──
+;; Caller MUST hold `s.mu`. Publishes odd seq + `atomic-fence release` BEFORE
+;; mutating payload words, then publishes next even seq with `release`.
+(def (%with-seqlock-locked! box thunk)
+  (let* ((even (atomic-fxbox-ref box (memory-order acquire)))
+         (odd  (##fxand (##fx+ even 1) +gambit-fixnum-mask+)))
+    (atomic-fxbox-set! box odd (memory-order release))
+    (atomic-fence (memory-order release))
+    (try
+      (thunk)
+      (finally
+        (atomic-fxbox-set! box (seqlock-next-even even) (memory-order release))))))
+
+(def (%seqlock-write! (s : gambit-emmu-slab) (idx : :fixnum) body-thunk)
+  (let ((box (##vector-ref s.seqlocks idx)))
+    (with-lock s.mu (lambda () (%with-seqlock-locked! box body-thunk)))))
+
+;; ── Knuth Algorithm R Tombstone-Free Backward-Shift Directory Ops (REQ-ESDH-2 / M38b) ──
+;; All `*-locked!` helpers require caller to hold `s.mu` and an odd `dir-seqlock`.
+
+(def (%dir-find-slot-locked (s : gambit-emmu-slab) (ekey : :fixnum)) => :fixnum
+  (let ((dmask s.dir-mask) (dkeys s.dir-keys) (dsl s.dir-slots))
+    (let lp ((p 0 :- :fixnum) (idx (##fxand ekey dmask) :- :fixnum)) => :fixnum
+      (if (##fx> p dmask)
+        -1
+        (let ((k (:- (##u64vector-ref dkeys idx) :fixnum)))
+          (cond
+            ((##fx= k 0) -1)
+            ((##fx= k ekey) (:- (##s32vector-ref dsl idx) :fixnum))
+            (else (lp (##fx+ p 1) (##fxand (##fx+ idx 1) dmask)))))))))
+
+(def (%dir-delete-key-locked! (s : gambit-emmu-slab) (ekey : :fixnum)) => :boolean
+  (let* ((dmask s.dir-mask)
          (dkeys s.dir-keys)
          (dsl   s.dir-slots)
-         (box   s.dir-seqlock)
-         (added? #f))
+         (start
+           (let find ((p 0 :- :fixnum) (idx (##fxand ekey dmask) :- :fixnum)) => :fixnum
+             (if (##fx> p dmask)
+               -1
+               (let ((k (:- (##u64vector-ref dkeys idx) :fixnum)))
+                 (cond
+                   ((##fx= k 0) -1)
+                   ((##fx= k ekey) idx)
+                   (else (find (##fx+ p 1) (##fxand (##fx+ idx 1) dmask)))))))))
+    (if (##fx< start 0)
+      #f
+      (begin
+        (##u64vector-set! dkeys start 0)
+        (##s32vector-set! dsl start -1)
+        (let shift ((hole start :- :fixnum)
+                    (cur  (##fxand (##fx+ start 1) dmask) :- :fixnum)
+                    (step 0 :- :fixnum))
+          (when (##fx< step dmask)
+            (let ((ck (:- (##u64vector-ref dkeys cur) :fixnum)))
+              (unless (##fx= ck 0)
+                (let ((home (##fxand ck dmask)))
+                  (if (##fx< (##fxand (##fx- hole home) dmask)
+                             (##fxand (##fx- cur home) dmask))
+                    (begin
+                      (##u64vector-set! dkeys hole ck)
+                      (##s32vector-set! dsl hole (##s32vector-ref dsl cur))
+                      (##u64vector-set! dkeys cur 0)
+                      (##s32vector-set! dsl cur -1)
+                      (shift cur (##fxand (##fx+ cur 1) dmask) (##fx+ step 1)))
+                    (shift hole (##fxand (##fx+ cur 1) dmask) (##fx+ step 1))))))))
+        (let ((cur-cnt (atomic-fxbox-ref s.dir-count-box (memory-order acquire))))
+          (when (##fx> cur-cnt 0)
+            (atomic-fxbox-set! s.dir-count-box (##fx- cur-cnt 1) (memory-order release))))
+        #t))))
+
+(def (%dir-insert-locked! (s : gambit-emmu-slab) (ekey : :fixnum) (idx : :fixnum)) => :boolean
+  (let* ((dmask s.dir-mask)
+         (dkeys s.dir-keys)
+         (dsl   s.dir-slots)
+         (skeys s.slot-dir-keys)
+         (old-k (:- (##u64vector-ref skeys idx) :fixnum)))
+    ;; Evict any previous key bound to `idx` so overwriting a slot NEVER leaves a ghost key.
+    (when (and (not (##fx= old-k 0)) (not (##fx= old-k ekey)))
+      (%dir-delete-key-locked! s old-k))
+    (let lp ((p 0 :- :fixnum) (di (##fxand ekey dmask) :- :fixnum)) => :boolean
+      (if (##fx> p dmask)
+        #f
+        (let ((k (:- (##u64vector-ref dkeys di) :fixnum)))
+          (cond
+            ((##fx= k 0)
+             (##u64vector-set! dkeys di ekey)
+             (##s32vector-set! dsl di idx)
+             (##u64vector-set! skeys idx ekey)
+             (atomic-fxbox-fetch-add! s.dir-count-box 1 (memory-order release))
+             #t)
+            ((##fx= k ekey)
+             (let ((prev-sl (:- (##s32vector-ref dsl di) :fixnum)))
+               (when (and (##fx>= prev-sl 0) (not (##fx= prev-sl idx)))
+                 (##u64vector-set! skeys prev-sl 0)))
+             (##s32vector-set! dsl di idx)
+             (##u64vector-set! skeys idx ekey)
+             #f)
+            (else
+             (lp (##fx+ p 1) (##fxand (##fx+ di 1) dmask)))))))))
+
+(def (%dir-clear-locked! (s : gambit-emmu-slab)) => :void
+  (let ((dkeys s.dir-keys) (dsl s.dir-slots) (skeys s.slot-dir-keys)
+        (dcap (##fx+ s.dir-mask 1)) (cap s.capacity))
+    (let lp ((i 0))
+      (when (##fx< i dcap)
+        (##u64vector-set! dkeys i 0)
+        (##s32vector-set! dsl i -1)
+        (lp (##fx+ i 1))))
+    (let lp2 ((j 0))
+      (when (##fx< j cap)
+        (##u64vector-set! skeys j 0)
+        (lp2 (##fx+ j 1))))
+    (atomic-fxbox-set! s.dir-count-box 0 (memory-order release))
+    (void)))
+
+(def (gambit-emmu-slab-dir-put! (s : gambit-emmu-slab) key (slot : :fixnum)) => :boolean
+  (let ((ekey (%dir-encode-key key))
+        (idx  (##fxand slot s.index-mask))
+        (added? #f))
     (with-lock s.mu
       (lambda ()
-        (let* ((even (atomic-fxbox-ref box (memory-order acquire)))
-               (odd  (##fxand (##fx+ even 1) +gambit-fixnum-mask+)))
-          (atomic-fxbox-set! box odd (memory-order release))
-          (try
-            (let lp ((p 0) (idx (##fxand ekey dmask)))
-              (when (##fx<= p dmask)
-                (let ((k (##u64vector-ref dkeys idx)))
-                  (cond
-                    ((##fx= k 0)
-                     (##u64vector-set! dkeys idx ekey)
-                     (##s32vector-set! dsl idx slot)
-                     (set! added? #t))
-                    ((##fx= k ekey)
-                     (##s32vector-set! dsl idx slot))
-                    (else
-                     (lp (##fx+ p 1) (##fxand (##fx+ idx 1) dmask)))))))
-            (finally
-              (atomic-fxbox-set! box (seqlock-next-even even) (memory-order release)))))))
+        (%with-seqlock-locked! s.dir-seqlock
+          (lambda () (set! added? (%dir-insert-locked! s ekey idx))))))
     added?))
 
-(def (gambit-emmu-slab-dir-clear! (s : gambit-emmu-slab)) => :void
-  (let ((dkeys s.dir-keys)
-        (dsl   s.dir-slots)
-        (dcap  (##fx+ s.dir-mask 1))
-        (box   s.dir-seqlock))
+(def (gambit-emmu-slab-dir-delete! (s : gambit-emmu-slab) key) => :boolean
+  (let ((ekey (%dir-encode-key key))
+        (removed? #f))
     (with-lock s.mu
       (lambda ()
-        (let* ((even (atomic-fxbox-ref box (memory-order acquire)))
-               (odd  (##fxand (##fx+ even 1) +gambit-fixnum-mask+)))
-          (atomic-fxbox-set! box odd (memory-order release))
-          (try
-            (let lp ((i 0))
-              (when (##fx< i dcap)
-                (##u64vector-set! dkeys i 0)
-                (##s32vector-set! dsl i -1)
-                (lp (##fx+ i 1))))
-            (finally
-              (atomic-fxbox-set! box (seqlock-next-even even) (memory-order release))))))))
+        (%with-seqlock-locked! s.dir-seqlock
+          (lambda ()
+            (let ((sl (%dir-find-slot-locked s ekey)))
+              (when (##fx>= sl 0)
+                (##u64vector-set! s.slot-dir-keys (##fxand sl s.index-mask) 0))
+              (set! removed? (%dir-delete-key-locked! s ekey)))))))
+    removed?))
+
+(def (gambit-emmu-slab-dir-clear! (s : gambit-emmu-slab)) => :void
+  (with-lock s.mu
+    (lambda () (%with-seqlock-locked! s.dir-seqlock (lambda () (%dir-clear-locked! s)))))
   (void))
 
-;; Lock-free, zero-allocation L0 EVA directory lookup over flat `still` arrays.
-;; Returns slot fixnum (`>= 0`) or `-1` on miss (`0` mutexes, `0` heap allocs).
+;; Lock-free, zero-allocation, ARM64-fenced L0 EVA directory lookup (`0` mutex, `0` alloc).
 (def (gambit-emmu-slab-dir-lookup (s : gambit-emmu-slab) key) => :fixnum
   (let* ((ekey  (%dir-encode-key key))
          (dmask s.dir-mask)
@@ -349,15 +397,21 @@
             (begin (thread-yield!) (retry (##fx+ att 1)))
             (let lp ((p 0 :- :fixnum) (idx (##fxand ekey dmask) :- :fixnum)) => :fixnum
               (if (##fx> p dmask)
-                -1
-                (let ((k (##u64vector-ref dkeys idx)))
+                (begin
+                  (atomic-fence (memory-order acquire))
+                  (if (##fx= s1 (atomic-fxbox-ref box (memory-order acquire)))
+                    -1
+                    (retry (##fx+ att 1))))
+                (let ((k (:- (##u64vector-ref dkeys idx) :fixnum)))
                   (cond
                     ((##fx= k 0)
+                     (atomic-fence (memory-order acquire))
                      (if (##fx= s1 (atomic-fxbox-ref box (memory-order acquire)))
                        -1
                        (retry (##fx+ att 1))))
                     ((##fx= k ekey)
                      (let ((sl (:- (##s32vector-ref dsl idx) :fixnum)))
+                       (atomic-fence (memory-order acquire))
                        (if (##fx= s1 (atomic-fxbox-ref box (memory-order acquire)))
                          sl
                          (retry (##fx+ att 1)))))
@@ -379,17 +433,39 @@
 (def (gambit-emmu-slab-doorbell-pins (s : gambit-emmu-slab)) => :fixnum
   (atomic-fxbox-ref s.doorbell-pins-box (memory-order acquire)))
 
-(def (%seqlock-write! (s : gambit-emmu-slab) (idx : :fixnum) body-thunk)
-  (let ((box (vector-ref s.seqlocks idx)))
-    (with-lock s.mu
+(def (%write-cell-locked! (s : gambit-emmu-slab) (idx : :fixnum)
+                          bisim-hash inv-mask domain-tag (fwht5 : :u64vector)
+                          proc (rad : :fixnum) dusa rule-id guard-ir choice-ctx)
+  (let ((off (emmu-slab-cell-base s.pad-slots idx)) (v s.cells-u64))
+    (%with-seqlock-locked! (##vector-ref s.seqlocks idx)
       (lambda ()
-        (let* ((even (atomic-fxbox-ref box (memory-order acquire)))
-               (odd  (fxand (fx+ even 1) +gambit-fixnum-mask+)))
-          (atomic-fxbox-set! box odd (memory-order release))
-          (try
-            (body-thunk)
-            (finally
-              (atomic-fxbox-set! box (seqlock-next-even even) (memory-order release)))))))))
+        (##u64vector-set! v off           (mask-unboxed-lane bisim-hash))
+        (##u64vector-set! v (##fx+ off 1) (mask-unboxed-lane inv-mask))
+        (##u64vector-set! v (##fx+ off 2) (mask-unboxed-lane domain-tag))
+        (##u64vector-set! v (##fx+ off 3) (mask-unboxed-lane (##u64vector-ref fwht5 0)))
+        (##u64vector-set! v (##fx+ off 4) (mask-unboxed-lane (##u64vector-ref fwht5 1)))
+        (##u64vector-set! v (##fx+ off 5) (mask-unboxed-lane (##u64vector-ref fwht5 2)))
+        (##u64vector-set! v (##fx+ off 6) (mask-unboxed-lane (##u64vector-ref fwht5 3)))
+        (##u64vector-set! v (##fx+ off 7) (bitwise-and (##u64vector-ref fwht5 4) +fwht-tail-mask+))
+        (##u64vector-set! v (##fx+ off 8) rad)
+        (##u64vector-set! v (##fx+ off 9) 0)
+        (##u64vector-set! v (##fx+ off 10) 0)
+        (##u64vector-set! v (##fx+ off 11) (mask-unboxed-lane dusa))
+        (##u64vector-set! v (##fx+ off 12) (mask-unboxed-lane rule-id))
+        (##u64vector-set! v (##fx+ off 13) (mask-unboxed-lane guard-ir))
+        (##u64vector-set! v (##fx+ off 14) (mask-unboxed-lane choice-ctx))
+        (##u64vector-set! v (##fx+ off 15) 0)
+        (##vector-set! s.dispatch-table idx proc)))))
+
+(def (%revoke-cell-locked! (s : gambit-emmu-slab) (idx : :fixnum))
+  (let ((off (emmu-slab-cell-base s.pad-slots idx)) (v s.cells-u64))
+    (%with-seqlock-locked! (##vector-ref s.seqlocks idx)
+      (lambda ()
+        (##vector-set! s.dispatch-table idx %emmu-deopt-sentinel)
+        (##u64vector-set! v off 0)
+        (##u64vector-set! v (##fx+ off 9) 0)  (##u64vector-set! v (##fx+ off 10) 0)
+        (##u64vector-set! v (##fx+ off 12) 0) (##u64vector-set! v (##fx+ off 13) 0)
+        (##u64vector-set! v (##fx+ off 14) 0)))))
 
 (def (gambit-emmu-slab-install-morphism! (s : gambit-emmu-slab) (slot : :fixnum)
                                          bisim-hash inv-mask domain-tag
@@ -400,46 +476,65 @@
                                          guard-ir-digest: (guard-ir : :fixnum := 0)
                                          choice-context: (choice-ctx : :fixnum := 0))
   => :void
-  (let* ((idx  (fxand slot s.index-mask))
-         (off  (fx+ s.pad-slots (fx* idx +emmu-slab-cell-words+)))
-         (v    s.cells-u64)
-         (proc (if (procedure? morphism-proc) morphism-proc %emmu-deopt-sentinel))
-         (rad  (fxmax 0 (fxmin radius +emmu-default-trust-radius+))))
-    (%seqlock-write! s idx
+  (let ((idx  (fxand slot s.index-mask))
+        (proc (if (procedure? morphism-proc) morphism-proc %emmu-deopt-sentinel))
+        (rad  (fxmax 0 (fxmin radius +emmu-default-trust-radius+))))
+    (with-lock s.mu
       (lambda ()
-        (u64vector-set! v off            (mask-unboxed-lane bisim-hash))
-        (u64vector-set! v (fx+ off 1)    (mask-unboxed-lane inv-mask))
-        (u64vector-set! v (fx+ off 2)    (mask-unboxed-lane domain-tag))
-        (u64vector-set! v (fx+ off 3)    (mask-unboxed-lane (u64vector-ref fwht5 0)))
-        (u64vector-set! v (fx+ off 4)    (mask-unboxed-lane (u64vector-ref fwht5 1)))
-        (u64vector-set! v (fx+ off 5)    (mask-unboxed-lane (u64vector-ref fwht5 2)))
-        (u64vector-set! v (fx+ off 6)    (mask-unboxed-lane (u64vector-ref fwht5 3)))
-        (u64vector-set! v (fx+ off 7)    (bitwise-and (u64vector-ref fwht5 4) +fwht-tail-mask+))
-        (u64vector-set! v (fx+ off 8)    rad)
-        (u64vector-set! v (fx+ off 9)    0)
-        (u64vector-set! v (fx+ off 10)   0)
-        (u64vector-set! v (fx+ off 11)   (mask-unboxed-lane dusa))
-        (u64vector-set! v (fx+ off 12)   (mask-unboxed-lane rule-id))
-        (u64vector-set! v (fx+ off 13)   (mask-unboxed-lane guard-ir))
-        (u64vector-set! v (fx+ off 14)   (mask-unboxed-lane choice-ctx))
-        (u64vector-set! v (fx+ off 15)   0)
-        (vector-set! s.dispatch-table idx proc))))
+        (%write-cell-locked! s idx bisim-hash inv-mask domain-tag fwht5 proc rad
+                             dusa rule-id guard-ir choice-ctx))))
   (void))
 
-;; Revocation ALWAYS installs `%emmu-deopt-sentinel` (NEVER `#f`, 0 SIGSEGV).
-(def (gambit-emmu-slab-revoke-morphism! (s : gambit-emmu-slab) (slot : :fixnum)) => :void
-  (let* ((idx (fxand slot s.index-mask))
-         (off (fx+ s.pad-slots (fx* idx +emmu-slab-cell-words+)))
-         (v   s.cells-u64))
-    (%seqlock-write! s idx
+;; Atomic fused cell install + tombstone-free directory update under ONE `s.mu` hold (`REQ-ESDH-2`).
+;; Returns `#t` if directory count increased, `#f` if updated in-place.
+(def (gambit-emmu-slab-install-with-dir! (s : gambit-emmu-slab) (slot : :fixnum) key
+                                         bisim-hash inv-mask domain-tag
+                                         (fwht5 : :u64vector) morphism-proc
+                                         trust-radius: (radius : :fixnum := +emmu-default-trust-radius+)
+                                         dusa-word: (dusa : :fixnum := 0)
+                                         rule-id: (rule-id : :fixnum := 0)
+                                         guard-ir-digest: (guard-ir : :fixnum := 0)
+                                         choice-context: (choice-ctx : :fixnum := 0))
+  => :boolean
+  (let ((idx   (fxand slot s.index-mask))
+        (ekey  (%dir-encode-key key))
+        (proc  (if (procedure? morphism-proc) morphism-proc %emmu-deopt-sentinel))
+        (rad   (fxmax 0 (fxmin radius +emmu-default-trust-radius+)))
+        (added? #f))
+    (with-lock s.mu
       (lambda ()
-        (vector-set! s.dispatch-table idx %emmu-deopt-sentinel)
-        (u64vector-set! v off 0)
-        (u64vector-set! v (fx+ off 9) 0)
-        (u64vector-set! v (fx+ off 10) 0)
-        (u64vector-set! v (fx+ off 12) 0)
-        (u64vector-set! v (fx+ off 13) 0)
-        (u64vector-set! v (fx+ off 14) 0))))
+        (%with-seqlock-locked! s.dir-seqlock
+          (lambda ()
+            ;; If `ekey` was bound to a different slot, revoke that prior slot cleanly for 1-to-1 bijection.
+            (let ((prev-sl (%dir-find-slot-locked s ekey)))
+              (when (and (##fx>= prev-sl 0) (not (##fx= prev-sl idx)))
+                (##u64vector-set! s.slot-dir-keys prev-sl 0)
+                (%revoke-cell-locked! s prev-sl)))
+            (%write-cell-locked! s idx bisim-hash inv-mask domain-tag fwht5 proc rad
+                                 dusa rule-id guard-ir choice-ctx)
+            (set! added? (%dir-insert-locked! s ekey idx))))))
+    added?))
+
+;; Atomic fused cell revocation + Knuth backward-shift directory cleanup (`REQ-ESDH-2`).
+;; Returns `#t` if a live directory key was removed for `slot`.
+(def (gambit-emmu-slab-revoke-with-dir! (s : gambit-emmu-slab) (slot : :fixnum)) => :boolean
+  (let ((idx (fxand slot s.index-mask))
+        (removed? #f))
+    (with-lock s.mu
+      (lambda ()
+        (let ((ekey (:- (##u64vector-ref s.slot-dir-keys idx) :fixnum)))
+          (if (not (##fx= ekey 0))
+            (%with-seqlock-locked! s.dir-seqlock
+              (lambda ()
+                (##u64vector-set! s.slot-dir-keys idx 0)
+                (set! removed? (%dir-delete-key-locked! s ekey))
+                (%revoke-cell-locked! s idx)))
+            (%revoke-cell-locked! s idx)))))
+    removed?))
+
+;; Revocation ALWAYS installs `%emmu-deopt-sentinel` and removes any bound directory ghost key.
+(def (gambit-emmu-slab-revoke-morphism! (s : gambit-emmu-slab) (slot : :fixnum)) => :void
+  (gambit-emmu-slab-revoke-with-dir! s slot)
   (void))
 
 (def (gambit-emmu-slab-dispatch (s : gambit-emmu-slab) (slot : :fixnum) ctx)
@@ -447,9 +542,6 @@
          (proc (##vector-ref s.dispatch-table idx)))
     (proc ctx)))
 
-;; AOT register-native tail-call morphism dispatch with SRFI-226 L2 fault suspension.
-;; If the slot holds `%emmu-deopt-sentinel`, suspends cleanly via `epistemic-suspend-l2-fault!`
-;; so the Fault Elevator resolves the fault and resumes directly into `next-k`.
 (def (gambit-emmu-slab-tail-dispatch (s : gambit-emmu-slab) (slot : :fixnum) ctx next-k)
   (let* ((idx  (##fxand slot s.index-mask))
          (proc (##vector-ref s.dispatch-table idx)))
@@ -457,9 +549,6 @@
       (next-k (epistemic-suspend-l2-fault! idx ctx))
       (next-k (proc ctx)))))
 
-;; AOT tail-call cascaded morphism pipeline over an ordered list of L0 slab slots.
-;; Executes in strict tail position with zero stack growth; suspends seamlessly on
-;; any revoked/missing slot via SRFI-226 composable continuation.
 (def (gambit-emmu-slab-tail-cascade (s : gambit-emmu-slab) (slots : :list) init-ctx)
   (let lp ((rem slots) (acc init-ctx))
     (if (null? rem)
@@ -470,68 +559,36 @@
           (lp (cdr rem) (epistemic-suspend-l2-fault! idx acc))
           (lp (cdr rem) (proc acc)))))))
 
-;; Dual-Anchor L0 Morphism TLB probe with compile-time offset macros & IRQ-enabled
-;; bounded Seqlock retry (`<= 8`). Returns `(values 'l0-hit proc)` or `(values 'l2-fault #f)`.
+;; Dual-Anchor L0 Morphism TLB probe with textbook ARM64 acquire-fenced Seqlock (`REQ-ESDH-1`).
 (def (gambit-emmu-slab-lookup-tlb (s : gambit-emmu-slab) (slot : :fixnum)
                                   bisim-hash inv-mask domain-tag (query-fwht5 : :u64vector))
-  (let* ((idx  (##fxand slot s.index-mask))
-         (off  (emmu-slab-cell-base s.pad-slots idx))
-         (v    s.cells-u64)
-         (box  (##vector-ref s.seqlocks idx))
-         (bh   (mask-unboxed-lane bisim-hash))
-         (im   (mask-unboxed-lane inv-mask))
-         (dt   (mask-unboxed-lane domain-tag)))
-    (let lp ((attempt 0))
-      (if (##fx>= attempt +emmu-max-seqlock-retries+)
-        (begin
-          (atomic-fxbox-fetch-add! s.deopt-count 1 (memory-order relaxed))
-          (values 'l2-fault #f))
-        (let ((s1 (atomic-fxbox-ref box (memory-order acquire))))
-          (if (##fx= (##fxand s1 1) 1)
-            (begin (thread-yield!) (lp (##fx+ attempt 1)))
-            (let* ((c-bh   (emmu-slab-cell-ref v off 0))
-                   (c-im   (emmu-slab-cell-ref v off 1))
-                   (c-dt   (emmu-slab-cell-ref v off 2))
-                   (rad    (emmu-slab-cell-ref v off 8))
-                   (dist   (emmu-slab-fwht-hamming-inline v off query-fwht5))
-                   (proc   (##vector-ref s.dispatch-table idx))
-                   (s2     (atomic-fxbox-ref box (memory-order acquire))))
-              (if (not (##fx= s1 s2))
-                (lp (##fx+ attempt 1))
-                (if (and (not (eq? proc %emmu-deopt-sentinel))
-                         (##fx= c-bh bh)
-                         (##fx= (##fxand c-im im) im)
-                         (##fx= c-dt dt)
-                         (##fx<= dist rad))
-                  (begin
-                    (padded-cpu-stripe-inc! s.l0-hit-stripes)
-                    (values 'l0-hit proc))
-                  (begin
-                    (atomic-fxbox-fetch-add! s.deopt-count 1 (memory-order relaxed))
-                    (values 'l2-fault #f)))))))))))
+  (let ((proc (gambit-emmu-slab-lookup-proc-fast s slot bisim-hash inv-mask domain-tag query-fwht5)))
+    (if proc
+      (values 'l0-hit proc)
+      (begin
+        (atomic-fxbox-fetch-add! s.deopt-count 1 (memory-order relaxed))
+        (values 'l2-fault #f)))))
 
-;; Monotonic shrink-only trust-radius calibration on counterexample (`R' = min R (delta - 1)`).
 (def (gambit-emmu-slab-record-counterexample! (s : gambit-emmu-slab) (slot : :fixnum) (delta : :fixnum))
   => :fixnum
   (let* ((idx (fxand slot s.index-mask))
-         (off (fx+ s.pad-slots (fx* idx +emmu-slab-cell-words+)))
+         (off (emmu-slab-cell-base s.pad-slots idx))
          (v   s.cells-u64)
          (res 0))
     (%seqlock-write! s idx
       (lambda ()
-        (let* ((cur (:- (u64vector-ref v (fx+ off 8)) :fixnum))
-               (cap (if (fx> delta 0) (fx- delta 1) 0))
-               (nxt (fxmin cur cap)))
-          (when (fx< nxt cur)
-            (u64vector-set! v (fx+ off 8) nxt)
+        (let* ((cur (:- (##u64vector-ref v (##fx+ off 8)) :fixnum))
+               (cap (if (##fx> delta 0) (##fx- delta 1) 0))
+               (nxt (##fxmin cur cap)))
+          (when (##fx< nxt cur)
+            (##u64vector-set! v (##fx+ off 8) nxt)
             (atomic-fxbox-fetch-add! s.radius-shrinks 1 (memory-order relaxed)))
-          (u64vector-set! v (fx+ off 9) 0)
-          (u64vector-set! v (fx+ off 10) 0)
+          (##u64vector-set! v (##fx+ off 9) 0)
+          (##u64vector-set! v (##fx+ off 10) 0)
           (set! res nxt))))
     res))
 
-;; Ceiling XXX (M22d): Zero-alloc single-return L0 TLB lookup for the hot path.
-;; Returns the morphism closure directly on hit, or `#f` on miss (`0` values-tuple alloc).
+;; Zero-alloc single-return L0 TLB lookup with ARM64 acquire-fenced Seqlock (`REQ-ESDH-1`).
 (def (gambit-emmu-slab-lookup-proc-fast (s : gambit-emmu-slab) (slot : :fixnum)
                                         bisim-hash inv-mask domain-tag (query-fwht5 : :u64vector))
   (let* ((idx  (##fxand slot s.index-mask))
@@ -552,62 +609,86 @@
                    (c-dt (emmu-slab-cell-ref v off 2))
                    (rad  (emmu-slab-cell-ref v off 8))
                    (dist (emmu-slab-fwht-hamming-inline v off query-fwht5))
-                   (proc (##vector-ref s.dispatch-table idx))
-                   (s2   (atomic-fxbox-ref box (memory-order acquire))))
-              (if (not (##fx= s1 s2))
-                (lp (##fx+ attempt 1))
-                (if (and (not (eq? proc %emmu-deopt-sentinel))
-                         (##fx= c-bh bh)
-                         (##fx= (##fxand c-im im) im)
-                         (##fx= c-dt dt)
-                         (##fx<= dist rad))
-                  (begin
-                    (padded-cpu-stripe-add! s.l0-hit-stripes 1)
-                    proc)
-                  #f)))))))))
+                   (proc (##vector-ref s.dispatch-table idx)))
+              (atomic-fence (memory-order acquire))
+              (let ((s2 (atomic-fxbox-ref box (memory-order acquire))))
+                (if (not (##fx= s1 s2))
+                  (lp (##fx+ attempt 1))
+                  (if (and (not (eq? proc %emmu-deopt-sentinel))
+                           (##fx= c-bh bh)
+                           (##fx= (##fxand c-im im) im)
+                           (##fx= c-dt dt)
+                           (##fx<= dist rad))
+                    (begin
+                      (padded-cpu-stripe-add! s.l0-hit-stripes 1)
+                      proc)
+                    #f))))))))))
 
-;; Probationary Upward Compilation: graduate strictly after `>= 3` consecutive clean hits.
-;; Wave-13 / Ceiling XXX (M22d): Zero-mutex, zero-seqlock fast-exit once graduated (`0 B/op`).
-(def (gambit-emmu-slab-record-clean-hit! (s : gambit-emmu-slab) (slot : :fixnum)) => :boolean
+;; Fast-exit ARM64 acquire-fenced graduated check (`0 B/op`, `0` mutex) with bounded retry.
+(def (%slot-graduated-fenced? (s : gambit-emmu-slab) (idx : :fixnum)) => :boolean
+  (let ((off (emmu-slab-cell-base s.pad-slots idx))
+        (box (##vector-ref s.seqlocks idx)))
+    (let lp ((att 0 :- :fixnum)) => :boolean
+      (if (##fx>= att +emmu-max-seqlock-retries+)
+        #f
+        (let ((s1 (atomic-fxbox-ref box (memory-order acquire))))
+          (if (##fx= (##fxand s1 1) 1)
+            (begin (thread-yield!) (lp (##fx+ att 1)))
+            (let ((g (##fx= (:- (emmu-slab-cell-ref s.cells-u64 off 10) :fixnum) 1)))
+              (atomic-fence (memory-order acquire))
+              (if (##fx= s1 (atomic-fxbox-ref box (memory-order acquire)))
+                g
+                (lp (##fx+ att 1))))))))))
+
+;; Exact-once probationary graduation (`REQ-ESDH-4 / M38d`):
+;; Returns `(values now-grad? transitioned-now?)` strictly for the single linearized Actor.
+(def (gambit-emmu-slab-record-clean-hit-ex! (s : gambit-emmu-slab) (slot : :fixnum))
   (let* ((idx (##fxand slot s.index-mask))
          (off (emmu-slab-cell-base s.pad-slots idx))
          (v   s.cells-u64))
-    (if (##fx= (emmu-slab-cell-ref v off 10) 1)
-      #t
-      (let ((grad? #f))
-        (%seqlock-write! s idx
+    (if (%slot-graduated-fenced? s idx)
+      (values #t #f)
+      (let ((grad? #f) (trans? #f))
+        (with-lock s.mu
           (lambda ()
-            (let* ((was-grad (fx= (:- (u64vector-ref v (fx+ off 10)) :fixnum) 1))
-                   (hits     (fx+ (:- (u64vector-ref v (fx+ off 9)) :fixnum) 1)))
-              (u64vector-set! v (fx+ off 9) hits)
-              (when (and (not was-grad) (fx>= hits +emmu-probation-hits-required+))
-                (u64vector-set! v (fx+ off 10) 1)
-                (atomic-fxbox-fetch-add! s.graduations 1 (memory-order relaxed)))
-              (set! grad? (fx= (:- (u64vector-ref v (fx+ off 10)) :fixnum) 1)))))
+            ;; Check `graduated` under `s.mu` BEFORE opening odd seqlock (zero spurious contention!).
+            (if (##fx= (:- (##u64vector-ref v (##fx+ off 10)) :fixnum) 1)
+              (set! grad? #t)
+              (%with-seqlock-locked! (##vector-ref s.seqlocks idx)
+                (lambda ()
+                  (let ((hits (##fx+ (:- (##u64vector-ref v (##fx+ off 9)) :fixnum) 1)))
+                    (##u64vector-set! v (##fx+ off 9) hits)
+                    (when (##fx>= hits +emmu-probation-hits-required+)
+                      (##u64vector-set! v (##fx+ off 10) 1)
+                      (atomic-fxbox-fetch-add! s.graduations 1 (memory-order relaxed))
+                      (set! grad? #t)
+                      (set! trans? #t))))))))
+        (values grad? trans?)))))
+
+;; Backward-compatible single-return fast-exit (`0 B/op`, `0 GC` once graduated).
+(def (gambit-emmu-slab-record-clean-hit! (s : gambit-emmu-slab) (slot : :fixnum)) => :boolean
+  (let ((idx (##fxand slot s.index-mask)))
+    (if (%slot-graduated-fenced? s idx)
+      #t
+      (let-values (((grad? _trans?) (gambit-emmu-slab-record-clean-hit-ex! s idx)))
         grad?))))
 
 (def (gambit-emmu-slab-graduated? (s : gambit-emmu-slab) (slot : :fixnum)) => :boolean
-  (let ((off (gambit-emmu-slab-cell-offset s slot)))
-    (fx= (:- (u64vector-ref s.cells-u64 (fx+ off 10)) :fixnum) 1)))
+  (%slot-graduated-fenced? s (##fxand slot s.index-mask)))
 
 (def (gambit-emmu-slab-trust-radius (s : gambit-emmu-slab) (slot : :fixnum)) => :fixnum
-  (let ((off (gambit-emmu-slab-cell-offset s slot)))
-    (:- (u64vector-ref s.cells-u64 (fx+ off 8)) :fixnum)))
+  (:- (u64vector-ref s.cells-u64 (fx+ (gambit-emmu-slab-cell-offset s slot) 8)) :fixnum))
 
 (def (gambit-emmu-slab-cell-rule-id (s : gambit-emmu-slab) (slot : :fixnum)) => :fixnum
-  (let ((off (gambit-emmu-slab-cell-offset s slot)))
-    (:- (u64vector-ref s.cells-u64 (fx+ off 12)) :fixnum)))
+  (:- (u64vector-ref s.cells-u64 (fx+ (gambit-emmu-slab-cell-offset s slot) 12)) :fixnum))
 
 (def (gambit-emmu-slab-cell-guard-ir (s : gambit-emmu-slab) (slot : :fixnum)) => :fixnum
-  (let ((off (gambit-emmu-slab-cell-offset s slot)))
-    (:- (u64vector-ref s.cells-u64 (fx+ off 13)) :fixnum)))
+  (:- (u64vector-ref s.cells-u64 (fx+ (gambit-emmu-slab-cell-offset s slot) 13)) :fixnum))
 
 (def (gambit-emmu-slab-cell-choice-context (s : gambit-emmu-slab) (slot : :fixnum)) => :fixnum
-  (let ((off (gambit-emmu-slab-cell-offset s slot)))
-    (:- (u64vector-ref s.cells-u64 (fx+ off 14)) :fixnum)))
+  (:- (u64vector-ref s.cells-u64 (fx+ (gambit-emmu-slab-cell-offset s slot) 14)) :fixnum))
 
-;; Lock-consistent snapshot of all `capacity * 16` unboxed 60-bit cell words
-;; (zero header padding, zero raw Gambit pointers — ASLR-safe for PackStore commit).
+;; Lock-consistent snapshot of all `capacity * 16` unboxed 60-bit cell words.
 (def (gambit-emmu-slab-snapshot-words (s : gambit-emmu-slab)) => :u64vector
   (let* ((cap (gambit-emmu-slab-capacity s))
          (pad (gambit-emmu-slab-pad-slots s))
@@ -622,80 +703,94 @@
             (lp (fx+ i 1))))))
     out))
 
-;; Zero-copy verified bulk hydration into the immortal `still` `u64vector` slab
-;; with canonical `(rule-id, guard-ir-digest)` closure re-binding (`REQ-EZPR-2`).
-;; Returns `(values restored-cells rebound-closures sentinel-slots restored-entries)`
-;; where `restored-entries` is a list of `(slot bisim-hash domain-tag choice-ctx)`.
+;; Single-pass per-slot ARM64-fenced hydration helper (`REQ-ESDH-3 / M38c`).
+;; Caller MUST hold `s.mu`. Never exposes an intermediate all-zero empty-slab window!
+(def (%hydrate-single-pass-locked! (s : gambit-emmu-slab) src-words (src-cap : :fixnum)
+                                   resolve-morphism key-fn)
+  (let* ((cap      s.capacity)
+         (pad      s.pad-slots)
+         (v        s.cells-u64)
+         (disp     s.dispatch-table)
+         (seqs     s.seqlocks)
+         (limit    (if (u64vector? src-words)
+                     (fxmin cap (fxmin src-cap (fxquotient (##u64vector-length src-words) +emmu-slab-cell-words+)))
+                     0))
+         (restored 0)
+         (rebound  0)
+         (sentinels 0)
+         (entries  '()))
+    (let lp-slot ((slot 0))
+      (when (fx< slot cap)
+        (let ((doff (emmu-slab-cell-base pad slot))
+              (soff (fx* slot +emmu-slab-cell-words+)))
+          (%with-seqlock-locked! (##vector-ref seqs slot)
+            (lambda ()
+              (if (fx< slot limit)
+                (begin
+                  (let lp-cp ((w 0))
+                    (when (fx< w +emmu-slab-cell-words+)
+                      (##u64vector-set! v (##fx+ doff w)
+                                        (mask-unboxed-lane (##u64vector-ref src-words (##fx+ soff w))))
+                      (lp-cp (##fx+ w 1))))
+                  (let* ((bh       (:- (##u64vector-ref v doff) :fixnum))
+                         (dt       (:- (##u64vector-ref v (##fx+ doff 2)) :fixnum))
+                         (rule-id  (:- (##u64vector-ref v (##fx+ doff 12)) :fixnum))
+                         (guard-ir (:- (##u64vector-ref v (##fx+ doff 13)) :fixnum))
+                         (ch-ctx   (:- (##u64vector-ref v (##fx+ doff 14)) :fixnum)))
+                    (if (and (##fx= bh 0) (##fx= rule-id 0))
+                      (##vector-set! disp slot %emmu-deopt-sentinel)
+                      (let* ((fn  (and (procedure? resolve-morphism)
+                                       (resolve-morphism rule-id guard-ir)))
+                             (ok? (procedure? fn)))
+                        (set! restored (fx+ restored 1))
+                        (if ok?
+                          (begin
+                            (##vector-set! disp slot fn)
+                            (set! rebound (fx+ rebound 1))
+                            (set! entries (cons (list slot bh dt ch-ctx) entries))
+                            (when (procedure? key-fn)
+                              (%dir-insert-locked! s (%dir-encode-key (key-fn bh dt ch-ctx)) slot)))
+                          (begin
+                            (##vector-set! disp slot %emmu-deopt-sentinel)
+                            (set! sentinels (fx+ sentinels 1))))))))
+                (begin
+                  (##vector-set! disp slot %emmu-deopt-sentinel)
+                  (let lp-z ((w 0))
+                    (when (fx< w +emmu-slab-cell-words+)
+                      (##u64vector-set! v (##fx+ doff w) 0)
+                      (lp-z (##fx+ w 1)))))))))
+        (lp-slot (fx+ slot 1))))
+    (values restored rebound sentinels (reverse entries))))
+
+;; Single-pass bulk hydration into the immortal `still` slab (`REQ-ESDH-3`).
 (def (gambit-emmu-slab-hydrate-words! (s : gambit-emmu-slab)
                                       (src-words : :u64vector)
                                       (src-cap : :fixnum)
                                       (resolve-morphism #f))
-  (let* ((cap   (gambit-emmu-slab-capacity s))
-         (pad   (gambit-emmu-slab-pad-slots s))
-         (v     (gambit-emmu-slab-cells-u64 s))
-         (disp  (gambit-emmu-slab-dispatch-table s))
-         (seqs  (gambit-emmu-slab-seqlocks s))
-         (limit (fxmin cap (fxmin src-cap (fxquotient (##u64vector-length src-words) +emmu-slab-cell-words+))))
-         (restored 0)
-         (rebound  0)
-         (sentinels 0)
-         (entries '()))
+  (with-lock s.mu
+    (lambda () (%hydrate-single-pass-locked! s src-words src-cap resolve-morphism #f))))
+
+;; Atomic single-pass slab + directory hydration under ONE `s.mu` + ONE odd `dir-seqlock` (`REQ-ESDH-3`).
+;; Concurrent readers NEVER see mixed old-directory/new-slab or half-populated directories!
+(def (gambit-emmu-slab-hydrate-atomic-with-dir! (s : gambit-emmu-slab)
+                                                src-words
+                                                (src-cap : :fixnum)
+                                                (resolve-morphism #f)
+                                                (key-fn #f))
+  (let ((r 0) (rb 0) (sn 0) (ent '()))
     (with-lock s.mu
       (lambda ()
-        ;; Clear all cells & dispatch slots fail-closed before bulk load.
-        (let lp-clr ((slot 0))
-          (when (fx< slot cap)
-            (let* ((box (vector-ref seqs slot))
-                   (even (atomic-fxbox-ref box (memory-order acquire)))
-                   (odd  (fxand (fx+ even 1) +gambit-fixnum-mask+))
-                   (off  (fx+ pad (fx* slot +emmu-slab-cell-words+))))
-              (atomic-fxbox-set! box odd (memory-order release))
-              (vector-set! disp slot %emmu-deopt-sentinel)
-              (let lp-z ((w 0))
-                (when (fx< w +emmu-slab-cell-words+)
-                  (##u64vector-set! v (fx+ off w) 0)
-                  (lp-z (fx+ w 1))))
-              (atomic-fxbox-set! box (seqlock-next-even even) (memory-order release)))
-            (lp-clr (fx+ slot 1))))
-        ;; Bulk hydrate verified cells and re-bind canonical `(rule-id, guard-ir-digest)`.
-        (let lp-load ((slot 0))
-          (when (fx< slot limit)
-            (let* ((box  (vector-ref seqs slot))
-                   (even (atomic-fxbox-ref box (memory-order acquire)))
-                   (odd  (fxand (fx+ even 1) +gambit-fixnum-mask+))
-                   (soff (fx* slot +emmu-slab-cell-words+))
-                   (doff (fx+ pad soff)))
-              (atomic-fxbox-set! box odd (memory-order release))
-              (let lp-cp ((w 0))
-                (when (fx< w +emmu-slab-cell-words+)
-                  (##u64vector-set! v (fx+ doff w)
-                                    (mask-unboxed-lane (##u64vector-ref src-words (fx+ soff w))))
-                  (lp-cp (fx+ w 1))))
-              (let* ((bh       (:- (##u64vector-ref v doff) :fixnum))
-                     (dt       (:- (##u64vector-ref v (fx+ doff 2)) :fixnum))
-                     (rule-id  (:- (##u64vector-ref v (fx+ doff 12)) :fixnum))
-                     (guard-ir (:- (##u64vector-ref v (fx+ doff 13)) :fixnum))
-                     (ch-ctx   (:- (##u64vector-ref v (fx+ doff 14)) :fixnum)))
-                (if (and (fx= bh 0) (fx= rule-id 0))
-                  (vector-set! disp slot %emmu-deopt-sentinel)
-                  (let* ((fn  (and (procedure? resolve-morphism)
-                                   (resolve-morphism rule-id guard-ir)))
-                         (ok? (procedure? fn)))
-                    (set! restored (fx+ restored 1))
-                    (if ok?
-                      (begin
-                        (vector-set! disp slot fn)
-                        (set! rebound (fx+ rebound 1))
-                        (set! entries (cons (list slot bh dt ch-ctx) entries)))
-                      (begin
-                        (vector-set! disp slot %emmu-deopt-sentinel)
-                        (set! sentinels (fx+ sentinels 1)))))))
-              (atomic-fxbox-set! box (seqlock-next-even even) (memory-order release)))
-            (lp-load (fx+ slot 1))))))
-    (values restored rebound sentinels (reverse entries))))
+        (%with-seqlock-locked! s.dir-seqlock
+          (lambda ()
+            (%dir-clear-locked! s)
+            (let-values (((res reb sent es)
+                          (%hydrate-single-pass-locked! s src-words src-cap resolve-morphism key-fn)))
+              (set! r res) (set! rb reb) (set! sn sent) (set! ent es))))))
+    (values r rb sn ent)))
 
 (def (gambit-emmu-slab-stats (s : gambit-emmu-slab)) => :list
   `((capacity . ,s.capacity)
+    (dir-count . ,(gambit-emmu-slab-dir-count s))
     (doorbell-pins . ,(atomic-fxbox-ref s.doorbell-pins-box (memory-order acquire)))
     (l0-hits . ,(fx+ (atomic-fxbox-ref s.l0-hits (memory-order acquire))
                      (padded-cpu-stripe-sum s.l0-hit-stripes)))
