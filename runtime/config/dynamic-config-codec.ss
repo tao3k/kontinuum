@@ -17,7 +17,8 @@
                  make-object $constant-slot-spec $computed-slot-spec)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         (only-in :tao3k/kontinuum/profiles/inference/objects
-                 resolve-model-profile))
+                 resolve-model-profile)
+        "config-guard.ss")
 
 (export
   %dc-json-read-opts
@@ -199,7 +200,7 @@
                                (unless (and (pair? b) (memq (car b) '(json scheme evolution case))
                                             (pair? (cdr b)) (string? (cadr b)))
                                  (error "Runtime.config: invalid binding in domain" did b))
-                               (cons (car b) (path-expand (cadr b) dir)))
+                               (cons (car b) (config-confine-path! dir (cadr b) "interface.ss")))
                              (cddr clause))))
                  (cons did bindings)))
              (cdr form))))))

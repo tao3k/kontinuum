@@ -30,6 +30,7 @@
   dynamic-config-declared-evolution-path
   dynamic-config-sync-dir!
   dynamic-config-load-dir!
+  dynamic-config-active-snapshot
   dynamic-config-active-gen
   dynamic-config-active-proto
   dynamic-config-active-desc

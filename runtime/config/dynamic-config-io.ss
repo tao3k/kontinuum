@@ -16,6 +16,7 @@
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/profiles/config/objects
+        "config-guard.ss"
         "dynamic-config-codec.ss"
         "dynamic-config-state.ss")
 
@@ -84,8 +85,7 @@
              ((and (eq? kind 'active) (eq? canon did))
               (set! active-ids (cons did active-ids))
               (let ((dflt (path-expand (string-append (symbol->string did) ".json") dflt-root)))
-                (call-with-output-file dflt
-                  (lambda (p) (display (dynamic-config-export-json-string rt did) p)))
+                (config-atomic-write-string! dflt (dynamic-config-export-json-string rt did))
                 (hash-put! manifest (symbol->string did)
                            (hash ("kind" "active")
                                  ("schema-version" (.@ obj schema-version))))))
@@ -101,24 +101,26 @@
                          (hash ("kind" "alias")
                                ("target" (symbol->string canon))))))))
         (config-interface-domain-ids iface))
-      (call-with-output-file (path-expand ".synced-domains.json" dir)
-        (lambda (p) (display (json->string manifest) p)))
+      (config-atomic-write-string! (path-expand ".synced-domains.json" dir)
+                                   (json->string manifest))
       (let ((ifile (path-expand "interface.ss" dir)))
         (unless (file-exists? ifile)
-          (call-with-output-file ifile
-            (lambda (p)
-              (display ";;; Declarative Dynamic Configuration Interface (free folder layout)\n" p)
-              (display ";;; Declare any relative .json / .ss paths for each logical domain.\n" p)
-              (display "(config-interface\n" p)
-              (for-each
-                (lambda (did)
-                  (display "  (domain " p)
-                  (display (symbol->string did) p)
-                  (display "\n    (json \"./defaults/" p)
-                  (display (symbol->string did) p)
-                  (display ".json\"))\n" p))
-                (reverse active-ids))
-              (display ")\n" p)))))
+          (config-atomic-write-string!
+            ifile
+            (call-with-output-string
+              (lambda (p)
+                (display ";;; Declarative Dynamic Configuration Interface (free folder layout)\n" p)
+                (display ";;; Declare any relative .json / .ss paths for each logical domain.\n" p)
+                (display "(config-interface\n" p)
+                (for-each
+                  (lambda (did)
+                    (display "  (domain " p)
+                    (display (symbol->string did) p)
+                    (display "\n    (json \"./defaults/" p)
+                    (display (symbol->string did) p)
+                    (display ".json\"))\n" p))
+                  (reverse active-ids))
+                (display ")\n" p))))))
       (dynamic-config-set-dir! rt dir)
       dir)))
 
@@ -152,7 +154,7 @@
                       (let-values (((ok? _g _i)
                                     (case kind
                                       ((json)      (dynamic-config-reload-json-file! rt did path hot-swap?: #f))
-                                      ((scheme)    (dynamic-config-reload-scheme-file! rt did path))
+                                      ((scheme)    (dynamic-config-reload-scheme-file! rt did path hot-swap?: #f))
                                       ((evolution) (dynamic-config-reload-evolution-json! rt did (read-file-string path) path))
                                       ((case)      (dynamic-config-reload-case-json! rt did (read-file-string path) path))
                                       (else (values #f 0 "unknown binding kind")))))
@@ -235,8 +237,14 @@
     (let ((segs (dc-str-split-slash path)))
       (cond
        ((and (string=? method "POST") (equal? segs '("v1" "admin" "config" "sync")))
-        (let ((d (dynamic-config-sync-dir! rt)))
-          (values 200 "application/json" (json->string (hash ("ok" #t) ("config_dir" d))))))
+        (with-catch
+          (lambda (e)
+            (values 409 "application/json"
+                    (json->string (hash ("ok" #f)
+                                        ("detail" (call-with-output-string (lambda (p) (display-exception e p))))))))
+          (lambda ()
+            (let ((d (dynamic-config-sync-dir! rt)))
+              (values 200 "application/json" (json->string (hash ("ok" #t) ("config_dir" d))))))))
        ((and (string=? method "GET") (equal? segs '("v1" "admin" "config" "domains")))
         (values 200 "application/json"
                 (json->string (hash ("ok" #t) ("domains" (dynamic-config-domains-manifest-hash rt))))))
@@ -249,29 +257,33 @@
              (string=? (caddr segs) "config"))
         (let* ((did (string->symbol (cadddr segs)))
                (sub (if (fx>= (length segs) 5) (car (cddddr segs)) #f)))
-          (cond
-           ((and (string=? method "GET") (not sub))
-            (with-catch
-              (lambda (e)
-                (values 404 "application/json"
-                        (json->string (hash ("ok" #f)
-                                            ("error" (call-with-output-string (lambda (p) (display-exception e p))))))))
-              (lambda ()
-                (values 200 "application/json" (dynamic-config-export-json-string rt did)))))
-           ((and (string=? method "POST") (equal? sub "json"))
-            (let-values (((ok? gen info) (dynamic-config-reload-json! rt did body-str)))
-              (values (if ok? 200 422) "application/json"
-                      (json->string (hash ("ok" ok?) ("active_gen" gen)
-                                          ("detail" (if ok? "json-swapped" info)))))))
-           ((and (string=? method "POST") (equal? sub "scheme"))
-            (let-values (((ok? gen info) (dynamic-config-reload-scheme! rt did body-str)))
-              (values (if ok? 200 422) "application/json"
-                      (json->string (hash ("ok" ok?) ("active_gen" gen)
-                                          ("detail" (if ok? "scheme-swapped" info)))))))
-           ((and (string=? method "POST") (equal? sub "rollback"))
-            (let-values (((ok? gen info) (dynamic-config-rollback! rt did)))
-              (values (if ok? 200 409) "application/json"
-                      (json->string (hash ("ok" ok?) ("active_gen" gen)
-                                          ("detail" (if ok? "rolled-back" info)))))))
-           (else #f))))
+          (let-values (((_canon ent dom-err)
+                        (with-catch
+                          (lambda (e)
+                            (values #f #f (call-with-output-string (lambda (p) (display-exception e p)))))
+                          (lambda ()
+                            (let-values (((c e _n) (dc-resolve-rt-domain rt did)))
+                              (values c e #f))))))
+            (if (not ent)
+              (values 404 "application/json"
+                      (json->string (hash ("ok" #f) ("error" dom-err) ("detail" dom-err))))
+              (cond
+               ((and (string=? method "GET") (not sub))
+                (values 200 "application/json" (dynamic-config-export-json-string rt did)))
+               ((and (string=? method "POST") (equal? sub "json"))
+                (let-values (((ok? gen info) (dynamic-config-reload-json! rt did body-str)))
+                  (values (if ok? 200 422) "application/json"
+                          (json->string (hash ("ok" ok?) ("active_gen" gen)
+                                              ("detail" (if ok? "json-swapped" info)))))))
+               ((and (string=? method "POST") (equal? sub "scheme"))
+                (let-values (((ok? gen info) (dynamic-config-reload-scheme! rt did body-str)))
+                  (values (if ok? 200 422) "application/json"
+                          (json->string (hash ("ok" ok?) ("active_gen" gen)
+                                              ("detail" (if ok? "scheme-swapped" info)))))))
+               ((and (string=? method "POST") (equal? sub "rollback"))
+                (let-values (((ok? gen info) (dynamic-config-rollback! rt did)))
+                  (values (if ok? 200 409) "application/json"
+                          (json->string (hash ("ok" ok?) ("active_gen" gen)
+                                              ("detail" (if ok? "rolled-back" info)))))))
+               (else #f))))))
        (else #f)))))

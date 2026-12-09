@@ -1231,6 +1231,79 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             singleActiveTrackSwitchExclusiveAndNominal;
     }
 
+    requirement def <'REQ-DELC-29'> SingleAuthorityRuntimeConfigGovernanceRequirement {
+        doc /* Single-Authority Runtime Config Governance, Atomic Hot-Reload & Zero-Raw-Mutex Convergence:
+             * (1) `runtime/config/governed-reload.ss` and `runtime/config/config-guard.ss` mounted via
+             *     Yuanxu Feature `(config +governed-reload)` (`ConfigGovernanceCoordinator.`,
+             *     `ConfigGovernedReloadFeatureContract`) constitute the sole authoritative live
+             *     configuration reload and evolution plane built natively on Gerbil Actor and
+             *     `:std/sync` with strict `RUNTIME_IMPORTS_SERVER=0` and ZERO raw unguarded mutexes
+             *     across all modules in `runtime/config/`;
+             * (2) `dynamic-config-{codec,state,io}.ss` MUST enforce `retired-slots` tombstones and
+             *     post-composition `cold-slots` immutability across ALL hot-swap paths (JSON, Scheme
+             *     constant and computed overlays, Evolution, UserCase, and Shadow candidates), confine
+             *     all directory interface paths strictly within `config-dir`, and return fail-closed
+             *     HTTP status responses on unknown/retired domains or unconfigured directories;
+             * (3) `dynamic-config-eval-shadow-candidate` and `dynamic-config-promote-if-gen!` MUST
+             *     bind every shadow snapshot with an unforgeable module seal plus exact
+             *     `(canonical-domain, base-gen, runtime-handle)` provenance, rejecting forged,
+             *     cross-domain, cross-runtime, or stale-generation promotions fail-closed;
+             * (4) `dynamic-config-rollback!` MUST advance generation strictly monotonically while
+             *     discarding the rolled-back head (`historyLen' = historyLen - 1`) so repeated
+             *     rollbacks traverse strictly backward with zero bad-config resurrection;
+             * (5) `cli-bridge.ss` MUST publish `(rt, gen, proto, desc)` as ONE immutable snapshot
+             *     through a single acquire/release atomic box per domain (zero torn reads) with
+             *     lock-free atomic throttling and generation-flip refresh on programmatic reloads;
+             * (6) `config-evolution.ss` MUST synchronize governor and winner-table state unwind-safely,
+             *     validate non-negative bounded host jitter (`0 <= jitter <= 15`) and scores, enforce
+             *     strictly monotonic best-score persistence, and write evolution leaves atomically
+             *     via confined temp-file rename. */
+    }
+
+    requirement <'REQ-DELC-29'> reqDelc29 : SingleAuthorityRuntimeConfigGovernanceRequirement;
+
+    calc def SingleAuthorityRuntimeConfigGovernanceSafe {
+        in parallelServerConfigEngines : Integer;
+        in rawUnguardedMutexCount : Integer;
+        in governedReloadFeatureMounted : Boolean;
+        in schemeColdAndRetiredGuarded : Boolean;
+        in shadowSealDomainGenBound : Boolean;
+        in rollbackNonResurrecting : Boolean;
+        in singleAtomicServeSnapshotSafe : Boolean;
+        in monotonicEvolutionWinnerSafe : Boolean;
+        in pathConfinementSafe : Boolean;
+        in coldSlotMutationCount : Integer;
+        in forgedShadowPromoteCount : Integer;
+        in badConfigResurrectionCount : Integer;
+        in tornServeSnapshotCount : Integer;
+        in winnerScoreRegressionCount : Integer;
+        in trialsTotal : Integer;
+        in trialsPromoted : Integer;
+        in trialsRolledBack : Integer;
+        in trialsContractRejected : Integer;
+        in trialsStaleConflict : Integer;
+        return ok : Boolean =
+            (parallelServerConfigEngines == 0) and
+            (rawUnguardedMutexCount == 0) and
+            governedReloadFeatureMounted and
+            schemeColdAndRetiredGuarded and
+            shadowSealDomainGenBound and
+            rollbackNonResurrecting and
+            singleAtomicServeSnapshotSafe and
+            monotonicEvolutionWinnerSafe and
+            pathConfinementSafe and
+            (coldSlotMutationCount == 0) and
+            (forgedShadowPromoteCount == 0) and
+            (badConfigResurrectionCount == 0) and
+            (tornServeSnapshotCount == 0) and
+            (winnerScoreRegressionCount == 0) and
+            (trialsPromoted >= 0) and
+            (trialsRolledBack >= 0) and
+            (trialsContractRejected >= 0) and
+            (trialsStaleConflict >= 0) and
+            ((trialsPromoted + trialsRolledBack + trialsContractRejected + trialsStaleConflict) == trialsTotal);
+    }
+
     // =========================================================================
     // Strict Positive + Adversarial Negative Audit Suite
     // =========================================================================
@@ -1297,6 +1370,8 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             SingleAuthorityInferenceEngineExecutionPolicySafe(0, 0, true, true, true, true, true, true, 0, 0, 0, 0, 12, 1, 2, 9);
         attribute p28LazyExpertHotReloadAndSingleActiveSwitch : Boolean =
             LazyExpertHotReloadAndSingleActiveSwitchSafe(true, true, true, true, true, true);
+        attribute p29SingleAuthorityRuntimeConfigGovernance : Boolean =
+            SingleAuthorityRuntimeConfigGovernanceSafe(0, 0, true, true, true, true, true, true, true, 0, 0, 0, 0, 0, 10, 3, 4, 2, 1);
 
         // Adversarial negative witnesses (MUST REJECT 1D Radix, keyword hardcoding, & Red-Team exploits!)
         attribute n1Reject1DRadix : Boolean =
@@ -1419,6 +1494,12 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             not LazyExpertHotReloadAndSingleActiveSwitchSafe(false, false, false, true, true, true);
         attribute n60RejectCorruptHotReloadRawMutexOrDoubleActiveTrack : Boolean =
             not LazyExpertHotReloadAndSingleActiveSwitchSafe(true, true, true, false, false, false);
+        attribute n61RejectRawConfigMutexOrParallelEngine : Boolean =
+            not SingleAuthorityRuntimeConfigGovernanceSafe(1, 13, true, true, true, true, true, true, true, 0, 0, 0, 0, 0, 10, 3, 4, 2, 1);
+        attribute n62RejectSchemeColdSlotBypassOrForgedShadowPromote : Boolean =
+            not SingleAuthorityRuntimeConfigGovernanceSafe(0, 0, true, false, false, true, true, true, false, 1, 1, 0, 0, 0, 10, 3, 4, 2, 1);
+        attribute n63RejectRollbackResurrectionTornCacheOrWinnerRegression : Boolean =
+            not SingleAuthorityRuntimeConfigGovernanceSafe(0, 0, true, true, true, false, false, false, true, 0, 0, 1, 1, 1, 10, 3, 4, 2, 2);
 
         return passed : Boolean =
             p1GraphNoRadix and p2AstBridge and p3Superposition and p3DriftRepair and
@@ -1437,6 +1518,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             p26SingleMachineDualTrackResidency and
             p27SingleAuthorityInferenceEngineExecutionPolicy and
             p28LazyExpertHotReloadAndSingleActiveSwitch and
+            p29SingleAuthorityRuntimeConfigGovernance and
             n1Reject1DRadix and n2RejectFullCascadeFlush and n3RejectExcessBridge and
             n4RejectUnrepairedDrift and n5RejectNonZeroSymbolicFlops and
             n6RejectTokenExhaustZeroEntropy and n7RejectCrossTenantAlias and
@@ -1468,6 +1550,8 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             n54RejectUnguardedDualMountCirBypassOrHallucinatedHostRam and n55RejectPhantomCreditPostCloseOrStarvedHibernateSlice and
             n56RejectRawInferenceMutexOrParallelEngine and n57RejectForeignTicketSpoofOrCorruptDefaultWbt and
             n58RejectStalePsoRollbackOrTokenizerDoubleDestroy and
-            n59RejectTruncatedShardEagerAllExpertsOrPinnedSyncUaf and n60RejectCorruptHotReloadRawMutexOrDoubleActiveTrack;
+            n59RejectTruncatedShardEagerAllExpertsOrPinnedSyncUaf and n60RejectCorruptHotReloadRawMutexOrDoubleActiveTrack and
+            n61RejectRawConfigMutexOrParallelEngine and n62RejectSchemeColdSlotBypassOrForgedShadowPromote and
+            n63RejectRollbackResurrectionTornCacheOrWinnerRegression;
     }
 }

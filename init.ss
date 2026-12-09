@@ -98,7 +98,8 @@
     (recurrent-state)
     (inference-engine
       +execution-policy)
-    (config)
+    (config
+      +governed-reload)
     (evolution)
     (substrate-bridge)
     (wave-pipeline)

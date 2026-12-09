@@ -27,6 +27,7 @@
         :tao3k/kontinuum/profiles/config/objects
         (only-in :tao3k/kontinuum/profiles/inference/objects
                  resolve-model-profile)
+        "config-guard.ss"
         "dynamic-config-codec.ss")
 
 (export
@@ -45,6 +46,7 @@
   dc-resolve-rt-domain
   dc-entry-watches
   dc-entry-set-watches!
+  dynamic-config-active-snapshot
   dynamic-config-active-gen
   dynamic-config-active-proto
   dynamic-config-active-desc
@@ -206,7 +208,15 @@
 (def (dc-entry-set-watches! ent ws)
   (atomic-box-set! (dc-domain-entry-watches-ab ent) ws (memory-order release)))
 
+;; Unexported module-private seal binding shadow candidates to `(rt, domain, base-gen)`.
+(def %shadow-snap-seal (list 'dynamic-config-shadow-seal))
+
 ;; Wait-free acquire reads of the immutable active snapshot (ZERO mutex locking!).
+(def (dynamic-config-active-snapshot rt domain-id)
+  (let-values (((_c ent _n) (dc-resolve-rt-domain rt domain-id)))
+    (let ((snap (atomic-box-ref (dc-domain-entry-active-snap-ab ent) (memory-order acquire))))
+      (vector (vector-ref snap 0) (vector-ref snap 1) (vector-ref snap 2)))))
+
 (def (dynamic-config-active-gen rt domain-id)
   (let-values (((_c ent _n) (dc-resolve-rt-domain rt domain-id)))
     (vector-ref (atomic-box-ref (dc-domain-entry-active-snap-ab ent) (memory-order acquire)) 0)))
@@ -231,7 +241,7 @@
             (%saturating-fxbox-dec! paf)))))))
 
 ;; Exception-safe serialized writer via native `:std/sync/mutex-guard` (`with-owned-mutex-wait`).
-(def (%update-domain-layers! rt domain-id compute-fn)
+(def (%update-domain-layers! rt domain-id compute-fn (hot-swap? #t))
   (let ((t0 (dc-now-us)))
     (let-values (((_canon ent alias-notes)
                   (with-catch
@@ -245,6 +255,7 @@
                  (vfn   (dc-domain-entry-validator-fn ent))
                  (cur   (atomic-box-ref (dc-domain-entry-active-snap-ab ent) (memory-order acquire)))
                  (cgen  (vector-ref cur 0))
+                 (curp  (vector-ref cur 1))
                  (cj    (vector-ref cur 3))
                  (cs    (vector-ref cur 4))
                  (ce    (vector-ref cur 5))
@@ -254,11 +265,12 @@
                      (lambda (e)
                        (cons 'err (call-with-output-string (lambda (p) (display-exception e p)))))
                      (lambda ()
-                       (let-values (((nj ns ne nc notes) (compute-fn dom (vector-ref cur 1) cj cs ce cc)))
-                         (let* ((eff  (dc-compose-domain-stack base nj ns ne nc))
-                                (desc (vfn eff)))
-                           (cons 'ok (cons (vector (fx+ cgen 1) eff desc nj ns ne nc)
-                                           (append alias-notes notes)))))))))
+                       (let-values (((nj ns ne nc notes) (compute-fn dom curp cj cs ce cc)))
+                         (let* ((eff (dc-compose-domain-stack base nj ns ne nc)))
+                           (config-verify-cold-slots-immutable! dom curp eff hot-swap?)
+                           (let ((desc (vfn eff)))
+                             (cons 'ok (cons (vector (fx+ cgen 1) eff desc nj ns ne nc)
+                                             (append alias-notes notes))))))))))
             (if (eq? (car res) 'ok)
               (let* ((nsnap (cadr res))
                      (notes (cddr res))
@@ -289,7 +301,8 @@
     rt domain-id
     (lambda (dom cur-p cj cs ce cc)
       (let-values (((delta notes) (dc-decode-json-layer-for-domain dom cur-p json-str source hot-swap?)))
-        (values (dc-compose-opt cj delta) cs ce cc notes)))))
+        (values (dc-compose-opt cj delta) cs ce cc notes)))
+    hot-swap?))
 
 (def (dynamic-config-reload-json-file! rt domain-id path hot-swap?: (hot-swap? #t))
   (if (file-exists? path)
@@ -302,7 +315,8 @@
     rt domain-id
     (lambda (dom cur-p cj cs _ce cc)
       (let-values (((elayer notes) (dc-decode-json-layer-for-domain dom cur-p json-str source #t)))
-        (values cj cs elayer cc notes)))))
+        (values cj cs elayer cc notes)))
+    #t))
 
 ;; Reload Explicit User Case Layer (highest precedence — operator always wins!)
 (def (dynamic-config-reload-case-json! rt domain-id json-str (source "<user-case-json>"))
@@ -310,29 +324,34 @@
     rt domain-id
     (lambda (dom cur-p cj cs ce _cc)
       (let-values (((clayer notes) (dc-decode-json-layer-for-domain dom cur-p json-str source #t)))
-        (values cj cs ce clayer notes)))))
+        (values cj cs ce clayer notes)))
+    #t))
 
 ;; Reload Native Scheme POO Layer (`interface.ss` / live Scheme overlay)
-(def (dynamic-config-reload-scheme! rt domain-id scheme-str)
+(def (dynamic-config-reload-scheme! rt domain-id scheme-str hot-swap?: (hot-swap? #t))
   (%update-domain-layers!
     rt domain-id
-    (lambda (_dom _cur-p cj cs ce cc)
+    (lambda (dom _cur-p cj cs ce cc)
       (let ((sl (dc-compile-scheme-layer scheme-str)))
-        (values cj (dc-compose-opt cs sl) ce cc '())))))
+        (config-verify-scheme-layer-retired! dom sl)
+        (values cj (dc-compose-opt cs sl) ce cc '())))
+    hot-swap?))
 
-(def (dynamic-config-reload-scheme-file! rt domain-id path)
+(def (dynamic-config-reload-scheme-file! rt domain-id path hot-swap?: (hot-swap? #t))
   (if (file-exists? path)
     (%update-domain-layers!
       rt domain-id
-      (lambda (_dom _cur-p cj _cs ce cc)
+      (lambda (dom _cur-p cj _cs ce cc)
         (let ((sl (dc-compile-scheme-layer (read-file-string path))))
-          (values cj sl ce cc '()))))
+          (config-verify-scheme-layer-retired! dom sl)
+          (values cj sl ce cc '())))
+      hot-swap?)
     (values #f 0 (string-append "scheme file not found: " path))))
 
-;; Evaluate an Evolution candidate in an isolated shadow snapshot pinned to `base-gen`
-;; without mutating live traffic (`(values ok? base-gen snap-or-err)`). Wait-free read!
+;; Evaluate an Evolution candidate in an isolated shadow snapshot sealed to
+;; `(rt, canonical-domain, base-gen)` without mutating live traffic.
 (def (dynamic-config-eval-shadow-candidate rt domain-id json-patch-or-f scheme-overlay-or-f)
-  (let-values (((_canon ent alias-notes)
+  (let-values (((canon ent alias-notes)
                 (with-catch
                   (lambda (e) (values #f #f (list (call-with-output-string (lambda (p) (display-exception e p))))))
                   (lambda () (dc-resolve-rt-domain rt domain-id)))))
@@ -354,66 +373,103 @@
             (let-values (((ne _n) (if (string? json-patch-or-f)
                                     (dc-decode-json-layer-for-domain dom curp json-patch-or-f "<shadow-evolution-json>" #t)
                                     (values ce '()))))
-              (let* ((ns  (if (string? scheme-overlay-or-f)
-                            (dc-compose-opt cs (dc-compile-scheme-layer scheme-overlay-or-f))
-                            cs))
+              (let* ((sl  (if (string? scheme-overlay-or-f)
+                            (let ((compiled (dc-compile-scheme-layer scheme-overlay-or-f)))
+                              (config-verify-scheme-layer-retired! dom compiled)
+                              compiled)
+                            #f))
+                     (ns  (if sl (dc-compose-opt cs sl) cs))
                      (eff (dc-compose-domain-stack base cj ns ne cc)))
-                (values #t cgen (vector (fx+ cgen 1) eff (vfn eff) cj ns ne cc))))))))))
+                (config-verify-cold-slots-immutable! dom curp eff #t)
+                (values #t cgen
+                        (vector (fx+ cgen 1) eff (vfn eff) cj ns ne cc
+                                %shadow-snap-seal canon cgen rt))))))))))
 
-;; Promote shadow snapshot atomically iff active gen == `expected-base-gen`.
+;; Promote a sealed shadow snapshot atomically iff seal, runtime, domain, base-gen,
+;; and post-composition cold-slot invariants all verify.
 (def (dynamic-config-promote-if-gen! rt domain-id expected-base-gen shadow-snap)
   (let ((t0 (dc-now-us)))
-    (let-values (((_c ent _n) (dc-resolve-rt-domain rt domain-id)))
-      (with-owned-mutex-wait (dc-domain-entry-write-mutex ent)
-        (let* ((cur  (atomic-box-ref (dc-domain-entry-active-snap-ab ent) (memory-order acquire)))
-               (cgen (vector-ref cur 0)))
-          (cond
-           ((not (fx= cgen expected-base-gen))
-            (atomic-fxbox-fetch-add! (dc-domain-entry-rejected-reloads-af ent) 1 (memory-order relaxed))
-            (values #f cgen 'stale-base-gen-conflict))
-           ((not (and (vector? shadow-snap) (fx>= (vector-length shadow-snap) 7)))
-            (atomic-fxbox-fetch-add! (dc-domain-entry-rejected-reloads-af ent) 1 (memory-order relaxed))
-            (values #f cgen 'malformed-shadow-snapshot))
-           (else
-            (let* ((ngen  (fx+ cgen 1))
-                   (nsnap (vector ngen (vector-ref shadow-snap 1) (vector-ref shadow-snap 2)
-                                  (vector-ref shadow-snap 3) (vector-ref shadow-snap 4)
-                                  (vector-ref shadow-snap 5) (vector-ref shadow-snap 6)))
-                   (trim  (%trim-history (cons nsnap (dc-domain-entry-history-ring ent))
-                                         (dc-domain-entry-max-history ent)))
-                   (dt-us (- (dc-now-us) t0)))
-              (set! (dc-domain-entry-history-ring ent) trim)
-              (atomic-box-set! (dc-domain-entry-active-snap-ab ent) nsnap (memory-order release))
-              (atomic-fxbox-fetch-add! (dc-domain-entry-accepted-reloads-af ent) 1 (memory-order relaxed))
-              (atomic-box-set! (dc-domain-entry-last-error-ab ent) #f (memory-order release))
-              (atomic-box-set! (dc-domain-entry-last-swap-us-ab ent) dt-us (memory-order release))
-              (values #t ngen dt-us)))))))))
+    (let-values (((canon ent alias-notes)
+                  (with-catch
+                    (lambda (e) (values #f #f (list (call-with-output-string (lambda (p) (display-exception e p))))))
+                    (lambda () (dc-resolve-rt-domain rt domain-id)))))
+      (if (not ent)
+        (values #f 0 (car alias-notes))
+        (with-owned-mutex-wait (dc-domain-entry-write-mutex ent)
+          (let* ((dom  (dc-domain-entry-domain-obj ent))
+                 (cur  (atomic-box-ref (dc-domain-entry-active-snap-ab ent) (memory-order acquire)))
+                 (cgen (vector-ref cur 0))
+                 (curp (vector-ref cur 1)))
+            (cond
+             ((not (and (vector? shadow-snap)
+                        (fx>= (vector-length shadow-snap) 11)
+                        (eq? (vector-ref shadow-snap 7) %shadow-snap-seal)
+                        (eq? (vector-ref shadow-snap 10) rt)
+                        (eq? (vector-ref shadow-snap 8) canon)))
+              (atomic-fxbox-fetch-add! (dc-domain-entry-rejected-reloads-af ent) 1 (memory-order relaxed))
+              (values #f cgen 'invalid-or-forged-shadow-snapshot))
+             ((not (and (fixnum? expected-base-gen)
+                        (fx= (vector-ref shadow-snap 9) expected-base-gen)
+                        (fx= cgen expected-base-gen)))
+              (atomic-fxbox-fetch-add! (dc-domain-entry-rejected-reloads-af ent) 1 (memory-order relaxed))
+              (values #f cgen 'stale-base-gen-conflict))
+             (else
+              (let ((cold-err
+                      (with-catch
+                        (lambda (e) (call-with-output-string (lambda (p) (display-exception e p))))
+                        (lambda ()
+                          (config-verify-cold-slots-immutable! dom curp (vector-ref shadow-snap 1) #t)
+                          #f))))
+                (if cold-err
+                  (begin
+                    (atomic-fxbox-fetch-add! (dc-domain-entry-rejected-reloads-af ent) 1 (memory-order relaxed))
+                    (atomic-box-set! (dc-domain-entry-last-error-ab ent) cold-err (memory-order release))
+                    (values #f cgen cold-err))
+                  (let* ((ngen  (fx+ cgen 1))
+                         (nsnap (vector ngen (vector-ref shadow-snap 1) (vector-ref shadow-snap 2)
+                                        (vector-ref shadow-snap 3) (vector-ref shadow-snap 4)
+                                        (vector-ref shadow-snap 5) (vector-ref shadow-snap 6)))
+                         (trim  (%trim-history (cons nsnap (dc-domain-entry-history-ring ent))
+                                               (dc-domain-entry-max-history ent)))
+                         (dt-us (- (dc-now-us) t0)))
+                    (set! (dc-domain-entry-history-ring ent) trim)
+                    (atomic-box-set! (dc-domain-entry-active-snap-ab ent) nsnap (memory-order release))
+                    (atomic-fxbox-fetch-add! (dc-domain-entry-accepted-reloads-af ent) 1 (memory-order relaxed))
+                    (atomic-box-set! (dc-domain-entry-last-error-ab ent) #f (memory-order release))
+                    (atomic-box-set! (dc-domain-entry-last-swap-us-ab ent) dt-us (memory-order release))
+                    (values #t ngen dt-us))))))))))))
 
-;; Instant O(1) rollback (`weight-reloads == 0`, `torn-reads == 0`, bounded history).
+;; Instant non-resurrecting O(1) rollback (`weight-reloads == 0`, `torn-reads == 0`):
+;; pops the discarded bad head instead of pushing it back onto the ring.
 (def (dynamic-config-rollback! rt domain-id)
   (let ((t0 (dc-now-us)))
-    (let-values (((_c ent _n) (dc-resolve-rt-domain rt domain-id)))
-      (with-owned-mutex-wait (dc-domain-entry-write-mutex ent)
-        (let ((hist (dc-domain-entry-history-ring ent)))
-          (if (and (pair? hist) (pair? (cdr hist)))
-            (let* ((cur   (car hist))
-                   (prev  (cadr hist))
-                   (ngen  (fx+ (vector-ref cur 0) 1))
-                   (rest  (vector ngen
-                                  (vector-ref prev 1) (vector-ref prev 2)
-                                  (vector-ref prev 3) (vector-ref prev 4)
-                                  (vector-ref prev 5) (vector-ref prev 6)))
-                   (trim  (%trim-history (cons rest (cons cur (cddr hist)))
-                                         (dc-domain-entry-max-history ent)))
-                   (dt-us (- (dc-now-us) t0)))
-              (set! (dc-domain-entry-history-ring ent) trim)
-              (atomic-box-set! (dc-domain-entry-active-snap-ab ent) rest (memory-order release))
-              (atomic-fxbox-fetch-add! (dc-domain-entry-rollbacks-af ent) 1 (memory-order relaxed))
-              (atomic-box-set! (dc-domain-entry-last-error-ab ent) #f (memory-order release))
-              (atomic-box-set! (dc-domain-entry-last-swap-us-ab ent) dt-us (memory-order release))
-              (values #t ngen dt-us))
-            (let ((cgen (vector-ref (atomic-box-ref (dc-domain-entry-active-snap-ab ent) (memory-order acquire)) 0)))
-              (values #f cgen "no prior generation in rollback ring"))))))))
+    (let-values (((_c ent alias-notes)
+                  (with-catch
+                    (lambda (e) (values #f #f (list (call-with-output-string (lambda (p) (display-exception e p))))))
+                    (lambda () (dc-resolve-rt-domain rt domain-id)))))
+      (if (not ent)
+        (values #f 0 (car alias-notes))
+        (with-owned-mutex-wait (dc-domain-entry-write-mutex ent)
+          (let ((hist (dc-domain-entry-history-ring ent)))
+            (if (and (pair? hist) (pair? (cdr hist)))
+              (let* ((cur   (car hist))
+                     (prev  (cadr hist))
+                     (ngen  (fx+ (vector-ref cur 0) 1))
+                     (rest  (vector ngen
+                                    (vector-ref prev 1) (vector-ref prev 2)
+                                    (vector-ref prev 3) (vector-ref prev 4)
+                                    (vector-ref prev 5) (vector-ref prev 6)))
+                     (trim  (%trim-history (cons rest (cddr hist))
+                                           (dc-domain-entry-max-history ent)))
+                     (dt-us (- (dc-now-us) t0)))
+                (set! (dc-domain-entry-history-ring ent) trim)
+                (atomic-box-set! (dc-domain-entry-active-snap-ab ent) rest (memory-order release))
+                (atomic-fxbox-fetch-add! (dc-domain-entry-rollbacks-af ent) 1 (memory-order relaxed))
+                (atomic-box-set! (dc-domain-entry-last-error-ab ent) #f (memory-order release))
+                (atomic-box-set! (dc-domain-entry-last-swap-us-ab ent) dt-us (memory-order release))
+                (values #t ngen dt-us))
+              (let ((cgen (vector-ref (atomic-box-ref (dc-domain-entry-active-snap-ab ent) (memory-order acquire)) 0)))
+                (values #f cgen "no prior generation in rollback ring")))))))))
 
 (def (dynamic-config-telemetry rt domain-id)
   (let-values (((canon ent _n) (dc-resolve-rt-domain rt domain-id)))
