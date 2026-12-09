@@ -11,7 +11,8 @@
 ;;; ZERO hand-written C, ZERO bit-packed `uint64_t` shims, `:std/crypto/digest`
 ;;; SHA-256 topology seals, ZERO hardcoded model names, ZERO hidden env-var policy.
 
-(import (only-in :std/crypto/digest sha256)
+(import :std/sync/mutex-guard
+        (only-in :std/crypto/digest sha256)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode str-ct-equal?)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-be!)
         :tao3k/kontinuum/runtime/emmu/audit-chain-policy-reload
@@ -199,10 +200,7 @@
     (if p (cdr p) default)))
 
 (def (%with-mtx mtx thunk)
-  (dynamic-wind
-    (lambda () (mutex-lock! mtx))
-    thunk
-    (lambda () (mutex-unlock! mtx))))
+  (with-owned-mutex-wait mtx (thunk)))
 
 (def (%maybe-audit! coord tenant-domain event-kind http-status detail)
   (let ((ac (TopologyGovernorCoordinator-audit-ctrl coord)))

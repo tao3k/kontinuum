@@ -1,0 +1,47 @@
+#+TITLE: Runtime-Wide Zero-Raw-Mutex Convergence and Atomic Publication Substrate
+#+AUTHOR: tao3k team and Contributors
+#+OPTIONS: toc:2 num:nil
+
+* Identity
+- Namespace: Runtime.SyncPublication
+- Feature: RuntimeSyncPublicationConvergence
+- SysML v2 Contract: [[file:../../dev/sysml/compiler/structural-context/runtime-sync-publication-convergence.sysml][runtime-sync-publication-convergence.sysml]] (`REQ-RSPC-1..6`)
+- Lean 4 Unbounded Proof (`tao3k/lean-poo`): [[file:../../dev/proofs/lean/RuntimeSyncPublicationSafety.lean][RuntimeSyncPublicationSafety.lean]]
+- Quint Bounded Concurrency Model: [[file:../../dev/proofs/quint/runtime_sync_publication_spec.qnt][runtime_sync_publication_spec.qnt]]
+
+* 1. Problem Statement and Exposed Concurrency Bugs
+Following convergence of `engine/`, `profiles/`, `runtime/config/`, `runtime/residency/`, and `runtime/emmu-kv/`, a static audit of the remaining `runtime/` tree exposed exactly ten residual raw `mutex-lock!` sites (and sixteen raw `mutex-unlock!` calls) harboring three concrete True-SMP concurrency defects:
+
+1. *Broken Double-Checked Locking and Exception Deadlock (`runtime/substrate-bridge/substrate-bridge.ss`)*:
+   `active-substrate-caps` performed an unfenced read/write of mutable global `*cached-substrate-caps*` (unsafe under Gambit True-SMP `GAMBOPT=p4`) and called `(query-substrate-caps)` inside a raw `mutex-lock!` without `unwind-protect` or guard unwinding — permanently deadlocking `*cached-substrate-caps-mu*` if capability probing ever raised an exception.
+2. *Mutex-Serialized Temp-File Sequence Counter (`runtime/emmu/durable-checkpoint-codec.ss`)*:
+   `dsc-write-atomic-string!` acquired a global mutex `%dsc-tmp-mu` solely to increment `%dsc-tmp-seq` by `1` for `.dsc.<pid>.<seq>.tmp` filenames, introducing unnecessary cross-actor lock contention on concurrent checkpoint flushes.
+3. *Continuation-Unsafe `with-catch` and Hand-Rolled Mutex Wrappers across EMMU and Recurrent State*:
+   Five EMMU registries (`durable-streaming-checkpoint.ss`, `streaming-silicon-fabric.ss`, `resumable-silicon-bank.ss`, `federated-bloom-inventory.ss`, `distributed-protocol-bridge.ss`) unlocked raw mutexes inside `with-catch`, which leaks the lock permanently on non-local continuation escapes (`call/cc`, `shift/reset`, `thread-terminate!`), while three remaining modules (`topology-governor.ss`, `federated-quorum-reconciler.ss`, `runtime/recurrent-state/objects.ss`) hand-rolled raw `dynamic-wind` / `unwind-protect` around `mutex-lock!` / `mutex-unlock!`.
+
+* 2. Native `:std/sync/*` Architecture (Zero Custom SMP Wrapper Layer)
+Rather than introducing any custom SMP abstraction layer, every affected runtime module converges directly onto Gerbil Scheme's native `:std/sync/atomic` and `:std/sync/mutex-guard` primitives:
+
+- *Wait-Free Acquire/Release Capability Once-Publication (`runtime/substrate-bridge/substrate-bridge.ss`)*:
+  Replaces `*cached-substrate-caps*` with `(def *cached-substrate-caps-box* (make-atomic-box #f))`. The hot path performs a single wait-free `(atomic-box-ref *cached-substrate-caps-box* (memory-order acquire))`. On cold start, a single-flight `(with-owned-mutex-wait *cached-substrate-caps-mu* ...)` re-checks the atomic box, probes `(query-substrate-caps)`, and publishes with `(atomic-box-set! *cached-substrate-caps-box* fresh (memory-order release))` while guaranteeing unlock on any exception or continuation escape.
+- *Wait-Free Atomic Checkpoint Temp-File Sequence (`runtime/emmu/durable-checkpoint-codec.ss`)*:
+  Eliminates `%dsc-tmp-mu` completely and replaces `%dsc-tmp-seq` with `(def %dsc-tmp-seq (make-atomic-fxbox 0))` and `(fx+ 1 (atomic-fxbox+/fetch! %dsc-tmp-seq 1 (memory-order acquire-release)))`.
+- *Escape-Safe Owned-Mutex Guards across `runtime/emmu/` and `runtime/recurrent-state/`*:
+  All eight remaining guarded registries directly invoke `(with-owned-mutex-wait mu (thunk))` from `:std/sync/mutex-guard`, guaranteeing mutual exclusion and clean ownership release on normal return, raised exceptions, and non-local continuation escapes.
+
+* 3. Strict Formal Division of Labor
+- *Lean 4 on `tao3k/lean-poo` (`RuntimeSyncPublicationSafety.lean`)* proves strictly *unbounded / universal* theorems:
+  - Three-layer C3 sync discipline precedence (`wait-free-atomic < owned-mutex-guard < base-runtime-sync`) via `LeanPoo.Prototype.C3` and `SlotSpec`.
+  - Typed `LeanPoo.Prototype.RecordDescription` frame preservation (`set_preserves_accepts`, `set_lookup_other`) for hot temp-seq updates.
+  - Arbitrary-length hot patch cold-slot invariance (`LeanPoo.Proof.Patch.frame`) and selective obligation stability (`LeanPoo.Proof.Obligation.stable`).
+  - Universal fail-closed capability refusal and permanent post-publication stability across unbounded probe lists (`LeanPoo.Functional.ComponentPublication.installChecked`).
+  - Strict positivity and global injectivity of `atomicTempSeqValue k = k + 1` over all `k : Nat`.
+  - Lower-stack zero-raw-mutex compositional audit closure across arbitrary `engine ++ profiles ++ runtime` registries.
+- *Quint (`runtime_sync_publication_spec.qnt`)* explores strictly *bounded multi-actor concurrent interleavings*:
+  - Single-flight probe exception/escape recovery (`probeEscapeNeverDeadlocksTest`) and winner preservation (`singleFlightRecheckPreservesWinnerTest`).
+  - Concurrent checkpoint writers allocating disjoint wait-free temp IDs, recovering from mid-guard `call/cc` escape (`guardEscapeAllowsPeerProgressTest`), and maintaining dual-slot `.prev` poison immunity under primary corruption (`poisonImmuneDualSlotRotationTest`).
+  - `2,000 x 50` randomized concurrent trace exploration (`0` invariant violations).
+
+* 4. Verification Closure
+- Static audit confirms strictly `0` raw `mutex-lock!` and `0` raw `mutex-unlock!` across `engine/`, `profiles/`, and `runtime/`.
+- Fast zero-GPU `gxtest` suite (`t/yanxu/Runtime/runtime-sync-publication-convergence-pbt-test.ss`) verifies exception and `call/cc` escape lock release, `O-const` wait-free `active-substrate-caps` throughput, concurrent `dsc-write-atomic-string!` uniqueness, dual-slot poison immunity, and `kv-pool` COW isolation, alongside existing EMMU integration suites and `GAMBOPT=p4` `:std/sync/nursery` True-SMP multi-actor stress.

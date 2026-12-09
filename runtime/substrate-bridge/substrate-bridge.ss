@@ -11,7 +11,9 @@
 ;;; so Scheme dynamically discovers hardware ISA mechanisms without C-side policy.
 ;;; Strictly ZERO `Any`/`:t` types, ZERO `server/` imports, ZERO `getenv()`.
 
-(import (only-in :tao3k/kontinuum/std/ops/hash-ops
+(import :std/sync/atomic
+        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/std/ops/hash-ops
                  +fnv64-offset+ +fnv64-prime+ +u64-mask+ +u32-mask+ fnv64-mix-u8))
 
 (export +substrate-fw-magic+
@@ -222,21 +224,20 @@
     caps))
 
 (def *cached-substrate-caps-mu* (make-mutex 'kont-substrate-caps))
-(def *cached-substrate-caps* #f)
+(def *cached-substrate-caps-box* (make-atomic-box #f))
 
 (def (active-substrate-caps) => substrate-caps
-  (let ((cur *cached-substrate-caps*))
+  (let ((cur (atomic-box-ref *cached-substrate-caps-box* (memory-order acquire))))
     (if (substrate-caps? cur)
       (:- cur substrate-caps)
-      (begin
-        (mutex-lock! *cached-substrate-caps-mu*)
-        (let ((cur2 *cached-substrate-caps*))
-          (if (substrate-caps? cur2)
-            (begin (mutex-unlock! *cached-substrate-caps-mu*) (:- cur2 substrate-caps))
-            (let ((fresh (query-substrate-caps)))
-              (set! *cached-substrate-caps* fresh)
-              (mutex-unlock! *cached-substrate-caps-mu*)
-              fresh)))))))
+      (:- (with-owned-mutex-wait *cached-substrate-caps-mu*
+            (let ((cur2 (atomic-box-ref *cached-substrate-caps-box* (memory-order acquire))))
+              (if (substrate-caps? cur2)
+                cur2
+                (let ((fresh (query-substrate-caps)))
+                  (atomic-box-set! *cached-substrate-caps-box* fresh (memory-order release))
+                  fresh))))
+          substrate-caps))))
 
 (def (substrate-has-sdot?) => :boolean
   (substrate-caps-has-isa? (active-substrate-caps) +cap-arm-sdot+))

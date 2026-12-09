@@ -9,7 +9,8 @@
 ;;; Pure-Scheme planner (`runtime/emmu-kv/silicon-bank-planner.ss`, ADR-0159)
 ;;; paired ONLY with the `darwin-mach-vm` native sidecar (`c-kont-probe-uma-headroom`).
 
-(import :tao3k/kontinuum/runtime/emmu-kv/silicon-bank-planner
+(import :std/sync/mutex-guard
+        :tao3k/kontinuum/runtime/emmu-kv/silicon-bank-planner
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime)
 
 (export +rsb-cap-dual-resident-bank+ +rsb-cap-pressure-evict+
@@ -91,10 +92,7 @@
 (def (%mono-ms) (* (time->seconds (current-time)) 1000.0))
 
 (def (%with-mutex mu thunk)
-  (mutex-lock! mu)
-  (with-catch
-    (lambda (e) (mutex-unlock! mu) (raise e))
-    (lambda () (let ((r (thunk))) (mutex-unlock! mu) r))))
+  (with-owned-mutex-wait mu (thunk)))
 
 (def (%probe-live-uma-headroom ov-uma? ov-avail ov-press)
   (if ov-uma?

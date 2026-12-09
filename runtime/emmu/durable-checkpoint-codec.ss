@@ -10,6 +10,7 @@
 ;;; `kontinuum`, `continuation-frame-opaque? = #f`.
 
 (import :std/encoding/json
+        :std/sync/atomic
         (only-in :std/crypto/digest sha256)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode hex-decode-fixed u8-ct-equal?)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
@@ -139,15 +140,10 @@
                   (unless (eof-object? ch) (write-char ch out) (lp))))
               (get-output-string out))))))))
 
-(def %dsc-tmp-mu (make-mutex 'kont-dsc-atomic-tmp))
-(def %dsc-tmp-seq 0)
+(def %dsc-tmp-seq (make-atomic-fxbox 0))
 
 (def (dsc-write-atomic-string! dst raw-str)
-  (let* ((seq (begin (mutex-lock! %dsc-tmp-mu)
-                     (let ((n (+ %dsc-tmp-seq 1)))
-                       (set! %dsc-tmp-seq n)
-                       (mutex-unlock! %dsc-tmp-mu)
-                       n)))
+  (let* ((seq (fx+ 1 (atomic-fxbox+/fetch! %dsc-tmp-seq 1 (memory-order acquire-release))))
          (tmp (string-append dst ".dsc." (number->string (##os-getpid)) "." (number->string seq) ".tmp"))
          (ok? #f))
     (try

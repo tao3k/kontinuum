@@ -9,7 +9,8 @@
 ;;; Strictly ZERO sibling static imports outside `runtime/emmu/*`, ZERO server
 ;;; imports, ZERO hardcoded model names, ZERO env-var reads.
 
-(import (only-in :std/encoding/json json->string)
+(import :std/sync/mutex-guard
+        (only-in :std/encoding/json json->string)
         :tao3k/kontinuum/runtime/emmu-kv/silicon-bank-planner
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
         :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank
@@ -80,11 +81,7 @@
   (inexact->exact (floor (* (time->seconds (current-time)) 1000.0))))
 
 (def (%with-ssf-lock (reg : StreamingSiliconFabricRegistry) thunk)
-  (let ((mu (StreamingSiliconFabricRegistry-mu reg)))
-    (mutex-lock! mu)
-    (with-catch
-      (lambda (e) (mutex-unlock! mu) (raise e))
-      (lambda () (let ((r (thunk))) (mutex-unlock! mu) r)))))
+  (with-owned-mutex-wait (StreamingSiliconFabricRegistry-mu reg) (thunk)))
 
 (def (%u32-nonneg x)
   (if (and (integer? x) (exact? x) (>= x 0)) (min x 4294967295) 0))

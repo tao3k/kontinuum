@@ -15,7 +15,8 @@
 ;;;     (`runtime/emmu/scheme-pure-crypto`, ZERO OpenSSL, ZERO FFI).
 ;;;   - ZERO external sibling static imports, ZERO env-var reads, policy_bits == 0.
 
-(import (only-in :std/crypto/digest sha256)
+(import :std/sync/mutex-guard
+        (only-in :std/crypto/digest sha256)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode hex-decode-fixed)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u8-ref-u32-be u8-put-u32-be! u8-put-u64-be! u8-put-ascii!)
@@ -452,16 +453,7 @@
   (FederatedBloomInventoryMesh-cluster-id mesh))
 
 (def (%with-fbi-lock mesh thunk)
-  (let ((mtx (FederatedBloomInventoryMesh-mtx mesh)))
-    (mutex-lock! mtx)
-    (with-catch
-      (lambda (e)
-        (mutex-unlock! mtx)
-        (raise e))
-      (lambda ()
-        (let ((res (thunk)))
-          (mutex-unlock! mtx)
-          res)))))
+  (with-owned-mutex-wait (FederatedBloomInventoryMesh-mtx mesh) (thunk)))
 
 (def (%fbi-audit! mesh tenant-domain event-kind http-status payload-str)
   (let ((ac (FederatedBloomInventoryMesh-audit-controller mesh)))

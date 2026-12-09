@@ -10,7 +10,8 @@
 ;;; static imports outside `runtime/emmu/*`, ZERO server imports, ZERO hardcoded
 ;;; model names, ZERO env-var reads, ZERO OpenSSL linkage on `kontinuum`.
 
-(import :tao3k/kontinuum/runtime/emmu/durable-checkpoint-codec
+(import :std/sync/mutex-guard
+        :tao3k/kontinuum/runtime/emmu/durable-checkpoint-codec
         :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank
         :tao3k/kontinuum/runtime/emmu/streaming-silicon-fabric)
 
@@ -38,11 +39,7 @@
   final: #t)
 
 (def (%with-dsc-lock (store : DurableCheckpointStore) thunk)
-  (let ((mu (DurableCheckpointStore-mu store)))
-    (mutex-lock! mu)
-    (with-catch
-      (lambda (e) (mutex-unlock! mu) (raise e))
-      (lambda () (let ((r (thunk))) (mutex-unlock! mu) r)))))
+  (with-owned-mutex-wait (DurableCheckpointStore-mu store) (thunk)))
 
 (def (make-durable-checkpoint-store store-dir)
   (dsc-ensure-dir! store-dir)

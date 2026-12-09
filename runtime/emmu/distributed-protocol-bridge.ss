@@ -10,7 +10,8 @@
 ;;; Strictly ZERO sibling static imports outside `runtime/emmu/*`, ZERO server
 ;;; imports, ZERO hardcoded model names, ZERO env-var reads, ZERO OpenSSL.
 
-(import (only-in :std/crypto/digest sha256)
+(import :std/sync/mutex-guard
+        (only-in :std/crypto/digest sha256)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-be! u8-put-u64-be!)
         :tao3k/kontinuum/runtime/emmu/durable-streaming-checkpoint
@@ -223,14 +224,7 @@
           (loop (+ i 1)))))))
 
 (def (%with-bridge-lock br thunk)
-  (let ((mu (DistributedProtocolBridge-mu br)))
-    (mutex-lock! mu)
-    (with-catch
-      (lambda (e) (mutex-unlock! mu) (raise e))
-      (lambda ()
-        (let ((r (thunk)))
-          (mutex-unlock! mu)
-          r)))))
+  (with-owned-mutex-wait (DistributedProtocolBridge-mu br) (thunk)))
 
 (defstruct DistributedSessionAffinity
   (session-id tenant-domain model-family prompt-cache-key checkpoint-epoch)

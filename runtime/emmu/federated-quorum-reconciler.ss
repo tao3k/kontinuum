@@ -12,7 +12,8 @@
 ;;;     ZERO bit-packed `uint64_t` shims, `:std/crypto/digest` SHA-256 sealing
 ;;;   - Thread-safe mutex-protected state for Gambit-SMP multi-core serving
 
-(import (only-in :std/crypto/digest sha256)
+(import :std/sync/mutex-guard
+        (only-in :std/crypto/digest sha256)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode str-ct-equal?)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-be!)
         :tao3k/kontinuum/runtime/emmu/audit-chain-policy-reload)
@@ -228,11 +229,7 @@
    0 0 0 0 0 0 0))
 
 (def (%fqr-with-lock rec thunk)
-  (let ((m (FederatedQuorumReconciler-mtx rec)))
-    (mutex-lock! m)
-    (unwind-protect
-      (thunk)
-      (mutex-unlock! m))))
+  (with-owned-mutex-wait (FederatedQuorumReconciler-mtx rec) (thunk)))
 
 (def (%fqr-u8-ascii->string u8 n)
   (let ((s (make-string n)))

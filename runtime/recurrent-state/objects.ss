@@ -7,16 +7,14 @@
 ;;; hot paths + POO prototype inheritance for PagedKV / MLA / HybridSSM states).
 
 (import :std/crypto/digest
+        :std/sync/mutex-guard
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode)
         :clan/poo/object
         (only-in :clan/poo/type Type. Record define-type String Bool List Or Exactly element? validate)
         (only-in :clan/poo/number Integer))
 
 (def (with-mutex-lock (mtx : :mutex) (thunk : :procedure))
-  (dynamic-wind
-    (lambda () (mutex-lock! mtx))
-    thunk
-    (lambda () (mutex-unlock! mtx))))
+  (with-owned-mutex-wait mtx (thunk)))
 
 (export (struct-out kv-pool)
         create-kv-pool
