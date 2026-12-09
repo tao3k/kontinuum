@@ -325,7 +325,7 @@
                            (if (not adm?)
                              (%mcone-abort-results-vec slots-vec bn 'pressure-abort)
                              (let ((dec (using (lg lease-if :- LeaseLedgerIface)
-                                          (lg.acquire! (string->symbol rq.req-id) lvec #f '()))))
+                                          (lg.acquire! rq.req-id lvec #f '()))))
                                (if (not (lease-decision-admitted? dec))
                                  (%mcone-abort-results-vec slots-vec bn 'pressure-abort)
                                  (let ((lh (lease-decision-handle dec)))

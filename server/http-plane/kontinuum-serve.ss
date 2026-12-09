@@ -349,7 +349,8 @@
                                                       prompt-str contract-dig
                                                       (sampling-params-temperature sampling)
                                                       n-choices contaminated? enable-thinking?
-                                                      eff-obj (fx= (c-kont-model-state-kind s.model) 2))))
+                                                      eff-obj (fx= (c-kont-model-state-kind s.model) 2)
+                                                      cdfa s.tok (c-kont-model-vocab-size s.model))))
                                         (if span-served?
                                           (begin
                                             (when enable-thinking? (detach-req-ascent-think-stream! req-id))

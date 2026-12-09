@@ -28,6 +28,7 @@
         :std/interface
         :std/sync/atomic
         :std/sync/completion
+        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
         :std/sync/threads
         (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/telemetry/objects
@@ -54,6 +55,7 @@
   wave-f-kernel-supervisor-stats
   wave-f-supervisor-distill-rule!
   wave-f-supervisor-distill-observation!
+  execute-wave-f-distill-observation!
   wave-f-supervisor-match-fastweight
   wave-f-supervisor-trigger-dred-invalidation!
   wave-f-kernel-call
@@ -166,24 +168,20 @@
 (def (%register-lsb-coalescer! (sup : wave-f-kernel-supervisor)
                                (c : lsb-plane-coalescer)) => :void
   (using (sp sup :- wave-f-kernel-supervisor)
-    (mutex-lock! sp.active-coalescers-mu)
-    (unwind-protect
-      (set-box! sp.active-coalescers-b (cons c (unbox sp.active-coalescers-b)))
-      (mutex-unlock! sp.active-coalescers-mu)))
+    (with-owned-mutex-wait sp.active-coalescers-mu
+      (set-box! sp.active-coalescers-b (cons c (unbox sp.active-coalescers-b)))))
   (void))
 
 (def (%unregister-lsb-coalescer! (sup : wave-f-kernel-supervisor)
                                  (c : lsb-plane-coalescer)) => :void
   (using (sp sup :- wave-f-kernel-supervisor)
-    (mutex-lock! sp.active-coalescers-mu)
-    (unwind-protect
+    (with-owned-mutex-wait sp.active-coalescers-mu
       (set-box! sp.active-coalescers-b
                 (let lp ((xs (unbox sp.active-coalescers-b)) (acc '()))
                   (cond
                     ((null? xs) (reverse acc))
                     ((eq? (car xs) c) (lp (cdr xs) acc))
-                    (else (lp (cdr xs) (cons (car xs) acc))))))
-      (mutex-unlock! sp.active-coalescers-mu)))
+                    (else (lp (cdr xs) (cons (car xs) acc))))))))
   (void))
 
 (def (%prompt-hash-fx (s : :string)) => :fixnum
@@ -219,7 +217,7 @@
             nursery 'wave-f-lane-b-distiller
             (lambda ()
               (let ((out (with-catch
-                           (lambda (e) (cons #f (string->symbol (error-message e))))
+                           (lambda (_e) (cons #f 'distill-error))
                            (lambda ()
                              (using (fw sp.fw-store-iface :- SymbolicFastWeightStoreIface)
                                (fw.distill-rule! rule proposer-id endorser-id root-valid?))))))
@@ -238,8 +236,7 @@
                                        (endorser-id : :fixnum))
   (using (sp sup :- wave-f-kernel-supervisor)
     (let ((prior #f))
-      (mutex-lock! sp.obs-mu)
-      (unwind-protect
+      (with-owned-mutex-wait sp.obs-mu
         (let ((cur (unbox sp.obs-box)))
           (let lp ((xs cur))
             (when (pair? xs)
@@ -249,8 +246,7 @@
                   (set! prior v)
                   (lp (cdr xs))))))
           (set-box! sp.obs-box
-                    (%take-n (cons (vector regime-sym prompt-str output-str) cur) 16)))
-        (mutex-unlock! sp.obs-mu))
+                    (%take-n (cons (vector regime-sym prompt-str output-str) cur) 16))))
       (if (not prior)
         (cons #f 'buffered-first-observation)
         (let* ((p1 (:- (vector-ref prior 1) :string))
@@ -464,7 +460,7 @@
                                   MConeCodingEditRegime. tr.emitter tr.batched-actuator
                                   (make-msb-bitplane-interval-oracle-iface)
                                   tr.decode-piece-fn '(-1) tr.lease-vec-4d 4096 #f #f #f))
-                          (mrec (serve-mcone-turn-via-actor! sp.mcone-sup mreq))
+                          (mrec (execute-mcone-turn-actor! sp.mcone-sup mreq))
                           (ok?  (or (eq? (mcone-turn-receipt-status mrec) 'ok)
                                     (eq? (mcone-turn-receipt-status mrec) 'pure-skeleton))))
                      (telemetry-sink-record-slot! default-wave-f-actor-telemetry-sink 0 1)
@@ -488,8 +484,7 @@
                    (let* ((nslots (fxmax 1 tr.slot-count))
                           (phash  (%prompt-hash-fx tr.prompt-str))
                           (ldec   (using (l lg :- LeaseLedgerIface)
-                                    (l.acquire! (string->symbol (string-append "wf-" tr.req-id))
-                                                tr.lease-vec-4d #f '()))))
+                                    (l.acquire! tr.req-id tr.lease-vec-4d #f '()))))
                      (if (not (lease-decision-admitted? ldec))
                        (perform-abort-wave-f-turn! 'lease-saturated "4D Std.Lease saturated")
                        (let ((lh (lease-decision-handle ldec))
@@ -676,7 +671,7 @@
                          (spawn/name 'wave-f-distill-rule-worker
                            (lambda ()
                              (let ((ans (with-catch
-                                          (lambda (e) (cons #f (string->symbol (error-message e))))
+                                          (lambda (_e) (cons #f 'distill-error))
                                           (lambda ()
                                             (%run-lane-b-distill-rule!
                                               sp (:- rule symbolic-fast-weight-rule)
@@ -691,7 +686,7 @@
                          (spawn/name 'wave-f-distill-obs-worker
                            (lambda ()
                              (let ((ans (with-catch
-                                          (lambda (e) (cons #f (string->symbol (error-message e))))
+                                          (lambda (_e) (cons #f 'distill-error))
                                           (lambda ()
                                             (%run-lane-b-distill-observation!
                                               sp (:- reg :symbol)
@@ -710,11 +705,7 @@
                          (epistemic-backbone-on-supersession! bb)
                          (using (fw fw-iface :- SymbolicFastWeightStoreIface)
                            (fw.invalidate-cone! new-ep cm))
-                         (let ((cs '()))
-                           (mutex-lock! ac-mu)
-                           (unwind-protect
-                             (set! cs (unbox ac-b))
-                             (mutex-unlock! ac-mu))
+                         (let ((cs (with-owned-mutex-wait ac-mu (unbox ac-b))))
                            (let ((aborted-n 0))
                              (for-each
                                (lambda (c)
@@ -771,6 +762,14 @@
                                       (proposer-id : :fixnum) (endorser-id : :fixnum)
                                       (root-valid? : :boolean := #t))
   (wave-f-kernel-call sup ['distill-rule rule proposer-id endorser-id root-valid?] 10.0))
+
+(def (execute-wave-f-distill-observation! (sup : wave-f-kernel-supervisor)
+                                          (regime-sym : :symbol) (prompt-str : :string)
+                                          (output-str : :string) (cone-mask : :fixnum := 1)
+                                          (proposer-id : :fixnum := 1) (endorser-id : :fixnum := 2))
+  (if (wave-f-kernel-supervisor-closed? sup)
+    (cons #f 'supervisor-closed)
+    (%run-lane-b-distill-observation! sup regime-sym prompt-str output-str cone-mask proposer-id endorser-id)))
 
 (def (wave-f-supervisor-distill-observation! (sup : wave-f-kernel-supervisor)
                                              (regime-sym : :symbol) (prompt-str : :string)

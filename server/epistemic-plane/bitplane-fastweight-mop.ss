@@ -15,6 +15,7 @@
 
 (import :std/interface
         :std/sync/atomic
+        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
         (only-in :clan/poo/object .def .o .mix .@ object?)
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         :tao3k/kontinuum/std/contracts/objects
@@ -389,48 +390,43 @@
          (eq? (sev-fast-decide-state sev (symbolic-fast-weight-rule-sev-state-id rule))
               'fast-verified))))
 
-;; Plane-2 Lock-Free True-SMP Atomic Epoch Fast Paths (Symbol-keyed!)
+;; Plane-2 Lock-Free True-SMP Cached Atomic Epoch Fast Paths (0 spinlocks, 0 B/op!)
+(def %select-bitplane-epoch-box (clos-epoch-box-for 'select-bitplane-precision))
 (def %select-bitplane-base-epoch
-  (atomic-fxbox-ref (clos-epoch-box-for 'select-bitplane-precision) (memory-order acquire)))
+  (atomic-fxbox-ref %select-bitplane-epoch-box (memory-order acquire)))
+(def %admit-moe-epoch-box (clos-epoch-box-for 'admit-moe-expert-prune?))
 (def %admit-moe-base-epoch
-  (atomic-fxbox-ref (clos-epoch-box-for 'admit-moe-expert-prune?) (memory-order acquire)))
+  (atomic-fxbox-ref %admit-moe-epoch-box (memory-order acquire)))
+(def %admit-fw-epoch-box (clos-epoch-box-for 'admit-symbolic-fastweight-rule?))
 (def %admit-fw-base-epoch
-  (atomic-fxbox-ref (clos-epoch-box-for 'admit-symbolic-fastweight-rule?) (memory-order acquire)))
+  (atomic-fxbox-ref %admit-fw-epoch-box (memory-order acquire)))
 (def %wave-f-clos-fallback-mu (make-mutex 'wave-f-clos-fallback))
 
 (def (select-bitplane-precision-fast engine regime (probe : msb-plane-probe)) => :symbol
   (if (and (eq? engine BitPlaneFastWeightEngine.)
-           (fx= (atomic-fxbox-ref (clos-epoch-box-for 'select-bitplane-precision)
-                                  (memory-order acquire))
-                %select-bitplane-base-epoch))
+           (##fx= (atomic-fxbox-ref %select-bitplane-epoch-box (memory-order acquire))
+                  %select-bitplane-base-epoch))
     (if (certify-msb-zero-ulp-skip?
           (msb-plane-probe-top-logit probe)
           (msb-plane-probe-runner-logit probe)
           (msb-plane-probe-msb-err-bound probe))
       'msb-only
       'lazy-lsb-upgrade)
-    (begin
-      (mutex-lock! %wave-f-clos-fallback-mu)
-      (:- (unwind-protect
-            (select-bitplane-precision engine regime probe)
-            (mutex-unlock! %wave-f-clos-fallback-mu))
-          :symbol))))
+    (:- (with-owned-mutex-wait %wave-f-clos-fallback-mu
+          (select-bitplane-precision engine regime probe))
+        :symbol)))
 
 (def (admit-moe-expert-prune?-fast engine regime (decision : moe-prune-decision)) => :boolean
   (if (and (eq? engine BitPlaneFastWeightEngine.)
-           (fx= (atomic-fxbox-ref (clos-epoch-box-for 'admit-moe-expert-prune?)
-                                  (memory-order acquire))
-                %admit-moe-base-epoch))
+           (##fx= (atomic-fxbox-ref %admit-moe-epoch-box (memory-order acquire))
+                  %admit-moe-base-epoch))
     (and (moe-prune-decision-pruned? decision)
          (fx> (moe-prune-decision-pruned-experts decision) 0)
          (fx> (moe-prune-decision-margin decision)
               (fx* 2 (moe-prune-decision-rem-bound decision))))
-    (begin
-      (mutex-lock! %wave-f-clos-fallback-mu)
-      (:- (unwind-protect
-            (admit-moe-expert-prune? engine regime decision)
-            (mutex-unlock! %wave-f-clos-fallback-mu))
-          :boolean))))
+    (:- (with-owned-mutex-wait %wave-f-clos-fallback-mu
+          (admit-moe-expert-prune? engine regime decision))
+        :boolean)))
 
 (def (admit-symbolic-fastweight-rule?-fast engine regime
                                            (rule : symbolic-fast-weight-rule)
@@ -438,22 +434,18 @@
                                            (inv-cone : :fixnum)
                                            (sev : sev-store)) => :boolean
   (if (and (eq? engine BitPlaneFastWeightEngine.)
-           (fx= (atomic-fxbox-ref (clos-epoch-box-for 'admit-symbolic-fastweight-rule?)
-                                  (memory-order acquire))
-                %admit-fw-base-epoch))
+           (##fx= (atomic-fxbox-ref %admit-fw-epoch-box (memory-order acquire))
+                  %admit-fw-base-epoch))
     (and (not (fx= (symbolic-fast-weight-rule-proposer-id rule)
                    (symbolic-fast-weight-rule-endorser-id rule)))
          (fx= (symbolic-fast-weight-rule-dred-epoch rule) cur-ep)
          (fx= (fxand (symbolic-fast-weight-rule-cone-mask rule) inv-cone) 0)
          (eq? (sev-fast-decide-state sev (symbolic-fast-weight-rule-sev-state-id rule))
               'fast-verified))
-    (begin
-      (mutex-lock! %wave-f-clos-fallback-mu)
-      (:- (unwind-protect
-            (admit-symbolic-fastweight-rule?
-              engine regime (vector rule cur-ep inv-cone sev))
-            (mutex-unlock! %wave-f-clos-fallback-mu))
-          :boolean))))
+    (:- (with-owned-mutex-wait %wave-f-clos-fallback-mu
+          (admit-symbolic-fastweight-rule?
+            engine regime (vector rule cur-ep inv-cone sev)))
+        :boolean)))
 
 ;; ============================================================================
 ;; 7. Live Executable Quint Trace-Refinement Checker (Zero Model-Code Drift)
@@ -480,28 +472,31 @@
    (fw-sev-sound?      : :boolean))
   final: #t)
 
+(def +wave-f-trace-max-events+ 4096)
+
 (defstruct wave-f-trace-recorder
-  ((mu       : :t)
-   (events-b : :t)) ;; box of reversed list
+  ((mu          : :mutex)
+   (event-count : :fixnum)
+   (events-b    : :t)) ;; box of reversed list
   final: #t)
 
 (def (make-wave-f-trace-recorder-empty) => wave-f-trace-recorder
-  (make-wave-f-trace-recorder (make-mutex 'wave-f-trace) (box '())))
+  (make-wave-f-trace-recorder (make-mutex 'wave-f-trace) 0 (box '())))
 
 (def (record-wave-f-trace-event! (rec : wave-f-trace-recorder)
                                  (ev : wave-f-trace-event)) => :void
-  (mutex-lock! (wave-f-trace-recorder-mu rec))
-  (unwind-protect
-    (set-box! (wave-f-trace-recorder-events-b rec)
-              (cons ev (unbox (wave-f-trace-recorder-events-b rec))))
-    (mutex-unlock! (wave-f-trace-recorder-mu rec)))
+  (using (r rec :- wave-f-trace-recorder)
+    (with-owned-mutex-wait r.mu
+      (when (fx< r.event-count +wave-f-trace-max-events+)
+        (set-box! r.events-b (cons ev (unbox r.events-b)))
+        (set! r.event-count (fx+ r.event-count 1)))))
   (void))
 
 (def (wave-f-trace-recorder-events (rec : wave-f-trace-recorder)) => :list
-  (mutex-lock! (wave-f-trace-recorder-mu rec))
-  (unwind-protect
-    (reverse (unbox (wave-f-trace-recorder-events-b rec)))
-    (mutex-unlock! (wave-f-trace-recorder-mu rec))))
+  (using (r rec :- wave-f-trace-recorder)
+    (:- (with-owned-mutex-wait r.mu
+          (reverse (unbox r.events-b)))
+        :list)))
 
 ;; Validates every Quint `invMaster` invariant on the recorded runtime trace!
 (def (verify-wave-f-refinement-trace (rec : wave-f-trace-recorder)

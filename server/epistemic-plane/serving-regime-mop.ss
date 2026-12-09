@@ -13,6 +13,7 @@
 
 (import :std/interface
         :std/sync/atomic
+        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
         (only-in :clan/poo/object .def .o .mix .@ .call object?)
         (only-in :clan/poo/mop .defgeneric .defmethod)
         :tao3k/kontinuum/std/contracts/objects
@@ -638,7 +639,7 @@
 ;; call dispatches through the open CLOS generic `classify-serving-regime`!
 (def (classify-serving-regime-fast engine (summary : request-signal-summary))
   (let ((cur-ep (atomic-fxbox-ref %classify-epoch-box (memory-order acquire))))
-    (if (and (eq? engine DefaultSpanServingEngine.) (fx= cur-ep %classify-base-epoch))
+    (if (and (eq? engine DefaultSpanServingEngine.) (##fx= cur-ep %classify-base-epoch))
       (using (s summary :- request-signal-summary)
         (cond
          (s.explicit-cold?                              ColdNoveltyRegime.)
@@ -646,19 +647,16 @@
          ((or s.has-diff-markers? (fx>= s.code-fence-count 1)) CodingEditRegime.)
          ((or s.enable-thinking? (fx>= s.message-count 3)) OpenReasoningRegime.)
          (else                                          ColdNoveltyRegime.)))
-      (begin
-        (mutex-lock! %serving-regime-clos-mu)
-        (unwind-protect
-          (classify-serving-regime engine summary)
-          (mutex-unlock! %serving-regime-clos-mu))))))
+      (with-owned-mutex-wait %serving-regime-clos-mu
+        (classify-serving-regime engine summary)))))
 
-;; Plane-2 lock-free True-SMP `-:p8` safe wave admission fast path!
-;; Eliminates concurrent POO lazy-slot realization races across 8 SMP OS cores
+;; Plane-2 lock-free hardware-dynamic True-SMP safe wave admission fast path!
+;; Eliminates concurrent POO lazy-slot realization races across all host SMP cores
 ;; while preserving full open CLOS-MOP extensibility on any downstream override.
 (def (admit-serving-wave?-fast pol lease-ledger (wave-req : wave-admission-request)) => :boolean
   (if (and (eq? pol SpanServingAdmissionPolicyBase.)
-           (fx= (atomic-fxbox-ref %admit-wave-epoch-box (memory-order acquire))
-                %admit-wave-base-epoch))
+           (##fx= (atomic-fxbox-ref %admit-wave-epoch-box (memory-order acquire))
+                  %admit-wave-base-epoch))
     (using (w wave-req :- wave-admission-request)
       (let ((ok? (and w.backbone-safe?
                       (fx> w.vsync-us 0)
@@ -669,9 +667,6 @@
                                (lease-ledger-conserved? lease-ledger))))))
         (telemetry-sink-record-slot! default-serving-regime-telemetry-sink (if ok? 6 7) 1)
         ok?))
-    (begin
-      (mutex-lock! %serving-regime-clos-mu)
-      (:- (unwind-protect
-            (admit-serving-wave? pol lease-ledger wave-req)
-            (mutex-unlock! %serving-regime-clos-mu))
-          :boolean))))
+    (:- (with-owned-mutex-wait %serving-regime-clos-mu
+          (admit-serving-wave? pol lease-ledger wave-req))
+        :boolean)))

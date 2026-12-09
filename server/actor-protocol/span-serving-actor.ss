@@ -203,7 +203,7 @@
                             (lease-if : LeaseLedgerIface)
                             (lvec : :s64vector)
                             (dred-ep0 : :fixnum)
-                            (owner-tag : :symbol)
+                            owner-tag
                             (sync-s32 : :s32vector) (sync-n : :fixnum)
                             (draft-s32 : :s32vector) (draft-n : :fixnum)
                             (mcde-ok? : :boolean)
@@ -417,7 +417,7 @@
                (let ((dummy-s32 (make-s32vector 1 (actor-fork-effect-base-tok fr))))
                  (let-values (((wvec fw fdr)
                                (%run-actor-fork-race!
-                                 sup fr actuator lease-if lvec dred-ep (string->symbol rq.req-id)
+                                 sup fr actuator lease-if lvec dred-ep rq.req-id
                                  dummy-s32 0 dummy-s32 0 #f actor-ctx)))
                    (set! gpu-waves (fx+ gpu-waves fw))
                    (set! dram-read (+ dram-read fdr))
@@ -534,7 +534,7 @@
                                          (lh      (let try-l ((attempt 0 :- :fixnum))
                                                     (let ((h (perform-acquire-lease!
                                                                (make-wave-lease-effect
-                                                                 (string->symbol rq.req-id)
+                                                                 rq.req-id
                                                                  (s64vector-ref lvec 0)
                                                                  (s64vector-ref lvec 1)
                                                                  (s64vector-ref lvec 2)

@@ -26,6 +26,7 @@
         :tao3k/kontinuum/server/epistemic-plane/mcone-hole-mop
         :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop
         :tao3k/kontinuum/server/epistemic-plane/symbolic-fastweight-store
+        :tao3k/kontinuum/server/continuation-plane/effect-handlers
         :tao3k/kontinuum/server/continuation-plane/serving-effects
         :tao3k/kontinuum/server/continuation-plane/hole-dag-effects
         :tao3k/kontinuum/server/continuation-plane/bitplane-fastweight-effects
@@ -44,6 +45,7 @@
   (struct-out live-sse-span-emitter)
   make-live-sse-span-emitter-iface
   live-sse-emitter-done-count
+  live-sse-emitter-flushed-watermark
 
   ;; 2. Zero-Config OpenAI 52-Bit Causal Cone Decomposer & Suffix Cache
   decompose-openai-messages-cones
@@ -71,6 +73,7 @@
   try-match-openai-symbolic-fastweight
 
   ;; 6. Supervised HTTP 5-Tier Live Convergence Coordinator & Auto-Distiller
+  ensure-http-live-convergence-armed!
   default-http-live-convergence-supervisor
   reset-default-http-live-convergence-supervisor!
   serve-openai-live-convergence-turn!)
@@ -80,50 +83,54 @@
 ;; ============================================================================
 
 (defstruct live-sse-span-emitter
-  ((writer     : BufferedWriter)
-   (write-mu   : :mutex)          ;; RT-57b: serializes BufferedWriter & post-DONE fence
-   (encoder    : :t)              ;; `LiveSseEncoderIface`
-   (wire-ring  : still-wire-ring)
-   (choice-idx : :fixnum)
-   (done-b     : :t)              ;; atomic-fxbox exact-once DONE fence
-   (bytes-b    : :t)              ;; atomic-fxbox
-   (frames-b   : :t))             ;; atomic-fxbox
+  ((writer         : BufferedWriter)
+   (write-mu       : :mutex)          ;; RT-57b: serializes BufferedWriter & post-DONE fence
+   (encoder        : :t)              ;; `LiveSseEncoderIface`
+   (wire-ring      : still-wire-ring)
+   (choice-idx     : :fixnum)
+   (done-b         : :t)              ;; atomic-fxbox exact-once DONE fence
+   (bytes-b        : :t)              ;; atomic-fxbox
+   (frames-b       : :t)              ;; atomic-fxbox
+   (flushed-toks-b : :t))             ;; atomic-fxbox monotonic SSE flushed watermark
   final: #t)
 
 (def (%live-sse-emit-borrowed! (e : live-sse-span-emitter)
                                (encode-into-fn : :procedure)
-                               (fallback-fn : :procedure)) => :fixnum
+                               (fallback-fn : :procedure)
+                               (watermark-delta : :fixnum := 0)) => :fixnum
   (using (em e :- live-sse-span-emitter)
     (:- (with-owned-mutex-wait em.write-mu
           (if (not (fx= (atomic-fxbox-ref em.done-b (memory-order acquire)) 0))
             0
-            (let ((ring em.wire-ring))
-              (let-values (((idx sbuf) (still-wire-ring-try-borrow-slot! ring)))
-                (if (fx>= idx 0)
-                  (unwind-protect
-                    (let ((n (:- (encode-into-fn (:- sbuf :u8vector)) :fixnum)))
-                      (if (fx>= n 0)
-                        (begin
-                          (BufferedWriter-write em.writer (:- sbuf :u8vector) 0 n)
-                          (BufferedWriter-flush em.writer)
-                          (atomic-fxbox-fetch-add! em.bytes-b n (memory-order relaxed))
-                          (atomic-fxbox-fetch-add! em.frames-b 1 (memory-order relaxed))
-                          n)
-                        (let* ((u8 (:- (fallback-fn) :u8vector))
-                               (un (u8vector-length u8)))
-                          (BufferedWriter-write em.writer u8 0 un)
-                          (BufferedWriter-flush em.writer)
-                          (atomic-fxbox-fetch-add! em.bytes-b un (memory-order relaxed))
-                          (atomic-fxbox-fetch-add! em.frames-b 1 (memory-order relaxed))
-                          un)))
-                    (still-wire-ring-release-slot! ring idx))
-                  (let* ((u8 (:- (fallback-fn) :u8vector))
-                         (un (u8vector-length u8)))
-                    (BufferedWriter-write em.writer u8 0 un)
-                    (BufferedWriter-flush em.writer)
-                    (atomic-fxbox-fetch-add! em.bytes-b un (memory-order relaxed))
+            (with-commit-barrier 'sse-wire-flush
+              (lambda ()
+                (let* ((ring em.wire-ring)
+                       (nb   (let-values (((idx sbuf) (still-wire-ring-try-borrow-slot! ring)))
+                               (if (fx>= idx 0)
+                                 (unwind-protect
+                                   (let ((n (:- (encode-into-fn (:- sbuf :u8vector)) :fixnum)))
+                                     (if (fx>= n 0)
+                                       (begin
+                                         (BufferedWriter-write em.writer (:- sbuf :u8vector) 0 n)
+                                         (BufferedWriter-flush em.writer)
+                                         n)
+                                       (let* ((u8 (:- (fallback-fn) :u8vector))
+                                              (un (u8vector-length u8)))
+                                         (BufferedWriter-write em.writer u8 0 un)
+                                         (BufferedWriter-flush em.writer)
+                                         un)))
+                                   (still-wire-ring-release-slot! ring idx))
+                                 (let* ((u8 (:- (fallback-fn) :u8vector))
+                                        (un (u8vector-length u8)))
+                                   (BufferedWriter-write em.writer u8 0 un)
+                                   (BufferedWriter-flush em.writer)
+                                   un)))))
+                  (when (fx> nb 0)
+                    (atomic-fxbox-fetch-add! em.bytes-b nb (memory-order relaxed))
                     (atomic-fxbox-fetch-add! em.frames-b 1 (memory-order relaxed))
-                    un))))))
+                    (when (fx> watermark-delta 0)
+                      (atomic-fxbox-fetch-add! em.flushed-toks-b watermark-delta (memory-order release))))
+                  nb)))))
         :fixnum)))
 
 (def (%live-sse-emit-delta! (self : live-sse-span-emitter)
@@ -131,17 +138,20 @@
                             model-name
                             (is-chat? : :boolean)
                             (text : :string)) => :fixnum
-  (if (fx<= (string-length text) 0)
-    0
-    (using (e self :- live-sse-span-emitter)
-      (let ((ts  (now-epoch-s))
-            (enc (:- e.encoder LiveSseEncoderIface)))
-        (%live-sse-emit-borrowed!
-          self
-          (lambda (sbuf)
-            (using (le enc :- LiveSseEncoderIface)
-              (le.encode-delta-into! sbuf 0 is-chat? req-id ts model-name e.choice-idx text)))
-          (lambda () (encode-live-sse-delta-u8 is-chat? req-id ts model-name e.choice-idx text)))))))
+  (let ((tlen (string-length text)))
+    (if (fx<= tlen 0)
+      0
+      (using (e self :- live-sse-span-emitter)
+        (let ((ts   (now-epoch-s))
+              (enc  (:- e.encoder LiveSseEncoderIface))
+              (dtok (fxmax 1 (fxquotient (fx+ tlen 3) 4))))
+          (%live-sse-emit-borrowed!
+            self
+            (lambda (sbuf)
+              (using (le enc :- LiveSseEncoderIface)
+                (le.encode-delta-into! sbuf 0 is-chat? req-id ts model-name e.choice-idx text)))
+            (lambda () (encode-live-sse-delta-u8 is-chat? req-id ts model-name e.choice-idx text))
+            dtok))))))
 
 (def (%live-sse-emit-tool! (self : live-sse-span-emitter)
                            (req-id : :string)
@@ -151,10 +161,12 @@
     (:- (with-owned-mutex-wait e.write-mu
           (if (not (fx= (atomic-fxbox-ref e.done-b (memory-order acquire)) 0))
             0
-            (begin
-              (write-sse-tool-call-deltas! e.writer req-id model-name tcalls meta usage e.choice-idx)
-              (atomic-fxbox-fetch-add! e.frames-b 1 (memory-order relaxed))
-              1)))
+            (with-commit-barrier 'sse-wire-flush
+              (lambda ()
+                (write-sse-tool-call-deltas! e.writer req-id model-name tcalls meta usage e.choice-idx)
+                (atomic-fxbox-fetch-add! e.frames-b 1 (memory-order relaxed))
+                (atomic-fxbox-fetch-add! e.flushed-toks-b 1 (memory-order release))
+                1))))
         :fixnum)))
 
 (def (%live-sse-emit-final! (self : live-sse-span-emitter)
@@ -172,29 +184,33 @@
             (lambda (sbuf)
               (using (le enc :- LiveSseEncoderIface)
                 (le.encode-meta-simple-into! sbuf 0 is-chat? req-id ts model-name e.choice-idx rstr)))
-            (lambda () (encode-live-sse-meta-simple-u8 is-chat? req-id ts model-name e.choice-idx rstr))))
+            (lambda () (encode-live-sse-meta-simple-u8 is-chat? req-id ts model-name e.choice-idx rstr))
+            0))
         (:- (with-owned-mutex-wait e.write-mu
               (if (not (fx= (atomic-fxbox-ref e.done-b (memory-order acquire)) 0))
                 0
-                (begin
-                  (write-sse-meta-chunk! e.writer req-id (if (symbol? reason) reason 'stop)
-                                         meta model-name usage e.choice-idx is-chat?)
-                  (atomic-fxbox-fetch-add! e.frames-b 1 (memory-order relaxed))
-                  1)))
+                (with-commit-barrier 'sse-wire-flush
+                  (lambda ()
+                    (write-sse-meta-chunk! e.writer req-id (if (symbol? reason) reason 'stop)
+                                           meta model-name usage e.choice-idx is-chat?)
+                    (atomic-fxbox-fetch-add! e.frames-b 1 (memory-order relaxed))
+                    1))))
             :fixnum)))))
 
 (def (%live-sse-emit-done! (self : live-sse-span-emitter)) => :fixnum
   (using (e self :- live-sse-span-emitter)
     (:- (with-owned-mutex-wait e.write-mu
           (if (fx= (atomic-fxbox-swap! e.done-b 1 (memory-order acquire-release)) 0)
-            (let* ((enc (:- e.encoder LiveSseEncoderIface))
-                   (db  (using (le enc :- LiveSseEncoderIface) (le.done-bytes)))
-                   (dn  (u8vector-length db)))
-              (BufferedWriter-write e.writer db 0 dn)
-              (BufferedWriter-flush e.writer)
-              (atomic-fxbox-fetch-add! e.bytes-b dn (memory-order relaxed))
-              (atomic-fxbox-fetch-add! e.frames-b 1 (memory-order relaxed))
-              dn)
+            (with-commit-barrier 'sse-wire-flush
+              (lambda ()
+                (let* ((enc (:- e.encoder LiveSseEncoderIface))
+                       (db  (using (le enc :- LiveSseEncoderIface) (le.done-bytes)))
+                       (dn  (u8vector-length db)))
+                  (BufferedWriter-write e.writer db 0 dn)
+                  (BufferedWriter-flush e.writer)
+                  (atomic-fxbox-fetch-add! e.bytes-b dn (memory-order relaxed))
+                  (atomic-fxbox-fetch-add! e.frames-b 1 (memory-order relaxed))
+                  dn)))
             0))
         :fixnum)))
 
@@ -210,11 +226,15 @@
                                        (wire-ring default-live-sse-wire-ring))
   (let ((raw (make-live-sse-span-emitter
                writer (make-mutex 'live-sse-span-emitter) encoder wire-ring choice-idx
-               (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
+               (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+               (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
     (values (SpanEmitterIface raw) raw)))
 
 (def (live-sse-emitter-done-count (raw : live-sse-span-emitter)) => :fixnum
   (:- (atomic-fxbox-ref (live-sse-span-emitter-done-b raw) (memory-order acquire)) :fixnum))
+
+(def (live-sse-emitter-flushed-watermark (raw : live-sse-span-emitter)) => :fixnum
+  (:- (atomic-fxbox-ref (live-sse-span-emitter-flushed-toks-b raw) (memory-order acquire)) :fixnum))
 
 ;; ============================================================================
 ;; 2. Zero-Alloc String Scanners & 52-Bit Causal Cone Decomposer
@@ -480,82 +500,92 @@
                                        (contaminated? : :boolean)
                                        (enable-thinking? : :boolean)
                                        (obj #f)
-                                       (recurrent? : :boolean := #f))
-  (let-values (((plan summary)
-                (compile-turn-span-plan-from-openai
-                  obj prompt-str
-                  enable-thinking?: enable-thinking?
-                  temperature: temperature
-                  n-choices: n-choices
-                  recurrent-model?: recurrent?)))
-    (if (or (turn-span-plan-cold-bypass? plan)
-            (not (fx= n-choices 1))
-            contaminated?
-            ;; RT-57b: Require finite exact zero temperature (reject NaN, -Inf, negative!)
-            (not (and (flfinite? temperature) (fl= temperature 0.0))))
-      (values #f plan summary)
-      (let* ((br (default-post-bandwidth-live-bridge)))
-        (let-values (((hit? _status payload meta)
-                      (evaluate-epistemic-http-short-circuit
-                        br req-id model-name is-chat? prompt-str contract-dig
-                        temperature n-choices contaminated? obj)))
-          (if (not hit?)
-            ;; Fallback 2: Zero-lock Lane-A certified homoiconic symbolic fast-weights
-            (let ((fw-hit (try-match-openai-symbolic-fastweight prompt-str)))
-              (if (and (fastweight-match-result? fw-hit)
-                       (fx= (fastweight-match-result-residual-holes fw-hit) 0))
-                (let ((ans (fastweight-match-result-instantiated-text
-                             (:- fw-hit fastweight-match-result))))
-                  (if stream?
-                    (let ((writer (begin-sse-stream! resp)))
-                      (let-values (((em-iface _raw) (make-live-sse-span-emitter-iface writer 0)))
-                        (using (e em-iface :- SpanEmitterIface)
-                          (when (fx> (string-length ans) 0)
-                            (e.emit-delta! req-id model-name is-chat? ans))
-                          (e.emit-final! req-id model-name is-chat? "stop" #f #f)
-                          (e.emit-done!))
-                        (values #t plan summary)))
-                    (let ((out-payload
-                           (if is-chat?
-                             (hash ("id" req-id)
-                                   ("object" "chat.completion")
-                                   ("model" model-name)
-                                   ("choices" (list (hash ("index" 0)
-                                                          ("message" (hash ("role" "assistant")
-                                                                           ("content" ans)))
-                                                          ("finish_reason" "stop")))))
-                             (hash ("id" req-id)
-                                   ("object" "text_completion")
-                                   ("model" model-name)
-                                   ("choices" (list (hash ("index" 0)
-                                                          ("text" ans)
-                                                          ("finish_reason" "stop"))))))))
-                      (write-json-response! resp OK out-payload)
-                      (values #t plan summary))))
-                (values #f plan summary)))
-            (let* ((choices (and (hash-table? payload) (json-get payload "choices")))
-                   (c0      (and (pair? choices) (car choices)))
-                   (msg     (and (hash-table? c0) (json-get c0 "message")))
-                   (ans     (or (and (hash-table? msg) (json-get msg "content"))
-                                (and (hash-table? c0) (json-get c0 "text"))
-                                "")))
-              (if stream?
-                (let* ((sup    (default-http-span-kernel-supervisor))
-                       (writer (begin-sse-stream! resp)))
-                  (let-values (((em-iface _raw) (make-live-sse-span-emitter-iface writer 0)))
-                    (let* ((noop-act (make-closure-wave-actuator-iface
-                                       (lambda (_s _sn _d _dn _m) (vector 0 -1 0 #f 0))))
-                           (treq     (make-span-turn-request
-                                       req-id model-name is-chat? 4096 1 0 plan
-                                       em-iface noop-act
-                                       (lambda (_tid) "")
-                                       (lambda (_pl _dep) (values #t ans (fxmax 1 (fxquotient (string-length ans) 4))))
-                                       #f #f '(-1) '() 20000000 0 1 0 0.0 0.0 1.0)))
-                      (serve-span-turn-via-actor! sup treq)
-                      (values #t plan summary))))
-                (begin
-                  (write-json-response! resp OK payload)
-                  (values #t plan summary))))))))))
+                                       (recurrent? : :boolean := #f)
+                                       (dfa-opt #f)
+                                       (tok-opt #f)
+                                       (vocab-size-opt : :fixnum := 0))
+  (let* ((dfa-oracle (if (and dfa-opt tok-opt (fx> vocab-size-opt 0))
+                       (let-values (((o _r) (make-live-dfa-substrate-oracle-iface
+                                              dfa-opt tok-opt vocab-size-opt 0 -1 16 4)))
+                         o)
+                       #f)))
+    (let-values (((plan summary)
+                  (compile-turn-span-plan-from-openai
+                    obj prompt-str
+                    enable-thinking?: enable-thinking?
+                    temperature: temperature
+                    n-choices: n-choices
+                    recurrent-model?: recurrent?
+                    span-oracle: dfa-oracle)))
+      (if (or (turn-span-plan-cold-bypass? plan)
+              (not (fx= n-choices 1))
+              contaminated?
+              ;; RT-57b: Require finite exact zero temperature (reject NaN, -Inf, negative!)
+              (not (and (flfinite? temperature) (fl= temperature 0.0))))
+        (values #f plan summary)
+        (let* ((_armed (ensure-http-live-convergence-armed!))
+               (br     (default-post-bandwidth-live-bridge)))
+          (let-values (((hit? _status payload meta)
+                        (evaluate-epistemic-http-short-circuit
+                          br req-id model-name is-chat? prompt-str contract-dig
+                          temperature n-choices contaminated? obj)))
+            (if (not hit?)
+              ;; Tier 1: Zero-lock Lane-A certified homoiconic symbolic fast-weights
+              (let ((fw-hit (try-match-openai-symbolic-fastweight prompt-str)))
+                (if (and (fastweight-match-result? fw-hit)
+                         (fx= (fastweight-match-result-residual-holes fw-hit) 0))
+                  (let ((ans (fastweight-match-result-instantiated-text
+                               (:- fw-hit fastweight-match-result))))
+                    (if stream?
+                      (let ((writer (begin-sse-stream! resp)))
+                        (let-values (((em-iface _raw) (make-live-sse-span-emitter-iface writer 0)))
+                          (using (e em-iface :- SpanEmitterIface)
+                            (when (fx> (string-length ans) 0)
+                              (e.emit-delta! req-id model-name is-chat? ans))
+                            (e.emit-final! req-id model-name is-chat? "stop" #f #f)
+                            (e.emit-done!))
+                          (values #t plan summary)))
+                      (let ((out-payload
+                             (if is-chat?
+                               (hash ("id" req-id)
+                                     ("object" "chat.completion")
+                                     ("model" model-name)
+                                     ("choices" (list (hash ("index" 0)
+                                                            ("message" (hash ("role" "assistant")
+                                                                             ("content" ans)))
+                                                            ("finish_reason" "stop")))))
+                               (hash ("id" req-id)
+                                     ("object" "text_completion")
+                                     ("model" model-name)
+                                     ("choices" (list (hash ("index" 0)
+                                                            ("text" ans)
+                                                            ("finish_reason" "stop"))))))))
+                        (write-json-response! resp OK out-payload)
+                        (values #t plan summary))))
+                  (values #f plan summary)))
+              (let* ((choices (and (hash-table? payload) (json-get payload "choices")))
+                     (c0      (and (pair? choices) (car choices)))
+                     (msg     (and (hash-table? c0) (json-get c0 "message")))
+                     (ans     (or (and (hash-table? msg) (json-get msg "content"))
+                                  (and (hash-table? c0) (json-get c0 "text"))
+                                  "")))
+                (if stream?
+                  (let* ((sup    (default-http-span-kernel-supervisor))
+                         (writer (begin-sse-stream! resp)))
+                    (let-values (((em-iface _raw) (make-live-sse-span-emitter-iface writer 0)))
+                      (let* ((noop-act (make-closure-wave-actuator-iface
+                                         (lambda (_s _sn _d _dn _m) (vector 0 -1 0 #f 0))))
+                             (treq     (make-span-turn-request
+                                         req-id model-name is-chat? 4096 1 0 plan
+                                         em-iface noop-act
+                                         (lambda (_tid) "")
+                                         (lambda (_pl _dep) (values #t ans (fxmax 1 (fxquotient (string-length ans) 4))))
+                                         #f #f '(-1) '() 20000000 0 1 0 0.0 0.0 1.0)))
+                        (serve-span-turn-via-actor! sup treq)
+                        (values #t plan summary))))
+                  (begin
+                    (write-json-response! resp OK payload)
+                    (values #t plan summary)))))))))))
 
 ;; ============================================================================
 ;; 5. Supervised HTTP Space-Like M-Cone Hole-Filling Actor Entrypoint
@@ -671,39 +701,44 @@
     (if (and (live-convergence-supervisor? cur)
              (not (live-convergence-supervisor-closed? cur)))
       (:- cur live-convergence-supervisor)
-      (begin
-        (mutex-lock! %http-live-conv-sup-mu)
-        (:- (unwind-protect
-              (let ((again (unbox %http-live-conv-sup)))
-                (if (and (live-convergence-supervisor? again)
-                         (not (live-convergence-supervisor-closed? again)))
-                  again
-                  (let* ((br    (default-post-bandwidth-live-bridge))
-                         (sp    (default-http-span-kernel-supervisor))
-                         (wf    (default-http-wave-f-supervisor))
-                         (fresh (start-live-convergence-supervisor! br sp wf)))
-                    (register-epistemic-lane-b-observer!
-                      'http-live-convergence-lane-b
-                      (lambda (prompt-str final-text cmask s-wep s-pep s-rep obj)
-                        (let-values (((summary _cm _sh _fh _hh _ih _cc)
-                                      (decompose-openai-messages-cones obj prompt-str #f 0.0 1)))
-                          (let* ((reg     (classify-serving-regime-fast DefaultSpanServingEngine. summary))
-                                 (reg-sym (:- (.@ reg regime-symbol) :symbol)))
-                            (live-convergence-observe-completion-async!
-                              fresh reg-sym prompt-str final-text cmask s-wep s-pep s-rep)))))
-                    (set-box! %http-live-conv-sup fresh)
-                    fresh)))
-              (mutex-unlock! %http-live-conv-sup-mu))
-            live-convergence-supervisor)))))
+      (:- (with-owned-mutex-wait %http-live-conv-sup-mu
+            (let ((again (unbox %http-live-conv-sup)))
+              (if (and (live-convergence-supervisor? again)
+                       (not (live-convergence-supervisor-closed? again)))
+                again
+                (let* ((br    (default-post-bandwidth-live-bridge))
+                       (sp    (default-http-span-kernel-supervisor))
+                       (wf    (default-http-wave-f-supervisor))
+                       (fresh (start-live-convergence-supervisor! br sp wf)))
+                  (register-epistemic-lane-b-observer!
+                    'http-live-convergence-lane-b
+                    (lambda (prompt-str final-text cmask s-wep s-pep s-rep obj)
+                      (let-values (((summary _cm _sh _fh _hh _ih _cc)
+                                    (decompose-openai-messages-cones obj prompt-str #f 0.0 1)))
+                        (let* ((reg     (classify-serving-regime-fast DefaultSpanServingEngine. summary))
+                               (reg-sym (:- (.@ reg regime-symbol) :symbol)))
+                          (live-convergence-observe-completion-async!
+                            fresh reg-sym prompt-str final-text cmask s-wep s-pep s-rep)))))
+                  (set-box! %http-live-conv-sup fresh)
+                  fresh))))
+          live-convergence-supervisor))))
+
+;; Lock-free O(1) check that lazily arms the HTTP 5-tier convergence supervisor
+;; (including sharded Lane-B auto-distillation & DRED fast-weight sync) on first
+;; eligible deterministic non-cold request.
+(def (ensure-http-live-convergence-armed!) => :boolean
+  (let ((cur (unbox %http-live-conv-sup)))
+    (unless (and (live-convergence-supervisor? cur)
+                 (not (live-convergence-supervisor-closed? cur)))
+      (default-http-live-convergence-supervisor))
+    #t))
 
 (def (reset-default-http-live-convergence-supervisor!) => :void
   (unregister-epistemic-lane-b-observer! 'http-live-convergence-lane-b)
-  (mutex-lock! %http-live-conv-sup-mu)
-  (let ((old (unwind-protect
+  (let ((old (with-owned-mutex-wait %http-live-conv-sup-mu
                (let ((cur (unbox %http-live-conv-sup)))
                  (set-box! %http-live-conv-sup #f)
-                 cur)
-               (mutex-unlock! %http-live-conv-sup-mu))))
+                 cur))))
     (when (live-convergence-supervisor? old)
       (stop-live-convergence-supervisor! old)))
   (void))

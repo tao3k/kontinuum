@@ -122,7 +122,7 @@
   final: #t)
 
 (defstruct wave-lease-effect
-  ((owner-tag  : :symbol)
+  ((owner-tag  : :t)
    (uma-mib    : :fixnum)
    (vsync-us   : :fixnum)
    (thermal-mw : :fixnum)

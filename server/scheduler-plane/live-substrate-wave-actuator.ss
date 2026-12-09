@@ -19,6 +19,7 @@
 
 (import :std/interface
         :std/sync/atomic
+        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
         (only-in :clan/poo/object .def .o .mix .@ object?)
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         :tao3k/kontinuum/std/contracts/objects
@@ -427,35 +428,31 @@
   (qualifier (contract-and))
   (%admit-dfa-auto-core (:- req dfa-auto-spec-req)))
 
+(def %select-live-tier-epoch-box (clos-epoch-box-for 'select-live-serving-tier))
 (def %select-live-tier-base-epoch
-  (atomic-fxbox-ref (clos-epoch-box-for 'select-live-serving-tier) (memory-order acquire)))
+  (atomic-fxbox-ref %select-live-tier-epoch-box (memory-order acquire)))
+(def %admit-dfa-auto-epoch-box (clos-epoch-box-for 'admit-dfa-auto-spec-span?))
 (def %admit-dfa-auto-base-epoch
-  (atomic-fxbox-ref (clos-epoch-box-for 'admit-dfa-auto-spec-span?) (memory-order acquire)))
+  (atomic-fxbox-ref %admit-dfa-auto-epoch-box (memory-order acquire)))
 (def %live-substrate-clos-fallback-mu (make-mutex 'live-substrate-clos-fallback))
 
 (def (select-live-serving-tier-fast engine regime (ctx : live-tier-selection-ctx)) => :symbol
   (if (and (eq? engine LiveSubstrateEngine.)
-           (fx= (atomic-fxbox-ref (clos-epoch-box-for 'select-live-serving-tier)
-                                  (memory-order acquire))
-                %select-live-tier-base-epoch))
+           (##fx= (atomic-fxbox-ref %select-live-tier-epoch-box (memory-order acquire))
+                  %select-live-tier-base-epoch))
     (%select-live-tier-core ctx)
-    (begin
-      (mutex-lock! %live-substrate-clos-fallback-mu)
-      (:- (unwind-protect (select-live-serving-tier engine regime ctx)
-                          (mutex-unlock! %live-substrate-clos-fallback-mu))
-          :symbol))))
+    (:- (with-owned-mutex-wait %live-substrate-clos-fallback-mu
+          (select-live-serving-tier engine regime ctx))
+        :symbol)))
 
 (def (admit-dfa-auto-spec-span?-fast engine regime (req : dfa-auto-spec-req)) => :boolean
   (if (and (eq? engine LiveSubstrateEngine.)
-           (fx= (atomic-fxbox-ref (clos-epoch-box-for 'admit-dfa-auto-spec-span?)
-                                  (memory-order acquire))
-                %admit-dfa-auto-base-epoch))
+           (##fx= (atomic-fxbox-ref %admit-dfa-auto-epoch-box (memory-order acquire))
+                  %admit-dfa-auto-base-epoch))
     (%admit-dfa-auto-core req)
-    (begin
-      (mutex-lock! %live-substrate-clos-fallback-mu)
-      (:- (unwind-protect (admit-dfa-auto-spec-span? engine regime req)
-                          (mutex-unlock! %live-substrate-clos-fallback-mu))
-          :boolean))))
+    (:- (with-owned-mutex-wait %live-substrate-clos-fallback-mu
+          (admit-dfa-auto-spec-span? engine regime req))
+        :boolean)))
 
 ;; ============================================================================
 ;; 5. Live Executable Quint Trace-Refinement Checker
@@ -479,26 +476,31 @@
    (lease-conserved?   : :boolean))
   final: #t)
 
+(def +live-convergence-trace-max-events+ 4096)
+
 (defstruct live-convergence-trace-recorder
-  ((mu       : :t)
-   (events-b : :t))
+  ((mu          : :mutex)
+   (event-count : :fixnum)
+   (events-b    : :t))
   final: #t)
 
 (def (make-live-convergence-trace-recorder-empty) => live-convergence-trace-recorder
-  (make-live-convergence-trace-recorder (make-mutex 'live-conv-trace) (box '())))
+  (make-live-convergence-trace-recorder (make-mutex 'live-conv-trace) 0 (box '())))
 
 (def (record-live-convergence-trace-event! (rec : live-convergence-trace-recorder)
                                            (ev : live-convergence-trace-event)) => :void
   (using (r rec :- live-convergence-trace-recorder)
-    (mutex-lock! r.mu)
-    (unwind-protect (set-box! r.events-b (cons ev (unbox r.events-b)))
-                    (mutex-unlock! r.mu)))
+    (with-owned-mutex-wait r.mu
+      (when (fx< r.event-count +live-convergence-trace-max-events+)
+        (set-box! r.events-b (cons ev (unbox r.events-b)))
+        (set! r.event-count (fx+ r.event-count 1)))))
   (void))
 
 (def (live-convergence-trace-recorder-events (rec : live-convergence-trace-recorder)) => :list
   (using (r rec :- live-convergence-trace-recorder)
-    (mutex-lock! r.mu)
-    (:- (unwind-protect (reverse (unbox r.events-b)) (mutex-unlock! r.mu)) :list)))
+    (:- (with-owned-mutex-wait r.mu
+          (reverse (unbox r.events-b)))
+        :list)))
 
 (def (%trace-fail (rsn : :symbol))
   (telemetry-sink-record-slot! default-live-substrate-telemetry-sink 9 1)

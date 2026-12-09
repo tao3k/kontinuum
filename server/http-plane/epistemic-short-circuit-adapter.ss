@@ -13,6 +13,7 @@
 
 (import :std/net/http/server
         :std/sync/atomic
+        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops +fnv32-offset+ fnv32-string)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/pipelines/objects
@@ -394,22 +395,18 @@
 (def %epistemic-lane-b-observers    (box '()))
 
 (def (register-epistemic-lane-b-observer! (id : :symbol) (fn : :procedure)) => :void
-  (mutex-lock! %epistemic-lane-b-observers-mu)
-  (unwind-protect
+  (with-owned-mutex-wait %epistemic-lane-b-observers-mu
     (set-box! %epistemic-lane-b-observers
               (cons (cons id fn)
                     (filter (lambda (p) (not (eq? (car p) id)))
-                            (unbox %epistemic-lane-b-observers))))
-    (mutex-unlock! %epistemic-lane-b-observers-mu))
+                            (unbox %epistemic-lane-b-observers)))))
   (void))
 
 (def (unregister-epistemic-lane-b-observer! (id : :symbol)) => :void
-  (mutex-lock! %epistemic-lane-b-observers-mu)
-  (unwind-protect
+  (with-owned-mutex-wait %epistemic-lane-b-observers-mu
     (set-box! %epistemic-lane-b-observers
               (filter (lambda (p) (not (eq? (car p) id)))
-                      (unbox %epistemic-lane-b-observers)))
-    (mutex-unlock! %epistemic-lane-b-observers-mu))
+                      (unbox %epistemic-lane-b-observers))))
   (void))
 
 (def (%notify-epistemic-lane-b-observers! (prompt-str : :string)

@@ -54,11 +54,14 @@
   stop-live-convergence-supervisor!
   live-convergence-supervisor-closed?
   live-convergence-supervisor-shard-count
+  live-convergence-lane-b-shard-count
   live-convergence-supervisor-stats
   live-convergence-observe-completion-async!
   live-convergence-flush-lane-b!
   live-convergence-on-fact-mutation!
   live-convergence-on-causal-rewind!
+  live-convergence-guarded-rewind!
+  execute-live-convergence-turn-direct!
   serve-live-convergence-turn!
   default-live-convergence-telemetry-sink
   LiveConvergenceActorCollector.
@@ -133,8 +136,11 @@
    (serve-peers        : :vector)                  ;; NCPU-sharded LocalActor Peers
    (serve-threads      : :vector)
    (rr-box             : :t)                       ;; atomic-fxbox lock-free shard router
-   (lane-b-peer        : :t)                       ;; LocalActor Peer (async Lane-B distiller)
+   (lane-b-peer        : :t)                       ;; LocalActor Peer (Lane-B shard 0)
    (lane-b-thread      : :t)
+   (lane-b-peers       : :vector)                  ;; NCPU-sharded Lane-B distiller Peers
+   (lane-b-threads     : :vector)
+   (lane-b-rr-box      : :t)                       ;; atomic-fxbox lock-free Lane-B router
    (bridge             : post-bandwidth-live-bridge)
    (owns-bridge?       : :boolean)
    (span-sup           : span-kernel-supervisor)
@@ -211,7 +217,7 @@
     (em.emit-done!))
   (void))
 
-;; Non-blocking fire-and-forget Lane-B distillation cast (`0 us` Lane-A wait!)
+;; Non-blocking fire-and-forget NCPU-sharded Lane-B distillation cast (`0 us` Lane-A wait!)
 (def (live-convergence-observe-completion-async! (sup : live-convergence-supervisor)
                                                  (regime-sym : :symbol)
                                                  (prompt-str : :string)
@@ -225,25 +231,35 @@
             (fx<= (string-length prompt-str) 0)
             (fx<= (string-length output-str) 0))
       #f
-      (begin
+      (let* ((lps sp.lane-b-peers)
+             (idx (fxmodulo (atomic-fxbox-fetch-add! sp.lane-b-rr-box 1 (memory-order relaxed))
+                            (vector-length lps))))
         (atomic-fxbox-fetch-add! sp.lane-b-enq-box 1 (memory-order relaxed))
         (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 5 1)
-        (-> (:- sp.lane-b-peer Peer)
+        (-> (:- (vector-ref lps idx) Peer)
             (list 'distill-obs regime-sym prompt-str output-str cone-mask
                   start-wep start-pep start-rep)
             proto:/kontinuum-lane-b-distiller)
         #t))))
 
-;; Deterministic sync barrier for Lane-B mailbox (zero sleep flakes in tests & shutdown).
+;; Deterministic sync barrier across ALL Lane-B distiller shards (zero sleep flakes).
 (def (live-convergence-flush-lane-b! (sup : live-convergence-supervisor)
                                      (timeout-s : :real := 10.0)) => :list
   (if (live-convergence-supervisor-closed? sup)
     '()
-    (:- (actor-call (:- (live-convergence-supervisor-lane-b-peer sup) Peer)
-                    (list 'flush)
-                    proto:/kontinuum-lane-b-distiller
-                    timeout: timeout-s)
-        :list)))
+    (let* ((lps (live-convergence-supervisor-lane-b-peers sup))
+           (n   (vector-length lps))
+           (last-res '()))
+      (let lp ((i 0))
+        (when (fx< i n)
+          (set! last-res
+                (:- (actor-call (:- (vector-ref lps i) Peer)
+                                (list 'flush)
+                                proto:/kontinuum-lane-b-distiller
+                                timeout: timeout-s)
+                    :list))
+          (lp (fx+ i 1))))
+      last-res)))
 
 ;; ============================================================================
 ;; 4. 5-Tier Escalation Execution Core
@@ -254,20 +270,17 @@
   => live-convergence-turn-receipt
   (using ((sp  sup :- live-convergence-supervisor)
           (req tr  :- live-convergence-turn-request))
-    (let* ((trace (make-live-convergence-trace-recorder-empty))
-           (lg-if sp.lease-ledger-iface)
+    (let* ((lg-if sp.lease-ledger-iface)
            (lvec  req.lease-vec-4d)
-           (lkey  (string->symbol (string-append "conv-" req.req-id))))
+           (lkey  req.req-id))
       (let-values (((start-wep start-pep start-rep)
                     (post-bandwidth-bridge-epochs sp.bridge)))
         (let* ((ldec (using (lg lg-if :- LeaseLedgerIface)
                        (lg.acquire! lkey lvec #f '())))
                (lh   (and (lease-decision-admitted? ldec)
-                          (lease-decision-handle ldec))))
-          (record-live-convergence-trace-event!
-            trace
-            (make-live-convergence-trace-event
-              'admit-turn 'tier-idle 0 16 4 0 0 0 0 0 0 #t 0 1 #t))
+                          (lease-decision-handle ldec)))
+               (ev-admit (make-live-convergence-trace-event
+                           'admit-turn 'tier-idle 0 16 4 0 0 0 0 0 0 #t 0 1 #t)))
           ;; Tier Probes: 0 -> 1 -> 2 -> 3 -> 4 (strictly exclusive: <= 1 tier serves!)
           (let* ((phash   (%conv-str-hash req.prompt-str))
                  (l0-ans  (if (or req.cold-bypass? (not req.spec-complete?))
@@ -422,25 +435,22 @@
                    (ev-kind (if (eq? t-status 'aborted-dred) 'abort-dred 'serve-tier)))
               (when (eq? t-status 'aborted-dred)
                 (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 12 1))
-              (record-live-convergence-trace-event!
-                trace
-                (make-live-convergence-trace-event
-                  ev-kind tier dfa-max-chunk 16 4 0
-                  kbp-m kbp-e p0-recomp
-                  (if (or (eq? ev-kind 'abort-dred)
-                          (and (eq? tier 'tier-4-kbp-progressive) p1-skip?))
-                    0 d-read)
-                  0 #t done-cnt 0 lcons?))
-              (let-values (((ref-ok? ref-rsn)
-                            (verify-live-convergence-refinement-trace
-                              (live-convergence-trace-recorder-events trace))))
-                (telemetry-sink-record-slot!
-                  default-live-convergence-telemetry-sink
-                  (if ref-ok? 10 11) 1)
-                (atomic-fxbox-fetch-add! sp.turns-box 1 (memory-order relaxed))
-                (make-live-convergence-turn-receipt
-                  req.req-id t-status tier out-txt g-waves d-read d-saved dfa-toks
-                  p1-skip? p0-recomp done-cnt 0 lcons? enq? ref-ok? ref-rsn)))))))))
+              (let ((ev-end (make-live-convergence-trace-event
+                              ev-kind tier dfa-max-chunk 16 4 0
+                              kbp-m kbp-e p0-recomp
+                              (if (or (eq? ev-kind 'abort-dred)
+                                      (and (eq? tier 'tier-4-kbp-progressive) p1-skip?))
+                                0 d-read)
+                              0 #t done-cnt 0 lcons?)))
+                (let-values (((ref-ok? ref-rsn)
+                              (verify-live-convergence-refinement-trace (list ev-admit ev-end))))
+                  (telemetry-sink-record-slot!
+                    default-live-convergence-telemetry-sink
+                    (if ref-ok? 10 11) 1)
+                  (atomic-fxbox-fetch-add! sp.turns-box 1 (memory-order relaxed))
+                  (make-live-convergence-turn-receipt
+                    req.req-id t-status tier out-txt g-waves d-read d-saved dfa-toks
+                    p1-skip? p0-recomp done-cnt 0 lcons? enq? ref-ok? ref-rsn))))))))))
 
 ;; ============================================================================
 ;; 5. Native `:std/actor` Supervisor + Non-Blocking Lane-B Distillation Worker
@@ -466,51 +476,65 @@
                      '(16777216 16777216 16777216 1048576) LeasePolicyBase. #f 'live-convergence-ledger))
          (lg-if    (cast LeaseLedgerIface ledger))
          (nshards  (fxmax 1 (##current-vm-processor-count)))
+         (nlb      (fxmax 1 (fxquotient nshards 2)))
          (s-peers  (make-vector nshards #f))
          (s-ths    (make-vector nshards #f))
          (s-rdys   (make-vector nshards #f))
+         (lb-peers (make-vector nlb #f))
+         (lb-ths   (make-vector nlb #f))
+         (lb-rdys  (make-vector nlb #f))
          (rr-b     (make-atomic-fxbox 0))
+         (lb-rr-b  (make-atomic-fxbox 0))
          (turns-b  (make-atomic-fxbox 0))
          (enq-b    (make-atomic-fxbox 0))
          (done-b   (make-atomic-fxbox 0))
          (stale-b  (make-atomic-fxbox 0))
          (admit-b  (make-atomic-fxbox 0))
          (cls-b    (make-atomic-fxbox 0))
-         (lb-rdy   (make-completion))
          (sup-box  (box #f))
-         ;; Dedicated Lane-B async distillation actor (handles fire-and-forget `->` casts!)
-         (lb-th
-          (spawn/name "live-conv-lane-b-distiller"
-            (lambda ()
-              (completion-post! lb-rdy #t)
-              (let loop ()
-                (<- protocol: proto:/kontinuum-lane-b-distiller
-                  (['distill-obs reg-sym p-str o-str cmask s-wep s-pep s-rep]
-                   (let-values (((c-wep c-pep c-rep) (post-bandwidth-bridge-epochs br)))
-                     (if (and (fx= s-wep c-wep) (fx= s-pep c-pep) (fx= s-rep c-rep))
-                       (let ((res (with-catch
-                                    (lambda (_e) (cons #f 'distill-error))
-                                    (lambda ()
-                                      (wave-f-supervisor-distill-observation!
-                                        wf-sup reg-sym p-str o-str cmask 101 202)))))
-                         (when (and (pair? res) (car res))
-                           (atomic-fxbox-fetch-add! admit-b 1 (memory-order relaxed))
-                           (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 6 1)))
-                       (begin
-                         ;; Triple-epoch mismatch mid-flight -> FAIL CLOSED, zero fast-weight poisoning!
-                         (atomic-fxbox-fetch-add! stale-b 1 (memory-order relaxed))
-                         (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 7 1))))
-                   (atomic-fxbox-fetch-add! done-b 1 (memory-order relaxed))
-                   (loop))
-                  (['flush]
-                   (--> `((enqueued . ,(atomic-fxbox-ref enq-b (memory-order acquire)))
-                          (processed . ,(atomic-fxbox-ref done-b (memory-order acquire)))
-                          (admitted . ,(atomic-fxbox-ref admit-b (memory-order acquire)))
-                          (stale-rejected . ,(atomic-fxbox-ref stale-b (memory-order acquire)))))
-                   (loop))
-                  (['shutdown]
-                   (--> 'lane-b-stopped)))))))
-         (lb-peer (LocalActor lb-th))
+         ;; NCPU-sharded parallel async Lane-B distillation actors (fire-and-forget `->` casts!)
+         (spawn-lb!
+          (lambda ((lid : :fixnum))
+            (let* ((rdy (make-completion))
+                   (th  (spawn/name (string-append "live-conv-lane-b-" (number->string lid))
+                          (lambda ()
+                            (completion-post! rdy #t)
+                            (let loop ()
+                              (<- protocol: proto:/kontinuum-lane-b-distiller
+                                (['distill-obs reg-sym p-str o-str cmask s-wep s-pep s-rep]
+                                 (let-values (((c-wep c-pep c-rep) (post-bandwidth-bridge-epochs br)))
+                                   (if (and (fx= s-wep c-wep) (fx= s-pep c-pep) (fx= s-rep c-rep))
+                                     (let ((res (with-catch
+                                                  (lambda (_e) (cons #f 'distill-error))
+                                                  (lambda ()
+                                                    (execute-wave-f-distill-observation!
+                                                      wf-sup reg-sym p-str o-str cmask 101 202)))))
+                                       (when (and (pair? res) (car res))
+                                         (atomic-fxbox-fetch-add! admit-b 1 (memory-order relaxed))
+                                         (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 6 1)))
+                                     (begin
+                                       (atomic-fxbox-fetch-add! stale-b 1 (memory-order relaxed))
+                                       (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 7 1))))
+                                 (atomic-fxbox-fetch-add! done-b 1 (memory-order relaxed))
+                                 (loop))
+                                (['flush]
+                                 (--> `((enqueued . ,(atomic-fxbox-ref enq-b (memory-order acquire)))
+                                        (processed . ,(atomic-fxbox-ref done-b (memory-order acquire)))
+                                        (admitted . ,(atomic-fxbox-ref admit-b (memory-order acquire)))
+                                        (stale-rejected . ,(atomic-fxbox-ref stale-b (memory-order acquire)))))
+                                 (loop))
+                                (['shutdown]
+                                 (--> 'lane-b-stopped))))))))
+              (vector-set! lb-ths lid th)
+              (vector-set! lb-peers lid (LocalActor th))
+              (vector-set! lb-rdys lid rdy))))
+         (_init-lb
+          (let lp ((i 0))
+            (when (fx< i nlb)
+              (spawn-lb! i)
+              (lp (fx+ i 1)))))
+         (lb-th   (vector-ref lb-ths 0))
+         (lb-peer (vector-ref lb-peers 0))
          ;; NCPU-sharded parallel `:std/actor` serving coordinator mesh!
          (spawn-coord!
           (lambda ((sid : :fixnum))
@@ -546,10 +570,21 @@
                                    (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 9 1)
                                    (--> wfres))
                                  (loop))
+                                (['guarded-rewind target-pos sse-flushed-pos rmask]
+                                 (let* ((tp   (:- target-pos :fixnum))
+                                        (sf   (:- sse-flushed-pos :fixnum))
+                                        (mask (:- rmask :fixnum))
+                                        (ok?  (post-bandwidth-guarded-rewind! br tp sf mask)))
+                                   (when ok?
+                                     (wave-f-supervisor-trigger-dred-invalidation! wf-sup mask)
+                                     (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 9 1))
+                                   (--> ok?))
+                                 (loop))
                                 (['stats]
                                  (let-values (((wep pep rep) (post-bandwidth-bridge-epochs br)))
                                    (--> `((turns-served       . ,(atomic-fxbox-ref turns-b (memory-order acquire)))
                                           (coordinator-shards . ,nshards)
+                                          (lane-b-shards      . ,nlb)
                                           (lane-b-enqueued    . ,(atomic-fxbox-ref enq-b (memory-order acquire)))
                                           (lane-b-processed   . ,(atomic-fxbox-ref done-b (memory-order acquire)))
                                           (lane-b-admitted    . ,(atomic-fxbox-ref admit-b (memory-order acquire)))
@@ -573,8 +608,8 @@
          (co-th   (vector-ref s-ths 0))
          (co-peer (vector-ref s-peers 0))
          (sup (make-live-convergence-supervisor
-                co-peer co-th s-peers s-ths rr-b lb-peer lb-th br owns-br?
-                sp-sup owns-sp? wf-sup owns-wf?
+                co-peer co-th s-peers s-ths rr-b lb-peer lb-th lb-peers lb-ths lb-rr-b
+                br owns-br? sp-sup owns-sp? wf-sup owns-wf?
                 ledger lg-if turns-b enq-b done-b stale-b admit-b cls-b)))
     (set-box! sup-box sup)
     ;; Auto-register bridge-scoped DRED observer so ANY `fact_updates` mutation
@@ -591,7 +626,10 @@
             ((eq? op 'policy-bump)
              (wave-f-supervisor-trigger-dred-invalidation! wf-sup #x000FFFFFFFFFFFFF)
              (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 9 1))))))
-    (completion-wait! lb-rdy)
+    (let wait-lb ((i 0))
+      (when (fx< i nlb)
+        (completion-wait! (vector-ref lb-rdys i))
+        (wait-lb (fx+ i 1))))
     (let wait-lp ((i 0))
       (when (fx< i nshards)
         (completion-wait! (vector-ref s-rdys i))
@@ -604,15 +642,23 @@
 (def (live-convergence-supervisor-shard-count (sup : live-convergence-supervisor)) => :fixnum
   (vector-length (live-convergence-supervisor-serve-peers sup)))
 
+(def (live-convergence-lane-b-shard-count (sup : live-convergence-supervisor)) => :fixnum
+  (vector-length (live-convergence-supervisor-lane-b-peers sup)))
+
 (def (stop-live-convergence-supervisor! (sup : live-convergence-supervisor)) => :void
   (unless (live-convergence-supervisor-closed? sup)
     (post-bandwidth-unregister-bridge-observer!
       (live-convergence-supervisor-bridge sup) 'live-convergence-dred-sync)
     (with-catch void (lambda () (live-convergence-flush-lane-b! sup 5.0)))
-    (with-catch void
-      (lambda ()
-        (actor-call (:- (live-convergence-supervisor-lane-b-peer sup) Peer)
-                    (list 'shutdown) proto:/kontinuum-lane-b-distiller timeout: 5.0)))
+    (let* ((lpeers (live-convergence-supervisor-lane-b-peers sup))
+           (nl     (vector-length lpeers)))
+      (let lp ((i 0))
+        (when (fx< i nl)
+          (with-catch void
+            (lambda ()
+              (actor-call (:- (vector-ref lpeers i) Peer)
+                          (list 'shutdown) proto:/kontinuum-lane-b-distiller timeout: 5.0)))
+          (lp (fx+ i 1)))))
     (let* ((peers (live-convergence-supervisor-serve-peers sup))
            (n     (vector-length peers)))
       (let lp ((i 0))
@@ -648,6 +694,23 @@
   (actor-call (:- (live-convergence-supervisor-peer sup) Peer)
               (list 'causal-rewind)
               proto:/kontinuum-live-convergence timeout: 5.0))
+
+;; Watermark-fenced guarded causal rewind: fails closed (`#f`) when
+;; `target-pos < max(sse-flushed-pos, tool-commit-floor)`!
+(def (live-convergence-guarded-rewind! (sup : live-convergence-supervisor)
+                                       (target-pos : :fixnum)
+                                       (sse-flushed-pos : :fixnum)
+                                       (rewind-mask : :fixnum := #x000FFFFFFFFFFFFF)) => :boolean
+  (and (actor-call (:- (live-convergence-supervisor-peer sup) Peer)
+                   (list 'guarded-rewind target-pos sse-flushed-pos rewind-mask)
+                   proto:/kontinuum-live-convergence timeout: 5.0)
+       #t))
+
+;; Zero-extra-hop direct-actor 5-tier execution when caller is ALREADY an actor/HTTP thread!
+(def (execute-live-convergence-turn-direct! (sup : live-convergence-supervisor)
+                                            (treq : live-convergence-turn-request))
+  => live-convergence-turn-receipt
+  (%execute-five-tier-turn! sup treq))
 
 (def (serve-live-convergence-turn! (sup : live-convergence-supervisor)
                                    (treq : live-convergence-turn-request)
