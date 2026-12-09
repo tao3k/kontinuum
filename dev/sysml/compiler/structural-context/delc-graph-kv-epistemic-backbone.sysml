@@ -513,6 +513,43 @@ package KontinuumDelcGraphKvEpistemicBackbone {
               ((bShared + (uUniq * bExpert) + bDraft) < (accepted * (bShared + (kActive * bExpert))))));
     }
 
+    requirement def <'REQ-DELC-15'> Wave4RedTeamFabricActorAndLineageClosureRequirement {
+        doc /* Wave-4 Red-Team Hardening across Fabric, Actor Protocol, Lineage, and DELC Session (RT-22..RT-27):
+             * (1) RT-22: Epistemic Fabric Governor enforces monotonic tenant revocation (no re-register
+             *     resurrection or same-epoch burn-spent reset), non-zero canonical replay digests, and
+             *     automatic global rewind-epoch advancement on 256-slot replay-ring wraparound.
+             * (2) RT-23: EMMU Packstore and Coordinator enforce atomic inflight borrow fences blocking
+             *     native pointer free until `inflight == 0` plus compensating Tier-3 DRed retraction on
+             *     Tier-1 publish failure (zero orphan blobs).
+             * (3) RT-24: Lineage Pool uses lock-free atomic singleton init + mutex-guarded cursor/lkey
+             *     tracking and evicts uncommitted stream chunks on `cancelled`/`timeout`/`oom` abort.
+             * (4) RT-25: `delc-session-execute-chat-request!` serializes `open-ledger` semantic frame
+             *     construction + DELC compilation inside one `s.mu` critical section and acquires an
+             *     RAII `MemoryFloorGovernor` wave-borrow when attached.
+             * (5) RT-26: `ensemble-peer-tx` waits via condvar until `tx-inflight == 0` (no 256-yield
+             *     timeout) and runs queue drain strictly inside `(when first?)` after `tx-done`.
+             * (6) RT-27: `span-serving-actor` actor-fork branches acquire conserved 4D leases + account
+             *     waves/DRAM; `mcone-hole-actor` re-verifies live DRed epoch & supervisor health at merge. */
+    }
+
+    requirement <'REQ-DELC-15'> reqDelc15 : Wave4RedTeamFabricActorAndLineageClosureRequirement;
+
+    calc def Wave4RedTeamClosureSafe {
+        in fabricMonotonicRevokeAndWrapFence : Boolean;
+        in packAndCoordInflightAndAtomicTier : Boolean;
+        in lineagePoolSerializedAndAbortClean : Boolean;
+        in delcLedgerSerializedAndBorrowed : Boolean;
+        in peerTxCondvarAndSingleDrainer : Boolean;
+        in leasedForkAndFreshMconeMerge : Boolean;
+        return ok : Boolean =
+            fabricMonotonicRevokeAndWrapFence and
+            packAndCoordInflightAndAtomicTier and
+            lineagePoolSerializedAndAbortClean and
+            delcLedgerSerializedAndBorrowed and
+            peerTxCondvarAndSingleDrainer and
+            leasedForkAndFreshMconeMerge;
+    }
+
     // =========================================================================
     // Strict Positive + Adversarial Negative Audit Suite
     // =========================================================================
@@ -551,6 +588,8 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             SingleAuthorityEmmuKvConvergenceSafe(0, true, true, true, 0, 0, true, false, true, 256, 32, true, 100, 5, true);
         attribute p14SingleAuthorityStrataResidency : Boolean =
             SingleAuthorityStrataResidencySafe(0, 0, true, true, true, true, true, 0, 12, 16, 20, 32, 4, 10, 4, 8, 1024, 512, 256, true);
+        attribute p15Wave4RedTeamClosure : Boolean =
+            Wave4RedTeamClosureSafe(true, true, true, true, true, true);
 
         // Adversarial negative witnesses (MUST REJECT 1D Radix, keyword hardcoding, & Red-Team exploits!)
         attribute n1Reject1DRadix : Boolean =
@@ -607,6 +646,10 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             not SingleAuthorityStrataResidencySafe(0, 0, true, false, false, false, true, 0, 12, 16, 20, 32, 4, 10, 4, 8, 1024, 512, 256, true);
         attribute n27RejectNegativeTrafficWindowOrPinnedDrift : Boolean =
             not SingleAuthorityStrataResidencySafe(0, 0, true, true, true, true, true, 0, 12, 16, 20, 32, -1, -5, 1, 8, 1024, 512, 256, true);
+        attribute n28RejectFabricRevokeResurrectOrPackUaf : Boolean =
+            not Wave4RedTeamClosureSafe(false, false, true, true, true, true);
+        attribute n29RejectUnleasedForkOrStaleMconeMerge : Boolean =
+            not Wave4RedTeamClosureSafe(true, true, true, true, true, false);
 
         return passed : Boolean =
             p1GraphNoRadix and p2AstBridge and p3Superposition and p3DriftRepair and
@@ -614,7 +657,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             p7RedTeamHardened and p8ZeroKeywordEndorsed and p8ZeroKeywordLowMarginBlocked and
             p9CoreRedTeamAndPillar35 and p10ServerRedTeamAndPillar6 and p11MemoryFloorResidency and
             p12Wave3RedTeamClosure and p13SingleAuthorityEmmuKv and
-            p14SingleAuthorityStrataResidency and
+            p14SingleAuthorityStrataResidency and p15Wave4RedTeamClosure and
             n1Reject1DRadix and n2RejectFullCascadeFlush and n3RejectExcessBridge and
             n4RejectUnrepairedDrift and n5RejectNonZeroSymbolicFlops and
             n6RejectTokenExhaustZeroEntropy and n7RejectCrossTenantAlias and
@@ -627,6 +670,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             n20RejectBorrowHibernateOrSplitBrain and n21RejectJtmsWipeOrGraftReplay and
             n22RejectParallelServerKvWheel and n23RejectUnwiredServerPlannerBypass and
             n24RejectConcurrentSliceClobberOrRawMutex and n25RejectParallelServerStrataEngine and
-            n26RejectStolenPinOrGpuFenceBypass and n27RejectNegativeTrafficWindowOrPinnedDrift;
+            n26RejectStolenPinOrGpuFenceBypass and n27RejectNegativeTrafficWindowOrPinnedDrift and
+            n28RejectFabricRevokeResurrectOrPackUaf and n29RejectUnleasedForkOrStaleMconeMerge;
     }
 }

@@ -2,29 +2,11 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; DELC-GraphKV Hardened Live Epistemic Session Engine
-;;; (`runtime/emmu-kv/delc-graph-session.ss`, `REQ-DELC-1..8`):
-;;;   Permanently replaces 1D passive token-prefix caching (vLLM/SGLang Radix) with
-;;;   Kontinuum's native Neuro-Symbolic Epistemic MMU pipeline, hardened against all
-;;;   6 concrete Red-Team vulnerabilities (`DelcGraphKvRedTeamHardeningSafety.lean`,
-;;;   `delc_graph_kv_redteam_hardening_spec.qnt`):
-;;;     1. Multi-generation `v1 <- v2 <- v3` transitive `supersedes_edge` chaining so
-;;;        `:gerbil-ascent` excises 100% of superseded ancestors (`0` `pic_eligible` leaks).
-;;;     2. Shadow-Price Victim Allocator (free -> DRed-dead -> lowest-price `stratum >= 4`
-;;;        tail ONLY; NEVER wraparound-clobbers pinned Spine/Scope or alive Active Facts;
-;;;        cleans `nodes` & `slot->node-id` on eviction -> ZERO ABA aliasing!).
-;;;     3. Composite `(runtime, domain-tag)` session isolation (`REQ-DELC-6`): distinct
-;;;        tenants on the same runtime NEVER alias sessions or arenas.
-;;;     4. Pre-Tail Phase-4 Symbolic Ghost-Scan Isolation: scans alive Phase-4 symbolic
-;;;        `stratum == 3` fact slots BEFORE publishing current noise tail (ZERO self-hit
-;;;        masking) + explicit quarantine-firewall fail-closed telemetry.
-;;;     5. Explicit `TEMP_CAUSES` epoch-lease evaporation verified post-turn (`0` leak).
-;;;     6. Zero-Keyword structural reference scope + open-row `epistemic_delta` &
-;;;        `DecisionHead` semantic speech-act frame support (`REQ-DELC-8`).
-;;;
+;;; DELC-GraphKV Hardened Live Epistemic Session Engine (`REQ-DELC-1..13`).
 ;;; Pure Gerbil Scheme, ZERO C/FFI, ZERO `Any`, idiomatic POO + CLOS-MOP.
 
 (import :std/format
+        :std/sync/atomic
         :std/sync/threads
         (only-in :std/crypto/hmac hmac-sha256)
         (only-in :clan/poo/object .@ .def .mix)
@@ -38,6 +20,9 @@
                  c4-ascent-analysis-dead-overrides
                  c4-ascent-analysis-edb-fact-count)
         (only-in :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
+                 memory-floor-governor?
+                 floor-governor-acquire-wave-borrow!
+                 floor-governor-release-wave-borrow!
                  delc-session-residency-floor-telemetry)
         (only-in :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
                  +emmu-native-phase-liquid+
@@ -117,6 +102,7 @@
   delc-session-reset!
   delc-session-execute-turn!
   delc-session-execute-chat-request!
+  delc-session-attach-floor-governor!
   delc-compute-h-spine-u8
   delc-projection-telemetry-hash)
 
@@ -199,8 +185,17 @@
    (session                : delc-graph-session))
   final: #t)
 
-(def *delc-sessions-mu* (make-mutex 'delc-graph-sessions))
-(def *delc-sessions*    (make-hash-table-eq)) ;; rt -> (hash-table-eqv: domain-tag -> session)
+(def *delc-sessions-mu*   (make-mutex 'delc-graph-sessions))
+(def *delc-sessions*      (make-hash-table-eq)) ;; rt -> (hash-table-eqv: domain-tag -> session)
+;; RT-25b: Optional MemoryFloorGovernor + slab-id pair for live wave-borrow fencing.
+(def *delc-floor-gov-box* (make-atomic-box #f))
+
+(def (delc-session-attach-floor-governor! fg (slab-id : :symbol := 'delc-session)) => :boolean
+  (cond
+    ((not fg) (atomic-box-set! *delc-floor-gov-box* #f (memory-order release)) #t)
+    ((memory-floor-governor? fg)
+     (atomic-box-set! *delc-floor-gov-box* (cons fg slab-id) (memory-order release)) #t)
+    (else #f)))
 
 (defrules %with-delc-sessions-lock ()
   ((_ body ...)
@@ -446,21 +441,26 @@
 (def (%fact-node-id (key : :string) (turn : :fixnum)) => :string
   (format "fact:%a:t%a" key turn))
 
-;; Core DELC-GraphKV compilation & projection engine (shared by both default
-;; `context-ledger-prepare-frame` and zero-keyword `DecisionHead` semantic frames!).
-(def (%delc-compile-with-frame! (sess : delc-graph-session)
-                                (msgs : :list)
-                                (policy : :t)
-                                (frame : certified-temporal-frame)
-                                (ref-context-opt : :t)
-                                (sem-gate-mode : :symbol)
-                                (sem-margin-bp : :fixnum))
+;; Core DELC-GraphKV compilation & projection engine (caller holds `s.mu`!).
+(def (%delc-compile-with-frame-locked! (sess : delc-graph-session)
+                                       (msgs : :list)
+                                       (policy : :t)
+                                       (frame : certified-temporal-frame)
+                                       (ref-context-opt : :t)
+                                       (sem-gate-mode : :symbol)
+                                       (sem-margin-bp : :fixnum))
   (using ((s sess :- delc-graph-session)
           (fr frame :- certified-temporal-frame)
           (led fr.ledger :- context-ledger-state))
-    (mutex-lock! s.mu)
-    (unwind-protect
-      (begin
+    ;; RT-25b: Acquire live MemoryFloorGovernor wave-borrow when attached (fail-closed!).
+    (let* ((fg-pair  (atomic-box-ref *delc-floor-gov-box* (memory-order acquire)))
+           (fg       (and (pair? fg-pair) (car fg-pair)))
+           (fg-slab  (and (pair? fg-pair) (cdr fg-pair)))
+           (borrowed? (if fg (floor-governor-acquire-wave-borrow! fg 'delc-slab fg-slab) #t)))
+      (unless borrowed?
+        (error "delc-session wave-borrow denied by MemoryFloorGovernor" fg-slab))
+      (unwind-protect
+        (begin
         (set! s.total-steps (fx+ s.total-steps 1))
         (let* ((sys-m   (%first-role-msg msgs "system"))
                ;; Hardened Fix #6 (`REQ-DELC-8`): ZERO hardcoded `"option a"/"方案a"` keywords!
@@ -660,6 +660,19 @@
                     (begin
                       (delc-jtms-clear-ephemeral-branches! s.jtms-store)
                       (set! s.active-temp-causes '())))))))))
+        (when fg (floor-governor-release-wave-borrow! fg 'delc-slab fg-slab))))))
+
+(def (%delc-compile-with-frame! (sess : delc-graph-session)
+                                (msgs : :list)
+                                (policy : :t)
+                                (frame : certified-temporal-frame)
+                                (ref-context-opt : :t)
+                                (sem-gate-mode : :symbol)
+                                (sem-margin-bp : :fixnum))
+  (using (s sess :- delc-graph-session)
+    (mutex-lock! s.mu)
+    (unwind-protect
+      (%delc-compile-with-frame-locked! sess msgs policy frame ref-context-opt sem-gate-mode sem-margin-bp)
       (mutex-unlock! s.mu))))
 
 (def (delc-compile-with-frame! (sess : delc-graph-session)
@@ -702,18 +715,22 @@
          (use-sem? (or (eq? (hash-get obj "semantic_router") #t) (pair? ep-delts) (pair? hy-delts)))
          (sess     (delc-session-for-runtime rt dom-tag)))
     (if (and use-sem? head model-sess)
+      ;; RT-25a: Serialize `open-ledger` frame build + graph compile inside ONE `s.mu` lock!
       (let* ((rev     (reverse msgs))
              (last-tx (if (pair? rev) (context-ledger-msg-content (car rev)) "")))
-        (let-values (((frame route)
-                      (semantic-build-certified-frame-live!
-                        (delc-graph-session-open-ledger sess)
-                        head model-sess last-tx ep-delts hy-delts)))
-          (%delc-compile-with-frame!
-            sess msgs DelcSplitMerkleHybridPolicy. frame ref-ctx
-            (if (semantic-route-decision-failed-closed? route)
-              'decision-head-fail-closed
-              'decision-head-semantic-router)
-            (semantic-route-decision-margin-bp route))))
+        (using (s sess :- delc-graph-session)
+          (mutex-lock! s.mu)
+          (unwind-protect
+            (let-values (((frame route)
+                          (semantic-build-certified-frame-live!
+                            s.open-ledger head model-sess last-tx ep-delts hy-delts)))
+              (%delc-compile-with-frame-locked!
+                sess msgs DelcSplitMerkleHybridPolicy. frame ref-ctx
+                (if (semantic-route-decision-failed-closed? route)
+                  'decision-head-fail-closed
+                  'decision-head-semantic-router)
+                (semantic-route-decision-margin-bp route)))
+            (mutex-unlock! s.mu))))
       (delc-session-execute-turn! rt msgs DelcSplitMerkleHybridPolicy. dom-tag #f ref-ctx))))
 
 (def (delc-projection-telemetry-hash (p : delc-turn-projection))

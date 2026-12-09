@@ -195,42 +195,74 @@
                  ((fx< idx best) idx)
                  (else best)))))))))
 
+;; RT-27a: Every forked branch MUST pass `admit-serving-wave?` and hold a conserved
+;; 4D `LeaseLedgerIface` lease via `unwind-protect`, returning `(values wvec waves dram)`.
 (def (%run-actor-fork-race! (sup : span-kernel-supervisor)
                             (fork-req : actor-fork-effect)
                             (actuator : WaveActuatorIface)
+                            (lease-if : LeaseLedgerIface)
+                            (lvec : :s64vector)
+                            (dred-ep0 : :fixnum)
+                            (owner-tag : :symbol)
                             (sync-s32 : :s32vector) (sync-n : :fixnum)
                             (draft-s32 : :s32vector) (draft-n : :fixnum)
                             (mcde-ok? : :boolean)
                             (actor-ctx : :list))
-  ;; Supervised `:std/actor` zero-orphan branch race using `with-actor-nursery`
-  ;; + lock-free CAS winner latch + `unwind-protect` child counter conservation.
-  (let* ((n-br   (fxmax 2 (fxmin 4 (actor-fork-effect-branch-count fork-req))))
-         (win-b  (make-atomic-fxbox -1))
-         (done-c (make-completion 'span-actor-fork-winner))
-         (res-v  (make-vector n-br #f))
-         (ch-b   (span-kernel-supervisor-active-children-b sup)))
-    (with-actor-context
-      actor-ctx
-      (lambda ()
-        (with-actor-nursery
-          (lambda (an)
-            (let lp ((i 0 :- :fixnum))
-              (when (fx< i n-br)
-                (let ((idx i))
-                  (atomic-fxbox-fetch-add! ch-b 1 (memory-order acquire-release))
-                  (nursery-spawn-actor/name an (list 'span-fork-branch idx)
-                    (lambda ()
-                      (unwind-protect
-                        (when (fx= (atomic-fxbox-ref win-b (memory-order acquire)) -1)
-                          (let ((wvec (using (act actuator :- WaveActuatorIface)
-                                        (act.exec-coalesced-wave! sync-s32 sync-n draft-s32 draft-n mcde-ok?))))
-                            (vector-set! res-v idx wvec)
-                            (when (fx= (atomic-fxbox-compare-and-swap! win-b -1 idx (memory-order acquire-release)) -1)
-                              (completion-try-post! done-c wvec))))
-                        (atomic-fxbox-fetch-add! ch-b -1 (memory-order acquire-release))))))
-                (lp (fx+ i 1))))))))
-    (or (and (completion-ready? done-c) (completion-wait! done-c))
-        (vector-ref res-v 0))))
+  (using (sp sup :- span-kernel-supervisor)
+    (let* ((n-br    (fxmax 2 (fxmin 4 (actor-fork-effect-branch-count fork-req))))
+           (win-b   (make-atomic-fxbox -1))
+           (waves-b (make-atomic-fxbox 0))
+           (dram-b  (make-atomic-fxbox 0))
+           (done-c  (make-completion 'span-actor-fork-winner))
+           (res-v   (make-vector n-br #f))
+           (ch-b    sp.active-children-b))
+      (with-actor-context
+        actor-ctx
+        (lambda ()
+          (with-actor-nursery
+            (lambda (an)
+              (let lp ((i 0 :- :fixnum))
+                (when (fx< i n-br)
+                  (let ((idx i))
+                    (atomic-fxbox-fetch-add! ch-b 1 (memory-order acquire-release))
+                    (nursery-spawn-actor/name an (list 'span-fork-branch idx)
+                      (lambda ()
+                        (unwind-protect
+                          (when (and (fx= (atomic-fxbox-ref win-b (memory-order acquire)) -1)
+                                     (not (span-kernel-supervisor-closed? sup)))
+                            (let* ((wreq (make-wave-admission-request
+                                           (s64vector-ref lvec 0) (s64vector-ref lvec 1)
+                                           (s64vector-ref lvec 2) (s64vector-ref lvec 3)
+                                           (epistemic-backbone-dred-epoch sp.backbone) dred-ep0
+                                           (epistemic-backbone-all-engines-safe? sp.backbone)))
+                                   (adm? (admit-serving-wave? sp.admission-policy sp.lease-ledger wreq)))
+                              (when adm?
+                                (let ((dec (using (lg lease-if :- LeaseLedgerIface)
+                                             (lg.acquire! owner-tag lvec #f '()))))
+                                  (when (lease-decision-admitted? dec)
+                                    (let ((lh (lease-decision-handle dec)))
+                                      (unwind-protect
+                                        (let* ((wvec (using (act actuator :- WaveActuatorIface)
+                                                       (act.exec-coalesced-wave! sync-s32 sync-n draft-s32 draft-n mcde-ok?)))
+                                               (dby  (if (and (vector? wvec) (fx>= (vector-length wvec) 5)
+                                                              (fixnum? (vector-ref wvec 4)))
+                                                       (:- (vector-ref wvec 4) :fixnum)
+                                                       0)))
+                                          (atomic-fxbox-fetch-add! waves-b 1 (memory-order relaxed))
+                                          (when (fx> dby 0)
+                                            (atomic-fxbox-fetch-add! dram-b dby (memory-order relaxed)))
+                                          (vector-set! res-v idx wvec)
+                                          (when (fx= (atomic-fxbox-compare-and-swap! win-b -1 idx (memory-order acquire-release)) -1)
+                                            (completion-try-post! done-c wvec)))
+                                        (when (lease-handle? lh)
+                                          (using (lg lease-if :- LeaseLedgerIface)
+                                            (lg.release! lh))))))))))
+                          (atomic-fxbox-fetch-add! ch-b -1 (memory-order acquire-release))))))
+                  (lp (fx+ i 1))))))))
+      (values (or (and (completion-ready? done-c) (completion-wait! done-c))
+                  (vector-ref res-v 0))
+              (atomic-fxbox-ref waves-b (memory-order acquire))
+              (atomic-fxbox-ref dram-b (memory-order acquire))))))
 
 ;; ============================================================================
 ;; 4. Core Entropy-Driven Span-First Pure-Scheme Continuation Turn Executor
@@ -383,8 +415,12 @@
                (when (effect-continuation? dup)
                  (abort-effect-k! dup))
                (let ((dummy-s32 (make-s32vector 1 (actor-fork-effect-base-tok fr))))
-                 (let ((wvec (%run-actor-fork-race!
-                               sup fr actuator dummy-s32 0 dummy-s32 0 #f actor-ctx)))
+                 (let-values (((wvec fw fdr)
+                               (%run-actor-fork-race!
+                                 sup fr actuator lease-if lvec dred-ep (string->symbol rq.req-id)
+                                 dummy-s32 0 dummy-s32 0 #f actor-ctx)))
+                   (set! gpu-waves (fx+ gpu-waves fw))
+                   (set! dram-read (+ dram-read fdr))
                    (resume-effect-k! k wvec)))))
            (on-abort
              (lambda ((ar :- turn-abort-effect))

@@ -85,7 +85,9 @@
 
 ;; Phase H2 O(1) Bigram-Indexed Lineage-Shared Speculative Trajectory Pool
 ;; (Quint Spec #12 `lineage_trajectory_speculator.qnt` & Lean Thms 43-44).
-(def *lineage-pool* #f)
+;; RT-24: Lock-free atomic singleton box + mutex double-checked init (zero double-init leak).
+(def *lineage-pool-mu*     (make-mutex 'lineage-pool-init))
+(def *lineage-pool-box*    (make-atomic-box #f))
 (def *no-lineage-draft-mu* (make-mutex 'no-lineage-draft))
 (def *no-lineage-draft-tbl* (make-hash-table))
 
@@ -143,24 +145,39 @@
               (mutex-unlock! *req-hist-mu*))
             (values buf tot)))))))
 
+;; RT-24: Mutex-guarded cursor & streamed-lkey tables (eliminates SMP hash-table races
+;; and allows exact eviction of uncommitted stream chunks on cancelled/timeout/oom).
+(def *pool-pub-cursor-mu*  (make-mutex 'pool-pub-cursor))
 (def *pool-pub-cursor-tbl* (make-hash-table))
+(def *pool-pub-lkey-tbl*   (make-hash-table))
 (def *pool-stream-chunks*  (make-atomic-fxbox 0))
 (def +stream-pub-stride+   4)
 
 (def (ensure-lineage-pool!)
-  (unless *lineage-pool*
-    (set! *lineage-pool* (lineage-pool-create 32 4096)))
-  *lineage-pool*)
+  (or (atomic-box-ref *lineage-pool-box* (memory-order acquire))
+      (begin
+        (mutex-lock! *lineage-pool-mu*)
+        (unwind-protect
+          (or (atomic-box-ref *lineage-pool-box* (memory-order acquire))
+              (let ((fresh (lineage-pool-create 32 4096)))
+                (atomic-box-set! *lineage-pool-box* fresh (memory-order release))
+                fresh))
+          (mutex-unlock! *lineage-pool-mu*)))))
 
 (def (clear-lineage-pool!)
   => :void
-  (set! *pool-pub-cursor-tbl* (make-hash-table))
-  (when *lineage-pool*
-    (lineage-pool-clear-all! *lineage-pool*))
+  (mutex-lock! *pool-pub-cursor-mu*)
+  (unwind-protect
+    (begin
+      (set! *pool-pub-cursor-tbl* (make-hash-table))
+      (set! *pool-pub-lkey-tbl* (make-hash-table)))
+    (mutex-unlock! *pool-pub-cursor-mu*))
+  (let ((p (atomic-box-ref *lineage-pool-box* (memory-order acquire))))
+    (when p (lineage-pool-clear-all! p)))
   (void))
 
 (def (lineage-pool-metrics)
-  (let ((p *lineage-pool*))
+  (let ((p (atomic-box-ref *lineage-pool-box* (memory-order acquire))))
     (hash ("hits" (if p (lineage-pool-hits p) 0))
           ("appends" (if p (lineage-pool-appends p) 0))
           ("active_lineages" (if p (lineage-pool-active-lineages p) 0))
@@ -221,7 +238,12 @@
     (let ((lkey (req-lineage-key req)))
       (when (and (> lkey 0) (not r.contract) (pair? r.gen-ids))
         (let* ((cur-step r.decode-step)
-               (prev-pub (:- (or (hash-get *pool-pub-cursor-tbl* r.id) 0) :fixnum)))
+               (prev-pub
+                (begin
+                  (mutex-lock! *pool-pub-cursor-mu*)
+                  (unwind-protect
+                    (:- (or (hash-get *pool-pub-cursor-tbl* r.id) 0) :fixnum)
+                    (mutex-unlock! *pool-pub-cursor-mu*)))))
           (when (fx>= (fx- cur-step prev-pub) +stream-pub-stride+)
             (let* ((start (if (fx> prev-pub 0) (fx- prev-pub 1) 0))
                    (n (fx- cur-step start)))
@@ -232,20 +254,38 @@
                       (s32vector-set! buf idx (car xs))
                       (fill (cdr xs) (fx- idx 1))))
                   (lineage-pool-append! (ensure-lineage-pool!) lkey buf n 1)
-                  (hash-put! *pool-pub-cursor-tbl* r.id cur-step)
+                  (mutex-lock! *pool-pub-cursor-mu*)
+                  (unwind-protect
+                    (begin
+                      (hash-put! *pool-pub-cursor-tbl* r.id cur-step)
+                      (hash-put! *pool-pub-lkey-tbl* r.id lkey))
+                    (mutex-unlock! *pool-pub-cursor-mu*))
                   (atomic-fxbox-fetch-add! *pool-stream-chunks* 1 (memory-order relaxed)))))))))
     (void)))
 
 (def (publish-req-trajectory! (req : gen-req) (ordered-ids : :list) (reason : :symbol))
   => :void
   (using (r req :- gen-req)
-    (let ((lkey (req-lineage-key req)))
-      (hash-remove! *pool-pub-cursor-tbl* r.id)
+    (let* ((lkey (req-lineage-key req))
+           (streamed-lkey
+            (begin
+              (mutex-lock! *pool-pub-cursor-mu*)
+              (unwind-protect
+                (let ((sk (hash-get *pool-pub-lkey-tbl* r.id)))
+                  (hash-remove! *pool-pub-cursor-tbl* r.id)
+                  (hash-remove! *pool-pub-lkey-tbl* r.id)
+                  sk)
+                (mutex-unlock! *pool-pub-cursor-mu*))))
+           (aborted? (if (memq reason '(cancelled timeout oom)) #t #f)))
       (cleanup-lineage-draft-flag! r.id)
       (cleanup-req-hist! r.id)
+      ;; RT-24b: Evict uncommitted mid-stream chunks on cancelled/timeout/oom abort!
+      (when (and aborted? (integer? streamed-lkey) (> streamed-lkey 0))
+        (let ((p (atomic-box-ref *lineage-pool-box* (memory-order acquire))))
+          (when p (lineage-pool-evict! p streamed-lkey))))
       (when (and (> lkey 0)
                  (not r.contract)
-                 (not (memq reason '(cancelled timeout oom)))
+                 (not aborted?)
                  (pair? ordered-ids))
         ;; Stage XIX: Publish ONE unbroken contiguous trajectory (`[prompt_tail(<=6), gen_ids]`,
         ;; capped at the last 1024 generated tokens to respect the 4096-token ring) with ZERO

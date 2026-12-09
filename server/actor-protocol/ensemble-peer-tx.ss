@@ -211,7 +211,11 @@
                 (condition-variable-signal! c.tx-cv)))
             (atomic-fxbox-fetch-add! (vector-ref counters 6) 1 (memory-order relaxed)))
           (void))))
-    (atomic-fxbox-fetch-add! c.tx-inflight -1 (memory-order release))))
+    (let ((prev (atomic-fxbox-fetch-add! c.tx-inflight -1 (memory-order acquire-release))))
+      (when (and (fx= prev 1)
+                 (fx= (atomic-fxbox-ref c.closed-b (memory-order acquire)) 1))
+        (%with-tx-mu c.tx-mu
+          (condition-variable-broadcast! c.tx-cv))))))
 
 ;; Authenticated compact 284-byte graft TX enqueue coupled to optional `efg-store`.
 (def (enqueue-epistemic-graft-capsule! (counters : :vector) (c : peer-channel)
@@ -232,23 +236,33 @@
              fabric-opt (fxmax 0 (fx- raw-kv-bytes +efg-compact-graft-bytes+))))
          #t)))))
 
-;; Exact-once atomic channel teardown draining inflight enqueuers & queued slabs.
+;; RT-26: Exact-once atomic channel teardown waiting on condvar until `tx-inflight == 0`
+;; (eliminating 256-yield timeout) and keeping queue drain strictly inside `(when first?)`
+;; after graceful `tx-done` completion (eliminating double-close flush theft!).
 (def (close-data-channel! (c : peer-channel) (abort? : :boolean) (fabric-opt #f)) => :void
   (when abort? (atomic-fxbox-set! c.abort-b 1 (memory-order sequentially-consistent)))
   (let ((first? (fx= (atomic-fxbox-swap! c.closed-b 1 (memory-order sequentially-consistent)) 0)))
     (signal-channel-tx! c)
-    (let wait-inflight ((tries 0))
-      (when (and (fx> (atomic-fxbox-ref c.tx-inflight (memory-order acquire)) 0)
-                 (fx< tries 256))
-        (thread-yield!)
-        (wait-inflight (fx+ tries 1))))
     (when first?
+      (mutex-lock! c.tx-mu)
+      (let ((unlocked? #f))
+        (unwind-protect
+          (let wait-inflight ()
+            (if (fx> (atomic-fxbox-ref c.tx-inflight (memory-order acquire)) 0)
+              (begin
+                (set! unlocked? #t)
+                (mutex-unlock! c.tx-mu c.tx-cv)
+                (mutex-lock! c.tx-mu)
+                (set! unlocked? #f)
+                (wait-inflight))
+              (begin (set! unlocked? #t) (mutex-unlock! c.tx-mu))))
+          (unless unlocked? (mutex-unlock! c.tx-mu))))
       (unless abort? (with-catch void (lambda () (completion-wait! c.tx-done))))
       (with-catch void (lambda () (Writer-close c.writer)))
-      (when abort? (with-catch void (lambda () (Connection-close (Stream-connection c.stream))))))
-    (let ((recycled (drain-and-recycle-tx-q! c)))
-      (when (and (efg-store? fabric-opt) (fx> recycled 0))
-        (efg-record-channel-close-drain! fabric-opt recycled))))
+      (when abort? (with-catch void (lambda () (Connection-close (Stream-connection c.stream)))))
+      (let ((recycled (drain-and-recycle-tx-q! c)))
+        (when (and (efg-store? fabric-opt) (fx> recycled 0))
+          (efg-record-channel-close-drain! fabric-opt recycled)))))
   (void))
 
 ;;; Pure message predicates & lock-free per-channel disconnect-waiter reclamation

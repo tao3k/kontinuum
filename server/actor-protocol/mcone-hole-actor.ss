@@ -295,7 +295,8 @@
                                 (cur-ep (epistemic-backbone-dred-epoch sp.backbone))
                                 (areq   (make-mcone-batch-admission-req
                                           bn ni? dred-ep0 cur-ep
-                                          (epistemic-backbone-all-engines-safe? sp.backbone)
+                                          (and (not (mcone-hole-supervisor-closed? sup))
+                                               (epistemic-backbone-all-engines-safe? sp.backbone))
                                           (s64vector-ref lvec 0)
                                           (s64vector-ref lvec 1)
                                           (s64vector-ref lvec 2)
@@ -622,14 +623,18 @@
                                   (atomic-fxbox-fetch-add! sp.active-holes-b -1 (memory-order acquire-release)))))))
                         (spawn (fx+ i 1))))))
                 ;; All M hole actors have joined (`active-holes-b == 0` for this turn)!
+                ;; RT-27b: Re-verify DRed epoch & supervisor/backbone health BEFORE merge emit!
                 (let* ((all-ok? (let chk ((i 0 :- :fixnum))
                                   (cond
                                    ((fx>= i n-holes) #t)
                                    ((not (vector-ref hole-ok i)) #f)
                                    (else (chk (fx+ i 1))))))
+                       (ep-ok?  (fx= (epistemic-backbone-dred-epoch sp.backbone) dred-ep0))
+                       (live?   (and (not (mcone-hole-supervisor-closed? sup))
+                                     (epistemic-backbone-all-engines-safe? sp.backbone)))
                        (ab-r    (unbox abort-reason-b)))
                   (cond
-                   (all-ok?
+                   ((and all-ok? ep-ok? live?)
                     ;; Exact Causal-Order Topological Stream into `SpanEmitterIface` (`0 B/op` SSE)!
                     (emit-text! (mcone-hole-dag-skeleton-prefix dag))
                     (let merge-lp ((i 0 :- :fixnum))
@@ -641,12 +646,14 @@
                     (set! final-status 'ok)
                     (set! final-reason 'stop)
                     (emit-done-once! 'stop 'merge-close))
-                   ((fx> dred-inv-holes 0)
+                   ((or (fx> dred-inv-holes 0) (and all-ok? (not ep-ok?)))
+                    (when (and all-ok? (not ep-ok?))
+                      (set! dred-inv-holes (fx+ dred-inv-holes 1)))
                     (set! final-status 'dred-invalidated)
                     (set! final-reason 'dred_invalidated)
                     (emit-done-once! 'dred_invalidated 'merge-close))
                    (else
-                    (let ((r (or ab-r 'aborted)))
+                    (let ((r (or ab-r (if (not live?) 'backbone_closed 'aborted))))
                       (set! final-status 'aborted)
                       (set! final-reason r)
                       (emit-done-once! r (if (eq? r 'contract_unsat) 'contract-fail 'abort-close))))))

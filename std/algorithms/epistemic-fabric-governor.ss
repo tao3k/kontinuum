@@ -4,22 +4,8 @@
 ;;;
 ;;; Namespace: :tao3k/kontinuum/std/algorithms/epistemic-fabric-governor
 ;;; Feature:   Epistemic Fabric Governor (+epistemic-fabric-governor)
-;;;
-;;; Pure-Scheme still-slab engine governing zero-trust distributed speculative
-;;; tree grafting and Sink-Tail long-context paging:
-;;;   1. Cache-line-aligned 128B ##still-copy u64vector atomic burn-lease
-;;;      escrow conserving 0 <= burn_spent <= burn_limit with monotonic
-;;;      revocation and ARM64 acquire-release seqlock wait-free readers.
-;;;   2. Rewind-epoch floor binding and O(1) bounded 64-bit replay-digest
-;;;      window rejecting replayed, stale-epoch, tampered, cyclic, or
-;;;      cross-tenant 284-byte authenticated graft capsules fail-closed.
-;;;   3. Exact integer Sink-Tail paging certification (total * 100 >=
-;;;      retained * 395) preserving mandatory attention sinks and recency
-;;;      tails with exact avoided wire byte accounting.
-;;;   4. Exact-once atomic shutdown freeze, Std.Telemetry collector,
-;;;      SRFI-226 Std.Pipelines stage, sealed contract, and tracked CLOS-MOP
-;;;      specialization over canonical serving regimes.
-;;;
+;;; Pure-Scheme still-slab zero-trust burn-lease escrow (monotonic revocation),
+;;; epoch-fenced replay firewall, Sink-Tail certifier, exact-once close & MOP.
 ;;; Strictly ZERO C/FFI imports, ZERO `Any`, ZERO spin-wait loops.
 
 (import :std/sync/atomic
@@ -301,10 +287,16 @@
                (g-fl (efg-rewind-epoch st)))
           (if (fx< idx 0)
             #f
-            (let* ((base   (fx* idx +efg-tenant-stride+))
-                   (eff-fl (fxmax g-fl lease-epoch))
-                   (eff-ep (fxmax eff-fl lease-epoch)))
-              (if (fx> eff-ep expiry-epoch)
+            (let* ((base    (fx* idx +efg-tenant-stride+))
+                   (ex-dom  (u64vector-ref slab (fx+ base +efg-t-domain+)))
+                   (ex-rev? (not (= (u64vector-ref slab (fx+ base +efg-t-revoked+)) 0)))
+                   (ex-ep   (u64vector-ref slab (fx+ base +efg-t-lease-epoch+)))
+                   (ex-fl   (u64vector-ref slab (fx+ base +efg-t-rewind-floor+)))
+                   (eff-fl  (fxmax g-fl (if (= ex-dom domain-tag) (fxmax ex-fl lease-epoch) lease-epoch)))
+                   (eff-ep  (fxmax eff-fl lease-epoch)))
+              ;; RT-22a: Monotonic revocation & no same-epoch burn-spent reset!
+              (if (or (and (= ex-dom domain-tag) (or ex-rev? (fx<= lease-epoch ex-ep)))
+                      (fx> eff-ep expiry-epoch))
                 #f
                 (begin
                   (%with-efg-seqlock-write (efg-store-seq-b st)
@@ -315,9 +307,10 @@
                     (u64vector-set! slab (fx+ base +efg-t-burn-spent+)    0)
                     (u64vector-set! slab (fx+ base +efg-t-revoked+)       0)
                     (u64vector-set! slab (fx+ base +efg-t-rewind-floor+)  eff-fl)
-                    (u64vector-set! slab (fx+ base +efg-t-admitted+)      0)
-                    (u64vector-set! slab (fx+ base +efg-t-rejected+)      0)
-                    (u64vector-set! slab (fx+ base +efg-t-avoided-bytes+) 0))
+                    (unless (= ex-dom domain-tag)
+                      (u64vector-set! slab (fx+ base +efg-t-admitted+)      0)
+                      (u64vector-set! slab (fx+ base +efg-t-rejected+)      0)
+                      (u64vector-set! slab (fx+ base +efg-t-avoided-bytes+) 0)))
                   #t)))))))))
 
 (def (efg-rotate-tenant-epoch! (st : efg-store) (domain-tag : :fixnum)
@@ -442,21 +435,23 @@
 ;; 4. Zero-Trust 284B Graft Capsule Admission & Replay Firewall
 ;; ============================================================================
 
-;; Caller holds `efg-store-mu`.
+;; Caller holds `efg-store-mu`. RT-22b: canonicalize 0->1 & fence epoch on ring wrap.
 (def (%efg-replay-seen-locked? (st : efg-store) (dig : :integer)) => :boolean
-  (let ((ring (efg-store-replay-slab st)))
+  (let ((ring (efg-store-replay-slab st)) (cd (if (= dig 0) 1 dig)))
     (let lp ((i 0))
-      (cond
-        ((fx>= i +efg-replay-ring-cap+) #f)
-        ((= (u64vector-ref ring i) dig) #t)
-        (else (lp (fx+ i 1)))))))
-
-;; Caller holds `efg-store-mu`.
-(def (%efg-replay-record-locked! (st : efg-store) (dig : :integer)) => :void
+      (cond ((fx>= i +efg-replay-ring-cap+) #f)
+            ((= (u64vector-ref ring i) cd) #t)
+            (else (lp (fx+ i 1)))))))
+(def (%efg-replay-record-locked! (st : efg-store) (dig : :integer) (f-ep : :integer)) => :void
   (let* ((ring (efg-store-replay-slab st))
-         (cur  (efg-store-replay-cursor st)))
-    (u64vector-set! ring cur dig)
-    (efg-store-replay-cursor-set! st (fxand (fx+ cur 1) +efg-replay-ring-mask+))
+         (cur  (efg-store-replay-cursor st))
+         (nxt  (fxand (fx+ cur 1) +efg-replay-ring-mask+)))
+    (u64vector-set! ring cur (if (= dig 0) 1 dig))
+    (efg-store-replay-cursor-set! st nxt)
+    (when (fx= nxt 0)
+      (let* ((g-cur (efg-rewind-epoch st))
+             (g-nxt (fxmax (fx+ g-cur 1) (fx+ (if (fixnum? f-ep) f-ep g-cur) 1))))
+        (atomic-fxbox-set! (efg-store-rewind-epoch-b st) g-nxt (memory-order release))))
     (void)))
 
 (def (efg-admit-graft-capsule! (st : efg-store)
@@ -563,7 +558,7 @@
                                               (+ (u64vector-ref slab (fx+ base +efg-t-admitted+)) 1))
                               (u64vector-set! slab (fx+ base +efg-t-avoided-bytes+)
                                               (+ (u64vector-ref slab (fx+ base +efg-t-avoided-bytes+)) saved))
-                              (%efg-replay-record-locked! st dig)
+                              (%efg-replay-record-locked! st dig f-ep)
                               (%efg-audit-inc! st +efg-a-grafts-admitted+ 1)
                               (%efg-audit-inc! st +efg-a-avoided-wire-bytes+ saved))
                             (make-efg-graft-receipt #t 'ok req-domain f-ep tlen
