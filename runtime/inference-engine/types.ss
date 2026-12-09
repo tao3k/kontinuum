@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 (import (only-in :clan/poo/object .cc .mix)
-        (only-in :clan/poo/type define-type Type. Function. Record String List OrFalse)
+        (only-in :clan/poo/type define-type Type. Function. Record String Bool List OrFalse)
         (only-in :clan/poo/number Integer)
         (only-in :tao3k/kontinuum/std/contracts/types EngineProtocolContract StructRecordType)
         (only-in "../recurrent-state/objects.ss" KVPoolType)
@@ -88,6 +88,21 @@
                engine-create:
                [(.cc Function. inputs: [String ModelInstanceType ArenaHandleType Integer Integer]
                      outputs: [(OrFalse ExecutionEngineType)])]
+               engine-destroyed?:
+               [(.cc Function. inputs: [ExecutionEngineType]
+                     outputs: [Bool])]
+               engine-plans-created:
+               [(.cc Function. inputs: [ExecutionEngineType]
+                     outputs: [Integer])]
+               engine-plans-reclaimed:
+               [(.cc Function. inputs: [ExecutionEngineType]
+                     outputs: [Integer])]
+               engine-retired-pinned-plans:
+               [(.cc Function. inputs: [ExecutionEngineType]
+                     outputs: [Integer])]
+               engine-inflight-slots:
+               [(.cc Function. inputs: [ExecutionEngineType]
+                     outputs: [Integer])]
                batch-ctx-create:
                [(.cc Function. inputs: [ModelInstanceType Integer Integer]
                      outputs: [(OrFalse BatchContextType)])]

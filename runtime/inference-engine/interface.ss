@@ -27,6 +27,11 @@
           run-agent-suspend-lifecycle: impl.run-agent-suspend-lifecycle
           model-create: mdl.model-create
           engine-create: eng.engine-create
+          engine-destroyed?: eng.engine-destroyed?
+          engine-plans-created: eng.engine-plans-created
+          engine-plans-reclaimed: eng.engine-plans-reclaimed
+          engine-retired-pinned-plans: eng.engine-retired-pinned-plans
+          engine-inflight-slots: eng.engine-inflight-slots
           batch-ctx-create: eng.batch-ctx-create
           tok-load: tok.tok-load
           tok-create-synthetic-bpe: tok.tok-create-synthetic-bpe))

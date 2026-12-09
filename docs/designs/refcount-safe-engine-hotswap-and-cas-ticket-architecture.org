@@ -1,0 +1,138 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Ceiling XXXVII — Refcount-Safe Pin-Once Execution-Engine Plan Hot-Swap, CAS-Once Async Ticket Lifecycle, Sticky Destroy-Fence & Typed Atomic Engine State (Defects M36a-M36e)
+#+DATE: 2026-12-09
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Ceiling XXXVII: Refcount-Safe Pin-Once Execution-Engine Plan Hot-Swap, CAS-Once Async Ticket Lifecycle & Sticky Destroy-Fence :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-refcount-safe-engine-hotswap-and-cas-ticket
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: design
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-pin-safe-deferred-retire-cache-and-toctou-free-kv][Ceiling XXXVI: Pin-Safe Deferred-Retire Std.Cache & TOCTOU-Free Subblock KV Fork]]
+:SYSML_PACKAGE: KontinuumRefcountSafeEngineHotswapAndCasTicket
+:END:
+
+** 1. Scope & Concrete Defects Exposed by Auditing ADR-0205 Formal Verification (M36a-M36e)
+
+Auditing ADR-0205's Quint specification (`std_cache_domain_and_inference_mop_spec.qnt`,
+which modeled `engineHotswapPlan` and `engineDestroy` as trivial boolean flips with
+no concurrent tickets or plan IDs) against live `runtime/inference-engine/execution-engine.ss`
+(`849L > 800L`) exposed five genuine concurrency, memory-safety, and modularity defects:
+
+1. *Defect M36a (Plan Refcount TOCTOU UAF & Unpinned Sync Execution)*:
+   `engine-batch-submit-async!` called `(%active-plan eng)` (releasing `plan-mu`) and
+   then called `(%plan-retain! plan)` outside `plan-mu`. Under True-SMP (`-:p4`), a
+   concurrent `engine-hotswap-plan!` or `engine-destroy!` drops `plan`'s refcount
+   `1 -> 0` (reclaiming it) before `submit-async!` increments `0 -> 1` (UAF / zombie
+   plan resurrection). Meanwhile `engine-batch-exec!` never retained `active-plan` at all.
+   - *Fix*: Atomic lock-held `%acquire-active-plan!` inside `plan-mu` backed by CAS-guarded
+     `%plan-retain-live!` (refusing `rc <= 0`), plus `engine-with-pinned-plan!` wrapping
+     `engine-batch-exec!` and `engine-batch-submit-async!` with guaranteed `unwind-protect`
+     release.
+2. *Defect M36b (Double-Await Non-Atomic Check-Then-Set Race & Underflow)*:
+   `engine-batch-await!` read `(atomic-fxbox-ref status-box)`, checked `(fx< st 2)`, and
+   non-atomically wrote `2`, allowing two competing SMP Actors awaiting the same ticket
+   to decrement `inflight` to `-1` and double-release `plan-ref` (`rc -> -1`).
+   - *Fix*: Single-winner SRFI-230 CAS loop (`atomic-fxbox-compare-and-swap!`) claiming
+     ticket transition `0|1 -> 2` strictly once, paired with deterministic `1 -> 0`
+     reclamation accounting (`plans-created == active + retired-pinned + plans-reclaimed`).
+3. *Defect M36c (Post-Destroy Zombie Engine Resurrection & Lost-Update DAG/Bytecode Swap)*:
+   `engine-destroy!` cleared `'active-plan` without a sticky `destroyed` flag, allowing
+   subsequent `engine-hotswap-plan!`, `engine-install-scheme-dag!`, or
+   `engine-install-plan-bytecode-u32!` to resurrect a destroyed engine and permanently
+   leak a new active plan, while `engine-batch-exec!` / `engine-batch-submit-async!`
+   continued executing on destroyed engines. Furthermore, `hotswap` / `install-dag` /
+   `install-bytecode` read `cur = (%active-plan eng)` outside `plan-mu`, causing lost
+   updates under concurrent DAG + bytecode installs.
+   - *Fix*: Sticky idempotent `destroyed-box` (SRFI-230 `atomic-fxbox`) set inside
+     `plan-mu` and checked fail-closed across all lifecycle, execution, and admissibility
+     entry points; unified `%install-plan-atomic!` evaluating `(cur -> (values dag bc))`
+     inside `plan-mu` (`0` lost updates).
+4. *Defect M36d (Unsynchronized Mutable Hash-Table Telemetry Race)*:
+   `engine-create` stored mutable runtime counters (`gpu-cmds`, `lin-batches`,
+   `lin-slabs`, `lin-bytes`, `reclaimed-kb`, `gpu-active-ms`, ...) inside an unlocked
+   Gambit `hash-table` mutated by concurrent `%exec-batch-core!` calls.
+   - *Fix*: Replace the untyped hash-table with a `final: #t` typed `defstruct
+     engine-runtime-state` holding SRFI-230 `atomic-fxbox` counters (wait-free `0 B/op`
+     reads) plus a dedicated `timeline-mu` for flonum latency accumulators.
+5. *Defect M36e (`849L > 800L` Modularity Cap, Untracked CLOS Methods & Sealed Scope)*:
+   Split `batch-row`, `batch-context`, `decode-context`, and `batch-exec!` into
+   `runtime/inference-engine/execution-engine-batch.ss` (`< 200L`), bringing
+   `runtime/inference-engine/execution-engine.ss` cleanly under `800L` while re-exporting
+   100% of existing symbols. Migrate CLOS-MOP methods (`engine-contract-admissible?`,
+   `engine-capabilities`, `engine-specialize`) to ADR-0203 `defmethod/tracked` and
+   expose lifecycle observability (`engine-destroyed?`, `engine-plans-created`,
+   `engine-plans-reclaimed`, `engine-with-pinned-plan!`) under Zero-`Any` sealed
+   `InferenceEngineScopeType`.
+
+** 2. Formal Verification Trinity & Anchors
+
+- *Lean 4* (`-DwarningAsError=true`, 14/14 theorems: 3 Red-Team counterexamples + 11
+  Blue-Team theorems, `0 sorry`, `0 axiom`, `0` ASCII digits in public identifiers):
+  [[file:../../dev/proofs/lean/RefcountSafeEngineHotswapAndCasTicketSafety.lean][RefcountSafeEngineHotswapAndCasTicketSafety.lean]]
+- *Quint* (5 adversarial `quint test` + 100,000-step Rust `invAll`, `0` violations):
+  [[file:../../dev/proofs/quint/refcount_safe_engine_hotswap_cas_ticket_spec.qnt][refcount_safe_engine_hotswap_cas_ticket_spec.qnt]]
+- *SysML v2* (`sysml -strict -no-record-cache -validate`, `REQ-REHC-1..5`, `0` errors):
+  [[file:../../dev/sysml/compiler/structural-context/refcount-safe-engine-hotswap-and-cas-ticket.sysml][refcount-safe-engine-hotswap-and-cas-ticket.sysml]]
+- *Hygienic `Std.Testing` PBT + Complexity + True-SMP Stress*:
+  [[file:../../t/yanxu/Runtime/runtime-wave-nineteen-refcount-safe-engine-hotswap-pbt-test.ss][runtime-wave-nineteen-refcount-safe-engine-hotswap-pbt-test.ss]]
+
+** 3. Requirements & Acceptance Scenarios
+
+*** Requirement: Pin-Once Atomic Plan Acquisition (Zero TOCTOU UAF)
+:PROPERTIES:
+:SYSML_REQ: REQ-REHC-1
+:REQ_MODALITY: MUST
+:END:
+
+All sync and async execution paths MUST retain the active `exec-plan` inside `plan-mu`
+via CAS-guarded `%plan-retain-live!` (`rc > 0`), guaranteeing zero UAF and zero zombie
+plan resurrection across concurrent hot-swaps and engine destruction.
+
+*** Requirement: CAS-Once Async Ticket Await & 3-Way Plan Conservation
+:PROPERTIES:
+:SYSML_REQ: REQ-REHC-2
+:REQ_MODALITY: MUST
+:END:
+
+Competing `engine-batch-await!` calls on the same `exec-ticket` MUST claim completion
+via a single SRFI-230 atomic CAS (`0|1 -> 2`), ensuring `inflight >= 0`, `refcount >= 0`,
+and exact 3-way conservation `plans-created == active + retired-pinned + plans-reclaimed`.
+
+*** Requirement: Sticky Destroy-Fence & Atomic DAG/Bytecode Merge
+:PROPERTIES:
+:SYSML_REQ: REQ-REHC-3
+:REQ_MODALITY: MUST
+:END:
+
+Once `engine-destroy!` executes, `engine-destroyed?` MUST remain `#t` permanently and
+all hotswap, DAG/bytecode install, batch-exec, async-submit, and admissibility checks
+MUST fail closed; concurrent DAG and bytecode installs MUST compose atomically inside
+`plan-mu` with zero lost updates.
+
+*** Requirement: Typed Atomic Engine State & Wait-Free Telemetry
+:PROPERTIES:
+:SYSML_REQ: REQ-REHC-4
+:REQ_MODALITY: MUST
+:END:
+
+`engine-runtime-state` MUST store concurrency-sensitive lifecycle and batch counters in
+SRFI-230 `atomic-fxbox` fields on a `final: #t` typed struct, eliminating unlocked
+hash-table races and delivering wait-free `0.00 B/op` metadata reads.
+
+*** Requirement: Modularity Cap (`< 800L`), `defmethod/tracked` & Zero-`Any` Scope
+:PROPERTIES:
+:SYSML_REQ: REQ-REHC-5
+:REQ_MODALITY: MUST
+:END:
+
+Every module under `runtime/inference-engine/` MUST remain strictly `< 800L` with `0`
+new FFI bindings, ADR-0203 `defmethod/tracked` CLOS-MOP methods, and Zero-`Any` sealed
+`InferenceEngineScopeType`.
