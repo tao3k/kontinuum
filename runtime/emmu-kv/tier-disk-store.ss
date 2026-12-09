@@ -2,30 +2,67 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Pure-Scheme Tier-3 Content-Addressed Persistent NVMe/Disk KV Prefix Store
-;;; (`runtime/emmu-kv/tier-disk-store.ss`, ADR-0191).
+;;; Namespace: `:tao3k/kontinuum/runtime/emmu-kv/tier-disk-store`
+;;; File: `runtime/emmu-kv/tier-disk-store.ss`
 ;;;
-;;; Zero FFI imports! Replaces `csrc/core/arena_disk.c` & `arena_disk_index.h`:
-;;;   - Uses Gerbil stdlib `:std/crypto/digest` (`sha256`) for content keys & integrity.
-;;;   - Exact 64B header (`"KSLAB001"` / `"KSSM0001"` + LE32 metadata + 32B SHA-256).
-;;;   - Atomic `.tmp.<pid>.<seq>` write + `rename-file` + startup stale `.tmp.*` sweep.
-;;;   - Bounded LRU capacity eviction & fail-closed SHA-256 digest verification on load.
+;;; Feature Scope — Pure-Scheme Tier-3 Content-Addressed Persistent NVMe/Disk
+;;; KV Prefix Slab Store (ADR-0017 / ADR-0191 / ADR-0203):
+;;;   1. Exact-once acquire-release atomic lifecycle close fence (`closed-b`,
+;;;      `0 -> 1`) with locked teardown clearing live index accounting and
+;;;      fail-closed guards across all persist, load, prefix, and chain-key APIs.
+;;;   2. ADR-0017 2-hex-char sharded on-disk layout
+;;;      `<root>/<hex[0..1]>/<hex[0..63]>.kslab` with two-level startup scan,
+;;;      strict 64-char lowercase hex filename validation, stale `.tmp.*` sweep,
+;;;      and startup LRU trim enforcing `used-bytes <= max-bytes`.
+;;;   3. Fail-closed on-disk integrity gate:
+;;;      - `lstat` via `(file-info path #f)` rejecting symlinks and non-regular
+;;;        files with `-2` and incrementing `corrupt-rejects` without opening;
+;;;      - Exact 64-byte `"KONTSLB1"` header validation (`version == 1`,
+;;;        `kv-dtype`, `state-kind`, `bytes-per-block`, `tokens-per-block`,
+;;;        `reserved == 0`, exact file length `64 + bytes-per-block`, and
+;;;        full-payload FIPS 180-4 SHA-256 verification).
+;;;   4. Checked HBM slab custody:
+;;;      - Validates `emmu-slab-arena-bytes-per-block == store.block-bytes`;
+;;;      - Fails closed on `emmu-slab-read-bytes! < 0` (never writes zeroed or
+;;;        corrupt payloads to disk);
+;;;      - Immediately rolls back `(emmu-slab-release! a bid)` on
+;;;        `emmu-slab-write-bytes! < 0` or concurrent store close;
+;;;      - `unwind-protect` HBM slab rollback in `emmu-disk-store-load-prefix!`
+;;;        before ownership handoff to `emmu-seq-assemble-from-blocks`.
+;;;   5. Exact disk byte-budget conservation (`used-bytes == sum(index) <= max-bytes`):
+;;;      - Rejects single entries with `total > max-bytes` before eviction;
+;;;      - Reconciles stale/missing/corrupt index entries by subtracting their
+;;;        previous `file-bytes` before overwrite or eviction;
+;;;      - Sentinel-free LRU victim selection (no hardcoded tick ceiling);
+;;;      - Atomic `tmp-seq-b` temp filenames and `unwind-protect` temp cleanup
+;;;        leaving zero orphan `.tmp.*` files on write/rename/dedup/close abort.
+;;;   6. Zero lock nesting (`st.mu` is never held across HBM arena calls,
+;;;      SHA-256 hashing, or file reads/staging), zero-closure `unwind-protect`
+;;;      locking (`with-disk-store-lock`), Zero-FFI, Zero-`Any`, and tracked
+;;;      CLOS-MOP prototype `EmmuKvTierDiskStoreEngine.` inheriting
+;;;      `[AlgorithmEngineBase.]`.
 
 (import :std/crypto/digest
+        :std/sync/atomic
         :std/sync/threads
+        (only-in :clan/poo/object .def .o)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode u8-slice=?)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-ref-u32-le)
+        :tao3k/kontinuum/std/contracts/objects
+        :tao3k/kontinuum/std/protocols/objects
         :tao3k/kontinuum/runtime/emmu-kv/emmu-slab-arena)
 
 (export (struct-out emmu-disk-store)
         emmu-disk-store-create
         emmu-disk-store-destroy!
+        emmu-disk-store-open?
         emmu-disk-store-put-seq-prefix!
         emmu-disk-store-load-prefix!
         emmu-disk-store-derive-chain-keys!
         emmu-disk-store-put-block-keyed!
         emmu-disk-store-load-block-keyed!
         emmu-disk-store-used-bytes
+        emmu-disk-store-index-bytes
         emmu-disk-store-max-bytes
         emmu-disk-store-entry-count
         emmu-disk-store-put-blocks
@@ -33,13 +70,21 @@
         emmu-disk-store-miss-lookups
         emmu-disk-store-dedup-skips
         emmu-disk-store-evictions
-        emmu-disk-store-corrupt-rejects)
+        emmu-disk-store-corrupt-rejects
+        EmmuKvTierDiskStoreEngine.)
 
-(def (%hex-encode (u8 : :u8vector)) (hex-encode u8))
+(def +kslab-magic+       (string->bytes "KONTSLB1"))
+(def +kslab-version+     1)
+(def +hdr-bytes+         64)
+(def +domain-root-tag+   (string->bytes "KONT_KV_DISK_V1"))
 
-(def +kslab-magic+ (string->bytes "KSLAB001"))
-(def +kssm-magic+  (string->bytes "KSSM0001"))
-(def +hdr-bytes+   64)
+(defrules with-disk-store-lock ()
+  ((_ mu body ...)
+   (let ((m mu))
+     (mutex-lock! m)
+     (unwind-protect
+       (begin body ...)
+       (mutex-unlock! m)))))
 
 (defstruct disk-entry
   ((key-hex    : :string)
@@ -50,290 +95,665 @@
 (defstruct emmu-disk-store
   ((dir               : :string)
    (max-bytes-f       : :fixnum)
-   (n-layers-f        : :fixnum)
-   (n-kv-heads-f      : :fixnum)
-   (head-dim-f        : :fixnum)
+   (block-bytes-f     : :fixnum)
+   (kv-dtype-f        : :fixnum)
+   (state-kind-f      : :fixnum)
    (tokens-per-block  : :fixnum)
-   (dtype-f           : :fixnum)
+   (flags-f           : :fixnum)
    (mu                : :t)
    (index             : :t)       ;; hash-table: key-hex -> disk-entry
    (used-bytes-f      : :fixnum)
    (lru-clock         : :fixnum)
-   (tmp-seq           : :fixnum)
+   (tmp-seq-b         : :t)       ;; atomic-fxbox for collision-free temp names
    (put-blocks-f      : :fixnum)
    (hit-blocks-f      : :fixnum)
    (miss-lookups-f    : :fixnum)
    (dedup-skips-f     : :fixnum)
    (evictions-f       : :fixnum)
    (corrupt-rejects-f : :fixnum)
-   (closed?           : :boolean))
+   (closed-b          : :t))      ;; atomic-fxbox: 0 = open, 1 = closed
   final: #t)
 
+(def (%store-open? (st : :t))
+  (and (emmu-disk-store? st)
+       (fx= (atomic-fxbox-ref (emmu-disk-store-closed-b st) (memory-order acquire)) 0)))
+
+(def (emmu-disk-store-open? (st : :t))
+  (%store-open? st))
+
+(def (%hex-encode (u8 : :u8vector)) (hex-encode u8))
 (def (%put-le32! (u8 : :u8vector) (off : :fixnum) (v : :fixnum)) (u8-put-u32-le! u8 off v))
 (def (%get-le32  (u8 : :u8vector) (off : :fixnum)) (u8-ref-u32-le u8 off))
 (def (%u8-eq? (a : :u8vector) (aoff : :fixnum) (b : :u8vector) (boff : :fixnum) (len : :fixnum))
   (u8-slice=? a aoff b boff len))
 
-(def (%read-file-u8 (path : :string))
-  (with-catch
-   (lambda (_) #f)
-   (lambda ()
-     (call-with-input-file [path: path]
-       (lambda (p)
-         (let* ((sz (file-info-size (file-info path #t)))
-                (buf (make-u8vector sz 0))
-                (n (read-subu8vector buf 0 sz p)))
-           (if (fx= n sz) buf #f)))))))
+(def (%lower-hex-char? (c : :char))
+  (or (and (char>=? c #\0) (char<=? c #\9))
+      (and (char>=? c #\a) (char<=? c #\f))))
 
-(def (%write-atomic-u8! (st : emmu-disk-store) (final-path : :string) (hdr : :u8vector) (payload : :u8vector))
-  (with-catch
-   (lambda (_) #f)
-   (lambda ()
-     (let* ((seq (emmu-disk-store-tmp-seq st))
-            (_ (set! (emmu-disk-store-tmp-seq st) (fx+ seq 1)))
-            (tmp (string-append (emmu-disk-store-dir st) "/.tmp."
-                                (number->string (##os-getpid)) "." (number->string seq))))
-       (call-with-output-file [path: tmp create: 'maybe truncate: #t]
-         (lambda (p)
-           (write-subu8vector hdr 0 (u8vector-length hdr) p)
-           (write-subu8vector payload 0 (u8vector-length payload) p)
-           (force-output p)))
-       (rename-file tmp final-path)
-       #t))))
+(def (%valid-hex-str? (s : :string) (expected-len : :fixnum))
+  (and (fx= (string-length s) expected-len)
+       (let lp ((i 0))
+         (cond
+           ((fx>= i expected-len) #t)
+           ((%lower-hex-char? (string-ref s i)) (lp (fx+ i 1)))
+           (else #f)))))
+
+(def (%key-slice-valid? (key-u8 : :t) (key-off : :fixnum))
+  (and (u8vector? key-u8)
+       (fx>= key-off 0)
+       (fx<= (fx+ key-off 32) (u8vector-length key-u8))))
+
+(def (%shard-dir (st : emmu-disk-store) (khex : :string))
+  (string-append (emmu-disk-store-dir st) "/" (substring khex 0 2)))
 
 (def (%entry-path (st : emmu-disk-store) (khex : :string))
-  (string-append (emmu-disk-store-dir st) "/" khex ".kslab"))
+  (string-append (%shard-dir st khex) "/" khex ".kslab"))
+
+;; Non-following lstat probe: never dereferences symbolic links.
+(def (%lstat-info (path : :string))
+  (with-catch (lambda (_) #f) (lambda () (file-info path #f))))
+
+(def (%regular-file-exists? (path : :string))
+  (let ((fi (%lstat-info path)))
+    (and fi (eq? (file-info-type fi) 'regular))))
+
+(def (%regular-file-size (path : :string))
+  (let ((fi (%lstat-info path)))
+    (if (and fi (eq? (file-info-type fi) 'regular))
+      (file-info-size fi)
+      -1)))
+
+(def (%unlink-quiet! (path : :string))
+  (with-catch void (lambda () (delete-file path))))
+
+(def (%ensure-dir! (dir : :string))
+  (with-catch void (lambda () (create-directory* dir)))
+  (let ((fi (%lstat-info dir)))
+    (and fi (eq? (file-info-type fi) 'directory))))
+
+;; Fail-closed regular-file read without following symlinks.
+;; Returns:
+;;   - u8vector of exact length `expected-size` on valid regular file read
+;;   - 'missing when path does not exist (or disappeared before open)
+;;   - 'corrupt when path is a symlink/non-regular file, wrong size, or unreadable
+(def (%read-regular-file-nofollow (path : :string) (expected-size : :fixnum))
+  (let ((fi (%lstat-info path)))
+    (cond
+      ((not fi) 'missing)
+      ((not (eq? (file-info-type fi) 'regular)) 'corrupt)
+      ((not (fx= (file-info-size fi) expected-size)) 'corrupt)
+      (else
+       (with-catch
+        (lambda (_)
+          (if (%lstat-info path) 'corrupt 'missing))
+        (lambda ()
+          (call-with-input-file [path: path]
+            (lambda (p)
+              (let* ((buf (make-u8vector expected-size 0))
+                     (n (read-subu8vector buf 0 expected-size p)))
+                (if (and (fx= n expected-size)
+                         (eof-object? (read-u8 p)))
+                  buf
+                  'corrupt))))))))))
+
+;; Stage `hdr` + `payload` into a unique temp file inside the entry's shard dir.
+;; Cleans up the temp file on any write error so zero orphan `.tmp.*` remain.
+;; Returns temp path string on success, or `#f` on error.
+(def (%stage-temp-file! (st : emmu-disk-store) (khex : :string)
+                        (hdr : :u8vector) (payload : :u8vector))
+  (let ((sdir (%shard-dir st khex)))
+    (if (not (%ensure-dir! sdir))
+      #f
+      (let* ((seq (atomic-fxbox-fetch-add! (emmu-disk-store-tmp-seq-b st) 1 (memory-order relaxed)))
+             (tmp (string-append sdir "/.tmp."
+                                 (number->string (##os-getpid)) "."
+                                 (number->string seq)))
+             (ok? #f))
+        (with-catch
+         (lambda (_)
+           (unless ok? (%unlink-quiet! tmp))
+           #f)
+         (lambda ()
+           (unwind-protect
+             (begin
+               (call-with-output-file [path: tmp create: 'maybe truncate: #t]
+                 (lambda (p)
+                   (write-subu8vector hdr 0 (u8vector-length hdr) p)
+                   (write-subu8vector payload 0 (u8vector-length payload) p)
+                   (force-output p)))
+               (set! ok? #t)
+               tmp)
+             (unless ok?
+               (%unlink-quiet! tmp)))))))))
+
+(def (%tok-length toks)
+  (cond ((u32vector? toks) (u32vector-length toks))
+        ((s32vector? toks) (s32vector-length toks))
+        ((vector? toks)    (vector-length toks))
+        (else 0)))
 
 (def (%tok-ref toks (i : :fixnum))
   (cond ((u32vector? toks) (u32vector-ref toks i))
         ((s32vector? toks) (s32vector-ref toks i))
         (else (vector-ref toks i))))
 
-(def (%chain-key-u8 (prev-key-32 : :u8vector) model-fp toks
-                    (start-tok : :fixnum) (n-toks : :fixnum) (blk-idx : :fixnum)
-                    (nl : :fixnum) (nkv : :fixnum) (hd : :fixnum) (dt : :fixnum))
-  (let* ((fp-u8 (cond ((string? model-fp) (string->bytes model-fp))
+(def (%domain-root-u8 (st : emmu-disk-store) model-fp)
+  (let* ((fp-u8 (cond ((string? model-fp)   (string->bytes model-fp))
                       ((u8vector? model-fp) model-fp)
-                      (else (string->bytes (number->string model-fp)))))
-         (fplen (u8vector-length fp-u8))
-         (buf (make-u8vector (fx+ 56 (fx+ fplen (fx* n-toks 4))) 0)))
-    (subu8vector-move! prev-key-32 0 32 buf 0)
-    (%put-le32! buf 32 blk-idx)
-    (%put-le32! buf 36 n-toks)
-    (%put-le32! buf 40 nl)
-    (%put-le32! buf 44 nkv)
-    (%put-le32! buf 48 hd)
-    (%put-le32! buf 52 (fxior dt (fxarithmetic-shift-left fplen 8)))
-    (subu8vector-move! fp-u8 0 fplen buf 56)
-    (let ((toff (fx+ 56 fplen)))
-      (let lp ((i 0))
-        (when (fx< i n-toks)
-          (%put-le32! buf (fx+ toff (fx* i 4)) (%tok-ref toks (fx+ start-tok i)))
-          (lp (fx+ i 1)))))
+                      ((fixnum? model-fp)   (string->bytes (number->string model-fp)))
+                      (else                 (string->bytes ""))))
+         (tag-len (u8vector-length +domain-root-tag+))
+         (fp-len  (u8vector-length fp-u8))
+         (buf     (make-u8vector (fx+ tag-len (fx+ 16 fp-len)) 0)))
+    (subu8vector-move! +domain-root-tag+ 0 tag-len buf 0)
+    (%put-le32! buf tag-len              (emmu-disk-store-kv-dtype-f st))
+    (%put-le32! buf (fx+ tag-len 4)      (emmu-disk-store-state-kind-f st))
+    (%put-le32! buf (fx+ tag-len 8)      (emmu-disk-store-block-bytes-f st))
+    (%put-le32! buf (fx+ tag-len 12)     (emmu-disk-store-tokens-per-block st))
+    (subu8vector-move! fp-u8 0 fp-len buf (fx+ tag-len 16))
     (sha256 buf)))
 
+(def (%chain-block-key-u8 (prev-key-32 : :u8vector) toks
+                          (start-tok : :fixnum) (n-toks : :fixnum) (blk-idx : :fixnum))
+  (let ((buf (make-u8vector (fx+ 36 (fx* n-toks 4)) 0)))
+    (subu8vector-move! prev-key-32 0 32 buf 0)
+    (%put-le32! buf 32 blk-idx)
+    (let lp ((i 0))
+      (when (fx< i n-toks)
+        (%put-le32! buf (fx+ 36 (fx* i 4)) (%tok-ref toks (fx+ start-tok i)))
+        (lp (fx+ i 1))))
+    (sha256 buf)))
+
+(def (%remove-index-entry-locked! (st : emmu-disk-store) (khex : :string))
+  (let ((e (hash-get (emmu-disk-store-index st) khex)))
+    (when (disk-entry? e)
+      (hash-remove! (emmu-disk-store-index st) khex)
+      (set! (emmu-disk-store-used-bytes-f st)
+            (fxmax 0 (fx- (emmu-disk-store-used-bytes-f st) (disk-entry-file-bytes e)))))))
+
+;; Sentinel-free LRU eviction preserving `used-bytes == sum(index) <= max-bytes`.
 (def (%evict-for-bytes-locked! (st : emmu-disk-store) (need : :fixnum))
   (let ((limit (emmu-disk-store-max-bytes-f st)))
     (let lp ()
       (when (and (fx> limit 0)
                  (fx> (+ (emmu-disk-store-used-bytes-f st) need) limit)
                  (fx> (hash-length (emmu-disk-store-index st)) 0))
-        (let ((oldest-k #f) (oldest-t #x3FFFFFFF))
+        (let ((oldest-k #f) (oldest-t 0))
           (hash-for-each
            (lambda (k e)
-             (when (fx< (disk-entry-lru-tick e) oldest-t)
-               (set! oldest-t (disk-entry-lru-tick e))
-               (set! oldest-k k)))
+             (let ((tk (disk-entry-lru-tick e)))
+               (when (or (not oldest-k) (fx< tk oldest-t))
+                 (set! oldest-t tk)
+                 (set! oldest-k k))))
            (emmu-disk-store-index st))
           (when oldest-k
-            (let ((e (hash-get (emmu-disk-store-index st) oldest-k)))
-              (hash-remove! (emmu-disk-store-index st) oldest-k)
-              (set! (emmu-disk-store-used-bytes-f st)
-                    (fxmax 0 (fx- (emmu-disk-store-used-bytes-f st) (disk-entry-file-bytes e))))
-              (set! (emmu-disk-store-evictions-f st) (fx+ (emmu-disk-store-evictions-f st) 1))
-              (with-catch void (lambda () (delete-file (%entry-path st oldest-k))))
-              (lp))))))))
+            (%remove-index-entry-locked! st oldest-k)
+            (set! (emmu-disk-store-evictions-f st) (fx+ (emmu-disk-store-evictions-f st) 1))
+            (%unlink-quiet! (%entry-path st oldest-k))
+            (lp)))))))
 
+(def (%scan-shard-dir-locked! (st : emmu-disk-store) (shard-name : :string) (shard-path : :string))
+  (with-catch void
+    (lambda ()
+      (for-each
+       (lambda (fn)
+         (let ((full (string-append shard-path "/" fn)))
+           (cond
+             ((string-prefix? ".tmp." fn)
+              (%unlink-quiet! full))
+             ((string-suffix? ".kslab" fn)
+              (let ((khex (substring fn 0 (fx- (string-length fn) 6))))
+                (when (and (%valid-hex-str? khex 64)
+                           (string=? (substring khex 0 2) shard-name))
+                  (let ((fi (%lstat-info full)))
+                    (when (and fi (eq? (file-info-type fi) 'regular))
+                      (let ((sz (file-info-size fi)))
+                        (when (fx= sz (fx+ +hdr-bytes+ (emmu-disk-store-block-bytes-f st)))
+                          (let ((tk (fx+ (emmu-disk-store-lru-clock st) 1)))
+                            (set! (emmu-disk-store-lru-clock st) tk)
+                            (hash-put! (emmu-disk-store-index st) khex
+                                       (make-disk-entry khex sz tk))
+                            (set! (emmu-disk-store-used-bytes-f st)
+                                  (+ (emmu-disk-store-used-bytes-f st) sz)))))))))))))
+       (directory-files shard-path)))))
+
+;; Signature preserves exact 7-arg positional compatibility with callers:
+;; `(emmu-disk-store-create dir max-bytes [block-bytes] [tokens-per-block] [kv-dtype] [state-kind] [flags])`
 (def (emmu-disk-store-create (dir : :string) (max-bytes : :fixnum)
                              (block-bytes : :fixnum := 4096) (tokens-per-block : :fixnum := 16)
-                             (max-shards : :fixnum := 4) (ssm-bytes : :fixnum := 0)
+                             (kv-dtype : :fixnum := 4) (state-kind : :fixnum := 0)
                              (flags : :fixnum := 0))
-  (if (or (fx= (string-length dir) 0) (fx<= max-bytes 0) (fx<= tokens-per-block 0))
+  (if (or (fx= (string-length dir) 0)
+          (fx<= max-bytes 0)
+          (fx<= block-bytes 0)
+          (fx<= tokens-per-block 0))
     #f
-    (begin
-      (with-catch void (lambda () (create-directory* dir)))
-      (let ((st (make-emmu-disk-store dir max-bytes block-bytes max-shards ssm-bytes
+    (if (not (%ensure-dir! dir))
+      #f
+      (let ((st (make-emmu-disk-store dir max-bytes block-bytes kv-dtype state-kind
                                       tokens-per-block flags (make-mutex 'emmu-disk-store)
-                                      (make-hash-table) 0 0 0 0 0 0 0 0 0 #f)))
-        ;; Sweep stale .tmp.* and index existing .kslab files
-        (with-catch void
-          (lambda ()
-            (for-each
-             (lambda (fn)
-               (let ((full (string-append dir "/" fn)))
-                 (cond
-                  ((string-prefix? ".tmp." fn)
-                   (with-catch void (lambda () (delete-file full))))
-                  ((string-suffix? ".kslab" fn)
-                   (let* ((khex (substring fn 0 (fx- (string-length fn) 6)))
-                          (sz (file-info-size (file-info full #t)))
-                          (tk (emmu-disk-store-lru-clock st)))
-                     (set! (emmu-disk-store-lru-clock st) (fx+ tk 1))
-                     (hash-put! (emmu-disk-store-index st) khex (make-disk-entry khex sz tk))
-                     (set! (emmu-disk-store-used-bytes-f st) (+ (emmu-disk-store-used-bytes-f st) sz)))))))
-             (directory-files dir))))
+                                      (make-hash-table) 0 0 (make-atomic-fxbox 0)
+                                      0 0 0 0 0 0 (make-atomic-fxbox 0))))
+        ;; Sweep root `.tmp.*`, scan 2-hex-char shard subdirs, and trim to `max-bytes`.
+        (with-disk-store-lock (emmu-disk-store-mu st)
+          (with-catch void
+            (lambda ()
+              (for-each
+               (lambda (fn)
+                 (let ((full (string-append dir "/" fn)))
+                   (cond
+                     ((string-prefix? ".tmp." fn)
+                      (%unlink-quiet! full))
+                     ((%valid-hex-str? fn 2)
+                      (let ((fi (%lstat-info full)))
+                        (when (and fi (eq? (file-info-type fi) 'directory))
+                          (%scan-shard-dir-locked! st fn full)))))))
+               (directory-files dir))))
+          (%evict-for-bytes-locked! st 0))
         st))))
 
-(def (emmu-disk-store-destroy! (st : emmu-disk-store))
+;; Exact-once acquire-release close fence + locked teardown.
+(def (emmu-disk-store-destroy! (st : :t))
   (when (emmu-disk-store? st)
-    (set! (emmu-disk-store-closed? st) #t)))
+    (when (fx= (atomic-fxbox-swap! (emmu-disk-store-closed-b st) 1 (memory-order acquire-release)) 0)
+      (with-disk-store-lock (emmu-disk-store-mu st)
+        (hash-clear! (emmu-disk-store-index st))
+        (set! (emmu-disk-store-used-bytes-f st) 0)))))
 
 (def (emmu-disk-store-derive-chain-keys! (st : emmu-disk-store) toks (n-toks : :fixnum)
-                                         model-fp (out-keys-u8 : :u8vector) (max-blocks : :fixnum := 65536))
-  (let ((tpb (emmu-disk-store-tokens-per-block st)))
-    (if (or (fx<= tpb 0) (fx<= n-toks 0) (fx<= max-blocks 0))
-      0
-      (let ((n-blks (fxmin max-blocks (fxmin (fxquotient n-toks tpb)
-                                             (fxquotient (u8vector-length out-keys-u8) 32))))
-            (prev (make-u8vector 32 0)))
-        (let lp ((b 0) (cur prev))
-          (if (fx>= b n-blks)
-            n-blks
-            (let ((k (%chain-key-u8 cur model-fp toks (fx* b tpb) tpb b
-                                    (emmu-disk-store-n-layers-f st)
-                                    (emmu-disk-store-n-kv-heads-f st)
-                                    (emmu-disk-store-head-dim-f st)
-                                    (emmu-disk-store-dtype-f st))))
-              (subu8vector-move! k 0 32 out-keys-u8 (fx* b 32))
-              (lp (fx+ b 1) k))))))))
+                                         model-fp (out-keys-u8 : :u8vector)
+                                         (max-blocks : :fixnum := 65536))
+  (if (or (not (%store-open? st))
+          (not (u8vector? out-keys-u8))
+          (fx<= n-toks 0)
+          (fx<= max-blocks 0))
+    0
+    (let* ((tpb (emmu-disk-store-tokens-per-block st))
+           (eff-toks (fxmin n-toks (%tok-length toks))))
+      (if (or (fx<= tpb 0) (fx< eff-toks tpb))
+        0
+        (let* ((n-blks (fxmin max-blocks
+                              (fxmin (fxquotient eff-toks tpb)
+                                     (fxquotient (u8vector-length out-keys-u8) 32))))
+               (root (%domain-root-u8 st model-fp)))
+          (let lp ((b 0) (cur root))
+            (if (fx>= b n-blks)
+              n-blks
+              (let ((k (%chain-block-key-u8 cur toks (fx* b tpb) tpb b)))
+                (subu8vector-move! k 0 32 out-keys-u8 (fx* b 32))
+                (lp (fx+ b 1) k)))))))))
 
+(def (%build-kslab-header (st : emmu-disk-store) (bpb : :fixnum) (dg : :u8vector))
+  (let ((hdr (make-u8vector +hdr-bytes+ 0)))
+    (subu8vector-move! +kslab-magic+ 0 8 hdr 0)
+    (%put-le32! hdr 8  +kslab-version+)
+    (%put-le32! hdr 12 (emmu-disk-store-kv-dtype-f st))
+    (%put-le32! hdr 16 (emmu-disk-store-state-kind-f st))
+    (%put-le32! hdr 20 bpb)
+    (%put-le32! hdr 24 (emmu-disk-store-tokens-per-block st))
+    (%put-le32! hdr 28 0) ;; reserved word strictly 0
+    (subu8vector-move! dg 0 32 hdr 32)
+    hdr))
+
+(def (%header-valid? (st : emmu-disk-store) (raw : :u8vector) (bpb : :fixnum))
+  (and (fx= (u8vector-length raw) (fx+ +hdr-bytes+ bpb))
+       (%u8-eq? raw 0 +kslab-magic+ 0 8)
+       (fx= (%get-le32 raw 8)  +kslab-version+)
+       (fx= (%get-le32 raw 12) (emmu-disk-store-kv-dtype-f st))
+       (fx= (%get-le32 raw 16) (emmu-disk-store-state-kind-f st))
+       (fx= (%get-le32 raw 20) bpb)
+       (fx= (%get-le32 raw 24) (emmu-disk-store-tokens-per-block st))
+       (fx= (%get-le32 raw 28) 0)))
+
+;; Lock-free HBM read + SHA-256 + temp staging, followed by short locked atomic publish.
+;; Returns: 1 (stored new), 0 (dedup hit), -1 (error/closed/oversized/HBM read fault).
 (def (%put-slab-keyed! (st : emmu-disk-store) (a : emmu-slab-arena)
                        (bid : :fixnum) (key-u8 : :u8vector) (key-off : :fixnum))
-  (let* ((k32 (subu8vector key-u8 key-off (fx+ key-off 32)))
-         (khex (%hex-encode k32))
-         (bpb (emmu-slab-arena-bytes-per-block a))
-         (total (fx+ +hdr-bytes+ bpb)))
-    (with-lock (emmu-disk-store-mu st)
-      (lambda ()
-        (let ((existing (hash-get (emmu-disk-store-index st) khex)))
-          (if (and (disk-entry? existing) (file-exists? (%entry-path st khex)))
-            (begin
-              (set! (emmu-disk-store-lru-clock st) (fx+ (emmu-disk-store-lru-clock st) 1))
-              (set! (disk-entry-lru-tick existing) (emmu-disk-store-lru-clock st))
-              (set! (emmu-disk-store-dedup-skips-f st) (fx+ (emmu-disk-store-dedup-skips-f st) 1))
-              0)
-            (let ((payload (make-u8vector bpb 0)))
-              (emmu-slab-read-bytes! a bid payload 0 bpb)
-              (let* ((dg (sha256 payload))
-                     (hdr (make-u8vector +hdr-bytes+ 0)))
-                (subu8vector-move! +kslab-magic+ 0 8 hdr 0)
-                (%put-le32! hdr 8 1)
-                (%put-le32! hdr 12 bpb)
-                (subu8vector-move! dg 0 32 hdr 32)
-                (%evict-for-bytes-locked! st total)
-                (if (%write-atomic-u8! st (%entry-path st khex) hdr payload)
-                  (begin
-                    (set! (emmu-disk-store-lru-clock st) (fx+ (emmu-disk-store-lru-clock st) 1))
-                    (hash-put! (emmu-disk-store-index st) khex
-                               (make-disk-entry khex total (emmu-disk-store-lru-clock st)))
-                    (set! (emmu-disk-store-used-bytes-f st) (+ (emmu-disk-store-used-bytes-f st) total))
-                    (set! (emmu-disk-store-put-blocks-f st) (fx+ (emmu-disk-store-put-blocks-f st) 1))
-                    1)
-                  -1)))))))))
+  (if (or (not (%store-open? st))
+          (not (emmu-slab-arena? a))
+          (fx< bid 0)
+          (not (%key-slice-valid? key-u8 key-off)))
+    -1
+    (let* ((bpb   (emmu-slab-arena-bytes-per-block a))
+           (total (fx+ +hdr-bytes+ bpb))
+           (limit (emmu-disk-store-max-bytes-f st)))
+      (if (or (not (fx= bpb (emmu-disk-store-block-bytes-f st)))
+              (fx> total limit))
+        -1
+        (let* ((k32  (subu8vector key-u8 key-off (fx+ key-off 32)))
+               (khex (%hex-encode k32))
+               (path (%entry-path st khex))
+               ;; Fast-path dedup check under short lock (never calls arena lock).
+               (fast-status
+                (with-disk-store-lock (emmu-disk-store-mu st)
+                  (if (not (%store-open? st))
+                    'closed
+                    (let ((existing (hash-get (emmu-disk-store-index st) khex)))
+                      (if (disk-entry? existing)
+                        (if (fx= (%regular-file-size path) total)
+                          (begin
+                            (let ((tk (fx+ (emmu-disk-store-lru-clock st) 1)))
+                              (set! (emmu-disk-store-lru-clock st) tk)
+                              (set! (disk-entry-lru-tick existing) tk))
+                            (set! (emmu-disk-store-dedup-skips-f st)
+                                  (fx+ (emmu-disk-store-dedup-skips-f st) 1))
+                            'dedup)
+                          (begin
+                            ;; Stale/missing/tampered index entry: reconcile accounting now.
+                            (%remove-index-entry-locked! st khex)
+                            'miss))
+                        'miss))))))
+          (cond
+            ((eq? fast-status 'closed) -1)
+            ((eq? fast-status 'dedup)   0)
+            (else
+             ;; UNLOCKED HBM read (checked!) + SHA-256 + temp-file staging.
+             (let* ((payload (make-u8vector bpb 0))
+                    (rd-rc   (emmu-slab-read-bytes! a bid payload 0 bpb)))
+               (if (fx< rd-rc 0)
+                 -1
+                 (let* ((dg  (sha256 payload))
+                        (hdr (%build-kslab-header st bpb dg))
+                        (tmp (%stage-temp-file! st khex hdr payload)))
+                   (if (not tmp)
+                     -1
+                     (let ((published? #f))
+                       (unwind-protect
+                         (with-disk-store-lock (emmu-disk-store-mu st)
+                           (if (not (%store-open? st))
+                             -1
+                             (let ((existing (hash-get (emmu-disk-store-index st) khex)))
+                               (if (and (disk-entry? existing)
+                                        (fx= (%regular-file-size path) total))
+                                 (begin
+                                   (let ((tk (fx+ (emmu-disk-store-lru-clock st) 1)))
+                                     (set! (emmu-disk-store-lru-clock st) tk)
+                                     (set! (disk-entry-lru-tick existing) tk))
+                                   (set! (emmu-disk-store-dedup-skips-f st)
+                                         (fx+ (emmu-disk-store-dedup-skips-f st) 1))
+                                   0)
+                                 (begin
+                                   (when (disk-entry? existing)
+                                     (%remove-index-entry-locked! st khex))
+                                   (%evict-for-bytes-locked! st total)
+                                   (if (fx> (+ (emmu-disk-store-used-bytes-f st) total) limit)
+                                     -1
+                                     (let ((ren-ok?
+                                            (with-catch
+                                             (lambda (_) #f)
+                                             (lambda () (rename-file tmp path) #t))))
+                                       (if (not ren-ok?)
+                                         -1
+                                         (begin
+                                           (set! published? #t)
+                                           (let ((tk (fx+ (emmu-disk-store-lru-clock st) 1)))
+                                             (set! (emmu-disk-store-lru-clock st) tk)
+                                             (hash-put! (emmu-disk-store-index st) khex
+                                                        (make-disk-entry khex total tk))
+                                             (set! (emmu-disk-store-used-bytes-f st)
+                                                   (+ (emmu-disk-store-used-bytes-f st) total))
+                                             (set! (emmu-disk-store-put-blocks-f st)
+                                                   (fx+ (emmu-disk-store-put-blocks-f st) 1))
+                                             1))))))))))
+                         (unless published?
+                           (%unlink-quiet! tmp)))))))))))))))
 
 (def (emmu-disk-store-put-block-keyed! (st : emmu-disk-store) (seq : emmu-seq)
-                                       (block-idx : :fixnum) (key-u8 : :u8vector) (key-off : :fixnum := 0))
-  (let ((bid (emmu-seq-block-at seq block-idx)))
-    (if (fx< bid 0) -1 (%put-slab-keyed! st (emmu-seq-arena seq) bid key-u8 key-off))))
+                                       (block-idx : :fixnum) (key-u8 : :u8vector)
+                                       (key-off : :fixnum := 0))
+  (if (or (not (%store-open? st)) (not (emmu-seq? seq)))
+    -1
+    (let ((bid (emmu-seq-block-at seq block-idx)))
+      (if (fx< bid 0) -1 (%put-slab-keyed! st (emmu-seq-arena seq) bid key-u8 key-off)))))
 
+;; Lock-free lstat + regular-file read + header/SHA-256 verification + HBM write.
+;; Returns:
+;;   >= 0 : allocated & populated HBM slab block ID
+;;   -1   : miss, closed store, invalid bounds/geometry, or HBM alloc/write fault
+;;   -2   : corrupt file, symlink/non-regular file, header mismatch, nonzero reserved word, or bad SHA-256
 (def (emmu-disk-store-load-block-keyed! (st : emmu-disk-store) (a : emmu-slab-arena)
                                         (key-u8 : :u8vector) (key-off : :fixnum := 0))
-  (let* ((k32 (subu8vector key-u8 key-off (fx+ key-off 32)))
-         (khex (%hex-encode k32))
-         (bpb (emmu-slab-arena-bytes-per-block a))
-         (path (%entry-path st khex)))
-    (with-lock (emmu-disk-store-mu st)
-      (lambda ()
-        (let ((raw (%read-file-u8 path)))
+  (if (or (not (%store-open? st))
+          (not (emmu-slab-arena? a))
+          (not (%key-slice-valid? key-u8 key-off)))
+    -1
+    (let* ((bpb   (emmu-slab-arena-bytes-per-block a))
+           (total (fx+ +hdr-bytes+ bpb)))
+      (if (not (fx= bpb (emmu-disk-store-block-bytes-f st)))
+        -1
+        (let* ((k32  (subu8vector key-u8 key-off (fx+ key-off 32)))
+               (khex (%hex-encode k32))
+               (path (%entry-path st khex))
+               ;; UNLOCKED lstat + regular-file read (no symlink following!).
+               (raw  (%read-regular-file-nofollow path total)))
           (cond
-           ((not raw)
-            (set! (emmu-disk-store-miss-lookups-f st) (fx+ (emmu-disk-store-miss-lookups-f st) 1))
-            -2)
-           ((or (fx< (u8vector-length raw) (fx+ +hdr-bytes+ bpb))
-                (not (%u8-eq? raw 0 +kslab-magic+ 0 8))
-                (not (fx= (%get-le32 raw 12) bpb)))
-            (set! (emmu-disk-store-corrupt-rejects-f st) (fx+ (emmu-disk-store-corrupt-rejects-f st) 1))
-            -1)
-           (else
-            (let* ((payload (subu8vector raw +hdr-bytes+ (fx+ +hdr-bytes+ bpb)))
-                   (dg (sha256 payload)))
-              (if (not (%u8-eq? raw 32 dg 0 32))
-                (begin
-                  (set! (emmu-disk-store-corrupt-rejects-f st) (fx+ (emmu-disk-store-corrupt-rejects-f st) 1))
-                  -1)
-                (let ((bid (emmu-slab-alloc! a)))
-                  (if (fx< bid 0)
-                    -1
-                    (begin
-                      (emmu-slab-write-bytes! a bid payload 0 bpb)
-                      (let ((e (hash-get (emmu-disk-store-index st) khex)))
-                        (when (disk-entry? e)
-                          (set! (emmu-disk-store-lru-clock st) (fx+ (emmu-disk-store-lru-clock st) 1))
-                          (set! (disk-entry-lru-tick e) (emmu-disk-store-lru-clock st))))
-                      (set! (emmu-disk-store-hit-blocks-f st) (fx+ (emmu-disk-store-hit-blocks-f st) 1))
-                      bid))))))))))))
+            ((eq? raw 'missing)
+             (with-disk-store-lock (emmu-disk-store-mu st)
+               (when (%store-open? st)
+                 (%remove-index-entry-locked! st khex)
+                 (set! (emmu-disk-store-miss-lookups-f st)
+                       (fx+ (emmu-disk-store-miss-lookups-f st) 1))))
+             -1)
+            ((or (eq? raw 'corrupt)
+                 (not (u8vector? raw))
+                 (not (%header-valid? st raw bpb)))
+             (with-disk-store-lock (emmu-disk-store-mu st)
+               (when (%store-open? st)
+                 (%remove-index-entry-locked! st khex)
+                 (set! (emmu-disk-store-corrupt-rejects-f st)
+                       (fx+ (emmu-disk-store-corrupt-rejects-f st) 1))))
+             -2)
+            (else
+             ;; UNLOCKED SHA-256 verification before touching HBM arena.
+             (let* ((payload (subu8vector raw +hdr-bytes+ total))
+                    (dg      (sha256 payload)))
+               (if (not (%u8-eq? raw 32 dg 0 32))
+                 (begin
+                   (with-disk-store-lock (emmu-disk-store-mu st)
+                     (when (%store-open? st)
+                       (%remove-index-entry-locked! st khex)
+                       (set! (emmu-disk-store-corrupt-rejects-f st)
+                             (fx+ (emmu-disk-store-corrupt-rejects-f st) 1))))
+                   -2)
+                 ;; UNLOCKED HBM alloc + checked write (zero st.mu -> arena.mu nesting).
+                 (let ((bid (emmu-slab-alloc! a)))
+                   (if (fx< bid 0)
+                     -1
+                     (let ((wr-rc (emmu-slab-write-bytes! a bid payload 0 bpb)))
+                       (if (fx< wr-rc 0)
+                         (begin
+                           (emmu-slab-release! a bid)
+                           -1)
+                         (let ((open-commit?
+                                (with-disk-store-lock (emmu-disk-store-mu st)
+                                  (if (not (%store-open? st))
+                                    #f
+                                    (begin
+                                      (let ((e (hash-get (emmu-disk-store-index st) khex)))
+                                        (when (disk-entry? e)
+                                          (let ((tk (fx+ (emmu-disk-store-lru-clock st) 1)))
+                                            (set! (emmu-disk-store-lru-clock st) tk)
+                                            (set! (disk-entry-lru-tick e) tk))))
+                                      (set! (emmu-disk-store-hit-blocks-f st)
+                                            (fx+ (emmu-disk-store-hit-blocks-f st) 1))
+                                      #t)))))
+                           (if open-commit?
+                             bid
+                             (begin
+                               (emmu-slab-release! a bid)
+                               -1))))))))))))))))
 
 (def (emmu-disk-store-put-seq-prefix! (st : emmu-disk-store) (seq : emmu-seq)
                                       toks (n-toks : :fixnum) model-fp)
-  (let* ((tpb (emmu-disk-store-tokens-per-block st))
-         (n-blks (fxmin (emmu-seq-block-count seq) (fxquotient n-toks (fxmax 1 tpb))))
-         (keys (make-u8vector (fx* n-blks 32) 0))
-         (a (emmu-seq-arena seq)))
-    (emmu-disk-store-derive-chain-keys! st toks (fx* n-blks tpb) model-fp keys n-blks)
-    (let lp ((b 0) (stored 0))
-      (if (fx>= b n-blks)
-        stored
-        (let ((rc (%put-slab-keyed! st a (emmu-seq-block-at seq b) keys (fx* b 32))))
-          (lp (fx+ b 1) (if (fx> rc 0) (fx+ stored 1) stored)))))))
+  (if (or (not (%store-open? st)) (not (emmu-seq? seq)) (fx<= n-toks 0))
+    0
+    (let* ((tpb      (emmu-disk-store-tokens-per-block st))
+           (eff-toks (fxmin n-toks (%tok-length toks)))
+           (n-blks   (fxmin (emmu-seq-block-count seq)
+                            (fxquotient eff-toks (fxmax 1 tpb)))))
+      (if (fx<= n-blks 0)
+        0
+        (let* ((keys    (make-u8vector (fx* n-blks 32) 0))
+               (derived (emmu-disk-store-derive-chain-keys! st toks (fx* n-blks tpb)
+                                                            model-fp keys n-blks))
+               (a       (emmu-seq-arena seq)))
+          (let lp ((b 0) (stored 0))
+            (if (fx>= b derived)
+              stored
+              (let ((bid (emmu-seq-block-at seq b)))
+                (if (fx< bid 0)
+                  stored
+                  (let ((rc (%put-slab-keyed! st a bid keys (fx* b 32))))
+                    (lp (fx+ b 1) (if (fx> rc 0) (fx+ stored 1) stored))))))))))))
+
+(def (%set-out-hit! out-hit-u32 (v : :fixnum))
+  (when (and (u32vector? out-hit-u32) (fx>= (u32vector-length out-hit-u32) 1))
+    (u32vector-set! out-hit-u32 0 v)))
 
 (def (emmu-disk-store-load-prefix! (st : emmu-disk-store) (a : emmu-slab-arena)
                                    (max-blocks : :fixnum) toks (n-toks : :fixnum)
                                    model-fp (out-hit-u32 : :t := #f))
-  (let* ((tpb (emmu-disk-store-tokens-per-block st))
-         (n-blks (fxmin max-blocks (fxquotient n-toks (fxmax 1 tpb))))
-         (keys (make-u8vector (fx* n-blks 32) 0))
-         (bids (make-s32vector (fxmax 1 n-blks) -1)))
-    (emmu-disk-store-derive-chain-keys! st toks (fx* n-blks tpb) model-fp keys n-blks)
-    (let lp ((b 0))
-      (if (fx>= b n-blks)
-        (begin
-          (when (and (u32vector? out-hit-u32) (fx>= (u32vector-length out-hit-u32) 1))
-            (u32vector-set! out-hit-u32 0 b))
-          (if (fx= b 0) #f (emmu-seq-assemble-from-blocks a max-blocks bids b)))
-        (let ((bid (emmu-disk-store-load-block-keyed! st a keys (fx* b 32))))
-          (if (fx>= bid 0)
-            (begin
-              (s32vector-set! bids b bid)
-              (lp (fx+ b 1)))
-            (begin
-              (when (and (u32vector? out-hit-u32) (fx>= (u32vector-length out-hit-u32) 1))
-                (u32vector-set! out-hit-u32 0 b))
-              (if (fx= b 0) #f (emmu-seq-assemble-from-blocks a max-blocks bids b)))))))))
+  (if (or (not (%store-open? st))
+          (not (emmu-slab-arena? a))
+          (not (fx= (emmu-slab-arena-bytes-per-block a) (emmu-disk-store-block-bytes-f st)))
+          (fx<= max-blocks 0)
+          (fx<= n-toks 0))
+    (begin (%set-out-hit! out-hit-u32 0) #f)
+    (let* ((tpb      (emmu-disk-store-tokens-per-block st))
+           (eff-toks (fxmin n-toks (%tok-length toks)))
+           (n-blks   (fxmin max-blocks (fxquotient eff-toks (fxmax 1 tpb)))))
+      (if (fx<= n-blks 0)
+        (begin (%set-out-hit! out-hit-u32 0) #f)
+        (let* ((keys    (make-u8vector (fx* n-blks 32) 0))
+               (derived (emmu-disk-store-derive-chain-keys! st toks (fx* n-blks tpb)
+                                                            model-fp keys n-blks))
+               (bids    (make-s32vector (fxmax 1 derived) -1))
+               (loaded  0)
+               (handed-off? #f))
+          (unwind-protect
+            (let lp ((b 0))
+              (if (fx>= b derived)
+                (if (fx= b 0)
+                  (begin (%set-out-hit! out-hit-u32 0) #f)
+                  (begin
+                    (set! handed-off? #t)
+                    (let ((seq (emmu-seq-assemble-from-blocks a max-blocks bids b)))
+                      (if seq
+                        (begin (%set-out-hit! out-hit-u32 (emmu-seq-block-count seq)) seq)
+                        (begin (%set-out-hit! out-hit-u32 0) #f)))))
+                (let ((bid (emmu-disk-store-load-block-keyed! st a keys (fx* b 32))))
+                  (if (fx>= bid 0)
+                    (begin
+                      (s32vector-set! bids b bid)
+                      (set! loaded (fx+ b 1))
+                      (lp (fx+ b 1)))
+                    (if (fx= b 0)
+                      (begin (%set-out-hit! out-hit-u32 0) #f)
+                      (begin
+                        (set! handed-off? #t)
+                        (let ((seq (emmu-seq-assemble-from-blocks a max-blocks bids b)))
+                          (if seq
+                            (begin (%set-out-hit! out-hit-u32 (emmu-seq-block-count seq)) seq)
+                            (begin (%set-out-hit! out-hit-u32 0) #f)))))))))
+            (unless handed-off?
+              (let rel ((i 0))
+                (when (fx< i loaded)
+                  (let ((bid (s32vector-ref bids i)))
+                    (when (fx>= bid 0)
+                      (emmu-slab-release! a bid)))
+                  (rel (fx+ i 1)))))))))))
+
+;; --- Zero-Closure Locked Metrics & Conservation Audit Accessors ---
 
 (def (emmu-disk-store-used-bytes (st : emmu-disk-store))
-  (with-lock (emmu-disk-store-mu st) (lambda () (emmu-disk-store-used-bytes-f st))))
-(def (emmu-disk-store-max-bytes (st : emmu-disk-store)) (emmu-disk-store-max-bytes-f st))
+  (with-disk-store-lock (emmu-disk-store-mu st)
+    (emmu-disk-store-used-bytes-f st)))
+
+(def (emmu-disk-store-index-bytes (st : emmu-disk-store))
+  (with-disk-store-lock (emmu-disk-store-mu st)
+    (let ((sum 0))
+      (hash-for-each
+       (lambda (_k e) (set! sum (+ sum (disk-entry-file-bytes e))))
+       (emmu-disk-store-index st))
+      sum)))
+
+(def (emmu-disk-store-max-bytes (st : emmu-disk-store))
+  (emmu-disk-store-max-bytes-f st))
+
 (def (emmu-disk-store-entry-count (st : emmu-disk-store))
-  (with-lock (emmu-disk-store-mu st) (lambda () (hash-length (emmu-disk-store-index st)))))
+  (with-disk-store-lock (emmu-disk-store-mu st)
+    (hash-length (emmu-disk-store-index st))))
+
 (def (emmu-disk-store-put-blocks (st : emmu-disk-store))
-  (with-lock (emmu-disk-store-mu st) (lambda () (emmu-disk-store-put-blocks-f st))))
+  (with-disk-store-lock (emmu-disk-store-mu st)
+    (emmu-disk-store-put-blocks-f st)))
+
 (def (emmu-disk-store-hit-blocks (st : emmu-disk-store))
-  (with-lock (emmu-disk-store-mu st) (lambda () (emmu-disk-store-hit-blocks-f st))))
+  (with-disk-store-lock (emmu-disk-store-mu st)
+    (emmu-disk-store-hit-blocks-f st)))
+
 (def (emmu-disk-store-miss-lookups (st : emmu-disk-store))
-  (with-lock (emmu-disk-store-mu st) (lambda () (emmu-disk-store-miss-lookups-f st))))
+  (with-disk-store-lock (emmu-disk-store-mu st)
+    (emmu-disk-store-miss-lookups-f st)))
+
 (def (emmu-disk-store-dedup-skips (st : emmu-disk-store))
-  (with-lock (emmu-disk-store-mu st) (lambda () (emmu-disk-store-dedup-skips-f st))))
+  (with-disk-store-lock (emmu-disk-store-mu st)
+    (emmu-disk-store-dedup-skips-f st)))
+
 (def (emmu-disk-store-evictions (st : emmu-disk-store))
-  (with-lock (emmu-disk-store-mu st) (lambda () (emmu-disk-store-evictions-f st))))
+  (with-disk-store-lock (emmu-disk-store-mu st)
+    (emmu-disk-store-evictions-f st)))
+
 (def (emmu-disk-store-corrupt-rejects (st : emmu-disk-store))
-  (with-lock (emmu-disk-store-mu st) (lambda () (emmu-disk-store-corrupt-rejects-f st))))
+  (with-disk-store-lock (emmu-disk-store-mu st)
+    (emmu-disk-store-corrupt-rejects-f st)))
+
+;; --- Tracked CLOS-MOP Prototype & Regime Specialization ---
+
+(.def (EmmuKvTierDiskStoreEngine. self [AlgorithmEngineBase.])
+  feature-name: 'emmu-kv-tier-disk-store
+  implementation-name: 'pure-scheme-emmu-kv-tier-disk-store-sharded-sha256
+  zero-ffi?: #t
+  zero-ulp-exact?: #t
+  header-magic: "KONTSLB1"
+  header-bytes: 64)
+
+(def (%disk-store-ctx-get ctx key default)
+  (let ((p (and (list? ctx) (assq key ctx))))
+    (if p (cdr p) default)))
+
+(defmethod/tracked (engine-contract-admissible? (eng (prototype EmmuKvTierDiskStoreEngine.)) ctx)
+  (qualifier contract-and)
+  (let ((maxb (%disk-store-ctx-get ctx 'max-bytes 1048576))
+        (bpb  (%disk-store-ctx-get ctx 'bytes-per-block 4096))
+        (tpb  (%disk-store-ctx-get ctx 'tokens-per-block 16))
+        (open? (%disk-store-ctx-get ctx 'store-open? #t))
+        (lstat? (%disk-store-ctx-get ctx 'lstat-nofollow? #t)))
+    (and (fixnum? maxb) (fx> maxb 0)
+         (fixnum? bpb)  (fx> bpb 0)
+         (fixnum? tpb)  (fx> tpb 0)
+         (fx<= (fx+ +hdr-bytes+ bpb) maxb)
+         (boolean? open?) open?
+         (boolean? lstat?) lstat?)))
+
+(defmethod/tracked (engine-capabilities (eng (prototype EmmuKvTierDiskStoreEngine.)))
+  (qualifier policy-append)
+  '(exact-once-atomic-store-close
+    sharded-content-addressed-kslab-layout
+    lstat-symlink-and-reserved-word-firewall
+    checked-hbm-custody-and-prefix-rollback
+    exact-disk-byte-budget-conservation
+    lock-free-smp-io-staging-and-atomic-rename))
+
+(defmethod/tracked (engine-specialize (eng (prototype EmmuKvTierDiskStoreEngine.))
+                                      (regime (prototype PostBandwidthServingRegime.)))
+  '((strategy . sharded-merkle-disk-kv-warm-boot)
+    (parallel-smp-io? . #t)
+    (lstat-nofollow? . #t)))
+
+(defmethod/tracked (engine-specialize (eng (prototype EmmuKvTierDiskStoreEngine.))
+                                      (regime (prototype ColdNoveltyServingRegime.)))
+  '((strategy . bounded-lru-disk-kv-cache)
+    (parallel-smp-io? . #t)
+    (lstat-nofollow? . #t)))
