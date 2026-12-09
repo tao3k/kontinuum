@@ -9,7 +9,7 @@
 
 (.def single-node-lowmem-energy-engine-feature
   feature: 'single-node-lowmem-energy-engine
-  implementation: 'pure-gambit-zero-ffi-ceilings-16-to-18-single-node-engine
+  implementation: 'still-slab-poo-composed-ceilings-16-to-18-engine
   (SingleNodeLowmemEnergyEngine. := SingleNodeLowmemEnergyEngine.)
   (keyless-chat-state-create := keyless-chat-state-create)
   (keyless-chat-fold-turn! := keyless-chat-fold-turn!)

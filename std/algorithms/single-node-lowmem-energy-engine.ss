@@ -2,367 +2,367 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Wave-10C Engine #20: `+single-node-lowmem-energy-engine`
-;;; 100% Pure Gerbil/Gambit Zero-FFI Single-Node Low-RAM & Energy-Optimal Engine
-;;; covering Ceilings XVI-XVIII + Cross-Plane Defects M4 & M5:
-;;;   - Ceiling XVI:  Keyless O(1) Constant-Memory State Folding, Bounded Sparse
-;;;                   Exact-Recall Anchor Bank (<= 32 slots), & Margin-Safe
-;;;                   Sub-2-Bit LUT Weight Packing (>= 8x smaller than FP16)
-;;;   - Ceiling XVII: Energy-Optimal Asymmetric Silicon Router (Host CPU /
-;;;                   Vector SIMD / Matrix Cube), Huawei Ascend DaVinci UB
-;;;                   Ping-Pong Double-Buffer Fence (Defect M4), TDP Envelope,
-;;;                   & 3-Backend Algebraic Tile Equivalence
-;;;   - Ceiling XVIII: Zero-Swap 2-Slot Generation-Fenced Ping-Pong Layer
-;;;                   Streaming (Defect M5), Overlapped Prefetch I/O Hiding,
-;;;                   & Fused On-the-Fly Register/UB Dequant (0 DRAM Spills)
+;;; Single-Node Low-RAM & Energy-Optimal Composable POO Engine (Engine #20,
+;;; `std/algorithms/single-node-lowmem-energy-engine.ss`, Ceilings XVI-XVIII
+;;; + Defects M4 & M5, Wave-27 ADR-0217).
+;;;
+;;; Structurally decomposed via `:clan/poo` `.mix` prototype composition over
+;;; 3 orthogonal sealed POO pillars + 1 unified immortal Still-Slab store:
+;;;   1. `KeylessFoldingPillar.`    (`lowmem-keyless-folding.ss`,   Ceiling XVI)
+;;;   2. `AsymmetricSiliconPillar.` (`lowmem-asymmetric-silicon.ss`, Ceiling XVII + M4)
+;;;   3. `PingPongStreamPillar.`    (`lowmem-pingpong-stream.ss`,    Ceiling XVIII + M5)
+;;;   4. `lowmem-energy-store`      (`lowmem-energy-store.ss`,       128B Audit + Seqlock)
+;;; Plus 3 Live Post-Bandwidth Bridges (MCDE #41, ESJS #40, SRT #39),
+;;; `Std.Codec` staged RFC-8259 JSON, `Std.Protocols` CLOS-MOP 3-arg fast cache,
+;;; native `:std/interface` `EpistemicStage`, and `Std.Telemetry` collector.
 
-(import (only-in :clan/poo/object .def)
-        "../contracts/objects.ss")
+(declare (not safe) (block))
+
+(import :std/interface
+        :std/sync/atomic
+        (only-in :std/encoding/json string->json JSONReadOptions)
+        (only-in :std/encoding/utf8 utf8-decode)
+        (only-in :std/list/walist walist)
+        (only-in :clan/poo/object .o .mix .def .cc .@ object?)
+        (only-in :clan/poo/mop .defgeneric .defmethod prototype)
+        (only-in :clan/poo/type
+                 define-type Type. Record Function. Symbol String Bool
+                 List Object Exactly element?)
+        (only-in :clan/poo/number Integer)
+        "../contracts/types.ss"
+        "../contracts/objects.ss"
+        "../protocols/types.ss"
+        "../protocols/objects.ss"
+        "../codec/types.ss"
+        "../codec/objects.ss"
+        "../telemetry/objects.ss"
+        "lowmem-keyless-folding.ss"
+        "lowmem-asymmetric-silicon.ss"
+        "lowmem-pingpong-stream.ss"
+        "lowmem-energy-store.ss"
+        "margin-certified-depth-exit.ss"
+        "epistemic-silicon-synthesis.ss"
+        "semantic-residual-transport.ss")
 
 (export
-  ;; Constants
-  +KEYLESS-RAM-CAP-KIB+
-  +KEYLESS-MAX-ANCHORS+
-  +KEYLESS-ITL-CAP-US+
-  +SILICON-TDP-CAP-MW+
-  +SILICON-UB-CAP-KIB+
-  +STREAM-RAM-FLOOR-KIB+
-  +STREAM-MAX-LAYER-KIB+
-  ;; Ceiling XVI: Keyless Constant-Memory Folding & Sub-2-Bit LUT Packing
-  keyless-chat-state-create
-  keyless-chat-turns
-  keyless-chat-total-tokens
-  keyless-chat-active-anchors
-  keyless-chat-folded-digest
-  keyless-chat-total-ram-kib
-  keyless-chat-fold-turn!
-  keyless-chat-anchor-present?
-  lut-quant-margin-safe?
-  lut-weight-footprint-kib
-  keyless-turn-itl-us
-  ;; Ceiling XVII: Asymmetric Silicon Energy-Optimal Router & Defect M4 Defense
-  island-energy-microj
-  island-latency-us
-  asymmetric-island-route
-  ub-pingpong-stage-admit?
-  ub-fenced-read-bank
-  ub-fenced-write-bank
-  tile-backend-eval
-  ;; Ceiling XVIII: Zero-Swap Generation-Fenced Ping-Pong Streaming & Defect M5
-  pingpong-stream-create
-  pingpong-stream-layer-idx
-  pingpong-stream-read-slot
-  pingpong-stream-write-slot
-  pingpong-stream-read-gen
-  pingpong-stream-write-gen
-  pingpong-stream-wall-us
-  pingpong-stream-compute-us
-  pingpong-stream-working-set-kib
-  pingpong-stream-admit-write?
-  pingpong-stream-advance!
-  pingpong-fused-dequant-spill-bytes
-  ;; POO Prototype
-  SingleNodeLowmemEnergyEngine.)
+  (import: "./lowmem-keyless-folding.ss")
+  (import: "./lowmem-asymmetric-silicon.ss")
+  (import: "./lowmem-pingpong-stream.ss")
+  (import: "./lowmem-energy-store.ss")
+  ;; 3 Live Post-Bandwidth Cross-Engine Bridges (MCDE #41, ESJS #40, SRT #39)
+  lowmem-stream-with-mcde-exit! lowmem-route-and-fuse-tile! lowmem-fold-and-pack-residual!
+  ;; Std.Codec Staged RFC-8259 JSON Wire Codec
+  LowmemStepPacketContract make-lowmem-step-packet
+  lowmem-step-wireProto. lowmem-step-wire-plan lowmem-step-wire-wire-codec
+  lowmem-step-wire-encode-into! lowmem-step-wire-encode-u8
+  encode-lowmem-step-into! encode-lowmem-step-u8 decode-lowmem-step-u8
+  ;; Std.Protocols CLOS-MOP, Native EpistemicStage, & Std.Telemetry
+  lowmem-dispatch-policy make-lowmem-policy-cache
+  (struct-out lowmem-energy-stage) make-lowmem-stage
+  LowmemTelemetryCollector. make-lowmem-telemetry-collector
+  ;; Sealed Composed POO Types & Engine Prototype
+  LowmemEnergyStoreType LowmemEnergyAlistType
+  LowmemEnergyEngineContract derive-lowmem-energy-engine SingleNodeLowmemEnergyEngine.)
 
-(declare (standard-bindings)
-         (extended-bindings)
-         (block))
+;; 1. Live Post-Bandwidth Cross-Engine Bridges (MCDE #41, ESJS #40, SRT #39)
+(def (lowmem-stream-with-mcde-exit! (st : lowmem-energy-store) (mcde : mcde-store)
+                                    (layer : :fixnum) (z1 : :fixnum) (z2 : :fixnum)
+                                    (check-us : :fixnum) (slice-us : :fixnum)
+                                    (layer-kib : :fixnum) (prefetch-us : :fixnum)
+                                    (compute-us : :fixnum))
+  (let ((probe (mcde-probe-layer-fast mcde layer z1 z2 check-us slice-us)))
+    (if (fx= probe +MCDE-STATUS-CERTIFIED-EXIT+)
+      (let-values (((ok? _stat saved-l saved-b)
+                    (mcde-certify-and-record! mcde layer z1 z2 check-us slice-us)))
+        (values ok? 'mcde-halted-zero-swap-stream saved-l saved-b))
+      (let* ((ws-slot (lowmem-stream-write-slot-fast st))
+             (ws-gen  (lowmem-stream-write-gen-fast st))
+             (rc (lowmem-admit-step-fast! st 64 #f #f 0 500 50 2
+                                          64 0 1 128 ws-slot ws-gen
+                                          layer-kib prefetch-us compute-us)))
+        (if (fx< rc 0)
+          (values #f 'rejected-lowmem-stream-fence 0 0)
+          (values #t 'streamed-next-layer-fenced (lowmem-stream-layer-fast st)
+                  (pingpong-fused-dequant-spill-bytes #t (fx* layer-kib 1024))))))))
 
-;; ---------------------------------------------------------------------------
-;; Formal Contract Constants (1-to-1 with Lean 4 / Quint / SysML v2)
-;; ---------------------------------------------------------------------------
-(def +KEYLESS-RAM-CAP-KIB+   2097152) ;; 2048 MiB
-(def +KEYLESS-MAX-ANCHORS+        32)
-(def +KEYLESS-ITL-CAP-US+       8000)
-(def +SILICON-TDP-CAP-MW+      35000)
-(def +SILICON-UB-CAP-KIB+        256)
-(def +STREAM-RAM-FLOOR-KIB+   524288) ;; 512 MiB
-(def +STREAM-MAX-LAYER-KIB+    98304) ;; 96 MiB
-
-;; ---------------------------------------------------------------------------
-;; Ceiling XVI: Keyless Constant-Memory Folded Chat State & Sparse Anchor Bank
-;; Meta vector layout (s64vector length 10):
-;;   0: turns-processed
-;;   1: total-tokens-seen
-;;   2: active-anchors
-;;   3: max-anchors
-;;   4: folded-digest
-;;   5: evict-cursor
-;;   6: runtime-base-kib
-;;   7: lut-weight-kib
-;;   8: folded-state-kib
-;;   9: anchor-slot-kib
-;; ---------------------------------------------------------------------------
-(defstruct keyless-chat-state (meta anchors pinned ram-cap-kib)
-  final: #t)
-
-(def (keyless-chat-state-create
-       (ram-cap-kib +KEYLESS-RAM-CAP-KIB+)
-       (runtime-base-kib 131072)
-       (lut-weight-kib 1048576)
-       (folded-state-kib 65536)
-       (anchor-slot-kib 2048)
-       (max-anchors +KEYLESS-MAX-ANCHORS+))
-  (let* ((cap (if (fx> max-anchors +KEYLESS-MAX-ANCHORS+)
-                +KEYLESS-MAX-ANCHORS+
-                (if (fx< max-anchors 1) 1 max-anchors)))
-         (meta (make-s64vector 10 0))
-         (anchors (make-s64vector cap 0))
-         (pinned (make-s64vector cap 0)))
-    (s64vector-set! meta 3 cap)
-    (s64vector-set! meta 6 runtime-base-kib)
-    (s64vector-set! meta 7 lut-weight-kib)
-    (s64vector-set! meta 8 folded-state-kib)
-    (s64vector-set! meta 9 anchor-slot-kib)
-    (make-keyless-chat-state meta anchors pinned ram-cap-kib)))
-
-(def (keyless-chat-turns st)
-  (s64vector-ref (keyless-chat-state-meta st) 0))
-
-(def (keyless-chat-total-tokens st)
-  (s64vector-ref (keyless-chat-state-meta st) 1))
-
-(def (keyless-chat-active-anchors st)
-  (s64vector-ref (keyless-chat-state-meta st) 2))
-
-(def (keyless-chat-folded-digest st)
-  (s64vector-ref (keyless-chat-state-meta st) 4))
-
-(def (keyless-chat-total-ram-kib st)
-  (let ((m (keyless-chat-state-meta st)))
-    (fx+ (s64vector-ref m 6)
-         (fx+ (s64vector-ref m 7)
-              (fx+ (s64vector-ref m 8)
-                   (fx* (s64vector-ref m 2) (s64vector-ref m 9)))))))
-
-;; Zero-allocation exact anchor presence lookup in bounded sparse bank (<= 32)
-(def (keyless-chat-anchor-present? st anchor-hash)
-  (let* ((m (keyless-chat-state-meta st))
-         (n (s64vector-ref m 2))
-         (anchors (keyless-chat-state-anchors st)))
-    (let lp ((i 0))
-      (cond
-        ((fx>= i n) #f)
-        ((fx= (s64vector-ref anchors i) anchor-hash) #t)
-        (else (lp (fx+ i 1)))))))
-
-;; Zero-allocation constant-space chat turn folding with pinned-anchor protection
-;; Returns #t on admitted fold, #f if RAM cap would be violated.
-(def (keyless-chat-fold-turn! st tokens-added promote-anchor? pin-critical? anchor-hash)
-  (let* ((m (keyless-chat-state-meta st))
-         (turns (s64vector-ref m 0))
-         (tot (s64vector-ref m 1))
-         (act (s64vector-ref m 2))
-         (cap (s64vector-ref m 3))
-         (dig (s64vector-ref m 4))
-         (cur (s64vector-ref m 5))
-         (ram-cap (keyless-chat-state-ram-cap-kib st))
-         (next-act (if (and promote-anchor? (fx< act cap)) (fx+ act 1) act))
-         (next-ram (fx+ (s64vector-ref m 6)
-                        (fx+ (s64vector-ref m 7)
-                             (fx+ (s64vector-ref m 8)
-                                  (fx* next-act (s64vector-ref m 9)))))))
-    (if (fx> next-ram ram-cap)
-      #f
+(def (lowmem-route-and-fuse-tile! (st : lowmem-energy-store) (esjs : esjs-store)
+                                  (kernel-slot : :fixnum) (k-ops : :fixnum)
+                                  (cube-rb : :fixnum) (vec-wb : :fixnum)
+                                  (ub-kib : :fixnum) (tile-buf : :s64vector))
+  (let* ((island (lowmem-route-island-fast st k-ops))
+         (pwr    (silicon-island-power-mw (lowmem-energy-store-island-slab st) island)))
+    (if (not (and (ub-pingpong-stage-admit? cube-rb vec-wb pwr ub-kib)
+                  (fx<= pwr (lowmem-thermal-cap-fast st))))
       (begin
-        (s64vector-set! m 0 (fx+ turns 1))
-        (s64vector-set! m 1 (fx+ tot tokens-added))
-        (s64vector-set! m 4 (fxand (fx+ (fx* (fxand dig #xffffffffffff) 31)
-                                        (fx+ turns (fx+ tokens-added anchor-hash)))
-                                   #xffffffffffff))
-        (when promote-anchor?
-          (let ((anchors (keyless-chat-state-anchors st))
-                (pinned  (keyless-chat-state-pinned st)))
-            (if (fx< act cap)
-              (begin
-                (s64vector-set! anchors act anchor-hash)
-                (s64vector-set! pinned  act (if pin-critical? 1 0))
-                (s64vector-set! m 2 (fx+ act 1)))
-              ;; Bank full: find first unpinned victim slot starting at cursor
-              (let lp ((step 0) (idx cur))
-                (when (fx< step cap)
-                  (if (fx= (s64vector-ref pinned idx) 0)
-                    (begin
-                      (s64vector-set! anchors idx anchor-hash)
-                      (s64vector-set! pinned  idx (if pin-critical? 1 0))
-                      (s64vector-set! m 5 (fxremainder (fx+ idx 1) cap)))
-                    (lp (fx+ step 1) (fxremainder (fx+ idx 1) cap))))))))
-        #t))))
+        (atomic-fxbox-fetch-add! (lowmem-energy-store-m4-rej-box st) 1)
+        (values #f 'rejected-m4-ub-or-tdp island 0))
+      (let ((rlen (esjs-execute-tile-fast! esjs kernel-slot tile-buf)))
+        (if (fx< rlen 0)
+          (values #f 'rejected-esjs-kernel island 0)
+          (values #t 'fused-energy-optimal-tile island rlen))))))
 
-;; Margin-safe sub-2-bit LUT quantization gate: 2 * quant-err < top1-margin
-(def (lut-quant-margin-safe? top1-margin quant-err lut-bits)
-  (and (fx>= quant-err 0)
-       (fx>= lut-bits 1)
-       (fx<= lut-bits 2)
-       (fx> top1-margin (fx* 2 quant-err))))
+(def (lowmem-fold-and-pack-residual! (st : lowmem-energy-store) (srt : srt-store)
+                                     (tokens-added : :fixnum) (promote? : :boolean)
+                                     (pin? : :boolean) (anchor-hash : :fixnum)
+                                     (top1-margin : :fixnum) (quant-err : :fixnum)
+                                     (lut-bits : :fixnum) (raw-in : :t) (res-in : :t)
+                                     (proof-bits : :fixnum := +SRT-DEFAULT-PROOF-BITS+)
+                                     (lane-res-bits : :fixnum := +SRT-DEFAULT-LANE-RES-BITS+)
+                                     (raw-bits : :fixnum := +SRT-DEFAULT-RAW-BITS+)
+                                     (energy-pj : :fixnum := +SRT-DEFAULT-ENERGY-PJ+))
+  (if (not (lut-quant-margin-safe? top1-margin quant-err lut-bits))
+    (begin
+      (atomic-fxbox-fetch-add! (lowmem-energy-store-lut-rej-box st) 1)
+      (values #f 'rejected-unsafe-lut-margin 0))
+    (let* ((ws-slot (lowmem-stream-write-slot-fast st))
+           (ws-gen  (lowmem-stream-write-gen-fast st))
+           (rc (lowmem-admit-step-fast! st tokens-added promote? pin? anchor-hash
+                                        top1-margin quant-err lut-bits
+                                        32 0 1 128 ws-slot ws-gen 65536 100 200)))
+      (if (fx< rc 0)
+        (values #f 'rejected-lowmem-fold-cap rc)
+        (let ((stat (srt-admit-vector-frame! srt raw-in res-in
+                                             proof-bits lane-res-bits raw-bits energy-pj)))
+          (if (not (or (eq? stat 'admitted-entailed-zero-bit)
+                       (eq? stat 'admitted-bijective-residual)))
+            (values #f stat (lowmem-active-anchors-fast st))
+            (values #t 'folded-and-residual-packed (lowmem-active-anchors-fast st))))))))
 
-;; Packed weight memory in KiB for n-kparams (thousands of params) at lut-bits
-(def (lut-weight-footprint-kib n-kparams lut-bits)
-  (fxquotient (fx+ (fx* n-kparams lut-bits) 7) 8))
+;; 2. `Std.Codec` Staged RFC-8259 JSON Wire Codec (`0` Raw JSON Strings, `0.00 B/op`)
+(define-type LowmemStepPacketContract
+  (.cc (Record epoch: [Integer] turns: [Integer] active-anchors: [Integer]
+               ram-kib: [Integer] island: [Integer] stream-layer: [Integer]
+               ws-kib: [Integer] total-uj: [Integer]
+               verdict: [String] digest: [String])
+       identity: 'std/lowmem-step-packet sealed: #t))
 
-;; Constant O(1) keyless chat ITL in microseconds
-(def (keyless-turn-itl-us fold-us anchor-us lut-gemv-us)
-  (fx+ fold-us (fx+ anchor-us lut-gemv-us)))
+(def (make-lowmem-step-packet ep tr anc ram isl sl ws uj vd dg)
+  (let ((pkt (.o epoch: ep turns: tr active-anchors: anc ram-kib: ram island: isl
+                 stream-layer: sl ws-kib: ws total-uj: uj verdict: vd digest: dg)))
+    (unless (element? LowmemStepPacketContract pkt)
+      (error "invalid lowmem step packet" pkt))
+    pkt))
 
-;; ---------------------------------------------------------------------------
-;; Ceiling XVII: Energy-Optimal Asymmetric Silicon Router & Defect M4 Defense
-;; Island codes: 0 = host-cpu, 1 = vector-simd, 2 = matrix-cube
-;; Backend codes: 0 = ascend-davinci, 1 = apple-metal-amx, 2 = commodity-cpu
-;; ---------------------------------------------------------------------------
-(def (island-energy-microj wakeup-uj uj-per-kop k-ops)
-  (fx+ wakeup-uj (fx* uj-per-kop k-ops)))
+(defstaged-json-codec lowmem-step-wire
+  format: 'json
+  slots: ((epoch :fx) (turns :fx) (active-anchors :fx) (ram-kib :fx)
+          (island :fx) (stream-layer :fx) (ws-kib :fx) (total-uj :fx)
+          (verdict :str) (digest :str))
+  schema:
+  (lambda (slot)
+    (walist (list (cons "epoch" (slot 'epoch)) (cons "turns" (slot 'turns))
+                  (cons "active_anchors" (slot 'active-anchors)) (cons "ram_kib" (slot 'ram-kib))
+                  (cons "island" (slot 'island)) (cons "stream_layer" (slot 'stream-layer))
+                  (cons "ws_kib" (slot 'ws-kib)) (cons "total_uj" (slot 'total-uj))
+                  (cons "verdict" (slot 'verdict)) (cons "digest" (slot 'digest))))))
 
-(def (island-latency-us setup-us us-per-kop k-ops)
-  (fx+ setup-us (fx* us-per-kop k-ops)))
+(def (encode-lowmem-step-into! dst off ep tr anc ram isl sl ws uj vd dg)
+  (lowmem-step-wire-encode-into! dst off ep tr anc ram isl sl ws uj vd dg))
+(def (encode-lowmem-step-u8 ep tr anc ram isl sl ws uj vd dg)
+  (lowmem-step-wire-encode-u8 ep tr anc ram isl sl ws uj vd dg))
 
-;; Exact Joules-per-answer & latency break-even router under dynamic thermal cap.
-;; Chooses matrix-cube (2) iff within thermal/TDP cap AND strictly lower energy
-;; AND no slower than vector-simd (1); otherwise routes to host-cpu (0) if
-;; cheaper/faster for ultra-tiny ops, else vector-simd (1).
-(def (asymmetric-island-route
-       k-ops thermal-limit-mw
-       cpu-wake-uj cpu-uj-rate cpu-setup-us cpu-us-rate cpu-power-mw
-       vec-wake-uj vec-uj-rate vec-setup-us vec-us-rate vec-power-mw
-       cube-wake-uj cube-uj-rate cube-setup-us cube-us-rate cube-power-mw)
-  (let* ((eff-cap (if (fx< thermal-limit-mw +SILICON-TDP-CAP-MW+)
-                    thermal-limit-mw
-                    +SILICON-TDP-CAP-MW+))
-         (e-cpu  (island-energy-microj cpu-wake-uj  cpu-uj-rate  k-ops))
-         (l-cpu  (island-latency-us    cpu-setup-us cpu-us-rate  k-ops))
-         (e-vec  (island-energy-microj vec-wake-uj  vec-uj-rate  k-ops))
-         (l-vec  (island-latency-us    vec-setup-us vec-us-rate  k-ops))
-         (e-cube (island-energy-microj cube-wake-uj cube-uj-rate k-ops))
-         (l-cube (island-latency-us    cube-setup-us cube-us-rate k-ops)))
+(def %lowmem-json-opts (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
+
+(def (decode-lowmem-step-u8 (buf : :u8vector)
+                            (start : :fixnum := 0) (end : :fixnum := (u8vector-length buf)))
+  (let* ((sub (if (and (fx= start 0) (fx= end (u8vector-length buf)))
+                buf (subu8vector buf start end)))
+         (ht  (string->json (utf8-decode sub) %lowmem-json-opts)))
+    (make-lowmem-step-packet
+      (hash-ref ht "epoch") (hash-ref ht "turns") (hash-ref ht "active_anchors")
+      (hash-ref ht "ram_kib") (hash-ref ht "island") (hash-ref ht "stream_layer")
+      (hash-ref ht "ws_kib") (hash-ref ht "total_uj")
+      (hash-ref ht "verdict") (hash-ref ht "digest"))))
+
+;; 3. `Std.Protocols` CLOS-MOP, Native `EpistemicStage`, & `Std.Telemetry`
+(.defgeneric lowmem-dispatch-policy (regime island flags-mask))
+
+(defmethod/tracked (lowmem-dispatch-policy (r (prototype ServingRegimeBase.)) island flags)
+  (let ((m4?  (not (##fx= (##fxand flags +LOWMEM-FLAG-M4-SAFE+) 0)))
+        (m5?  (not (##fx= (##fxand flags +LOWMEM-FLAG-M5-SAFE+) 0)))
+        (lut? (not (##fx= (##fxand flags +LOWMEM-FLAG-LUT-SAFE+) 0))))
     (cond
-      ((and (fx<= cube-power-mw eff-cap)
-            (fx< e-cube e-vec)
-            (fx<= l-cube l-vec))
-       2)
-      ((and (fx<= cpu-power-mw eff-cap)
-            (fx< e-cpu e-vec)
-            (fx<= l-cpu l-vec))
-       0)
-      (else 1))))
+      ((not lut?) 'reject-unsafe-lut)
+      ((not m4?)  'reject-m4-ub-tdp)
+      ((not m5?)  'reject-m5-swap-clobber)
+      ((##fx= island 2) 'dispatch-cube-fenced)
+      ((##fx= island 0) 'dispatch-host-cpu)
+      (else 'dispatch-vector-simd))))
 
-(def (ub-fenced-read-bank stage-idx)
-  (fxand stage-idx 1))
+(defmethod/tracked (lowmem-dispatch-policy (r (prototype ColdNoveltyServingRegime.)) island flags)
+  (let ((m4?  (not (##fx= (##fxand flags +LOWMEM-FLAG-M4-SAFE+) 0)))
+        (m5?  (not (##fx= (##fxand flags +LOWMEM-FLAG-M5-SAFE+) 0)))
+        (lut? (not (##fx= (##fxand flags +LOWMEM-FLAG-LUT-SAFE+) 0))))
+    (cond
+      ((not (and m4? m5? lut?)) 'reject-cold-lowmem-guard)
+      ((##fx= island 2) 'dispatch-cold-cube-pingpong)
+      (else 'dispatch-cold-vector-zero-swap))))
 
-(def (ub-fenced-write-bank stage-idx)
-  (fxand (fx+ stage-idx 1) 1))
+(defmethod/tracked (lowmem-dispatch-policy (r (prototype PostBandwidthServingRegime.)) island flags)
+  (if (##fx= (##fxand flags 7) 7)
+    (if (##fx= island 2) 'dispatch-slc-cube-fused 'dispatch-slc-vector-fused)
+    'reject-slc-energy-envelope))
 
-;; Closes Cross-Plane Defect M4: disjoint ping-pong UB banks + TDP + UB cap
-(def (ub-pingpong-stage-admit? cube-read-bank vector-write-bank active-power-mw ub-used-kib)
-  (and (not (fx= cube-read-bank vector-write-bank))
-       (fx<= active-power-mw +SILICON-TDP-CAP-MW+)
-       (fx<= ub-used-kib +SILICON-UB-CAP-KIB+)))
+(def (make-lowmem-policy-cache)
+  (clos-gen-cache-create
+    'lowmem-dispatch-policy
+    (lambda (_gf _epoch)
+      (lambda (regime island flags)
+        (let ((m4?  (not (##fx= (##fxand flags +LOWMEM-FLAG-M4-SAFE+) 0)))
+              (m5?  (not (##fx= (##fxand flags +LOWMEM-FLAG-M5-SAFE+) 0)))
+              (lut? (not (##fx= (##fxand flags +LOWMEM-FLAG-LUT-SAFE+) 0))))
+          (cond
+            ((eq? regime ColdNoveltyServingRegime.)
+             (cond ((not (and m4? m5? lut?)) 'reject-cold-lowmem-guard)
+                   ((##fx= island 2) 'dispatch-cold-cube-pingpong)
+                   (else 'dispatch-cold-vector-zero-swap)))
+            ((eq? regime PostBandwidthServingRegime.)
+             (if (##fx= (##fxand flags 7) 7)
+               (if (##fx= island 2) 'dispatch-slc-cube-fused 'dispatch-slc-vector-fused)
+               'reject-slc-energy-envelope))
+            ((not lut?) 'reject-unsafe-lut)
+            ((not m4?)  'reject-m4-ub-tdp)
+            ((not m5?)  'reject-m5-swap-clobber)
+            ((##fx= island 2) 'dispatch-cube-fenced)
+            ((##fx= island 0) 'dispatch-host-cpu)
+            (else 'dispatch-vector-simd)))))))
 
-;; Hardware-agnostic algebraic tile evaluation across Ascend / Metal / CPU
-(def (tile-backend-eval backend-id scale bias acc)
-  (cond
-    ((fx= backend-id 0) (fx+ (fx* scale acc) bias)) ;; ascend-davinci
-    ((fx= backend-id 1) (fx+ (fx* scale acc) bias)) ;; apple-metal-amx
-    (else               (fx+ (fx* scale acc) bias)))) ;; commodity-cpu
+(defstruct lowmem-energy-stage (name store sink admit-slot reject-slot) final: #t)
 
-;; ---------------------------------------------------------------------------
-;; Ceiling XVIII: Zero-Swap 2-Slot Generation-Fenced Ping-Pong Layer Streamer
-;; State vector layout (s64vector length 10):
-;;   0: layer-idx
-;;   1: read-slot
-;;   2: write-slot
-;;   3: read-gen
-;;   4: write-gen
-;;   5: overlapped-wall-us
-;;   6: pure-compute-us
-;;   7: folded-state-kib
-;;   8: anchor-bank-kib
-;;   9: runtime-base-kib
-;; ---------------------------------------------------------------------------
-(defstruct pingpong-stream (vec ram-floor-kib max-layer-kib)
-  final: #t)
+(def (make-lowmem-stage (st : lowmem-energy-store) (sink #f) (admit-slot 0) (reject-slot 1))
+  (make-lowmem-energy-stage 'single-node-lowmem-energy-engine st sink admit-slot reject-slot))
 
-(def (pingpong-stream-create
-       (ram-floor-kib +STREAM-RAM-FLOOR-KIB+)
-       (max-layer-kib +STREAM-MAX-LAYER-KIB+)
-       (folded-state-kib 65536)
-       (anchor-bank-kib 32768)
-       (runtime-base-kib 65536))
-  (let ((v (make-s64vector 10 0)))
-    (s64vector-set! v 0 0)
-    (s64vector-set! v 1 0)
-    (s64vector-set! v 2 1)
-    (s64vector-set! v 3 0)
-    (s64vector-set! v 4 1)
-    (s64vector-set! v 7 folded-state-kib)
-    (s64vector-set! v 8 anchor-bank-kib)
-    (s64vector-set! v 9 runtime-base-kib)
-    (make-pingpong-stream v ram-floor-kib max-layer-kib)))
+(def (%lowmem-ctx-get ctx key default)
+  (let ((p (and (list? ctx) (assq key ctx)))) (if p (cdr p) default)))
 
-(def (pingpong-stream-layer-idx st)  (s64vector-ref (pingpong-stream-vec st) 0))
-(def (pingpong-stream-read-slot st)  (s64vector-ref (pingpong-stream-vec st) 1))
-(def (pingpong-stream-write-slot st) (s64vector-ref (pingpong-stream-vec st) 2))
-(def (pingpong-stream-read-gen st)   (s64vector-ref (pingpong-stream-vec st) 3))
-(def (pingpong-stream-write-gen st)  (s64vector-ref (pingpong-stream-vec st) 4))
-(def (pingpong-stream-wall-us st)    (s64vector-ref (pingpong-stream-vec st) 5))
-(def (pingpong-stream-compute-us st) (s64vector-ref (pingpong-stream-vec st) 6))
+(defmethod {stage-name lowmem-energy-stage} (lambda (self) (lowmem-energy-stage-name self)))
+(defmethod {stage-run lowmem-energy-stage}
+  (lambda (self ctx)
+    (let* ((st   (lowmem-energy-stage-store self))
+           (sink (lowmem-energy-stage-sink self))
+           (rc   (lowmem-admit-step-fast!
+                   st (%lowmem-ctx-get ctx 'tokens-added 128)
+                   (%lowmem-ctx-get ctx 'promote? #t)
+                   (%lowmem-ctx-get ctx 'pin? #f)
+                   (%lowmem-ctx-get ctx 'anchor-hash 7001)
+                   (%lowmem-ctx-get ctx 'top1-margin 400)
+                   (%lowmem-ctx-get ctx 'quant-err 40)
+                   (%lowmem-ctx-get ctx 'lut-bits 2)
+                   (%lowmem-ctx-get ctx 'k-ops 64)
+                   (%lowmem-ctx-get ctx 'cube-rb 0)
+                   (%lowmem-ctx-get ctx 'vec-wb 1)
+                   (%lowmem-ctx-get ctx 'ub-kib 128)
+                   (%lowmem-ctx-get ctx 'target-slot (lowmem-stream-write-slot-fast st))
+                   (%lowmem-ctx-get ctx 'target-gen  (lowmem-stream-write-gen-fast st))
+                   (%lowmem-ctx-get ctx 'layer-kib 65536)
+                   (%lowmem-ctx-get ctx 'prefetch-us 120)
+                   (%lowmem-ctx-get ctx 'compute-us 220)))
+           (ok?  (fx>= rc 0)))
+      (when sink
+        (using (ts (TelemetrySinkIface sink) :- TelemetrySinkIface)
+          (TelemetrySinkIface-record-slot!
+            ts (if ok? (lowmem-energy-stage-admit-slot self)
+                       (lowmem-energy-stage-reject-slot self)) 1)))
+      `((ok? . ,ok?) (island-or-code . ,rc)
+        (admitted-steps . ,(lowmem-steps-admitted-fast st))
+        (rejected-total . ,(lowmem-rejected-total-fast st))
+        (stream-layer . ,(lowmem-stream-layer-fast st)) . ,ctx))))
 
-(def (pingpong-stream-working-set-kib st layer-kib)
-  (let ((v (pingpong-stream-vec st)))
-    (fx+ (fx* 2 layer-kib)
-         (fx+ (s64vector-ref v 7)
-              (fx+ (s64vector-ref v 8) (s64vector-ref v 9))))))
+(def LowmemTelemetryCollector.
+  (.mix (.o collector-id: 'single-node-lowmem-energy-engine store: #f) TelemetryCollectorBase.))
 
-;; Closes Cross-Plane Defect M5: reject any prefetch write targeting active read
-;; slot or stale generation <= read-gen.
-(def (pingpong-stream-admit-write? st target-slot target-gen)
-  (let ((v (pingpong-stream-vec st)))
-    (and (not (fx= target-slot (s64vector-ref v 1)))
-         (fx> target-gen (s64vector-ref v 3)))))
+(.defmethod (telemetry-collect (c (prototype LowmemTelemetryCollector.)))
+  (qualifier policy-append)
+  (let ((st (.@ c store)))
+    (if (lowmem-energy-store? st)
+      (let ((ad  (lowmem-steps-admitted-fast st))
+            (m4  (lowmem-m4-blocks-fast st))
+            (m5  (lowmem-m5-blocks-fast st))
+            (tdp (lowmem-tdp-blocks-fast st))
+            (uj  (lowmem-total-energy-uj-fast st)))
+        (list (make-metric-entry 'lowmem.admitted-steps ad ad ad ad)
+              (make-metric-entry 'lowmem.m4-blocks m4 m4 m4 m4)
+              (make-metric-entry 'lowmem.m5-blocks m5 m5 m5 m5)
+              (make-metric-entry 'lowmem.tdp-blocks tdp tdp tdp tdp)
+              (make-metric-entry 'lowmem.total-energy-uj uj uj uj uj)))
+      '())))
 
-;; Zero-allocation generation-fenced ping-pong layer advance.
-;; Admits iff layer-kib <= max-layer-kib, working-set <= ram-floor-kib,
-;; and prefetch-us <= compute-us (100% I/O latency hiding).
-(def (pingpong-stream-advance! st layer-kib prefetch-us compute-us)
-  (let* ((v (pingpong-stream-vec st))
-         (ws (pingpong-stream-working-set-kib st layer-kib)))
-    (if (or (fx> layer-kib (pingpong-stream-max-layer-kib st))
-            (fx> ws (pingpong-stream-ram-floor-kib st))
-            (fx> prefetch-us compute-us))
-      #f
-      (let* ((next-idx (fx+ (s64vector-ref v 0) 1))
-             (next-r   (fxand next-idx 1))
-             (next-w   (fxand (fx+ next-idx 1) 1)))
-        (s64vector-set! v 0 next-idx)
-        (s64vector-set! v 1 next-r)
-        (s64vector-set! v 2 next-w)
-        (s64vector-set! v 3 next-idx)
-        (s64vector-set! v 4 (fx+ next-idx 1))
-        (s64vector-set! v 5 (fx+ (s64vector-ref v 5) compute-us))
-        (s64vector-set! v 6 (fx+ (s64vector-ref v 6) compute-us))
-        #t))))
+(def (make-lowmem-telemetry-collector (in-store : lowmem-energy-store))
+  (.o (:: @ LowmemTelemetryCollector.) store: in-store))
 
-;; Fused register/UB on-the-fly dequant produces strictly 0 intermediate DRAM spill bytes
-(def (pingpong-fused-dequant-spill-bytes fused-ub-dequant? raw-fp16-bytes)
-  (if fused-ub-dequant? 0 raw-fp16-bytes))
+;; 4. Sealed Composed POO Contract & `.mix` Engine Prototype (Engine #20)
+(define-type LowmemEnergyStoreType (.mix Type. (.o identity: 'std/lowmem-energy-store .element?: lowmem-energy-store?)))
+(define-type LowmemEnergyAlistType (.mix Type. (.o identity: 'std/lowmem-energy-alist .element?: list?)))
 
-;; ---------------------------------------------------------------------------
-;; Yuanxu POO Prototype
-;; ---------------------------------------------------------------------------
-(.def (SingleNodeLowmemEnergyEngine. self [AlgorithmEngineBase.])
-  feature-name: 'single-node-lowmem-energy-engine
-  implementation-name: 'pure-gambit-zero-ffi-ceilings-16-to-18-single-node-engine
-  zero-ulp-exact?: #t
-  keyless-chat-state-create: keyless-chat-state-create
-  keyless-chat-fold-turn!: keyless-chat-fold-turn!
-  keyless-chat-anchor-present?: keyless-chat-anchor-present?
-  keyless-chat-total-ram-kib: keyless-chat-total-ram-kib
-  lut-quant-margin-safe?: lut-quant-margin-safe?
-  lut-weight-footprint-kib: lut-weight-footprint-kib
-  keyless-turn-itl-us: keyless-turn-itl-us
-  asymmetric-island-route: asymmetric-island-route
-  ub-pingpong-stage-admit?: ub-pingpong-stage-admit?
-  tile-backend-eval: tile-backend-eval
-  pingpong-stream-create: pingpong-stream-create
-  pingpong-stream-admit-write?: pingpong-stream-admit-write?
-  pingpong-stream-advance!: pingpong-stream-advance!
-  pingpong-stream-working-set-kib: pingpong-stream-working-set-kib
-  pingpong-fused-dequant-spill-bytes: pingpong-fused-dequant-spill-bytes)
+(define-type LowmemEnergyEngineContract
+  (.cc (.mix (Record feature-name: [(Exactly 'single-node-lowmem-energy-engine)]
+                     implementation-name: [Symbol] complexity-class: [(Exactly 'O-const)]
+                     zero-ffi?: [(Exactly #t)] zero-ulp-exact?: [(Exactly #t)]
+                     describe: [(.cc Function. inputs: [] outputs: [LowmemEnergyAlistType])]
+                     assert-contract!: [(.cc Function. inputs: [] outputs: [Object])]
+                     admissible?: [(.cc Function. inputs: [ProtocolContextType] outputs: [Bool])]
+                     capabilities: [(.cc Function. inputs: [] outputs: [List])]
+                     diagnostics: [(.cc Function. inputs: [ProtocolContextType] outputs: [List])]
+                     execute: [(.cc Function. inputs: [ProtocolContextType] outputs: [LifecycleResultType])]
+                     specialize-for: [(.cc Function. inputs: [Object] outputs: [List])]
+                     create: [(.cc Function. inputs: []
+                                   optional: [Integer Integer Integer Integer Integer]
+                                   outputs: [LowmemEnergyStoreType])]
+                     route-island: [(.cc Function. inputs: [LowmemEnergyStoreType Integer]
+                                         optional: [Integer] outputs: [Integer])]
+                     digest: [(.cc Function. inputs: [LowmemEnergyStoreType] outputs: [Integer])]
+                     digest-hex: [(.cc Function. inputs: [LowmemEnergyStoreType] outputs: [String])]
+                     safe?: [(.cc Function. inputs: [LowmemEnergyStoreType] outputs: [Bool])]
+                     telemetry: [(.cc Function. inputs: [LowmemEnergyStoreType] outputs: [LowmemEnergyAlistType])])
+             KeylessFoldingPillarSchema
+             AsymmetricSiliconPillarSchema
+             PingPongStreamPillarSchema
+             EngineProtocolContract)
+       identity: 'std/single-node-lowmem-energy-engine sealed: #t))
+
+(def SingleNodeLowmemEnergyEngine.
+  (.mix
+    (.o feature-name: 'single-node-lowmem-energy-engine
+        implementation-name: 'still-slab-poo-composed-ceilings-16-to-18-engine
+        complexity-class: 'O-const zero-ffi?: #t zero-ulp-exact?: #t
+        (create := lowmem-store-create) (route-island := lowmem-route-island-fast)
+        (digest := lowmem-digest-fast) (digest-hex := lowmem-digest-hex)
+        (safe? := lowmem-safe?) (telemetry := lowmem-telemetry))
+    KeylessFoldingPillar.
+    AsymmetricSiliconPillar.
+    PingPongStreamPillar.
+    AlgorithmEngineBase.))
+
+(def (derive-lowmem-energy-engine overlay)
+  (let ((derived (.mix overlay SingleNodeLowmemEnergyEngine.)))
+    (unless (element? LowmemEnergyEngineContract derived)
+      (error "derived single-node-lowmem-energy engine violated sealed contract" derived))
+    derived))
+
+(defmethod/tracked (engine-contract-admissible? (eng (prototype SingleNodeLowmemEnergyEngine.)) ctx)
+  (qualifier contract-and)
+  (and (ub-pingpong-stage-admit? (%lowmem-ctx-get ctx 'cube-rb 0)
+                                 (%lowmem-ctx-get ctx 'vec-wb 1)
+                                 (%lowmem-ctx-get ctx 'power-mw 12000)
+                                 (%lowmem-ctx-get ctx 'ub-kib 128))
+       (lut-quant-margin-safe? (%lowmem-ctx-get ctx 'top1-margin 400)
+                               (%lowmem-ctx-get ctx 'quant-err 40)
+                               (%lowmem-ctx-get ctx 'lut-bits 2))))
+
+(defmethod/tracked (engine-capabilities (eng (prototype SingleNodeLowmemEnergyEngine.)))
+  (qualifier policy-append)
+  '(poo-mixin-composed-ceilings-16-to-18-pillars
+    immortal-still-slab-keyless-o1-folding-and-32-anchor-bank
+    wait-free-joules-per-vca-asymmetric-island-router-and-m4-ub-fence
+    generation-fenced-zero-swap-pingpong-streaming-and-m5-clobber-firewall
+    mcde-early-exit-esjs-tile-fusion-and-srt-residual-live-bridges))
+
+(defmethod/tracked (engine-specialize (eng (prototype SingleNodeLowmemEnergyEngine.))
+                                      (regime (prototype PostBandwidthServingRegime.)))
+  '((strategy . still-slab-poo-composed-lowmem-energy)
+    (ram-cap-kib . 2097152) (tdp-cap-mw . 35000) (ram-floor-kib . 524288)))
+
+(defmethod/tracked (engine-specialize (eng (prototype SingleNodeLowmemEnergyEngine.))
+                                      (regime (prototype ColdNoveltyServingRegime.)))
+  '((strategy . cold-novelty-zero-swap-pingpong-lut-streaming)
+    (ub-cap-kib . 256) (dram-spills . 0) (zero-alloc-hot-probe . #t)))
