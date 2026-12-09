@@ -1,0 +1,84 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0214: Wave-24 Still-Slab Proof-Carrying Epistemic-to-Silicon Joint Synthesis Engine (Ceiling XIII, Defect M2)
+#+PROPERTY: ARTIFACT_CLASS adr
+#+OPTIONS: toc:3
+
+* ADR-0214: Wave-24 Still-Slab Proof-Carrying Epistemic-to-Silicon Joint Synthesis Engine :adr:sdd:
+:PROPERTIES:
+:ID: kont-adr-0214-wave24-still-slab-epistemic-silicon-synthesis
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.adr.v1
+:SDD_KIND: adr
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-epistemic-to-silicon-joint-synthesis][Engineering Design Spec: Proof-Carrying Epistemic-to-Silicon Joint Synthesis]]
+:SYSML_PACKAGE: EpistemicSiliconSynthesisStillSlab
+:LEAN_PROOF: dev/proofs/lean/EpistemicSiliconSynthesisStillSlabSafety.lean
+:END:
+
+** 1. Context & Problem Statement
+
+Frontier Ceiling XIII (=docs/designs/epistemic-to-silicon-joint-synthesis-architecture.org=,
+=REQ-ESJS-1..4=) previously existed only as four stateless predicates in
+=std/algorithms/epistemic-frontier-kernels.ss=. Without a stateful, zero-allocation,
+seqlock-linearizable kernel synthesis table and fused tile executor, Kontinuum lacked a
+live pure-Scheme substrate that:
+1. Composes arbitrary multi-stage affine operator pipelines via exact zero-allocation
+   structural fusion (=evalOp (fuseLoop ops) x = evalPipeline ops x=), eliminating
+   =2 * (stages - 1)= intermediate DRAM round-trips and =(stages - 1)= kernel launches;
+2. Enforces zero-OOB and disjoint read/write alias tile bounds, hard 120Hz VSync
+   (=<= 1500 us=) and SLC residency (=<= 24 MiB=, mandatory =No-Allocate= streaming
+   bypass) budgets, and Cross-Plane Defect M2 reversible continuation effect-fence
+   isolation (=mutatesPastFence = false=, =leakedEffects == 0=);
+3. Rejects all adversarial/unsafe kernel submissions lock-free via SRFI-230 =LDADD=
+   atomic boxes with zero =SpinLock= contention and zero seqlock version bumps;
+4. Bridges live across Wave-18 =ReversibleContinuationEngine.= (#34), Wave-22
+   =SelfEvolvingVerifierEngine.= (#38), and Wave-23 =SemanticResidualTransportEngine.= (#39).
+
+** 2. Decision
+
+Land Engine #40 (=EpistemicSiliconSynthesisEngine.=, Yuanxu feature
+=+epistemic-silicon-synthesis=) in =std/algorithms/epistemic-silicon-synthesis.ss=
+(=<= 800L=, zero new FFI, zero raw JSON strings, zero =Any=):
+
+- *L1D-Resident Immortal =##still-copy= Slabs*: Pre-allocated =s64vector= kernel tables
+  (=fused-scale-slab=, =fused-bias-slab=, =stages-slab=, 8-word packed =geom-slab=,
+  56-bit =Std.Ops= =fnv64= =digest-slab=), immortal 64B =hash-scratch=, and a compiled
+  128B cache-line-isolated =define-still-slab-schema esjs-audit-cell= audit slab.
+- *Lock-Free 4-Gate Precheck + SRFI-230 =LDADD= Rejection Fast Path*:
+  =esjs-admit-kernel!= verifies (1) compositional algebraic witness, (2) tile bounds &
+  disjoint read/write alias, (3) 120Hz VSync & SLC/No-Allocate budgets, and (4) Defect M2
+  effect-fence safety BEFORE acquiring =SpinLock=. Any failure atomically increments its
+  dedicated SRFI-230 rejection counter (=rej-witness-box=, =rej-bounds-alias-box=,
+  =rej-budget-box=, =rej-fence-box=) with zero lock contention and zero seqlock bump.
+- *Wait-Free Seqlock Readers & Zero-Alloc Fused Tile Execution*: Hygienic
+  =(defrules %esjs-seqlock-read ...)= provides linearizable lock-free snapshots;
+  =esjs-execute-tile-into!= executes certified fused kernels directly across disjoint
+  read/write slices in an immortal =s64vector= at =0.00 B/op=, =dGC=0=.
+- *Three Live Cross-Engine Bridges*:
+  - =esjs-execute-fenced-reversible!= -> Wave-18 =ReversibleContinuationEngine.= (#34)
+    (closes Cross-Plane Defect M2 with surgical causal-cone rewind and =0= leaked effects);
+  - =esjs-verify-and-admit-via-sev!= -> Wave-22 =SelfEvolvingVerifierEngine.= (#38)
+    (anchors kernel admission on ='fast-verified= proof certificates);
+  - =esjs-admit-residual-and-fuse-tile!= -> Wave-23 =SemanticResidualTransportEngine.= (#39)
+    (couples Defect M3 lossless residual transport directly into fused silicon tiles).
+- *Deep =Std.*= / POO / MOP Integration*: =Std.Codec= 10-slot staged RFC-8259 JSON codec
+  (=defstaged-json-codec esjs-kernel-wire= + sealed =EsjsKernelPacketContract=),
+  =Std.Protocols= CLOS-MOP =esjs-dispatch-policy= + =clos-gen-cache-call-fast!=,
+  native =:std/interface= =EpistemicStage= (=esjs-synthesis-stage=), =Std.Telemetry=
+  CLOS =(qualifier policy-append)= (=EsjsTelemetryCollector.=), and sealed explicit POO
+  =EsjsEngineContract= (=Record= + =.mix= + =Function.= + =sealed: #t=).
+
+** 3. Formal Verification & Empirical Proof Anchors
+
+- *Lean 4*: [[file:../../dev/proofs/lean/EpistemicSiliconSynthesisStillSlabSafety.lean][EpistemicSiliconSynthesisStillSlabSafety.lean]]
+  (zero external imports, =-DwarningAsError=true=, =0= axioms, =0= unfinished proofs).
+- *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/epistemic-silicon-synthesis-still-slab.sysml][epistemic-silicon-synthesis-still-slab.sysml]]
+  (=sysml -validate -strict=, =0= errors, 5 verification witnesses =reqEsjsSlab1..5=).
+- *True-SMP Verification*:
+  [[file:../../t/yanxu/Std/std-wave-twentyfour-epistemic-silicon-synthesis-test.ss][std-wave-twentyfour-epistemic-silicon-synthesis-test.ss]]
+  and [[file:../../t/yanxu/Std/algorithms-and-contracts-test.ss][algorithms-and-contracts-test.ss]]
+  (40/40 =Std.Algorithms= engines).

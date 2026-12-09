@@ -92,7 +92,8 @@
                           graph-diff-morphism: impl.GraphDiffMorphismEngine.
                           counterfactual-causal-refutation: impl.CounterfactualCausalRefutationEngine.
                           self-evolving-verifier: impl.SelfEvolvingVerifierEngine.
-                          semantic-residual-transport: impl.SemanticResidualTransportEngine.)))
+                          semantic-residual-transport: impl.SemanticResidualTransportEngine.
+                          epistemic-silicon-synthesis: impl.EpistemicSiliconSynthesisEngine.)))
   features: '(smooth-roofline
               csr-graph
               spherical-cone-gumbel
@@ -131,4 +132,5 @@
               graph-diff-morphism
               counterfactual-causal-refutation
               self-evolving-verifier
-              semantic-residual-transport))
+              semantic-residual-transport
+              epistemic-silicon-synthesis))

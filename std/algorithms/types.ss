@@ -56,7 +56,8 @@
                graph-diff-morphism: [AlgorithmContract]
                counterfactual-causal-refutation: [AlgorithmContract]
                self-evolving-verifier: [AlgorithmContract]
-               semantic-residual-transport: [AlgorithmContract])
+               semantic-residual-transport: [AlgorithmContract]
+               epistemic-silicon-synthesis: [AlgorithmContract])
        identity: 'std/algorithms-prototypes
        sealed: #t))
 

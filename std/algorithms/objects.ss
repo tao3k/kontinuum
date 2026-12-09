@@ -42,7 +42,8 @@
         (only-in "graph-diff-morphism.ss" GraphDiffMorphismEngine.)
         (only-in "counterfactual-causal-refutation.ss" CounterfactualCausalRefutationEngine.)
         (only-in "self-evolving-verifier.ss" SelfEvolvingVerifierEngine.)
-        (only-in "semantic-residual-transport.ss" SemanticResidualTransportEngine.))
+        (only-in "semantic-residual-transport.ss" SemanticResidualTransportEngine.)
+        (only-in "epistemic-silicon-synthesis.ss" EpistemicSiliconSynthesisEngine.))
 
 (export
   SmoothRooflineOptimizer.
@@ -85,4 +86,5 @@
   GraphDiffMorphismEngine.
   CounterfactualCausalRefutationEngine.
   SelfEvolvingVerifierEngine.
-  SemanticResidualTransportEngine.)
+  SemanticResidualTransportEngine.
+  EpistemicSiliconSynthesisEngine.)
