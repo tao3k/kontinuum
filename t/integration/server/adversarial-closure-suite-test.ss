@@ -19,7 +19,8 @@
         ./fixtures/adversarial-closure/cases/causal-ir-think-mcone-proof-serving-span
         ./fixtures/adversarial-closure/cases/federated-evolution-capacity-champion-wire-gossip
         ./fixtures/adversarial-closure/cases/single-machine-dual-track-residency
-        ./fixtures/adversarial-closure/cases/lazy-expert-hot-reload-and-single-active-switch)
+        ./fixtures/adversarial-closure/cases/lazy-expert-hot-reload-and-single-active-switch
+        ./fixtures/adversarial-closure/cases/residency-low-memory-substrate)
 
 (export adversarial-closure-suite-test)
 
@@ -47,7 +48,9 @@
     (cons 'single-machine-dual-track-residency-test
           single-machine-dual-track-residency-test)
     (cons 'lazy-expert-hot-reload-and-single-active-switch-test
-          lazy-expert-hot-reload-and-single-active-switch-test)))
+          lazy-expert-hot-reload-and-single-active-switch-test)
+    (cons 'residency-low-memory-substrate-test
+          residency-low-memory-substrate-test)))
 
 (def (%field-ref fields key)
   (let ((entry (assq key fields)))

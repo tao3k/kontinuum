@@ -1304,6 +1304,56 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             ((trialsPromoted + trialsRolledBack + trialsContractRejected + trialsStaleConflict) == trialsTotal);
     }
 
+    requirement def <'REQ-DELC-30'> ResidencyLowMemorySubstrateHardeningRequirement {
+        doc /* Low-Memory Residency Substrate Hardening & Complete Zero-Raw-Mutex Convergence
+             * across all 42 modules of `runtime/residency/` (RT-76..RT-82):
+             * (1) RT-76: `emmu-slab-demotion-governor.ss` enforces monotone non-negative
+             *     `retire_epoch >= max_gpu_safe_epoch` on `.demote-to!` and `.reset-fp32-slab!`,
+             *     clamps regressed `gpu_safe_epoch` monotonically, rejects non-finite FP32 resets,
+             *     and eliminates raw mutexes via `:std/sync/mutex-guard`.
+             * (2) RT-77: `policy-metal-async-bridge.ss` replaces lock-held blocking GPU await with
+             *     a linear 4-state slot lease FSM (`idle -> submitting -> inflight -> draining -> idle`),
+             *     monotonic `lease_gen`, atomic `closed` latch, lock-released hardware submit/await so
+             *     Slot 0 and Slot 1 never head-of-line stall each other, and guaranteed unwind cleanup.
+             * (3) RT-78: `cadence-orchestrator.ss` eliminates all 6 raw mutexes via `:std/sync/mutex-guard`,
+             *     `:std/sync/channel` (bounded async observer), and SRFI-230 atomic `closed` latch,
+             *     enforcing unique stage names, post-shutdown fail-closed dispatch/register, and
+             *     synchronized process-wide install/shutdown lifecycle.
+             * (4) RT-79: `quantized-delta-strata.ss` & `peft-adapter-bundle.ss` synchronize registry
+             *     mutations under `:std/sync/mutex-guard`, block cross-tenant delta-ID overwrite, enforce
+             *     exact same-ID `norm_cap_bps` accounting, provide single-lock atomic `.hot-load-batch!`
+             *     with zero partial leak, reject NaN/Inf weights & invalid config/manifest bounds, and
+             *     use lock-free SRFI-230 atomic temp sequences.
+             * (5) RT-80: `delta-strata-safetensors.ss` rejects non-positive `domain_tag`, NaN/Inf
+             *     weights, non-finite scales, and out-of-bounds row application, with lock-free atomic seq.
+             * (6) RT-81: `latent-thought-graft-bridge.ss` re-verifies `cap.payload_fnv64` before
+             *     grafting (closing post-unpack in-memory tampering), enforces a 16 MiB file cap before
+             *     allocation (`413`), catches TOCTOU missing-file errors, and uses lock-free atomic seq.
+             * (7) RT-82: `cluster-overclock-planner.ss` deduplicates peers fail-closed (`max(pressure)`,
+             *     `min(headroom)`), disqualifies critical-pressure peers from both offload and warm pull,
+             *     and replaces raw mutex + DCL with `:std/sync/mutex-guard` + SRFI-230 `atomic-box`. */
+    }
+
+    requirement <'REQ-DELC-30'> reqDelc30 : ResidencyLowMemorySubstrateHardeningRequirement;
+
+    calc def ResidencyLowMemorySubstrateSafe {
+        in zeroRawMutexAcrossAllResidencyModules : Boolean;
+        in monotoneSlabQsbrAndFiniteResetSafe : Boolean;
+        in nonBlockingLinearMetalLeaseSafe : Boolean;
+        in cadenceClosedLatchAndUniqueStagesSafe : Boolean;
+        in tenantIsolatedAtomicPeftAndFiniteSafetensorsSafe : Boolean;
+        in capsuleLiveSealAndBoundedLoadSafe : Boolean;
+        in failClosedPeerDedupAndCriticalDisqualifySafe : Boolean;
+        return ok : Boolean =
+            zeroRawMutexAcrossAllResidencyModules and
+            monotoneSlabQsbrAndFiniteResetSafe and
+            nonBlockingLinearMetalLeaseSafe and
+            cadenceClosedLatchAndUniqueStagesSafe and
+            tenantIsolatedAtomicPeftAndFiniteSafetensorsSafe and
+            capsuleLiveSealAndBoundedLoadSafe and
+            failClosedPeerDedupAndCriticalDisqualifySafe;
+    }
+
     // =========================================================================
     // Strict Positive + Adversarial Negative Audit Suite
     // =========================================================================
@@ -1372,6 +1422,8 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             LazyExpertHotReloadAndSingleActiveSwitchSafe(true, true, true, true, true, true);
         attribute p29SingleAuthorityRuntimeConfigGovernance : Boolean =
             SingleAuthorityRuntimeConfigGovernanceSafe(0, 0, true, true, true, true, true, true, true, 0, 0, 0, 0, 0, 10, 3, 4, 2, 1);
+        attribute p30ResidencyLowMemorySubstrate : Boolean =
+            ResidencyLowMemorySubstrateSafe(true, true, true, true, true, true, true);
 
         // Adversarial negative witnesses (MUST REJECT 1D Radix, keyword hardcoding, & Red-Team exploits!)
         attribute n1Reject1DRadix : Boolean =
@@ -1500,6 +1552,10 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             not SingleAuthorityRuntimeConfigGovernanceSafe(0, 0, true, false, false, true, true, true, false, 1, 1, 0, 0, 0, 10, 3, 4, 2, 1);
         attribute n63RejectRollbackResurrectionTornCacheOrWinnerRegression : Boolean =
             not SingleAuthorityRuntimeConfigGovernanceSafe(0, 0, true, true, true, false, false, false, true, 0, 0, 1, 1, 1, 10, 3, 4, 2, 2);
+        attribute n64RejectRawResidencyMutexQsbrRegressOrStuckMetalSlot : Boolean =
+            not ResidencyLowMemorySubstrateSafe(false, false, false, true, true, true, true);
+        attribute n65RejectCrossTenantDeltaTamperedCapsuleOrDupPeerInflate : Boolean =
+            not ResidencyLowMemorySubstrateSafe(true, true, true, false, false, false, false);
 
         return passed : Boolean =
             p1GraphNoRadix and p2AstBridge and p3Superposition and p3DriftRepair and
@@ -1519,6 +1575,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             p27SingleAuthorityInferenceEngineExecutionPolicy and
             p28LazyExpertHotReloadAndSingleActiveSwitch and
             p29SingleAuthorityRuntimeConfigGovernance and
+            p30ResidencyLowMemorySubstrate and
             n1Reject1DRadix and n2RejectFullCascadeFlush and n3RejectExcessBridge and
             n4RejectUnrepairedDrift and n5RejectNonZeroSymbolicFlops and
             n6RejectTokenExhaustZeroEntropy and n7RejectCrossTenantAlias and
@@ -1552,6 +1609,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             n58RejectStalePsoRollbackOrTokenizerDoubleDestroy and
             n59RejectTruncatedShardEagerAllExpertsOrPinnedSyncUaf and n60RejectCorruptHotReloadRawMutexOrDoubleActiveTrack and
             n61RejectRawConfigMutexOrParallelEngine and n62RejectSchemeColdSlotBypassOrForgedShadowPromote and
-            n63RejectRollbackResurrectionTornCacheOrWinnerRegression;
+            n63RejectRollbackResurrectionTornCacheOrWinnerRegression and
+            n64RejectRawResidencyMutexQsbrRegressOrStuckMetalSlot and n65RejectCrossTenantDeltaTamperedCapsuleOrDupPeerInflate;
     }
 }

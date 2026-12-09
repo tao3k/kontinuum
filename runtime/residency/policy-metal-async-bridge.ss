@@ -17,6 +17,8 @@
 ;;;      CPU EMMU worker slab is touched, plus `commit?: #f` `0-ULP` readonly SSE abort.
 
 (import (only-in :clan/poo/object .@ .call)
+        :std/sync/atomic
+        :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/runtime/emmu/merkle-hybrid-graph
         :tao3k/kontinuum/runtime/emmu/metal-async-ffn
@@ -30,6 +32,7 @@
         execute-policy-sealed-metal-async-ffn!
         execute-policy-sealed-hybrid-uma-pingpong!
         make-metal-async-slot-lease-table
+        close-metal-async-slot-lease-table!
         lease-submit-policy-metal-async-ffn!
         lease-await-policy-metal-async-ffn!
         metal-async-slot-lease-snapshot
@@ -332,11 +335,12 @@
 ;;; fail-closed (`403`, slot stays `'inflight` intact for its rightful owner!).
 
 (defstruct metal-async-slot-lease-rec
-  (mtx slots completed-b theft-b)
+  (mtx slots completed-b theft-b failed-b gen-b closed-b)
   final: #t)
 
-(def (%make-idle-slot-entry)
+(def (%make-idle-slot-entry (gen : :fixnum := 0))
   (hash ("state"       'idle)
+        ("lease_gen"   gen)
         ("domain_tag"  0)
         ("c11_u32"     0)
         ("policy_seal" "")
@@ -348,14 +352,21 @@
 
 (def (make-metal-async-slot-lease-table)
   (let ((v (make-vector 2 #f)))
-    (vector-set! v 0 (%make-idle-slot-entry))
-    (vector-set! v 1 (%make-idle-slot-entry))
-    (make-metal-async-slot-lease-rec (make-mutex 'metal-async-slot-lease) v (box 0) (box 0))))
+    (vector-set! v 0 (%make-idle-slot-entry 0))
+    (vector-set! v 1 (%make-idle-slot-entry 0))
+    (make-metal-async-slot-lease-rec
+      (make-mutex 'metal-async-slot-lease) v
+      (box 0) (box 0) (box 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
+
+(def (%lease-table-closed? (tbl : metal-async-slot-lease-rec)) => :boolean
+  (not (fx= (atomic-fxbox-ref (metal-async-slot-lease-rec-closed-b tbl) 'acquire) 0)))
 
 (def (%with-lease-lock tbl thunk)
-  (let ((m (metal-async-slot-lease-rec-mtx tbl)))
-    (mutex-lock! m)
-    (unwind-protect (thunk) (mutex-unlock! m))))
+  (with-owned-mutex-wait (metal-async-slot-lease-rec-mtx tbl)
+    (thunk)))
+
+(def (close-metal-async-slot-lease-table! (tbl : metal-async-slot-lease-rec)) => :boolean
+  (fx= (atomic-fxbox-compare-and-swap! (metal-async-slot-lease-rec-closed-b tbl) 0 1 'acquire-release) 0))
 
 (def (metal-async-slot-lease-snapshot (tbl : metal-async-slot-lease-rec))
   (%with-lease-lock tbl
@@ -363,17 +374,21 @@
       (let* ((sv  (metal-async-slot-lease-rec-slots tbl))
              (s0  (hash-copy (vector-ref sv 0)))
              (s1  (hash-copy (vector-ref sv 1)))
-             (inf (fx+ (if (eq? (hash-get s0 "state") 'inflight) 1 0)
-                       (if (eq? (hash-get s1 "state") 'inflight) 1 0))))
+             (busy? (lambda (st) (not (eq? st 'idle))))
+             (inf (fx+ (if (busy? (hash-get s0 "state")) 1 0)
+                       (if (busy? (hash-get s1 "state")) 1 0))))
         (hash ("slot_0"           s0)
               ("slot_1"           s1)
               ("inflight_count"   inf)
+              ("closed"           (%lease-table-closed? tbl))
+              ("lease_gen"        (atomic-fxbox-ref (metal-async-slot-lease-rec-gen-b tbl) 'acquire))
               ("completed_count"  (unbox (metal-async-slot-lease-rec-completed-b tbl)))
+              ("failed_awaits"    (unbox (metal-async-slot-lease-rec-failed-b tbl)))
               ("theft_rejections" (unbox (metal-async-slot-lease-rec-theft-b tbl))))))))
 
 ;; Submit a non-blocking async Metal FFN job bound to exact 64-bit `(domain_tag, policy_seal)`.
-;; On `dry-run?: #t`, exercises the full linear lease FSM without calling GPU FFI.
-;; If C11 `submit-emmu-metal-async-ffn!` throws, the lease stays `'idle` (never leaks stuck slot).
+;; Reserves slot `'idle -> 'submitting` under lock, invokes C11 FFI outside lock so Slot 0/1
+;; never head-of-line block each other, and rolls back `'submitting -> 'idle` if FFI throws.
 (def (lease-submit-policy-metal-async-ffn! (tbl : metal-async-slot-lease-rec)
                                            (slot-id : :fixnum)
                                            (x-f32 : :f32vector)
@@ -385,6 +400,8 @@
                                            policy-seal
                                            dry-run?: (dry-run? #f))
   (cond
+   ((%lease-table-closed? tbl)
+    (values #f 503 (hash ("error" "lease-table-closed") ("gpu_submitted" #f))))
    ((or (fx< slot-id 0) (fx> slot-id 1))
     (values #f 400 (hash ("error" "invalid-slot-id") ("gpu_submitted" #f))))
    ((not (%valid-domain-and-seal? domain-tag policy-seal))
@@ -396,38 +413,66 @@
    ((and (not dry-run?) (not (emmu-metal-async-ffn-available?)))
     (values #f 503 (hash ("error" "metal-async-ffn-unavailable") ("gpu_submitted" #f))))
    (else
-    (%with-lease-lock tbl
-      (lambda ()
-        (let* ((sv  (metal-async-slot-lease-rec-slots tbl))
-               (cur (vector-ref sv slot-id)))
-          (if (not (eq? (hash-get cur "state") 'idle))
-            (values #f 409 (hash ("error"          "slot-already-inflight")
-                                 ("slot_id"        slot-id)
-                                 ("gpu_submitted"  #f)))
-            (let ((dom32 (%c11-nonzero-domain-u32 domain-tag)))
-              (unless dry-run?
-                (submit-emmu-metal-async-ffn! slot-id x-f32 B M K act-kind dom32 dom32))
-              (vector-set! sv slot-id
-                           (hash ("state"       'inflight)
-                                 ("domain_tag"  domain-tag)
-                                 ("c11_u32"     dom32)
-                                 ("policy_seal" policy-seal)
-                                 ("B"           B)
-                                 ("M"           M)
-                                 ("K"           K)
-                                 ("act_kind"    act-kind)
-                                 ("dry_run"     (and dry-run? #t))))
-              (values #t 200 (hash ("slot_id"        slot-id)
-                                   ("state"          'inflight)
-                                   ("domain_tag"     domain-tag)
-                                   ("c11_domain_u32" dom32)
-                                   ("policy_seal"    policy-seal)
-                                   ("dry_run"        (and dry-run? #t))
-                                   ("gpu_submitted"  (not dry-run?))))))))))))
+    (let* ((dom32 (%c11-nonzero-domain-u32 domain-tag))
+           (reserved-gen
+             (%with-lease-lock tbl
+               (lambda ()
+                 (let* ((sv  (metal-async-slot-lease-rec-slots tbl))
+                        (cur (vector-ref sv slot-id)))
+                   (cond
+                    ((%lease-table-closed? tbl) 'closed)
+                    ((not (eq? (hash-get cur "state") 'idle)) 'busy)
+                    (else
+                     (let ((gen (fx+ 1 (atomic-fxbox-fetch-add!
+                                         (metal-async-slot-lease-rec-gen-b tbl) 1 'acquire-release))))
+                       (vector-set! sv slot-id
+                                    (hash ("state"       (if dry-run? 'inflight 'submitting))
+                                          ("lease_gen"   gen)
+                                          ("domain_tag"  domain-tag)
+                                          ("c11_u32"     dom32)
+                                          ("policy_seal" policy-seal)
+                                          ("B"           B)
+                                          ("M"           M)
+                                          ("K"           K)
+                                          ("act_kind"    act-kind)
+                                          ("dry_run"     (and dry-run? #t))))
+                       gen))))))))
+      (cond
+       ((eq? reserved-gen 'closed)
+        (values #f 503 (hash ("error" "lease-table-closed") ("gpu_submitted" #f))))
+       ((eq? reserved-gen 'busy)
+        (values #f 409 (hash ("error"          "slot-already-inflight")
+                             ("slot_id"        slot-id)
+                             ("gpu_submitted"  #f))))
+       (else
+        (unless dry-run?
+          (let ((submitted? #f))
+            (unwind-protect
+              (begin
+                (submit-emmu-metal-async-ffn! slot-id x-f32 B M K act-kind dom32 dom32)
+                (set! submitted? #t))
+              (%with-lease-lock tbl
+                (lambda ()
+                  (let* ((sv  (metal-async-slot-lease-rec-slots tbl))
+                         (cur (vector-ref sv slot-id)))
+                    (when (fx= (hash-get cur "lease_gen") reserved-gen)
+                      (if submitted?
+                        (hash-put! cur "state" 'inflight)
+                        (vector-set! sv slot-id (%make-idle-slot-entry reserved-gen))))))))))
+        (values #t 200 (hash ("slot_id"        slot-id)
+                             ("state"          'inflight)
+                             ("lease_gen"      reserved-gen)
+                             ("domain_tag"     domain-tag)
+                             ("c11_domain_u32" dom32)
+                             ("policy_seal"    policy-seal)
+                             ("dry_run"        (and dry-run? #t))
+                             ("gpu_submitted"  (not dry-run?))))))))))
 
-;; Await a leased async Metal FFN slot. Rejects premature await (`409`), cross-tenant /
-;; `u32`-colliding or policy-drifted theft (`403`, leaving slot `'inflight` intact!),
-;; and output shape mismatch (`400`, leaving slot `'inflight` intact!).
+;; Await a leased async Metal FFN slot. Rejects premature/duplicate await (`409`), cross-tenant /
+;; `u32`-colliding or policy-drifted theft (`403`, leaving slot `'inflight` intact!), and output
+;; shape mismatch (`400`, leaving slot `'inflight` intact!). Transitions `'inflight -> 'draining`
+;; under lock, releases lock across blocking GPU await so the sibling slot runs concurrently, and
+;; guarantees `'draining -> 'idle` cleanup even if GPU await throws.
 (def (lease-await-policy-metal-async-ffn! (tbl : metal-async-slot-lease-rec)
                                           (slot-id : :fixnum)
                                           (out-f32 : :f32vector)
@@ -443,44 +488,69 @@
    ((or (fx<= B 0) (fx<= M 0) (fx< (f32vector-length out-f32) (fx* B M)))
     (values #f 400 (hash ("error" "invalid-output-shape") ("out_mutated" #f))))
    (else
-    (%with-lease-lock tbl
-      (lambda ()
-        (let* ((sv  (metal-async-slot-lease-rec-slots tbl))
-               (cur (vector-ref sv slot-id)))
-          (cond
-           ((not (eq? (hash-get cur "state") 'inflight))
-            (values #f 409 (hash ("error" "slot-idle") ("slot_id" slot-id) ("out_mutated" #f))))
-           ((or (not (= req-domain (hash-get cur "domain_tag")))
-                (not (equal? req-policy-seal (hash-get cur "policy_seal"))))
-            (let* ((ldom    (hash-get cur "domain_tag"))
-                   (u32-col (= (%u32-low req-domain) (%u32-low ldom)))
-                   (tb      (metal-async-slot-lease-rec-theft-b tbl)))
-              (set-box! tb (fx+ (unbox tb) 1))
-              (values #f 403 (hash ("error"               "lease-policy-or-tenant-mismatch")
-                                   ("slot_id"             slot-id)
-                                   ("u32_domain_collided" u32-col)
-                                   ("slot_preserved"      #t)
-                                   ("out_mutated"         #f)))))
-           ((or (not (fx= B (hash-get cur "B")))
-                (not (fx= M (hash-get cur "M"))))
-            (values #f 400 (hash ("error"          "lease-shape-mismatch")
-                                 ("slot_id"        slot-id)
-                                 ("slot_preserved" #t)
-                                 ("out_mutated"    #f))))
-           (else
-            (let ((dry?  (hash-get cur "dry_run"))
-                  (dom32 (hash-get cur "c11_u32"))
-                  (cb    (metal-async-slot-lease-rec-completed-b tbl)))
+    (let-values (((claimed? code payload)
+                  (%with-lease-lock tbl
+                    (lambda ()
+                      (let* ((sv  (metal-async-slot-lease-rec-slots tbl))
+                             (cur (vector-ref sv slot-id))
+                             (st  (hash-get cur "state")))
+                        (cond
+                         ((eq? st 'idle)
+                          (values #f 409 (hash ("error" "slot-idle") ("slot_id" slot-id) ("out_mutated" #f))))
+                         ((not (eq? st 'inflight))
+                          (values #f 409 (hash ("error" "slot-busy-or-draining") ("slot_id" slot-id) ("out_mutated" #f))))
+                         ((or (not (= req-domain (hash-get cur "domain_tag")))
+                              (not (equal? req-policy-seal (hash-get cur "policy_seal"))))
+                          (let* ((ldom    (hash-get cur "domain_tag"))
+                                 (u32-col (= (%u32-low req-domain) (%u32-low ldom)))
+                                 (tb      (metal-async-slot-lease-rec-theft-b tbl)))
+                            (set-box! tb (fx+ (unbox tb) 1))
+                            (values #f 403 (hash ("error"               "lease-policy-or-tenant-mismatch")
+                                                 ("slot_id"             slot-id)
+                                                 ("u32_domain_collided" u32-col)
+                                                 ("slot_preserved"      #t)
+                                                 ("out_mutated"         #f)))))
+                         ((or (not (fx= B (hash-get cur "B")))
+                              (not (fx= M (hash-get cur "M"))))
+                          (values #f 400 (hash ("error"          "lease-shape-mismatch")
+                                               ("slot_id"        slot-id)
+                                               ("slot_preserved" #t)
+                                               ("out_mutated"    #f))))
+                         (else
+                          (let ((gen   (hash-get cur "lease_gen"))
+                                (dry?  (hash-get cur "dry_run"))
+                                (dom32 (hash-get cur "c11_u32")))
+                            (hash-put! cur "state" 'draining)
+                            (values #t 200 (vector gen dry? dom32))))))))))
+      (if (not claimed?)
+        (values #f code payload)
+        (let ((gen   (vector-ref payload 0))
+              (dry?  (vector-ref payload 1))
+              (dom32 (vector-ref payload 2))
+              (ok?   #f))
+          (unwind-protect
+            (begin
               (unless dry?
                 (await-emmu-metal-async-ffn! slot-id out-f32 B M dom32))
-              (vector-set! sv slot-id (%make-idle-slot-entry))
-              (set-box! cb (fx+ (unbox cb) 1))
-              (values #t 200 (hash ("slot_id"       slot-id)
-                                   ("state"         'idle)
-                                   ("domain_tag"    req-domain)
-                                   ("policy_seal"   req-policy-seal)
-                                   ("dry_run"       dry?)
-                                   ("out_mutated"   (not dry?)))))))))))))
+              (set! ok? #t))
+            (%with-lease-lock tbl
+              (lambda ()
+                (let* ((sv  (metal-async-slot-lease-rec-slots tbl))
+                       (cur (vector-ref sv slot-id)))
+                  (when (fx= (hash-get cur "lease_gen") gen)
+                    (vector-set! sv slot-id (%make-idle-slot-entry gen)))
+                  (if ok?
+                    (let ((cb (metal-async-slot-lease-rec-completed-b tbl)))
+                      (set-box! cb (fx+ (unbox cb) 1)))
+                    (let ((fb (metal-async-slot-lease-rec-failed-b tbl)))
+                      (set-box! fb (fx+ (unbox fb) 1))))))))
+          (values #t 200 (hash ("slot_id"       slot-id)
+                               ("state"         'idle)
+                               ("lease_gen"     gen)
+                               ("domain_tag"    req-domain)
+                               ("policy_seal"   req-policy-seal)
+                               ("dry_run"       dry?)
+                               ("out_mutated"   (not dry?))))))))))
 
 (def (%validate-pingpong-deltas (deltas : :list) (mb-idx : :fixnum)
                                 expected-domain (K-dim : :fixnum) (M-ffn : :fixnum))

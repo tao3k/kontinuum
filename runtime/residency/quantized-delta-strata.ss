@@ -21,7 +21,8 @@
 ;;;       * Mandatory non-zero `emmu_domain_tag` tenant isolation.
 ;;;       * Atomic shadow VPT bank flip (`W_base` immutable) + GPU QSBR safe reclaim.
 
-(import :clan/poo/object)
+(import :clan/poo/object
+        :std/sync/mutex-guard)
 
 (export +universal-basis-ops+
         +valid-delta-roles+
@@ -210,7 +211,8 @@
 
 (def (make-delta-stratum-registry (ncap-bps : :integer := 3000)
                                   (require-compressed? : :boolean := #t))
-  (let ((active-ht  (make-hash-table-eq))  ;; id -> delta
+  (let ((mu         (make-mutex 'delta-stratum-registry))
+        (active-ht  (make-hash-table-eq))  ;; id -> delta
         (retired-ht (make-hash-table-eq))  ;; id -> retire-epoch
         (bank-b     (box 0))
         (base-gen-b (box 1))
@@ -230,104 +232,177 @@
       (.o norm-cap-bps: ncap-bps
           .hot-load!:
             (lambda (delta)
-              (let* ((did  (.@ delta id))
-                     (dtag (.@ delta domain-tag))
-                     (cur  (domain-norm dtag))
-                     (add  (if (hash-key? active-ht did) 0 (.@ delta norm-bps)))
-                     (comp-ok? (or (not require-compressed?)
-                                   (delta-low-rank-compressed?
-                                     (.@ delta rank) (.@ delta d-in) (.@ delta d-out)))))
-                (cond
-                 ((not comp-ok?)
-                  (values #f 'not-low-rank-compressed))
-                 ((> (+ cur add) ncap-bps)
-                  (set-box! rejected-norm-b (+ (unbox rejected-norm-b) 1))
-                  (values #f 'norm-cap-exceeded))
-                 (else
-                  (hash-put! active-ht did delta)
-                  ;; Atomic shadow VPT bank flip; `base-gen-b` (`W_base`) NEVER mutates!
-                  (set-box! bank-b (+ (unbox bank-b) 1))
-                  (values #t (unbox bank-b))))))
+              (with-owned-mutex-wait mu
+                (let* ((did   (.@ delta id))
+                       (dtag  (.@ delta domain-tag))
+                       (old-d (hash-get active-ht did))
+                       (comp-ok? (or (not require-compressed?)
+                                     (delta-low-rank-compressed?
+                                       (.@ delta rank) (.@ delta d-in) (.@ delta d-out)))))
+                  (cond
+                   ((not (and (integer? dtag) (> dtag 0)))
+                    (set-box! rejected-tenant-b (+ (unbox rejected-tenant-b) 1))
+                    (values #f 'invalid-domain-tag))
+                   ((and old-d (not (= (.@ old-d domain-tag) dtag)))
+                    ;; Cross-tenant overwrite of an active delta-ID MUST fail closed (`RT-79`).
+                    (set-box! rejected-tenant-b (+ (unbox rejected-tenant-b) 1))
+                    (values #f 'cross-tenant-id-collision))
+                   ((not comp-ok?)
+                    (values #f 'not-low-rank-compressed))
+                   (else
+                    (let* ((cur      (domain-norm dtag))
+                           (old-norm (if old-d (.@ old-d norm-bps) 0))
+                           (new-tot  (+ (- cur old-norm) (.@ delta norm-bps))))
+                      (if (> new-tot ncap-bps)
+                        (begin
+                          (set-box! rejected-norm-b (+ (unbox rejected-norm-b) 1))
+                          (values #f 'norm-cap-exceeded))
+                        (begin
+                          (hash-put! active-ht did delta)
+                          ;; Atomic shadow VPT bank flip; `base-gen-b` (`W_base`) NEVER mutates!
+                          (set-box! bank-b (+ (unbox bank-b) 1))
+                          (values #t (unbox bank-b))))))))))
+          .hot-load-batch!:
+            ;; All-or-nothing transactional batch load under a single lock (`RT-79`):
+            ;; ZERO partial deltas leak if ANY entry violates tenant, compression, or norm cap.
+            (lambda ((deltas : :list) (req-comp? : :boolean := require-compressed?))
+              (with-owned-mutex-wait mu
+                (if (null? deltas)
+                  (values #t (unbox bank-b))
+                  (let ((staged-ht (make-hash-table-eq))
+                        (dom-deltas (make-hash-table)))
+                    (let lp ((xs deltas))
+                      (if (null? xs)
+                        (let ((over?
+                                (let clp ((ds (hash-keys dom-deltas)))
+                                  (cond
+                                   ((null? ds) #f)
+                                   ((> (+ (domain-norm (car ds)) (hash-get dom-deltas (car ds)))
+                                       ncap-bps)
+                                    #t)
+                                   (else (clp (cdr ds)))))))
+                          (if over?
+                            (begin
+                              (set-box! rejected-norm-b (+ (unbox rejected-norm-b) 1))
+                              (values #f 'norm-cap-exceeded))
+                            (begin
+                              (for-each (lambda (d) (hash-put! active-ht (.@ d id) d)) deltas)
+                              (set-box! bank-b (+ (unbox bank-b) (length deltas)))
+                              (values #t (unbox bank-b)))))
+                        (let* ((d     (car xs))
+                               (did   (.@ d id))
+                               (dtag  (.@ d domain-tag))
+                               (prev  (or (hash-get staged-ht did) (hash-get active-ht did)))
+                               (comp? (or (not req-comp?)
+                                          (delta-low-rank-compressed?
+                                            (.@ d rank) (.@ d d-in) (.@ d d-out)))))
+                          (cond
+                           ((not (and (integer? dtag) (> dtag 0)))
+                            (set-box! rejected-tenant-b (+ (unbox rejected-tenant-b) 1))
+                            (values #f 'invalid-domain-tag))
+                           ((and prev (not (= (.@ prev domain-tag) dtag)))
+                            (set-box! rejected-tenant-b (+ (unbox rejected-tenant-b) 1))
+                            (values #f 'cross-tenant-id-collision))
+                           ((not comp?)
+                            (values #f 'not-low-rank-compressed))
+                           (else
+                            (let ((diff (- (.@ d norm-bps) (if prev (.@ prev norm-bps) 0))))
+                              (hash-put! staged-ht did d)
+                              (hash-put! dom-deltas dtag (+ (or (hash-get dom-deltas dtag) 0) diff))
+                              (lp (cdr xs))))))))))))
           .resolve-for-tenant:
             (lambda (req-domain-tag (ids : :list := '()))
-              (if (<= req-domain-tag 0)
-                (begin
-                  (set-box! rejected-tenant-b (+ (unbox rejected-tenant-b) 1))
-                  (values #f 'invalid-domain-tag))
-                (let ((target-ids (if (null? ids) (hash-keys active-ht) ids)))
-                  (let lp ((xs target-ids) (acc '()))
-                    (if (null? xs)
-                      (values #t (dedupe-c4-delta-strata (reverse acc)))
-                      (let ((d (hash-get active-ht (car xs))))
-                        (cond
-                         ((not d) (lp (cdr xs) acc))
-                         ((and (pair? ids) (not (= (.@ d domain-tag) req-domain-tag)))
-                          ;; Explicit cross-tenant read MUST fail closed (`ADR-0099` Thm 9)!
-                          (set-box! rejected-tenant-b (+ (unbox rejected-tenant-b) 1))
-                          (values #f 'cross-tenant-denied))
-                         ((= (.@ d domain-tag) req-domain-tag)
-                          (lp (cdr xs) (cons d acc)))
-                         (else (lp (cdr xs) acc)))))))))
+              (with-owned-mutex-wait mu
+                (if (<= req-domain-tag 0)
+                  (begin
+                    (set-box! rejected-tenant-b (+ (unbox rejected-tenant-b) 1))
+                    (values #f 'invalid-domain-tag))
+                  (let ((target-ids (if (null? ids) (hash-keys active-ht) ids)))
+                    (let lp ((xs target-ids) (acc '()))
+                      (if (null? xs)
+                        (values #t (dedupe-c4-delta-strata (reverse acc)))
+                        (let ((d (hash-get active-ht (car xs))))
+                          (cond
+                           ((not d) (lp (cdr xs) acc))
+                           ((and (pair? ids) (not (= (.@ d domain-tag) req-domain-tag)))
+                            ;; Explicit cross-tenant read MUST fail closed (`ADR-0099` Thm 9)!
+                            (set-box! rejected-tenant-b (+ (unbox rejected-tenant-b) 1))
+                            (values #f 'cross-tenant-denied))
+                           ((= (.@ d domain-tag) req-domain-tag)
+                            (lp (cdr xs) (cons d acc)))
+                           (else (lp (cdr xs) acc))))))))))
           .hot-swap!:
             ;; Atomically replace `old-id` with `new-delta` in one shadow VPT bank flip,
             ;; retiring `old-id` into QSBR pending queue at `current-epoch`.
             (lambda (old-id new-delta current-epoch)
-              (let* ((old-d  (hash-get active-ht old-id))
-                     (dtag   (.@ new-delta domain-tag))
-                     (old-nm (if (and old-d (= (.@ old-d domain-tag) dtag))
-                               (.@ old-d norm-bps)
-                               0))
-                     (cur    (- (domain-norm dtag) old-nm))
-                     (add    (.@ new-delta norm-bps))
-                     (comp-ok? (or (not require-compressed?)
-                                   (delta-low-rank-compressed?
-                                     (.@ new-delta rank) (.@ new-delta d-in) (.@ new-delta d-out)))))
-                (cond
-                 ((not old-d)
-                  (values #f 'old-delta-not-found))
-                 ((not (= (.@ old-d domain-tag) dtag))
-                  (set-box! rejected-tenant-b (+ (unbox rejected-tenant-b) 1))
-                  (values #f 'cross-tenant-swap-denied))
-                 ((not comp-ok?)
-                  (values #f 'not-low-rank-compressed))
-                 ((> (+ cur add) ncap-bps)
-                  (set-box! rejected-norm-b (+ (unbox rejected-norm-b) 1))
-                  (values #f 'norm-cap-exceeded))
-                 (else
-                  (hash-remove! active-ht old-id)
-                  (hash-put! retired-ht old-id current-epoch)
-                  (hash-put! active-ht (.@ new-delta id) new-delta)
-                  (set-box! bank-b (+ (unbox bank-b) 1))
-                  (values #t (unbox bank-b))))))
+              (with-owned-mutex-wait mu
+                (let* ((old-d  (hash-get active-ht old-id))
+                       (new-id (.@ new-delta id))
+                       (coll-d (and (not (eq? new-id old-id)) (hash-get active-ht new-id)))
+                       (dtag   (.@ new-delta domain-tag))
+                       (old-nm (if (and old-d (= (.@ old-d domain-tag) dtag))
+                                 (.@ old-d norm-bps)
+                                 0))
+                       (coll-nm (if (and coll-d (= (.@ coll-d domain-tag) dtag))
+                                  (.@ coll-d norm-bps)
+                                  0))
+                       (cur    (- (domain-norm dtag) old-nm coll-nm))
+                       (add    (.@ new-delta norm-bps))
+                       (comp-ok? (or (not require-compressed?)
+                                     (delta-low-rank-compressed?
+                                       (.@ new-delta rank) (.@ new-delta d-in) (.@ new-delta d-out)))))
+                  (cond
+                   ((not old-d)
+                    (values #f 'old-delta-not-found))
+                   ((not (= (.@ old-d domain-tag) dtag))
+                    (set-box! rejected-tenant-b (+ (unbox rejected-tenant-b) 1))
+                    (values #f 'cross-tenant-swap-denied))
+                   ((and coll-d (not (= (.@ coll-d domain-tag) dtag)))
+                    (set-box! rejected-tenant-b (+ (unbox rejected-tenant-b) 1))
+                    (values #f 'cross-tenant-id-collision))
+                   ((not comp-ok?)
+                    (values #f 'not-low-rank-compressed))
+                   ((> (+ cur add) ncap-bps)
+                    (set-box! rejected-norm-b (+ (unbox rejected-norm-b) 1))
+                    (values #f 'norm-cap-exceeded))
+                   (else
+                    (hash-remove! active-ht old-id)
+                    (hash-put! retired-ht old-id current-epoch)
+                    (hash-put! active-ht new-id new-delta)
+                    (set-box! bank-b (+ (unbox bank-b) 1))
+                    (values #t (unbox bank-b)))))))
           .retire!:
             (lambda (did current-epoch)
-              (if (hash-key? active-ht did)
-                (begin
-                  (hash-remove! active-ht did)
-                  (hash-put! retired-ht did current-epoch)
-                  (set-box! bank-b (+ (unbox bank-b) 1))
-                  #t)
-                #f))
+              (with-owned-mutex-wait mu
+                (if (hash-key? active-ht did)
+                  (begin
+                    (hash-remove! active-ht did)
+                    (hash-put! retired-ht did current-epoch)
+                    (set-box! bank-b (+ (unbox bank-b) 1))
+                    #t)
+                  #f)))
           .try-reclaim!:
             (lambda (did gpu-fence-epoch)
-              (let ((rep (hash-get retired-ht did)))
-                (cond
-                 ((not (integer? rep)) (values #f 'not-retired))
-                 ((<= gpu-fence-epoch rep)
-                  ;; Strict GPU QSBR guard: `gpu_fence > retire_epoch` (`ADR-0099` Thm 9).
-                  (set-box! rejected-qsbr-b (+ (unbox rejected-qsbr-b) 1))
-                  (values #f 'qsbr-fence-pending))
-                 (else
-                  (hash-remove! retired-ht did)
-                  (set-box! reclaimed-b (+ (unbox reclaimed-b) 1))
-                  (values #t 'reclaimed)))))
+              (with-owned-mutex-wait mu
+                (let ((rep (hash-get retired-ht did)))
+                  (cond
+                   ((not (integer? rep)) (values #f 'not-retired))
+                   ((<= gpu-fence-epoch rep)
+                    ;; Strict GPU QSBR guard: `gpu_fence > retire_epoch` (`ADR-0099` Thm 9).
+                    (set-box! rejected-qsbr-b (+ (unbox rejected-qsbr-b) 1))
+                    (values #f 'qsbr-fence-pending))
+                   (else
+                    (hash-remove! retired-ht did)
+                    (set-box! reclaimed-b (+ (unbox reclaimed-b) 1))
+                    (values #t 'reclaimed))))))
           .snapshot:
             (lambda ()
-              (hash ("active_bank"            (unbox bank-b))
-                    ("base_weight_generation" (unbox base-gen-b))
-                    ("active_deltas"          (hash-length active-ht))
-                    ("retired_pending"        (hash-length retired-ht))
-                    ("reclaimed_total"        (unbox reclaimed-b))
-                    ("rejected_norm_total"    (unbox rejected-norm-b))
-                    ("rejected_tenant_total"  (unbox rejected-tenant-b))
-                    ("rejected_qsbr_total"    (unbox rejected-qsbr-b))))))))
+              (with-owned-mutex-wait mu
+                (hash ("active_bank"            (unbox bank-b))
+                      ("base_weight_generation" (unbox base-gen-b))
+                      ("active_deltas"          (hash-length active-ht))
+                      ("retired_pending"        (hash-length retired-ht))
+                      ("reclaimed_total"        (unbox reclaimed-b))
+                      ("rejected_norm_total"    (unbox rejected-norm-b))
+                      ("rejected_tenant_total"  (unbox rejected-tenant-b))
+                      ("rejected_qsbr_total"    (unbox rejected-qsbr-b)))))))))

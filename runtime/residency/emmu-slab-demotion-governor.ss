@@ -22,6 +22,7 @@
 ;;;     `qsbr_slab_strict_reclaim` and `quantized-delta-strata.ss`).
 
 (import :clan/poo/object
+        :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/emmu/async-overlap-orchestrator
         :tao3k/kontinuum/runtime/residency/emmu-slab-quant-codecs)
 
@@ -141,10 +142,20 @@
           (recl-cnt-b   (box 0))
           (recl-byt-b   (box 0))
           (dem-cnt-b    (box 0))
+          (max-safe-b   (box -1))
+          (max-ret-b    (box -1))
+          (rej-ep-b     (box 0))
           (mtx          (make-mutex 'emmu-slab-demotion)))
       (def (with-lock thunk)
-        (mutex-lock! mtx)
-        (unwind-protect (thunk) (mutex-unlock! mtx)))
+        (with-owned-mutex-wait mtx (thunk)))
+      (def (f32vec-all-finite? (v : :f32vector)) => :boolean
+        (let ((n (f32vector-length v)))
+          (let lp ((i 0))
+            (cond ((fx>= i n) #t)
+                  ((flfinite? (f32vector-ref v i)) (lp (fx+ i 1)))
+                  (else #f)))))
+      (def (valid-retire-epoch? (rep : :integer)) => :boolean
+        (and (>= rep 0) (>= rep (unbox max-safe-b))))
       (def (retired-bytes-sum)
         (let lp ((xs (unbox retired-b)) (acc 0))
           (if (null? xs) acc (lp (cdr xs) (+ acc (vector-ref (car xs) 2))))))
@@ -167,6 +178,8 @@
         (let* ((old-tier (unbox tier-b))
                (old-tot  (if override-bytes override-bytes (+ (unbox act-pay-b) (unbox act-scl-b))))
                (old-box  (box (if clear-payload? #f (unbox slab-b)))))
+          (when (> rep (unbox max-ret-b))
+            (set-box! max-ret-b rep))
           (set-box! retired-b (cons (vector old-tier rep old-tot old-box) (unbox retired-b)))))
       (def (logical-mixed-payload hot warm)
         ;; Both K and V: `hot * bt * hd * 1 + warm * bt * (hd / 2)` times 2.
@@ -221,7 +234,10 @@
                 ("reclaimed_slabs_total"  (unbox recl-cnt-b))
                 ("reclaimed_bytes_total"  (unbox recl-byt-b))
                 ("seqlock_migrations_total" (unbox seql-mig-b))
-                ("demotions_total"        (unbox dem-cnt-b)))))
+                ("demotions_total"        (unbox dem-cnt-b))
+                ("max_gpu_safe_epoch"     (unbox max-safe-b))
+                ("max_retire_epoch"       (unbox max-ret-b))
+                ("rejected_epoch_total"   (unbox rej-ep-b)))))
       (.o (:: @ [EmmuSlabDemotionGovernorProto.])
           n-kv-heads: nkvh
           n-blocks:   nblks
@@ -261,6 +277,9 @@
                     (cond
                      ((not (memq target-tier '(fp32 fp16 int8 mixed-q4)))
                       (values #f 'unknown-slab-tier (snapshot-unlocked)))
+                     ((not (valid-retire-epoch? retire-epoch))
+                      (set-box! rej-ep-b (+ (unbox rej-ep-b) 1))
+                      (values #f 'retire-epoch-regression-denied (snapshot-unlocked)))
                      ((eq? cur-tier target-tier)
                       (values #t 'already-at-tier (snapshot-unlocked)))
                      ((not (slab-can-demote? cur-tier target-tier))
@@ -387,32 +406,42 @@
                      (else
                       (values #f 'unsupported-transition (snapshot-unlocked))))))))
           .reclaim-retired!:
-            ;; Strict `<` GPU QSBR drain: releases retired slab iff `retire_epoch < gpu_safe_epoch`.
+            ;; Strict `<` GPU QSBR drain: releases retired slab iff `retire_epoch < gpu_safe_epoch`
+            ;; with monotone `max-gpu-safe-epoch` tracking (negative epochs reclaim 0 slabs).
             (lambda ((gpu-safe-epoch : :integer))
               (with-lock
                 (lambda ()
-                  (let lp ((xs (unbox retired-b)) (keep '()) (rcnt 0) (rbyt 0) (bcnt 0))
-                    (if (null? xs)
-                      (begin
-                        (set-box! retired-b (reverse keep))
-                        (set-box! recl-cnt-b (+ (unbox recl-cnt-b) rcnt))
-                        (set-box! recl-byt-b (+ (unbox recl-byt-b) rbyt))
-                        (let ((snap (snapshot-unlocked)))
-                          (hash-put! snap "reclaimed_slabs" rcnt)
-                          (hash-put! snap "reclaimed_bytes" rbyt)
-                          (hash-put! snap "qsbr_blocked_slabs" bcnt)
-                          (hash-put! snap "gpu_safe_epoch" gpu-safe-epoch)
-                          snap))
-                      (let* ((ent  (car xs))
-                             (rep  (vector-ref ent 1))
-                             (ebyt (vector-ref ent 2))
-                             (pbox (vector-ref ent 3)))
-                        (if (< rep gpu-safe-epoch)
-                          (begin
-                            ;; Drop strong vector reference immediately for GC reclamation.
-                            (set-box! pbox #f)
-                            (lp (cdr xs) keep (+ rcnt 1) (+ rbyt ebyt) bcnt))
-                          (lp (cdr xs) (cons ent keep) rcnt rbyt (+ bcnt 1)))))))))
+                  (let* ((regressed? (or (< gpu-safe-epoch 0)
+                                         (< gpu-safe-epoch (unbox max-safe-b))))
+                         (eff-safe   (if (< gpu-safe-epoch 0)
+                                       -1
+                                       (max gpu-safe-epoch (unbox max-safe-b)))))
+                    (when (> eff-safe (unbox max-safe-b))
+                      (set-box! max-safe-b eff-safe))
+                    (let lp ((xs (unbox retired-b)) (keep '()) (rcnt 0) (rbyt 0) (bcnt 0))
+                      (if (null? xs)
+                        (begin
+                          (set-box! retired-b (reverse keep))
+                          (set-box! recl-cnt-b (+ (unbox recl-cnt-b) rcnt))
+                          (set-box! recl-byt-b (+ (unbox recl-byt-b) rbyt))
+                          (let ((snap (snapshot-unlocked)))
+                            (hash-put! snap "reclaimed_slabs" rcnt)
+                            (hash-put! snap "reclaimed_bytes" rbyt)
+                            (hash-put! snap "qsbr_blocked_slabs" bcnt)
+                            (hash-put! snap "gpu_safe_epoch" gpu-safe-epoch)
+                            (hash-put! snap "effective_gpu_safe_epoch" eff-safe)
+                            (hash-put! snap "epoch_regression_clamped" regressed?)
+                            snap))
+                        (let* ((ent  (car xs))
+                               (rep  (vector-ref ent 1))
+                               (ebyt (vector-ref ent 2))
+                               (pbox (vector-ref ent 3)))
+                          (if (and (>= gpu-safe-epoch 0) (< rep eff-safe))
+                            (begin
+                              ;; Drop strong vector reference immediately for GC reclamation.
+                              (set-box! pbox #f)
+                              (lp (cdr xs) keep (+ rcnt 1) (+ rbyt ebyt) bcnt))
+                            (lp (cdr xs) (cons ent keep) rcnt rbyt (+ bcnt 1))))))))))
           .migrate-block-tier!:
             ;; Live per-block ADR-0104 C11 Seqlock migration (`Q4_WARM <-> Q8_HOT`) on `'mixed-q4`.
             (lambda ((kh : :fixnum) (blk : :fixnum) (wdom : :fixnum) (tgt-u8 : :fixnum))
@@ -451,22 +480,29 @@
                      k-min-u16: (new-kmin #f) k-max-u16: (new-kmax #f))
               (with-lock
                 (lambda ()
-                  (if (not (and (= (f32vector-length new-k-f32) per-side-elems)
-                                (= (f32vector-length new-v-f32) per-side-elems)))
-                    (values #f 'slab-length-mismatch (snapshot-unlocked))
-                    (begin
-                      (retire-current! retire-epoch)
-                      (set-box! tier-b 'fp32)
-                      (set-box! slab-b (hash ("tier" 'fp32) ("k_f32" new-k-f32) ("v_f32" new-v-f32)))
-                      (set-box! act-pay-b (* total-elems 4))
-                      (set-box! act-scl-b 0)
-                      (set-box! backing-b (* total-elems 4))
-                      (set-box! hot-blks-b (* nkvh nblks))
-                      (set-box! warm-blks-b 0)
-                      (set-box! kmin-b new-kmin)
-                      (set-box! kmax-b new-kmax)
-                      (set-box! last-scr-b 0)
-                      (note-peak! 0)
-                      (values #t 'reset-to-fp32 (snapshot-unlocked)))))))
+                  (cond
+                   ((not (and (= (f32vector-length new-k-f32) per-side-elems)
+                              (= (f32vector-length new-v-f32) per-side-elems)))
+                    (values #f 'slab-length-mismatch (snapshot-unlocked)))
+                   ((not (valid-retire-epoch? retire-epoch))
+                    (set-box! rej-ep-b (+ (unbox rej-ep-b) 1))
+                    (values #f 'retire-epoch-regression-denied (snapshot-unlocked)))
+                   ((not (and (f32vec-all-finite? new-k-f32)
+                              (f32vec-all-finite? new-v-f32)))
+                    (values #f 'non-finite-slab (snapshot-unlocked)))
+                   (else
+                    (retire-current! retire-epoch)
+                    (set-box! tier-b 'fp32)
+                    (set-box! slab-b (hash ("tier" 'fp32) ("k_f32" new-k-f32) ("v_f32" new-v-f32)))
+                    (set-box! act-pay-b (* total-elems 4))
+                    (set-box! act-scl-b 0)
+                    (set-box! backing-b (* total-elems 4))
+                    (set-box! hot-blks-b (* nkvh nblks))
+                    (set-box! warm-blks-b 0)
+                    (set-box! kmin-b new-kmin)
+                    (set-box! kmax-b new-kmax)
+                    (set-box! last-scr-b 0)
+                    (note-peak! 0)
+                    (values #t 'reset-to-fp32 (snapshot-unlocked)))))))
           .telemetry-snapshot:
             (lambda () (with-lock snapshot-unlocked))))))

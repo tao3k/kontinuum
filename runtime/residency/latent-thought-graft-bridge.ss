@@ -28,6 +28,7 @@
 ;;;      `0-ULP` identity when `alpha == 0.0`.
 
 (import (only-in :std/os/pid getpid)
+        :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+ fnv64-u8vector-range)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u8-put-u32-le! u8-ref-u32-le u8-put-u64-le! u8-ref-u64-le f32vector-copy)
@@ -64,6 +65,7 @@
 (def +kltc-trailer-bytes+  8)
 (def +kltc-overhead-bytes+ 64)
 (def +kltc-max-thoughts+   64)
+(def +kltc-max-bytes+      (* 16 1024 1024))
 (def +u64-limit+           #x10000000000000000)
 
 (defstruct latent-graft-adapter
@@ -358,17 +360,12 @@
                         (f32vector-set! out-f32 i (f32-bits->flonum bits))
                         (lp (fx+ i 1)))))))))))))))
 
-(def %ltgb-tmp-mu (make-mutex 'kont-ltgb-capsule-tmp))
-(def %ltgb-tmp-seq 0)
+(def %ltgb-tmp-seq-b (make-atomic-fxbox 0))
 
 ;; Atomic cross-PID & cross-thread binary capsule write via PID+seq temp + rename (`path-expand`).
 (def (save-latent-capsule-bin! (path : :string) (bv : :u8vector))
   (let* ((dest (path-expand path))
-         (seq  (begin (mutex-lock! %ltgb-tmp-mu)
-                      (let ((n (+ %ltgb-tmp-seq 1)))
-                        (set! %ltgb-tmp-seq n)
-                        (mutex-unlock! %ltgb-tmp-mu)
-                        n)))
+         (seq  (fx+ 1 (atomic-fxbox-fetch-add! %ltgb-tmp-seq-b 1 'acquire-release)))
          (tmp  (string-append dest ".ltgb." (number->string (##os-getpid)) "." (number->string seq) ".tmp"))
          (len  (u8vector-length bv))
          (ok?  #f))
@@ -385,20 +382,27 @@
           (with-catch (lambda (_) #f)
             (lambda () (when (file-exists? tmp) (delete-file tmp)))))))))
 
-;; Cross-PID binary capsule read & double-seal verify (`404` if missing).
+;; Cross-PID binary capsule read & double-seal verify (`404` if missing, `413` if oversized).
 (def (load-latent-capsule-bin! (path : :string) expected-domain expected-src-model
                                expected-dst-model expected-policy-seal)
   (let ((dest (path-expand path)))
-    (if (not (file-exists? dest))
-      (values #f 404 (hash ("error" "capsule-file-not-found") ("path" dest)))
-      (let* ((sz (file-info-size (file-info dest)))
-             (bv (make-u8vector sz 0))
-             (rd (call-with-input-file dest
-                   (lambda (port) (read-subu8vector bv 0 sz port)))))
-        (if (not (= rd sz))
-          (values #f 400 (hash ("error" "short-capsule-read")))
-          (unpack-latent-capsule-u8
-            bv expected-domain expected-src-model expected-dst-model expected-policy-seal))))))
+    (with-catch
+      (lambda (_) (values #f 404 (hash ("error" "capsule-file-not-found") ("path" dest))))
+      (lambda ()
+        (if (not (file-exists? dest))
+          (values #f 404 (hash ("error" "capsule-file-not-found") ("path" dest)))
+          (let ((sz (file-info-size (file-info dest))))
+            (if (> sz +kltc-max-bytes+)
+              (values #f 413 (hash ("error" "capsule-file-too-large")
+                                   ("size_bytes" sz)
+                                   ("max_bytes" +kltc-max-bytes+)))
+              (let* ((bv (make-u8vector sz 0))
+                     (rd (call-with-input-file dest
+                           (lambda (port) (read-subu8vector bv 0 sz port)))))
+                (if (not (= rd sz))
+                  (values #f 400 (hash ("error" "short-capsule-read")))
+                  (unpack-latent-capsule-u8
+                    bv expected-domain expected-src-model expected-dst-model expected-policy-seal))))))))))
 
 ;; Atomic two-stage rank-r cross-model latent projection & gated residual graft:
 ;;   `h_out[t] = h_base[t] + alpha * gate(U_dst * diag(s) * (V_src^T * norm(x[t])), max_norm)`
@@ -427,6 +431,10 @@
     (cond
      ((not (verify-latent-graft-adapter-seal adp))
       (values #f 422 (hash ("error" "adapter-seal-tampered") ("mutated" #f))))
+     ((not (= (gdn-fnv64-f32vector +fnv64-offset+ (latent-capsule-rec-payload-f32 cap))
+              (latent-capsule-rec-payload-fnv64 cap)))
+      ;; Re-verify inner payload seal before grafting to block post-unpack in-memory tampering (`RT-81`).
+      (values #f 422 (hash ("error" "capsule-payload-seal-tampered") ("mutated" #f))))
      ((or (not (%valid-u64-domain? req-domain))
           (not (%non-empty-str? req-policy-seal)))
       (values #f 400 (hash ("error" "invalid-request-domain-or-policy") ("mutated" #f))))

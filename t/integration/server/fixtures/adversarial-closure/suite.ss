@@ -73,9 +73,16 @@
       (case-file "t/integration/server/fixtures/adversarial-closure/cases/single-machine-dual-track-residency.ss")
       (suite-export single-machine-dual-track-residency-test))
     (fixture "lazy-expert-hot-reload-and-single-active-switch"
-      (requirement "REQ-DELC-27")
+      (requirement "REQ-DELC-28")
       (domain "emmu-kv/lazy-expert-hot-reload, emmu-kv/lazy-model-extents, emmu-kv/layer-slice-extents, emmu-kv/moe-strata-engine, residency/expert-mixin, residency/stratum-lazy-loader, residency-guard/single-active-track-switcher, kv-tiering-plane/moe-strata-cache, http-plane/single-machine-residency-bootstrap")
       (lean-proof "dev/proofs/lean/LazyExpertHotReloadAndSingleActiveSwitchSafety.lean")
       (quint-spec "dev/proofs/quint/lazy_expert_hot_reload_and_single_active_switch_spec.qnt")
       (case-file "t/integration/server/fixtures/adversarial-closure/cases/lazy-expert-hot-reload-and-single-active-switch.ss")
-      (suite-export lazy-expert-hot-reload-and-single-active-switch-test))))
+      (suite-export lazy-expert-hot-reload-and-single-active-switch-test))
+    (fixture "residency-low-memory-substrate"
+      (requirement "REQ-DELC-30")
+      (domain "residency/emmu-slab-demotion-governor, residency/policy-metal-async-bridge, residency/cadence-orchestrator, residency/quantized-delta-strata, residency/peft-adapter-bundle, residency/delta-strata-safetensors, residency/latent-thought-graft-bridge, residency/cluster-overclock-planner")
+      (lean-proof "dev/proofs/lean/ResidencyLowMemorySubstrateSafety.lean")
+      (quint-spec "dev/proofs/quint/residency_low_memory_substrate_spec.qnt")
+      (case-file "t/integration/server/fixtures/adversarial-closure/cases/residency-low-memory-substrate.ss")
+      (suite-export residency-low-memory-substrate-test))))

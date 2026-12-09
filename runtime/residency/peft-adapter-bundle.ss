@@ -23,6 +23,7 @@
 
 (import :std/encoding/json
         :std/misc/ports
+        :std/sync/atomic
         :clan/poo/object
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-u8vector)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-ref-u64-le u8-put-u64-le!)
@@ -340,16 +341,17 @@
       (%peft-write-atomic! st-path (lambda (p) (write-subu8vector out 0 (u8vector-length out) p)))
       (values cfg-path st-path (u8vector-length out)))))
 
-(def %peft-atomic-seq-mu (make-mutex 'peft-atomic-write-seq))
-(def %peft-atomic-seq 0)
+(def %peft-atomic-seq-b (make-atomic-fxbox 0))
+
+(def (%peft-f32vec-all-finite? (v : :f32vector)) => :boolean
+  (let ((n (f32vector-length v)))
+    (let lp ((i 0))
+      (cond ((fx>= i n) #t)
+            ((flfinite? (f32vector-ref v i)) (lp (fx+ i 1)))
+            (else #f)))))
 
 (def (%peft-write-atomic! (path : :string) writer) => :void
-  (let* ((seq (begin
-                (mutex-lock! %peft-atomic-seq-mu)
-                (try
-                  (set! %peft-atomic-seq (fx+ %peft-atomic-seq 1))
-                  %peft-atomic-seq
-                  (finally (mutex-unlock! %peft-atomic-seq-mu)))))
+  (let* ((seq (fx+ 1 (atomic-fxbox-fetch-add! %peft-atomic-seq-b 1 'acquire-release)))
          (tmp (string-append path ".peft." (number->string (##os-getpid)) "."
                              (number->string seq) ".tmp"))
          (renamed? #f))
@@ -388,6 +390,7 @@
              (buf  (read-file-u8vector st-path))
              (flen (u8vector-length buf)))
         (cond
+         ((not (and (integer? domain-tag) (> domain-tag 0))) (values #f 'invalid-domain-tag))
          ((not (hash-table? cfg)) (values #f 'invalid-adapter-config))
          ((< flen 8) (values #f 'truncated-header-len))
          (else
@@ -400,108 +403,121 @@
                   (values #f 'invalid-json-header)
                   (let* ((meta   (hash-get hdr "__metadata__"))
                          (drank  (or (hash-get cfg "r") 8))
-                         (dalpha (exact->inexact (or (hash-get cfg "lora_alpha") drank)))
+                         (raw-a  (or (hash-get cfg "lora_alpha") drank))
+                         (dalpha (and (number? raw-a) (exact->inexact raw-a)))
                          (apat   (hash-get cfg "alpha_pattern"))
                          (rpat   (hash-get cfg "rank_pattern"))
                          (pairs  (make-hash-table))
                          (plen   (- flen (+ 8 hlen))))
-                    (for-each
-                      (lambda (k)
-                        (unless (equal? k "__metadata__")
-                          (let-values (((pfx kind lyr tmod) (parse-peft-lora-key k)))
-                            (when pfx
-                              (let ((rec (or (hash-get pairs pfx) (vector #f #f lyr tmod))))
-                                (if (eq? kind 'A)
-                                  (vector-set! rec 0 (hash-get hdr k))
-                                  (vector-set! rec 1 (hash-get hdr k)))
-                                (hash-put! pairs pfx rec))))))
-                      (hash-keys hdr))
-                    (let ((pfxs (%sort-by (hash-keys pairs) string<?))
-                          (lyr-sums (make-hash-table)))
-                      (if (null? pfxs)
-                        (values #f 'missing-lora-tensors)
-                        (let lp ((xs pfxs) (acc '()))
-                          (if (null? xs)
-                            (values #t
-                                    (make-peft-adapter-bundle
-                                      bid domain-tag (reverse acc)
-                                      default-rank: drank
-                                      default-alpha: dalpha
-                                      total-bytes: flen))
-                            (let* ((pfx  (car xs))
-                                   (rec  (hash-get pairs pfx))
-                                   (ae   (vector-ref rec 0))
-                                   (be   (vector-ref rec 1))
-                                   (lyr  (vector-ref rec 2))
-                                   (tmod (vector-ref rec 3))
-                                   (tmod-s (symbol->string tmod)))
-                              (if (not (and (hash-table? ae) (hash-table? be)))
-                                (values #f 'unpaired-lora-tensor)
-                                (let* ((adt  (hash-get ae "dtype"))
-                                       (bdt  (hash-get be "dtype"))
-                                       (aesz (and (string? adt) (%dtype-elem-bytes adt)))
-                                       (besz (and (string? bdt) (%dtype-elem-bytes bdt)))
-                                       (ashp (hash-get ae "shape"))
-                                       (bshp (hash-get be "shape"))
-                                       (aoff (hash-get ae "data_offsets"))
-                                       (boff (hash-get be "data_offsets")))
-                                  (if (not (and aesz besz
-                                                (list? ashp) (= (length ashp) 2)
-                                                (list? bshp) (= (length bshp) 2)
-                                                (list? aoff) (= (length aoff) 2)
-                                                (list? boff) (= (length boff) 2)))
-                                    (values #f 'invalid-tensor-descriptor)
-                                    (let* ((rank  (car ashp)) (d-in (cadr ashp))
-                                           (d-out (car bshp)) (rb   (cadr bshp))
-                                           (exp-r (%resolve-pattern-number rpat pfx tmod-s #f))
-                                           (a0 (car aoff)) (a1 (cadr aoff))
-                                           (b0 (car boff)) (b1 (cadr boff)))
-                                      (if (not (and (> rank 0) (> d-in 0) (> d-out 0) (= rank rb)
-                                                    (or (not exp-r) (= rank exp-r))
-                                                    (<= 0 a0) (<= a0 a1) (<= a1 plen)
-                                                    (<= 0 b0) (<= b0 b1) (<= b1 plen)
-                                                    (= (- a1 a0) (* rank d-in aesz))
-                                                    (= (- b1 b0) (* d-out rank besz))))
-                                        (values #f 'shape-or-offset-mismatch)
-                                        (let* ((af   (%decode-tensor-any-f32 buf (+ 8 hlen a0) (* rank d-in) adt))
-                                               (bf   (%decode-tensor-any-f32 buf (+ 8 hlen b0) (* d-out rank) bdt))
-                                               (alp  (exact->inexact (%resolve-pattern-number apat pfx tmod-s dalpha)))
-                                               (sc   (fl/ alp (exact->inexact rank)))
-                                               (mrol (and (hash-table? meta)
-                                                          (hash-get meta (string-append "role:" pfx))))
-                                               (rsym (and (string? mrol) (string->symbol mrol)))
-                                               (rol  (if (and rsym (delta-role-valid? rsym)) rsym role-def))
-                                               (meas (compute-delta-frobenius-norm-bps af bf sc))
-                                               (mnb-s (and (hash-table? meta)
-                                                           (hash-get meta (string-append "norm_bps:" pfx))))
-                                               (mnb  (or (and (string? mnb-s) (string->number mnb-s)) 0))
-                                               (eff  (max meas (inexact->exact (floor mnb))))
-                                               (lsum (+ (or (hash-get lyr-sums lyr) 0) eff))
-                                               (did  (string->symbol
-                                                       (string-append (symbol->string bid) ":" pfx))))
-                                          (if (and layer-cap (> lsum layer-cap))
-                                            (values #f 'layer-norm-cap-exceeded)
-                                            (begin
-                                              (hash-put! lyr-sums lyr lsum)
-                                              (lp (cdr xs)
-                                                  (cons (make-delta-stratum
-                                                          did rol rank d-in d-out
-                                                          scale-bps: (inexact->exact (flround (fl* (flabs sc) 10000.0)))
-                                                          scale-f32: sc
-                                                          alpha: alp
-                                                          norm-bps: eff
-                                                          domain-tag: domain-tag
-                                                          layer: lyr
-                                                          target-module: tmod
-                                                          dtype: (%dtype-symbol adt)
-                                                          storage-bytes: (+ (- a1 a0) (- b1 b0))
-                                                          a-f32: af
-                                                          b-f32: bf)
-                                                        acc))))))))))))))))))))))))))
+                    (if (not (and (integer? drank) (> drank 0)
+                                  (flonum? dalpha) (flfinite? dalpha) (fl>= dalpha 0.0)))
+                      (values #f 'invalid-adapter-config)
+                      (begin
+                        (for-each
+                          (lambda (k)
+                            (unless (equal? k "__metadata__")
+                              (let-values (((pfx kind lyr tmod) (parse-peft-lora-key k)))
+                                (when pfx
+                                  (let ((rec (or (hash-get pairs pfx) (vector #f #f lyr tmod))))
+                                    (if (eq? kind 'A)
+                                      (vector-set! rec 0 (hash-get hdr k))
+                                      (vector-set! rec 1 (hash-get hdr k)))
+                                    (hash-put! pairs pfx rec))))))
+                          (hash-keys hdr))
+                        (let ((pfxs (%sort-by (hash-keys pairs) string<?))
+                              (lyr-sums (make-hash-table)))
+                          (if (null? pfxs)
+                            (values #f 'missing-lora-tensors)
+                            (let lp ((xs pfxs) (acc '()))
+                              (if (null? xs)
+                                (values #t
+                                        (make-peft-adapter-bundle
+                                          bid domain-tag (reverse acc)
+                                          default-rank: drank
+                                          default-alpha: dalpha
+                                          total-bytes: flen))
+                                (let* ((pfx  (car xs))
+                                       (rec  (hash-get pairs pfx))
+                                       (ae   (vector-ref rec 0))
+                                       (be   (vector-ref rec 1))
+                                       (lyr  (vector-ref rec 2))
+                                       (tmod (vector-ref rec 3))
+                                       (tmod-s (symbol->string tmod)))
+                                  (if (not (and (hash-table? ae) (hash-table? be)))
+                                    (values #f 'unpaired-lora-tensor)
+                                    (let* ((adt  (hash-get ae "dtype"))
+                                           (bdt  (hash-get be "dtype"))
+                                           (aesz (and (string? adt) (%dtype-elem-bytes adt)))
+                                           (besz (and (string? bdt) (%dtype-elem-bytes bdt)))
+                                           (ashp (hash-get ae "shape"))
+                                           (bshp (hash-get be "shape"))
+                                           (aoff (hash-get ae "data_offsets"))
+                                           (boff (hash-get be "data_offsets")))
+                                      (if (not (and aesz besz
+                                                    (list? ashp) (= (length ashp) 2)
+                                                    (list? bshp) (= (length bshp) 2)
+                                                    (list? aoff) (= (length aoff) 2)
+                                                    (list? boff) (= (length boff) 2)))
+                                        (values #f 'invalid-tensor-descriptor)
+                                        (let* ((rank  (car ashp)) (d-in (cadr ashp))
+                                               (d-out (car bshp)) (rb   (cadr bshp))
+                                               (exp-r (%resolve-pattern-number rpat pfx tmod-s #f))
+                                               (a0 (car aoff)) (a1 (cadr aoff))
+                                               (b0 (car boff)) (b1 (cadr boff)))
+                                          (if (not (and (> rank 0) (> d-in 0) (> d-out 0) (= rank rb)
+                                                        (or (not exp-r) (= rank exp-r))
+                                                        (<= 0 a0) (<= a0 a1) (<= a1 plen)
+                                                        (<= 0 b0) (<= b0 b1) (<= b1 plen)
+                                                        (= (- a1 a0) (* rank d-in aesz))
+                                                        (= (- b1 b0) (* d-out rank besz))))
+                                            (values #f 'shape-or-offset-mismatch)
+                                            (let* ((af   (%decode-tensor-any-f32 buf (+ 8 hlen a0) (* rank d-in) adt))
+                                                   (bf   (%decode-tensor-any-f32 buf (+ 8 hlen b0) (* d-out rank) bdt))
+                                                   (raw-p (%resolve-pattern-number apat pfx tmod-s dalpha))
+                                                   (alp  (and (number? raw-p) (exact->inexact raw-p)))
+                                                   (sc   (and (flonum? alp) (fl/ alp (exact->inexact rank)))))
+                                              (cond
+                                               ((or (not (%peft-f32vec-all-finite? af))
+                                                    (not (%peft-f32vec-all-finite? bf)))
+                                                (values #f 'non-finite-weight))
+                                               ((not (and (flonum? alp) (flfinite? alp) (fl>= alp 0.0)
+                                                          (flonum? sc) (flfinite? sc)))
+                                                (values #f 'invalid-adapter-config))
+                                               (else
+                                                (let* ((mrol (and (hash-table? meta)
+                                                                  (hash-get meta (string-append "role:" pfx))))
+                                                       (rsym (and (string? mrol) (string->symbol mrol)))
+                                                       (rol  (if (and rsym (delta-role-valid? rsym)) rsym role-def))
+                                                       (meas (compute-delta-frobenius-norm-bps af bf sc))
+                                                       (mnb-s (and (hash-table? meta)
+                                                                   (hash-get meta (string-append "norm_bps:" pfx))))
+                                                       (mnb  (or (and (string? mnb-s) (string->number mnb-s)) 0))
+                                                       (eff  (max meas (max 0 (inexact->exact (floor mnb)))))
+                                                       (lsum (+ (or (hash-get lyr-sums lyr) 0) eff))
+                                                       (did  (string->symbol
+                                                               (string-append (symbol->string bid) ":" pfx))))
+                                                  (if (and layer-cap (> lsum layer-cap))
+                                                    (values #f 'layer-norm-cap-exceeded)
+                                                    (begin
+                                                      (hash-put! lyr-sums lyr lsum)
+                                                      (lp (cdr xs)
+                                                          (cons (make-delta-stratum
+                                                                  did rol rank d-in d-out
+                                                                  scale-bps: (inexact->exact (flround (fl* (flabs sc) 10000.0)))
+                                                                  scale-f32: sc
+                                                                  alpha: alp
+                                                                  norm-bps: eff
+                                                                  domain-tag: domain-tag
+                                                                  layer: lyr
+                                                                  target-module: tmod
+                                                                  dtype: (%dtype-symbol adt)
+                                                                  storage-bytes: (+ (- a1 a0) (- b1 b0))
+                                                                  a-f32: af
+                                                                  b-f32: bf)
+                                                                acc)))))))))))))))))))))))))))))))
 
-;; All-or-nothing transactional hot-load of a whole multi-layer PEFT package into `reg`.
-;; Proved leak-free in `SparseVocabLoraAndHybridWaveSafety.lean` Thm 9.
-;; Returns `(values #t bundle final-bank)` or `(values #f #f reason-symbol)`.
+;; All-or-nothing transactional hot-load of a whole multi-layer PEFT package into `reg`
+;; via single-lock `.hot-load-batch!` (`RT-79`): ZERO partial leak on any rejection.
 (def (hot-load-peft-adapter-package! reg (dir : :string) (bid : :symbol) (domain-tag : :integer)
                                      role-default: (role-def 'task-skill)
                                      per-layer-norm-cap-bps: (layer-cap #f)
@@ -512,40 +528,18 @@
                                  per-layer-norm-cap-bps: layer-cap)))
     (if (not ok?)
       (values #f #f b-or-rsn)
-      (let* ((deltas (.call b-or-rsn .all-deltas))
-             (cap    (.@ reg norm-cap-bps)))
-        (let-values (((tok? existing) (.call reg .resolve-for-tenant domain-tag '())))
-          (if (not tok?)
-            (values #f #f existing)
-            (let ((cur-norm (let lp ((xs existing) (acc 0))
-                              (if (null? xs) acc (lp (cdr xs) (+ acc (.@ (car xs) norm-bps))))))
-                  (add-norm (.@ b-or-rsn total-norm-bps))
-                  (comp-bad?
-                    (and req-comp?
-                         (let lp ((xs deltas))
-                           (cond ((null? xs) #f)
-                                 ((not (delta-low-rank-compressed?
-                                         (.@ (car xs) rank) (.@ (car xs) d-in) (.@ (car xs) d-out)))
-                                  #t)
-                                 (else (lp (cdr xs))))))))
-              (cond
-               (comp-bad? (values #f #f 'not-low-rank-compressed))
-               ((> (+ cur-norm add-norm) cap) (values #f #f 'norm-cap-exceeded))
-               (else
-                ;; Pre-checks guarantee every `.hot-load!` succeeds atomically with zero partial leak.
-                (let lp ((xs deltas) (last-bk 0))
-                  (if (null? xs)
-                    (let ((sealed (make-peft-adapter-bundle
-                                    bid domain-tag deltas
-                                    default-rank: (.@ b-or-rsn default-rank)
-                                    default-alpha: (.@ b-or-rsn default-alpha)
-                                    total-bytes: (.@ b-or-rsn total-bytes)
-                                    active-bank: last-bk)))
-                      (values #t sealed last-bk))
-                    (let-values (((lok? bk) (.call reg .hot-load! (car xs))))
-                      (if (not lok?)
-                        (values #f #f bk)
-                        (lp (cdr xs) bk))))))))))))))
+      (let ((deltas (.call b-or-rsn .all-deltas)))
+        (let-values (((lok? bk-or-rsn) (.call reg .hot-load-batch! deltas req-comp?)))
+          (if (not lok?)
+            (values #f #f bk-or-rsn)
+            (values #t
+                    (make-peft-adapter-bundle
+                      bid domain-tag deltas
+                      default-rank: (.@ b-or-rsn default-rank)
+                      default-alpha: (.@ b-or-rsn default-alpha)
+                      total-bytes: (.@ b-or-rsn total-bytes)
+                      active-bank: bk-or-rsn)
+                    bk-or-rsn)))))))
 
 ;; Candidate-indexed sparse `lm_head` LoRA residual update (`ADR-0093` x `ADR-0099`):
 ;;   out-cand[row-idx, i] += scale * dot(B[cand-ids[i], 0..r), A * x[row-idx, 0..d_in))
@@ -686,9 +680,12 @@
   (and (%peft-exact-keys? e %peft-manifest-delta-keys)
        (string? (hash-get e "id")) (string? (hash-get e "role"))
        (string? (hash-get e "dtype")) (string? (hash-get e "target_module"))
-       (exact-integer? (hash-get e "layer")) (exact-integer? (hash-get e "rank"))
-       (exact-integer? (hash-get e "d_in")) (exact-integer? (hash-get e "d_out"))
-       (exact-integer? (hash-get e "scale_bps")) (exact-integer? (hash-get e "norm_bps"))))
+       (exact-integer? (hash-get e "layer"))
+       (exact-integer? (hash-get e "rank")) (> (hash-get e "rank") 0)
+       (exact-integer? (hash-get e "d_in")) (> (hash-get e "d_in") 0)
+       (exact-integer? (hash-get e "d_out")) (> (hash-get e "d_out") 0)
+       (exact-integer? (hash-get e "scale_bps")) (>= (hash-get e "scale_bps") 0)
+       (exact-integer? (hash-get e "norm_bps")) (>= (hash-get e "norm_bps") 0)))
 
 (def (%peft-canonical-delta-json e) => :string
   (string-append
@@ -734,12 +731,15 @@
        ((not (%peft-exact-keys? m %peft-manifest-top-keys))
         (values #f 'unexpected-key))
        ((not (and (string? (hash-get m "bundle_id"))
-                  (exact-integer? (hash-get m "domain_tag"))
-                  (exact-integer? (hash-get m "active_bank"))
-                  (exact-integer? (hash-get m "epoch"))
-                  (exact-integer? (hash-get m "total_norm_bps"))
+                  (exact-integer? (hash-get m "domain_tag")) (> (hash-get m "domain_tag") 0)
+                  (exact-integer? (hash-get m "active_bank")) (>= (hash-get m "active_bank") 0)
+                  (exact-integer? (hash-get m "epoch")) (>= (hash-get m "epoch") 0)
+                  (exact-integer? (hash-get m "total_norm_bps")) (>= (hash-get m "total_norm_bps") 0)
                   (list? (hash-get m "deltas"))
-                  (andmap %peft-valid-delta-entry? (hash-get m "deltas"))))
+                  (andmap %peft-valid-delta-entry? (hash-get m "deltas"))
+                  (= (hash-get m "total_norm_bps")
+                     (let lp ((xs (hash-get m "deltas")) (s 0))
+                       (if (null? xs) s (lp (cdr xs) (+ s (hash-get (car xs) "norm_bps"))))))))
         (values #f 'invalid-manifest))
        (else
         (let ((exp (with-catch (lambda (_) #f)

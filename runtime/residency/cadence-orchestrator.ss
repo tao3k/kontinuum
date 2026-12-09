@@ -19,6 +19,8 @@
 
 (import (only-in :clan/poo/object .def .o .@ .call .mix)
         :std/sync/atomic
+        :std/sync/channel
+        :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/runtime/residency/stratum-lazy-loader
         :tao3k/kontinuum/runtime/residency/host-load-balancer
@@ -73,53 +75,66 @@
   governor: #f
   stages-b: #f
   event-seq-b: #f
+  closed-b: #f
   mu: #f
+
+  .closed?:
+    (lambda ()
+      (not (fx= (atomic-fxbox-ref (.@ self closed-b) (memory-order acquire)) 0)))
 
   .register-stage!:
     (lambda (stage)
-      (let ((m (.@ self mu)))
-        (mutex-lock! m)
-        (set-box! (.@ self stages-b)
-                  (append (unbox (.@ self stages-b)) (list stage)))
-        (mutex-unlock! m)
-        stage))
+      (if (.call self .closed?)
+        #f
+        (let ((m (.@ self mu))
+              (sn (:- (.@ stage name) :symbol)))
+          (with-owned-mutex-wait m
+            (if (.call self .closed?)
+              #f
+              (let ((kept (filter (lambda (st) (not (eq? (:- (.@ st name) :symbol) sn)))
+                                  (unbox (.@ self stages-b)))))
+                (set-box! (.@ self stages-b) (append kept (list stage)))
+                stage))))))
 
   .unregister-stage!:
     (lambda ((stage-name : :symbol))
       (let ((m (.@ self mu)))
-        (mutex-lock! m)
-        (set-box! (.@ self stages-b)
-                  (filter (lambda (st) (not (eq? (:- (.@ st name) :symbol) stage-name)))
-                          (unbox (.@ self stages-b))))
-        (mutex-unlock! m)
-        (void)))
+        (with-owned-mutex-wait m
+          (set-box! (.@ self stages-b)
+                    (filter (lambda (st) (not (eq? (:- (.@ st name) :symbol) stage-name)))
+                            (unbox (.@ self stages-b))))
+          (void))))
 
   .stage-names:
     (lambda ()
-      (map (lambda (st) (:- (.@ st name) :symbol)) (unbox (.@ self stages-b))))
+      (with-owned-mutex-wait (.@ self mu)
+        (map (lambda (st) (:- (.@ st name) :symbol)) (unbox (.@ self stages-b)))))
 
   .find-stage:
     (lambda ((stage-name : :symbol))
-      (let lp ((xs (unbox (.@ self stages-b))))
-        (cond
-         ((null? xs) #f)
-         ((eq? (:- (.@ (car xs) name) :symbol) stage-name) (car xs))
-         (else (lp (cdr xs))))))
+      (with-owned-mutex-wait (.@ self mu)
+        (let lp ((xs (unbox (.@ self stages-b))))
+          (cond
+           ((null? xs) #f)
+           ((eq? (:- (.@ (car xs) name) :symbol) stage-name) (car xs))
+           (else (lp (cdr xs)))))))
 
   ;; Dispatch an arbitrary event context across ALL registered cadence stages in order.
-  ;; Returns an alist `((stage-name . result) ...)` of stages that fired on this event.
+  ;; Fails closed (`'()`) after `.shutdown!`.
   .dispatch-event!:
     (lambda (ctx)
-      (let* ((seq    (fx+ 1 (atomic-fxbox-fetch-add! (.@ self event-seq-b) 1 (memory-order acquire-release))))
-             (stages (unbox (.@ self stages-b)))
-             (fired  '()))
-        (for-each
-          (lambda (st)
-            (when (.call st .should-fire? ctx seq)
-              (let ((res (.call st .on-fire! ctx)))
-                (set! fired (cons (cons (:- (.@ st name) :symbol) res) fired)))))
-          stages)
-        (reverse fired)))
+      (if (.call self .closed?)
+        '()
+        (let* ((seq    (fx+ 1 (atomic-fxbox-fetch-add! (.@ self event-seq-b) 1 (memory-order acquire-release))))
+               (stages (with-owned-mutex-wait (.@ self mu) (unbox (.@ self stages-b))))
+               (fired  '()))
+          (for-each
+            (lambda (st)
+              (when (and (not (.call self .closed?)) (.call st .should-fire? ctx seq))
+                (let ((res (.call st .on-fire! ctx)))
+                  (set! fired (cons (cons (:- (.@ st name) :symbol) res) fired)))))
+            stages)
+          (reverse fired))))
 
   ;; Convenience wave dispatcher building a standard event hash for all active stages.
   .observe-wave!:
@@ -192,18 +207,29 @@
 
   .shutdown!:
     (lambda ()
-      (register-overclock-telemetry-provider! #f)
-      (for-each (lambda (st) (with-catch void (lambda () (.call st .shutdown!))))
-                (reverse (unbox (.@ self stages-b))))
+      (when (fx= (atomic-fxbox-compare-and-swap! (.@ self closed-b) 0 1 (memory-order acquire-release)) 0)
+        (register-overclock-telemetry-provider! #f)
+        (let ((stages (with-owned-mutex-wait (.@ self mu) (unbox (.@ self stages-b)))))
+          (for-each (lambda (st) (with-catch void (lambda () (.call st .shutdown!))))
+                    (reverse stages))))
       (void)))
 
 (def (make-cadence-orchestrator (gov #f) (initial-stages : :list := '()) (wire-metrics? : :boolean := #t))
-  (let* ((sb  (box initial-stages))
+  (let* ((deduped (let lp ((xs initial-stages) (acc '()))
+                    (if (null? xs)
+                      acc
+                      (let* ((st (car xs))
+                             (sn (:- (.@ st name) :symbol))
+                             (kept (filter (lambda (x) (not (eq? (:- (.@ x name) :symbol) sn))) acc)))
+                        (lp (cdr xs) (append kept (list st)))))))
+         (sb  (box deduped))
          (eb  (make-atomic-fxbox 0))
+         (cb  (make-atomic-fxbox 0))
          (m   (make-mutex 'kont-cadence-orch))
          (rt  (.mix (.o governor: gov
                         stages-b: sb
                         event-seq-b: eb
+                        closed-b: cb
                         mu: m)
                     CadenceOrchestratorProto.)))
     (when wire-metrics?
@@ -529,59 +555,40 @@
 ;;; 4. Idempotent Process-Wide Lifecycle Hosting (`FederatedEvolutionShadowSafety.lean` Thm 4)
 ;;; =========================================================================
 
-(def *live-cadence-orchestrator* (box #f))
+(def *live-cadence-lifecycle-mu* (make-mutex 'kont-cadence-lifecycle))
+(def *live-cadence-orchestrator* (make-atomic-box #f))
 (def *live-cadence-unregister-obs!* (box #f))
 (def *live-cadence-stop-async!* (box #f))
 
 (def (live-cadence-orchestrator)
-  (unbox *live-cadence-orchestrator*))
+  (atomic-box-ref *live-cadence-orchestrator* (memory-order acquire)))
 
 ;; Spawn a dedicated off-hot-path control-plane fiber (`INV-ZERO-HOTPATH-CONTROL-STALL`)
-;; so GPU decode waves enqueue `(bs . us)` in <2 us without ever blocking on POO stages,
-;; Darwin VM pressure syscalls, or lane actuators.
+;; over bounded `:std/sync/channel` (ZERO raw mutexes) so GPU decode waves enqueue
+;; `(bs . us)` non-blockingly in <2 us without ever stalling on POO stages or syscalls.
 (def (%spawn-async-wave-observer orch)
-  (let* ((q-mu    (make-mutex 'cadence-obs-q))
-         (q-cv    (make-condition-variable 'cadence-obs-q))
-         (q-b     (box '()))
-         (q-len-b (box 0))
-         (stop-b  (box #f))
+  (let* ((ch     (make-channel 64))
+         (stop-b (make-atomic-fxbox 0))
          (worker
            (spawn/name 'kont-cadence-ctrl
              (lambda ()
                (let lp ()
-                 (mutex-lock! q-mu)
-                 (let wait ()
-                   (when (and (null? (unbox q-b)) (not (unbox stop-b)))
-                     (mutex-unlock! q-mu q-cv)
-                     (mutex-lock! q-mu)
-                     (wait)))
-                 (let ((batch (reverse (unbox q-b)))
-                       (stop? (unbox stop-b)))
-                   (set-box! q-b '())
-                   (set-box! q-len-b 0)
-                   (mutex-unlock! q-mu)
-                   (for-each
-                     (lambda (ev)
+                 (let ((ev (channel-get ch)))
+                   (unless (eof-object? ev)
+                     (when (pair? ev)
                        (with-catch void
                          (lambda () (.call orch .observe-wave! (car ev) (cdr ev)))))
-                     batch)
-                   (unless stop? (lp)))))))
+                     (lp)))))))
          (enqueue!
            (lambda (bs us)
-             (mutex-lock! q-mu)
-             (when (and (not (unbox stop-b)) (fx< (unbox q-len-b) 64))
-               (set-box! q-b (cons (cons bs us) (unbox q-b)))
-               (set-box! q-len-b (fx+ (unbox q-len-b) 1))
-               (condition-variable-signal! q-cv))
-             (mutex-unlock! q-mu)
+             (when (fx= (atomic-fxbox-ref stop-b (memory-order acquire)) 0)
+               (with-catch void (lambda () (channel-try-put ch (cons bs us)))))
              (void)))
          (stop!
            (lambda ()
-             (mutex-lock! q-mu)
-             (set-box! stop-b #t)
-             (condition-variable-broadcast! q-cv)
-             (mutex-unlock! q-mu)
-             (with-catch void (lambda () (thread-join! worker 1.0 #f)))
+             (when (fx= (atomic-fxbox-compare-and-swap! stop-b 0 1 (memory-order acquire-release)) 0)
+               (with-catch void (lambda () (channel-close ch)))
+               (with-catch void (lambda () (thread-join! worker 1.0 #f))))
              (void))))
     (values enqueue! stop!)))
 
@@ -590,32 +597,36 @@
 ;; `register-live-wave-observer!`) while preserving `RUNTIME_IMPORTS_SERVER=0`.
 (def (install-live-cadence-orchestrator! orch (register-wave-obs! #f)
                                          async?: (async? : :boolean := #f))
-  (shutdown-live-cadence-orchestrator!)
-  (set-box! *live-cadence-orchestrator* orch)
-  (register-overclock-telemetry-provider! (lambda () (.call orch .telemetry-snapshot)))
-  (when (procedure? register-wave-obs!)
-    (if async?
-      (let-values (((enqueue! stop!) (%spawn-async-wave-observer orch)))
-        (set-box! *live-cadence-stop-async!* stop!)
-        (register-wave-obs! enqueue!)
-        (set-box! *live-cadence-unregister-obs!* (lambda () (register-wave-obs! #f))))
-      (begin
-        (register-wave-obs! (lambda (bs us) (.call orch .observe-wave! bs us)))
-        (set-box! *live-cadence-unregister-obs!* (lambda () (register-wave-obs! #f))))))
-  orch)
+  (with-owned-mutex-wait *live-cadence-lifecycle-mu*
+    (%shutdown-live-cadence-locked!)
+    (atomic-box-set! *live-cadence-orchestrator* orch (memory-order release))
+    (register-overclock-telemetry-provider! (lambda () (.call orch .telemetry-snapshot)))
+    (when (procedure? register-wave-obs!)
+      (if async?
+        (let-values (((enqueue! stop!) (%spawn-async-wave-observer orch)))
+          (set-box! *live-cadence-stop-async!* stop!)
+          (register-wave-obs! enqueue!)
+          (set-box! *live-cadence-unregister-obs!* (lambda () (register-wave-obs! #f))))
+        (begin
+          (register-wave-obs! (lambda (bs us) (.call orch .observe-wave! bs us)))
+          (set-box! *live-cadence-unregister-obs!* (lambda () (register-wave-obs! #f))))))
+    orch))
 
-;; Strictly idempotent zero-leak teardown (Lean 4 Theorem 4): unregisters wave
-;; observer, stops async control-plane fiber, shuts down all stages in reverse
-;; order, and clears `/metrics` provider.
-(def (shutdown-live-cadence-orchestrator!) => :void
+(def (%shutdown-live-cadence-locked!) => :void
   (let ((unreg (unbox *live-cadence-unregister-obs!*))
         (stop! (unbox *live-cadence-stop-async!*))
-        (orch  (unbox *live-cadence-orchestrator*)))
+        (orch  (atomic-box-swap! *live-cadence-orchestrator* #f (memory-order acquire-release))))
     (set-box! *live-cadence-unregister-obs!* #f)
     (set-box! *live-cadence-stop-async!* #f)
-    (set-box! *live-cadence-orchestrator* #f)
     (when (procedure? unreg) (with-catch void unreg))
     (when (procedure? stop!) (with-catch void stop!))
     (when orch (with-catch void (lambda () (.call orch .shutdown!))))
     (register-overclock-telemetry-provider! #f)
     (void)))
+
+;; Strictly idempotent zero-leak teardown (Lean 4 Theorem 4): unregisters wave
+;; observer, stops async control-plane fiber, shuts down all stages in reverse
+;; order, and clears `/metrics` provider.
+(def (shutdown-live-cadence-orchestrator!) => :void
+  (with-owned-mutex-wait *live-cadence-lifecycle-mu*
+    (%shutdown-live-cadence-locked!)))

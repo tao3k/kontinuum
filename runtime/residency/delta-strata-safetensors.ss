@@ -18,6 +18,7 @@
 
 (import :std/encoding/json
         :std/misc/ports
+        :std/sync/atomic
         :clan/poo/object
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u8-ref-u16-le u8-ref-u64-le u8-put-u16-le! u8-put-u32-le! u8-put-u64-le!)
@@ -193,16 +194,17 @@
     (%st-write-atomic-bytes! path out)
     (u8vector-length out)))
 
-(def %st-atomic-seq-mu (make-mutex 'safetensors-atomic-write-seq))
-(def %st-atomic-seq 0)
+(def %st-atomic-seq-b (make-atomic-fxbox 0))
+
+(def (%st-f32vec-all-finite? (v : :f32vector)) => :boolean
+  (let ((n (f32vector-length v)))
+    (let lp ((i 0))
+      (cond ((fx>= i n) #t)
+            ((flfinite? (f32vector-ref v i)) (lp (fx+ i 1)))
+            (else #f)))))
 
 (def (%st-write-atomic-bytes! (path : :string) (out : :u8vector)) => :void
-  (let* ((seq (begin
-                (mutex-lock! %st-atomic-seq-mu)
-                (try
-                  (set! %st-atomic-seq (fx+ %st-atomic-seq 1))
-                  %st-atomic-seq
-                  (finally (mutex-unlock! %st-atomic-seq-mu)))))
+  (let* ((seq (fx+ 1 (atomic-fxbox-fetch-add! %st-atomic-seq-b 1 'acquire-release)))
          (tmp (string-append path ".st." (number->string (##os-getpid)) "."
                              (number->string seq) ".tmp"))
          (renamed? #f))
@@ -237,8 +239,10 @@
   (with-catch
     (lambda (_) (values #f 'io-or-parse-error))
     (lambda ()
-      (let* ((buf  (read-file-u8vector path))
-             (flen (u8vector-length buf)))
+      (if (not (and (integer? domain-tag) (> domain-tag 0)))
+        (values #f 'invalid-domain-tag)
+        (let* ((buf  (read-file-u8vector path))
+               (flen (u8vector-length buf)))
         (if (< flen 8)
           (values #f 'truncated-header-len)
           (let ((hlen (%read-u64-le buf 0)))
@@ -297,35 +301,42 @@
                                      (m-alp (and (hash-table? meta) (hash-get meta "alpha")
                                                  (string->number (hash-get meta "alpha"))))
                                      (alp   (exact->inexact (or alpha-ovr m-alp (exact->inexact rank))))
-                                     (sc    (exact->inexact (or scale-ovr (/ alp (exact->inexact rank)))))
-                                     (m-rol (and (hash-table? meta) (hash-get meta "role")
-                                                 (string->symbol (hash-get meta "role"))))
-                                     (rol   (or role-override (and (symbol? m-rol) (delta-role-valid? m-rol) m-rol)
-                                                'task-skill))
-                                     (m-lyr (and (hash-table? meta) (hash-get meta "layer")
-                                                 (string->number (hash-get meta "layer"))))
-                                     (m-mod (and (hash-table? meta) (hash-get meta "target_module")))
-                                     ;; Anti-spoof: ALWAYS take max(measured_frobenius, claimed_meta_norm)!
-                                     (meas-nbps (compute-delta-frobenius-norm-bps af bf sc))
-                                     (meta-nbps (or (and (hash-table? meta) (hash-get meta "norm_bps")
-                                                         (string->number (hash-get meta "norm_bps")))
-                                                    0))
-                                     (eff-nbps (max meas-nbps (inexact->exact (floor meta-nbps)))))
-                                (values #t
-                                        (make-delta-stratum
-                                          did rol rank d-in d-out
-                                          scale-bps: (inexact->exact (flround (fl* (flabs sc) 10000.0)))
-                                          scale-f32: sc
-                                          alpha: alp
-                                          norm-bps: eff-nbps
-                                          domain-tag: domain-tag
-                                          layer: (if (integer? m-lyr) m-lyr 0)
-                                          target-module: (if (string? m-mod) (string->symbol m-mod) 'any)
-                                          dtype: (if (equal? adt "F16") 'f16 'f32)
-                                          storage-bytes: flen
-                                          a-f32: af
-                                          b-f32: bf
-                                          parents: pars))))))))))))))))))
+                                     (sc    (exact->inexact (or scale-ovr (/ alp (exact->inexact rank))))))
+                                (cond
+                                 ((or (not (%st-f32vec-all-finite? af))
+                                      (not (%st-f32vec-all-finite? bf)))
+                                  (values #f 'non-finite-weight))
+                                 ((not (and (flfinite? alp) (flfinite? sc)))
+                                  (values #f 'non-finite-scale))
+                                 (else
+                                  (let* ((m-rol (and (hash-table? meta) (hash-get meta "role")
+                                                     (string->symbol (hash-get meta "role"))))
+                                         (rol   (or role-override (and (symbol? m-rol) (delta-role-valid? m-rol) m-rol)
+                                                    'task-skill))
+                                         (m-lyr (and (hash-table? meta) (hash-get meta "layer")
+                                                     (string->number (hash-get meta "layer"))))
+                                         (m-mod (and (hash-table? meta) (hash-get meta "target_module")))
+                                         ;; Anti-spoof: ALWAYS take max(measured_frobenius, max(0, claimed_meta_norm))!
+                                         (meas-nbps (compute-delta-frobenius-norm-bps af bf sc))
+                                         (meta-nbps (or (and (hash-table? meta) (hash-get meta "norm_bps")
+                                                             (string->number (hash-get meta "norm_bps")))
+                                                        0))
+                                         (eff-nbps (max meas-nbps (max 0 (inexact->exact (floor meta-nbps))))))
+                                    (values #t
+                                            (make-delta-stratum
+                                              did rol rank d-in d-out
+                                              scale-bps: (inexact->exact (flround (fl* (flabs sc) 10000.0)))
+                                              scale-f32: sc
+                                              alpha: alp
+                                              norm-bps: eff-nbps
+                                              domain-tag: domain-tag
+                                              layer: (if (integer? m-lyr) m-lyr 0)
+                                              target-module: (if (string? m-mod) (string->symbol m-mod) 'any)
+                                              dtype: (if (equal? adt "F16") 'f16 'f32)
+                                              storage-bytes: flen
+                                              a-f32: af
+                                              b-f32: bf
+                                              parents: pars))))))))))))))))))))))
 
 (def (hot-load-lora-safetensors! reg (path : :string) (did : :symbol) (domain-tag : :integer)
                                  role: (role-override #f)
@@ -355,8 +366,13 @@
              (din  (:- (.@ delta d-in) :fixnum))
              (dout (:- (.@ delta d-out) :fixnum))
              (xoff (fx* row-idx din))
-             (ooff (fx* row-idx dout))
-             (tmp  (make-f32vector r 0.0)))
+             (ooff (fx* row-idx dout)))
+        (unless (and (fx>= row-idx 0) (fx> r 0) (fx> din 0) (fx> dout 0)
+                     (fx<= (fx+ xoff din) (f32vector-length x-f32))
+                     (fx<= (fx+ ooff dout) (f32vector-length out-f32)))
+          (error "apply-delta-stratum-row-f32!: row or vector bounds exceeded"
+                 row-idx din dout (f32vector-length x-f32) (f32vector-length out-f32)))
+        (let ((tmp (make-f32vector r 0.0)))
         ;; Stage 1: tmp[k] = dot(A[k, 0..din), x[row, 0..din)) (single pass over x!)
         (let lp-k ((k 0))
           (when (fx< k r)
@@ -379,7 +395,7 @@
                   (lp-k (fx+ k 1)
                         (fl+ acc (fl* (f32vector-ref bf (fx+ boff k))
                                       (f32vector-ref tmp k)))))))
-            (lp-i (fx+ i 1))))))))
+            (lp-i (fx+ i 1)))))))))
 
 (def (apply-composed-deltas-row-f32! (strata : :list) (x-f32 : :f32vector)
                                      (out-f32 : :f32vector) (row-idx : :fixnum))

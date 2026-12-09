@@ -12,7 +12,9 @@
 ;;;   - Backed by Lean 4 Theorems 17–18 (`C4LazyExpertOverclockSafety.lean`) and
 ;;;     CBMC-verified C11 overflow-safe admission & federated headroom primitives.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
+(import :std/sync/atomic
+        :std/sync/mutex-guard
+        :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :gerbil-ascent/program/api
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime)
 
@@ -56,12 +58,37 @@
                 :fixnum)
             1)))
 
+;; Fail-closed peer deduplication by `node-id` (`RT-82`): merges duplicate gossip entries
+;; conservatively via `max(vm-pressure)` and `min(safe-headroom)` so duplicate healthy
+;; reports NEVER inflate cluster headroom and any critical report disqualifies the peer.
+(def (%dedup-peers-fail-closed (peers : :list)) => :list
+  (let ((order '())
+        (tbl   (make-hash-table)))
+    (for-each
+      (lambda (raw)
+        (let* ((p   (:- raw cluster-peer-capacity))
+               (nid (cluster-peer-capacity-node-id p))
+               (hs  (max 0 (cluster-peer-capacity-safe-headroom-bytes p)))
+               (pr  (cluster-peer-capacity-vm-pressure-level p))
+               (cur (hash-get tbl nid)))
+          (if cur
+            (hash-put! tbl nid
+                       (make-cluster-peer-capacity
+                         nid
+                         (min (cluster-peer-capacity-safe-headroom-bytes cur) hs)
+                         (fxmax (cluster-peer-capacity-vm-pressure-level cur) pr)))
+            (begin
+              (hash-put! tbl nid (make-cluster-peer-capacity nid hs pr))
+              (set! order (cons nid order))))))
+      peers)
+    (map (lambda (nid) (hash-get tbl nid)) (reverse order))))
+
 ;; Overflow-safe federated unified-memory overclock pool (Lean 4 Theorem 18):
-;; Sums local safe headroom with all healthy (`vm-pressure == 0`) peer safe headrooms.
+;; Sums local safe headroom with deduplicated healthy (`vm-pressure == 0`) peer safe headrooms.
 (def (compute-cluster-safe-headroom (local-safe-headroom : :integer)
                                     (peers : :list))
   => :integer
-  (let lp ((rest peers) (acc (max 0 local-safe-headroom)))
+  (let lp ((rest (%dedup-peers-fail-closed peers)) (acc (max 0 local-safe-headroom)))
     (if (null? rest)
       acc
       (let ((p (:- (car rest) cluster-peer-capacity)))
@@ -84,6 +111,7 @@
    (relation prefetch_expert (exp) '())
    (relation must_pin_expert (exp) '())
    (relation healthy_peer (peer) '())
+   (relation critical_peer (peer) '())
    (relation peer_warm_expert (exp peer) '())
    (relation peer_pull_roi_ok (exp peer) '())
 
@@ -108,29 +136,25 @@
      (not (must_pin_expert ?e))
      (not (has_offload_peer ?e)))
 
-   ;; 3. Prefetch experts already warm on a peer AND passing anti-negative-ROI gate
+   ;; 3. Prefetch experts already warm on a non-critical peer AND passing anti-negative-ROI gate
    (rule (pull_candidate ?e ?p)
      (prefetch_expert ?e)
      (peer_warm_expert ?e ?p)
-     (peer_pull_roi_ok ?e ?p))
+     (peer_pull_roi_ok ?e ?p)
+     (not (critical_peer ?p)))
 
    (limits 2048 16384 65536)))
 
 (def %cluster-ascent-mu (make-mutex 'kont-cluster-offload-ascent))
-(def %cluster-ascent-prog #f)
+(def %cluster-ascent-prog-b (make-atomic-box #f))
 
 (def (%get-cluster-offload-program)
-  (or %cluster-ascent-prog
-      (begin
-        (mutex-lock! %cluster-ascent-mu)
-        (let ((res (with-catch
-                     (lambda (e) (mutex-unlock! %cluster-ascent-mu) (raise e))
-                     (lambda ()
-                       (unless %cluster-ascent-prog
-                         (set! %cluster-ascent-prog (%make-cluster-offload-program)))
-                       %cluster-ascent-prog))))
-          (mutex-unlock! %cluster-ascent-mu)
-          res))))
+  (or (atomic-box-ref %cluster-ascent-prog-b 'acquire)
+      (with-owned-mutex-wait %cluster-ascent-mu
+        (or (atomic-box-ref %cluster-ascent-prog-b 'acquire)
+            (let ((prog (%make-cluster-offload-program)))
+              (atomic-box-set! %cluster-ascent-prog-b prog 'release)
+              prog)))))
 
 (def (%dedup-list xs)
   (let ((seen (make-hash-table)))
@@ -188,8 +212,17 @@
                   (hash-put! num->key n k)
                   n))))
          (rem-tbl  (make-hash-table))
+         (dedup-peers (%dedup-peers-fail-closed peers))
+         (critical-peers
+          (let lp ((ps dedup-peers) (acc '()))
+            (if (null? ps)
+              (reverse acc)
+              (let ((p (:- (car ps) cluster-peer-capacity)))
+                (if (fx>= (cluster-peer-capacity-vm-pressure-level p) 2)
+                  (lp (cdr ps) (cons (cluster-peer-capacity-node-id p) acc))
+                  (lp (cdr ps) acc))))))
          (healthy-peers
-          (let lp ((ps peers) (acc '()))
+          (let lp ((ps dedup-peers) (acc '()))
             (if (null? ps)
               (reverse acc)
               (let* ((p   (:- (car ps) cluster-peer-capacity))
@@ -205,10 +238,11 @@
          (pref-rows    (map (lambda (s) (list (intern! s))) trigger-prefetch-ids))
          (pin-rows     (map (lambda (s) (list (intern! s))) must-pin-ids))
          (peer-rows    (map (lambda (nid) (list (intern! nid))) healthy-peers))
+         (crit-rows    (map (lambda (nid) (list (intern! nid))) critical-peers))
          (warm-rows    (map (lambda (pr) (list (intern! (car pr)) (intern! (cdr pr)))) peer-warm-pairs))
          (roi-rows     (map (lambda (pr) (list (intern! (car pr)) (intern! (cdr pr)))) roi-ok-pairs))
          (edb-cnt      (fx+ (length evict-rows) (length pref-rows) (length pin-rows)
-                            (length peer-rows) (length warm-rows) (length roi-rows)))
+                            (length peer-rows) (length crit-rows) (length warm-rows) (length roi-rows)))
          (prog         (%get-cluster-offload-program))
          (sess         (relational-open-program-session prog)))
     (relational-program-transaction!
@@ -217,6 +251,7 @@
         (prefetch_expert   . ,pref-rows)
         (must_pin_expert   . ,pin-rows)
         (healthy_peer      . ,peer-rows)
+        (critical_peer     . ,crit-rows)
         (peer_warm_expert  . ,warm-rows)
         (peer_pull_roi_ok  . ,roi-rows)))
     (let* ((res       (relational-program-session-run sess))
