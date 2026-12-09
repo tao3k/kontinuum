@@ -28,6 +28,7 @@
         :tao3k/kontinuum/server/http-plane/metrics-routes
         :tao3k/kontinuum/server/http-plane/decision-collapse-coordinator
         :tao3k/kontinuum/server/http-plane/causal-ir-serving-bridge
+        :tao3k/kontinuum/server/epistemic-plane/epistemic-execution-backbone
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools)
 
 (export
@@ -178,6 +179,7 @@
                   (epistemic-decision-collapse-reset! dc)))
               (causal-ir-shutdown-runtime! rt sess)
               (delc-session-reset! rt)
+              (epistemic-backbone-reset! rt)
               (set! (live-decision-head-runtime-sess rt) #f))))
         (mutex-unlock! mu)))))
 
@@ -670,6 +672,7 @@
                  (kont  (hash ("decision_head_session" (or sid-raw "")) ("enable_thinking" enable-thinking?)
                               ("m19_deecho_active" #t) ("zero_gpu_short_circuit" zero-gpu?)
                               ("delc_graph_kv" (and (delc-turn-projection? proj) (delc-projection-telemetry-hash proj)))
+                              ("epistemic_backbone" (and (delc-turn-projection? proj) (epistemic-backbone-observe-and-telemetry! rt proj)))
                               ("temporal_frame" (and (certified-temporal-frame? frame) (certified-temporal-frame-telemetry-hash frame)))
                               ("epistemic_ledger" (and (context-ledger-state? led) (context-ledger-telemetry-hash led)))))
                  (usage (hash ("prompt_tokens" ptoks) ("completion_tokens" n-gen) ("total_tokens" (fx+ ptoks n-gen)))))

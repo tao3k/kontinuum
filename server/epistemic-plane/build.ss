@@ -12,6 +12,7 @@
         "frontier-governance-core"
         "frontier-governance-depth-exit"
         "frontier-governance"
+        "epistemic-execution-backbone"
         "multi-choice"
         "plan-repair"
         "vsync-wave-guard"

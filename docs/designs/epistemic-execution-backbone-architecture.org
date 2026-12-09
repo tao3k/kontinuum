@@ -1,0 +1,80 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Engineering Design Spec: Unified Epistemic Execution Backbone, Lock-Free Plane-A Seqlock Arena & Ten-Engine Silicon Closure
+#+DATE: 2026-12-09
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Unified Epistemic Execution Backbone & Ten-Engine Silicon Closure :design:sdd:binding:
+:PROPERTIES:
+:ID: kont-design-epistemic-execution-backbone
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_KIND: architecture
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-design-delc-graph-kv-epistemic-backbone][DELC-GraphKV Epistemic Backbone]]
+:SYSML_PACKAGE: KontinuumEpistemicExecutionBackbone
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/EpistemicExecutionBackboneSafety.lean
+:QUINT_SPEC: dev/proofs/quint/epistemic_execution_backbone_spec.qnt
+:END:
+
+** 1. Architectural Motivation & Scientific Namespace
+
+Breaking DRAM memory-transfer limits on interactive local inference requires closing BOTH halves
+of the execution stack under one unified, formally fenced backbone:
+
+1. *Epistemic Silence Path (Zero GPU FLOPs / Zero DRAM Weight Reads)*:
+   The `DELC-GraphKV` epistemic lattice session (`runtime/emmu-kv/delc-graph-session.ss`) backed
+   by Dual-Plane `runtime/emmu-kv/epistemic-arena.ss` resolves deterministic structured queries
+   through Phase-4 Symbolic Escape without waking the GPU.
+2. *Cold-Novelty & Single-Node Silicon Escape Path (Ten-Engine Still-Slab Closure)*:
+   When cold-novelty turns legitimately require neural execution, `Server.epistemic-plane` MUST
+   unite all ten verified Still-Slab engines: the eight engines in `frontier-governance` plus the
+   two newly verified cold-novelty silicon engines — *Margin-Certified Depth-Adaptive Early Exit*
+   (`std/algorithms/margin-certified-depth-exit.ss`) and *Single-Node Constant-Memory Asymmetric-Silicon
+   Streaming* (`std/algorithms/single-node-lowmem-energy-engine.ss`).
+
+All new modules, types, prototypes, pipeline stages, and formal verification artifacts live under
+clean scientific domain namespaces (`:tao3k/kontinuum/server/epistemic-plane/epistemic-execution-backbone`,
+`EpistemicExecutionBackboneEngine.`, `EpistemicLatticeProjectionStage.`,
+`DepthEnergySiliconGovernanceStage.`, `EpistemicBackbonePipeline.`).
+
+** 2. Cross-Layer Concurrency & Coherency Defects Exposed
+
+1. *Plane-A Mutex Contention & Closure Churn (`runtime/emmu-kv/epistemic-arena.ss`)*:
+   `emmu-pcore-read-native` and `emmu-ghost-scan-native` acquired the E-core Plane-B mutex and
+   allocated a thunk closure per read over GC-movable arrays instead of running lock-free SRFI-230
+   atomic seqlocks over `still`-pinned Plane-A arrays, and lacked atomic slot eviction (`emmu-evict-slot-native!`).
+2. *Disconnected Cold-Novelty Depth-Exit & Low-Memory Energy Engines*:
+   `MarginCertifiedDepthExitEngine.` and `SingleNodeLowmemEnergyEngine.` had zero live callers
+   in `Server.epistemic-plane` or `Server.http-plane`; direct calls to their `esjs`/`srt` cross-engine
+   bridges bypassed the frontier coordinator's causal-rewind and Godelian fences.
+3. *Unfenced Supersession-to-Silicon & Residual Drift*:
+   `DELC-GraphKV` surgical `dead_override` supersessions did not advance a unified backbone causal
+   epoch or close open fused silicon synthesis fences, allowing pre-supersession silicon tiles or
+   residual frames to execute against mutated epistemic state.
+4. *Post-Shutdown Mutation Risk*:
+   No unified exact-once atomic `closed-b` shutdown freeze coupled the epistemic lattice, depth-exit
+   store, low-memory energy store, and eight-engine frontier coordinator together.
+
+** 3. Unified Architecture & Formal Requirements (`REQ-EEB-1..6`)
+
+| Requirement | Authoritative Module | Hard Invariant |
+|---|---|---|
+| `REQ-EEB-1` | `runtime/emmu-kv/epistemic-arena.ss` | `still`-pinned Plane-A + per-slot SRFI-230 `atomic-fxbox` seqlock lock-free reads & ghost scans + zero-closure `unwind-protect` E-core lock + `emmu-evict-slot-native!` + atomic `closed-b` |
+| `REQ-EEB-2` | `server/epistemic-plane/epistemic-execution-backbone.ss` | Unifies all 10 Still-Slab engines (`8` frontier + `mcde-store` + `lowmem-energy-store`) with wait-free `backbone-all-ten-engines-safe?` audit |
+| `REQ-EEB-3` | `server/epistemic-plane/epistemic-execution-backbone.ss` | Quadruple-epoch `(graphEpoch, rewindEpoch, godelianEpoch, dredEpoch)` fence gating fused silicon routing/execution and keyless residual transport |
+| `REQ-EEB-4` | `server/epistemic-plane/epistemic-execution-backbone.ss` | Live `mcde-store` + `sev-store` + `lowmem-stream-with-mcde-exit!` halting tail DRAM streaming strictly when `margin > 2 * remBound`, `checkUs <= 40`, `sliceUs <= 1500`, and recurrent barrier holds |
+| `REQ-EEB-5` | `server/epistemic-plane/epistemic-execution-backbone.ss`, `server/http-plane/decision-head-adapter.ss` | Couples live `DELC-GraphKV` turns to 0-GPU closure accounting, DRed supersession epoch shifts, and live Metal HTTP/SSE telemetry (`epistemic_backbone`) |
+| `REQ-EEB-6` | `server/epistemic-plane/epistemic-execution-backbone.ss` | Exact-once atomic `backbone-close!` freezing all ten engines + clean scientific CLOS-MOP & `Std.Pipelines` stages (`EpistemicBackbonePipeline.`) |
+
+** 4. Four-Gate Formal Verification Anchors
+
+- *Lean 4*: [[file:../../dev/proofs/lean/EpistemicExecutionBackboneSafety.lean][EpistemicExecutionBackboneSafety.lean]] (`-DwarningAsError=true`, 17 standalone theorems: 4 Red-Team + 13 Blue-Team).
+- *Quint*: [[file:../../dev/proofs/quint/epistemic_execution_backbone_spec.qnt][epistemic_execution_backbone_spec.qnt]] (`quint test` + Rust `100,000 x 60` `invAll`, 0 violations).
+- *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/epistemic-execution-backbone.sysml][epistemic-execution-backbone.sysml]] (`sysml -validate -strict`, 0 errors, `REQ-EEB-1..6`).
+- *Pure-Scheme + PBT + SMP + Live Metal*: `t/yanxu/Server/epistemic-execution-backbone-pbt-test.ss` + `t/integration/server/live-metal-long-horizon-chat-e2e-test.ss`.
