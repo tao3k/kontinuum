@@ -18,7 +18,8 @@
         "continuation-batch.ss"
         "graph-dispatch-encoder.ss"
         "geometric-wave-horizon.ss"
-        "exact-lmhead-pruner.ss")
+        "exact-lmhead-pruner.ss"
+        "moe-certified-sparse-driver.ss")
 
 (export
   make-metal-tape-encoder
@@ -178,6 +179,8 @@
         (roi-step   (box 0))
         (roi-base-s (box 0.0))
         (roi-prn-s  (box 0.0))
+        (moe-drv    (box #f))
+        (moe-on?    (box #f))
         (step-tok1  (make-s32vector 1 0))
         (step-out1  (make-s32vector 1 -1))
         (step-st4   (make-u32vector 4 0)))
@@ -214,6 +217,33 @@
             (let ((p (unbox prn-box)))
               (and p (cons (cons 'active? (and (unbox prn-on?) (= (unbox prn-cd) 0)))
                            (exact-lmhead-pruner-last-stats p)))))
+        .enable-certified-moe-sparse!:
+          (lambda ((active-k 4) (strict-0ulp? #t))
+            (let ((p (or (unbox prn-box) (exact-lmhead-pruner-create prog))))
+              (if (not p)
+                #f
+                (begin
+                  (set-box! prn-box p)
+                  (set-box! prn-on? #t)
+                  (set-box! prn-seeded? #t)
+                  (let ((d (or (unbox moe-drv)
+                               (moe-sparse-driver-create prog tenc p active-k))))
+                    (if (not d)
+                      #f
+                      (begin
+                        (moe-sparse-driver-set-active-k! d active-k)
+                        (moe-sparse-driver-set-strict-0ulp! d strict-0ulp?)
+                        (moe-sparse-driver-reset-stats! d)
+                        (set-box! moe-drv d)
+                        (set-box! moe-on? #t)
+                        #t)))))))
+        .disable-certified-moe-sparse!:
+          (lambda () (set-box! moe-on? #f))
+        .moe-sparse-stats:
+          (lambda ()
+            (let ((d (unbox moe-drv)))
+              (and d (cons (cons 'enabled? (unbox moe-on?))
+                           (moe-sparse-driver-stats d)))))
         .set-shortlist!:   (lambda (buf-id sl-len) (graph-tape-set-shortlist! tenc buf-id sl-len))
         .clear-shortlist!: (lambda () (graph-tape-clear-shortlist! tenc))
         .op-count:         (lambda () nops)
@@ -288,31 +318,34 @@
                                (gpu-prog-recur-replay! prog na)))
         .recur-restore-and-replay!: (lambda (na) (gpu-prog-recur-restore-and-replay! prog na))
         .step!:            (lambda (tok temp seed meta4)
-                             (let* ((rs  (unbox roi-step))
-                                    ;; Step 0: base warmup; Step 1: pruner PSO warmup (discarded!);
-                                    ;; Steps 2..4: warm base timing; Steps 5..7: warm pruner timing!
-                                    (cal-force-base? (and (unbox prn-on?) (or (= rs 0) (and (>= rs 2) (<= rs 4)))))
-                                    (prn (and (not cal-force-base?)
-                                              (< (graph-tape-encoder-shortlist-buf-id tenc) 0)
-                                              (%pruner-ready-wave? prn-on? prn-seeded? prn-box prn-cd)))
-                                    (t0  (if (and (unbox prn-on?) (>= rs 2) (< rs 8)) (time->seconds (current-time)) 0.0))
-                                    (rc  (gpu-prog-run-step! prog tenc tok temp seed meta4 prn step-tok1 step-out1 step-st4)))
-                               (when (and (= rc 0) (unbox prn-on?) (< rs 8))
-                                 (when (>= rs 2)
-                                   (let ((dt (- (time->seconds (current-time)) t0)))
-                                     (if (<= rs 4)
-                                       (set-box! roi-base-s (+ (unbox roi-base-s) dt))
-                                       (set-box! roi-prn-s (+ (unbox roi-prn-s) dt)))))
-                                 (set-box! roi-step (+ rs 1))
-                                 (when (and (= rs 7) (> (unbox roi-prn-s) (* (unbox roi-base-s) 1.02)))
-                                   (set-box! prn-on? #f)))
-                               (when (and prn (= rc 0))
-                                 (%check-pruner-health! prn prn-cd prn-streak))
-                               (let ((p (and (unbox prn-on?) (unbox prn-box))))
-                                 (when (and p (= rc 0))
-                                   (exact-lmhead-pruner-update-seeds! p (list tok (u32vector-ref meta4 0)))
-                                   (set-box! prn-seeded? #t)))
-                               rc))))))
+                             (let ((md (and (unbox moe-on?) (fl<= (exact->inexact temp) 0.0) (unbox moe-drv))))
+                               (if md
+                                 (moe-sparse-exec-step! md tok (exact->inexact temp) seed meta4)
+                                 (let* ((rs  (unbox roi-step))
+                                        ;; Step 0: base warmup; Step 1: pruner PSO warmup (discarded!);
+                                        ;; Steps 2..4: warm base timing; Steps 5..7: warm pruner timing!
+                                        (cal-force-base? (and (unbox prn-on?) (or (= rs 0) (and (>= rs 2) (<= rs 4)))))
+                                        (prn (and (not cal-force-base?)
+                                                  (< (graph-tape-encoder-shortlist-buf-id tenc) 0)
+                                                  (%pruner-ready-wave? prn-on? prn-seeded? prn-box prn-cd)))
+                                        (t0  (if (and (unbox prn-on?) (>= rs 2) (< rs 8)) (time->seconds (current-time)) 0.0))
+                                        (rc  (gpu-prog-run-step! prog tenc tok temp seed meta4 prn step-tok1 step-out1 step-st4)))
+                                   (when (and (= rc 0) (unbox prn-on?) (< rs 8))
+                                     (when (>= rs 2)
+                                       (let ((dt (- (time->seconds (current-time)) t0)))
+                                         (if (<= rs 4)
+                                           (set-box! roi-base-s (+ (unbox roi-base-s) dt))
+                                           (set-box! roi-prn-s (+ (unbox roi-prn-s) dt)))))
+                                     (set-box! roi-step (+ rs 1))
+                                     (when (and (= rs 7) (> (unbox roi-prn-s) (* (unbox roi-base-s) 1.02)))
+                                       (set-box! prn-on? #f)))
+                                   (when (and prn (= rc 0))
+                                     (%check-pruner-health! prn prn-cd prn-streak))
+                                   (let ((p (and (unbox prn-on?) (unbox prn-box))))
+                                     (when (and p (= rc 0))
+                                       (exact-lmhead-pruner-update-seeds! p (list tok (u32vector-ref meta4 0)))
+                                       (set-box! prn-seeded? #t)))
+                                   rc))))))))
 
 ;; Allocates ONE shared GPU shortlist buffer for `prog` and returns a toggle
 ;; closure `(enable? [extra-toks])` for draft-only 8K shortlist.

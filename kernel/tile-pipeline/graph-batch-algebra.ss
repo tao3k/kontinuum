@@ -21,7 +21,8 @@
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/silicon-ceiling-quant-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/silicon-ceiling-moe-gdn-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/ptq-tglut-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/ffn-bitplane-pruning-tiles)
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/ffn-bitplane-pruning-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/moe-router-mass-tiles)
 
 (export emit-graph-batch-core-ast)
 
@@ -44,4 +45,5 @@
           (emit-silicon-ceiling-quant-tiles-ast)
           (emit-silicon-ceiling-moe-gdn-tiles-ast)
           (emit-ptq-tglut-tiles-ast)
-          (emit-ffn-bitplane-pruning-tiles-ast)))
+          (emit-ffn-bitplane-pruning-tiles-ast)
+          (emit-moe-router-mass-tiles-ast)))

@@ -37,6 +37,8 @@
   exact-lmhead-pruner-update-seeds!
   exact-lmhead-pruner-submit!
   exact-lmhead-pruner-run!
+  exact-lmhead-pruner-read-margins!
+  exact-lmhead-pruner-last-margin
   exact-lmhead-pruner-last-stats)
 
 (def +q6k-msb3-sb-bytes+     128)
@@ -73,12 +75,15 @@
    indir-buf
    blk-val-buf
    blk-idx-buf
+   blk-val2-buf
+   out-margin-buf
    max-blks
    seed-u32-scratch
    hot-ring
    hot-ring-pos
    tape-u8
-   stats-u32)
+   stats-u32
+   margin-f32)
   transparent: #t)
 
 (def (%cdiv a b) (quotient (+ a (- b 1)) b))
@@ -160,6 +165,8 @@
                        ;; 16 local chunk slots x max_blks (reused across chunks for B = 17..64!)
                        (b-bval   (gpu-prog-alloc-raw-buf! prog (* 16 max-blks 4)))
                        (b-bidx   (gpu-prog-alloc-raw-buf! prog (* 16 max-blks 4)))
+                       (b-bval2  (gpu-prog-alloc-raw-buf! prog (* 16 max-blks 4)))
+                       (b-omrg   (gpu-prog-alloc-raw-buf! prog (* +exact-lmhead-max-batch+ 4)))
                        ;; Up to 4 chunks (B<=64) x 7 cmds = 28 dispatch records in ONE tape!
                        (tape     (make-u8vector (* 32 +dev-disp-bytes+) 0))
                        (seeds    (make-u32vector +exact-lmhead-seed-k+ 0))
@@ -191,8 +198,8 @@
                   (make-exact-lmhead-pruner
                     prog idx dt-sym w0 h-in out-tok out-val V H softcap-u32
                     b-plane b-dplane b-rnorm b-wmean b-mdot b-ub b-seeds b-gamma b-btok b-hnorm
-                    b-scnt b-sids b-indir b-bval b-bidx max-blks
-                    seeds hot 0 tape (make-u32vector 5 0))))))))
+                    b-scnt b-sids b-indir b-bval b-bidx b-bval2 b-omrg max-blks
+                    seeds hot 0 tape (make-u32vector 5 0) (make-f32vector +exact-lmhead-max-batch+ 0.0))))))))
 
 ;; Update seed anchors (`tok-list` takes priority, merged with rolling hot-token ring, deduplicated!).
 (def (exact-lmhead-pruner-update-seeds! (pruner : exact-lmhead-pruner) tok-list)
@@ -226,9 +233,13 @@
 
 ;; Submit exact `0-ULP` pruned `LM-Head` for ANY `B in 1..64` and ANY `temp >= 0.0`!
 ;; Optional `softcap-override` (`#f` = model default, or flonum e.g. `0.0` for uncapped
-;; Pillar C CEGAR probes) enforces strict per-pass `gamma` isolation (Gap G3).
+;; Pillar C CEGAR / MoE probes) enforces strict per-pass `gamma` isolation (Gap G3).
+;; Optional `margin-slack` (`>= 0.0`) widens survivor filtering to `ub >= gamma - slack`
+;; so `out_margin[b]` yields an exact mathematical lower bound on `z[top1] - z[top2]`
+;; (exact whenever `z[top1] - z[top2] <= slack` or overflow, guaranteed `>= slack` otherwise).
 (def (exact-lmhead-pruner-submit! (pruner : exact-lmhead-pruner) (B : :fixnum)
-                                  (temp 0.0) (g-seed 0) (softcap-override #f))
+                                  (temp 0.0) (g-seed 0) (softcap-override #f)
+                                  (margin-slack 0.0))
   (let* ((prog   (exact-lmhead-pruner-prog pruner))
          (q40?   (eq? (exact-lmhead-pruner-w-dtype pruner) 'q4_0))
          (V      (exact-lmhead-pruner-vocab-size pruner))
@@ -236,6 +247,7 @@
          (sc-u32 (if softcap-override
                    (f32->u32-bits (exact->inexact softcap-override))
                    (exact-lmhead-pruner-softcap-u32 pruner)))
+         (ms-u32 (f32->u32-bits (max 0.0 (exact->inexact margin-slack))))
          (t-u32  (f32->u32-bits (exact->inexact temp)))
          (gs-u32 (bitwise-and g-seed #xFFFFFFFF))
          (eff-B  (max 1 (min +exact-lmhead-max-batch+ B)))
@@ -261,6 +273,8 @@
          (hindr  (%h-dev (exact-lmhead-pruner-indir-buf pruner)))
          (hbval  (%h-dev (exact-lmhead-pruner-blk-val-buf pruner)))
          (hbidx  (%h-dev (exact-lmhead-pruner-blk-idx-buf pruner)))
+         (hbval2 (%h-dev (exact-lmhead-pruner-blk-val2-buf pruner)))
+         (homrg  (%h-dev (exact-lmhead-pruner-out-margin-buf pruner)))
          (hotok  (%h-dev (exact-lmhead-pruner-out-tok-buf pruner)))
          (hoval  (%h-dev (exact-lmhead-pruner-out-val-buf pruner)))
          (mblks  (exact-lmhead-pruner-max-blks pruner)))
@@ -293,30 +307,42 @@
           (%write-cmd! tape (+ ci 2) +dev-disp-tg+ p-seed bm 1 1 128 1 1
                        `((0 ,hw) (1 ,hx) (2 ,hbval) (3 ,hbidx) (4 ,hgam) (5 ,hbtok))
                        `((6 ,V) (7 ,H) (8 ,n-ptgs) (9 ,mblks) (10 ,sc-u32) (11 ,gs-u32) (12 ,t-u32) (13 ,b0)))
-          ;; 3. L2-resident upper-bound survivor filter (`ub >= gamma`) -> compact `surv_ids`
+          ;; 3. L2-resident upper-bound survivor filter (`ub >= gamma - margin_slack`) -> compact `surv_ids`
           (%write-cmd! tape (+ ci 3) +dev-disp-tg+ p-filt (%cdiv V 128) 1 1 128 1 1
                        `((0 ,hub) (1 ,hgam) (2 ,hscnt) (3 ,hsids))
-                       `((4 ,V) (5 ,bm) (6 ,+exact-lmhead-max-surv+) (7 ,b0)))
+                       `((4 ,V) (5 ,bm) (6 ,+exact-lmhead-max-surv+) (7 ,b0) (8 ,ms-u32)))
           ;; 4. Build indirect dispatch + fail-closed overflow guard
           (%write-cmd! tape (+ ci 4) +dev-disp-tg+ p-indr 1 1 1 32 1 1
                        `((0 ,hscnt) (1 ,hindr))
                        `((2 ,V) (3 ,+exact-lmhead-max-surv+)))
-          ;; 5. Indirect exact verify on ONLY surviving tokens (single W read across bm!)
+          ;; 5. Indirect exact Top-2 verify on ONLY surviving tokens (single W read across bm!)
           (%write-cmd! tape (+ ci 5) +dev-disp-indirect+ p-vrfy 0 0 0 128 1 1
-                       `((0 ,hw) (1 ,hx) (2 ,hsids) (3 ,hindr) (4 ,hbval) (5 ,hbidx))
-                       `((6 ,V) (7 ,H) (8 ,eff-B) (9 ,mblks) (10 ,sc-u32) (11 ,gs-u32) (12 ,t-u32) (13 ,b0))
+                       `((0 ,hw) (1 ,hx) (2 ,hsids) (3 ,hindr) (4 ,hbval) (5 ,hbidx) (6 ,hbval2))
+                       `((7 ,V) (8 ,H) (9 ,eff-B) (10 ,mblks) (11 ,sc-u32) (12 ,gs-u32) (13 ,t-u32) (14 ,b0))
                        hindr 0)
-          ;; 6. Final argmax merge (survivors U self-seed winner) -> out_tok[b0..b0+bm-1]
+          ;; 6. Final Top-2 argmax & certified margin merge -> out_tok, out_val, out_margin[b0..b0+bm-1]
           (%write-cmd! tape (+ ci 6) +dev-disp-tg+ p-red bm 1 1 128 1 1
-                       `((0 ,hbval) (1 ,hbidx) (2 ,hindr) (3 ,hgam) (4 ,hbtok) (5 ,hotok) (6 ,hoval))
-                       `((7 ,mblks) (8 ,b0)))
+                       `((0 ,hbval) (1 ,hbidx) (2 ,hbval2) (3 ,hindr) (4 ,hgam) (5 ,hbtok) (6 ,hotok) (7 ,hoval) (8 ,homrg))
+                       `((9 ,mblks) (10 ,b0) (11 ,ms-u32)))
           (lp (+ b0 bm) (+ ci 7)))))))
 
 (def (exact-lmhead-pruner-run! (pruner : exact-lmhead-pruner) (B : :fixnum)
-                               (temp 0.0) (g-seed 0) (softcap-override #f))
-  (let ((tk (exact-lmhead-pruner-submit! pruner B temp g-seed softcap-override)))
+                               (temp 0.0) (g-seed 0) (softcap-override #f)
+                               (margin-slack 0.0))
+  (let ((tk (exact-lmhead-pruner-submit! pruner B temp g-seed softcap-override margin-slack)))
     (gpu-prog-wait-ticket! (exact-lmhead-pruner-prog pruner) tk)
     tk))
+
+(def (exact-lmhead-pruner-read-margins! (pruner : exact-lmhead-pruner) (B : :fixnum := 1))
+  (let* ((n  (max 1 (min +exact-lmhead-max-batch+ B)))
+         (mf (exact-lmhead-pruner-margin-f32 pruner)))
+    (gpu-prog-read-f32! (exact-lmhead-pruner-prog pruner)
+                        (exact-lmhead-pruner-out-margin-buf pruner) 0 mf n)
+    mf))
+
+(def (exact-lmhead-pruner-last-margin (pruner : exact-lmhead-pruner) (slot : :fixnum := 0))
+  (let ((mf (exact-lmhead-pruner-read-margins! pruner (+ slot 1))))
+    (f32vector-ref mf slot)))
 
 (def (exact-lmhead-pruner-last-stats (pruner : exact-lmhead-pruner))
   (let ((st (exact-lmhead-pruner-stats-u32 pruner)))

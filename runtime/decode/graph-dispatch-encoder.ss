@@ -32,7 +32,8 @@
   new-graph-tape-encoder graph-tape-set-policy! graph-tape-adapt-residency!
   graph-tape-invalidate-library! graph-tape-invalidate-tapes! graph-tape-cache-stats
   graph-tape-set-shortlist! graph-tape-clear-shortlist!
-  graph-tape-set-ffn-pruner! graph-tape-clear-ffn-pruner! graph-tape-reset-wave-cursor!
+  graph-tape-set-ffn-pruner! graph-tape-clear-ffn-pruner!
+  graph-tape-set-moe-rho-buf! graph-tape-clear-moe-rho-buf! graph-tape-reset-wave-cursor!
   graph-tape-encode-range! graph-tape-compile-or-patch-range! graph-tape-submit-range!)
 
 (def +gpu-disp-bytes+ 256)
@@ -49,7 +50,8 @@
    lib-state tape-state policy-anchor seen-lib-rev seen-tape-rev seen-policy-rev
    cache-hits cache-misses policy-invals lib-invals
    last-E last-k last-tw-buf gdn-idx ws4
-   shortlist-buf-id shortlist-len runtime-bufs-fn ffn-pruner)
+   shortlist-buf-id shortlist-len runtime-bufs-fn ffn-pruner
+   moe-rho-buf-id moe-router-seen)
   transparent: #t
   id: tao3k/kontinuum#graph-tape-encoder)
 
@@ -70,7 +72,7 @@
       policy psnap
       lst tst p-anc
       (object-state-revision lst) (object-state-revision tst) p-rev
-      0 0 0 0 256 8 #xFFFFFFFF 0 (make-u32vector 4 0) -1 0 runtime-bufs-fn #f)))
+      0 0 0 0 256 8 #xFFFFFFFF 0 (make-u32vector 4 0) -1 0 runtime-bufs-fn #f -1 0)))
 
 (def (%sync-poo-caches! (enc : graph-tape-encoder))
   (let* ((lrev (object-state-revision (graph-tape-encoder-lib-state enc)))
@@ -145,9 +147,18 @@
   (when (graph-tape-encoder-ffn-pruner enc)
     (set! (graph-tape-encoder-ffn-pruner enc) #f)
     (graph-tape-invalidate-tapes! enc)))
+(def (graph-tape-set-moe-rho-buf! (enc : graph-tape-encoder) (buf-id : :fixnum))
+  (unless (fx= (graph-tape-encoder-moe-rho-buf-id enc) buf-id)
+    (set! (graph-tape-encoder-moe-rho-buf-id enc) buf-id)
+    (graph-tape-invalidate-tapes! enc)))
+(def (graph-tape-clear-moe-rho-buf! (enc : graph-tape-encoder))
+  (when (fx>= (graph-tape-encoder-moe-rho-buf-id enc) 0)
+    (set! (graph-tape-encoder-moe-rho-buf-id enc) -1)
+    (graph-tape-invalidate-tapes! enc)))
 (def (graph-tape-reset-wave-cursor! (enc : graph-tape-encoder))
   (set! (graph-tape-encoder-last-E enc) 256) (set! (graph-tape-encoder-last-k enc) 8)
-  (set! (graph-tape-encoder-last-tw-buf enc) #xFFFFFFFF) (set! (graph-tape-encoder-gdn-idx enc) 0))
+  (set! (graph-tape-encoder-last-tw-buf enc) #xFFFFFFFF) (set! (graph-tape-encoder-gdn-idx enc) 0)
+  (set! (graph-tape-encoder-moe-router-seen enc) 0))
 
 (def (%put-u32! (u : :u8vector) (off : :fixnum) v) (u8-put-u32-le! u off v))
 
@@ -416,9 +427,21 @@
                                  `((0 ,hr-buf 0) (1 ,(%h-weight w0)) (2 ,(%h-weight w3)) (3 ,mtmp ,log-off) (4 ,(%h-scratch b3)))
                                  `((5 . ,rp) (6 ,B)) 196 8))))
            (tape-patch-record-batch-align! col (fx+ bp 104) (* H 4) 256))
-         (let ((bs (%emit-gxb-tg! enc col (%pso enc 1 "mg_router_sel_b") B 32
-                                  `((0 ,mtmp ,log-off) (1 ,(%h-weight w2)) (2 ,(%h-scratch b1)) (3 ,(%h-scratch b2)))
-                                  `((4 . ,rp) (5 ,eff-k)))))
+         (let* ((rbuf (graph-tape-encoder-moe-rho-buf-id enc))
+                (mpid (and (fx>= rbuf 0) (fx< eff-k K) (%pso enc 1 "mg_router_sel_mass_b")))
+                (bs (if mpid
+                      (let ((rst (if (fx= (graph-tape-encoder-moe-router-seen enc) 0) 1 0)))
+                        (set! (graph-tape-encoder-moe-router-seen enc)
+                              (fx+ (graph-tape-encoder-moe-router-seen enc) 1))
+                        (%emit-gxb-tg! enc col mpid B 32
+                                       `((0 ,mtmp ,log-off) (1 ,(%h-weight w2))
+                                         (2 ,(%h-scratch b1)) (3 ,(%h-scratch b2))
+                                         (4 ,(%h-scratch rbuf)))
+                                       `((5 . ,rp) (6 ,eff-k) (7 ,rst))))
+                      (%emit-gxb-tg! enc col (%pso enc 1 "mg_router_sel_b") B 32
+                                     `((0 ,mtmp ,log-off) (1 ,(%h-weight w2))
+                                       (2 ,(%h-scratch b1)) (3 ,(%h-scratch b2)))
+                                     `((4 . ,rp) (5 ,eff-k))))))
            (tape-patch-record-batch-align! col (fx+ bs 92) (* H 4) 256))))
       ((9) ;; MOE_GU
        (let* ((H u0) (ff-e u1) (lk (graph-tape-encoder-last-k enc)) (eff-k (if (> lk 0) lk u2))
@@ -730,8 +753,9 @@
                (mtmp   (%rt-slot enc 3))
                (gdn0   (if (fx= op-start 0) 0 (graph-tape-encoder-gdn-idx enc)))
                (fp-tag (let ((fp (graph-tape-encoder-ffn-pruner enc))) (and fp (ffn-pruner-cache-tag fp))))
-               (dkey   (list 'dyadic op-start op-end b-cls run-lm? akb sl-b sl-l save-r gdn-ro mtmp gdn0 fp-tag))
-               (ekey   (list 'exact  op-start op-end B     run-lm? akb sl-b sl-l save-r gdn-ro mtmp gdn0 fp-tag))
+               (rh-b   (graph-tape-encoder-moe-rho-buf-id enc))
+               (dkey   (list 'dyadic op-start op-end b-cls run-lm? akb sl-b sl-l save-r gdn-ro mtmp gdn0 fp-tag rh-b))
+               (ekey   (list 'exact  op-start op-end B     run-lm? akb sl-b sl-l save-r gdn-ro mtmp gdn0 fp-tag rh-b))
                (ht     (graph-tape-encoder-tape-cache enc))
                (hit    (or (hash-get ht dkey) (hash-get ht ekey))))
           (if hit

@@ -57,6 +57,9 @@
   decode-backend-recurrent?
   decode-backend-update-lmhead-seeds!
   decode-backend-pruner-stats
+  decode-backend-enable-certified-moe-sparse!
+  decode-backend-disable-certified-moe-sparse!
+  decode-backend-moe-sparse-stats
   make-actuator-decode-backend
   make-metal-graph-decode-backend
   make-decode-engine
@@ -217,6 +220,16 @@
 (def (decode-backend-pruner-stats bk)
   (let ((act (hash-get +backend-actuator-table+ bk)))
     (and act (with-catch (lambda (_e) #f) (lambda () (.call act .pruner-stats))))))
+
+(def (decode-backend-enable-certified-moe-sparse! bk (active-k 4) (strict-0ulp? #t))
+  (let ((act (hash-get +backend-actuator-table+ bk)))
+    (and act (with-catch (lambda (_e) #f) (lambda () (.call act .enable-certified-moe-sparse! active-k strict-0ulp?))))))
+(def (decode-backend-disable-certified-moe-sparse! bk)
+  (let ((act (hash-get +backend-actuator-table+ bk)))
+    (when act (with-catch void (lambda () (.call act .disable-certified-moe-sparse!))))))
+(def (decode-backend-moe-sparse-stats bk)
+  (let ((act (hash-get +backend-actuator-table+ bk)))
+    (and act (with-catch (lambda (_e) #f) (lambda () (.call act .moe-sparse-stats))))))
 
 ;; Backend-agnostic decode backend over ANY `WaveActuator.` POO adapter
 ;; (Apple Metal, NVIDIA CUDA, AMD ROCm, Huawei Ascend CANN, Vulkan, CPU SIMD).
