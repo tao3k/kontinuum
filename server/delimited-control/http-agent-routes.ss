@@ -20,7 +20,7 @@
 ;;;     - `POST /v1/search`          -> 3-prompt COW pruned search + OS SIGKILL self-heal
 
 (import :std/encoding/json
-        (only-in :clan/poo/object .@)
+        (only-in :clan/poo/object .@ .has? object?)
         :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker
         :tao3k/kontinuum/server/idwr-mesh/desktop-session
@@ -28,7 +28,8 @@
         :tao3k/kontinuum/server/delimited-control/resilient-search
         :tao3k/kontinuum/server/delimited-control/checkpoint
         :tao3k/kontinuum/server/delimited-control/streaming
-        :tao3k/kontinuum/server/delimited-control/session-timeline)
+        :tao3k/kontinuum/server/delimited-control/session-timeline
+        :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config)
 
 (export
   http-str-contains?
@@ -104,21 +105,37 @@
     (write-subu8vector frame 0 (u8vector-length frame) conn)
     (force-output conn)))
 
-(def (http-model-slot-from-req req raw-body (key "model"))
-  (let* ((m (http-json-string req key ""))
-         (is-gemma? (if (> (string-length m) 0)
-                      (http-str-contains? m "gemma")
-                      (http-str-contains? raw-body "gemma"))))
-    (values is-gemma?
-            (if is-gemma? 1 2)
-            (if is-gemma? "gemma-4-26b-a4b" "qwen4-35b-a3b"))))
+(def (http-model-slot-from-req req raw-body (key "model") (gw #f))
+  (let ((m (http-json-string req key "")))
+    (delimited-gateway-resolve-model-slot gw m raw-body)))
+
+(def (%gw-read-counter abox legacy-box)
+  (if abox
+    (delimited-gateway-counter-ref abox)
+    (unbox legacy-box)))
+
+(def (%gw-read-hibernated gw)
+  (let ((ab (and (object? gw) (.has? gw hibernated-atomic) (.@ gw hibernated-atomic))))
+    (if ab
+      (delimited-gateway-flag-ref ab)
+      (unbox (.@ gw hibernated-box)))))
+
+(def (%gw-write-hibernated! gw val)
+  (let ((ab (and (object? gw) (.has? gw hibernated-atomic) (.@ gw hibernated-atomic))))
+    (when ab (delimited-gateway-flag-set! ab val)))
+  (set-box! (.@ gw hibernated-box) val))
+
+(def (%gw-arm-barrier! gw)
+  (let ((ab (and (object? gw) (.has? gw barrier-armed-atomic) (.@ gw barrier-armed-atomic))))
+    (when ab (delimited-gateway-counter-set! ab 1)))
+  (set-box! (.@ gw barrier-armed-box) 1))
 
 (def (handle-http-telemetry! gw conn)
   ;; Lock-free unified delimited-control telemetry (zero Worker TCP traffic!)
   (let* ((plane (.@ gw plane))
          (eng   (.@ gw search-eng))
          (sess  (.@ gw session))
-         (hib?  (not (not (unbox (.@ gw hibernated-box)))))
+         (hib?  (not (not (%gw-read-hibernated gw))))
          (vm    (darwin-vm-pressure-probe 6144))
          (avail (cdr (assq 'avail-ram-mb vm))))
     (http-send-json! conn "200 OK"
@@ -128,16 +145,21 @@
             ("hibernated" hib?)
             ("worker_pid" (if hib? 0 (session-worker-pid sess)))
             ("max_active_big" (unbox (.@ plane max-active-big-box)))
-            ("max_in_flight_big" (unbox (.@ gw max-in-flight-box)))
-            ("serialized_ops" (unbox (.@ gw serialized-count-box)))
+            ("max_in_flight_big" (%gw-read-counter (and (.has? gw max-in-flight-atomic) (.@ gw max-in-flight-atomic))
+                                                   (.@ gw max-in-flight-box)))
+            ("serialized_ops" (%gw-read-counter (and (.has? gw serialized-count-atomic) (.@ gw serialized-count-atomic))
+                                                (.@ gw serialized-count-box)))
             ("sigkill_recovered" (unbox (.@ eng crashes-recovered-box)))
-            ("disconnect_aborts" (unbox (.@ gw disconnect-aborts-box)))
-            ("disconnect_tokens_saved" (unbox (.@ gw tokens-saved-box)))
+            ("disconnect_aborts" (%gw-read-counter (and (.has? gw disconnect-aborts-atomic) (.@ gw disconnect-aborts-atomic))
+                                                   (.@ gw disconnect-aborts-box)))
+            ("disconnect_tokens_saved" (%gw-read-counter (and (.has? gw tokens-saved-atomic) (.@ gw tokens-saved-atomic))
+                                                         (.@ gw tokens-saved-box)))
             ("tool_park_reclaimed_mb" (unbox (.@ plane tool-park-reclaim-box)))
             ("search_branches_pruned" (unbox (.@ eng branches-pruned-box)))
             ("search_tokens_saved" (unbox (.@ eng tokens-saved-box)))
             ("named_sessions" (timeline-session-count (.@ gw timeline-store)))
-            ("total_nan_inf" (unbox (.@ plane total-nan-box)))))))
+            ("total_nan_inf" (unbox (.@ plane total-nan-box)))
+            ("dynamic_config" (delimited-gateway-health-config-summary gw))))))
 
 (def (handle-http-fork! gw conn body with-admission!)
   (let ((req (http-parse-json-strict body)))
@@ -188,7 +210,7 @@
                      (pre-toks (max 2 (min 16 raw-pre)))
                      (rem-toks (max 2 (min 16 raw-rem)))
                      (path     (string-append "/tmp/kont_http_hib_" (number->string (.@ gw http-port)) ".ckpt")))
-                (let-values (((_is-g slot _mid) (http-model-slot-from-req req body)))
+                (let-values (((_is-g slot _mid) (http-model-slot-from-req req body "model" gw)))
                   (let* ((hib
                            (with-hibernating-continuation ckptr sess
                              (lambda ()
@@ -201,7 +223,7 @@
                          (old-pid   (cdr (assq 'hibernated-pid hib)))
                          (cand-port (+ (.@ sess tcp-port) 1))
                          (next-port (if (= cand-port (.@ gw http-port)) (+ cand-port 1) cand-port)))
-                    (set-box! (.@ gw hibernated-box) (list path old-pid next-port))
+                    (%gw-write-hibernated! gw (list path old-pid next-port))
                     (http-send-json! conn "200 OK"
                       (hash ("hibernated" #t)
                             ("worker_rss_mb" 0)
@@ -212,7 +234,7 @@
 (def (handle-http-resume! gw conn with-admission!)
   (with-admission! gw
     (lambda ()
-      (let ((hinfo (unbox (.@ gw hibernated-box))))
+      (let ((hinfo (%gw-read-hibernated gw)))
         (if (not hinfo)
           (http-send-json! conn "400 Bad Request" (hash ("error" "not_hibernated")))
           (let* ((path     (list-ref hinfo 0))
@@ -232,7 +254,7 @@
                                   (lambda () (idwr-eff-decode! plane "HTTP cold-boot resume" slot rem-toks 6144 0 cursor))))
                        (ptoks   (cdr (assq 'total-tokens post)))
                        (max-ab  (unbox (.@ plane max-active-big-box))))
-                  (set-box! (.@ gw hibernated-box) #f)
+                  (%gw-write-hibernated! gw #f)
                   (http-send-json! conn "200 OK"
                     (hash ("resumed" #t)
                           ("seal_verified" #t)
@@ -255,19 +277,23 @@
           (http-send-json! conn "400 Bad Request" (hash ("error" "invalid-tool-loop-parameter")))
           (with-admission! gw
             (lambda ()
-              (let* ((pre-gemma?  (http-str-contains? pre-m-str "gemma"))
-                     (pre-slot    (if pre-gemma? 1 2))
-                     (pre-model   (if pre-gemma? "gemma-4-26b-a4b" "qwen4-35b-a3b"))
-                     (pre-tok     (if pre-gemma? (.@ gw tok-gemma) (.@ gw tok-qwen)))
-                     (post-gemma? (http-str-contains? post-m-str "gemma"))
-                     (post-slot   (if post-gemma? 1 pre-slot))
-                     (post-model  (if post-gemma? "gemma-4-26b-a4b" pre-model))
-                     (post-tok    (if post-gemma? (.@ gw tok-gemma) pre-tok))
-                     (pre-n       (max 2 (min 32 raw-pre-n)))
-                     (post-n      (max 2 (min 32 raw-post-n)))
-                     (plane       (.@ gw plane))
-                     (strm        (.@ gw streamer))
-                     (disconn?    (box #f)))
+              (let-values (((pre-compact? pre-slot pre-model)
+                            (delimited-gateway-resolve-model-slot gw pre-m-str body))
+                           ((post-compact? post-slot-raw post-model-raw)
+                            (if (fx> (string-length post-m-str) 0)
+                              (delimited-gateway-resolve-model-slot gw post-m-str "")
+                              (values #f #f #f))))
+                (let* ((pre-tok     (if pre-compact? (.@ gw tok-gemma) (.@ gw tok-qwen)))
+                       (post-slot   (if post-slot-raw post-slot-raw pre-slot))
+                       (post-model  (if post-model-raw post-model-raw pre-model))
+                       (post-tok    (if post-slot-raw
+                                      (if post-compact? (.@ gw tok-gemma) (.@ gw tok-qwen))
+                                      pre-tok))
+                       (pre-n       (max 2 (min 32 raw-pre-n)))
+                       (post-n      (max 2 (min 32 raw-post-n)))
+                       (plane       (.@ gw plane))
+                       (strm        (.@ gw streamer))
+                       (disconn?    (box #f)))
                 (def (send-sse! obj)
                   (unless (unbox disconn?)
                     (with-catch
@@ -297,7 +323,7 @@
                                             "Connection: close\r\n\r\n")
                              conn)
                     (force-output conn)))
-                (set-box! (.@ gw barrier-armed-box) 1)
+                (%gw-arm-barrier! gw)
                 (unless (unbox disconn?)
                   (with-idwr-commit-barrier
                     (lambda ()
@@ -329,7 +355,7 @@
                     (with-catch void
                       (lambda ()
                         (display "data: [DONE]\n\n" conn)
-                        (force-output conn)))))))))))))
+                        (force-output conn))))))))))))))
 
 (def (handle-http-resilient-search! gw conn body with-admission!)
   (let ((req (http-parse-json-strict body)))
@@ -362,7 +388,7 @@
                                             "Connection: close\r\n\r\n")
                              conn)
                     (force-output conn)))
-                (set-box! (.@ gw barrier-armed-box) 1)
+                (%gw-arm-barrier! gw)
                 (unless (unbox disconn?)
                   (let* ((candidates (list (list 'gemma-30l 1 full-n #f)
                                            (list 'low-conf-pruned 1 (+ full-n probe-n) #t)

@@ -13,7 +13,9 @@
 ;;;     - `POST /v1/park`, `/v1/fork`, `/v1/hibernate`, `/v1/resume`, `/v1/agent/tool-loop`, `/v1/search`
 
 (import (only-in :clan/poo/object .def .o .@)
+        :std/sync/atomic
         :std/sync/mutex-guard
+        :std/sync/threads
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker
@@ -26,6 +28,7 @@
         :tao3k/kontinuum/server/delimited-control/streaming
         :tao3k/kontinuum/server/delimited-control/session-timeline
         :tao3k/kontinuum/server/delimited-control/proof-ledger
+        :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config
         :tao3k/kontinuum/server/delimited-control/http-agent-routes
         :tao3k/kontinuum/server/delimited-control/http-session-routes
         :tao3k/kontinuum/server/delimited-control/http-proof-routes)
@@ -39,6 +42,7 @@
   idwr-http-chat-resilience-admitted?
   IdwrOpenAiSseGateway.
   make-openai-sse-gateway
+  delimited-gateway-with-serialized-admission!
   start-openai-sse-gateway!
   stop-openai-sse-gateway!)
 
@@ -101,91 +105,197 @@
   (let ((req-line (%read-ascii-line conn)))
     (if (eof-object? req-line)
       #f
-      (let* ((clen
-               (let hlp ((len 0))
-                 (let ((hl (%read-ascii-line conn)))
-                   (cond
-                    ((eof-object? hl) len)
-                    ((string=? hl "") len)
-                    (else
-                     (let ((low (string-downcase hl)))
-                       (if (string-prefix? "content-length:" low)
-                         (let* ((rest (substring low 15 (string-length low)))
-                                (v (let d ((i 0) (acc 0))
-                                     (if (>= i (string-length rest))
-                                       acc
-                                       (let ((c (string-ref rest i)))
-                                         (if (char-numeric? c)
-                                           (d (+ i 1) (+ (* acc 10) (- (char->integer c) 48)))
-                                           (d (+ i 1) acc)))))))
-                           (hlp v))
-                         (hlp len))))))))
-             (body (if (> clen 0)
-                     (utf8->string (%read-exact-u8 conn clen))
-                     "")))
-        (list req-line body)))))
+      (let-values (((clen auth-hdr)
+                    (let hlp ((len 0) (auth ""))
+                      (let ((hl (%read-ascii-line conn)))
+                        (cond
+                         ((eof-object? hl) (values len auth))
+                         ((string=? hl "") (values len auth))
+                         (else
+                          (let ((low (string-downcase hl)))
+                            (cond
+                             ((string-prefix? "content-length:" low)
+                              (let* ((rest (substring low 15 (string-length low)))
+                                     (v (let d ((i 0) (acc 0))
+                                          (if (>= i (string-length rest))
+                                            acc
+                                            (let ((c (string-ref rest i)))
+                                              (if (char-numeric? c)
+                                                (d (+ i 1) (+ (* acc 10) (- (char->integer c) 48)))
+                                                (d (+ i 1) acc)))))))
+                                (hlp v auth)))
+                             ((string-prefix? "authorization:" low)
+                              (hlp len (substring hl 14 (string-length hl))))
+                             (else (hlp len auth))))))))))
+        (let ((body (if (> clen 0)
+                      (utf8->string (%read-exact-u8 conn clen))
+                      "")))
+          (list req-line body auth-hdr))))))
 
 (.def (IdwrOpenAiSseGateway. self [EpistemicEngine.])
-  engine-id:             'idwr-openai-sse-gateway
-  role:                  'openai-sse-http-gateway
-  http-port:             19440
-  session:               #f
-  plane:                 #f
-  streamer:              #f
-  ckptr:                 #f
-  search-eng:            #f
-  timeline-store:        #f
-  proof-cache:           #f
-  tok-gemma:             #f
-  tok-qwen:              #f
-  admission-mtx:         #f
-  in-flight-box:         #f
-  max-in-flight-box:     #f
-  serialized-count-box:  #f
-  hibernated-box:        #f
-  srv-box:               #f
-  run-box:               #f
-  thread-box:            #f
-  barrier-armed-box:     #f
-  disconnect-aborts-box: #f
-  tokens-saved-box:      #f
-  last-disconn-sent-box: #f)
+  engine-id:                'idwr-openai-sse-gateway
+  role:                     'openai-sse-http-gateway
+  http-port:                19440
+  session:                  #f
+  plane:                    #f
+  streamer:                 #f
+  ckptr:                    #f
+  search-eng:               #f
+  timeline-store:           #f
+  proof-cache:              #f
+  tok-gemma:                #f
+  tok-qwen:                 #f
+  dynamic-config:           #f
+  config-snap-atomic:       #f
+  config-actor-atomic:      #f
+  admin-token:              #f
+  admission-mtx:            #f
+  in-flight-box:            #f
+  max-in-flight-box:        #f
+  serialized-count-box:     #f
+  hibernated-box:           #f
+  srv-box:                  #f
+  run-box:                  #f
+  thread-box:               #f
+  barrier-armed-box:        #f
+  disconnect-aborts-box:    #f
+  tokens-saved-box:         #f
+  last-disconn-sent-box:    #f
+  in-flight-atomic:         #f
+  max-in-flight-atomic:     #f
+  serialized-count-atomic:  #f
+  hibernated-atomic:        #f
+  srv-atomic:               #f
+  run-atomic:               #f
+  barrier-armed-atomic:     #f
+  disconnect-aborts-atomic: #f
+  tokens-saved-atomic:      #f
+  last-disconn-sent-atomic: #f)
 
-(def (make-openai-sse-gateway p-http-port p-session p-plane p-tok-gemma p-tok-qwen)
-  (.o (:: @ IdwrOpenAiSseGateway.)
-    http-port:             p-http-port
-    session:               p-session
-    plane:                 p-plane
-    streamer:              (make-delimited-token-streamer)
-    ckptr:                 (make-portable-continuation-checkpointer)
-    search-eng:            (make-resilient-search-engine p-plane (+ p-http-port 10))
-    timeline-store:        (make-session-timeline-store)
-    proof-cache:           (make-proof-oracle-cache)
-    tok-gemma:             p-tok-gemma
-    tok-qwen:              p-tok-qwen
-    admission-mtx:         (make-mutex 'kont-big-moe-admission)
-    in-flight-box:         (box 0)
-    max-in-flight-box:     (box 0)
-    serialized-count-box:  (box 0)
-    hibernated-box:        (box #f)
-    srv-box:               (box #f)
-    run-box:               (box #f)
-    thread-box:            (box #f)
-    barrier-armed-box:     (box 0)
-    disconnect-aborts-box: (box 0)
-    tokens-saved-box:      (box 0)
-    last-disconn-sent-box: (box 0)))
+(def (make-openai-sse-gateway p-http-port p-session p-plane p-tok-gemma p-tok-qwen
+                              dynamic-config: (p-dynamic-config #f)
+                              admin-token:    (p-admin-token #f))
+  ;; Eagerly allocate every synchronization primitive BEFORE building the POO
+  ;; instance and materialize all sync slots once before returning `gw` so
+  ;; multi-thousand-Actor True-SMP first-touch never races on lazy `clan/poo`
+  ;; slot memoization across OS cores.
+  (let* ((dc-rt       (make-delimited-gateway-config-runtime p-dynamic-config))
+         (dc-snap     (build-delimited-gateway-config-snapshot dc-rt))
+         (snap-ab     (make-atomic-box dc-snap))
+         (actor-ab    (make-atomic-box #f))
+         (admit-mtx   (make-mutex 'kont-big-moe-admission))
+         (in-fl-b     (box 0))
+         (max-if-b    (box 0))
+         (ser-b       (box 0))
+         (hib-b       (box #f))
+         (srv-b       (box #f))
+         (run-b       (box #f))
+         (thr-b       (box #f))
+         (bar-b       (box 0))
+         (dis-b       (box 0))
+         (tok-b       (box 0))
+         (lds-b       (box 0))
+         (in-fl-a     (make-atomic-fxbox 0))
+         (max-if-a    (make-atomic-fxbox 0))
+         (ser-a       (make-atomic-fxbox 0))
+         (hib-a       (make-atomic-box #f))
+         (srv-a       (make-atomic-box #f))
+         (run-a       (make-atomic-box #f))
+         (bar-a       (make-atomic-fxbox 0))
+         (dis-a       (make-atomic-fxbox 0))
+         (tok-a       (make-atomic-fxbox 0))
+         (lds-a       (make-atomic-fxbox 0))
+         (gw
+           (.o (:: @ IdwrOpenAiSseGateway.)
+             http-port:                p-http-port
+             session:                  p-session
+             plane:                    p-plane
+             streamer:                 (make-delimited-token-streamer)
+             ckptr:                    (make-portable-continuation-checkpointer)
+             search-eng:               (make-resilient-search-engine p-plane (+ p-http-port 10))
+             timeline-store:           (make-session-timeline-store)
+             proof-cache:              (make-proof-oracle-cache)
+             tok-gemma:                p-tok-gemma
+             tok-qwen:                 p-tok-qwen
+             dynamic-config:           dc-rt
+             config-snap-atomic:       snap-ab
+             config-actor-atomic:      actor-ab
+             admin-token:              p-admin-token
+             admission-mtx:            admit-mtx
+             in-flight-box:            in-fl-b
+             max-in-flight-box:        max-if-b
+             serialized-count-box:     ser-b
+             hibernated-box:           hib-b
+             srv-box:                  srv-b
+             run-box:                  run-b
+             thread-box:               thr-b
+             barrier-armed-box:        bar-b
+             disconnect-aborts-box:    dis-b
+             tokens-saved-box:         tok-b
+             last-disconn-sent-box:    lds-b
+             in-flight-atomic:         in-fl-a
+             max-in-flight-atomic:     max-if-a
+             serialized-count-atomic:  ser-a
+             hibernated-atomic:        hib-a
+             srv-atomic:               srv-a
+             run-atomic:               run-a
+             barrier-armed-atomic:     bar-a
+             disconnect-aborts-atomic: dis-a
+             tokens-saved-atomic:      tok-a
+             last-disconn-sent-atomic: lds-a)))
+    ;; Force-materialize all hot POO sync slots once before cross-core publication
+    (.@ gw dynamic-config)
+    (.@ gw config-snap-atomic)
+    (.@ gw config-actor-atomic)
+    (.@ gw admin-token)
+    (.@ gw admission-mtx)
+    (.@ gw in-flight-box)
+    (.@ gw max-in-flight-box)
+    (.@ gw serialized-count-box)
+    (.@ gw hibernated-box)
+    (.@ gw srv-box)
+    (.@ gw run-box)
+    (.@ gw barrier-armed-box)
+    (.@ gw disconnect-aborts-box)
+    (.@ gw tokens-saved-box)
+    (.@ gw last-disconn-sent-box)
+    (.@ gw in-flight-atomic)
+    (.@ gw max-in-flight-atomic)
+    (.@ gw serialized-count-atomic)
+    (.@ gw hibernated-atomic)
+    (.@ gw srv-atomic)
+    (.@ gw run-atomic)
+    (.@ gw barrier-armed-atomic)
+    (.@ gw disconnect-aborts-atomic)
+    (.@ gw tokens-saved-atomic)
+    (.@ gw last-disconn-sent-atomic)
+    gw))
+
+(def (delimited-gateway-with-serialized-admission! gw thunk)
+  (with-owned-mutex-wait (.@ gw admission-mtx)
+    (let ((entered? #f))
+      (dynamic-wind
+        (lambda ()
+          (unless entered?
+            (set! entered? #t)
+            (let* ((cur  (delimited-gateway-counter-add! (.@ gw in-flight-atomic) 1))
+                   (mval (delimited-gateway-record-max-in-flight! (.@ gw max-in-flight-atomic) cur))
+                   (ser  (delimited-gateway-counter-add! (.@ gw serialized-count-atomic) 1)))
+              (set-box! (.@ gw in-flight-box) cur)
+              (set-box! (.@ gw max-in-flight-box) mval)
+              (set-box! (.@ gw serialized-count-box) ser))))
+        thunk
+        (lambda ()
+          (when entered?
+            (set! entered? #f)
+            (let* ((prev (atomic-fxbox-fetch-sub! (.@ gw in-flight-atomic) 1 (memory-order acquire-release)))
+                   (rem  (max 0 (fx- prev 1))))
+              (when (fx< prev 1)
+                (delimited-gateway-counter-set! (.@ gw in-flight-atomic) 0))
+              (set-box! (.@ gw in-flight-box) rem))))))))
 
 (def (%with-serialized-big-admission! gw thunk)
-  (with-owned-mutex-wait (.@ gw admission-mtx)
-    (let ((cur (+ (unbox (.@ gw in-flight-box)) 1)))
-      (set-box! (.@ gw in-flight-box) cur)
-      (when (> cur (unbox (.@ gw max-in-flight-box)))
-        (set-box! (.@ gw max-in-flight-box) cur))
-      (set-box! (.@ gw serialized-count-box) (+ (unbox (.@ gw serialized-count-box)) 1))
-      (unwind-protect
-        (thunk)
-        (set-box! (.@ gw in-flight-box) (max 0 (- (unbox (.@ gw in-flight-box)) 1)))))))
+  (delimited-gateway-with-serialized-admission! gw thunk))
 
 (def (%ensure-worker-alive! gw)
   ;; Pre-first-byte OS SIGKILL self-healing guard for `/v1/chat/completions`:
@@ -304,65 +414,65 @@
           (http-send-json! conn "400 Bad Request"
             (hash ("error" "invalid-chat-parameter"))))
          (else
-          (let* ((is-gemma?     (if (> (string-length m-str) 0)
-                                  (http-str-contains? m-str "gemma")
-                                  (http-str-contains? body "gemma")))
-                 (slot          (if is-gemma? 1 2))
-                 (model-id      (if is-gemma? "gemma-4-26b-a4b" "qwen4-35b-a3b"))
-                 (max-toks      (max 1 (min 1024 raw-max)))
-                 (turns-wire    (%extract-chat-turns-wire req body))
-                 (stream-false? (not stream?)))
-            (%with-serialized-big-admission! gw
-            (lambda ()
-              (%ensure-worker-alive! gw)
-              (if stream-false?
-                (%handle-nonstream-chat! gw conn turns-wire slot model-id max-toks temp strategy)
-                (let* ((plane    (.@ gw plane))
-                       (strm     (.@ gw streamer))
-                       (disconn? (box #f)))
-                  (with-catch
-                    (lambda (_e) (set-box! disconn? #t))
-                    (lambda ()
-                      (let ((hdr (string->utf8
-                                   (string-append "HTTP/1.1 200 OK\r\n"
-                                                  "Content-Type: text/event-stream; charset=utf-8\r\n"
-                                                  "Cache-Control: no-cache\r\n"
-                                                  "Connection: close\r\n\r\n"))))
-                        (write-subu8vector hdr 0 (u8vector-length hdr) conn)
-                        (force-output conn))))
-                  (set-box! (.@ gw barrier-armed-box) 1)
-                  (unless (unbox disconn?)
-                    (with-idwr-commit-barrier
+          (let-values (((_is-compact? slot model-id)
+                        (delimited-gateway-resolve-model-slot gw m-str body)))
+            (let* ((max-toks      (max 1 (min 1024 raw-max)))
+                   (turns-wire    (%extract-chat-turns-wire req body))
+                   (stream-false? (not stream?)))
+              (%with-serialized-big-admission! gw
+              (lambda ()
+                (%ensure-worker-alive! gw)
+                (if stream-false?
+                  (%handle-nonstream-chat! gw conn turns-wire slot model-id max-toks temp strategy)
+                  (let* ((plane    (.@ gw plane))
+                         (strm     (.@ gw streamer))
+                         (disconn? (box #f)))
+                    (with-catch
+                      (lambda (_e) (set-box! disconn? #t))
                       (lambda ()
-                  (with-token-stream-handler
-                    strm
-                    (lambda (step _tid piece)
-                      (with-catch
-                        (lambda (_e)
-                          (set-box! disconn? #t)
-                          (set-box! (.@ gw disconnect-aborts-box)
-                                    (+ (unbox (.@ gw disconnect-aborts-box)) 1))
-                          (set-box! (.@ gw last-disconn-sent-box) (max 1 step))
-                          (set-box! (.@ gw tokens-saved-box)
-                                    (+ (unbox (.@ gw tokens-saved-box))
-                                       (max 0 (- max-toks (+ step 1))))))
+                        (let ((hdr (string->utf8
+                                     (string-append "HTTP/1.1 200 OK\r\n"
+                                                    "Content-Type: text/event-stream; charset=utf-8\r\n"
+                                                    "Cache-Control: no-cache\r\n"
+                                                    "Connection: close\r\n\r\n"))))
+                          (write-subu8vector hdr 0 (u8vector-length hdr) conn)
+                          (force-output conn))))
+                    (delimited-gateway-counter-set! (.@ gw barrier-armed-atomic) 1)
+                    (set-box! (.@ gw barrier-armed-box) 1)
+                    (unless (unbox disconn?)
+                      (with-idwr-commit-barrier
                         (lambda ()
-                          (http-send-sse-json! conn
-                            (hash ("id" "chatcmpl-kont")
-                                  ("object" "chat.completion.chunk")
-                                  ("model" model-id)
-                                  ("choices" (list (hash ("index" 0)
-                                                         ("delta" (hash ("content" piece)))
-                                                         ("finish_reason" #!void)))))))))
-                    (lambda (_step _tid _piece) (unbox disconn?))
-                    (lambda ()
-                      (idwr-eff-full-chat-stream! plane strm slot turns-wire max-toks temp 42 strategy)))))
-                (unless (unbox disconn?)
-                  (with-catch void
-                    (lambda ()
-                      (let ((done (string->utf8 "data: [DONE]\n\n")))
-                        (write-subu8vector done 0 (u8vector-length done) conn)
-                        (force-output conn)))))))))))))))))
+                    (with-token-stream-handler
+                      strm
+                      (lambda (step _tid piece)
+                        (with-catch
+                          (lambda (_e)
+                            (set-box! disconn? #t)
+                            (let* ((ab-cnt (delimited-gateway-counter-add! (.@ gw disconnect-aborts-atomic) 1))
+                                   (sent-n (max 1 step))
+                                   (delta  (max 0 (- max-toks (+ step 1))))
+                                   (ts-cnt (delimited-gateway-counter-add! (.@ gw tokens-saved-atomic) delta)))
+                              (delimited-gateway-counter-set! (.@ gw last-disconn-sent-atomic) sent-n)
+                              (set-box! (.@ gw disconnect-aborts-box) ab-cnt)
+                              (set-box! (.@ gw last-disconn-sent-box) sent-n)
+                              (set-box! (.@ gw tokens-saved-box) ts-cnt)))
+                          (lambda ()
+                            (http-send-sse-json! conn
+                              (hash ("id" "chatcmpl-kont")
+                                    ("object" "chat.completion.chunk")
+                                    ("model" model-id)
+                                    ("choices" (list (hash ("index" 0)
+                                                           ("delta" (hash ("content" piece)))
+                                                           ("finish_reason" #!void)))))))))
+                      (lambda (_step _tid _piece) (unbox disconn?))
+                      (lambda ()
+                        (idwr-eff-full-chat-stream! plane strm slot turns-wire max-toks temp 42 strategy)))))
+                  (unless (unbox disconn?)
+                    (with-catch void
+                      (lambda ()
+                        (let ((done (string->utf8 "data: [DONE]\n\n")))
+                          (write-subu8vector done 0 (u8vector-length done) conn)
+                          (force-output conn))))))))))))))))))
 
 (def (%dispatch-http-conn! gw conn)
   (try
@@ -375,11 +485,12 @@
       (lambda ()
         (let ((req (%read-http-request conn)))
           (when req
-            (let ((rl (car req))
-                  (bd (cadr req)))
+            (let ((rl       (car req))
+                  (bd       (cadr req))
+                  (auth-hdr (if (and (pair? (cdr req)) (pair? (cddr req))) (caddr req) "")))
               (cond
                ((rc-http-request-line-match? rl "GET" "/health")
-                (let* ((hib?  (not (not (unbox (.@ gw hibernated-box)))))
+                (let* ((hib?  (not (not (delimited-gateway-flag-ref (.@ gw hibernated-atomic)))))
                        (vm    (darwin-vm-pressure-probe 6144))
                        (avail (cdr (assq 'avail-ram-mb vm))))
                   (http-send-json! conn "200 OK"
@@ -387,13 +498,15 @@
                           ("coord_gpu_mb" 0)
                           ("active_big_max" 1)
                           ("hibernated" hib?)
-                          ("max_in_flight_big" (unbox (.@ gw max-in-flight-box)))
-                          ("macOS_avail_mb" avail)))))
+                          ("max_in_flight_big" (delimited-gateway-counter-ref (.@ gw max-in-flight-atomic)))
+                          ("macOS_avail_mb" avail)
+                          ("dynamic_config" (delimited-gateway-health-config-summary gw))))))
                ((rc-http-request-line-match? rl "GET" "/v1/models")
                 (http-send-json! conn "200 OK"
-                  (hash ("object" "list")
-                        ("data" (list (hash ("id" "gemma-4-26b-a4b") ("object" "model"))
-                                      (hash ("id" "qwen4-35b-a3b") ("object" "model")))))))
+                  (delimited-gateway-models-payload gw)))
+               ((delimited-gateway-handle-config-route! gw rl bd auth-hdr)
+                => (lambda (res)
+                     (http-send-json! conn (car res) (cdr res))))
                ((rc-http-request-line-match? rl "GET" "/v1/telemetry")
                 (handle-http-telemetry! gw conn))
                ((rc-http-request-line-match? rl "GET" "/v1/sessions/list")
@@ -472,31 +585,33 @@
     (finally (with-catch void (lambda () (close-port conn))))))
 
 (def (start-openai-sse-gateway! gw)
-  (let* ((port (.@ gw http-port))
-         (srv (open-tcp-server (list port-number: port
-                                     local-address: "127.0.0.1"
-                                     reuse-address: #t
-                                     coalesce: #f)))
-         (run-b (.@ gw run-box)))
+  (start-delimited-gateway-config-actor! gw)
+  (let* ((port  (.@ gw http-port))
+         (srv   (open-tcp-server (list port-number: port
+                                       local-address: "127.0.0.1"
+                                       reuse-address: #t
+                                       coalesce: #f)))
+         (run-a (.@ gw run-atomic)))
+    (delimited-gateway-flag-set! (.@ gw srv-atomic) srv)
+    (delimited-gateway-flag-set! run-a #t)
     (set-box! (.@ gw srv-box) srv)
-    (set-box! run-b #t)
-    (let ((th (make-thread
+    (set-box! (.@ gw run-box) #t)
+    (let ((th (spawn/name (list 'kont-openai-sse-gw port)
                 (lambda ()
                   (let lp ()
-                    (when (unbox run-b)
+                    (when (delimited-gateway-flag-ref run-a)
                       (let ((conn (with-catch (lambda (_) #f) (lambda () (read srv)))))
                         (when (and conn (port? conn))
-                          (thread-start!
-                            (make-thread
-                              (lambda () (%dispatch-http-conn! gw conn))
-                              'kont-http-client-worker)))
-                        (when (unbox run-b) (lp))))))
-                (list 'kont-openai-sse-gw port))))
+                          (spawn/name 'kont-http-client-actor
+                            (lambda () (%dispatch-http-conn! gw conn))))
+                        (when (delimited-gateway-flag-ref run-a) (lp)))))))))
       (set-box! (.@ gw thread-box) th)
-      (thread-start! th)
       gw)))
 
 (def (stop-openai-sse-gateway! gw)
+  (delimited-gateway-flag-set! (.@ gw run-atomic) #f)
   (set-box! (.@ gw run-box) #f)
-  (let ((srv (unbox (.@ gw srv-box))))
-    (when srv (with-catch void (lambda () (close-port srv))))))
+  (let ((srv (or (delimited-gateway-flag-ref (.@ gw srv-atomic))
+                 (unbox (.@ gw srv-box)))))
+    (when srv (with-catch void (lambda () (close-port srv)))))
+  (stop-delimited-gateway-config-actor! gw))

@@ -18,6 +18,7 @@
         :tao3k/kontinuum/server/delimited-control/dag-auto-merge
         :tao3k/kontinuum/server/delimited-control/workflow-engine
         :tao3k/kontinuum/server/delimited-control/incremental-reverify
+        :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config
         :tao3k/kontinuum/server/delimited-control/http-agent-routes)
 
 (export
@@ -40,17 +41,20 @@
          ((> (string-length sid-b) 0) sid-b)
          (else (rc-query-string req-line "session_id" "default")))))))
 
-(def (%parse-task-specs raw-ts)
+(def (%parse-task-specs raw-ts (default-model #f))
   (if (not (list? raw-ts))
     'invalid
-    (let lp ((xs raw-ts) (acc '()))
-      (cond
-       ((null? xs) (reverse acc))
-       ((not (hash-table? (car xs))) 'invalid)
-       (else
-        (let* ((t   (car xs))
-               (id  (rc-opt-string t "id" "t"))
-               (mid (rc-opt-string t "model" "gemma-4-26b-a4b"))
+    (let ((eff-default (if (and (string? default-model) (fx> (string-length default-model) 0))
+                         default-model
+                         (delimited-gateway-default-model-id #f))))
+      (let lp ((xs raw-ts) (acc '()))
+        (cond
+         ((null? xs) (reverse acc))
+         ((not (hash-table? (car xs))) 'invalid)
+         (else
+          (let* ((t   (car xs))
+                 (id  (rc-opt-string t "id" "t"))
+                 (mid (rc-opt-string t "model" eff-default))
                (w   (rc-opt-exact-int t "weight" 6 1 +rc-max-u32+))
                (pr  (if (hash-key? t "prompt")
                       (rc-opt-string t "prompt" "")
@@ -73,7 +77,7 @@
                         (prompt         . ,pr)
                         (deps           . ,ds)
                         (verified-merge . ,vm?))
-                      acc)))))))))
+                      acc))))))))))
 
 (def (handle-http-session-audit! gw conn req-line body)
   (let ((sid (%extract-session-id-from-req req-line body)))
@@ -192,7 +196,8 @@
       (let* ((sid     (rc-opt-string req "session_id" "sched"))
              (exec?   (rc-opt-bool req "execute" #f))
              (raw-max (rc-opt-exact-int req "max_tokens" 6 1 +rc-max-u32+))
-             (specs   (%parse-task-specs (hash-get req "tasks"))))
+             (specs   (%parse-task-specs (hash-get req "tasks")
+                                         (delimited-gateway-default-model-id gw))))
         (if (rc-any-invalid? (list sid exec? raw-max specs))
           (http-send-json! conn "400 Bad Request"
             (hash ("scheduled" #f) ("error" "invalid-schedule-plan-parameter")))
@@ -253,7 +258,8 @@
              (req-vt? (rc-opt-bool req "require_verified_tail" #t))
              (stream? (rc-opt-bool req "stream" #f))
              (inj-sk  (rc-opt-exact-int req "inject_sigkill_step" 0 0 +rc-max-u32+))
-             (specs   (%parse-task-specs (hash-get req "tasks"))))
+             (specs   (%parse-task-specs (hash-get req "tasks")
+                                         (delimited-gateway-default-model-id gw))))
         (cond
          ((rc-any-invalid? (list sid raw-max req-vt? stream? inj-sk specs))
           (http-send-json! conn "400 Bad Request"

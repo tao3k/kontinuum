@@ -50,7 +50,7 @@
               (let* ((store    (.@ gw timeline-store))
                      (plane    (.@ gw plane))
                      (max-toks (max 2 (min 32 raw-max))))
-                (let-values (((_is-g slot model-id) (http-model-slot-from-req req body)))
+                (let-values (((_is-g slot model-id) (http-model-slot-from-req req body "model" gw)))
                   (let ((res (timeline-step! store plane sid slot model-id body max-toks)))
                     (http-send-json! conn "200 OK"
                       (hash ("session_id" sid)
@@ -81,7 +81,7 @@
               (let* ((store    (.@ gw timeline-store))
                      (plane    (.@ gw plane))
                      (max-toks (max 2 (min 32 raw-max))))
-                (let-values (((_is-g slot model-id) (http-model-slot-from-req req body)))
+                (let-values (((_is-g slot model-id) (http-model-slot-from-req req body "model" gw)))
                   (let ((res (timeline-branch! store plane sid src-br tgt-turn new-br slot model-id body max-toks)))
                     (if (not res)
                       (http-send-json! conn "400 Bad Request"
@@ -180,7 +180,7 @@
               (let* ((store    (.@ gw timeline-store))
                      (plane    (.@ gw plane))
                      (max-toks (max 4 (min 32 raw-max))))
-                (let-values (((_is-g slot model-id) (http-model-slot-from-req req body)))
+                (let-values (((_is-g slot model-id) (http-model-slot-from-req req body "model" gw)))
                   (let ((res (timeline-merge! store plane sid src-br tgt-br slot model-id body max-toks)))
                     (if (not res)
                       (http-send-json! conn "400 Bad Request"
@@ -525,7 +525,7 @@
               (let* ((store    (.@ gw timeline-store))
                      (plane    (.@ gw plane))
                      (max-toks (max 2 (min 32 raw-max))))
-                (let-values (((_is-g slot model-id) (http-model-slot-from-req req body)))
+                (let-values (((_is-g slot model-id) (http-model-slot-from-req req body "model" gw)))
                   (let ((res (timeline-rewind! store plane sid tgt-turn slot model-id body max-toks)))
                     (if (not res)
                       (http-send-json! conn "400 Bad Request"

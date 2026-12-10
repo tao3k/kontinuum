@@ -21,6 +21,7 @@
         "dag-auto-merge"
         "workflow-engine"
         "incremental-reverify"
+        "gateway-dynamic-config"
         "http-agent-routes"
         "http-session-routes"
         "http-proof-routes"
