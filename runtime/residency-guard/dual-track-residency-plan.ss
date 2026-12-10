@@ -19,14 +19,34 @@
         (only-in :tao3k/kontinuum/std/protocols/objects defmethod/tracked)
         :tao3k/kontinuum/runtime/emmu-kv/host-os-probe
         "objects.ss"
-        "memory-floor-governor.ss")
+        "memory-floor-governor.ss"
+        "adaptive-circuit-breaker.ss")
 
 (export DualTrackResidencyPlanner.
+        AdaptiveFiveGigFloorPolicy.
+        AdaptiveCoResidencyFloorPolicy.
         select-single-machine-floor-policy
         derive-streaming-model-floor-spec
         derive-aux-decision-floor-spec
         make-host-probed-memory-floor-governor
         dual-track-co-residency-feasible?)
+
+;; RT-125: Concave hardware-adaptive single-machine floor policies (`5.95 GiB` on 32 GiB,
+;; `~12.8 GiB` on 64 GiB) eliminating linear 31% desktop headroom false rejections while
+;; strictly enforcing OS safety reserve (`adaptive-os-reserve-mib`).
+(.def (AdaptiveFiveGigFloorPolicy. @ AdaptiveHardwareResidencyPolicy.)
+  policy-id: "adaptive-single-machine-five-gib-streaming-floor"
+  memory-floor-mib: 5120
+  min-working-scratch-mib: 256
+  default-aux-cap-mib: 2800
+  max-pin-ratio-pct: 75)
+
+(.def (AdaptiveCoResidencyFloorPolicy. @ AdaptiveHardwareResidencyPolicy.)
+  policy-id: "adaptive-single-machine-dual-role-co-residency-floor"
+  memory-floor-mib: 16384
+  min-working-scratch-mib: 512
+  default-aux-cap-mib: 3200
+  max-pin-ratio-pct: 75)
 
 (.def (DualTrackResidencyPlanner. @ [])
   feature-name: 'single-machine-dual-track-residency-planner
@@ -43,20 +63,26 @@
                      (planner (prototype DualTrackResidencyPlanner.))
                      host-total-mib
                      requested-budget-mib)
-  (let* ((thr (.@ planner five-gib-threshold-mib))
-         (five-pol SingleMachineFiveGigFloorPolicy.)
-         (co-pol   SingleMachineCoResidencyFloorPolicy.)
+  (let* ((thr      (.@ planner five-gib-threshold-mib))
+         (req-mib  (if (and (fixnum? requested-budget-mib) (fx> requested-budget-mib 0))
+                     requested-budget-mib
+                     0))
+         (five-pol AdaptiveFiveGigFloorPolicy.)
+         (co-pol   AdaptiveCoResidencyFloorPolicy.)
+         ;; RT-125: Compute each candidate policy's OWN concave OS reserve & host-cap!
+         (os-rsv-5  (.call five-pol .compute-os-reserve-mib five-pol host-total-mib))
+         (cap-5     (fxmax 0 (fx- host-total-mib os-rsv-5)))
          (os-rsv-co (.call co-pol .compute-os-reserve-mib co-pol host-total-mib))
-         (host-cap  (fxmax 0 (fx- host-total-mib os-rsv-co))))
+         (cap-co    (fxmax 0 (fx- host-total-mib os-rsv-co))))
     (cond
-      ((and (fx> requested-budget-mib 0) (fx<= requested-budget-mib thr))
-       (values five-pol (fxmin host-cap requested-budget-mib)))
-      ((and (fx> requested-budget-mib thr) (fx>= host-cap thr))
-       (values co-pol (fxmin host-cap requested-budget-mib)))
-      ((fx>= host-cap (.@ co-pol memory-floor-mib))
-       (values co-pol (fxmin host-cap (.@ co-pol memory-floor-mib))))
+      ((and (fx> req-mib 0) (fx<= req-mib thr))
+       (values five-pol (fxmin cap-5 req-mib)))
+      ((and (fx> req-mib thr) (fx>= cap-co thr))
+       (values co-pol (fxmin cap-co req-mib)))
+      ((fx>= cap-co (.@ co-pol memory-floor-mib))
+       (values co-pol (fxmin cap-co (.@ co-pol memory-floor-mib))))
       (else
-       (values five-pol (fxmin host-cap (.@ five-pol memory-floor-mib)))))))
+       (values five-pol (fxmin cap-5 (.@ five-pol memory-floor-mib)))))))
 
 ;; Derive conservative streaming UMA `floor-model-spec` for a primary generative model.
 ;; When `rolling-cold-layers > 0` out of `n-layers`, the rolling tail maps to evictable
@@ -120,10 +146,20 @@
               (values gov 'ok host-tot host-avail host-pres))))))))
 
 ;; Pure dry-run feasibility check for dual-track co-residency on the current single machine.
+;; RT-125: Strictly rejects negative spec fields (eliminating negative-slice cancellation)
+;; and accounts for active `delc_kv_mib` floor allocations!
+(def (%spec-nonneg? (s : floor-model-spec)) => :boolean
+  (using (sp s :- floor-model-spec)
+    (and (fx>= sp.weight-spine-mib 0)
+         (fx>= sp.layer-slice-mib 0)
+         (fx>= sp.scratch-mib 0))))
+
 (def (dual-track-co-residency-feasible? (gov : memory-floor-gov)
                                         (pri-spec : floor-model-spec)
                                         (aux-spec : floor-model-spec)) => :boolean
-  (if (floor-governor-closed? gov)
+  (if (or (floor-governor-closed? gov)
+          (not (%spec-nonneg? pri-spec))
+          (not (%spec-nonneg? aux-spec)))
     #f
     (using ((p pri-spec :- floor-model-spec)
             (a aux-spec :- floor-model-spec))
@@ -133,10 +169,12 @@
              (os-rsv  (hash-get snap "os_reserve_mib"))
              (lav     (hash-get snap "live_avail_mib"))
              (pres    (hash-get snap "pressure_level"))
+             (kv-used (let ((v (hash-ref snap "delc_kv_mib" 0)))
+                        (if (and (fixnum? v) (fx> v 0)) v 0)))
              (aux-cap (memory-floor-gov-aux-cap-mib gov))
              (pri-tot (fx+ p.weight-spine-mib (fx+ p.layer-slice-mib p.scratch-mib)))
              (aux-tot (fx+ a.weight-spine-mib (fx+ a.layer-slice-mib a.scratch-mib)))
-             (sum-tot (fx+ pri-tot aux-tot))
+             (sum-tot (fx+ kv-used (fx+ pri-tot aux-tot)))
              (sum-pin (fx+ p.weight-spine-mib a.weight-spine-mib)))
         (and (eq? pres 'nominal)
              (fx<= aux-tot aux-cap)

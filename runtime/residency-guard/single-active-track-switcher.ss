@@ -33,6 +33,7 @@
         (struct-out track-switch-coordinator)
         make-single-active-track-switcher
         track-switcher-closed?
+        track-switcher-switching?
         track-switcher-close!
         track-switcher-register-track!
         track-switcher-active-track
@@ -90,6 +91,9 @@
   (or (fx= (atomic-fxbox-ref (track-switch-coordinator-closed-b sw) (memory-order acquire)) 1)
       (floor-governor-closed? (track-switch-coordinator-gov sw))))
 
+(def (track-switcher-switching? (sw : track-switch-coordinator)) => :boolean
+  (not (fx= (atomic-fxbox-ref (track-switch-coordinator-switching-b sw) (memory-order acquire)) 0)))
+
 (def (track-switcher-close! (sw : track-switch-coordinator)) => :boolean
   (let ((was (atomic-fxbox-swap! (track-switch-coordinator-closed-b sw) 1
                                  (memory-order acquire-release))))
@@ -119,6 +123,8 @@
     (with-owned-mutex-wait (track-switch-coordinator-mu sw)
       (cond
         ((track-switcher-closed? sw) #f)
+        ;; RT-126c: Refuse mutating track registrations mid-switch (`switching-b == 1`)!
+        ((track-switcher-switching? sw) #f)
         ((and initially-active?
               (track-switch-coordinator-active-track sw)
               (not (eq? (track-switch-coordinator-active-track sw) track-id)))
@@ -174,6 +180,9 @@
       (%run-cb-bool (single-active-track-entry-rehydrate-fn ent)))))
 
 ;; Hibernate whichever track is currently active (bringing `active_gpu_tracks -> 0`).
+;; RT-126a: Dekker 2-phase barrier — fence `active-track -> #f` FIRST so no new GPU
+;; wave can acquire a borrow, THEN re-check `floor-governor-model-borrows == 0` BEFORE
+;; physical hibernation (restoring `active-track` if borrows > 0 or hibernate fails).
 ;; Returns `(values ok? reason)`.
 (def (track-switcher-hibernate-active! (sw : track-switch-coordinator))
   (if (track-switcher-closed? sw)
@@ -188,17 +197,25 @@
         (try
           (let-values (((cur-id cur-ent)
                         (with-owned-mutex-wait (track-switch-coordinator-mu sw)
-                          (let ((aid (track-switch-coordinator-active-track sw)))
-                            (values aid (and aid (hash-get (track-switch-coordinator-tracks sw) aid)))))))
+                          (let* ((aid (track-switch-coordinator-active-track sw))
+                                 (ent (and aid (hash-get (track-switch-coordinator-tracks sw) aid))))
+                            ;; Phase 1 Dekker Fence: block all new waves on `aid` before borrow check!
+                            (when (and aid (single-active-track-entry? ent))
+                              (set! (track-switch-coordinator-active-track sw) #f))
+                            (values aid ent)))))
             (cond
               ((not cur-id) (values #t 'already-idle))
               ((not (single-active-track-entry? cur-ent)) (values #f 'unknown-track))
               ((fx> (floor-governor-model-borrows (track-switch-coordinator-gov sw) cur-id) 0)
+               ;; Phase 2a: Concurrent wave already holds borrow -> restore active-track & deny!
                (with-owned-mutex-wait (track-switch-coordinator-mu sw)
+                 (unless (track-switcher-closed? sw)
+                   (set! (track-switch-coordinator-active-track sw) cur-id))
                  (set! (track-switch-coordinator-switches-denied-borrow sw)
                    (fx+ (track-switch-coordinator-switches-denied-borrow sw) 1)))
                (values #f 'outgoing-track-borrowed))
               (else
+               ;; Phase 2b: `borrows == 0` AND new waves fenced out -> safe physical hibernate!
                (let* ((rss0 (%rss-mib-safe))
                       (ok?  (%hibernate-entry! (track-switch-coordinator-gov sw) cur-ent))
                       (rss1 (%rss-mib-safe)))
@@ -212,6 +229,8 @@
                          (fx+ (track-switch-coordinator-hibernates-ok sw) 1))
                        (values #t 'hibernated))
                      (begin
+                       (unless (track-switcher-closed? sw)
+                         (set! (track-switch-coordinator-active-track sw) cur-id))
                        (set! (track-switch-coordinator-switches-rollback sw)
                          (fx+ (track-switch-coordinator-switches-rollback sw) 1))
                        (values #f 'outgoing-hibernate-failed))))))))
@@ -220,9 +239,12 @@
 
 ;; Atomically switch single-active GPU residency to `target-id`:
 ;;   1. O(1) fast-path if already active (`'already-active`).
-;;   2. Borrow-check + physical hibernate outgoing track OUTSIDE locks (`active -> 0`).
+;;   2. RT-126a Dekker 2-phase barrier: fence `active-track -> #f`, verify `borrows == 0`,
+;;      physically hibernate outgoing track OUTSIDE locks (`active -> 0`).
 ;;   3. Refresh live host OS headroom; fail closed (`active == 0`) on non-nominal/critical.
-;;   4. Physical rehydrate incoming `target-id` OUTSIDE locks (`active -> target-id`).
+;;   4. Physical rehydrate incoming `target-id` OUTSIDE locks (`active -> target-id`);
+;;      RT-126b: if `close!` raced during rehydration, immediately roll back via physical
+;;      `%hibernate-entry!` so ZERO zombie GPU tracks ever leak in UMA!
 ;; Returns `(values ok? reason)`.
 (def (track-switcher-activate! (sw : track-switch-coordinator) (target-id : :symbol))
   (if (track-switcher-closed? sw)
@@ -238,8 +260,13 @@
           (let-values (((cur-id cur-ent tgt-ent)
                         (with-owned-mutex-wait (track-switch-coordinator-mu sw)
                           (let* ((aid (track-switch-coordinator-active-track sw))
-                                 (tbl (track-switch-coordinator-tracks sw)))
-                            (values aid (and aid (hash-get tbl aid)) (hash-get tbl target-id))))))
+                                 (tbl (track-switch-coordinator-tracks sw))
+                                 (cen (and aid (hash-get tbl aid)))
+                                 (ten (hash-get tbl target-id)))
+                            ;; Phase 1 Dekker Fence when switching away from a live outgoing track!
+                            (when (and (single-active-track-entry? ten) aid (not (eq? aid target-id)))
+                              (set! (track-switch-coordinator-active-track sw) #f))
+                            (values aid cen ten)))))
             (cond
               ((not (single-active-track-entry? tgt-ent))
                (values #f 'unknown-track))
@@ -248,6 +275,8 @@
               ((and cur-id
                     (fx> (floor-governor-model-borrows (track-switch-coordinator-gov sw) cur-id) 0))
                (with-owned-mutex-wait (track-switch-coordinator-mu sw)
+                 (unless (track-switcher-closed? sw)
+                   (set! (track-switch-coordinator-active-track sw) cur-id))
                  (set! (track-switch-coordinator-switches-denied-borrow sw)
                    (fx+ (track-switch-coordinator-switches-denied-borrow sw) 1)))
                (values #f 'outgoing-track-borrowed))
@@ -262,6 +291,8 @@
                  (if (not hib?)
                    (begin
                      (with-owned-mutex-wait (track-switch-coordinator-mu sw)
+                       (unless (track-switcher-closed? sw)
+                         (set! (track-switch-coordinator-active-track sw) cur-id))
                        (set! (track-switch-coordinator-last-rss-before-mib sw) rss0)
                        (set! (track-switch-coordinator-last-rss-after-hib-mib sw) rss1)
                        (set! (track-switch-coordinator-switches-rollback sw)
@@ -290,10 +321,15 @@
                                  (fx+ (track-switch-coordinator-switches-denied-press sw) 1)))
                              (values #f 'host-pressure-denied))
                            (let* ((reh? (%rehydrate-entry! gov tgt-ent))
-                                  (rss2 (%rss-mib-safe)))
+                                  (rss2 (%rss-mib-safe))
+                                  (closed-after? (track-switcher-closed? sw)))
+                             ;; RT-126b: Close raced during physical rehydration -> immediately
+                             ;; hibernate `tgt-ent` off-lock so ZERO zombie GPU models leak!
+                             (when (and reh? closed-after?)
+                               (%hibernate-entry! gov tgt-ent))
                              (with-owned-mutex-wait (track-switch-coordinator-mu sw)
                                (set! (track-switch-coordinator-last-rss-after-reh-mib sw) rss2)
-                               (if (and reh? (not (track-switcher-closed? sw)))
+                               (if (and reh? (not closed-after?) (not (track-switcher-closed? sw)))
                                  (begin
                                    (set! (track-switch-coordinator-active-track sw) target-id)
                                    (set! (track-switch-coordinator-switch-gen sw)
@@ -305,7 +341,7 @@
                                    (set! (track-switch-coordinator-active-track sw) #f)
                                    (set! (track-switch-coordinator-switches-rollback sw)
                                      (fx+ (track-switch-coordinator-switches-rollback sw) 1))
-                                   (values #f 'rehydrate-failed))))))))))))))
+                                   (values #f (if closed-after? 'closed-during-rehydrate 'rehydrate-failed)))))))))))))))
           (finally
             (atomic-fxbox-set! swb 0 (memory-order release))))))))
 

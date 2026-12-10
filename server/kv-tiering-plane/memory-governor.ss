@@ -62,6 +62,8 @@
         memory-governor-tier-cascade
         memory-governor-attach-shadow-anchor-coord!
         memory-governor-shadow-anchor-coord
+        memory-governor-attach-dual-track-orchestrator!
+        memory-governor-dual-track-orchestrator
         memory-governor-compact-cold-kv!
         memory-governor-rehydrate-cold-kv
         memory-governor-run-low-memory-arbitrage!
@@ -94,6 +96,7 @@
 (def %gov-comp-fabric  (make-atomic-box #f))
 (def %gov-tier-cascade (make-atomic-box #f))
 (def %gov-shadow-anchor (make-atomic-box #f))
+(def %gov-dual-track-orch (make-atomic-box #f))
 
 (def (reset-memory-governor!) => :void
   (memory-governor-reset-policy-state!)
@@ -104,6 +107,7 @@
   (atomic-box-set! %gov-comp-fabric #f (memory-order release))
   (atomic-box-set! %gov-tier-cascade #f (memory-order release))
   (atomic-box-set! %gov-shadow-anchor #f (memory-order release))
+  (atomic-box-set! %gov-dual-track-orch #f (memory-order release))
   (kv-offload-set-dram-floor-cap-bytes! 0)
   (kv-disk-set-floor-pressure-fn! #f)
   (void))
@@ -232,6 +236,13 @@
 
 (def (memory-governor-shadow-anchor-coord)
   (atomic-box-ref %gov-shadow-anchor (memory-order acquire)))
+
+;; RT-131: Single-authority `DualTrackHeadroomOrchestrator` attachment.
+(def (memory-governor-attach-dual-track-orchestrator! orch) => :boolean
+  (atomic-box-set! %gov-dual-track-orch (and orch orch) (memory-order release)) #t)
+
+(def (memory-governor-dual-track-orchestrator)
+  (atomic-box-ref %gov-dual-track-orch (memory-order acquire)))
 
 ;; Live cold-KV sub-bit compaction (`RT-97`, `RT-100`): enforces attention-sink
 ;; protection (`token-pos < sink-count`) and selects 3.0-bit TurboQuant QJL (soft)

@@ -25,6 +25,7 @@
         :tao3k/kontinuum/runtime/residency/dram-compositional-frame-fabric
         :tao3k/kontinuum/runtime/residency/dram-tier-cascade-coordinator
         :tao3k/kontinuum/runtime/residency/metal-shadow-anchor-bridge
+        :tao3k/kontinuum/runtime/residency/dual-track-orchestrator
         :tao3k/kontinuum/runtime/residency/hybrid-compute-offload-router
         :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
         :tao3k/kontinuum/runtime/residency-guard/dual-track-residency-plan
@@ -137,6 +138,13 @@
         (memory-governor-attach-compositional-fabric! cf0)
         (memory-governor-attach-tier-cascade! tc0)
         (memory-governor-attach-shadow-anchor-coord! sc0)
+        (let ((dto0 (make-dual-track-headroom-orchestrator
+                      floor-gov: fg
+                      track-switcher: sw
+                      shadow-coord: sc0
+                      breaker: (residency-wave-guard-circuit-breaker)
+                      initial-arb-gen: 1)))
+          (memory-governor-attach-dual-track-orchestrator! dto0))
         (delc-session-attach-floor-governor! fg 'delc-session)
         (make-single-machine-residency-binding
           fg sw #f #f arb0 cmp0 df0 cf0 tc0 #f host-tot host-avail host-pres ok?
@@ -163,9 +171,14 @@
                  (lh      (c4-model-lazy-attach-stratum! model stratum usable rolling-window-layers 1 2)))
             (when (c4-lazy-handle? lh)
               (c4-lazy-handle-bootstrap-floor! lh)
+              ;; RT-130: Destroy any prior lazy-handle cleanly before installing replacement!
+              (let ((old-lh (single-machine-residency-binding-lazy-handle binding)))
+                (when (and (c4-lazy-handle? old-lh) (not (eq? old-lh lh)))
+                  (with-catch void (lambda () (c4-lazy-handle-destroy! old-lh)))))
               (set! (single-machine-residency-binding-lazy-handle binding) lh)
               ;; Wire floor-conserved MixedPrecisionExpertPool + CrossPlaneMemoryArbitrator +
-              ;; HybridComputeOffloadRouter directly into the live serving plane (`RT-96`).
+              ;; HybridComputeOffloadRouter AND atomically rebind ALL 5 dependent DRAM/KV/Shadow
+              ;; fabrics onto the SAME live `arb` BEFORE closing `old-arb` (`RT-130`)!
               (let* ((rep   (with-catch (lambda (_e) #f)
                               (lambda () (c4-model-physical-floor-report model 0 1))))
                      (q4b   (max 65536 (if (and (hash-table? rep) (> (or (hash-get rep "per_expert_bytes") 0) 0))
@@ -178,19 +191,53 @@
                      (exp-b  (max 0 (- usable base-b kv-b)))
                      (mp     (make-mixed-precision-expert-pool nl ne q4b exp-b))
                      (arb    (make-cross-plane-memory-arbitrator usable base-b kv-b exp-b expert-pool: mp))
-                     (hr     (make-hybrid-compute-offload-router nl ne p0b p1b exp-b)))
-                ;; RT-103: Close any prior arbitrator / mp-pool cleanly on re-attach (zero leaks!).
-                (let ((old-arb (single-machine-residency-binding-arbitrator binding))
-                      (old-mp  (single-machine-residency-binding-mp-pool binding)))
-                  (when old-arb (with-catch void (lambda () (.call old-arb .close!))))
-                  (when old-mp  (with-catch void (lambda () (.call old-mp .close!)))))
+                     (hr     (make-hybrid-compute-offload-router nl ne p0b p1b exp-b))
+                     (cmp1   (make-cold-kv-subbit-compactor arbitrator: arb sink-count: 4))
+                     (df1    (make-active-dram-fabric
+                               floor-budget-bytes: kv-b
+                               double-buffer-bank-bytes: (max 65536 (quotient kv-b 8))
+                               sink-count: 4 arbitrator: arb))
+                     (cf1    (make-dram-compositional-frame-fabric
+                               floor-budget-bytes: kv-b arbitrator: arb))
+                     (tc1    (make-dram-tier-cascade-coordinator
+                               floor-budget-bytes: kv-b
+                               bank-bytes: (max 65536 (quotient kv-b 8)) arbitrator: arb))
+                     (sc1    (make-metal-shadow-anchor-coordinator
+                               comp-fabric: cf1 tier-cascade: tc1 floor-budget-bytes: kv-b))
+                     (old-sc  (single-machine-residency-binding-shadow-anchor-coord binding))
+                     (old-tc  (single-machine-residency-binding-tier-cascade binding))
+                     (old-cf  (single-machine-residency-binding-comp-fabric binding))
+                     (old-df  (single-machine-residency-binding-dram-fabric binding))
+                     (old-cmp (single-machine-residency-binding-kv-compactor binding))
+                     (old-arb (single-machine-residency-binding-arbitrator binding))
+                     (old-mp  (single-machine-residency-binding-mp-pool binding)))
+                ;; Phase 1: Atomically publish ALL 6 live objects + advance `arb-gen` BEFORE closing old!
                 (set! (single-machine-residency-binding-mp-pool binding) mp)
                 (set! (single-machine-residency-binding-arbitrator binding) arb)
+                (set! (single-machine-residency-binding-kv-compactor binding) cmp1)
+                (set! (single-machine-residency-binding-dram-fabric binding) df1)
+                (set! (single-machine-residency-binding-comp-fabric binding) cf1)
+                (set! (single-machine-residency-binding-tier-cascade binding) tc1)
+                (set! (single-machine-residency-binding-shadow-anchor-coord binding) sc1)
                 (set! (single-machine-residency-binding-hybrid-router binding) hr)
-                ;; RT-101: Bind the SAME single-authority `arb` into BOTH `memory-governor`
-                ;; (and its `ColdKvSubbitCompactor`) AND `moe-strata-cache`!
                 (memory-governor-attach-arbitrator! arb)
-                (moe-strata-attach-low-memory-stack! mp arb hr)))
+                (memory-governor-attach-kv-compactor! cmp1)
+                (memory-governor-attach-dram-fabric! df1)
+                (memory-governor-attach-compositional-fabric! cf1)
+                (memory-governor-attach-tier-cascade! tc1)
+                (memory-governor-attach-shadow-anchor-coord! sc1)
+                (moe-strata-attach-low-memory-stack! mp arb hr)
+                (let ((dto (memory-governor-dual-track-orchestrator)))
+                  (when (dual-track-headroom-orchestrator? dto)
+                    (.call dto .record-atomic-arbitrator-rebind! (fx+ (.call dto .arb-gen) 1))))
+                ;; Phase 2: Close superseded handles cleanly AFTER rebind is globally visible!
+                (when old-sc  (with-catch void (lambda () (.call old-sc .close!))))
+                (when old-tc  (with-catch void (lambda () (.call old-tc .close!))))
+                (when old-cf  (with-catch void (lambda () (.call old-cf .close!))))
+                (when old-df  (with-catch void (lambda () (.call old-df .close!))))
+                (when old-cmp (with-catch void (lambda () (.call old-cmp .close!))))
+                (when old-arb (with-catch void (lambda () (.call old-arb .close!))))
+                (when old-mp  (with-catch void (lambda () (.call old-mp .close!))))))
             lh))))))
 
 ;; Gate `install-live-decision-head-runtime!` strictly through `MemoryFloorGovernor`.
@@ -224,6 +271,15 @@
                             floor-gov: fg model-spec: aspec)))
              (if (live-decision-head-runtime? rt)
                (begin
+                 ;; RT-130: Register admitted aux track into `track-switcher` so single-active
+                 ;; hibernation & shadow-preserved track switching see the live aux track!
+                 (let ((sw (single-machine-residency-binding-track-switcher binding)))
+                   (when (track-switch-coordinator? sw)
+                     (track-switcher-register-track!
+                       sw 'aux-decision 'aux
+                       (lambda () (live-decision-head-runtime-hibernate! rt))
+                       (lambda () (live-decision-head-runtime-rehydrate! rt))
+                       #f #f)))
                  (set! (single-machine-residency-binding-aux-admitted? binding) #t)
                  (set! (single-machine-residency-binding-aux-reason binding) 'admitted)
                  (values rt #t 'admitted))
@@ -264,6 +320,10 @@
           (tc  (single-machine-residency-binding-tier-cascade binding))
           (sc  (single-machine-residency-binding-shadow-anchor-coord binding)))
       (moe-strata-attach-low-memory-stack! #f #f #f)
+      (let ((dto (memory-governor-dual-track-orchestrator)))
+        (memory-governor-attach-dual-track-orchestrator! #f)
+        (when (dual-track-headroom-orchestrator? dto)
+          (with-catch void (lambda () (.call dto .close!)))))
       (memory-governor-attach-shadow-anchor-coord! #f)
       (memory-governor-attach-tier-cascade! #f)
       (memory-governor-attach-compositional-fabric! #f)

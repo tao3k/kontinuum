@@ -19,9 +19,10 @@
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
         (only-in :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
                  memory-floor-gov?
-                 floor-governor-aux-track-binding
-                 floor-governor-acquire-wave-borrow!
-                 floor-governor-release-wave-borrow!)
+                 floor-governor-aux-track-binding)
+        (only-in :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
+                 residency-wave-guard-execute!
+                 residency-wave-guard-circuit-breaker)
         (only-in :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
                  memory-governor-admit-allowed?
                  memory-governor-record-reject!
@@ -50,10 +51,11 @@
 
 (def (%now-ms) (* (time->seconds (current-time)) 1000.0))
 
-;; RT-65: Guard EVERY Causal-IR Metal GPU operator (Lifter, Abductor, Residual Scorer,
-;; Metal-Hybrid Renderer) behind `memory-governor-admit-allowed?` AND RAII
-;; `MemoryFloorGovernor` `'model` wave-borrow so hibernated or OOM-saturated GPU tracks
-;; NEVER receive Metal commands. Pure symbolic Tier-0 / Proof-AST paths remain 0-GPU!
+;; RT-65 & RT-128: Guard EVERY Causal-IR Metal GPU operator (Lifter, Abductor,
+;; Residual Scorer, Metal-Hybrid Renderer) behind `memory-governor-admit-allowed?`
+;; AND `residency-wave-guard-execute!` (concave circuit-breaker fencing +
+;; `MemoryFloorGovernor` `'model` wave-borrow + Dekker track-switcher fence!).
+;; Pure symbolic Tier-0 / Proof-AST CNL paths remain 100% 0-GPU!
 (def (%with-cir-gpu-admission! (on-deny : :procedure) (thunk : :procedure))
   (if (not (memory-governor-admit-allowed?))
     (begin
@@ -62,14 +64,16 @@
     (let* ((bind (floor-governor-aux-track-binding))
            (fg   (and (pair? bind) (memory-floor-gov? (car bind)) (car bind)))
            (mid  (and fg (symbol? (cdr bind)) (cdr bind)))
-           (ok?  (if fg (floor-governor-acquire-wave-borrow! fg 'model mid) #t)))
-      (if (not ok?)
-        (begin
-          (memory-governor-record-reject!)
-          (on-deny))
-        (unwind-protect
-          (thunk)
-          (when fg (floor-governor-release-wave-borrow! fg 'model mid)))))))
+           (cb   (residency-wave-guard-circuit-breaker)))
+      (if (or fg cb)
+        (residency-wave-guard-execute!
+          thunk
+          (lambda (_reason)
+            (memory-governor-record-reject!)
+            (on-deny))
+          fg
+          (or mid 'aux-decision))
+        (thunk)))))
 
 ;; Unified monotonic root system prompt shared by Lifter, Abductor, and Renderer
 ;; so Full-Attention KV prefix `[0..|root-toks|)` stays coherent across operators.
@@ -233,6 +237,8 @@
 
 ;; Proof-first hybrid SSE + KV-coherent root-slot compact Metal renderer
 ;; protected by native `:std/sync/mutex-guard`.
+;; RT-128: Decodes into memory under `mu` and flushes SSE network writes strictly
+;; OUTSIDE `mu` so slow clients NEVER head-of-line block concurrent Metal operators!
 (def (cir-render-proof-via-metal! sess mu (mc : cir-metal-cache) (plan : causal-dag-plan)
                                   (max-toks : :fixnum) (writer #f) (req-id "") (model-name "") (is-chat? #t))
   (let* ((t0      (%now-ms))
@@ -246,13 +252,14 @@
                     (or (cir-str-contains-ci? acc "\n")
                         (and (fx> (string-length acc) 40)
                              (char=? (string-ref acc (fx- (string-length acc) 1)) #\.))))))
-    (let-values (((txt ptoks saved gtoks)
+    (let-values (((body ptoks saved gtoks)
                   (with-owned-mutex-wait mu
                     (let-values (((tot sv) (cir-begin-chat-root-slot-locked! sess mc wire)))
-                      (let-values (((body ng)
-                                    (cir-decode-short-locked! sess lim stop-fn writer req-id model-name is-chat?)))
-                        (values (string-append hdr body) tot sv ng))))))
-      (values txt ptoks saved gtoks ttft-ms (- (%now-ms) t0)))))
+                      (let-values (((b ng) (cir-decode-short-locked! sess lim stop-fn #f "" "" is-chat?)))
+                        (values b tot sv ng))))))
+      (when (and writer (fx> (string-length body) 0))
+        (write-sse-chunk! writer req-id body model-name 0 is-chat?))
+      (values (string-append hdr body) ptoks saved gtoks ttft-ms (- (%now-ms) t0)))))
 
 ;; Sealed live HTTP/SSE entrypoint for `/v1/chat/completions` & `/v1/completions`.
 (def (try-serve-causal-ir-request! resp
@@ -291,10 +298,9 @@
                    (res-mode   (cir-sym (json-get cir "residual_mode") 'none))
                    (max-toks   (let ((m (or (json-get obj "max_completion_tokens") (json-get obj "max_tokens"))))
                                  (if (and (integer? m) (exact? m) (fx> m 0)) (fxmin m 256) 32)))
-                   (sess       (sess-fn rt))
                    (head       (head-fn rt))
                    (mu         (mu-fn rt))
-                   (mc         (causal-ir-metal-cache-for-runtime rt sess))
+                   ;; RT-128: Always re-fetch live `(sess-fn rt)` & `mc` INSIDE GPU admission!
                    (gpu-used?  #f) (gpu-denied? #f) (ptoks 0) (gtoks 0)
                    (lifter-raw #f) (lifter-ms 0.0) (lifter-saved 0) (lifter-sc? #f)
                    (render-ms 0.0) (render-saved 0) (ttft-ms 0.0)
@@ -307,17 +313,21 @@
                     (begin
                       (set! lifter-sc? #t)
                       (causal-ir-record-lifter-short-circuit!))
-                    (when sess
+                    (when (sess-fn rt)
                       (%with-cir-gpu-admission!
                         (lambda () (set! gpu-denied? #t))
                         (lambda ()
-                          (set! gpu-used? #t)
-                          (let-values (((raw lrep rspoof lp lsv lg lms)
-                                        (cir-lift-nl-prose-via-metal! sess mu mc user-prose w vt)))
-                            (set! lifter-raw raw) (set! lifter-rep lrep)
-                            (set! res-spoofs (fx+ res-spoofs rspoof))
-                            (set! lifter-ms lms) (set! lifter-saved lsv)
-                            (set! ptoks (fx+ ptoks lp)) (set! gtoks (fx+ gtoks lg))))))))
+                          (let ((live-s (sess-fn rt)))
+                            (if (not live-s)
+                              (set! gpu-denied? #t)
+                              (let ((live-mc (causal-ir-metal-cache-for-runtime rt live-s)))
+                                (set! gpu-used? #t)
+                                (let-values (((raw lrep rspoof lp lsv lg lms)
+                                              (cir-lift-nl-prose-via-metal! live-s mu live-mc user-prose w vt)))
+                                  (set! lifter-raw raw) (set! lifter-rep lrep)
+                                  (set! res-spoofs (fx+ res-spoofs rspoof))
+                                  (set! lifter-ms lms) (set! lifter-saved lsv)
+                                  (set! ptoks (fx+ ptoks lp)) (set! gtoks (fx+ gtoks lg)))))))))))
                 (if gpu-denied?
                   (begin
                     (write-openai-error! resp Service-Unavailable
@@ -336,41 +346,52 @@
                          (_bw      (when (pair? bws)
                                      (set! belief-rep (causal-solve-belief-worlds w bws actions vt egress-cap))))
                          (ir-ms    (- (%now-ms) t-ir0)))
-                    (when (and (eq? abduct-mode 'metal) sess (pair? (causal-dag-plan-conflict-set plan)))
+                    (when (and (eq? abduct-mode 'metal) (sess-fn rt) (pair? (causal-dag-plan-conflict-set plan)))
                       (%with-cir-gpu-admission!
                         (lambda () (set! gpu-denied? #t))
                         (lambda ()
-                          (set! gpu-used? #t)
-                          (let-values (((arep araw ap asv ag ams)
-                                        (with-owned-mutex-wait mu
-                                          (causal-run-metal-abduction-ping-pong!
-                                            w plan actions vt egress-cap +cir-unified-root-sys+
-                                            (lambda (wire) (cir-begin-chat-root-slot-locked! sess mc wire))
-                                            (lambda (lim sp) (cir-decode-short-locked! sess lim sp))
-                                            2))))
-                            (set! abduct-rep arep) (set! abduct-raw araw)
-                            (set! abduct-ms ams) (set! abduct-saved asv)
-                            (set! ptoks (fx+ ptoks ap)) (set! gtoks (fx+ gtoks ag))))))
-                    (when (and (not gpu-denied?) (eq? res-mode 'decision-head) head sess (pair? actions))
+                          (let ((live-s (sess-fn rt)))
+                            (if (not live-s)
+                              (set! gpu-denied? #t)
+                              (let ((live-mc (causal-ir-metal-cache-for-runtime rt live-s)))
+                                (set! gpu-used? #t)
+                                (let-values (((arep araw ap asv ag ams)
+                                              (with-owned-mutex-wait mu
+                                                (let ((cur-s (sess-fn rt)))
+                                                  (if (not cur-s)
+                                                    (values #f '() 0 0 0 0.0)
+                                                    (causal-run-metal-abduction-ping-pong!
+                                                      w plan actions vt egress-cap +cir-unified-root-sys+
+                                                      (lambda (wire) (cir-begin-chat-root-slot-locked! cur-s live-mc wire))
+                                                      (lambda (lim sp) (cir-decode-short-locked! cur-s lim sp))
+                                                      2))))))
+                                  (set! abduct-rep arep) (set! abduct-raw araw)
+                                  (set! abduct-ms ams) (set! abduct-saved asv)
+                                  (set! ptoks (fx+ ptoks ap)) (set! gtoks (fx+ gtoks ag)))))))))
+                    (when (and (not gpu-denied?) (eq? res-mode 'decision-head) head (sess-fn rt) (pair? actions))
                       (let-values (((feas _confs) (causal-feasible-quotient w actions vt egress-cap)))
                         (when (fx>= (length feas) 2)
                           (%with-cir-gpu-admission!
                             (lambda () (set! gpu-denied? #t))
                             (lambda ()
-                              (set! gpu-used? #t)
-                              (let* ((r-anc (json-get cir "residual_anchor"))
-                                     (r-del (json-get cir "residual_delta"))
-                                     (r-st  (if (and (string? r-anc) (string? r-del))
-                                              (cons r-anc r-del)
-                                              (or (and (string? (json-get cir "residual_state")) (json-get cir "residual_state"))
-                                                  (cir-compact-proof-digest plan))))
-                                     (r-q   (or (and (string? (json-get cir "residual_question")) (json-get cir "residual_question"))
-                                                user-prose)))
-                                (let-values (((sel _hms gms probs ph ps)
-                                              (cir-run-metal-residual-scorer!
-                                                head sess mu mc w actions vt egress-cap r-st r-q)))
-                                  (set! residual-sel sel) (set! residual-ms gms)
-                                  (set! residual-probs probs) (set! residual-phits ph) (set! residual-psaved ps))))))))
+                              (let ((live-s (sess-fn rt)))
+                                (if (not live-s)
+                                  (set! gpu-denied? #t)
+                                  (let* ((live-mc (causal-ir-metal-cache-for-runtime rt live-s))
+                                         (r-anc (json-get cir "residual_anchor"))
+                                         (r-del (json-get cir "residual_delta"))
+                                         (r-st  (if (and (string? r-anc) (string? r-del))
+                                                  (cons r-anc r-del)
+                                                  (or (and (string? (json-get cir "residual_state")) (json-get cir "residual_state"))
+                                                      (cir-compact-proof-digest plan))))
+                                         (r-q   (or (and (string? (json-get cir "residual_question")) (json-get cir "residual_question"))
+                                                    user-prose)))
+                                    (set! gpu-used? #t)
+                                    (let-values (((sel _hms gms probs ph ps)
+                                                  (cir-run-metal-residual-scorer!
+                                                    head live-s mu live-mc w actions vt egress-cap r-st r-q)))
+                                      (set! residual-sel sel) (set! residual-ms gms)
+                                      (set! residual-probs probs) (set! residual-phits ph) (set! residual-psaved ps))))))))))
                     (if gpu-denied?
                       (begin
                         (write-openai-error! resp Service-Unavailable
@@ -382,33 +403,33 @@
                             ("pressure_level" . ,(memory-governor-pressure-level))))
                         #t)
                       (let* ((writer (and stream? (begin-sse-stream! resp)))
-                             (sse-finished? #f))
+                             (sse-finished? #f)
+                             (fallback-cnl!
+                               (lambda ()
+                                 (let* ((tr0 (%now-ms))
+                                        (cnl (causal-plan-render-cnl plan belief-rep abduct-rep)))
+                                   (when writer (write-sse-chunk! writer req-id cnl model-name 0 is-chat?))
+                                   (set! render-ms (- (%now-ms) tr0))
+                                   (set! ttft-ms (- (%now-ms) t0))
+                                   cnl))))
                         (unwind-protect
                           (let* ((out-text
-                                  (if (and (eq? render-mode 'metal-hybrid) sess)
+                                  (if (and (eq? render-mode 'metal-hybrid) (sess-fn rt))
                                     (%with-cir-gpu-admission!
+                                      fallback-cnl!
                                       (lambda ()
-                                        ;; Graceful 0-GPU Proof-AST CNL fallback when Metal renderer is denied!
-                                        (let* ((tr0 (%now-ms))
-                                               (cnl (causal-plan-render-cnl plan belief-rep abduct-rep)))
-                                          (when writer (write-sse-chunk! writer req-id cnl model-name 0 is-chat?))
-                                          (set! render-ms (- (%now-ms) tr0))
-                                          (set! ttft-ms (- (%now-ms) t0))
-                                          cnl))
-                                      (lambda ()
-                                        (set! gpu-used? #t)
-                                        (let-values (((rtxt rp rsv rg rttft rms)
-                                                      (cir-render-proof-via-metal!
-                                                        sess mu mc plan max-toks writer req-id model-name is-chat?)))
-                                          (set! render-ms rms) (set! render-saved rsv) (set! ttft-ms rttft)
-                                          (set! ptoks (fx+ ptoks rp)) (set! gtoks (fx+ gtoks rg))
-                                          rtxt)))
-                                    (let* ((tr0 (%now-ms))
-                                           (cnl (causal-plan-render-cnl plan belief-rep abduct-rep)))
-                                      (when writer (write-sse-chunk! writer req-id cnl model-name 0 is-chat?))
-                                      (set! render-ms (- (%now-ms) tr0))
-                                      (set! ttft-ms (- (%now-ms) t0))
-                                      cnl)))
+                                        (let ((live-s (sess-fn rt)))
+                                          (if (not live-s)
+                                            (fallback-cnl!)
+                                            (let ((live-mc (causal-ir-metal-cache-for-runtime rt live-s)))
+                                              (set! gpu-used? #t)
+                                              (let-values (((rtxt rp rsv rg rttft rms)
+                                                            (cir-render-proof-via-metal!
+                                                              live-s mu live-mc plan max-toks writer req-id model-name is-chat?)))
+                                                (set! render-ms rms) (set! render-saved rsv) (set! ttft-ms rttft)
+                                                (set! ptoks (fx+ ptoks rp)) (set! gtoks (fx+ gtoks rg))
+                                                rtxt))))))
+                                    (fallback-cnl!)))
                              (total-ms (- (%now-ms) t0))
                              (cir-meta
                               (hash ("engine" "bitemporal-causal-ir")

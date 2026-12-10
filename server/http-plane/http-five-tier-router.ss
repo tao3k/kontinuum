@@ -51,6 +51,7 @@
   emit-openai-direct-response!
 
   ;; 3. Live HTTP Tier 2 (M-Cone), Tier 3 (Byte-DFA + Suffix), & Unified 5-Tier Router
+  extract-zero-gpu-canonical-prompt
   try-serve-openai-tier2-mcone!
   try-serve-openai-tier3-dfa-span!
   serve-openai-five-tier-http-direct!
@@ -258,10 +259,14 @@
                                     (on-distill-fn #f)) => :boolean
   (if (fx<= (string-length template-str) 0)
     #f
-    (let* ((dred-ep (epistemic-backbone-dred-epoch (mcone-hole-supervisor-backbone mcone-sup)))
-           (dag     (parse-template-into-hole-dag template-str regime-sym dred-ep 8))
+    (let* ((rb0     (residency-wave-guard-snapshot-budget))
+           (max-h   (fxmax 1 (residency-wave-budget-max-holes rb0)))
+           (dred-ep (epistemic-backbone-dred-epoch (mcone-hole-supervisor-backbone mcone-sup)))
+           (dag     (parse-template-into-hole-dag template-str regime-sym dred-ep max-h))
            (n-holes (vector-length (mcone-hole-dag-holes dag)))
-           (rbudget (residency-wave-guard-snapshot-budget)))
+           (rbudget (if (fx> n-holes 0)
+                      (residency-wave-guard-snapshot-budget n-holes #f #f)
+                      rb0)))
       (if (or (and (fx> n-holes 0) (not batched-actuator))
               (and (fx> n-holes 0) (not (residency-wave-budget-admit-gpu-wave? rbudget))))
         #f
@@ -433,6 +438,7 @@
                                           (write-json-fn : :procedure := write-json-response!))
   => live-convergence-turn-receipt
   (let* ((dec-f (if (procedure? decode-piece-fn) decode-piece-fn (lambda (_t) "")))
+         (eff-mt (fxmax 1 (fxmin 4096 max-tokens)))
          (lvec  (s64vector 4 200 100 1))
          (tier->slot
           (lambda (t)
@@ -447,7 +453,7 @@
         (let-values (((em-iface raw-em) (make-sse-emitter-fn writer 0)))
           (let* ((treq (make-live-convergence-turn-request
                          req-id model-name is-chat? prompt-str regime-sym cone-mask
-                         #t cold-bypass? (fxmax 1 max-tokens) em-iface
+                         #t cold-bypass? eff-mt em-iface
                          dfa-oracle suffix-drafter kbp-decoder wave-actuator batched-actuator
                          dec-f '(-1) lvec dense-turn-bytes #t))
                  (rcpt (execute-live-convergence-turn-direct! conv-sup treq))
@@ -464,7 +470,7 @@
             rcpt)))
       (let* ((treq (make-live-convergence-turn-request
                      req-id model-name is-chat? prompt-str regime-sym cone-mask
-                     #t cold-bypass? (fxmax 1 max-tokens) (%make-sync-emitter-iface)
+                     #t cold-bypass? eff-mt (%make-sync-emitter-iface)
                      dfa-oracle suffix-drafter kbp-decoder wave-actuator batched-actuator
                      dec-f '(-1) lvec dense-turn-bytes #t))
              (rcpt (execute-live-convergence-turn-direct! conv-sup treq))
@@ -482,23 +488,54 @@
           (eq? (live-convergence-turn-receipt-status rcpt) 'aborted-dred))
         rcpt))))
 
-(def (%extract-zero-gpu-prompt obj (is-chat? : :boolean))
+(def (%frame-seg (s : :string)) => :string
+  (string-append (number->string (string-length s)) ":" s ";"))
+
+;; RT-127: Injective length-prefixed multi-turn + tenant-scoped canonical key
+;; extraction. Single `"user"` turn without tenant isolation preserves exact
+;; `content` string for backwards compatibility; multi-turn chats, system/assistant
+;; roles, or tenant-scoped requests fold EVERY `(role, content)` pair injectively
+;; so distinct system prompts, histories, or tenants NEVER alias!
+(def (extract-zero-gpu-canonical-prompt obj (is-chat? : :boolean))
   (cond
     ((not (hash-table? obj)) #f)
     ((or (json-get obj "fact_updates") (json-get obj "causal_context")
          (json-get obj "decision_request") (json-get obj "inference_program")
          (json-get obj "rlvr_rollout") (json-get obj "context_graph")) #f)
-    (is-chat?
-     (let ((msgs (json-get obj "messages")))
-       (and (list? msgs) (pair? msgs)
-            (let lp ((xs msgs) (last-s #f))
-              (if (null? xs) last-s
-                (let* ((m (car xs))
-                       (c (and (hash-table? m) (json-get m "content"))))
-                  (lp (cdr xs) (if (string? c) c last-s))))))))
     (else
-     (let ((p (json-get obj "prompt")))
-       (and (string? p) (fx> (string-length p) 0) p)))))
+     (let* ((ten-raw (or (json-get obj "tenant_id") (json-get obj "user")))
+            (tenant  (and (string? ten-raw) (fx> (string-length ten-raw) 0) ten-raw))
+            (ten-pfx (if tenant (string-append "[T:" (%frame-seg tenant) "]") "")))
+       (if is-chat?
+         (let ((msgs (json-get obj "messages")))
+           (if (not (and (list? msgs) (pair? msgs)))
+             #f
+             (if (and (not tenant)
+                      (null? (cdr msgs))
+                      (hash-table? (car msgs))
+                      (let ((r (json-get (car msgs) "role"))
+                            (c (json-get (car msgs) "content")))
+                        (and (string? c) (fx> (string-length c) 0)
+                             (or (not (string? r)) (string=? r "user")))))
+               (json-get (car msgs) "content")
+               (let lp ((xs msgs) (parts '()))
+                 (if (null? xs)
+                   (if (null? parts)
+                     #f
+                     (apply string-append (cons ten-pfx (reverse parts))))
+                   (let* ((m (car xs))
+                          (r (and (hash-table? m) (json-get m "role")))
+                          (c (and (hash-table? m) (json-get m "content"))))
+                     (if (not (and (string? r) (string? c)))
+                       #f
+                       (lp (cdr xs)
+                           (cons (string-append "[M:" (%frame-seg r) (%frame-seg c) "]") parts)))))))))
+         (let ((p (json-get obj "prompt")))
+           (and (string? p) (fx> (string-length p) 0)
+                (if tenant (string-append ten-pfx (%frame-seg p)) p))))))))
+
+(def (%extract-zero-gpu-prompt obj (is-chat? : :boolean))
+  (extract-zero-gpu-canonical-prompt obj is-chat?))
 
 ;; Strictly 0-GPU / 0-DRAM deterministic Tier 0/1 rescue path when single-machine
 ;; UMA memory is critically saturated (`(not (memory-governor-admit-allowed?))`):

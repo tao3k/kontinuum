@@ -159,6 +159,10 @@
     (hash-put! %dh-hib-tbl rt
       (make-%dh-hib-state (make-atomic-fxbox 0) gguf tokp max-seq gdn-slots backend-profile))))
 
+(def (%dh-hib-remove! rt)
+  (with-owned-mutex-wait %dh-hib-mu
+    (hash-remove! %dh-hib-tbl rt)))
+
 ;; Lock-free atomic telemetry accessors preserving 100% legacy field API.
 (def (live-decision-head-runtime-req-count (rt : live-decision-head-runtime)) => :fixnum
   (atomic-fxbox-ref (live-decision-head-runtime-req-count-box rt) 'acquire))
@@ -387,24 +391,29 @@
                     (gguf (and hs (%dh-hib-state-gguf-path hs))))
                (if (not (and (string? gguf) (file-exists? gguf)))
                  #f
-                 (with-catch
-                   (lambda (_e) #f)
-                   (lambda ()
-                     (let* ((sess  (open-model-session gguf
+                 ;; RT-129b: Close newly opened Metal session if pool/backend mount throws!
+                 (let ((opened-sess #f))
+                   (with-catch
+                     (lambda (_e)
+                       (when opened-sess
+                         (%run-isolated! (lambda () (model-session-close! opened-sess))))
+                       #f)
+                     (lambda ()
+                       (let ((sess (open-model-session gguf
                                      (%dh-hib-state-max-seq hs)
-                                     (%dh-hib-state-tok-path hs)))
-                            (_pool (model-session-attach-gdn-pool!
-                                     sess (%dh-hib-state-gdn-slots hs)))
-                            (mnt   (decision-head-mount-backend!
-                                     (live-decision-head-runtime-head rt)
-                                     sess
-                                     (%dh-hib-state-backend-profile hs))))
-                       (set! (live-decision-head-runtime-sess rt) sess)
-                       (set! (live-decision-head-runtime-device-mount rt) mnt)
-                       (atomic-fxbox-fetch-add!
-                         (live-decision-head-runtime-weight-reloads-box rt) 1 'acquire-release)
-                       (atomic-fxbox-set! (%dh-hib-state-hibernated-box hs) 0 'release)
-                       #t))))))))
+                                     (%dh-hib-state-tok-path hs))))
+                         (set! opened-sess sess)
+                         (model-session-attach-gdn-pool! sess (%dh-hib-state-gdn-slots hs))
+                         (let ((mnt (decision-head-mount-backend!
+                                      (live-decision-head-runtime-head rt)
+                                      sess
+                                      (%dh-hib-state-backend-profile hs))))
+                           (set! (live-decision-head-runtime-sess rt) sess)
+                           (set! (live-decision-head-runtime-device-mount rt) mnt)
+                           (atomic-fxbox-fetch-add!
+                             (live-decision-head-runtime-weight-reloads-box rt) 1 'acquire-release)
+                           (atomic-fxbox-set! (%dh-hib-state-hibernated-box hs) 0 'release)
+                           #t))))))))))
         :boolean)))
 
 ;; Exact-once, fault-isolated teardown under native `:std/sync/mutex-guard`.
@@ -434,15 +443,17 @@
                   (let ((pool (model-session-gdn-pool sess)))
                     (when pool (gdn-pool-drain-tickets! pool)))))
               (%run-isolated! (lambda () (model-session-close! sess)))
-              (%run-isolated!
-                (lambda ()
-                  (let ((dc (live-decision-head-runtime-collapse-slab rt)))
-                    (when (epistemic-decision-collapse? dc)
-                      (epistemic-decision-collapse-reset! dc)))))
-              (%run-isolated! (lambda () (causal-ir-shutdown-runtime! rt sess)))
-              (%run-isolated! (lambda () (delc-session-reset! rt)))
-              (%run-isolated! (lambda () (epistemic-backbone-reset! rt)))
-              (set! (live-decision-head-runtime-sess rt) #f)))))))
+              (set! (live-decision-head-runtime-sess rt) #f))
+            ;; RT-129a: Unconditionally reclaim ALL subsystems even when hibernated (`sess == #f`)!
+            (%run-isolated!
+              (lambda ()
+                (let ((dc (live-decision-head-runtime-collapse-slab rt)))
+                  (when (epistemic-decision-collapse? dc)
+                    (epistemic-decision-collapse-reset! dc)))))
+            (%run-isolated! (lambda () (causal-ir-shutdown-runtime! rt sess)))
+            (%run-isolated! (lambda () (delc-session-reset! rt)))
+            (%run-isolated! (lambda () (epistemic-backbone-reset! rt)))
+            (%run-isolated! (lambda () (%dh-hib-remove! rt))))))))
   (void))
 
 (def (%rt-aggregate-prefix-stats (rt : live-decision-head-runtime))
@@ -621,33 +632,37 @@
 
 ;; Caller must hold `rt.mu`. Bounded LRU per-session prefix cache maintaining
 ;; exact `length(order) == hash-length(table) <= max-sessions` bijection.
+;; RT-129c: Fails closed (`#f`) if runtime is closed or hibernated (`sess == #f`)!
 (def (decision-head-runtime-acquire-session-cache-locked! (rt : live-decision-head-runtime)
                                                           (sid : :string)
                                                           (reset? : :boolean))
-  (let* ((ht    (live-decision-head-runtime-session-caches rt))
-         (ord   (live-decision-head-runtime-session-order rt))
-         (cap   (live-decision-head-runtime-max-sessions rt))
-         (exist (hash-get ht sid)))
-    (cond
-     (exist
-      (when reset? (decision-head-prefix-cache-release! exist))
-      (set! (live-decision-head-runtime-session-order rt)
-            (cons sid (filter (lambda (x) (not (string=? x sid))) ord)))
-      exist)
-     (else
-      (when (and (fx>= (length ord) cap) (pair? ord))
-        (let* ((rev (reverse ord))
-               (victim (car rev))
-               (kept (reverse (cdr rev)))
-               (vc (hash-get ht victim)))
-          (when vc
-            (%run-isolated! (lambda () (decision-head-prefix-cache-release! vc)))
-            (hash-remove! ht victim))
-          (set! (live-decision-head-runtime-session-order rt) kept)
-          (atomic-fxbox-fetch-add!
-            (live-decision-head-runtime-evicted-count-box rt) 1 'acquire-release)))
-      (let ((nc (decision-head-prefix-cache-new (live-decision-head-runtime-sess rt))))
-        (hash-put! ht sid nc)
-        (set! (live-decision-head-runtime-session-order rt)
-              (cons sid (live-decision-head-runtime-session-order rt)))
-        nc)))))
+  (let ((sess (live-decision-head-runtime-sess rt)))
+    (if (or (live-decision-head-runtime-closed? rt) (not sess))
+      #f
+      (let* ((ht    (live-decision-head-runtime-session-caches rt))
+             (ord   (live-decision-head-runtime-session-order rt))
+             (cap   (live-decision-head-runtime-max-sessions rt))
+             (exist (hash-get ht sid)))
+        (cond
+         (exist
+          (when reset? (decision-head-prefix-cache-release! exist))
+          (set! (live-decision-head-runtime-session-order rt)
+                (cons sid (filter (lambda (x) (not (string=? x sid))) ord)))
+          exist)
+         (else
+          (when (and (fx>= (length ord) cap) (pair? ord))
+            (let* ((rev (reverse ord))
+                   (victim (car rev))
+                   (kept (reverse (cdr rev)))
+                   (vc (hash-get ht victim)))
+              (when vc
+                (%run-isolated! (lambda () (decision-head-prefix-cache-release! vc)))
+                (hash-remove! ht victim))
+              (set! (live-decision-head-runtime-session-order rt) kept)
+              (atomic-fxbox-fetch-add!
+                (live-decision-head-runtime-evicted-count-box rt) 1 'acquire-release)))
+          (let ((nc (decision-head-prefix-cache-new sess)))
+            (hash-put! ht sid nc)
+            (set! (live-decision-head-runtime-session-order rt)
+                  (cons sid (live-decision-head-runtime-session-order rt)))
+            nc)))))))
