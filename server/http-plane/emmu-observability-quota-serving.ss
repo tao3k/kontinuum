@@ -15,13 +15,11 @@
 ;;;   - `POST /v1/emmu/sessions/quota/admit`
 ;;;   - `POST /v1/emmu/sessions/signal/trigger`
 
-(import (only-in :std/sync/atomic
-                 make-atomic-box atomic-box-ref atomic-box-set! memory-order)
-        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
-        :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank
+(import :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank
         :tao3k/kontinuum/runtime/emmu/durable-streaming-checkpoint
         :tao3k/kontinuum/runtime/emmu/graceful-drain-checkpoint
         :tao3k/kontinuum/runtime/emmu/observability-quota-drain
+        :tao3k/kontinuum/runtime/emmu/serving-lifecycle-governor
         :tao3k/kontinuum/server/http-plane/emmu-resumable-silicon-serving
         :tao3k/kontinuum/server/http-plane/emmu-durable-checkpoint-serving
         :tao3k/kontinuum/server/http-plane/emmu-graceful-drain-serving
@@ -33,8 +31,7 @@
         reset-emmu-observability-quota-serving!
         current-emmu-observability-quota-controller)
 
-(def *oqd-serving-mu* (make-mutex 'oqd-serving-state))
-(def *oqd-serving-ctrl-box* (make-atomic-box #f))
+(def *oqd-serving-cell* (create-serving-singleton-cell 'oqd-serving-state 0))
 
 (def (%oqd-json (ok? : :boolean) (code : :fixnum) ht)
   (let ((cp (hash-copy ht)))
@@ -42,29 +39,24 @@
     (values code "application/json" (tl-to-json cp))))
 
 (def (current-emmu-observability-quota-controller)
-  (let ((cur (atomic-box-ref *oqd-serving-ctrl-box* (memory-order acquire))))
-    (if (ObservabilityQuotaController? cur)
-      cur
-      (with-owned-mutex-wait *oqd-serving-mu*
-        (let ((cur2 (atomic-box-ref *oqd-serving-ctrl-box* (memory-order acquire))))
-          (if (ObservabilityQuotaController? cur2)
-            cur2
-            (let ((c (make-observability-quota-controller)))
-              (atomic-box-set! *oqd-serving-ctrl-box* c (memory-order release))
-              c)))))))
+  (serving-cell-get-or-init!
+    *oqd-serving-cell*
+    make-observability-quota-controller
+    valid?: ObservabilityQuotaController?))
 
 (def (reset-emmu-observability-quota-serving!
        max-sessions: (max-sessions 4)
        max-bytes: (max-bytes (* 64 1024 1024))
        max-tokens: (max-tokens 16384))
   (reset-emmu-signal-latch!)
-  (with-owned-mutex-wait *oqd-serving-mu*
-    (let ((c (make-observability-quota-controller
-               max-sessions: max-sessions
-               max-bytes: max-bytes
-               max-tokens: max-tokens)))
-      (atomic-box-set! *oqd-serving-ctrl-box* c (memory-order release))
-      (void))))
+  (serving-cell-swap!
+    *oqd-serving-cell*
+    (make-observability-quota-controller
+      max-sessions: max-sessions
+      max-bytes: max-bytes
+      max-tokens: max-tokens)
+    valid?: ObservabilityQuotaController?)
+  (void))
 
 (def (%probe->hash probe)
   (hash ("hardware_oqd_caps" (observability-quota-drain-caps))

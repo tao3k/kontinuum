@@ -61,4 +61,5 @@
               upward-compiler
               residual-state
               fault-elevator
-              federated-fabric))
+              federated-fabric
+              serving-lifecycle-governor))

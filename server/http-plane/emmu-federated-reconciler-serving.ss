@@ -12,14 +12,12 @@
 ;;;   - `POST /v1/protocols/reconcile/split-brain`
 ;;;   - `POST /v1/protocols/reconcile/stream-reattach`
 
-(import (only-in :std/sync/atomic
-                 make-atomic-box atomic-box-ref atomic-box-set! memory-order)
-        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
-        :tao3k/kontinuum/runtime/emmu/federated-quorum-reconciler
+(import :tao3k/kontinuum/runtime/emmu/federated-quorum-reconciler
         :tao3k/kontinuum/runtime/emmu/cluster-quorum-failover
         :tao3k/kontinuum/runtime/emmu/distributed-handoff-mesh
         :tao3k/kontinuum/runtime/emmu/distributed-protocol-bridge
         :tao3k/kontinuum/runtime/emmu/audit-chain-policy-reload
+        :tao3k/kontinuum/runtime/emmu/serving-lifecycle-governor
         :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/http-plane/emmu-audit-policy-serving
         :tao3k/kontinuum/server/http-plane/emmu-distributed-protocol-serving
@@ -40,8 +38,7 @@
         current-emmu-federated-reconciler
         dispatch-emmu-federated-reconciler-route)
 
-(def *fqr-serving-mu* (make-mutex 'fqr-serving-state))
-(def *fqr-serving-rec-box* (make-atomic-box #f))
+(def *fqr-serving-cell* (create-serving-singleton-cell 'fqr-serving-state 2))
 
 (defstruct EmmuFederatedReconcilerNodeBundle
   (node-id
@@ -55,35 +52,28 @@
     (values code "application/json" (tl-to-json cp))))
 
 (def (%fqr-ensure-global-rec!)
-  (let ((cur (atomic-box-ref *fqr-serving-rec-box* (memory-order acquire))))
+  (let ((cur (serving-cell-peek *fqr-serving-cell*)))
     (if (FederatedQuorumReconciler? cur)
       cur
-      ;; Resolve upstream bridge strictly outside `*fqr-serving-mu*` (flat lock depth <= 1).
-      (let* ((br      (current-emmu-distributed-protocol-bridge))
-             (node-id (if (DistributedProtocolBridge? br)
-                        (DistributedProtocolBridge-node-id br)
-                        "kontinuum-emmu-node")))
-        (with-owned-mutex-wait *fqr-serving-mu*
-          (let ((cur2 (atomic-box-ref *fqr-serving-rec-box* (memory-order acquire))))
-            (if (FederatedQuorumReconciler? cur2)
-              cur2
-              (let ((r (make-federated-quorum-reconciler node-id)))
-                (atomic-box-set! *fqr-serving-rec-box* r (memory-order release))
-                r))))))))
+      (let* ((br (current-emmu-distributed-protocol-bridge))
+             (nid (if (DistributedProtocolBridge? br)
+                    (DistributedProtocolBridge-node-id br)
+                    "kontinuum-emmu-node")))
+        (serving-cell-get-or-init!
+          *fqr-serving-cell*
+          (lambda () (make-federated-quorum-reconciler nid))
+          valid?: FederatedQuorumReconciler?)))))
 
 (def (current-emmu-federated-reconciler)
   (%fqr-ensure-global-rec!))
 
 (def (reset-emmu-federated-reconciler-serving!
        node-id: (node-id "kontinuum-emmu-node"))
-  ;; Resolve upstream audit controller strictly outside `*fqr-serving-mu*`.
-  (let* ((audit-ctrl (current-emmu-audit-policy-controller))
-         (r          (make-federated-quorum-reconciler
-                       node-id
-                       audit-controller: audit-ctrl)))
-    (with-owned-mutex-wait *fqr-serving-mu*
-      (atomic-box-set! *fqr-serving-rec-box* r (memory-order release))
-      r)))
+  (let ((audit-ctrl (current-emmu-audit-policy-controller)))
+    (serving-cell-swap!
+      *fqr-serving-cell*
+      (make-federated-quorum-reconciler node-id audit-controller: audit-ctrl)
+      valid?: FederatedQuorumReconciler?)))
 
 (def (make-emmu-federated-reconciler-node-bundle
        node-id

@@ -17,10 +17,10 @@
 ;;;
 ;;; Strictly ZERO direct C/FFI imports; native `:clan/poo/type` sealed contracts.
 
-(import (only-in :std/sync/mutex-guard with-owned-mutex-wait)
-        (only-in :clan/poo/object .cc .def .mix .o)
+(import (only-in :clan/poo/object .cc .def .mix .o)
         (only-in :clan/poo/type define-type Type. Record Function. Symbol String Bool Object Exactly element?)
         (only-in :clan/poo/number Integer)
+        :tao3k/kontinuum/runtime/emmu/serving-lifecycle-governor
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/std/algorithms/epistemic-decision-collapse
         :tao3k/kontinuum/std/algorithms/epistemic-decision-packstore
@@ -60,8 +60,10 @@
     (lambda (op mask _fact-id _world-ep)
       (when (or (eq? op 'policy-bump)
                 (and (fixnum? mask) (fx> mask 0)))
-        (with-owned-mutex-wait mu
-          (unless (closed-fn)
+        (serving-guarded-observer-dispatch!
+          mu
+          closed-fn
+          (lambda ()
             (cond
               ((eq? op 'retract)
                (epistemic-decision-collapse-retract-facts! dc mask)

@@ -12,14 +12,12 @@
 ;;;   - `POST /v1/protocols/inventory/discover-peers`
 ;;;   - `POST /v1/protocols/inventory/prewarm`
 
-(import (only-in :std/sync/atomic
-                 make-atomic-box atomic-box-ref atomic-box-set! memory-order)
-        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
-        (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-proto
+(import (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-proto
                  proto-protocol-bridge-role-path?)
         :tao3k/kontinuum/runtime/emmu/federated-bloom-inventory
         :tao3k/kontinuum/runtime/emmu/topology-governor
         :tao3k/kontinuum/runtime/emmu/distributed-protocol-bridge
+        :tao3k/kontinuum/runtime/emmu/serving-lifecycle-governor
         :tao3k/kontinuum/server/http-plane/emmu-audit-policy-serving
         :tao3k/kontinuum/server/http-plane/emmu-distributed-protocol-serving
         :tao3k/kontinuum/server/http-plane/emmu-topology-governor-serving
@@ -41,8 +39,7 @@
         current-emmu-federated-bloom-mesh
         dispatch-emmu-federated-bloom-route)
 
-(def *fbi-serving-mu* (make-mutex 'fbi-serving-state))
-(def *fbi-serving-mesh-box* (make-atomic-box #f))
+(def *fbi-serving-cell* (create-serving-singleton-cell 'fbi-serving-state 3))
 
 (defstruct EmmuFederatedBloomNodeBundle
   (node-id
@@ -56,33 +53,28 @@
     (values code "application/json" (tl-to-json cp))))
 
 (def (%fbi-ensure-global-mesh!)
-  (let ((cur (atomic-box-ref *fbi-serving-mesh-box* (memory-order acquire))))
+  (let ((cur (serving-cell-peek *fbi-serving-cell*)))
     (if (federated-bloom-inventory-mesh? cur)
       cur
-      ;; Resolve upstream bridge & audit controller strictly outside `*fbi-serving-mu*`.
-      (let* ((br         (current-emmu-distributed-protocol-bridge))
-             (audit-ctrl (current-emmu-audit-policy-controller))
-             (node-id    (if (DistributedProtocolBridge? br)
-                           (DistributedProtocolBridge-node-id br)
-                           "kontinuum-emmu-node")))
-        (with-owned-mutex-wait *fbi-serving-mu*
-          (let ((cur2 (atomic-box-ref *fbi-serving-mesh-box* (memory-order acquire))))
-            (if (federated-bloom-inventory-mesh? cur2)
-              cur2
-              (let ((m (make-federated-bloom-inventory-mesh
-                         node-id
-                         cluster-id: "kontinuum-emmu-cluster"
-                         audit-controller: audit-ctrl)))
-                (atomic-box-set! *fbi-serving-mesh-box* m (memory-order release))
-                m))))))))
+      (let* ((br (current-emmu-distributed-protocol-bridge))
+             (ac (current-emmu-audit-policy-controller))
+             (nid (if (DistributedProtocolBridge? br)
+                    (DistributedProtocolBridge-node-id br)
+                    "kontinuum-emmu-node")))
+        (serving-cell-get-or-init!
+          *fbi-serving-cell*
+          (lambda ()
+            (make-federated-bloom-inventory-mesh
+              nid
+              cluster-id: "kontinuum-emmu-cluster"
+              audit-controller: ac))
+          valid?: federated-bloom-inventory-mesh?)))))
 
 (def (current-emmu-federated-bloom-mesh)
   (%fbi-ensure-global-mesh!))
 
 (def (reset-emmu-federated-bloom-serving!)
-  (with-owned-mutex-wait *fbi-serving-mu*
-    (atomic-box-set! *fbi-serving-mesh-box* #f (memory-order release))
-    (void)))
+  (serving-cell-clear! *fbi-serving-cell* valid?: federated-bloom-inventory-mesh?))
 
 (def (make-emmu-federated-bloom-node-bundle
        node-id

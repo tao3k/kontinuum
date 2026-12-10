@@ -14,11 +14,9 @@
 ;;;   - `POST /v1/emmu/sessions/durable-stream/rehydrate`
 ;;;   - `GET  /v1/emmu/sessions/durable-stream/telemetry`
 
-(import (only-in :std/sync/atomic
-                 make-atomic-box atomic-box-ref atomic-box-set! memory-order)
-        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
-        :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank
+(import :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank
         :tao3k/kontinuum/runtime/emmu/durable-streaming-checkpoint
+        :tao3k/kontinuum/runtime/emmu/serving-lifecycle-governor
         :tao3k/kontinuum/server/http-plane/emmu-resumable-silicon-serving
         (only-in :tao3k/kontinuum/server/http-plane/route-contract
                  +rc-max-u32+ +rc-max-ts-ms+ rc-opt-exact-int rc-any-invalid?)
@@ -31,46 +29,48 @@
 
 (def +dsc-default-store-dir+ ".cache/emmu-durable-checkpoints")
 
-(def *dsc-serving-mu* (make-mutex 'dsc-serving-state))
-;; Immutable paired snapshot `(dir . store)` published atomically to eliminate
-;; torn reads between directory path and durable store instance.
-(def *dsc-serving-pair-box* (make-atomic-box (cons +dsc-default-store-dir+ #f)))
+(def *dsc-serving-cell* (create-serving-singleton-cell 'dsc-serving-state 1))
+
+(def (%dsc-pair? v)
+  (and (pair? v) (serving-valid-dir-path? (car v)) (cdr v) #t))
+
+(def (%current-dsc-dir)
+  (let ((cur (serving-cell-peek *dsc-serving-cell*)))
+    (if (%dsc-pair? cur) (car cur) +dsc-default-store-dir+)))
 
 (def (%ensure-dsc-store!)
-  (let ((cur (atomic-box-ref *dsc-serving-pair-box* (memory-order acquire))))
-    (if (and (pair? cur) (cdr cur))
-      (cdr cur)
-      (with-owned-mutex-wait *dsc-serving-mu*
-        (let ((cur2 (atomic-box-ref *dsc-serving-pair-box* (memory-order acquire))))
-          (if (and (pair? cur2) (cdr cur2))
-            (cdr cur2)
-            (let* ((dir (if (pair? cur2) (car cur2) +dsc-default-store-dir+))
-                   (s   (make-durable-checkpoint-store dir)))
-              (atomic-box-set! *dsc-serving-pair-box* (cons dir s) (memory-order release))
-              s)))))))
+  (cdr (serving-cell-get-or-init!
+         *dsc-serving-cell*
+         (lambda ()
+           (cons +dsc-default-store-dir+
+                 (make-durable-checkpoint-store +dsc-default-store-dir+)))
+         valid?: %dsc-pair?)))
 
 (def (current-emmu-durable-checkpoint-store)
   (%ensure-dsc-store!))
 
 (def (reset-emmu-durable-checkpoint-serving! store-dir: (dir #f) store: (custom-store #f))
-  (with-owned-mutex-wait *dsc-serving-mu*
-    (let* ((cur      (atomic-box-ref *dsc-serving-pair-box* (memory-order acquire)))
-           (prev-dir (if (pair? cur) (car cur) +dsc-default-store-dir+))
-           (next-dir (if (and (string? dir) (> (string-length dir) 0)) dir prev-dir))
-           (next-st  (or custom-store (make-durable-checkpoint-store next-dir))))
-      (atomic-box-set! *dsc-serving-pair-box* (cons next-dir next-st) (memory-order release))
-      (void))))
+  (when (and dir (not (serving-valid-dir-path? dir)))
+    (error "reset-emmu-durable-checkpoint-serving!: invalid store directory path" dir))
+  (serving-cell-reset-with!
+    *dsc-serving-cell*
+    (lambda (prev)
+      (let* ((effective-dir (or dir
+                                (if (%dsc-pair? prev) (car prev) +dsc-default-store-dir+)))
+             (next-store (or custom-store (make-durable-checkpoint-store effective-dir))))
+        (cons effective-dir next-store)))
+    valid?: %dsc-pair?)
+  (void))
 
 ;; Simulates a hard server process crash/restart: drains the resident Metal 3 +
 ;; ARM64 I8MM DualSiliconBank to zero open handles and drops ALL in-memory
 ;; streaming sessions, preserving ONLY the durable Dual-Slot A/B disk store.
 (def (simulate-durable-checkpoint-restart! bank: (new-bank #f))
-  (let* ((bank    (current-emmu-resumable-silicon-bank))
-         (drained (dual-silicon-bank-drain! bank))
-         (cur     (atomic-box-ref *dsc-serving-pair-box* (memory-order acquire)))
-         (cur-dir (if (pair? cur) (car cur) +dsc-default-store-dir+)))
+  (let* ((dir  (%current-dsc-dir))
+         (bank (current-emmu-resumable-silicon-bank))
+         (drained (dual-silicon-bank-drain! bank)))
     (reset-emmu-resumable-silicon-serving! bank: new-bank)
-    (reset-emmu-durable-checkpoint-serving! store-dir: cur-dir)
+    (reset-emmu-durable-checkpoint-serving! store-dir: dir)
     drained))
 
 (def (%dsc-json (ok? : :boolean) (code : :fixnum) ht)

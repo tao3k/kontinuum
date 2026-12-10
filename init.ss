@@ -146,7 +146,8 @@
       +upward-compiler
       +residual-state
       +fault-elevator
-      +federated-fabric)
+      +federated-fabric
+      +serving-lifecycle-governor)
     (wave-compiler
       +int-matmul
       +heterogeneous-glu

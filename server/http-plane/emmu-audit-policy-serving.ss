@@ -14,11 +14,9 @@
 ;;;   - `POST /v1/emmu/policy/reload`
 ;;;   - `GET  /v1/emmu/policy/telemetry`
 
-(import (only-in :std/sync/atomic
-                 make-atomic-box atomic-box-ref atomic-box-set! memory-order)
-        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
-        :tao3k/kontinuum/runtime/emmu/observability-quota-drain
+(import :tao3k/kontinuum/runtime/emmu/observability-quota-drain
         :tao3k/kontinuum/runtime/emmu/audit-chain-policy-reload
+        :tao3k/kontinuum/runtime/emmu/serving-lifecycle-governor
         :tao3k/kontinuum/server/http-plane/emmu-observability-quota-serving
         (only-in :tao3k/kontinuum/server/http-plane/route-contract
                  +rc-max-u32+ +rc-max-ts-ms+ rc-opt-exact-int rc-any-invalid?)
@@ -28,8 +26,7 @@
         reset-emmu-audit-policy-serving!
         current-emmu-audit-policy-controller)
 
-(def *acpr-serving-mu* (make-mutex 'acpr-serving-state))
-(def *acpr-serving-ctrl-box* (make-atomic-box #f))
+(def *acpr-serving-cell* (create-serving-singleton-cell 'acpr-serving-state 1))
 (def *acpr-default-dir* "/tmp/kontinuum-emmu-audit-default")
 
 (def (%acpr-json (ok? : :boolean) (code : :fixnum) ht)
@@ -53,16 +50,10 @@
      (else default))))
 
 (def (current-emmu-audit-policy-controller)
-  (let ((cur (atomic-box-ref *acpr-serving-ctrl-box* (memory-order acquire))))
-    (if (AuditChainPolicyController? cur)
-      cur
-      (with-owned-mutex-wait *acpr-serving-mu*
-        (let ((cur2 (atomic-box-ref *acpr-serving-ctrl-box* (memory-order acquire))))
-          (if (AuditChainPolicyController? cur2)
-            cur2
-            (let ((c (make-audit-chain-policy-controller *acpr-default-dir*)))
-              (atomic-box-set! *acpr-serving-ctrl-box* c (memory-order release))
-              c)))))))
+  (serving-cell-get-or-init!
+    *acpr-serving-cell*
+    (lambda () (make-audit-chain-policy-controller *acpr-default-dir*))
+    valid?: AuditChainPolicyController?))
 
 (def (reset-emmu-audit-policy-serving!
        audit-dir: (audit-dir #f)
@@ -71,22 +62,24 @@
        max-bytes: (max-bytes (* 64 1024 1024))
        max-tokens: (max-tokens 16384)
        max-audit-bytes: (max-audit-bytes (* 4 1024 1024)))
-  (reset-emmu-sighup-count!)
-  (with-owned-mutex-wait *acpr-serving-mu*
-    (let ((dir (or audit-dir *acpr-default-dir*)))
-      (let ((p1 (path-expand "emmu-audit.jsonl" dir))
-            (p2 (path-expand "emmu-audit.jsonl.1" dir)))
-        (when (file-exists? p1) (delete-file p1))
-        (when (file-exists? p2) (delete-file p2)))
-      (let ((c (make-audit-chain-policy-controller
-                 dir
-                 policy-epoch: policy-epoch
-                 max-sessions: max-sessions
-                 max-bytes: max-bytes
-                 max-tokens: max-tokens
-                 max-audit-bytes: max-audit-bytes)))
-        (atomic-box-set! *acpr-serving-ctrl-box* c (memory-order release))
-        (void)))))
+  (let ((dir (or audit-dir *acpr-default-dir*)))
+    (unless (serving-valid-dir-path? dir)
+      (error "reset-emmu-audit-policy-serving!: invalid audit directory path" dir))
+    (reset-emmu-sighup-count!)
+    (serving-cell-reset-with!
+      *acpr-serving-cell*
+      (lambda (_prev)
+        (serving-safe-unlink-regular! (path-expand "emmu-audit.jsonl" dir))
+        (serving-safe-unlink-regular! (path-expand "emmu-audit.jsonl.1" dir))
+        (make-audit-chain-policy-controller
+          dir
+          policy-epoch: policy-epoch
+          max-sessions: max-sessions
+          max-bytes: max-bytes
+          max-tokens: max-tokens
+          max-audit-bytes: max-audit-bytes))
+      valid?: AuditChainPolicyController?)
+    (void)))
 
 (def (%verify->hash v)
   (hash ("hardware_acpr_caps" (audit-chain-policy-reload-caps))

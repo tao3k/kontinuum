@@ -17,14 +17,12 @@
 ;;;   - `POST /v1/protocols/negotiate`    (Plane-1 fail-closed cap negotiation & dispatch)
 ;;;   - `POST /v1/routing/cache-affinity` (K8s GIE EPP / SGLang drain-aware affinity probe)
 
-(import (only-in :std/sync/atomic
-                 make-atomic-box atomic-box-ref atomic-box-set! memory-order)
-        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
-        :tao3k/kontinuum/runtime/emmu/durable-streaming-checkpoint
+(import :tao3k/kontinuum/runtime/emmu/durable-streaming-checkpoint
         :tao3k/kontinuum/runtime/emmu/graceful-drain-checkpoint
         :tao3k/kontinuum/runtime/emmu/observability-quota-drain
         :tao3k/kontinuum/runtime/emmu/audit-chain-policy-reload
         :tao3k/kontinuum/runtime/emmu/distributed-protocol-bridge
+        :tao3k/kontinuum/runtime/emmu/serving-lifecycle-governor
         :tao3k/kontinuum/server/idwr-mesh/protocol-registry
         :tao3k/kontinuum/server/http-plane/emmu-durable-checkpoint-serving
         :tao3k/kontinuum/server/http-plane/emmu-graceful-drain-serving
@@ -39,10 +37,16 @@
         current-emmu-distributed-protocol-bridge
         current-emmu-protocol-registry)
 
-(def *dpb-serving-mu* (make-mutex 'dpb-serving-state))
-;; Immutable paired snapshot `(bridge . registry)` published atomically to
-;; eliminate torn reads across concurrent reset and steady-state lookup.
-(def *dpb-serving-pair-box* (make-atomic-box #f))
+(def *dpb-serving-cell* (create-serving-singleton-cell 'dpb-serving-state 0))
+
+(def (%dpb-pair? v)
+  (and (pair? v) (DistributedProtocolBridge? (car v)) (cdr v) #t))
+
+(def (%ensure-dpb-pair!)
+  (serving-cell-get-or-init!
+    *dpb-serving-cell*
+    (lambda () (cons (make-distributed-protocol-bridge) (make-protocol-registry)))
+    valid?: %dpb-pair?))
 
 (def (%dpb-json (ok? : :boolean) (code : :fixnum) ht)
   (let ((cp (hash-copy ht)))
@@ -70,33 +74,21 @@
      ((string=? v "session-register")     'session-register)
      (else                                'unknown))))
 
-(def (%dpb-ensure-serving-pair!)
-  (let ((cur (atomic-box-ref *dpb-serving-pair-box* (memory-order acquire))))
-    (if (and (pair? cur) (DistributedProtocolBridge? (car cur)) (cdr cur))
-      cur
-      (with-owned-mutex-wait *dpb-serving-mu*
-        (let ((cur2 (atomic-box-ref *dpb-serving-pair-box* (memory-order acquire))))
-          (if (and (pair? cur2) (DistributedProtocolBridge? (car cur2)) (cdr cur2))
-            cur2
-            (let ((next (cons (make-distributed-protocol-bridge)
-                              (make-protocol-registry))))
-              (atomic-box-set! *dpb-serving-pair-box* next (memory-order release))
-              next)))))))
-
 (def (current-emmu-distributed-protocol-bridge)
-  (car (%dpb-ensure-serving-pair!)))
+  (car (%ensure-dpb-pair!)))
 
 (def (current-emmu-protocol-registry)
-  (cdr (%dpb-ensure-serving-pair!)))
+  (cdr (%ensure-dpb-pair!)))
 
 (def (reset-emmu-distributed-protocol-serving!
        node-id: (node-id "kontinuum-emmu-node")
        max-protocols: (max-protocols 64))
-  (let ((next (cons (make-distributed-protocol-bridge node-id max-protocols: max-protocols)
-                    (make-protocol-registry))))
-    (with-owned-mutex-wait *dpb-serving-mu*
-      (atomic-box-set! *dpb-serving-pair-box* next (memory-order release))
-      (void))))
+  (serving-cell-swap!
+    *dpb-serving-cell*
+    (cons (make-distributed-protocol-bridge node-id max-protocols: max-protocols)
+          (make-protocol-registry))
+    valid?: %dpb-pair?)
+  (void))
 
 (def (%alist->json-hash al)
   (let ((ht (make-hash-table)))

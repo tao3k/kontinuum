@@ -13,11 +13,9 @@
 ;;;   - `POST /v1/emmu/sessions/silicon-bank/reap`
 ;;;   - `GET  /v1/emmu/sessions/silicon-bank/telemetry`
 
-(import (only-in :std/sync/atomic
-                 make-atomic-box atomic-box-ref atomic-box-set! memory-order)
-        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
-        :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank
+(import :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank
         :tao3k/kontinuum/runtime/emmu/escape-residency-wave
+        :tao3k/kontinuum/runtime/emmu/serving-lifecycle-governor
         :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/delta-strata/dag-sealing)
 
@@ -26,10 +24,7 @@
         current-emmu-resumable-silicon-bank
         current-emmu-resumable-wave-registry)
 
-(def *rsb-serving-mu* (make-mutex 'rsb-serving-state))
-;; Immutable paired snapshot `(bank . reg)` published atomically to eliminate
-;; torn reads across concurrent reset and steady-state dispatch.
-(def *rsb-serving-pair-box* (make-atomic-box #f))
+(def *rsb-serving-cell* (create-serving-singleton-cell 'rsb-serving-state 0))
 
 (def (%default-sim-open-pair _nl _ne _hd _sf _sh _ml _tk _v _mr _mc)
   ;; Lightweight non-allocating pair handles for pure HTTP planning/routing when
@@ -39,22 +34,18 @@
 
 (def (%default-sim-close-pair _rh _hh) (void))
 
+(def (%rsb-pair? v)
+  (and (pair? v) (car v) (cdr v) #t))
+
+(def (%make-default-rsb-pair)
+  (cons (make-dual-silicon-bank
+          max-slots: +rsb-default-max-slots+
+          open-pair-fn: %default-sim-open-pair
+          close-pair-fn: %default-sim-close-pair)
+        (make-resumable-wave-registry max-parked: +rsb-default-max-parked+)))
+
 (def (%ensure-serving-state!)
-  (let ((cur (atomic-box-ref *rsb-serving-pair-box* (memory-order acquire))))
-    (if (pair? cur)
-      cur
-      (with-owned-mutex-wait *rsb-serving-mu*
-        (let ((cur2 (atomic-box-ref *rsb-serving-pair-box* (memory-order acquire))))
-          (if (pair? cur2)
-            cur2
-            (let ((next (cons (make-dual-silicon-bank
-                                max-slots: +rsb-default-max-slots+
-                                open-pair-fn: %default-sim-open-pair
-                                close-pair-fn: %default-sim-close-pair)
-                              (make-resumable-wave-registry
-                                max-parked: +rsb-default-max-parked+))))
-              (atomic-box-set! *rsb-serving-pair-box* next (memory-order release))
-              next)))))))
+  (serving-cell-get-or-init! *rsb-serving-cell* %make-default-rsb-pair valid?: %rsb-pair?))
 
 (def (current-emmu-resumable-silicon-bank)
   (car (%ensure-serving-state!)))
@@ -64,22 +55,24 @@
 
 (def (reset-emmu-resumable-silicon-serving! bank: (custom-bank #f)
                                             registry: (custom-reg #f))
-  (let* ((next-bank (or custom-bank
-                        (make-dual-silicon-bank
-                          max-slots: +rsb-default-max-slots+
-                          open-pair-fn: %default-sim-open-pair
-                          close-pair-fn: %default-sim-close-pair)))
-         (next-reg  (or custom-reg
-                        (make-resumable-wave-registry max-parked: +rsb-default-max-parked+)))
-         (old-bank  (with-owned-mutex-wait *rsb-serving-mu*
-                      (let ((prev (atomic-box-ref *rsb-serving-pair-box* (memory-order acquire))))
-                        (atomic-box-set! *rsb-serving-pair-box*
-                                         (cons next-bank next-reg)
-                                         (memory-order release))
-                        (and (pair? prev) (car prev))))))
-    ;; Drain retired bank strictly outside `*rsb-serving-mu*` to enforce flat lock depth <= 1.
-    (when (and old-bank (not (eq? old-bank custom-bank)))
-      (with-catch void (lambda () (dual-silicon-bank-drain! old-bank))))
+  (let* ((new-bank
+          (or custom-bank
+              (make-dual-silicon-bank
+                max-slots: +rsb-default-max-slots+
+                open-pair-fn: %default-sim-open-pair
+                close-pair-fn: %default-sim-close-pair)))
+         (new-reg
+          (or custom-reg
+              (make-resumable-wave-registry max-parked: +rsb-default-max-parked+)))
+         (new-pair (cons new-bank new-reg)))
+    (serving-cell-swap!
+      *rsb-serving-cell*
+      new-pair
+      valid?: %rsb-pair?
+      dispose-fn: (lambda (old-pair)
+                    (let ((old-bank (car old-pair)))
+                      (when (and old-bank (not (eq? old-bank new-bank)))
+                        (dual-silicon-bank-drain! old-bank)))))
     (void)))
 
 (def (%rsb-json (ok? : :boolean) (code : :fixnum) ht)

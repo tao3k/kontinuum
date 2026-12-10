@@ -15,9 +15,8 @@
 ;;;          to `OpenJEV-4B` and gating every synthesized action through Tier-0 (`Lean 4 Thm 16`).
 
 (import :std/format
-        (only-in :std/sync/atomic
-                 make-atomic-box atomic-box-ref atomic-box-set! memory-order)
-        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
+        :std/sync/mutex-guard
+        :tao3k/kontinuum/runtime/emmu/serving-lifecycle-governor
         :tao3k/kontinuum/reasoning/temporal-causality/causal-ir-kernel
         :tao3k/kontinuum/reasoning/temporal-causality/causal-dag-planner
         :tao3k/kontinuum/reasoning/temporal-causality/causal-abduction-loop
@@ -78,18 +77,7 @@
 (def (%str-has-ci? hay needle) (and (%str-find-ci hay needle) #t))
 
 (def (%extract-signed-int (s : :string) (key-eq : :string) (fallback 0))
-  (let ((idx (%str-find-ci s key-eq)))
-    (if (not idx)
-      fallback
-      (let* ((n (string-length s))
-             (p0 (fx+ idx (string-length key-eq)))
-             (neg? (and (fx< p0 n) (char=? (string-ref s p0) #\-)))
-             (p1 (if (and (fx< p0 n) (or (char=? (string-ref s p0) #\+) (char=? (string-ref s p0) #\-)))
-                   (fx+ p0 1) p0)))
-        (let lp ((i p1) (acc 0) (digs 0))
-          (if (and (fx< i n) (char>=? (string-ref s i) #\0) (char<=? (string-ref s i) #\9))
-            (lp (fx+ i 1) (fx+ (fx* acc 10) (fx- (char->integer (string-ref s i)) 48)) (fx+ digs 1))
-            (if (fx> digs 0) (if neg? (- acc) acc) fallback)))))))
+  (serving-bounded-signed-decimal s key-eq fallback))
 
 (def (%extract-token-sym (s : :string) (key-eq : :string) (fallback 'abduced-repair))
   (let ((idx (%str-find-ci s key-eq)))
@@ -235,16 +223,13 @@
              max-rounds egress-cap)))
       (values rep (reverse raw-lines) ptoks saved gtoks (- (%now-ms) t0)))))
 
-(def %quality-lineage-mu (make-mutex 'kont-quality-lineage-sess))
-(def %quality-lineage-sess-box (make-atomic-box #f))
+(def %quality-lineage-cell (create-serving-singleton-cell 'kont-quality-lineage-sess 0))
+(def %quality-lineage-op-mu (make-mutex 'kont-quality-lineage-op))
 
 (def (%get-quality-lineage-session!)
-  (or (atomic-box-ref %quality-lineage-sess-box (memory-order acquire))
-      (with-owned-mutex-wait %quality-lineage-mu
-        (or (atomic-box-ref %quality-lineage-sess-box (memory-order acquire))
-            (let ((s (create-causal-lineage-session 8 3)))
-              (atomic-box-set! %quality-lineage-sess-box s (memory-order release))
-              s)))))
+  (serving-cell-get-or-init!
+    %quality-lineage-cell
+    (lambda () (create-causal-lineage-session 8 3))))
 
 ;; Attach Unified Quality Certification (`Independent PCC`,
 ;; `Anti-Degeneracy Completeness & Pareto Ratio`, `Evidence Confidence Gradient
@@ -260,39 +245,37 @@
          (emitted (proof-certificate-emitted-ids cert))
          (sel (or (and (symbol? selected-id) selected-id)
                   (and (pair? emitted) (car emitted))))
-         (qdig (with-owned-mutex-wait %quality-lineage-mu
-                 (let ((n (fx+ (causal-lineage-session-qdig-seq sess) 1)))
-                   (causal-lineage-session-qdig-seq-set! sess n)
-                   n)))
-         (seal-rep (evidence-endorse-and-seal-pcc!
-                     (causal-lineage-session-estore sess)
-                     w actions cert qdig "causal-ir-serving-bridge"
-                     +PCC-INDEPENDENT-ENDORSER-ID+ '() model-name))
-         (pcc (pcc-evidence-seal-report-verdict seal-rep))
-         (audit (causal-audit-anti-degeneracy w actions vt emitted sel egress-cap))
-         (_ep (with-owned-mutex-wait %quality-lineage-mu
-                (causal-lineage-step-and-seal! sess 1 (fxmodulo qdig 40) #f)))
-         (lsum (with-owned-mutex-wait %quality-lineage-mu
-                 (causal-lineage-session-summary sess))))
-    (hash-put! cir-meta "quality_certification"
-      (hash ("pcc_valid" (pcc-verdict-valid? pcc))
-            ("pcc_sound_waves" (pcc-verdict-sound-waves? pcc))
-            ("pcc_complete_quotient" (pcc-verdict-complete-quotient? pcc))
-            ("pcc_verified_waves" (pcc-verdict-verified-waves pcc))
-            ("pcc_verified_unsat" (pcc-verdict-verified-unsat pcc))
-            ("pcc_endorser" (pcc-verdict-endorser-id pcc))
-            ("pcc_digest" (pcc-verdict-cert-digest pcc))
-            ("anti_degeneracy_exact" (anti-degeneracy-audit-exact-completeness? audit))
-            ("false_pruned_count" (anti-degeneracy-audit-false-pruned-count audit))
-            ("pareto_utility_ratio" (anti-degeneracy-audit-pareto-ratio audit))
-            ("utility_regret" (anti-degeneracy-audit-regret audit))
-            ("evidence_sealed" (pcc-evidence-seal-report-sealed? seal-rep))
-            ("evidence_promoted" (pcc-evidence-seal-report-promoted? seal-rep))
-            ("evidence_promotion_reason" (pcc-evidence-seal-report-reason seal-rep))
-            ("lineage_epoch" (hash-get lsum "lineage_epoch"))
-            ("lineage_sealed_milestones" (hash-get lsum "sealed_milestones"))
-            ("lineage_dead_reads" (hash-get lsum "dead_reads"))
-            ("lineage_ascent_dag_valid" (hash-get lsum "ascent_dag_valid"))))))
+         (audit (causal-audit-anti-degeneracy w actions vt emitted sel egress-cap)))
+    (let-values (((seal-rep lsum)
+                  (with-owned-mutex-wait %quality-lineage-op-mu
+                    (let* ((qdig (fx+ (causal-lineage-session-qdig-seq sess) 1))
+                           (_ (causal-lineage-session-qdig-seq-set! sess qdig))
+                           (sr (evidence-endorse-and-seal-pcc!
+                                 (causal-lineage-session-estore sess)
+                                 w actions cert qdig "causal-ir-serving-bridge"
+                                 +PCC-INDEPENDENT-ENDORSER-ID+ '() model-name)))
+                      (causal-lineage-step-and-seal! sess 1 (fxmodulo qdig 40) #f)
+                      (values sr (causal-lineage-session-summary sess))))))
+      (let ((pcc (pcc-evidence-seal-report-verdict seal-rep)))
+        (hash-put! cir-meta "quality_certification"
+          (hash ("pcc_valid" (pcc-verdict-valid? pcc))
+                ("pcc_sound_waves" (pcc-verdict-sound-waves? pcc))
+                ("pcc_complete_quotient" (pcc-verdict-complete-quotient? pcc))
+                ("pcc_verified_waves" (pcc-verdict-verified-waves pcc))
+                ("pcc_verified_unsat" (pcc-verdict-verified-unsat pcc))
+                ("pcc_endorser" (pcc-verdict-endorser-id pcc))
+                ("pcc_digest" (pcc-verdict-cert-digest pcc))
+                ("anti_degeneracy_exact" (anti-degeneracy-audit-exact-completeness? audit))
+                ("false_pruned_count" (anti-degeneracy-audit-false-pruned-count audit))
+                ("pareto_utility_ratio" (anti-degeneracy-audit-pareto-ratio audit))
+                ("utility_regret" (anti-degeneracy-audit-regret audit))
+                ("evidence_sealed" (pcc-evidence-seal-report-sealed? seal-rep))
+                ("evidence_promoted" (pcc-evidence-seal-report-promoted? seal-rep))
+                ("evidence_promotion_reason" (pcc-evidence-seal-report-reason seal-rep))
+                ("lineage_epoch" (hash-get lsum "lineage_epoch"))
+                ("lineage_sealed_milestones" (hash-get lsum "sealed_milestones"))
+                ("lineage_dead_reads" (hash-get lsum "dead_reads"))
+                ("lineage_ascent_dag_valid" (hash-get lsum "ascent_dag_valid"))))))))
 
 ;; Attach Long-Thinking 2.0 telemetry (Telemetry Short-Circuit, Belief Lattice,
 ;; Abduction Ping-Pong, and Proof-AST CNL mode) into `cir-meta`.

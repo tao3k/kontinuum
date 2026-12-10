@@ -19,5 +19,6 @@
                substrate-has-emmu-strat-gdn-wy?: [EmmuProcedureType]
                substrate-has-emmu-batched-super32?: [EmmuProcedureType]
                substrate-has-emmu-fused-pipeline?: [EmmuProcedureType]
-               federated-fabric: [Object optional: #t])
+               federated-fabric: [Object optional: #t]
+               serving-lifecycle-governor: [Object optional: #t])
        identity: 'emmu/scope))
