@@ -28,6 +28,8 @@
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/std/algorithms/epistemic-governor
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
+        (only-in :tao3k/kontinuum/runtime/residency/features/execution-residency/governor
+                 exec-residency-live-ticket-wait-continue?)
         "platform-profile.ss")
 
 (export
@@ -324,14 +326,11 @@
 ;; -------------------------------------------------------------------------
 
 (.def (BatchContinuationScheduler. self [DefaultBatchContinuationPolicyJson])
-  ;; Effect 1: Non-blocking poll + Gambit True-SMP fiber yield + declarative micro-backoff.
+  ;; Effect 1: Non-blocking poll + Gambit True-SMP cooperative fiber yield + breaker-aware exit.
   .await-ticket!:
   (lambda (st poll-fn wait-fn ticket)
-    (let* ((spins   (.@ self poll-spin-iters))
-           (yield?  (.@ self yield-on-pending?))
-           (slp-aft (.@ self yield-sleep-after))
-           (slp-us  (.@ self yield-sleep-us))
-           (slp-sec (if (> slp-us 0) (* (exact->inexact slp-us) 1e-6) 0.0)))
+    (let* ((spins  (.@ self poll-spin-iters))
+           (yield? (.@ self yield-on-pending?)))
       (let lp ((s 0) (y 0))
         (let ((r (poll-fn ticket)))
           (cond
@@ -341,11 +340,11 @@
             (lp (+ s 1) y))
            ((not yield?)
             (lp s y))
+           ((not (exec-residency-live-ticket-wait-continue? y 0))
+            (wait-fn ticket)) ; residency breaker OPEN or yield budget exhausted — drain cleanly
            (else
             (%sched-state-fiber-yields-set! st (+ (%sched-state-fiber-yields st) 1))
-            (if (and (> slp-aft 0) (>= y slp-aft) (> slp-sec 0.0))
-              (thread-sleep! slp-sec)
-              (thread-yield!))
+            (thread-yield!)
             (lp s (+ y 1))))))))
 
   ;; Effect 2: Immediate delimited-control wave abort (zero wasted tail CBs, zero slab leak).

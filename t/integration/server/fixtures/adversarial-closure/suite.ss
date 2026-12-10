@@ -190,4 +190,11 @@
       (lean-proof "dev/proofs/lean/MeshResidencyGovernorSafety.lean")
       (quint-spec "dev/proofs/quint/mesh_residency_governor_spec.qnt")
       (case-file "t/integration/server/fixtures/adversarial-closure/cases/mesh-residency-governor.ss")
-      (suite-export mesh-residency-governor-test))))
+      (suite-export mesh-residency-governor-test))
+    (fixture "execution-residency-governor"
+      (requirement "REQ-DELC-57")
+      (domain "residency/features/execution-residency, decode/features/execution-residency, inference-engine/features/execution-residency, emmu-kv/features/dram-residency, decode/engine, decode/metal-wave-actuator, decode/continuation-batch, inference-engine/execution-engine, inference-engine/plan-policy, emmu-kv/tier-dram-bank, emmu-kv/epistemic-arena, epistemic-plane/mcone-stratum-driver, continuation-plane/think-continuation-trap")
+      (lean-proof "dev/proofs/lean/ExecutionResidencyGovernorSafety.lean")
+      (quint-spec "dev/proofs/quint/execution_residency_governor_spec.qnt")
+      (case-file "t/integration/server/fixtures/adversarial-closure/cases/execution-residency-governor.ss")
+      (suite-export execution-residency-governor-test))))

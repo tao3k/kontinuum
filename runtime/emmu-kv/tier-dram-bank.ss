@@ -16,7 +16,9 @@
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
         :tao3k/kontinuum/runtime/emmu-kv/emmu-slab-arena
-        :tao3k/kontinuum/runtime/emmu-kv/delc-zero-trust-ensemble)
+        :tao3k/kontinuum/runtime/emmu-kv/delc-zero-trust-ensemble
+        (only-in :tao3k/kontinuum/runtime/residency/features/execution-residency/governor
+                 exec-residency-live-dram-restore-admit?))
 
 (export (struct-out dram-bank-state)
         (struct-out dram-offload-seq)
@@ -403,11 +405,9 @@
           (emmu-offload-seq-destroy! off)
           #f)))))
 
-;; Reserve HBM blocks (with origin-arena-scoped COW reconvergence) and restore
-;; optional SSM state for a DRAM-resident offload sequence.
-;; Rolls back all HBM + SSM allocations and returns `#f` on any error.
 (def (emmu-seq-reserve-for-restore a off (max-blocks : :fixnum := 0))
   (if (or (delc-kv-transfer-closed?)
+          (not (exec-residency-live-dram-restore-admit?))
           (not (emmu-slab-arena? a))
           (not (emmu-arena-open? a))
           (not (dram-offload-seq? off))

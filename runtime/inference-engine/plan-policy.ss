@@ -23,6 +23,8 @@
         (only-in :tao3k/kontinuum/models/profile/binding-core
                  +universal-default-weight-bindings+ pack-weight-binding-entries-u8
                  weight-binding-entries-digest-fnv64)
+        (only-in :tao3k/kontinuum/runtime/residency/features/execution-residency/platforms
+                 platform-max-batch-cap)
         :tao3k/kontinuum/runtime/inference-engine/dtype-bridge)
 
 (export ;; Weight Binding Table (WBT)
@@ -459,11 +461,11 @@
               (>  (dag-desc-metal-moe-rms-min-batch d) 0)
               (<= (dag-desc-metal-moe-rms-min-batch d) 256)
               (>= (dag-desc-metal-fused-swiglu-max-b d) 0)
-              (<= (dag-desc-metal-fused-swiglu-max-b d) 64)
+              (<= (dag-desc-metal-fused-swiglu-max-b d) (platform-max-batch-cap))
               (>= (dag-desc-metal-multi-proj-max-b d) 0)
-              (<= (dag-desc-metal-multi-proj-max-b d) 64)
+              (<= (dag-desc-metal-multi-proj-max-b d) (platform-max-batch-cap))
               (>= (dag-desc-cuda-graph-max-batch d) 0)
-              (<= (dag-desc-cuda-graph-max-batch d) 32)
+              (<= (dag-desc-cuda-graph-max-batch d) (platform-max-batch-cap))
               (>  (dag-desc-digest-fnv64 d) 0)
               (=  (dag-desc-digest-fnv64 d) (dag-desc-compute-digest d))))))
 

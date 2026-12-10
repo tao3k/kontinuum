@@ -35,7 +35,8 @@
         ./fixtures/adversarial-closure/cases/slice-residency-zero-legacy
         ./fixtures/adversarial-closure/cases/vm-residency-zero-legacy
         ./fixtures/adversarial-closure/cases/fabric-residency-zero-legacy
-        ./fixtures/adversarial-closure/cases/mesh-residency-governor)
+        ./fixtures/adversarial-closure/cases/mesh-residency-governor
+        ./fixtures/adversarial-closure/cases/execution-residency-governor)
 
 (export adversarial-closure-suite-test)
 
@@ -95,7 +96,9 @@
     (cons 'fabric-residency-zero-legacy-test
           fabric-residency-zero-legacy-test)
     (cons 'mesh-residency-governor-test
-          mesh-residency-governor-test)))
+          mesh-residency-governor-test)
+    (cons 'execution-residency-governor-test
+          execution-residency-governor-test)))
 
 (def (%field-ref fields key)
   (let ((entry (assq key fields)))

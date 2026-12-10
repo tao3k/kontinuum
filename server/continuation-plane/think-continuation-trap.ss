@@ -42,7 +42,9 @@
         :tao3k/kontinuum/reasoning/temporal-causality/bitemporal-cone-eval
         :tao3k/kontinuum/reasoning/temporal-causality/think-deduction
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
-        :tao3k/kontinuum/server/continuation-plane/effect-syntax)
+        :tao3k/kontinuum/server/continuation-plane/effect-syntax
+        (only-in :tao3k/kontinuum/runtime/residency/features/execution-residency/governor
+                 exec-residency-live-think-step-budget))
 
 (export
   ;; Constants
@@ -687,8 +689,9 @@
             (reverse s.injected-facts)
             (reverse s.audit-trail))))
       (lambda ()
-        (let lp ((iter 0))
-          (if (fx>= iter max-steps)
+        (let ((eff-max-steps (exec-residency-live-think-step-budget max-steps)))
+          (let lp ((iter 0))
+            (if (fx>= iter eff-max-steps)
             (using (s sess :- think-trap-session)
               (make-think-turn-outcome
                 'natural-complete
@@ -739,7 +742,7 @@
                         (think-convergence-decision-stable-count dec))))
                   (lp (fx+ iter 1))))
                (else
-                (error "run-governed-think-loop!: unexpected step event" ev)))))))
+                (error "run-governed-think-loop!: unexpected step event" ev))))))))
       on-open-hook)))
 
 ;; ============================================================================

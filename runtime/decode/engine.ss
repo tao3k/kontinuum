@@ -3,19 +3,9 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Dedicated Model-Blind Speculative Decode Engine (`runtime/decode/engine.ss`).
-;;;
-;;; Combines:
-;;;   - Yuanxu POO + L1 `json-proto` strategy prototypes (`DecodeBase.` -> 6 built-in
-;;;     strategies + runtime `register-decode-json-file!` extensibility)
-;;;   - Formal-spec 1-to-1 state machine (`dev/proofs/quint/speculative-decode-engine/`
-;;;     & `dev/proofs/lean/SpeculativeDecodeEngine.lean` Theorems 1-5):
-;;;       * Multi-tier drafting: Tier-1 Suffix Automaton -> Tier-2 Native MTP -> Self-Draft
-;;;       * Adaptive horizon governor `next-governor-gamma` & `clamp-gamma`
-;;;       * Exact lossless greedy prefix verification (`1 <= n_acc <= B <= 32`)
-;;;       * Exact KV + recurrent-state rollback delegated cleanly to `verify-batch-fn`
-;;;   - Zero circular dependencies: pluggable `decode-backend` adapter works identically
-;;;     on both deterministic mock oracles (unit/property tests) and live `kont_mtl_graph`
-;;;     Metal sessions (Gemma-4-26B, Qwen4-35B, or any future architecture).
+;;; Multi-platform POO + `json-proto` strategies, COW strategy registry,
+;;; multi-tier drafting (Suffix/MTP/Self/Tree), lossless verify/rollback,
+;;; and ExecutionResidencyGovernor wave/horizon governance.
 
 (import (only-in :clan/poo/object .def .@ .+ .call)
         (only-in :clan/poo/type validate)
@@ -29,6 +19,10 @@
         :tao3k/kontinuum/std/algorithms/suffix-automaton
         :tao3k/kontinuum/std/algorithms/latent-micro-propagator
         :tao3k/kontinuum/std/algorithms/diamond-suffix-salvage
+        (only-in :tao3k/kontinuum/runtime/residency/features/execution-residency/platforms
+                 make-cow-registry cow-registry-get cow-registry-put! cow-registry-keys platform-max-batch-cap)
+        (only-in :tao3k/kontinuum/runtime/residency/features/execution-residency/governor
+                 exec-residency-live-decode-wave-admit? exec-residency-live-decode-gamma)
         "types.ss"
         "platform-profile.ss"
         "metal-wave-actuator.ss"
@@ -113,18 +107,19 @@
 (.def (TreeSpecDecode.     @ [TreeSpecJson     DecodeBase.]))
 (.def (TurboGradedKDecode. @ [TurboGradedKJson DecodeBase.]))
 
-(def +decode-strategy-registry+ (make-hash-table))
+(def +decode-strategy-registry+ (make-cow-registry))
 
 (def (register-decode-strategy! proto)
   (validate DecodeStrategyContract proto)
   (let ((nm (.@ proto name))
         (mb (.@ proto max-batch))
-        (mg (.@ proto max-gamma)))
-    (when (or (< mb 1) (> mb 64))
-      (error "register-decode-strategy!: max-batch must be in [1..64]" nm mb))
+        (mg (.@ proto max-gamma))
+        (cap (platform-max-batch-cap)))
+    (when (or (< mb 1) (> mb cap))
+      (error "register-decode-strategy!: max-batch exceeds platform cap" nm mb cap))
     (when (or (< mg 0) (>= mg mb))
       (error "register-decode-strategy!: max-gamma must satisfy 0 <= max-gamma < max-batch" nm mg mb))
-    (hash-put! +decode-strategy-registry+ nm proto)
+    (cow-registry-put! +decode-strategy-registry+ nm proto)
     proto))
 
 (def (register-decode-json-file! json-path (base-proto DecodeBase.) (dir "."))
@@ -133,10 +128,10 @@
     (register-decode-strategy! proto)))
 
 (def (registered-decode-strategies)
-  (hash-keys +decode-strategy-registry+))
+  (cow-registry-keys +decode-strategy-registry+))
 
 (def (resolve-decode-strategy name)
-  (let ((p (hash-get +decode-strategy-registry+ name)))
+  (let ((p (cow-registry-get +decode-strategy-registry+ name #f)))
     (unless p
       (error "resolve-decode-strategy: unknown strategy" name (registered-decode-strategies)))
     p))
@@ -602,7 +597,7 @@
              (rollbacks 0))
       (let* ((pos (pos-fn))
              (mseq (mseq-fn)))
-        (if (or (>= emitted max-tokens) (>= (+ pos 1) mseq))
+        (if (or (>= emitted max-tokens) (>= (+ pos 1) mseq) (not (exec-residency-live-decode-wave-admit?)))
           (let* ((dt (max 0.001 (- (%now-ms) t0)))
                  (avg-a (if (> waves 0) (/ (exact->inexact emitted) (exact->inexact waves)) 0.0))
                  (tps   (/ (* (exact->inexact emitted) 1000.0) dt)))
@@ -610,14 +605,15 @@
              (.@ strat name) (.@ strat lossless?) emitted waves d-prop d-acc
              full-acc rollbacks (%decode-engine-gamma eng) avg-a dt tps))
           (let* ((rem-gen (- max-tokens emitted))
+                 (eff-mg  (exec-residency-live-decode-gamma max-g))
                  (sal-en? (not (string=? (getenv "KONT_SALVAGE_GRAFT" "1") "0")))
                  (sal-len (if sal-en? (length (hot-suffix-record-tokens (%decode-engine-hot-suffix eng))) 0))
                  (req-g   (max (%decode-engine-gamma eng) (min 4 sal-len)))
-                 (cap-g   (if (or stoch? (<= max-g 0) (<= rem-gen 1))
+                 (cap-g   (if (or stoch? (<= eff-mg 0) (<= rem-gen 1))
                             0
                             (min (- rem-gen 1)
                                  (clamp-gamma req-g
-                                              (min max-g (- max-b 1))
+                                              (min eff-mg (- max-b 1))
                                               pos mseq))))
                  (eff-mn  (%effective-suffix-min-n eng))
                  (suf-cap (%effective-suffix-cap eng cap-g))

@@ -13,6 +13,9 @@
         (only-in :tao3k/kontinuum/runtime/emmu-kv/host-os-probe host-os-telemetry-u64!)
         :tao3k/kontinuum/std/algorithms/spherical-cone-gumbel
         :tao3k/kontinuum/runtime/emmu-kv/shortlist
+        (only-in :tao3k/kontinuum/runtime/residency/features/execution-residency/governor
+                 exec-residency-live-decode-wave-admit?
+                 exec-residency-live-prewarm-admit?)
         "device-program.ss"
         "platform-profile.ss"
         "continuation-batch.ss"
@@ -66,33 +69,35 @@
 ;; Gumbel-Max over logits read from UMA buffer).
 (def (gpu-prog-run-step! prog tenc tok temp seed meta4 (pruner #f)
                          (tok1-opt #f) (out1-opt #f) (st4-opt #f))
-  (let* ((nops (gpu-prog-op-count prog))
-         (p0   (gpu-prog-pos prog))
-         (tok1 (if tok1-opt (begin (s32vector-set! tok1-opt 0 tok) tok1-opt) (make-s32vector 1 tok)))
-         (out1 (if out1-opt (begin (s32vector-set! out1-opt 0 -1) out1-opt) (make-s32vector 1 -1)))
-         (st4  (or st4-opt (make-u32vector 4 0)))
-         (t-fl (exact->inexact temp))
-         (use-p? (and pruner (fl<= t-fl 0.0)
-                      (< (graph-tape-encoder-shortlist-buf-id tenc) 0)))
-         (rc0  (gpu-prog-begin-wave! prog tok1 1 0 #f))
-         (tkt0 (if (and (= rc0 0) use-p?)
-                 (graph-tape-submit-range! tenc 0 (- nops 1) 1 p0 0 0)
-                 -1))
-         (tkt  (cond
-                 ((not (= rc0 0)) -1)
-                 (use-p? (if (>= tkt0 0) (exact-lmhead-pruner-submit! pruner 1 0.0 0) -1))
-                 (else (graph-tape-submit-range! tenc 0 nops 1 p0 1 0))))
-         (rc1  (if (>= tkt 0) (gpu-prog-wait-ticket! prog tkt) -1))
-         (_r0  (when (>= tkt0 0) (gpu-prog-wait-ticket! prog tkt0)))
-         (rc2  (if (= rc1 0) (gpu-prog-end-wave! prog 1 1 1 out1 st4) -1)))
-    (if (not (= rc2 0))
-      -1
-      (let ((chosen
-              (if (fl<= t-fl 0.0)
-                (s32vector-ref out1 0)
-                ;; Exact pure-Scheme Gumbel-Max fallback when T > 0
-                (let* ((V (gpu-prog-vocab-size prog))
-                       (lb (gpu-program-out-logits-buf prog)))
+  (if (not (exec-residency-live-decode-wave-admit?))
+    -1
+    (let* ((nops (gpu-prog-op-count prog))
+           (p0   (gpu-prog-pos prog))
+           (tok1 (if tok1-opt (begin (s32vector-set! tok1-opt 0 tok) tok1-opt) (make-s32vector 1 tok)))
+           (out1 (if out1-opt (begin (s32vector-set! out1-opt 0 -1) out1-opt) (make-s32vector 1 -1)))
+           (st4  (or st4-opt (make-u32vector 4 0)))
+           (t-fl (exact->inexact temp))
+           (use-p? (and pruner (fl<= t-fl 0.0)
+                        (< (graph-tape-encoder-shortlist-buf-id tenc) 0)))
+           (rc0  (gpu-prog-begin-wave! prog tok1 1 0 #f))
+           (tkt0 (if (and (= rc0 0) use-p?)
+                   (graph-tape-submit-range! tenc 0 (- nops 1) 1 p0 0 0)
+                   -1))
+           (tkt  (cond
+                   ((not (= rc0 0)) -1)
+                   (use-p? (if (>= tkt0 0) (exact-lmhead-pruner-submit! pruner 1 0.0 0) -1))
+                   (else (graph-tape-submit-range! tenc 0 nops 1 p0 1 0))))
+           (rc1  (if (>= tkt 0) (gpu-prog-wait-ticket! prog tkt) -1))
+           (_r0  (when (>= tkt0 0) (gpu-prog-wait-ticket! prog tkt0)))
+           (rc2  (if (= rc1 0) (gpu-prog-end-wave! prog 1 1 1 out1 st4) -1)))
+      (if (not (= rc2 0))
+        -1
+        (let ((chosen
+                (if (fl<= t-fl 0.0)
+                  (s32vector-ref out1 0)
+                  ;; Exact pure-Scheme Gumbel-Max fallback when T > 0
+                  (let* ((V (gpu-prog-vocab-size prog))
+                         (lb (gpu-program-out-logits-buf prog)))
                   (if (or (<= V 0) (< lb 0))
                     (s32vector-ref out1 0)
                     (let ((logits (make-f32vector V 0.0)))
@@ -106,7 +111,7 @@
         (u32vector-set! meta4 1 (u32vector-ref st4 0))
         (u32vector-set! meta4 2 (u32vector-ref st4 1))
         (u32vector-set! meta4 3 (u32vector-ref st4 2))
-        0))))
+        0)))))
 
 ;; Single-wave coalesced KV/GDN/PLE prefix sync for Tier-0/L0 silent forced spans.
 ;; Ingests `toks-s32[0..n)` (`1 <= n <= 64`) in ONE GPU wave (`save_rec = 0`, zero
@@ -116,7 +121,7 @@
 ;; next-token argmax at slot `n - 1` (or `-1` on hardware error/NaN).
 (def (gpu-prog-sync-forced-span! prog tenc (toks-s32 : :s32vector) (n : :fixnum)
                                  (run-lmhead : :fixnum := 1)) => :fixnum
-  (if (or (fx<= n 0) (fx> n 64))
+  (if (or (fx<= n 0) (fx> n 64) (not (exec-residency-live-decode-wave-admit?)))
     -1
     (let* ((nops (gpu-prog-op-count prog))
            (p0   (gpu-prog-pos prog))
@@ -378,7 +383,9 @@
 ;; (prefill B in {1,2,4,8,16,32,64}, decode B=1, linear/tree spec B in {2..32})
 ;; plus recurrent replay PSOs once per policy revision.
 (def (gpu-prog-prewarm-dyadic-waves! prog tenc (coord-opt #f))
-  (let ((work
+  (if (not (exec-residency-live-prewarm-admit?))
+    '(0 . 0)
+    (let ((work
          (lambda ()
            (let ((nops (gpu-prog-op-count prog)))
              (if (or (fx<= nops 0) (not (gpu-program-dev prog)))
@@ -429,7 +436,7 @@
                  (cons tcount rcount)))))))
     (if (dyadic-prewarm-coordinator? coord-opt)
       (dyadic-prewarm-run! coord-opt work)
-      (begin (work) 'prewarmed))))
+      (begin (work) 'prewarmed)))))
 
 (def (make-metal-continuation-forward-fn prog _has-rec?
                                          (scheduler-proto #f)

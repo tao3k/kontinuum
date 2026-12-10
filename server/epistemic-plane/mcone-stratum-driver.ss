@@ -23,6 +23,8 @@
 ;;; ZERO `Any`, ZERO raw locks.
 
 (import :std/interface
+        (only-in :tao3k/kontinuum/runtime/residency/features/execution-residency/governor
+                 exec-residency-live-mcone-stratum-width)
         "mcone-stratum-scheduler.ss")
 
 (export
@@ -256,18 +258,34 @@
   => mcone-stratum-run-receipt
   (let* ((t0       (time->seconds (current-time)))
          (act      (:- actuator StratumWaveActuatorIface))
-         (eff-pol  (%bind-policy-to-actuator act policy))
+         (raw-pol  (%bind-policy-to-actuator act policy))
+         (req-cap  (mcone-policy-effective-cap raw-pol))
+         (gov-cap  (exec-residency-live-mcone-stratum-width req-cap))
          (n-holes  (vector-length tasks))
-         (plan     (compile-mcone-stratum-plan n-holes dep-edges eff-pol))
-         (cert     (mcone-stratum-plan-certificate plan))
-         (cert-ok? (eq? (mcone-stratum-certificate-reason cert) 'certified))
          (per-hole (make-vector n-holes '())))
-    (if (not cert-ok?)
+    (if (fx<= gov-cap 0)
       (make-mcone-stratum-run-receipt
-        'dag-rejected (mcone-execution-policy-mode eff-pol) #f
+        'residency-breaker-open (mcone-execution-policy-mode raw-pol) #f
         0 0 0 #f 0 0 per-hole '() initial-seed-tok
         (* (- (time->seconds (current-time)) t0) 1000.0))
-      (using (a act :- StratumWaveActuatorIface)
+      (let* ((eff-pol  (if (and (mcone-execution-policy-spec-parallelizable? raw-pol)
+                                (fx< gov-cap req-cap))
+                         (if (fx<= gov-cap 1)
+                           (make-strict-sequential-policy
+                             (mcone-execution-policy-has-recurrent? raw-pol))
+                           (make-spec-parallelizable-policy
+                             (mcone-execution-policy-has-recurrent? raw-pol)
+                             gov-cap))
+                         raw-pol))
+             (plan     (compile-mcone-stratum-plan n-holes dep-edges eff-pol))
+             (cert     (mcone-stratum-plan-certificate plan))
+             (cert-ok? (eq? (mcone-stratum-certificate-reason cert) 'certified)))
+        (if (not cert-ok?)
+          (make-mcone-stratum-run-receipt
+            'dag-rejected (mcone-execution-policy-mode eff-pol) #f
+            0 0 0 #f 0 0 per-hole '() initial-seed-tok
+            (* (- (time->seconds (current-time)) t0) 1000.0))
+          (using (a act :- StratumWaveActuatorIface)
         (let* ((st      (create-mcone-stratum-exec-state plan))
                (strata  (mcone-stratum-plan-strata plan))
                (n-str   (vector-length strata))
@@ -371,4 +389,4 @@
             per-hole
             (reverse canon-rev)
             cur-sd
-            (* (- (time->seconds (current-time)) t0) 1000.0))))))))
+            (* (- (time->seconds (current-time)) t0) 1000.0))))))))))

@@ -30,7 +30,9 @@
         :tao3k/kontinuum/runtime/inference-engine/plan-policy
         :tao3k/kontinuum/runtime/inference-engine/model-objects
         :tao3k/kontinuum/runtime/inference-engine/execution-engine-protos
-        :tao3k/kontinuum/runtime/inference-engine/execution-engine-batch)
+        :tao3k/kontinuum/runtime/inference-engine/execution-engine-batch
+        (only-in :tao3k/kontinuum/runtime/residency/features/execution-residency/governor
+                 exec-residency-live-engine-batch-admit?))
 
 (export ;; Re-exported POO backend prototypes (`execution-engine-protos.ss`)
         ExecutionEngineProto.
@@ -542,7 +544,8 @@
 
 (def (engine-batch-exec! eng bc _det compute-logits)
   (let ((est (%try-eng-st eng)))
-    (if (or (not est) (not (batch-context? bc)))
+    (if (or (not est) (not (batch-context? bc))
+            (not (exec-residency-live-engine-batch-admit?)))
       -1
       (engine-with-pinned-plan!
         eng
@@ -552,7 +555,8 @@
 
 (def (engine-batch-submit-async! eng bc _det compute-logits)
   (let ((est (%try-eng-st eng)))
-    (if (or (not est) (not (batch-context? bc)))
+    (if (or (not est) (not (batch-context? bc))
+            (not (exec-residency-live-engine-batch-admit?)))
       #f
       (let ((plan (%acquire-active-plan-from-st! est)))
         (if (not plan)
