@@ -37,6 +37,7 @@
         "epistemic-short-circuit-adapter"
         "http-five-tier-router"
         "metal-span-wave-actuator"
+        "metal-mcone-wave-driver"
         "metal-graph-span-bridge"
         "metrics-routes"
         "agent-context-shield"

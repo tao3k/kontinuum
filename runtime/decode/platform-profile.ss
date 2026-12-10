@@ -354,6 +354,7 @@
   .set-pos!:         (lambda (_np) 0)
   .max-seq:          (lambda () 0)
   .has-recurrent?:   (lambda () #f)
+  .has-ple?:         (lambda () #f)
   .begin-wave!:      (lambda (_toks _n _save-rec _plan-u8 _epoch) 0)
   ;; Default async DMA staging is immediate completion (unified zero-copy / CPU).
   ;; Discrete backends override with real stream/event transfers!
@@ -373,7 +374,7 @@
   .compact-kv-plan!: (lambda (_plan-u8) 0)
   .recur-snapshot!:  (lambda () 0)
   .recur-restore!:   (lambda () 0)
-  .recur-replay!:    (lambda (_na) 0)
+  .recur-replay!:    (lambda (_na . _rest) 0)
   .recur-restore-and-replay!: #f
   .step!:            (lambda (_tok _temp _seed _meta4) -1))
 

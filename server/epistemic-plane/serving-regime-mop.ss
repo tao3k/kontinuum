@@ -187,32 +187,17 @@
   (SpanOracleIface
     (make-byte-dfa-span-oracle ops dfa tok vocab-size start-state start-state eos-id (make-s32vector 2 0))))
 
-;; --- Concrete `final: #t` Confidence-Gated Adaptive SpanDrafter ---
-;; Combines:
-;;   1. Online zero-regret confidence-gated horizon & min-n-gram backoff
-;;      (eliminates 3-5x GDN rollback waste on open prose turns while unlocking
-;;      full B=16..32 on sustained code/structured matches);
-;;   2. Zero-GPU-cost Diamond Hot-Suffix Salvage (grafts remaining rejected tail
-;;      immediately after a 1..2 token edit/insertion);
-;;   3. Optional session-persistent L2 N-Gram Engram fallback (cheap B=2 probes
-;;      on repeated >=3-gram domain phrases).
-
+;; --- Concrete `final: #t` Confidence-Gated + Zero-Regret Neural SpanDrafter ---
+;; Tier-1A Suffix -> Tier-1B Diamond Salvage -> Tier-1C L2 4-Gram Engram -> Tier-2B Neural ROI Gate.
 (defstruct suffix-automaton-span-drafter
-  (sd
-   (max-gamma   : :fixnum)
-   (drafted-b   : :t)
-   (accepted-b  : :t)
-   (hits        : :fixnum)
-   (miss-streak : :fixnum)
-   (last-draft  : :s32vector)
-   (last-dn     : :fixnum)
-   (salvage-vec : :s32vector)
-   (salvage-len : :fixnum)
-   engram-opt
-   (ctx-ring    : :s32vector)
-   (ctx-len     : :fixnum)
-   (eng-toks    : :u32vector)
-   (eng-scores  : :u16vector))
+  (sd (max-gamma : :fixnum) (drafted-b : :t) (accepted-b : :t)
+   (hits : :fixnum) (miss-streak : :fixnum)
+   (last-draft : :s32vector) (last-dn : :fixnum)
+   (salvage-vec : :s32vector) (salvage-len : :fixnum)
+   engram-opt (ctx-ring : :s32vector) (ctx-len : :fixnum)
+   (eng-toks : :u32vector) (eng-scores : :u16vector)
+   neural-fn (neural-mode : :fixnum) (neural-probes : :fixnum)
+   (last-neural? : :boolean) (last-neural-us : :fixnum))
   final: #t)
 
 (def (%sad-effective-bounds (hits : :fixnum) (streak : :fixnum) (lim : :fixnum))
@@ -245,8 +230,27 @@
                cnt))
             (else (lp (fx+ k 1)))))))))
 
+(def (%sad-try-neural! (d : suffix-automaton-span-drafter) (out-s32 : :s32vector) (lim : :fixnum)) => :fixnum
+  (let ((nfn (suffix-automaton-span-drafter-neural-fn d))
+        (clen (suffix-automaton-span-drafter-ctx-len d)))
+    (if (or (not (procedure? nfn)) (fx< (suffix-automaton-span-drafter-neural-mode d) 0)
+            (fx<= clen 0) (fx<= lim 0))
+      0
+      (let* ((ltok (s32vector-ref (suffix-automaton-span-drafter-ctx-ring d) (fx- clen 1)))
+             (t0   (time->seconds (current-time)))
+             (toks (with-catch (lambda (_e) '()) (lambda () (nfn ltok (fxmin 6 lim)))))
+             (dtus (inexact->exact (round (* (- (time->seconds (current-time)) t0) 1000000.0))))
+             (cnt  (let lp ((xs toks) (i 0 :- :fixnum)) => :fixnum
+                     (if (or (not (pair? xs)) (fx>= i lim)) i
+                       (begin (s32vector-set! out-s32 i (:- (car xs) :fixnum))
+                              (lp (cdr xs) (fx+ i 1)))))))
+        (set! (suffix-automaton-span-drafter-last-neural? d) (fx> cnt 0))
+        (set! (suffix-automaton-span-drafter-last-neural-us d) (fxmax 0 dtus))
+        cnt))))
+
 (def (%sad-draft! (self : suffix-automaton-span-drafter) _ctx-s32 _ctx-len (out-s32 : :s32vector) (cap : :fixnum)) => :fixnum
   (using (d self :- suffix-automaton-span-drafter)
+    (set! d.last-neural? #f)
     (let ((lim (fxmin cap (fxmin d.max-gamma (s32vector-length out-s32)))))
       (if (fx<= lim 0)
         0
@@ -257,15 +261,13 @@
                        (let ((ns (%sad-try-salvage! self out-s32 eff-cap)))
                          (if (fx> ns 0)
                            ns
-                           (if (and (engram-table? d.engram-opt) (fx>= d.ctx-len 4) (fx< d.miss-streak 2))
-                             (let ((nf (:- (engram-query-into!
-                                             (:- d.engram-opt engram-table)
-                                             d.ctx-ring d.ctx-len d.eng-toks d.eng-scores 1)
-                                           :fixnum)))
-                               (if (and (fx> nf 0) (fx>= (u16vector-ref d.eng-scores 0) 940))
-                                 (begin (s32vector-set! out-s32 0 (u32vector-ref d.eng-toks 0)) 1)
-                                 0))
-                             0))))))
+                           (if (and (engram-table? d.engram-opt) (fx>= d.ctx-len 4) (fx< d.miss-streak 2)
+                                    (let ((nf (:- (engram-query-into!
+                                                    (:- d.engram-opt engram-table)
+                                                    d.ctx-ring d.ctx-len d.eng-toks d.eng-scores 1) :fixnum)))
+                                      (and (fx> nf 0) (fx>= (u16vector-ref d.eng-scores 0) 940))))
+                             (begin (s32vector-set! out-s32 0 (u32vector-ref d.eng-toks 0)) 1)
+                             (%sad-try-neural! self out-s32 (fxmin lim 6))))))))
             (let ((rec-n (fxmin n (s32vector-length d.last-draft))))
               (do ((i 0 (fx+ i 1))) ((fx>= i rec-n))
                 (s32vector-set! d.last-draft i (s32vector-ref out-s32 i)))
@@ -295,6 +297,16 @@
     (atomic-fxbox-fetch-add! d.drafted-b (fxmax 0 drafted) (memory-order relaxed))
     (atomic-fxbox-fetch-add! d.accepted-b (fxmax 0 accepted) (memory-order relaxed))
     (when (fx> drafted 0)
+      (when d.last-neural?
+        (let ((roi-ok? (and (fx>= accepted 2) (fx<= d.last-neural-us (fx* accepted 5000)))))
+          (cond
+            ((fx= d.neural-mode 0)
+             (if roi-ok? (set! d.neural-mode 1)
+               (let ((np (fx+ d.neural-probes 1)))
+                 (set! d.neural-probes np)
+                 (when (fx>= np 2) (set! d.neural-mode -1)))))
+            ((and (fx= d.neural-mode 1) (not roi-ok?) (fx>= d.miss-streak 2))
+             (set! d.neural-mode 0)))))
       (cond
         ((or (fx>= accepted 6) (and (fx>= accepted 3) (fx>= (fx* accepted 2) drafted)))
          (set! d.hits (fxmin 4 (fx+ d.hits 1)))
@@ -322,15 +334,15 @@
   (record-accept! %sad-record-accept!)
   (drafter-kind   (lambda (_self) 'suffix-automaton)))
 
-(def (make-suffix-automaton-span-drafter-iface (sd #f) (max-gamma : :fixnum := 32) (engram-opt #f))
+(def (make-suffix-automaton-span-drafter-iface (sd #f) (max-gamma : :fixnum := 32)
+                                               (engram-opt #f) (neural-fn #f))
   (SpanDrafterIface
     (make-suffix-automaton-span-drafter
-      (or sd (make-suffix-drafter 2 8 8192))
-      (fxmax 1 (fxmin 64 max-gamma))
-      (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0)
+      (or sd (make-suffix-drafter 2 8 8192)) (fxmax 1 (fxmin 64 max-gamma))
+      (make-atomic-fxbox 0) (make-atomic-fxbox 0)
       0 0 (make-s32vector 32 0) 0 (make-s32vector 32 0) 0
-      engram-opt (make-s32vector 8 0) 0 (make-u32vector 4 0) (make-u16vector 4 0))))
+      engram-opt (make-s32vector 8 0) 0 (make-u32vector 4 0) (make-u16vector 4 0)
+      neural-fn 0 0 #f 0)))
 
 (defstruct closed-set-l2-span-drafter
   (ranker-core
@@ -639,8 +651,9 @@
 ;; Open CLOS drafter selector dispatched on the concrete ServingRegime prototype.
 (defmethod/tracked (select-span-drafter (reg (prototype CodingEditRegime.)) oracle-ctx)
   (let ((sd (and (list? oracle-ctx) (let ((p (assq 'suffix-drafter oracle-ctx))) (and p (cdr p)))))
-        (eg (and (list? oracle-ctx) (let ((p (assq 'engram-table oracle-ctx))) (and p (cdr p))))))
-    (make-suffix-automaton-span-drafter-iface sd 32 eg)))
+        (eg (and (list? oracle-ctx) (let ((p (assq 'engram-table oracle-ctx))) (and p (cdr p)))))
+        (nf (and (list? oracle-ctx) (let ((p (assq 'neural-draft-fn oracle-ctx))) (and p (cdr p))))))
+    (make-suffix-automaton-span-drafter-iface sd 32 eg nf)))
 
 (defmethod/tracked (select-span-drafter (reg (prototype ToolCallRegime.)) oracle-ctx)
   (let ((rk (and (list? oracle-ctx) (let ((p (assq 'l2-ranker oracle-ctx))) (and p (cdr p)))))
@@ -649,8 +662,9 @@
 
 (defmethod/tracked (select-span-drafter (reg (prototype OpenReasoningRegime.)) oracle-ctx)
   (let ((sd (and (list? oracle-ctx) (let ((p (assq 'suffix-drafter oracle-ctx))) (and p (cdr p)))))
-        (eg (and (list? oracle-ctx) (let ((p (assq 'engram-table oracle-ctx))) (and p (cdr p))))))
-    (make-suffix-automaton-span-drafter-iface sd 16 eg)))
+        (eg (and (list? oracle-ctx) (let ((p (assq 'engram-table oracle-ctx))) (and p (cdr p)))))
+        (nf (and (list? oracle-ctx) (let ((p (assq 'neural-draft-fn oracle-ctx))) (and p (cdr p))))))
+    (make-suffix-automaton-span-drafter-iface sd 16 eg nf)))
 
 (defmethod/tracked (select-span-drafter (reg (prototype ColdNoveltyRegime.)) _oracle-ctx)
   (make-bypass-span-drafter-iface))

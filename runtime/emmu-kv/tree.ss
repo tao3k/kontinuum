@@ -116,7 +116,8 @@
                           parents-s32
                           (n-nodes : :fixnum)
                           (ascent-masks-opt #f)
-                          (recurrent-only? #f))
+                          (recurrent-only? #f)
+                          (max-branch-nodes #f))
   (if (or (fx<= n-nodes 0)
           (fx> n-nodes +emmu-kv-max-nodes+)
           (fx>= (fx+ spine-pos n-nodes) (emmu-kv-tree-state-max-seq st))
@@ -141,8 +142,11 @@
                 (lp (fx+ i 1)))))))
       (if (not valid?)
         #f
-        (begin
-          ;; 2. Project deepest root-to-leaf chain for recurrent-hybrid (GDN/PLE) models
+        (let ((stage-n (if (and (not recurrent-only?) (not chain?)
+                                (fixnum? max-branch-nodes) (fx> n-nodes max-branch-nodes))
+                         max-branch-nodes
+                         n-nodes)))
+          ;; 2. Project deepest root-to-leaf chain ONLY when `recurrent-only?` (PLE or EmmuKvLinearChain.)
           (if (and recurrent-only? (not chain?))
             (let ((deepest 0) (best-d 0))
               (do ((i 1 (fx+ i 1))) ((fx= i n-nodes))
@@ -161,9 +165,9 @@
                       (fill (cdr xs) (fx+ k 1))))
                   (set! (emmu-kv-tree-state-eff-n st) plen)
                   (set! (emmu-kv-tree-state-is-chain? st) #t))))
-            ;; Pure KV tree (or already-linear chain): adopt & cross-check ASCENT masks!
+            ;; Pure KV tree OR Zero-Blit Tree-WY GDN (`stage-n <= 8`): adopt & cross-check ASCENT masks!
             (let ((mask-ok? #t))
-              (do ((i 0 (fx+ i 1))) ((fx= i n-nodes))
+              (do ((i 0 (fx+ i 1))) ((fx= i stage-n))
                 (let* ((p (s32vector-ref parents-s32 i))
                        (self-bit (arithmetic-shift 1 i))
                        (computed (if (fx= i 0) 1 (bitwise-ior (u64vector-ref amasks p) self-bit))))
@@ -171,7 +175,6 @@
                   (s32vector-set! eff-pars i p)
                   (if (and ascent-masks-opt (fx< i (u64vector-length ascent-masks-opt)))
                     (let ((am (u64vector-ref ascent-masks-opt i)))
-                      ;; Fail-closed cross-check: root bit 0 & self bit i must be set, no forward bits!
                       (if (or (zero? (bitwise-and am 1))
                               (zero? (bitwise-and am self-bit))
                               (not (zero? (arithmetic-shift am (fx- (fx+ i 1))))))
@@ -179,7 +182,7 @@
                         (u64vector-set! amasks i am)))
                     (u64vector-set! amasks i computed))))
               (unless mask-ok? (set! valid? #f))
-              (set! (emmu-kv-tree-state-eff-n st) n-nodes)
+              (set! (emmu-kv-tree-state-eff-n st) stage-n)
               (set! (emmu-kv-tree-state-is-chain? st) chain?)))
           (if (not valid?)
             #f
@@ -260,8 +263,9 @@
                                        has-recur-fn recur-snap-fn recur-restore-fn
                                        recur-replay-fn step-fn
                                        (prefer-snap? #t)
-                                       (force-chain? #f)
-                                       (recur-restore-replay-fn #f))
+                                       (force-linear? #f)
+                                       (recur-restore-replay-fn #f)
+                                       (has-ple? #f))
   (if (or (fx<= n-nodes 1) (> temp 1e-4))
     (let-values (((nxt nanf) (step-fn (s32vector-ref toks-s32 0) temp seed)))
       (if (or (fx< nxt 0) (fx> nanf 0))
@@ -271,14 +275,20 @@
           (values 1 0))))
     (let* ((saved-pos (pos-fn))
            (has-rec?  (has-recur-fn))
+           (proj-lin? (or force-linear? (and has-rec? has-ple?)))
+           (max-br    (if (and has-rec? (not proj-lin?)) 8 #f))
            (ok?       (emmu-kv-stage-tree! st saved-pos toks-s32 pars-s32 n-nodes
-                                           ascent-masks-opt (or force-chain? has-rec?))))
+                                           ascent-masks-opt proj-lin? max-br)))
       (if (not ok?)
         (values 0 1)
-        (let ((ro-gdn? (and (not prefer-snap?) has-rec? (fx<= (emmu-kv-tree-state-eff-n st) 8))))
+        ;; Zero-Blit Read-Only GDN (`ro-gdn?`): skips ALL `S_all` & `conv_state` snapshot/restore blits
+        ;; on BOTH branching trees (`is_tree=1, B<=8`) AND non-PLE linear chains (`B<=8`), committing
+        ;; ONLY the winning path `acc_nodes[0..n_acc-1]` directly onto untouched `conv_state` + `S_all`!
+        (let* ((eff-n    (emmu-kv-tree-state-eff-n st))
+               (branch?  (not (emmu-kv-tree-state-is-chain? st)))
+               (ro-gdn?  (and has-rec? (fx<= eff-n 8) (or branch? (not has-ple?) (not prefer-snap?)))))
           (when (and has-rec? (not ro-gdn?)) (recur-snap-fn))
-          (let* ((eff-n (emmu-kv-tree-state-eff-n st))
-                 (preds (emmu-kv-tree-state-pred-tokens st))
+          (let* ((preds (emmu-kv-tree-state-pred-tokens st))
                  (rc    (forward-plan-fn (emmu-kv-tree-state-eff-tokens st)
                                          eff-n 1 akb
                                          (emmu-kv-tree-state-plan-u8 st)
@@ -287,23 +297,26 @@
             (if (or (not (fx= rc 0)) (fx> nanf 0))
               (begin
                 (set-pos-fn saved-pos)
-                (when has-rec? (recur-restore-fn))
+                (when (and has-rec? (or (not ro-gdn?) has-ple?)) (recur-restore-fn))
                 (values 0 1))
               (let* ((res   (emmu-kv-commit-greedy-path! st preds out-accepted-s32))
-                     (n-acc (emmu-kv-commit-result-n-acc res)))
-                (when (emmu-kv-commit-result-needs-compact? res)
+                     (n-acc (emmu-kv-commit-result-n-acc res))
+                     (ncmp? (emmu-kv-commit-result-needs-compact? res)))
+                (when ncmp?
                   (compact-kv-fn (emmu-kv-tree-state-plan-u8 st)))
                 (set-pos-fn (emmu-kv-commit-result-new-spine-len res))
                 (when (and has-rec? (or ro-gdn? (fx< n-acc eff-n)))
-                  (if (procedure? recur-restore-replay-fn)
+                  (if (and (not ro-gdn?) (not ncmp?) (procedure? recur-restore-replay-fn))
                     (begin
                       (set-pos-fn saved-pos)
                       (recur-restore-replay-fn n-acc)
                       (set-pos-fn (emmu-kv-commit-result-new-spine-len res)))
                     (begin
-                      (recur-restore-fn)
+                      (when (or (not ro-gdn?) has-ple?) (recur-restore-fn))
                       (set-pos-fn saved-pos)
-                      (recur-replay-fn n-acc)
+                      (if ncmp?
+                        (recur-replay-fn n-acc (emmu-kv-tree-state-plan-u8 st) #t)
+                        (recur-replay-fn n-acc))
                       (set-pos-fn (emmu-kv-commit-result-new-spine-len res)))))
                 (values n-acc 0)))))))))
 

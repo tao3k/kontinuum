@@ -229,7 +229,8 @@
           (check (unbox gqa-rests) => 0)
           (check (unbox gqa-repls) => 0)
           (check (unbox gqa-fused) => 0)))
-      ;; Now verify recurrent GDN model calls fused restore+replay ONCE (0 separate restore/replay)!
+      ;; Verify recurrent GDN model (`B <= 8`, non-PLE) uses Zero-Blit Read-Only GDN
+      ;; (0 snapshot blits, 0 restore blits, 1 winning-path replay)!
       (let ((gdn-snaps (box 0))
             (gdn-rests (box 0))
             (gdn-repls (box 0))
@@ -256,7 +257,45 @@
                         (lambda () #t)
                         (lambda () (set-box! gdn-snaps (+ (unbox gdn-snaps) 1)) 0)
                         (lambda () (set-box! gdn-rests (+ (unbox gdn-rests) 1)) 0)
-                        (lambda (_n) (set-box! gdn-repls (+ (unbox gdn-repls) 1)) 0)
+                        (lambda (_n . _r) (set-box! gdn-repls (+ (unbox gdn-repls) 1)) 0)
+                        (lambda (_t _tp _sd) (values 20 0))
+                        #t
+                        (lambda (n) (set-box! gdn-fused (+ (unbox gdn-fused) n)) 0))))
+          (check na => 3)
+          (check nf => 0)
+          (check (unbox pos-b) => 8)
+          (check (unbox gdn-snaps) => 0)
+          (check (unbox gdn-rests) => 0)
+          (check (unbox gdn-repls) => 1)
+          (check (unbox gdn-fused) => 0)))
+      ;; Verify wide recurrent GDN batch (`B = 10 > 8`) uses fused single-CB restore+replay
+      ;; (1 snapshot, 0 separate restore/replay, 1 fused restore+replay)!
+      (let ((gdn-snaps (box 0))
+            (gdn-rests (box 0))
+            (gdn-repls (box 0))
+            (gdn-fused (box 0))
+            (pos-b     (box 5))
+            (st-gdn    (.call EmmuKvLinearChain. .make-state 128))
+            (toks      (s32vector 10 20 30 40 50 60 70 80 90 100))
+            (pars      (s32vector -1 0 1 2 3 4 5 6 7 8))
+            (out-acc   (make-s32vector 10 0))
+            (meta4     (make-u32vector 4 0)))
+        (let-values (((na nf)
+                      (.call EmmuKvLinearChain. .verify-on-actuator!
+                        st-gdn toks pars #f 10 0 0.0 1 out-acc meta4
+                        (lambda (_tk n _lm _akb _pl preds m4)
+                          (s32vector-set! preds 0 20)
+                          (s32vector-set! preds 1 30)
+                          (do ((i 2 (+ i 1))) ((>= i n)) (s32vector-set! preds i 99))
+                          (u32vector-set! m4 0 0)
+                          0)
+                        (lambda (_pl) 0)
+                        (lambda (np) (set-box! pos-b np))
+                        (lambda () (unbox pos-b))
+                        (lambda () #t)
+                        (lambda () (set-box! gdn-snaps (+ (unbox gdn-snaps) 1)) 0)
+                        (lambda () (set-box! gdn-rests (+ (unbox gdn-rests) 1)) 0)
+                        (lambda (_n . _r) (set-box! gdn-repls (+ (unbox gdn-repls) 1)) 0)
                         (lambda (_t _tp _sd) (values 20 0))
                         #t
                         (lambda (n) (set-box! gdn-fused (+ (unbox gdn-fused) n)) 0))))

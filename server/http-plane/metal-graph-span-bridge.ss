@@ -3,17 +3,10 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: :tao3k/kontinuum/server/http-plane/metal-graph-span-bridge
-;;; Feature:   Real Apple Silicon Metal Graph (`open-model-session` /
-;;;            `make-metal-graph-decode-backend` / `gpu-prog-sync-forced-span!`)
-;;;            Bridge implementing BOTH `WaveActuatorIface` (Tier 3) AND
-;;;            `BatchedWaveActuatorIface` (Tier 2 M-Cone) strictly inside
-;;;            single-machine `ResidencyWaveGuard` RAII `'primary-gen` wave
-;;;            borrows, dual-anchor async GDN+KV multi-turn continuation,
-;;;            Zero-Copy Shadow-DRAM Anchor Convergence (`REQ-DELC-43`),
-;;;            and `'critical`/hibernated fail-closed denial.
-;;;
-;;; Strictly ZERO direct C/FFI imports, ZERO `Any`, ZERO `ObjectContract.`,
-;;; ZERO raw `mutex-lock!`, ZERO `thread-sleep!`.
+;;; Feature:   Real Apple Silicon Metal Graph (`WaveActuatorIface`, `TreeWaveActuatorIface`,
+;;;            `BatchedWaveActuatorIface`) strictly inside `ResidencyWaveGuard` RAII borrows,
+;;;            dual-anchor async GDN+KV continuation, Zero-Copy Shadow-DRAM Anchor Convergence,
+;;;            and Single-Wave Coalesced M-Cone (`0` C/FFI, `0` `Any`, `0` raw mutex).
 
 (import :std/interface
         :std/sync/atomic
@@ -32,9 +25,11 @@
         :tao3k/kontinuum/runtime/residency/metal-shadow-anchor-bridge
         :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/epistemic-plane/serving-regime-mop
+        :tao3k/kontinuum/server/epistemic-plane/tree-spec-drafter
         :tao3k/kontinuum/server/epistemic-plane/mcone-hole-mop
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
-        "metal-span-wave-actuator.ss")
+        "metal-span-wave-actuator.ss"
+        "metal-mcone-wave-driver.ss")
 
 (export
   (struct-out metal-graph-span-handle)
@@ -50,11 +45,13 @@
   metal-graph-span-prefix-cache-stats
   metal-graph-span-shadow-anchor-coord
   metal-graph-span-wave-actuator
+  metal-graph-span-tree-actuator
   metal-graph-span-batched-actuator
   metal-graph-span-prompt-tokens
   metal-graph-span-first-tok
   metal-graph-span-eos-ids
   metal-graph-span-decode-piece-fn
+  metal-graph-span-neural-draft-fn
   run-metal-graph-sequential-baseline!
   run-metal-graph-sequential-baseline-wire!
   run-metal-graph-sequential-baseline-encoded!)
@@ -101,7 +98,8 @@
    shadow-coord (session-id : :string) (tenant-id : :string)
    (domain-tag : :string) (policy-seal : :string)
    (shadow-demotions : :fixnum) (shadow-resumes : :fixnum)
-   (compositional-resumes : :fixnum) (anchor-advances : :fixnum) wave-gov)
+   (compositional-resumes : :fixnum) (anchor-advances : :fixnum)
+   wave-gov (mcone-holes : :t))
   final: #t)
 
 (def (%mg-live-locked? (mh : metal-graph-span-handle)) => :boolean
@@ -196,6 +194,7 @@
       (set! m.prefix-slot-id -1) (set! m.prefix-pf-toks '()) (set! m.prefix-full-toks '())
       (set! m.prefix-wire "") (set! m.prefix-think? #f) (set! m.mt-slot-id -1) (set! m.mt-pf-toks '())
       (when count-evict?
+        (hash-clear! m.mcone-holes)
         (set! m.live-kv-rev '()) (set! m.live-kv-len 0)
         (when m.sess (with-catch void (lambda () (model-session-reset! m.sess)))))
       (when (and had? count-evict?)
@@ -308,7 +307,8 @@
                            '() 0 0 0 0 0.0 0 0 0 0 (make-atomic-fxbox 0) hid
                            (make-atomic-box (and (residency-circuit-breaker? cb) cb))
                            sc sid-s tenant-id domain-tag policy-seal 0 0 0 0
-                           (create-epistemic-wave-governor 'metal-graph-wave-governor)))))
+                           (create-epistemic-wave-governor 'metal-graph-wave-governor)
+                           (make-hash-table)))))
             (when (residency-circuit-breaker? cb)
               (circuit-breaker-register-evict-hook!
                 (:- cb residency-breaker) hid
@@ -463,6 +463,7 @@
                                       (set! mh.prompt-toks (if (list? out-pids) out-pids '()))
                                       (set! mh.pending-tok ftok)
                                       (set! mh.step-seed 1)
+                                      (hash-clear! mh.mcone-holes)
                                       (if (fx> op-len 1)
                                         (begin
                                           (set! mh.live-kv-rev (%mg-list-take-rev out-pids (fx- op-len 1)))
@@ -571,6 +572,7 @@
                                           (full-p  (append (reverse new-rev) (list last-tok))))
                                      (set! mh.live-kv-rev new-rev) (set! mh.live-kv-len new-len)
                                      (set! mh.pending-tok last-tok) (set! mh.prompt-toks full-p) (set! mh.step-seed 1)
+                                     (hash-clear! mh.mcone-holes)
                                      (set! mh.prefix-full-toks full-p) (set! mh.prefix-wire "")
                                      (set! mh.last-begin-ntok tot) (set! mh.last-begin-saved saved)
                                      (set! mh.last-begin-delta dlen) (set! mh.last-begin-ms beg-ms)
@@ -602,151 +604,96 @@
                     ""))))
             :string)))))
 
+;; Surface native MTP head or opt-in zero-extra-RAM Reduced-K MoE self-drafting
+;; for pluggable Tier-2B neural speculation inside `SpanDrafterIface`.
+(def (metal-graph-span-neural-draft-fn (h : metal-graph-span-handle) (self-draft-topk : :fixnum := 0))
+  (using (mh h :- metal-graph-span-handle)
+    (if (not mh.backend)
+      #f
+      (let* ((bk   (:- mh.backend decode-backend))
+             (mtpf (decode-backend-mtp-draft-fn bk))
+             (sdf  (decode-backend-self-draft-fn bk))
+             (eos0 (if (pair? mh.eos-ids) (:- (car mh.eos-ids) :fixnum) -1)))
+        (cond
+          ((procedure? mtpf) (lambda (cur max-n) (mtpf cur max-n)))
+          ((and (fx> self-draft-topk 0) (procedure? sdf))
+           (lambda (cur max-n) (sdf cur (fxmin 6 max-n) self-draft-topk eos0)))
+          (else #f))))))
+
 ;; ============================================================================
 ;; 2. Real Apple Silicon Metal `WaveActuatorIface` & `BatchedWaveActuatorIface`
 ;; ============================================================================
 
 (def (%mg-exec-coalesced-wave! (self : metal-graph-span-handle)
-                               sync-s32 sync-n draft-s32 draft-n _mcde-ok?)
+                               sync-s32 sync-n draft-s32 draft-n mcde-ok?)
+  (let* ((dn   (fxmax 0 (fxmin 31 (:- draft-n :fixnum))))
+         (nn   (fx+ 1 dn))
+         (toks (make-s32vector nn 0))
+         (pars (make-s32vector nn -1)))
+    (when (fx> dn 0)
+      (let ((dv (:- draft-s32 :s32vector)))
+        (do ((i 0 (fx+ i 1))) ((fx>= i dn))
+          (s32vector-set! toks (fx+ i 1) (s32vector-ref dv i))
+          (s32vector-set! pars (fx+ i 1) i))))
+    (let ((w (%mg-exec-tree-wave! self sync-s32 sync-n toks pars nn mcde-ok?)))
+      (vector (vector-ref w 0) (vector-ref w 1) (vector-ref w 2) (vector-ref w 3) (vector-ref w 4)))))
+
+;; Zero-Legacy Tree-First Metal Wave Actuator (`TreeWaveActuatorIface`):
+;; executes topological branching trees (`is_tree = 1`, Zero-Blit Tree-WY GDN on
+;; `openjev-4b`, full `EmmuKvBranchingTree.` on `Gemma-4`) OR wide linear chains (`B<=32`)!
+(def (%mg-exec-tree-wave! (self : metal-graph-span-handle)
+                          sync-s32 sync-n tree-toks tree-pars n-nodes _mcde-ok?)
   (using (mh self :- metal-graph-span-handle)
     (if (not (fx= (atomic-fxbox-ref mh.closed-b (memory-order acquire)) 0))
-      (vector 0 -1 0 #f 0)
+      (vector 0 -1 0 #f 0 #f)
       (let-values (((ev-demote? out-vec)
                     (with-owned-mutex-wait mh.turn-mu
-                      ;; RT-120a: Re-check closed & live session INSIDE `mh.turn-mu`!
                       (if (not (%mg-live-locked? mh))
-                        (values #f (vector 0 -1 0 #f 0))
-                            (let* ((ev-d?  (%mg-drain-pending-evict-locked! mh))
-                                   (sn     (if (s32vector? sync-s32)
-                                             (fxmin (fxmax 0 (:- sync-n :fixnum)) (s32vector-length (:- sync-s32 :s32vector))) 0))
-                                   (dn     (if (s32vector? draft-s32)
-                                             (fxmin (fxmax 0 (:- draft-n :fixnum)) (s32vector-length (:- draft-s32 :s32vector))) 0))
-                                   (budget (residency-wave-guard-snapshot-budget #f (fxmax 1 dn) #f mh.fg-opt mh.track-id)))
-                              (if (not (residency-wave-budget-admit-gpu-wave? budget))
-                                (begin (%mg-trec! 7 1) (values ev-d? (vector 0 -1 0 #f 0)))
-                                (let ((sync-ok?
-                                       (if (fx<= sn 0) #t
-                                         (let* ((tin (%mg-ensure-toks-in! mh (fxmax 1 sn)))
-                                                (rc  (residency-wave-guard-execute!
-                                                       (lambda ()
-                                                         (s32vector-set! tin 0 mh.pending-tok)
-                                                         (let cp ((i 0 :- :fixnum))
-                                                           (when (fx< i (fx- sn 1))
-                                                             (s32vector-set! tin (fx+ i 1) (s32vector-ref (:- sync-s32 :s32vector) i))
-                                                             (cp (fx+ i 1))))
-                                                         (gpu-prog-sync-forced-span! mh.prog mh.tenc tin sn 0))
-                                                       (lambda (_deny) (%mg-trec! 7 1) -99)
-                                                       mh.fg-opt mh.track-id)))
-                                           (if (fx>= (:- rc :fixnum) 0)
-                                             (begin
-                                               (let rec ((i 0 :- :fixnum))
-                                                 (when (fx< i sn)
-                                                   (set! mh.live-kv-rev (cons (s32vector-ref tin i) mh.live-kv-rev))
-                                                   (rec (fx+ i 1))))
-                                               (set! mh.live-kv-len (fx+ mh.live-kv-len sn))
-                                               (set! mh.pending-tok (s32vector-ref (:- sync-s32 :s32vector) (fx- sn 1)))
-                                               (%mg-trec! 5 sn) #t)
-                                             #f)))))
-                                  (if (not sync-ok?)
-                                    (begin (%mg-trec! 10 1) (values ev-d? (vector 0 -1 0 #f 0)))
-                                ;; Step 2: Single Coalesced Metal Wave (`1 + eff-dn` tokens -> 0-ULP Exact Parity!)
-                                (let* ((bk      (:- mh.backend decode-backend))
-                                       (cur-p   (:- ((decode-backend-pos-fn bk)) :fixnum))
-                                       (max-s   (:- ((decode-backend-max-seq-fn bk)) :fixnum))
-                                       (seq-rem (fxmax 0 (fx- max-s 1 cur-p)))
-                                       (mgam    (residency-wave-budget-max-gamma budget))
-                                       (seed    mh.step-seed))
-                                  (set! mh.step-seed (fx+ seed 1))
-                                  (if (fx<= seq-rem 0)
-                                    (values ev-d? (vector 0 (car mh.eos-ids) 0 #f 0))
-                                    (let-values (((chosen-b cap-ep)
-                                                  (epistemic-wave-governor-select-batch!
-                                                    mh.wave-gov dn mgam seq-rem 32)))
-                                      (let ((eff-dn (fxmax 0 (fx- chosen-b 1)))
-                                            (tw0    (time->seconds (current-time))))
-                                        (if (fx= eff-dn 0)
-                                          (let* ((res  (residency-wave-guard-execute!
-                                                         (lambda ()
-                                                           (let-values (((nt nanf) ((decode-backend-step-fn bk) mh.pending-tok 0.0 seed)))
-                                                             (cons nt nanf)))
-                                                         (lambda (_deny) (%mg-trec! 7 1) (cons -1 1))
-                                                         mh.fg-opt mh.track-id))
-                                                 (nt   (:- (car res) :fixnum))
-                                                 (nanf (:- (cdr res) :fixnum))
-                                                 (wus  (inexact->exact (round (* (- (time->seconds (current-time)) tw0) 1000000.0)))))
-                                            (if (or (fx< nt 0) (not (fx= nanf 0)))
-                                              (begin (%mg-trec! 10 1) (values ev-d? (vector 0 -1 0 #f 0)))
-                                              (begin
-                                                (epistemic-wave-governor-observe-wave! mh.wave-gov cap-ep 1 0 wus)
-                                                (set! mh.live-kv-rev (cons mh.pending-tok mh.live-kv-rev))
-                                                (set! mh.live-kv-len (fx+ mh.live-kv-len 1))
-                                                (set! mh.pending-tok nt)
-                                                (%mg-trec! 1 1) (%mg-trec! 2 1)
-                                                (values ev-d? (vector 0 nt 220 #f mh.wave-bytes)))))
-                                          (let* ((batch-n chosen-b)
-                                                 (tin     (%mg-ensure-toks-in! mh batch-n)))
-                                            (s32vector-set! tin 0 mh.pending-tok)
-                                            (let cp ((i 0 :- :fixnum))
-                                              (when (fx< i eff-dn)
-                                                (s32vector-set! tin (fx+ i 1) (s32vector-ref (:- draft-s32 :s32vector) i))
-                                                (cp (fx+ i 1))))
-                                            (let* ((res  (residency-wave-guard-execute!
-                                                           (lambda ()
-                                                             (let-values (((na nanf)
-                                                                           ((decode-backend-verify-batch-fn bk)
-                                                                            tin batch-n 0.0 seed mh.toks-out)))
-                                                               (cons na nanf)))
-                                                           (lambda (_deny) (%mg-trec! 7 1) (cons 0 1))
-                                                           mh.fg-opt mh.track-id))
-                                                   (na   (:- (car res) :fixnum))
-                                                   (nanf (:- (cdr res) :fixnum))
-                                                   (wus  (inexact->exact (round (* (- (time->seconds (current-time)) tw0) 1000000.0)))))
-                                              (if (or (fx<= na 0) (not (fx= nanf 0)))
-                                                (begin (%mg-trec! 10 1) (values ev-d? (vector 0 -1 0 #f 0)))
-                                                (let* ((acc-draft (fxmax 0 (fxmin eff-dn (fx- na 1))))
-                                                       (bonus-tok (s32vector-ref mh.toks-out acc-draft)))
-                                                  (epistemic-wave-governor-observe-wave! mh.wave-gov cap-ep batch-n acc-draft wus)
-                                                  (let rec ((i 0 :- :fixnum))
-                                                    (when (fx< i na)
-                                                      (set! mh.live-kv-rev (cons (s32vector-ref tin i) mh.live-kv-rev))
-                                                      (rec (fx+ i 1))))
-                                                  (set! mh.live-kv-len (fx+ mh.live-kv-len na))
-                                                  (set! mh.pending-tok bonus-tok)
-                                                  (%mg-trec! 1 1) (%mg-trec! 2 na) (%mg-trec! 3 eff-dn)
-                                                  (when (fx> acc-draft 0) (%mg-trec! 4 acc-draft))
-                                                  (values ev-d? (vector acc-draft bonus-tok (if (fx> acc-draft 0) 60 220) #f mh.wave-bytes)))))))))))))))))))
+                        (values #f (vector 0 -1 0 #f 0 #f))
+                        (let* ((ev-d? (%mg-drain-pending-evict-locked! mh))
+                               (need  (fxmax 64 (fxmax (fxmax 0 (:- sync-n :fixnum)) (fxmax 1 (:- n-nodes :fixnum)))))
+                               (tin   (%mg-ensure-toks-in! mh need))
+                               (wres  (mg-exec-tree-wave!
+                                        mh.prog mh.tenc mh.backend mh.eos-ids mh.wave-bytes mh.fg-opt mh.track-id
+                                        mh.pending-tok mh.step-seed tin mh.toks-out mh.live-kv-rev mh.live-kv-len
+                                        sync-s32 sync-n tree-toks tree-pars n-nodes
+                                        (lambda (new-pend new-rev new-len new-seed)
+                                          (set! mh.pending-tok new-pend)
+                                          (set! mh.live-kv-rev new-rev)
+                                          (set! mh.live-kv-len new-len)
+                                          (set! mh.step-seed new-seed))
+                                        mh.wave-gov)))
+                          (values ev-d? wres))))))
         (when ev-demote? (%mg-demote-shadow-off-lock! mh))
         out-vec))))
 
+;; True Single-Wave Coalesced Space-Like M-Cone (`is_tree = 2` CB on pure-attn,
+;; `is_tree = 1` Star-Branch Tree-WY GDN on recurrent GDN — ZERO legacy serial loop!).
 (def (%mg-exec-batched-mcone-wave! (self : metal-graph-span-handle)
-                                   _hole-ids _sync-vecs _sync-lens
-                                   draft-vecs draft-lens _cone-masks batch-n _mcde-flags)
+                                   hole-ids _sync-vecs _sync-lens
+                                   _draft-vecs _draft-lens _cone-masks batch-n _mcde-flags)
   (using (mh self :- metal-graph-span-handle)
     (let ((bn (fxmax 0 (:- batch-n :fixnum))))
       (if (or (fx<= bn 0)
-              (not (fx= (atomic-fxbox-ref mh.closed-b (memory-order acquire)) 0))
-              (not (s32vector? draft-lens)) (not (vector? draft-vecs)))
+              (not (fx= (atomic-fxbox-ref mh.closed-b (memory-order acquire)) 0)))
         (vector (make-vector bn (vector 0 -1 0 #f 1000 200 100)) 0)
-        (let* ((budget (residency-wave-guard-snapshot-budget bn #f #f mh.fg-opt mh.track-id))
-               (cap-h  (fxmin bn (fxmin (residency-wave-budget-max-holes budget)
-                                        (fxmin (s32vector-length (:- draft-lens :s32vector))
-                                               (vector-length (:- draft-vecs :vector)))))))
-          (if (or (not (residency-wave-budget-admit-gpu-wave? budget)) (fx<= cap-h 0))
-            (begin (%mg-trec! 7 1) (vector (make-vector bn (vector 0 -1 0 #f 1000 200 100)) 0))
-            (let ((out-vec (make-vector bn (vector 0 -1 0 #f 1000 200 100))))
-              (let lp ((i 0 :- :fixnum))
-                (when (fx< i cap-h)
-                  (let* ((dl (s32vector-ref (:- draft-lens :s32vector) i))
-                         (dv (vector-ref (:- draft-vecs :vector) i))
-                         (wv (%mg-exec-coalesced-wave! self '#s32() 0 (if (s32vector? dv) dv '#s32()) dl #f)))
-                    (vector-set! out-vec i
-                      (vector (vector-ref wv 0) (vector-ref wv 1) (vector-ref wv 2) (vector-ref wv 3) 1000 200 100)))
-                  (lp (fx+ i 1))))
-              (%mg-trec! 6 cap-h) (vector out-vec mh.wave-bytes))))))))
+        (let-values (((ev-demote? out-vec)
+                      (with-owned-mutex-wait mh.turn-mu
+                        (if (not (%mg-live-locked? mh))
+                          (values #f (vector (make-vector bn (vector 0 -1 0 #f 1000 200 100)) 0))
+                          (let* ((ev-d? (%mg-drain-pending-evict-locked! mh))
+                                 (mres  (mg-exec-single-wave-mcone!
+                                          mh.prog mh.tenc mh.pending-tok mh.wave-bytes mh.fg-opt mh.track-id
+                                          mh.mcone-holes hole-ids bn)))
+                            (values ev-d? mres))))))
+          (when ev-demote? (%mg-demote-shadow-off-lock! mh))
+          out-vec)))))
 
 (implement WaveActuatorIface metal-graph-span-handle (exec-coalesced-wave! %mg-exec-coalesced-wave!))
+(implement TreeWaveActuatorIface metal-graph-span-handle (exec-tree-wave! %mg-exec-tree-wave!))
 (implement BatchedWaveActuatorIface metal-graph-span-handle (exec-batched-mcone-wave! %mg-exec-batched-mcone-wave!))
 (def (metal-graph-span-wave-actuator (h : metal-graph-span-handle)) (WaveActuatorIface h))
+(def (metal-graph-span-tree-actuator (h : metal-graph-span-handle)) (TreeWaveActuatorIface h))
 (def (metal-graph-span-batched-actuator (h : metal-graph-span-handle)) (BatchedWaveActuatorIface h))
 
 (def (%run-mg-seq-loop! (h : metal-graph-span-handle) (max-tokens : :fixnum) (t0 : :flonum))

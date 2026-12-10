@@ -22,6 +22,7 @@
   ((constant uint &) B (buffer 10))
   ((constant uint &) gate_act (buffer 11))
   ((constant float &) eps (buffer 12))
+  ((device const MgEmmuKvPlan *) tm (buffer 13))
   (uint hv threadgroup_position_in_grid)
   (uint tid thread_index_in_threadgroup)
   (uint tgs threads_per_threadgroup)

@@ -570,6 +570,7 @@
          (sched (or scheduler-proto (active-batch-continuation-scheduler)))
          (st    (make-wave-scheduler-state))
          (has-rec? (.call actuator .has-recurrent?))
+         (has-ple? (.call actuator .has-ple?))
          (n-ops (.call actuator .op-count))
          (ok-fn (lambda (i) (.call actuator .op-kind i)))
          (rel   (lambda () (.call actuator .release-tickets!)))
@@ -586,8 +587,12 @@
                 ;; ADR-0168: Profile-driven recurrent snap-vs-readonly decision (ZERO hardcoding!):
                 ;; reads `async-blit-us` vs `recur-replay-base-us` from the active hardware profile.
                 (prefer-snap? (profile-prefer-snap-over-ro-gdn? prof))
+                (plan-tree?   (and plan-u8 (>= (u8vector-length plan-u8) 1028)
+                                   (= (u8vector-ref plan-u8 1024) 1)))
+                (ro-ok?       (and has-rec? (> n 1) (<= n 8) (not (= run-lm 0))
+                                   (or plan-tree? (not has-ple?) (not prefer-snap?))))
                 (save-rec (cond
-                            ((and (not prefer-snap?) has-rec? (> n 1) (<= n 8) (not (= run-lm 0))) 2)
+                            (ro-ok? 2)
                             ((and has-rec? (> n 1) (not (= run-lm 0))) 1)
                             (else 0)))
                 (pos0     (.call actuator .pos))

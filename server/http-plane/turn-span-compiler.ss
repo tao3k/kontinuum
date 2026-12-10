@@ -20,9 +20,11 @@
         :tao3k/kontinuum/std/cache/objects
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/algorithms/suffix-automaton
+        :tao3k/kontinuum/std/algorithms/ngram-engram
         :tao3k/kontinuum/std/codec/objects
         :tao3k/kontinuum/server/epistemic-plane/epistemic-execution-backbone
         :tao3k/kontinuum/server/epistemic-plane/serving-regime-mop
+        :tao3k/kontinuum/server/epistemic-plane/tree-spec-drafter
         :tao3k/kontinuum/server/epistemic-plane/mcone-hole-mop
         :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop
         :tao3k/kontinuum/server/epistemic-plane/symbolic-fastweight-store
@@ -406,6 +408,7 @@
                                          span-oracle:      (oracle #f)
                                          l2-ranker:        (l2-ranker #f)
                                          engram-table:     (engram-opt #f)
+                                         neural-draft-fn:  (neural-opt #f)
                                          prompt-tokens:    (prompt-tokens : :list := '())
                                          engine:           (eng DefaultSpanServingEngine.))
   (let-values (((summary cone-mask sys-h file-h hist-h int-h code-chunks)
@@ -415,6 +418,7 @@
            (sd     (if cold?
                      #f
                      (workspace-suffix-drafter-for-turn! sys-h file-h code-chunks prompt-tokens)))
+           (_seed  (unless cold? (seed-turn-engram-from-tokens! engram-opt prompt-tokens 790)))
            (tctx   `((cone-mask         . ,cone-mask)
                      (system-cone-hash  . ,sys-h)
                      (file-cone-hash    . ,file-h)
@@ -424,9 +428,11 @@
                      (span-oracle       . ,oracle)
                      (suffix-drafter    . ,sd)
                      (engram-table      . ,engram-opt)
+                     (neural-draft-fn   . ,neural-opt)
                      (l2-ranker         . ,l2-ranker)
                      (temperature       . ,temperature)))
            (plan   (compile-turn-span-plan eng regime tctx)))
+      (unless cold? (prime-drafter-ctx-ring! (turn-span-plan-span-drafter plan) prompt-tokens))
       (values plan summary))))
 
 ;; ============================================================================
@@ -514,10 +520,11 @@
                     n-choices: n-choices
                     recurrent-model?: recurrent?
                     span-oracle: dfa-oracle)))
-      (if (or (turn-span-plan-cold-bypass? plan)
-              (not (fx= n-choices 1))
+      (if (or (not (fx= n-choices 1))
               contaminated?
-              (not (and (flfinite? temperature) (fl= temperature 0.0))))
+              (not (and (flfinite? temperature) (fl= temperature 0.0)))
+              (and (turn-span-plan-cold-bypass? plan)
+                   (not wave-actuator-opt) (not (procedure? metal-session-opener-opt))))
         (begin
           (telemetry-sink-record-slot! default-http-five-tier-telemetry-sink 11 1)
           (values #f plan summary))
@@ -525,11 +532,48 @@
                (br     (default-post-bandwidth-live-bridge))
                (csup   (default-http-live-convergence-supervisor))
                (reg    (turn-span-plan-regime-name plan))
-               (cmask  (turn-span-plan-cone-mask plan)))
-          (let-values (((hit? _status payload _meta)
-                        (evaluate-epistemic-http-short-circuit
-                          br req-id model-name is-chat? prompt-str contract-dig
-                          temperature n-choices contaminated? obj)))
+               (cmask  (turn-span-plan-cone-mask plan))
+               (run-t3!
+                 (lambda ()
+                   (let ((ok? (if wave-actuator-opt
+                                (try-serve-openai-tier3-dfa-span!
+                                  resp is-chat? stream? req-id model-name prompt-str
+                                  plan (default-http-span-kernel-supervisor) csup
+                                  make-live-sse-span-emitter-iface live-sse-emitter-flushed-watermark
+                                  wave-actuator-opt decode-piece-fn-opt max-tokens 20000000
+                                  begin-sse-stream! write-json-response! 0 '(-1) stop-seqs on-distill-fn)
+                                (and (metal-session-opener-opt
+                                       prompt-str
+                                       (lambda (msess)
+                                         (let-values (((bpe-plan _bpe-sum)
+                                                       (compile-turn-span-plan-from-openai
+                                                         obj prompt-str
+                                                         enable-thinking?: enable-thinking?
+                                                         temperature: temperature n-choices: n-choices
+                                                         recurrent-model?: recurrent? span-oracle: dfa-oracle
+                                                         engram-table: (make-engram-table-raw 8192 4 3)
+                                                         prompt-tokens: (metal-span-session-prompt-tokens msess))))
+                                           (try-serve-openai-tier3-dfa-span!
+                                             resp is-chat? stream? req-id model-name prompt-str
+                                             bpe-plan (default-http-span-kernel-supervisor) csup
+                                             make-live-sse-span-emitter-iface live-sse-emitter-flushed-watermark
+                                             (metal-span-session-wave-actuator msess)
+                                             (metal-span-session-decode-piece-fn msess)
+                                             max-tokens 20000000
+                                             begin-sse-stream! write-json-response!
+                                             (metal-span-session-first-tok msess)
+                                             (list (metal-span-session-eos-id msess))
+                                             stop-seqs on-distill-fn))))
+                                     #t))))
+                     (unless ok? (telemetry-sink-record-slot! default-http-five-tier-telemetry-sink 11 1))
+                     (values ok? plan summary)))))
+          (if (turn-span-plan-cold-bypass? plan)
+            ;; Blue-R1 <1 us direct bypass of Tier 0/1/2 straight into unified Span-First Kernel (ZERO Legacy fallback!)
+            (run-t3!)
+            (let-values (((hit? _status payload _meta)
+                          (evaluate-epistemic-http-short-circuit
+                            br req-id model-name is-chat? prompt-str contract-dig
+                            temperature n-choices contaminated? obj)))
             (if hit?
               ;; Tier 0: Exact L0 Epistemic Short-Circuit (zero actor hop!)
               (let* ((choices (and (hash-table? payload) (json-get payload "choices")))
@@ -592,42 +636,10 @@
                                      #t)))))
                     (unless ok? (telemetry-sink-record-slot! default-http-five-tier-telemetry-sink 11 1))
                     (values ok? plan summary)))
-                 ;; Tier 3: Live Byte-DFA Forced-Span + Real-BPE Suffix Drafter -> Coalesced Metal Wave
+                 ;; Tier 3: Live Byte-DFA Forced-Span + Tree-First Suffix/Engram Drafter -> Coalesced Metal Wave
                  ((and (or wave-actuator-opt (procedure? metal-session-opener-opt))
                        (or dfa-oracle (turn-span-plan-r2-draft-enabled? plan)))
-                  (let ((ok? (if wave-actuator-opt
-                               (try-serve-openai-tier3-dfa-span!
-                                 resp is-chat? stream? req-id model-name prompt-str
-                                 plan (default-http-span-kernel-supervisor) csup
-                                 make-live-sse-span-emitter-iface live-sse-emitter-flushed-watermark
-                                 wave-actuator-opt decode-piece-fn-opt max-tokens 20000000
-                                 begin-sse-stream! write-json-response! 0 '(-1) stop-seqs on-distill-fn)
-                               (and (metal-session-opener-opt
-                                      prompt-str
-                                      (lambda (msess)
-                                        (let-values (((bpe-plan _bpe-sum)
-                                                      (compile-turn-span-plan-from-openai
-                                                        obj prompt-str
-                                                        enable-thinking?: enable-thinking?
-                                                        temperature: temperature
-                                                        n-choices: n-choices
-                                                        recurrent-model?: recurrent?
-                                                        span-oracle: dfa-oracle
-                                                        prompt-tokens: (metal-span-session-prompt-tokens msess))))
-                                          (try-serve-openai-tier3-dfa-span!
-                                            resp is-chat? stream? req-id model-name prompt-str
-                                            bpe-plan (default-http-span-kernel-supervisor) csup
-                                            make-live-sse-span-emitter-iface live-sse-emitter-flushed-watermark
-                                            (metal-span-session-wave-actuator msess)
-                                            (metal-span-session-decode-piece-fn msess)
-                                            max-tokens 20000000
-                                            begin-sse-stream! write-json-response!
-                                            (metal-span-session-first-tok msess)
-                                            (list (metal-span-session-eos-id msess))
-                                            stop-seqs on-distill-fn))))
-                                    #t))))
-                    (unless ok? (telemetry-sink-record-slot! default-http-five-tier-telemetry-sink 11 1))
-                    (values ok? plan summary)))
+                  (run-t3!))
                  ;; Tier 4: Progressive `.kbp` Bit-Plane Zero-ULP Decoding
                  ((and kbp-decoder-opt batched-actuator-opt)
                   (let ((rcpt (serve-openai-five-tier-http-direct!
@@ -640,7 +652,7 @@
                     (values (eq? (live-convergence-turn-receipt-status rcpt) 'ok) plan summary)))
                  (else
                   (telemetry-sink-record-slot! default-http-five-tier-telemetry-sink 11 1)
-                  (values #f plan summary)))))))))))
+                  (values #f plan summary))))))))))))
 
 ;; ============================================================================
 ;; 5. Supervised HTTP Space-Like M-Cone Hole-Filling Actor Entrypoint
@@ -714,15 +726,10 @@
           (wave-f-supervisor-match-fastweight (:- cur wave-f-kernel-supervisor) prompt-str regime-sym)))
       #f)))
 
-(def (serve-openai-wave-f-turn-actor! (sup : wave-f-kernel-supervisor)
-                                      (treq : wave-f-turn-request))
-  => wave-f-turn-receipt
+(def (serve-openai-wave-f-turn-actor! (sup : wave-f-kernel-supervisor) (treq : wave-f-turn-request)) => wave-f-turn-receipt
   (serve-wave-f-turn-via-actor! sup treq))
 
-;; ============================================================================
 ;; 7. Supervised HTTP 5-Tier Live Convergence Coordinator & Async Lane-B Bridge
-;; ============================================================================
-
 (def %http-live-conv-sup-mu (make-mutex 'http-live-convergence-supervisor))
 (def %http-live-conv-sup    (make-atomic-box #f))
 
@@ -747,9 +754,7 @@
             fresh)))
       live-convergence-supervisor))
 
-;; Lock-free O(1) check that lazily arms the HTTP 5-tier convergence supervisor
-;; (including sharded Lane-B auto-distillation & DRED fast-weight sync) on first
-;; eligible deterministic non-cold request.
+;; Lazily arms HTTP 5-tier convergence supervisor on first eligible request.
 (def (ensure-http-live-convergence-armed!) => :boolean
   (let ((cur (atomic-box-ref %http-live-conv-sup (memory-order acquire))))
     (unless (and (live-convergence-supervisor? cur)
