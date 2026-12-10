@@ -109,7 +109,7 @@
                           'register-specialized-gemv op-kind dt
                           (string-append pso-prefix qstr "_m" (number->string bm))
                           bm bn 32 tg-threads
-                          bank-pad: 0 staged-weights: 1 warps-per-tg: warps
+                          bank-pad: 0 staged-weights: (if (eq? op-kind 'gated-linear-unit) 2 1) warps-per-tg: warps
                           accumulator-precision: 'fp32-zero-ulp
                           operand-a-reuse: (if (fx= bm 1) 1 2)
                           batch-coverage-mode: 'exact-single-pass
@@ -128,7 +128,7 @@
              'bank-free-half-staging-simd op-kind dt
              (string-append pso-prefix qstr "_m8")
              8 tile-n 256 256
-             bank-pad: 8 staged-weights: 1 warps-per-tg: 8
+             bank-pad: 8 staged-weights: (if (eq? op-kind 'gated-linear-unit) 2 1) warps-per-tg: 8
              accumulator-precision: 'fp32-zero-ulp
              operand-a-reuse: 2
              batch-coverage-mode: 'multi-pass-tiled
@@ -146,7 +146,7 @@
              'ternary-lut-simd op-kind 'ptq1_0
              (string-append pso-prefix (number->string bm))
              bm tile-n 128 128
-             bank-pad: 0 staged-weights: 1 warps-per-tg: 4
+             bank-pad: 0 staged-weights: (if (eq? op-kind 'gated-linear-unit) 2 1) warps-per-tg: 4
              accumulator-precision: 'fp32-zero-ulp
              operand-a-reuse: (if (fx= bm 1) 1 2)
              batch-coverage-mode: 'exact-single-pass

@@ -69,12 +69,13 @@
             (check (u32vector-ref sp i) => 1))
           (do ((i 480 (+ i 1))) ((= i 512))
             (check (u32vector-ref sp i) => 1)))
-        ;; Final wave [3584..4095] of 4096: last 256 tokens pinned
-        (let-values (((sp ns nt nsp) (build-wave-protected-spine-mask! toks 3584 512 4096 #f)))
-          (check ns => 0)
-          (check nt => 256)
-          (do ((i 256 (+ i 1))) ((= i 512))
-            (check (u32vector-ref sp i) => 1)))))
+        ;; Final wave [3072..4095] of 4096: last 512 tokens pinned for lossless code/question tail
+        (let ((toks1k (make-s32vector 1024 7)))
+          (let-values (((sp ns nt nsp) (build-wave-protected-spine-mask! toks1k 3072 1024 4096 #f)))
+            (check ns => 0)
+            (check nt => 512)
+            (do ((i 512 (+ i 1))) ((= i 1024))
+              (check (u32vector-ref sp i) => 1))))))
 
     (test-case "OOPP wave planner monotonicity, floor preservation, and audit-exact flat lock"
       (let* ((meta-py  (mk-mock-meta 'pyramid-moe      30 2816))

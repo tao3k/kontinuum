@@ -91,21 +91,29 @@ Every spec passes four static microsecond gates before admission:
 - =std/ops/tensor-ops.ss=: Zero hand loops, zero =define-poo-engine= wrapper macros; native POO
   =TensorOps.=, =TensorOpProto.=, =FusedTransformOp.=, and =fused-matvec-f32!= (=382L=).
 - =kernel/tile-pipeline/tile-op-dsl.ss=: Hygienic =defrules= kernel forms & single
-  table-driven =tile-ir= macro compiler (=215L=).
+  table-driven =tile-ir= macro compiler with native =scope= / =for-unroll= / =splice= (=218L=).
 - =kernel/tile-pipeline/tile-op-mixins.ss=: Composable =Record= contracts (composing
   =TransformChainContract=), precision, quantizer, epilogue (inheriting =TransformChainMixin.=),
   and pure hardware-agnostic algebraic schedule mixins (=463L=; device/host mapping
   stays strictly in =profiles/= and =runtime/decode/platforms/=).
 - =kernel/tile-pipeline/tile-op-prototypes.ss=: =TileOpBase.=, =PairedKVerifyMatrixOp.=,
   =PairedKMegaMatrixOp.=, =ZeroShiftHoistedGemvOp.=, =RecurrentGdnTileOp.=,
-  =AttentionSuperTileOp.=, and canonical Single-Source catalogs (=382L=).
+  =AttentionSuperTileOp.=, and canonical Single-Source catalogs (=384L=).
 - =kernel/tile-pipeline/tile-op-spec-frontend.ss=: 4-Gate safe =dsl/tile-op-spec-v1=
   JSON/S-expr synthesis frontend delegating transform validation to =Std.Ops= (=340L=).
 - =kernel/tile-pipeline/graph-ast/paired-k-verify-tiles.ss=: 27-line POO catalog facade.
+- =kernel/tile-pipeline/graph-ast/bitplane-self-draft-tiles.ss=: Native POO + =tile-op-dsl.ss=
+  =Q2_LM64= self-draft packer & GEMV/GLU catalog (=215L=, 3 ops).
+- =kernel/tile-pipeline/graph-ast/zero-shift-hoisted-tiles.ss=: Native POO + =tile-op-dsl.ss=
+  Zero-Shift FP32 GEMV, Narrow-BN MMA, Hoisted =Q4_K= MoE Down & Narrow FP32 catalog (=614L=, 15 ops).
 - =kernel/tile-schedule/tile-dispatch-solver.ss=: Consumes =tile-op-catalog-descriptors=
-  directly from POO operator prototypes (legacy static builders deleted).
-- =runtime/decode/features/structural-grammar/engine.ss= & =tree-grammar-driver.ss=:
-  Prefix-aware =R1= closed-set oracle, =$EOF=-only accept detection, and GPU =mg_lmhead_shortlist= masking.
-- =runtime/decode/cross-turn-cartridge.ss= & =epistemic-chat-session.ss=: Root-anchor-preserving
-  checkpoint bank, Exact Token-Tape multi-turn framing, and single-object R1 JSON termination.
+  directly from POO operator prototypes with physically calibrated dual-weight GLU accounting.
+- =runtime/decode/features/jacobi-lookahead/{suffix-tree-drafter,tree-grammar-driver}.ss=:
+  16K prefix-trie multi-branch drafter with internal bifurcation & >=75% empirical 2-token
+  consensus anchor promotion, MoE Coupon-Collector exponential width ramp, and turn-entry guard.
+- =runtime/decode/features/structural-grammar/engine.ss=: Prefix-aware =R1= closed-set oracle
+  and =$EOF=-only LR(1) single-object accept detection.
+- =runtime/decode/{cross-turn-cartridge,epistemic-chat-session,oopp-wave-planner}.ss=:
+  Root-anchor-preserving checkpoint bank, Exact Token-Tape framing, CPU PSO pre-warming,
+  incremental delta seeding, and 512-token lossless OOPP code/question tail spine.
 - =t/yanxu/Runtime/decode/nextgen-verify-r1-cartridge-pbt-test.ss=: Uncached PBT suite.

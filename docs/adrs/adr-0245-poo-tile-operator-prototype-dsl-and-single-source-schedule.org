@@ -90,21 +90,29 @@ contracts, ZERO =Any=, ZERO CLOS-MOP overhead on hot paths, ZERO C/FFI, ZERO raw
      =TransformChainMixin.= so every GPU operator and LLM-synthesized fused op automatically
      carries a 0-ULP FP64 CPU reference oracle (=.eval-transform-f64=, =.apply-transforms-f32!=).
 5. *Unified Layer-1 =Std.Ops= Algebraic Fusion DSL (=std/ops/{fusion-syntax,transform-algebra,tensor-ops,types}.ss=)*:
-   - Replaces legacy =syntax-case= kernel boilerplate, hand-written scalar index loops, and the
-     =define-poo-engine= wrapper macro in =std/ops/= with pure hygienic =defrules= unboxed
-     combinators (=define-f32-{fold,unary-fold,indexed-fold,map,map-fold,zip-map,pair,row-batch}-kernel=,
+   - Implements Layer-1 CPU tensor ops purely with hygienic =defrules= unboxed combinators
+     (=define-f32-{fold,unary-fold,indexed-fold,map,map-fold,zip-map,pair,row-batch}-kernel=,
      =f64-transform-pipe=) and native POO =.def= / =.cc= prototypes (=TensorOps.=, =TensorOpProto.=,
      =FusedTransformOp.=, =fused-matvec-f32!=) validated under sealed =StdOpsScopeType= and
      =TransformChainContract=.
-6. *Zero-Legacy Silicon Decode & Multi-Turn Closure*:
-   - Zero-bank-conflict =BM=8/16, BN=64/32, BK=64, 256t, stride=68= verify tiles (removing
-     legacy =zshift_m8= and narrow-M FP32 lock), full =16384=-slot =MgMoeBuckets= pair routing
-     for =B=2048, K=8= MoE super-waves (=moe-buckets-and-small.ss=), register-unrolled
-     =8 x float4= GDN recurrence, =Q4_0= pruned =W_down^T=, =0.23 ms/tok= host wrapper fast path,
-     1-CB wave commit (=gpu-prog-commit-wave-1cb!=), prefix-aware GPU-native Closed-Set =R1=
-     Shortlist masking + =$EOF=-only LR(1) single-object accept termination
-     (=lr-structural-oracle-accepted?=), root-anchor-preserving =CrossTurnCartridgeManager.=
-     eviction, and model-agnostic Exact Token-Tape multi-turn framing (=epistemic-chat-append-user-turn!=).
+6. *Zero-Legacy Native POO Tile Emitters, Multi-Branch Prefix-Trie Tree Decode & OOPP Closure*:
+   - Both =zero-shift-hoisted-tiles.ss= (=15= ops: =Q4ZeroShift{Linear,Glu,LmHead}Op.=,
+     =Q4NarrowBn{Linear,Glu}Op.=, =Q4KHoistedMoeDownOp.=, =NarrowF32GemvOp.=) and
+     =bitplane-self-draft-tiles.ss= (=3= ops: =PackQ2Lm64Op.=, =GemvQ2Lm64Op.=, =GluQ2Lm64Op.=)
+     emit strictly via native POO catalogs + =tile-op-dsl.ss=, with physically calibrated
+     dual-weight GLU accounting in =tile-dispatch-solver.ss= (=zshift_m1/m2= at =B=1..2=,
+     =spec_m4= at =B=3..4=, =pk_v8_f16= at =B=5..8=).
+   - =suffix-tree-drafter.ss= & =tree-grammar-driver.ss= implement a =16K=-window prefix-trie
+     multi-branch drafter (internal depth->=2 bifurcation via =follow-or-add-node!= + empirical
+     >=75% 2-token consensus anchor promotion), MoE Coupon-Collector exponential tree-width
+     ramp (=cold B=2 -> warm B=8 -> locked B=16=, never Pareto-dominated =B=32=), turn-entry
+     header guard, incremental delta seeding (=pb-session-seed-delta-tokens!=), and session-open
+     CPU PSO pre-warming (=epistemic-chat-session.ss=).
+   - Full =16384=-slot =MgMoeBuckets= pair routing (=moe-buckets-and-small.ss=), =512=-token
+     lossless OOPP tail spine (=oopp-wave-planner.ss=), 1-CB wave commit (=gpu-prog-commit-wave-1cb!=),
+     prefix-aware GPU-native Closed-Set =R1= Shortlist + =$EOF=-only LR(1) single-object accept
+     termination, root-anchor-preserving =CrossTurnCartridgeManager.= eviction, and Exact
+     Token-Tape multi-turn framing.
 
 ** 3. Consequences & Verification Invariants
 

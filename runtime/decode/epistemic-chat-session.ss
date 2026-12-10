@@ -21,6 +21,7 @@
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/models/mtl-graph/dsl
         "device-program.ss"
+        "graph-dispatch-encoder.ss"
         "device-wave-actuator.ss"
         "exact-lmhead-pruner.ss"
         "moe-certified-sparse-driver.ss"
@@ -30,6 +31,7 @@
         "features/structural-grammar/engine.ss"
         "features/structural-grammar/grammar-frontends.ss"
         "features/jacobi-lookahead/device-driver.ss"
+        "features/jacobi-lookahead/suffix-tree-drafter.ss"
         "features/jacobi-lookahead/tree-grammar-driver.ss")
 
 (export
@@ -80,12 +82,33 @@
    ;; Exact Token-Tape multi-turn framing (100% live-continue, zero BPE boundary drift)
    (tape-ids        : :list)
    (framing-cache   : :t)
+   (drafter-seeded? : :boolean)
    ;; Aggregate multi-turn wall-clock telemetry
    (total-pf-ms     : :flonum)
    (total-dec-ms    : :flonum)
    (total-dec-toks  : :fixnum))
   transparent: #t
   final: #t)
+
+;; Pre-resolve all model-specific Metal PSOs for decode batch classes `B in {1, 2, 4, 8, 16}`
+;; purely on CPU (`graph-tape-compile-or-patch-range!`, ZERO GPU dispatch / ZERO state mutation)
+;; so first-touch live decode tokens never stall on Metal pipeline JIT compilation.
+(def (%warmup-decode-psos! prog tenc) => :void
+  (let ((nops (gpu-prog-op-count prog)))
+    (when (fx> nops 0)
+      (for-each
+        (lambda (B)
+          (with-catch (lambda (_e) (void))
+                      (lambda ()
+                        (graph-tape-compile-or-patch-range! tenc 0 nops B 0 #t 0)
+                        (void))))
+        '(1 2 4 8 16))
+      (for-each
+        (lambda (nm)
+          (with-catch (lambda (_e) (void))
+                      (lambda () (gpu-prog-resolve-pso! prog 1 nm -1 0 0 0 0) (void))))
+        '("mg_lmhead_shortlist" "mg_kv_compact_tree" "mg_gdn_recurrence_b" "mg_gdn_recurrence_b1"))))
+  (void))
 
 (def (open-epistemic-chat-driver sess
                                  slot-cap:        (slot-cap : :fixnum := 8)
@@ -95,6 +118,7 @@
   => epistemic-chat-driver
   (let* ((g      (model-session-graph sess))
          (tenc   (make-metal-tape-encoder g))
+         (_warm  (%warmup-decode-psos! g tenc))
          (pool   (model-session-attach-gdn-pool! sess slot-cap))
          (cart   (create-cross-turn-cartridge-manager g slot-cap: slot-cap pool: pool))
          (prn    (and enable-pruner? (exact-lmhead-pruner-create g)))
@@ -106,7 +130,7 @@
     (make-epistemic-chat-driver
       sess cart jdrv ws greg codec 0 0 #f
       (make-s32vector 32 0) (make-s32vector 33 0)
-      '() #f
+      '() #f #f
       0.0 0.0 0)))
 
 (def (epistemic-chat-reset! (drv : epistemic-chat-driver)) => :void
@@ -118,6 +142,7 @@
     (set! d.turn-seq 0)
     (set! d.last-plan #f)
     (set! d.tape-ids '())
+    (set! d.drafter-seeded? #f)
     (set! d.total-pf-ms 0.0)
     (set! d.total-dec-ms 0.0)
     (set! d.total-dec-toks 0))
@@ -208,10 +233,17 @@
                              (if (fx>= i n) (reverse acc)
                                  (lp (fx+ i 1) (cons (s32vector-ref s32 i) acc)))))
           (cross-turn-record-prefill-stats! d.cartridge plan)
-          ;; Seed 8K Suffix Tree + Multi-Branch Trigram/Bigram pool with full context!
+          ;; Seed 16K Prefix-Trie Suffix Tree + Multi-Branch pool incrementally
+          ;; (full seed ONLY on cold prefill; delta-only on live-continue & cartridge-restore!).
           (let ((ora (epistemic-wave-session-grammar-opt d.wave-sess)))
             (when ora (StructuralGrammarOracleIface-reset-oracle! ora)))
-          (pb-session-seed-tokens! d.wave-sess s32)
+          (if (or (not d.drafter-seeded?) (fx= eff-st 0))
+            (begin
+              (mb-pool-reset! (epistemic-wave-session-mb-pool d.wave-sess))
+              (suffix-drafter-reset! (epistemic-wave-session-suffix-drv d.wave-sess))
+              (pb-session-seed-tokens! d.wave-sess s32)
+              (set! d.drafter-seeded? #t))
+            (pb-session-seed-delta-tokens! d.wave-sess s32 eff-st))
           (let ((pf-ms (flmax 0.001 (fl- (%now-ms) t0))))
             (set! d.total-pf-ms (fl+ d.total-pf-ms pf-ms))
             (values plan pf-ms)))))))

@@ -66,7 +66,9 @@
   (struct-out epistemic-wave-session)
   create-epistemic-wave-session
   pb-session-reset!
+  pb-session-begin-turn!
   pb-session-seed-tokens!
+  pb-session-seed-delta-tokens!
   pb-session-attach-grammar!
   pb-session-flush!
   pb-session-try-r0-cst-reuse!
@@ -276,6 +278,8 @@
    (prev2-tok         : :fixnum)
    (prev1-tok         : :fixnum)
    (step-seed         : :fixnum)
+   (turn-tokens-emitted : :fixnum)
+   (accept-streak     : :fixnum)
    ;; Telemetry
    (total-waves       : :fixnum)
    (total-tokens      : :fixnum)
@@ -323,7 +327,7 @@
       (make-u32vector 64 0)
       (if (fixnum? mbuf) mbuf -1)
       (make-u32vector 4 0)
-      -1 -1 1
+      -1 -1 1 0 0
       0 0 0 0 0 0 0 0 0 0 0 0 0 0 0)))
 
 (def (pb-session-attach-grammar! (sess : epistemic-wave-session)
@@ -360,6 +364,8 @@
     (set! s.prev2-tok -1)
     (set! s.prev1-tok -1)
     (set! s.step-seed 1)
+    (set! s.turn-tokens-emitted 0)
+    (set! s.accept-streak 0)
     (set! s.total-waves 0)
     (set! s.total-tokens 0)
     (set! s.r1-hard-waves 0)
@@ -377,13 +383,40 @@
     (set! s.g5-tail-flushes 0))
   (void))
 
+(def (pb-session-begin-turn! (sess : epistemic-wave-session)) => :void
+  (using (s sess :- epistemic-wave-session)
+    (set! s.turn-tokens-emitted 0)
+    (set! s.accept-streak 0))
+  (void))
+
 (def (pb-session-seed-tokens! (sess : epistemic-wave-session) toks) => :fixnum
   (using (s sess :- epistemic-wave-session)
     (let* ((vec (any-seq->s32 toks))
            (n   (s32vector-length vec)))
+      (set! s.turn-tokens-emitted 0)
+      (set! s.accept-streak 0)
       (jacobi-metal-seed-tokens! s.jdrv vec)
       (suffix-drafter-seed-tokens! s.suffix-drv vec)
       (let ((ins (mb-pool-seed-tokens! s.mb-pool vec)))
+        (when (fx>= n 3) (set! s.prev2-tok (s32vector-ref vec (fx- n 3))))
+        (when (fx>= n 2) (set! s.prev1-tok (s32vector-ref vec (fx- n 2))))
+        ins))))
+
+;; Incremental multi-turn seeding: indexes ONLY the new delta tokens `[start-idx .. n)`
+;; while re-synchronizing the rolling tail ring to the end of `full-toks`, avoiding
+;; redundant O(L) re-indexing and 16K suffix-history eviction across turns!
+(def (pb-session-seed-delta-tokens! (sess : epistemic-wave-session)
+                                    full-toks
+                                    (start-idx : :fixnum)) => :fixnum
+  (using (s sess :- epistemic-wave-session)
+    (let* ((vec (any-seq->s32 full-toks))
+           (n   (s32vector-length vec))
+           (lo  (fxmax 0 (fxmin n start-idx))))
+      (set! s.turn-tokens-emitted 0)
+      (set! s.accept-streak 0)
+      (do ((i lo (fx+ i 1))) ((fx>= i n))
+        (suffix-drafter-observe-token! s.suffix-drv (s32vector-ref vec i)))
+      (let ((ins (mb-pool-seed-delta-tokens! s.mb-pool vec lo)))
         (when (fx>= n 3) (set! s.prev2-tok (s32vector-ref vec (fx- n 3))))
         (when (fx>= n 2) (set! s.prev1-tok (s32vector-ref vec (fx- n 2))))
         ins))))
@@ -394,6 +427,7 @@
                           (n-acc : :fixnum)
                           (grammar-adv-from : :fixnum := 0)) => :void
   (when (fx> n-acc 0)
+    (set! s.turn-tokens-emitted (fx+ s.turn-tokens-emitted n-acc))
     (when (fx= (multi-branch-draft-pool-ring-len s.mb-pool) 0)
       (mb-pool-observe-token! s.mb-pool cur-tok))
     (when (fx= (suffix-window-drafter-len s.suffix-drv) 0)
@@ -470,7 +504,15 @@
            (pos0    (gpu-prog-pos prog))
            (max-seq (gpu-prog-max-seq prog))
            (room    (fxmax 1 (fxmin max-emit (fxmin (s32vector-length out-accepted) (fx- max-seq pos0)))))
-           (wave-cap (fxmin (if has-r? 16 32) room))
+           ;; Silicon Pareto-optimal tree verification ceiling:
+           ;; - GDN Zero-Blit Tree-WY: `<= 8`
+           ;; - MoE Coupon-Collector exponential ramp: `<= 8` cold/warm, `<= 16` locked streak (`B=32` strictly Pareto-dominated!)
+           ;; - Dense pure-attention AMX: `<= 32`
+           (hw-wave-cap (cond
+                          (has-r? 8)
+                          (has-m? (if (fx>= s.accept-streak 1) 16 8))
+                          (else 32)))
+           (wave-cap    (fxmin hw-wave-cap room))
            (ring    (multi-branch-draft-pool-ring s.mb-pool))
            (rlen    (multi-branch-draft-pool-ring-len s.mb-pool))
            (tlen    (if (and (fx> rlen 0) (fx= (s32vector-ref ring (fx- rlen 1)) cur-tok))
@@ -576,26 +618,39 @@
                       (set! s.total-waves (fx+ s.total-waves 1))
                       (set! s.total-tokens (fx+ s.total-tokens 1))
                       (values 1 0 'r1-closed-shortlist)))))
-              ;; Draft True Multi-Branch Tree `V`: try 8K Long-Context Suffix Tree
-              ;; (`<= 32` AMX pure-attn, `<= 16` Zero-Blit GDN) FIRST, then `mb-pool`!
+              ;; Draft True Multi-Branch Prefix-Trie Tree `V`:
+              ;; Suppress unguided speculative waves on turn-entry header tokens
+              ;; (`turn-tokens-emitted == 0`), where matching a previous turn's chat
+              ;; header causes expensive false-trigger waves; once inside the turn,
+              ;; probe the 16K Prefix-Trie Suffix Drafter with `min-ml = 2`,
+              ;; empirical `>= 75%` 2-token consensus anchor promotion, and
+              ;; confidence-tiered width (`cold-cap = 4` -> full `wave-cap = 8/16`).
               (let* ((planner (jacobi-metal-driver-planner d))
                  (budget  (jacobi-lookahead-planner-lookahead-budget planner))
                  (slot    (jacobi-lookahead-planner-sub-ms-slot-opt planner))
-                 (min-ml  (if (and has-m? (fx= budget 0)) 3 2)))
+                 (turn-0? (fx= s.turn-tokens-emitted 0))
+                 (hot?    (fx> s.accept-streak 0))
+                 ;; On MoE (`has-m?`), cold 2-token probes use `B=2` (`+4ms` vs `B=1`) to avoid
+                 ;; Coupon-Collector expert blowup; dense models probe cheaply at `B=4` (`28.5ms`).
+                 (cold-cap (if has-m? 2 4)))
             (s32vector-set! s.v-toks-buf 0 cur-tok)
             (s32vector-set! s.v-pars-buf 0 -1)
             (let-values (((sx-n sx-br _sx-ml)
-                          (suffix-drafter-propose-from-root!
-                            s.suffix-drv ring tlen cur-tok 0
-                            s.v-toks-buf s.v-pars-buf 1 wave-cap min-ml)))
+                          (if turn-0?
+                            (values 1 0 0)
+                            (suffix-drafter-propose-from-root!
+                              s.suffix-drv ring tlen cur-tok 0
+                              s.v-toks-buf s.v-pars-buf 1 wave-cap 2 #t cold-cap hot?))))
               (let-values (((v-n br-cnt g-nodes)
-                            (if (fx> sx-n 1)
-                              (values sx-n sx-br 0)
-                              (jacobi-build-multibranch-tree-v!
-                                s.mb-pool s.prev2-tok s.prev1-tok cur-tok
-                                s.v-toks-buf s.v-pars-buf (fxmin (if has-r? 8 16) room) has-r?
-                                (and s.grammar-opt (not s.grammar-hard-r1?) s.grammar-opt)
-                                slot budget))))
+                            (cond
+                              ((fx> sx-n 1) (values sx-n sx-br 0))
+                              (turn-0?      (values 1 0 0))
+                              (else
+                               (jacobi-build-multibranch-tree-v!
+                                 s.mb-pool s.prev2-tok s.prev1-tok cur-tok
+                                 s.v-toks-buf s.v-pars-buf (fxmin (if has-r? 8 16) room) has-r?
+                                 (and s.grammar-opt (not s.grammar-hard-r1?) s.grammar-opt)
+                                 slot budget)))))
                 (set! s.grammar-tree-nodes (fx+ s.grammar-tree-nodes g-nodes))
                 ;; Check if we are in pure incompressible `B=1` prose.
                 ;; On MoE models (`has-m?`), suppress `B=2` canary waves while `budget == 0`
@@ -685,6 +740,10 @@
                              (set! s.tree-branch-waves (fx+ s.tree-branch-waves 1)))
                            (when (jacobi-metal-driver-last-wave-ncmp? d)
                              (set! s.tree-branch-wins (fx+ s.tree-branch-wins 1)))
+                           (if (or (fx>= n-acc 3) (and (fx= v-n 2) (fx= n-acc 2)))
+                             (set! s.accept-streak (fx+ s.accept-streak 1))
+                             (when (fx<= n-acc 1)
+                               (set! s.accept-streak 0)))
                            (set! s.total-waves (fx+ s.total-waves 1))
                            (set! s.total-tokens (fx+ s.total-tokens n-acc))
                            (values n-acc 0 (if (fx> br-cnt 0) 'tree-branch 'linear-wave))))))))))))))))))

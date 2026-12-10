@@ -141,7 +141,7 @@
         (lit #'(quote lit)))))
 
   (def (%expand-tile-stmt L stx)
-    (syntax-case stx (splice unquote-splicing when-compile if-compile for-unroll block if for)
+    (syntax-case stx (splice unquote-splicing when-compile if-compile for-unroll block scope if for)
       ((splice expr)           #'expr)
       ((unquote-splicing expr) #'expr)
       ((when-compile test stmt ...)
@@ -155,6 +155,9 @@
        (with-syntax ((b (%expand-tile-stmts L (syntax->list #'(stmt ...)))))
          #'(apply append (map (lambda (var) b) xs))))
       ((block stmt ...) (%expand-tile-stmts L (syntax->list #'(stmt ...))))
+      ((scope stmt ...)
+       (with-syntax ((bs (%expand-tile-stmts L (syntax->list #'(stmt ...)))))
+         #'(list (cons 'scope bs))))
       ((if cond (t ...))
        (with-syntax ((c (%expand-tile-expr L #'cond))
                      (tb (%expand-tile-stmts L (syntax->list #'(t ...)))))

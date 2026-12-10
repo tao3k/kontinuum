@@ -34,7 +34,9 @@
   (struct-out multi-branch-draft-pool)
   create-multi-branch-draft-pool
   mb-pool-reset!
+  mb-pool-sync-ring-tail!
   mb-pool-seed-tokens!
+  mb-pool-seed-delta-tokens!
   mb-pool-observe-token!
   mb-pool-observe-pair!
   mb-pool-query-trigram
@@ -58,7 +60,7 @@
 
 (def +mb-pool-max-branches+ 3)
 (def +mb-pool-max-chain+    6)
-(def +mb-pool-default-cap+  1024)
+(def +mb-pool-default-cap+  16384)
 
 (def (%trigram-key (p2 : :fixnum) (p1 : :fixnum) (cur : :fixnum)) => :fixnum
   (let* ((a  (fxand p2 #x3FFFF))
@@ -183,10 +185,24 @@
        sv))
     (else (make-s32vector 0 0))))
 
-(def (mb-pool-seed-tokens! (pool : multi-branch-draft-pool) toks) => :fixnum
+(def (mb-pool-sync-ring-tail! (pool : multi-branch-draft-pool) (vec : :s32vector)) => :void
   (using (p pool :- multi-branch-draft-pool)
-    (let* ((vec (any-seq->s32 toks)) (n (s32vector-length vec)) (ins 0))
-      (do ((i 1 (fx+ i 1))) ((fx>= i (fx- n 1)))
+    (let* ((n    (s32vector-length vec))
+           (keep (fxmin 16 n))
+           (off  (fx- n keep)))
+      (do ((k 0 (fx+ k 1))) ((fx>= k keep))
+        (s32vector-set! p.ring k (s32vector-ref vec (fx+ off k))))
+      (set! p.ring-len keep)))
+  (void))
+
+(def (mb-pool-seed-delta-tokens! (pool : multi-branch-draft-pool)
+                                 (vec : :s32vector)
+                                 (start-idx : :fixnum)) => :fixnum
+  (using (p pool :- multi-branch-draft-pool)
+    (let* ((n   (s32vector-length vec))
+           (lo  (fxmax 1 (fx- start-idx 2)))
+           (ins 0))
+      (do ((i lo (fx+ i 1))) ((fx>= i (fx- n 1)))
         (let* ((rem (fxmin +mb-pool-max-chain+ (fx- (fx- n i) 1)))
                (ch  (%copy-s32-slice vec (fx+ i 1) rem)))
           (%mb-put-bigram! p (s32vector-ref vec (fx- i 1)) (s32vector-ref vec i) ch)
@@ -194,11 +210,11 @@
           (when (fx>= i 2)
             (%mb-put-trigram! p (s32vector-ref vec (fx- i 2))
                               (s32vector-ref vec (fx- i 1)) (s32vector-ref vec i) ch))))
-      (let* ((keep (fxmin 16 n)) (off (fx- n keep)))
-        (do ((k 0 (fx+ k 1))) ((fx>= k keep))
-          (s32vector-set! p.ring k (s32vector-ref vec (fx+ off k))))
-        (set! p.ring-len keep))
+      (mb-pool-sync-ring-tail! p vec)
       ins)))
+
+(def (mb-pool-seed-tokens! (pool : multi-branch-draft-pool) toks) => :fixnum
+  (mb-pool-seed-delta-tokens! pool (any-seq->s32 toks) 1))
 
 (def (mb-pool-query-trigram (pool : multi-branch-draft-pool)
                             (p2 : :fixnum) (p1 : :fixnum) (cur : :fixnum))
@@ -229,9 +245,10 @@
       (trigram-hits . ,p.trigram-hits)
       (bigram-hits  . ,p.bigram-hits))))
 
-(def +suffix-drafter-default-cap+      8192)
-(def +suffix-drafter-postings-per-tok+ 16)
+(def +suffix-drafter-default-cap+      16384)
+(def +suffix-drafter-postings-per-tok+ 64)
 (def +suffix-drafter-max-match-back+   16)
+(def +suffix-drafter-max-candidates+   6)
 
 ;; ============================================================================
 ;; 1. Long-Context Inverted Suffix-Window Multi-Branch Tree Drafter
@@ -339,10 +356,10 @@
           (lp (fx+ k 1))
           (fx+ 1 k))))))
 
-;; Append longest-suffix primary spine + up to 2 competing multi-branch sibling
-;; forks rooted at `root-slot` (where `out-toks[root-slot] == cur-tok`) into
-;; `out-toks[cur-n .. lim-1]` / `out-pars[cur-n .. lim-1]`.
-;; `tail-vec[0 .. tail-len-1]` holds the tokens immediately PRECEDING `cur-tok`.
+;; Append longest-suffix primary spine + competing prefix-trie multi-branch forks
+;; (supporting arbitrary-depth internal bifurcation `d >= 1` via `follow-or-add-node!`
+;; and empirical `>= 75%` 2-token consensus 1-token anchor promotion) rooted at
+;; `root-slot` (where `out-toks[root-slot] == cur-tok`).
 ;; Returns `(values new-n added-branches best-match-len)`.
 (def (suffix-drafter-propose-from-root! (drv : suffix-window-drafter)
                                         (tail-vec : :s32vector)
@@ -353,7 +370,10 @@
                                         (out-pars : :s32vector)
                                         (cur-n : :fixnum)
                                         (lim : :fixnum)
-                                        (min-match-len : :fixnum := 2))
+                                        (min-match-len : :fixnum := 2)
+                                        (allow-consensus-1? : :boolean := #f)
+                                        (cold-cap : :fixnum := 0)
+                                        (hot-streak? : :boolean := #f))
   (using (d drv :- suffix-window-drafter)
     (set! d.queries (fx+ d.queries 1))
     (if (or (fx>= cur-n lim) (fx< cur-tok 0) (fx< root-slot 0) (fx>= root-slot cur-n) (fx<= d.len 1))
@@ -366,131 +386,162 @@
                  (cnt     (fxmin +suffix-drafter-postings-per-tok+ writes))
                  (hist    d.history)
                  (hlen    d.len)
-                 ;; Top-3 distinct next-token candidates: `(tok, pos, match-len)`
-                 (c-tok   (make-s32vector 3 -1))
-                 (c-pos   (make-s32vector 3 -1))
-                 (c-mlen  (make-s32vector 3 0))
-                 (c-cnt   0))
+                 (kmax    +suffix-drafter-max-candidates+)
+                 ;; Top-6 distinct 3-token-continuation candidates `(t1, t2, t3, pos, mlen)`
+                 (c-t1    (make-s32vector kmax -1))
+                 (c-t2    (make-s32vector kmax -1))
+                 (c-t3    (make-s32vector kmax -1))
+                 (c-pos   (make-s32vector kmax -1))
+                 (c-mlen  (make-s32vector kmax 0))
+                 (c-cnt   0)
+                 ;; Boyer-Moore majority candidate on `(hist[pos+1], hist[pos+2])`
+                 (tot-occ 0)
+                 (maj-t1  -1)
+                 (maj-t2  -1)
+                 (maj-bal 0))
             (do ((i 0 (fx+ i 1))) ((fx>= i cnt))
               (let ((pos (s32vector-ref rv (fx+ 1 i))))
-                ;; Require `pos + 1 < hlen` so continuation token exists!
                 (when (and (fx>= pos 0) (fx< (fx+ pos 1) hlen))
-                  (let* ((nxt  (s32vector-ref hist (fx+ pos 1)))
+                  (let* ((t1   (s32vector-ref hist (fx+ pos 1)))
+                         (t2   (if (fx< (fx+ pos 2) hlen) (s32vector-ref hist (fx+ pos 2)) -1))
+                         (t3   (if (fx< (fx+ pos 3) hlen) (s32vector-ref hist (fx+ pos 3)) -1))
                          (mlen (%match-backward-len hist pos tail-vec tail-len)))
-                    ;; Update existing entry for `nxt`, or insert/replace weakest of 3.
+                    (when (fx>= t2 0)
+                      (set! tot-occ (fx+ tot-occ 1))
+                      (cond
+                        ((fx= maj-bal 0) (set! maj-t1 t1) (set! maj-t2 t2) (set! maj-bal 1))
+                        ((and (fx= maj-t1 t1) (fx= maj-t2 t2)) (set! maj-bal (fx+ maj-bal 1)))
+                        (else (set! maj-bal (fx- maj-bal 1)))))
                     (let find ((j 0))
                       (cond
                         ((fx< j c-cnt)
-                         (if (fx= (s32vector-ref c-tok j) nxt)
+                         (if (and (fx= (s32vector-ref c-t1 j) t1)
+                                  (fx= (s32vector-ref c-t2 j) t2)
+                                  (fx= (s32vector-ref c-t3 j) t3))
                            (when (or (fx> mlen (s32vector-ref c-mlen j))
                                      (and (fx= mlen (s32vector-ref c-mlen j))
                                           (fx> pos (s32vector-ref c-pos j))))
                              (s32vector-set! c-mlen j mlen)
                              (s32vector-set! c-pos j pos))
                            (find (fx+ j 1))))
-                        ((fx< c-cnt 3)
-                         (s32vector-set! c-tok c-cnt nxt)
+                        ((fx< c-cnt kmax)
+                         (s32vector-set! c-t1 c-cnt t1)
+                         (s32vector-set! c-t2 c-cnt t2)
+                         (s32vector-set! c-t3 c-cnt t3)
                          (s32vector-set! c-pos c-cnt pos)
                          (s32vector-set! c-mlen c-cnt mlen)
                          (set! c-cnt (fx+ c-cnt 1)))
                         (else
-                         ;; Find weakest slot among 0..2
-                         (let* ((w0 (if (or (fx< (s32vector-ref c-mlen 1) (s32vector-ref c-mlen 0))
-                                            (and (fx= (s32vector-ref c-mlen 1) (s32vector-ref c-mlen 0))
-                                                 (fx< (s32vector-ref c-pos 1) (s32vector-ref c-pos 0))))
-                                      1 0))
-                                (w  (if (or (fx< (s32vector-ref c-mlen 2) (s32vector-ref c-mlen w0))
-                                            (and (fx= (s32vector-ref c-mlen 2) (s32vector-ref c-mlen w0))
-                                                 (fx< (s32vector-ref c-pos 2) (s32vector-ref c-pos w0))))
-                                      2 w0)))
+                         (let ((w 0))
+                           (do ((u 1 (fx+ u 1))) ((fx>= u kmax))
+                             (when (or (fx< (s32vector-ref c-mlen u) (s32vector-ref c-mlen w))
+                                       (and (fx= (s32vector-ref c-mlen u) (s32vector-ref c-mlen w))
+                                            (fx< (s32vector-ref c-pos u) (s32vector-ref c-pos w))))
+                               (set! w u)))
                            (when (or (fx> mlen (s32vector-ref c-mlen w))
                                      (and (fx= mlen (s32vector-ref c-mlen w))
                                           (fx> pos (s32vector-ref c-pos w))))
-                             (s32vector-set! c-tok w nxt)
+                             (s32vector-set! c-t1 w t1)
+                             (s32vector-set! c-t2 w t2)
+                             (s32vector-set! c-t3 w t3)
                              (s32vector-set! c-pos w pos)
                              (s32vector-set! c-mlen w mlen))))))))))
-            ;; Sort top `c-cnt <= 3` candidates descending by `(mlen, pos)`.
-            (let ((swap! (lambda ((a : :fixnum) (b : :fixnum))
-                           (let ((tt (s32vector-ref c-tok a))
-                                 (tp (s32vector-ref c-pos a))
-                                 (tm (s32vector-ref c-mlen a)))
-                             (s32vector-set! c-tok a (s32vector-ref c-tok b))
-                             (s32vector-set! c-pos a (s32vector-ref c-pos b))
-                             (s32vector-set! c-mlen a (s32vector-ref c-mlen b))
-                             (s32vector-set! c-tok b tt)
-                             (s32vector-set! c-pos b tp)
-                             (s32vector-set! c-mlen b tm))))
-                  (better? (lambda ((a : :fixnum) (b : :fixnum)) => :boolean
-                             (let ((ma (s32vector-ref c-mlen a))
-                                   (mb (s32vector-ref c-mlen b)))
-                               (or (fx> ma mb)
-                                   (and (fx= ma mb)
-                                        (fx> (s32vector-ref c-pos a) (s32vector-ref c-pos b))))))))
-              (when (and (fx>= c-cnt 2) (better? 1 0)) (swap! 0 1))
-              (when (and (fx>= c-cnt 3) (better? 2 1)) (swap! 1 2))
-              (when (and (fx>= c-cnt 2) (better? 1 0)) (swap! 0 1)))
-            (let ((best-m (if (fx> c-cnt 0) (s32vector-ref c-mlen 0) 0))
-                  (min-m  (fxmax 1 min-match-len)))
-              (if (or (fx= c-cnt 0) (fx< best-m min-m))
+            ;; Sort top `c-cnt <= 6` candidates descending by `(mlen, pos)`.
+            (do ((a 0 (fx+ a 1))) ((fx>= a (fx- c-cnt 1)))
+              (do ((b (fx+ a 1) (fx+ b 1))) ((fx>= b c-cnt))
+                (let ((ma (s32vector-ref c-mlen a)) (mb (s32vector-ref c-mlen b)))
+                  (when (or (fx> mb ma)
+                            (and (fx= mb ma) (fx> (s32vector-ref c-pos b) (s32vector-ref c-pos a))))
+                    (let ((p (s32vector-ref c-pos a)) (m ma)
+                          (x1 (s32vector-ref c-t1 a)) (x2 (s32vector-ref c-t2 a)) (x3 (s32vector-ref c-t3 a)))
+                      (s32vector-set! c-pos a (s32vector-ref c-pos b))
+                      (s32vector-set! c-mlen a mb)
+                      (s32vector-set! c-t1 a (s32vector-ref c-t1 b))
+                      (s32vector-set! c-t2 a (s32vector-ref c-t2 b))
+                      (s32vector-set! c-t3 a (s32vector-ref c-t3 b))
+                      (s32vector-set! c-pos b p) (s32vector-set! c-mlen b m)
+                      (s32vector-set! c-t1 b x1) (s32vector-set! c-t2 b x2) (s32vector-set! c-t3 b x3))))))
+            (let* ((best-m (if (fx> c-cnt 0) (s32vector-ref c-mlen 0) 0))
+                   (min-m  (fxmax 1 min-match-len))
+                   ;; Certified empirical 2-token consensus promotion when `best-m == 1` (`>= 75%` over `>= 2` occs)
+                   (cons-pos
+                     (if (and allow-consensus-1? (fx= best-m 1) (fx>= tot-occ 2) (fx>= maj-t1 0))
+                       (let ((mc 0) (mp -1))
+                         (do ((i 0 (fx+ i 1))) ((fx>= i cnt))
+                           (let ((pos (s32vector-ref rv (fx+ 1 i))))
+                             (when (and (fx>= pos 0) (fx< (fx+ pos 2) hlen)
+                                        (fx= (s32vector-ref hist (fx+ pos 1)) maj-t1)
+                                        (fx= (s32vector-ref hist (fx+ pos 2)) maj-t2))
+                               (set! mc (fx+ mc 1))
+                               (when (fx> pos mp) (set! mp pos)))))
+                         (if (fx>= (fx* 100 mc) (fx* 75 tot-occ)) mp -1))
+                       -1))
+                   (cons-hit? (fx>= cons-pos 0)))
+              (if (or (fx= c-cnt 0) (and (fx< best-m min-m) (not cons-hit?)))
                 (values cur-n 0 0)
-                (let* ((n        cur-n)
+                (let* ((eff-lim  (if (or hot-streak? cons-hit? (fx>= best-m 3) (fx<= cold-cap 0))
+                                   lim
+                                   (fxmin lim (fx+ cur-n (fxmax 1 (fx- cold-cap 1))))))
+                       (n        cur-n)
                        (branches 0)
                        (has-alt? (and (fx>= c-cnt 2) (fx>= (s32vector-ref c-mlen 1) 2)))
-                       (rem-tot  (fx- lim cur-n))
+                       (rem-tot  (fx- eff-lim cur-n))
                        (fork-res (cond
                                    ((not has-alt?) 0)
                                    ((fx<= rem-tot 3) 1)
                                    ((fx<= rem-tot 8) 2)
                                    (else 4)))
-                       (spine-lim (fxmax (fx+ cur-n 1) (fx- lim fork-res))))
-                  (letrec ((has-child?
-                             (lambda ((par : :fixnum) (tok : :fixnum)) => :boolean
-                               (let lp ((k (fx+ par 1))) => :boolean
+                       (spine-lim (fxmax (fx+ cur-n 1) (fx- eff-lim fork-res))))
+                  (letrec ((find-child
+                             (lambda ((par : :fixnum) (tok : :fixnum))
+                               (let lp ((k (fx+ par 1)))
                                  (cond
                                    ((fx>= k n) #f)
                                    ((and (fx= (s32vector-ref out-pars k) par)
                                          (fx= (s32vector-ref out-toks k) tok))
-                                    #t)
+                                    k)
                                    (else (lp (fx+ k 1)))))))
                            (child-count
                              (lambda ((par : :fixnum)) => :fixnum
                                (let lp ((k (fx+ par 1)) (c 0 :- :fixnum)) => :fixnum
                                  (if (fx>= k n) c
                                    (lp (fx+ k 1) (if (fx= (s32vector-ref out-pars k) par) (fx+ c 1) c))))))
-                           (add-node!
+                           (follow-or-add-node!
                              (lambda ((par : :fixnum) (tok : :fixnum))
-                               (if (or (fx>= n lim) (fx< par 0) (fx>= par n) (fx< tok 0) (has-child? par tok))
+                               (if (or (fx< par 0) (fx>= par n) (fx< tok 0))
                                  #f
-                                 (let ((idx n) (pc (child-count par)))
-                                   (s32vector-set! out-toks idx tok)
-                                   (s32vector-set! out-pars idx par)
-                                   (set! n (fx+ n 1))
-                                   (when (fx> pc 0) (set! branches (fx+ branches 1)))
-                                   idx)))))
-                    ;; 1. Copy primary longest-suffix spine directly from `history[pos0 + 1 ..]`!
-                    (let ((p0 (s32vector-ref c-pos 0)))
+                                 (let ((ex (find-child par tok)))
+                                   (if ex
+                                     ex
+                                     (if (fx>= n eff-lim)
+                                       #f
+                                       (let ((idx n) (pc (child-count par)))
+                                         (s32vector-set! out-toks idx tok)
+                                         (s32vector-set! out-pars idx par)
+                                         (set! n (fx+ n 1))
+                                         (when (fx> pc 0) (set! branches (fx+ branches 1)))
+                                         idx))))))))
+                    ;; 1. Copy primary longest-suffix (or certified consensus) spine
+                    (let ((p0 (if cons-hit? cons-pos (s32vector-ref c-pos 0))))
                       (let lp ((hi (fx+ p0 1)) (par root-slot))
                         (when (and (fx< hi hlen) (fx< n spine-lim))
-                          (let ((idx (add-node! par (s32vector-ref hist hi))))
+                          (let ((idx (follow-or-add-node! par (s32vector-ref hist hi))))
                             (when idx (lp (fx+ hi 1) (:- idx :fixnum)))))))
-                    ;; 2. Attach competing sibling forks (`#2`, `#3` with `mlen >= 2`),
-                    ;;    sharing ALL remaining slot budget instead of truncating at depth 2!
-                    (do ((ci 1 (fx+ ci 1))) ((or (fx>= ci c-cnt) (fx>= n lim)))
-                      (when (fx>= (s32vector-ref c-mlen ci) 2)
-                        (let* ((pi     (s32vector-ref c-pos ci))
-                               (rem-c  (fxmax 1 (fx- c-cnt ci)))
-                               (b-lim  (fxmin lim (fx+ n (fxmax 2 (fxquotient (fx- lim n) rem-c))))))
-                          (let blp ((hi (fx+ pi 1)) (par root-slot))
-                            (when (and (fx< hi hlen) (fx< n b-lim))
-                              (let ((idx (add-node! par (s32vector-ref hist hi))))
-                                (when idx (blp (fx+ hi 1) (:- idx :fixnum)))))))))
-                    (when (fx> n cur-n)
-                      (set! d.spine-hits (fx+ d.spine-hits 1)))
-                    (when (fx> branches 0)
-                      (set! d.branch-forks (fx+ d.branch-forks branches)))
-                    (when (fx> best-m d.max-match-len)
-                      (set! d.max-match-len best-m))
-                    (values n branches best-m)))))))))))
+                    ;; 2. Merge competing prefix-trie forks (depth 1 OR arbitrary internal depth `d >= 2`!)
+                    (let ((alt-min (if cons-hit? 1 2)))
+                      (do ((ci 1 (fx+ ci 1))) ((or (fx>= ci c-cnt) (fx>= n eff-lim)))
+                        (when (fx>= (s32vector-ref c-mlen ci) alt-min)
+                          (let* ((pi     (s32vector-ref c-pos ci))
+                                 (rem-c  (fxmax 1 (fx- c-cnt ci)))
+                                 (b-lim  (fxmin eff-lim (fx+ n (fxmax 2 (fxquotient (fx- eff-lim n) rem-c))))))
+                            (let blp ((hi (fx+ pi 1)) (par root-slot) (steps 0))
+                              (when (and (fx< hi hlen) (fx< n b-lim) (fx< steps eff-lim))
+                                (let ((idx (follow-or-add-node! par (s32vector-ref hist hi))))
+                                  (when idx (blp (fx+ hi 1) (:- idx :fixnum) (fx+ steps 1))))))))))
+                    (when (fx> n cur-n) (set! d.spine-hits (fx+ d.spine-hits 1)))
+                    (when (fx> branches 0) (set! d.branch-forks (fx+ d.branch-forks branches)))
+                    (when (fx> best-m d.max-match-len) (set! d.max-match-len best-m))
+                    (values n branches (if cons-hit? 2 best-m))))))))))))
 
 (def (suffix-drafter-stats (drv : suffix-window-drafter)) => :list
   (using (d drv :- suffix-window-drafter)

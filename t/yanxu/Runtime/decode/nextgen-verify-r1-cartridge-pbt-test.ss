@@ -27,9 +27,11 @@
         :tao3k/kontinuum/kernel/tile-pipeline/tile-op-spec-frontend
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/paired-k-verify-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/bitplane-self-draft-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/zero-shift-hoisted-tiles
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         :tao3k/kontinuum/runtime/decode/platform-profile
         :tao3k/kontinuum/runtime/decode/self-draft-engine
+        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/suffix-tree-drafter
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/types
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/registry
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/engine
@@ -271,4 +273,64 @@
           (lambda (L)
             (let ((ast (.call gpu-op .emit-ast L)))
               (check (pair? ast) => #t)))
-          (all-tile-lowerings))))))
+          (all-tile-lowerings))))
+
+    (test-case "7. Prefix-Trie Internal Forking, Consensus Anchors & Migrated POO Tile Catalogs"
+      ;; (a) Prefix-trie merges shared depth-1 prefix `(10 -> 20)` and forks at depth 2 (`31` vs `32`)!
+      (let* ((drv  (create-suffix-window-drafter))
+             (vt   (make-s32vector 16 0))
+             (vp   (make-s32vector 16 -1)))
+        (suffix-drafter-seed-tokens! drv
+          '(1 2 10 20 31 41 51 99  1 2 10 20 32 42 52 98
+            700 701 702 703  700 701 702 704  700 701 702 705
+            800 801 802  800 803 804  800 805 806))
+        (s32vector-set! vt 0 10) (s32vector-set! vp 0 -1)
+        (let-values (((n br ml) (suffix-drafter-propose-from-root! drv (s32vector 1 2) 2 10 0 vt vp 1 12 2 #t 4 #t)))
+          (check (>= ml 3) => #t)
+          (check (>= br 1) => #t)
+          (check (> n 4) => #t)
+          ;; Both diverging depth-2 children (`31` and `32`) appear under the shared node `20`!
+          (let ((saw-31 #f) (saw-32 #f))
+            (do ((i 1 (fx+ i 1))) ((fx>= i n))
+              (check (and (fx>= (s32vector-ref vp i) 0) (fx< (s32vector-ref vp i) i)) => #t)
+              (when (fx= (s32vector-ref vt i) 31) (set! saw-31 #t))
+              (when (fx= (s32vector-ref vt i) 32) (set! saw-32 #t)))
+            (check saw-31 => #t)
+            (check saw-32 => #t)))
+        ;; (b) Certified >=75% 2-token empirical consensus promotes `mlen=1` anchor (`700 -> 701, 702`)
+        (s32vector-set! vt 0 700) (s32vector-set! vp 0 -1)
+        (let-values (((n _br ml) (suffix-drafter-propose-from-root! drv (s32vector 999) 1 700 0 vt vp 1 8 2 #t 4 #f)))
+          (check (> n 2) => #t)
+          (check (= ml 2) => #t)
+          (check (s32vector-ref vt 1) => 701)
+          (check (s32vector-ref vt 2) => 702))
+        ;; Low-consensus token (`800` followed by 3 distinct pairs) MUST NOT fire at `mlen=1`!
+        (s32vector-set! vt 0 800) (s32vector-set! vp 0 -1)
+        (let-values (((n _br ml) (suffix-drafter-propose-from-root! drv (s32vector 999) 1 800 0 vt vp 1 8 2 #t 4 #f)))
+          (check n => 1)
+          (check ml => 0)))
+      ;; (c) Migrated native POO + `tile-op-dsl.ss` catalogs lower across all 5 GPU backends & pass Metal c-tree audit!
+      (check (length +bitplane-self-draft-op-catalog+) => 3)
+      (check (length +zero-shift-hoisted-ast-catalog+) => 15)
+      (for-each
+        (lambda (L)
+          (check (length (emit-bitplane-self-draft-tiles-ast L)) => 3)
+          (check (length (emit-zero-shift-hoisted-tiles-ast L)) => 15))
+        (all-tile-lowerings))
+      (let ((u (sexpr->c-tree
+                 (cons 'msl-unit
+                       (append (emit-zero-shift-hoisted-tiles-ast MetalTileLowering.)
+                               (emit-bitplane-self-draft-tiles-ast MetalTileLowering.)))
+                 #f)))
+        (c-tree-validate! u)
+        (check (> (string-length (c-tree->string u)) 50000) => #t))
+      ;; (d) Physically calibrated Roofline solver selects silicon champions across B=1, 2, 4, 8!
+      (let ((p (active-accelerator-profile)))
+        (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'gated-linear-unit 'q4_0 1 9216 2560 #t #f))
+               => "mg_glu_zshift_q4_0_m1")
+        (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'gated-linear-unit 'q4_0 2 9216 2560 #t #f))
+               => "mg_glu_zshift_q4_0_m2")
+        (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'gated-linear-unit 'q4_0 4 9216 2560 #t #f))
+               => "mg_glu_spec_q4_0_m4")
+        (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'gated-linear-unit 'q4_0 8 9216 2560 #t #f))
+               => "mg_glu_pk_v8_f16_q4_0")))))
