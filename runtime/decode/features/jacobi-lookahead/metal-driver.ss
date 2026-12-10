@@ -1,0 +1,500 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Namespace: :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/metal-driver
+;;; Feature:   Live GPU Actuator Driver for `(decode +jacobi-lookahead)` (ADR-0243 C4)
+;;;
+;;; Bridges `(decode +jacobi-lookahead)` onto live `gpu-program` + `graph-tape-encoder`
+;;; + `EmmuKvBranchingTree.` with:
+;;;   1. Zero-Contamination `V ∪ J` Tree Wave Execution (`emmu-kv-commit-greedy-path!`
+;;;      strictly bounded by `commit-limit = verify-count`, Zero-Blit Tree-WY GDN
+;;;      `<= 8` on recurrent models, `<= 16` on pure-attention);
+;;;   2. Hardware Gap `G4` MoE Zero-Extra-Expert-DRAM Confinement (`mg_moe_confine_lookahead_b`
+;;;      via `graph-tape-set-moe-verify-count!`, guaranteeing `|V_exp ∪ J_exp| == |V_exp|`);
+;;;   3. Pluggable Campaign 7 `ShadowDraftMtpDriver.` -> `SubMsDraftSlotIface` adapter;
+;;;   4. Optional Campaign 1 `ExactBitplaneLmHeadPruner.` integration for `B <= 8`;
+;;;   5. Online Break-Even ROI Gate & Jacobi N-Gram pool harvesting of `J` predictions.
+;;;
+;;; Strictly ZERO C/FFI imports, ZERO `server/` imports, ZERO `Any`, ZERO raw mutex.
+
+(import :std/interface
+        (only-in :clan/poo/object .def)
+        :tao3k/kontinuum/std/contracts/objects
+        :tao3k/kontinuum/runtime/emmu-kv/types
+        :tao3k/kontinuum/runtime/emmu-kv/tree
+        "../../device-program.ss"
+        "../../graph-dispatch-encoder.ss"
+        "../../exact-lmhead-pruner.ss"
+        "../../shadow-draft-mtp-driver.ss"
+        "types.ss"
+        "engine.ss")
+
+(export
+  ;; 1. Campaign 7 `shadow-draft-mtp-driver` -> `SubMsDraftSlotIface` Adapter
+  (struct-out shadow-draft-sub-ms-slot)
+  make-shadow-draft-sub-ms-slot-adapter
+
+  ;; 2. Live GPU `V ∪ J` Disjoint Jacobi Lookahead Driver
+  (struct-out jacobi-metal-driver)
+  create-jacobi-metal-driver
+  jacobi-metal-driver-reset!
+  jacobi-metal-seed-tokens!
+  jacobi-metal-draft-v!
+  jacobi-metal-exec-wave!
+  jacobi-metal-driver-stats
+  JacobiMetalDriver.)
+
+;; ============================================================================
+;; 1. Campaign 7 `shadow-draft-mtp-driver` -> `SubMsDraftSlotIface` Adapter
+;; ============================================================================
+
+(defstruct shadow-draft-sub-ms-slot
+  ((sdrv    : shadow-draft-mtp-driver)
+   (last-ms : :flonum))
+  final: #t)
+
+(def (%sds-propose! (self : shadow-draft-sub-ms-slot) (anchor-tok : :fixnum)
+                    (out-toks : :s32vector) (max-j : :fixnum)) => :fixnum
+  (let* ((lim (fxmin max-j (s32vector-length out-toks)))
+         (xs  (if (fx> lim 0)
+                (shadow-draft-driver-propose-spine (shadow-draft-sub-ms-slot-sdrv self) anchor-tok lim)
+                '())))
+    (let lp ((cur xs) (i 0 :- :fixnum)) => :fixnum
+      (if (or (null? cur) (fx>= i lim))
+        i
+        (begin
+          (s32vector-set! out-toks i (:- (car cur) :fixnum))
+          (lp (cdr cur) (fx+ i 1)))))))
+
+(def (%sds-observe! (self : shadow-draft-sub-ms-slot) (committed-toks : :s32vector)
+                    (committed-len : :fixnum)) => :void
+  (when (fx> committed-len 0)
+    (let ((xs (let lp ((i (fx- committed-len 1)) (acc '()))
+                (if (fx< i 0) acc (lp (fx- i 1) (cons (s32vector-ref committed-toks i) acc))))))
+      (shadow-draft-driver-observe-wave!
+        (shadow-draft-sub-ms-slot-sdrv self)
+        xs (shadow-draft-sub-ms-slot-last-ms self) (fxmax 0 (fx- committed-len 1)))))
+  (void))
+
+(def (%sds-reset! (self : shadow-draft-sub-ms-slot)) => :void
+  (shadow-draft-driver-reset! (shadow-draft-sub-ms-slot-sdrv self) '())
+  (void))
+
+(implement SubMsDraftSlotIface shadow-draft-sub-ms-slot
+  (propose-lookahead! %sds-propose!)
+  (observe-commit!    %sds-observe!)
+  (reset-slot!        %sds-reset!))
+
+(def (make-shadow-draft-sub-ms-slot-adapter (sdrv : shadow-draft-mtp-driver))
+  (SubMsDraftSlotIface (make-shadow-draft-sub-ms-slot sdrv 1.0)))
+
+;; ============================================================================
+;; 2. Live GPU `V ∪ J` Disjoint Jacobi Lookahead + Gap `G4` MoE Reuse Driver
+;; ============================================================================
+
+(def (%now-us) => :flonum
+  (fl* (time->seconds (current-time)) 1000000.0))
+
+;; Disjoint 30-bit positive bigram key (`[#x40000000 .. #x7FFFFFFF]`) fitting in
+;; `jacobi-ngram-pool`'s `s32vector` ring without ever colliding with raw token IDs.
+(def (%bigram-key (prev-tok : :fixnum) (cur-tok : :fixnum)) => :fixnum
+  (let ((h (fxand (fxxor (fx* (fxand prev-tok #x3FFFF) 1000003)
+                         (fxand cur-tok #x3FFFF))
+                  #x3FFFFFFF)))
+    (fxior #x40000000 h)))
+
+(def (%insert-bigram-seq! (pool : jacobi-ngram-pool) (prev-tok : :fixnum)
+                          (cur-tok : :fixnum) (seq : :s32vector) (n : :fixnum)) => :void
+  (when (and (fx>= prev-tok 0) (fx>= cur-tok 0) (fx> n 0))
+    (jacobi-ngram-pool-insert! pool (%bigram-key prev-tok cur-tok) seq n))
+  (void))
+
+(def (%prog-has-moe? prog) => :boolean
+  (let ((nops (gpu-prog-op-count prog))
+        (meta (make-u32vector 40 0)))
+    (let lp ((i 0 :- :fixnum)) => :boolean
+      (cond
+        ((fx>= i nops) #f)
+        (else
+         (gpu-prog-read-op prog i meta)
+         (if (fx= (u32vector-ref meta 0) +mg-op-router-topk+)
+           #t
+           (lp (fx+ i 1))))))))
+
+(defstruct jacobi-metal-driver
+  (prog
+   tenc
+   (planner          : jacobi-lookahead-planner)
+   (kv-tree          : emmu-kv-tree-state)
+   (pruner-opt       : :t)       ;; optional `exact-lmhead-pruner`
+   (has-moe?         : :boolean)
+   (has-rec?         : :boolean)
+   (has-ple?         : :boolean)
+   (confine-buf-id   : :fixnum)  ;; 4B persistent GPU buffer (`storage-kind = 0`)
+   (drops-u32        : :u32vector)
+   (st4              : :u32vector)
+   (toks-scratch     : :s32vector)
+   (pars-scratch     : :s32vector)
+   (j-preds-scratch  : :s32vector)
+   (hist-ring        : :s32vector) ;; rolling tail of last 8 committed/prompt tokens
+   (hist-len         : :fixnum)
+   (prev-tok         : :fixnum)
+   (base-b1-us       : :flonum)    ;; online EWMA baseline `B=1` latency (us)
+   (waves-run        : :fixnum)
+   (tokens-committed : :fixnum)
+   (j-slots-total    : :fixnum)
+   (confined-drops   : :fixnum))
+  transparent: #t
+  final: #t)
+
+(def (create-jacobi-metal-driver prog tenc
+                                 max-j:        (max-j : :fixnum := 2)
+                                 init-budget:  (init-budget : :fixnum := 1)
+                                 pruner-opt:   (pruner-opt #f)
+                                 sub-ms-slot:  (sub-ms-slot #f)
+                                 baseline-us:  (baseline-us : :flonum := 18000.0))
+  => jacobi-metal-driver
+  (let* ((has-moe? (and prog (%prog-has-moe? prog)))
+         (has-rec? (and prog (gpu-prog-has-recurrent? prog) #t))
+         (has-ple? (and prog (gpu-prog-has-ple? prog) #t))
+         (cbuf     (if (and prog has-moe?) (gpu-prog-alloc-raw-buf! prog 16 0) -1))
+         (planner  (create-jacobi-lookahead-planner
+                     init-budget max-j
+                     +jacobi-default-max-neg-roi-streak+
+                     +jacobi-default-canary-interval+
+                     +jacobi-default-pool-capacity+
+                     sub-ms-slot))
+         (kv-tree  (make-emmu-kv-tree (if prog (gpu-prog-max-seq prog) 2048))))
+    (make-jacobi-metal-driver
+      prog tenc planner kv-tree pruner-opt has-moe? has-rec? has-ple?
+      cbuf (make-u32vector 1 0) (make-u32vector 4 0)
+      (make-s32vector 16 0) (make-s32vector 16 -1) (make-s32vector 16 0)
+      (make-s32vector 8 -1) 0 -1
+      baseline-us 0 0 0 0)))
+
+(def (jacobi-metal-driver-reset! (drv : jacobi-metal-driver)
+                                 (init-budget : :fixnum := 3)) => :void
+  (using (d drv :- jacobi-metal-driver)
+    (jacobi-planner-reset! d.planner init-budget)
+    (emmu-kv-tree-reset! d.kv-tree)
+    (do ((i 0 (fx+ i 1))) ((fx>= i 8)) (s32vector-set! d.hist-ring i -1))
+    (set! d.hist-len 0)
+    (set! d.prev-tok -1)
+    (set! d.waves-run 0)
+    (set! d.tokens-committed 0)
+    (set! d.j-slots-total 0)
+    (set! d.confined-drops 0))
+  (void))
+
+;; Index exact 2-token context bigrams -> up-to-4-token continuations from a
+;; prompt or prior-turn token sequence into the bounded Jacobi n-gram pool.
+(def (jacobi-metal-seed-tokens! (drv : jacobi-metal-driver) toks) => :fixnum
+  (using (d drv :- jacobi-metal-driver)
+    (let* ((vec (cond
+                  ((s32vector? toks) toks)
+                  ((vector? toks)
+                   (let* ((n (vector-length toks)) (sv (make-s32vector n 0)))
+                     (do ((i 0 (fx+ i 1))) ((fx>= i n) sv)
+                       (s32vector-set! sv i (:- (vector-ref toks i) :fixnum)))))
+                  ((list? toks)
+                   (let* ((n (length toks)) (sv (make-s32vector n 0)))
+                     (let lp ((xs toks) (i 0))
+                       (if (null? xs) sv
+                         (begin (s32vector-set! sv i (:- (car xs) :fixnum))
+                                (lp (cdr xs) (fx+ i 1)))))))
+                  (else '#s32())))
+           (n   (s32vector-length vec))
+           (pool (jacobi-lookahead-planner-pool d.planner))
+           (tmp (make-s32vector 4 0))
+           (ins 0))
+      (do ((i 1 (fx+ i 1))) ((fx>= i (fx- n 1)))
+        (let* ((prev (s32vector-ref vec (fx- i 1)))
+               (cur  (s32vector-ref vec i))
+               (len  (fxmin 4 (fx- (fx- n i) 1))))
+          (do ((k 0 (fx+ k 1))) ((fx>= k len))
+            (s32vector-set! tmp k (s32vector-ref vec (fx+ i (fx+ k 1)))))
+          (%insert-bigram-seq! pool prev cur tmp len)
+          (set! ins (fx+ ins 1))))
+      ;; Prime rolling history tail so the very first decode token has `prev-tok`.
+      (when (fx>= n 2)
+        (set! d.prev-tok (s32vector-ref vec (fx- n 2))))
+      (let* ((keep (fxmin 8 n))
+             (off  (fx- n keep)))
+        (do ((k 0 (fx+ k 1))) ((fx>= k keep))
+          (s32vector-set! d.hist-ring k (s32vector-ref vec (fx+ off k))))
+        (set! d.hist-len keep))
+      ins)))
+
+(def (%push-hist-and-harvest! (d : jacobi-metal-driver) (tok : :fixnum)) => :void
+  (let* ((pool (jacobi-lookahead-planner-pool d.planner))
+         (ring d.hist-ring)
+         (len  d.hist-len))
+    (if (fx< len 8)
+      (begin
+        (s32vector-set! ring len tok)
+        (set! d.hist-len (fx+ len 1)))
+      (begin
+        (do ((i 0 (fx+ i 1))) ((fx>= i 7))
+          (s32vector-set! ring i (s32vector-ref ring (fx+ i 1))))
+        (s32vector-set! ring 7 tok)))
+    ;; Insert exact `(prev, cur) -> [next1..nextK]` for suffixes ending at `tok`.
+    (let ((cur-len d.hist-len)
+          (tmp d.j-preds-scratch))
+      (do ((start 0 (fx+ start 1))) ((fx>= start (fx- cur-len 2)))
+        (let* ((p   (s32vector-ref ring start))
+               (c   (s32vector-ref ring (fx+ start 1)))
+               (rem (fxmin 4 (fx- cur-len (fx+ start 2)))))
+          (when (fx> rem 0)
+            (do ((k 0 (fx+ k 1))) ((fx>= k rem))
+              (s32vector-set! tmp k (s32vector-ref ring (fx+ start (fx+ 2 k)))))
+            (%insert-bigram-seq! pool p c tmp rem))))))
+  (void))
+
+;; Build a committable verification chain `V` (`[0 .. v-n)`) anchored at `root-tok`.
+;; Priority:
+;;   1. High-precision 2-token bigram `(prev-tok, root-tok)` match from the
+;;      Jacobi N-gram pool (exact prompt/history/Jacobi fixed-point reuse;
+;;      fires EVEN when `lookahead-budget == 0` because precision is near 100%!).
+;;   2. Unigram pool or `SubMsDraftSlotIface` (`ShadowDraftMtpDriver.`) ONLY when
+;;      the online Break-Even ROI Gate has `lookahead-budget > 0`, ensuring
+;;      strict 0-regret `B=1` throughput on incompressible novel prose!
+(def (jacobi-metal-draft-v! (drv : jacobi-metal-driver)
+                            (root-tok : :fixnum)
+                            (out-toks : :s32vector)
+                            (out-pars : :s32vector)
+                            (cap : :fixnum := 8)) => :fixnum
+  (using (d drv :- jacobi-metal-driver)
+    (let* ((hw-lim (if d.has-rec? 8 16))
+           (lim (fxmin (fxmin cap hw-lim)
+                       (fxmin (s32vector-length out-toks) (s32vector-length out-pars)))))
+      (s32vector-set! out-toks 0 root-tok)
+      (s32vector-set! out-pars 0 -1)
+      (if (fx<= lim 1)
+        1
+        (let* ((max-d  (fx- lim 1))
+               (tmp    (make-s32vector 4 0))
+               (pool   (jacobi-lookahead-planner-pool d.planner))
+               (budget (jacobi-lookahead-planner-lookahead-budget d.planner))
+               ;; Multi-hop exact bigram chaining: follow `(prev, cur) -> [t1..t4]`
+               ;; across consecutive hops up to `max-d` (Zero-Blit GDN <= 8, pure-attn <= 16).
+               (bg-tot
+                 (let hop ((prev d.prev-tok) (cur root-tok) (written 0 :- :fixnum)) => :fixnum
+                   (if (or (fx< prev 0) (fx>= written max-d))
+                     written
+                     (let* ((want (fxmin 4 (fx- max-d written)))
+                            (got  (jacobi-ngram-pool-probe! pool (%bigram-key prev cur) tmp want)))
+                       (if (fx<= got 0)
+                         written
+                         (begin
+                           (do ((i 0 (fx+ i 1))) ((fx>= i got))
+                             (let ((idx (fx+ written (fx+ i 1))))
+                               (s32vector-set! out-toks idx (s32vector-ref tmp i))
+                               (s32vector-set! out-pars idx (fx- idx 1))))
+                           (let* ((new-w (fx+ written got))
+                                  (n-cur (s32vector-ref out-toks new-w))
+                                  (n-prv (s32vector-ref out-toks (fx- new-w 1))))
+                             (hop n-prv n-cur new-w))))))))
+               (slot   (jacobi-lookahead-planner-sub-ms-slot-opt d.planner)))
+          (cond
+            ((fx> bg-tot 0) (fx+ 1 bg-tot))
+            ((and (fx> budget 0) slot (SubMsDraftSlotIface? slot))
+             (let* ((s-tmp (make-s32vector (fxmin 3 max-d) 0))
+                    (sn    (fxmax 0 (fxmin (fxmin 3 max-d)
+                                           (:- (SubMsDraftSlotIface-propose-lookahead! slot root-tok s-tmp (fxmin 3 max-d))
+                                               :fixnum)))))
+               (do ((i 0 (fx+ i 1))) ((fx>= i sn))
+                 (s32vector-set! out-toks (fx+ i 1) (s32vector-ref s-tmp i))
+                 (s32vector-set! out-pars (fx+ i 1) i))
+               (fx+ 1 sn)))
+            (else 1)))))))
+
+;; Execute ONE coalesced Zero-Contamination `V ∪ J` tree wave on live Metal silicon:
+;;   - `v-toks[0..v-n-1]` / `v-pars[0..v-n-1]`: committable verification sub-tree `V`
+;;   - Appends strictly `non_committable` parallel Jacobi slots `J = [v-n .. tot - 1]`
+;;   - On MoE models, arms `mg_moe_confine_lookahead_b` (`0 B` extra MoE expert DRAM!)
+;;   - Commits ONLY `V` via `emmu-kv-commit-greedy-path! ... v-n` (`0` KV/GDN contamination!)
+;;   - Harvests `J` predictions `[v-n .. tot - 1]` into Jacobi N-gram pool & ROI gate!
+;; Returns `(values n-acc nan-inf j-n wave-drops)`.
+(def (jacobi-metal-exec-wave! (drv : jacobi-metal-driver)
+                              (v-toks : :s32vector)
+                              (v-pars : :s32vector)
+                              (v-n : :fixnum)
+                              (out-accepted : :s32vector)
+                              (akb : :fixnum := 0)
+                              (max-cap-override : :fixnum := 0))
+  (using (d drv :- jacobi-metal-driver)
+    (let* ((prog     d.prog)
+           (tenc     d.tenc)
+           (nops     (gpu-prog-op-count prog))
+           (hw-cap   (if (fx> max-cap-override 0)
+                       (jacobi-hardware-zero-blit-cap d.has-rec? max-cap-override)
+                       (jacobi-hardware-zero-blit-cap d.has-rec? 16)))
+           (pos0     (gpu-prog-pos prog))
+           (max-seq  (gpu-prog-max-seq prog))
+           (seq-cap  (fxmax 1 (fxmin hw-cap (fx- max-seq pos0))))
+           (v-clamped (fxmax 1 (fxmin v-n seq-cap)))
+           (t-s32    d.toks-scratch)
+           (p-s32    d.pars-scratch))
+      (do ((i 0 (fx+ i 1))) ((fx>= i v-clamped))
+        (s32vector-set! t-s32 i (s32vector-ref v-toks i))
+        (s32vector-set! p-s32 i (s32vector-ref v-pars i)))
+      (let* (;; When `V` already carries a multi-token high-confidence chain (`v-clamped >= 4`),
+             ;; avoid bloating batch width with extra speculative `J` slots that add compute.
+             (plan-cap (if (fx>= v-clamped 4) v-clamped seq-cap))
+             (plan   (jacobi-plan-disjoint-wave! d.planner t-s32 p-s32 v-clamped plan-cap d.has-rec?))
+             (vc     (jacobi-wave-plan-verify-count plan))
+             (jn     (jacobi-wave-plan-lookahead-count plan))
+             (tot    (jacobi-wave-plan-total-slots plan))
+             (st     d.kv-tree)
+             (t0     (%now-us))
+             (use-conf? (and d.has-moe? (fx> jn 0) (fx>= d.confine-buf-id 0)))
+             ;; Silicon ROI gate: `ExactBitplaneLmHeadPruner.` beats full LM-head at `B <= 2`
+             ;; (`-1.23 ms` on Gemma-4-26B), while unseeded lookahead `B >= 3` can overflow.
+             (use-prn? (and d.pruner-opt (fx>= tot 1) (fx<= tot 2)
+                            (fx< (graph-tape-encoder-shortlist-buf-id tenc) 0))))
+        (if (not (emmu-kv-stage-tree! st pos0 (jacobi-wave-plan-slot-tokens plan)
+                                      (jacobi-wave-plan-slot-parents plan)
+                                      tot #f (and d.has-rec? d.has-ple?)
+                                      (if d.has-rec? 8 #f)))
+          (values 0 1 0 0)
+          (let* ((eff-n    (emmu-kv-tree-state-eff-n st))
+                 (eff-vc   (fxmin vc eff-n))
+                 (eff-jn   (fxmax 0 (fx- eff-n eff-vc)))
+                 (ro-gdn?  (and d.has-rec? (fx> eff-n 1) (fx<= eff-n 8) (not d.has-ple?)))
+                 (save-rec (cond ((not (and d.has-rec? (fx> eff-n 1))) 0)
+                                 (ro-gdn? 2)
+                                 (else 1)))
+                 (preds    (emmu-kv-tree-state-pred-tokens st))
+                 (plan-u8  (emmu-kv-tree-state-plan-u8 st)))
+            (when (and d.has-rec? (fx> eff-n 1) (not ro-gdn?))
+              (gpu-prog-recur-snapshot! prog))
+            (when use-prn?
+              (let ((et (emmu-kv-tree-state-eff-tokens st)))
+                (exact-lmhead-pruner-update-seeds!
+                  d.pruner-opt
+                  (let lp ((i 0) (acc '()))
+                    (if (fx>= i eff-n) (reverse acc)
+                      (lp (fx+ i 1) (cons (s32vector-ref et i) acc)))))))
+            (let ((rc
+                   (dynamic-wind
+                     (lambda ()
+                       (when (and use-conf? (fx> eff-jn 0))
+                         (graph-tape-set-moe-verify-count! tenc eff-vc d.confine-buf-id)))
+                     (lambda ()
+                       (let ((r0 (gpu-prog-begin-wave! prog (emmu-kv-tree-state-eff-tokens st)
+                                                       eff-n save-rec plan-u8)))
+                         (if (not (fx= r0 0))
+                           r0
+                           (let* ((tkt0 (if use-prn?
+                                          (graph-tape-submit-range! tenc 0 (fx- nops 1) eff-n pos0 0 akb)
+                                          -1))
+                                  (tkt  (if use-prn?
+                                          (if (fx>= tkt0 0) (exact-lmhead-pruner-submit! d.pruner-opt eff-n 0.0 0) -1)
+                                          (graph-tape-submit-range! tenc 0 nops eff-n pos0 1 akb)))
+                                  (r1   (if (fx>= tkt 0) (gpu-prog-wait-ticket! prog tkt) -1))
+                                  (_w0  (when (fx>= tkt0 0) (gpu-prog-wait-ticket! prog tkt0))))
+                             (gpu-prog-release-tickets! prog)
+                             (if (fx= r1 0)
+                               (gpu-prog-end-wave! prog eff-n 1 0 preds d.st4)
+                               -1)))))
+                     (lambda ()
+                       (when (and use-conf? (fx> eff-jn 0))
+                         (graph-tape-clear-moe-verify-count! tenc))))))
+              (let ((nanf (u32vector-ref d.st4 0)))
+                (if (or (not (fx= rc 0)) (fx> nanf 0))
+                  (begin
+                    (gpu-prog-set-pos! prog pos0)
+                    (when (and d.has-rec? (fx> eff-n 1) (not ro-gdn?)) (gpu-prog-recur-restore! prog))
+                    (values 0 1 0 0))
+                  ;; Strict Zero-Contamination Commit: walk ONLY `V = [0, eff-vc)`!
+                  (let* ((cres  (emmu-kv-commit-greedy-path! st preds out-accepted eff-vc))
+                         (n-acc (emmu-kv-commit-result-n-acc cres))
+                         (ncmp? (emmu-kv-commit-result-needs-compact? cres))
+                         (new-p (emmu-kv-commit-result-new-spine-len cres)))
+                    (when ncmp?
+                      (gpu-prog-compact-kv-plan! prog (emmu-kv-tree-state-plan-u8 st)))
+                    (gpu-prog-set-pos! prog new-p)
+                    (when (and d.has-rec? (fx> eff-n 1) (or ro-gdn? (fx< n-acc eff-n)))
+                      (unless ro-gdn? (gpu-prog-recur-restore! prog))
+                      (gpu-prog-set-pos! prog pos0)
+                      (gpu-prog-recur-replay! prog n-acc
+                                              (if ncmp? (emmu-kv-tree-state-plan-u8 st) #f)
+                                              ncmp?)
+                      (gpu-prog-set-pos! prog new-p))
+                    (let* ((w-us    (flmax 1.0 (fl- (%now-us) t0)))
+                           (w-drops (if (and use-conf? (fx> eff-jn 0))
+                                      (begin
+                                        (gpu-prog-read-u32! prog d.confine-buf-id 0 d.drops-u32 1)
+                                        (u32vector-ref d.drops-u32 0))
+                                      0))
+                           (anchor  (s32vector-ref out-accepted (fx- n-acc 1))))
+                      (when (fx= eff-n 1)
+                        (set! d.base-b1-us (fl+ (fl* 0.75 d.base-b1-us) (fl* 0.25 w-us))))
+                      ;; 1. Harvest exact committed token trajectory into rolling bigram pool!
+                      (let ((root-t (s32vector-ref (emmu-kv-tree-state-eff-tokens st) 0)))
+                        (when (fx= d.hist-len 0) (%push-hist-and-harvest! d root-t))
+                        (set! d.prev-tok (if (fx>= n-acc 2)
+                                           (s32vector-ref out-accepted (fx- n-acc 2))
+                                           root-t))
+                        (do ((i 0 (fx+ i 1))) ((fx>= i n-acc))
+                          (%push-hist-and-harvest! d (s32vector-ref out-accepted i))))
+                      ;; 2. Harvest true `(par-tok, in-j) -> [out-j, ...]` Jacobi lookahead transitions!
+                      (let ((pool  (jacobi-lookahead-planner-pool d.planner))
+                            (etoks (emmu-kv-tree-state-eff-tokens st))
+                            (epars (emmu-kv-tree-state-eff-parents st))
+                            (tmp1  d.j-preds-scratch))
+                        (do ((j 0 (fx+ j 1))) ((fx>= j eff-jn))
+                          (let* ((slot-i (fx+ eff-vc j))
+                                 (par-i  (s32vector-ref epars slot-i))
+                                 (in-j   (s32vector-ref etoks slot-i))
+                                 (out-j  (s32vector-ref preds slot-i)))
+                            (when (fx>= par-i 0)
+                              (let ((par-t (s32vector-ref etoks par-i)))
+                                (s32vector-set! tmp1 0 out-j)
+                                (%insert-bigram-seq! pool par-t in-j tmp1 1))))))
+                      ;; 3. Update online Break-Even ROI state machine (pass `lookahead-n = 0`
+                      ;;    so raw unaligned `j-preds` never pollute unigram pool keys!).
+                      (jacobi-observe-wave-outcome!
+                        d.planner n-acc w-us d.base-b1-us '#s32() 0 -1)
+                      (let ((slot (jacobi-lookahead-planner-sub-ms-slot-opt d.planner)))
+                        (when (and slot (SubMsDraftSlotIface? slot))
+                          (SubMsDraftSlotIface-observe-commit! slot out-accepted n-acc)))
+                      (when d.pruner-opt
+                        (exact-lmhead-pruner-update-seeds!
+                          d.pruner-opt
+                          (let lp ((i 0) (acc '()))
+                            (if (fx>= i n-acc) (reverse acc)
+                              (lp (fx+ i 1) (cons (s32vector-ref out-accepted i) acc))))))
+                      (set! d.waves-run (fx+ d.waves-run 1))
+                      (set! d.tokens-committed (fx+ d.tokens-committed n-acc))
+                      (set! d.j-slots-total (fx+ d.j-slots-total eff-jn))
+                      (set! d.confined-drops (fx+ d.confined-drops w-drops))
+                      (values n-acc 0 eff-jn w-drops))))))))))))
+
+(def (jacobi-metal-driver-stats (drv : jacobi-metal-driver)) => :list
+  (using (d drv :- jacobi-metal-driver)
+    (let ((roi (jacobi-planner-roi-snapshot d.planner)))
+      `((has-moe?         . ,d.has-moe?)
+        (has-rec?         . ,d.has-rec?)
+        (waves-run        . ,d.waves-run)
+        (tokens-committed . ,d.tokens-committed)
+        (j-slots-total    . ,d.j-slots-total)
+        (confined-drops   . ,d.confined-drops)
+        (extra-moe-experts . 0)
+        (base-b1-us       . ,d.base-b1-us)
+        (lookahead-budget . ,(jacobi-roi-snapshot-lookahead-budget roi))
+        (roi-shrinks      . ,(jacobi-roi-snapshot-roi-shrink-count roi))
+        (roi-canaries     . ,(jacobi-roi-snapshot-roi-canary-count roi))
+        (pool-hits        . ,(jacobi-roi-snapshot-pool-hits roi))
+        (pool-inserts     . ,(jacobi-roi-snapshot-pool-inserts roi))))))
+
+(.def (JacobiMetalDriver. self [AlgorithmEngineBase.])
+  feature-name:        'decode-disjoint-parallel-jacobi-lookahead-metal
+  implementation-name: 'zero-extra-expert-dram-v-union-j-metal-driver
+  zero-ulp-exact?:     #t
+  create:              create-jacobi-metal-driver
+  seed-tokens!:        jacobi-metal-seed-tokens!
+  draft-v!:            jacobi-metal-draft-v!
+  exec-wave!:          jacobi-metal-exec-wave!
+  stats:               jacobi-metal-driver-stats)

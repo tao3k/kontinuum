@@ -202,9 +202,13 @@
 ;; an `emmu-kv-commit-result`.
 (def (emmu-kv-commit-greedy-path! (st : emmu-kv-tree-state)
                                   pred-s32
-                                  out-accepted-s32)
+                                  out-accepted-s32
+                                  (commit-limit-opt #f))
   => emmu-kv-commit-result
   (let* ((eff-n    (emmu-kv-tree-state-eff-n st))
+         (c-lim    (if (and (fixnum? commit-limit-opt) (fx> commit-limit-opt 0))
+                     (fxmin eff-n commit-limit-opt)
+                     eff-n))
          (eff-toks (emmu-kv-tree-state-eff-tokens st))
          (eff-pars (emmu-kv-tree-state-eff-parents st))
          (acc      (emmu-kv-tree-state-acc-nodes st))
@@ -218,15 +222,15 @@
           (error "emmu-kv-commit-greedy-path!: monotonicity violation acc[i] < i" cur n-acc))
         (u32vector-set! acc n-acc cur)
         (s32vector-set! out-accepted-s32 n-acc pred-tok)
-        ;; Find earliest child of `cur` whose speculated token equals `pred-tok`
+        ;; Find earliest committable child (`< c-lim`) of `cur` whose token equals `pred-tok`
         (let ((match-child
                 (let scan ((j (fx+ cur 1)))
-                  (cond ((fx>= j eff-n) -1)
+                  (cond ((fx>= j c-lim) -1)
                         ((and (fx= (s32vector-ref eff-pars j) cur)
                               (fx= (s32vector-ref eff-toks j) pred-tok))
                          j)
                         (else (scan (fx+ j 1)))))))
-          (if (and (fx>= match-child 0) (fx< next-acc eff-n))
+          (if (and (fx>= match-child 0) (fx< next-acc c-lim))
             (lp match-child next-acc nc?)
             (let ((new-spine (fx+ pos0 next-acc))
                   (need-c?   (and (not (emmu-kv-tree-state-is-chain? st)) nc?)))

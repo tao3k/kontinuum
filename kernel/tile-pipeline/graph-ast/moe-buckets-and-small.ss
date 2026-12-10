@@ -46,8 +46,9 @@
       (if (== expert_budget (u 0))
         ((if (== tid (u 0))
            ((for (decl uint i (u 0)) (< i total) (++ i)
-              (decl uint e (call min (ref top_ids i) (- Ee (u 1))))
-              (++ (ref cnt e))))))
+              (if (!= (ref top_w i) (f 0.0))
+                ((decl uint e (call min (ref top_ids i) (- Ee (u 1))))
+                 (++ (ref cnt e))))))))
         (;; ADR-0165: 32-lane 1-warp SIMD cooperative Top-expert_budget selection!
          ;; Eliminates O(budget * E) 1-thread serial stall (11.95ms -> ~0.4ms, 0-ULP tie-break!).
          (if (== tid (u 0))
@@ -151,7 +152,7 @@
       (decl uint bi (u 0))
       (decl uint ki (u 0))
       (for (decl uint i (int 0)) (< i total) (++ i)
-        (if (or (== expert_budget (u 0)) (!= (ref top_w i) (f 0.0)))
+        (if (!= (ref top_w i) (f 0.0))
           ((decl uint e (call min (ref top_ids i) (- Ee (u 1))))
             (decl uint dst (post++ (ref cur e)))
             (if (< dst (u 512))

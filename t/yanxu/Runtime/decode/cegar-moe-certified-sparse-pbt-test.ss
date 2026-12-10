@@ -5,7 +5,7 @@
 ;;; Unit & Property-Based Verification Suite for ADR-0243 Campaign 2
 ;;; (Softcap-Raw Multi-Cut CEGAR + Router-Mass Certified Sparse MoE +
 ;;; Exact Top-2 Certified Margin Pruner & Affinity-Union Budget)
-;;; (`t/yanxu/Runtime/decode/wave-c2-cegar-moe-test.ss`).
+;;; (`t/yanxu/Runtime/decode/cegar-moe-certified-sparse-pbt-test.ss`).
 
 (import :std/test
         (only-in :clan/poo/object .@ .call)
@@ -21,9 +21,9 @@
         :tao3k/kontinuum/runtime/decode/cegar-early-exit-driver
         :tao3k/kontinuum/runtime/decode/moe-certified-sparse-driver)
 
-(export wave-c2-cegar-moe-test)
+(export cegar-moe-certified-sparse-pbt-test)
 
-;; Pure-Scheme mathematical reference model of Wave C2's GPU exact Top-2 margin lower bound:
+;; Pure-Scheme mathematical reference model of the GPU exact Top-2 margin lower bound:
 ;; Given exact logits `z[0..V-1]` and sound upper bounds `ub[v] >= z[v]`, seed `gamma <= max(z)`,
 ;; and `margin_slack >= 0`, proves:
 ;;   1. `certified_margin <= true_margin = z[v1] - z[v2]` ALWAYS (zero false positives!)
@@ -59,7 +59,7 @@
             ((> zv b2) (lp (+ v 1) b1 i1 zv))
             (else (lp (+ v 1) b1 i1 b2))))))))
 
-(def wave-c2-cegar-moe-test
+(def cegar-moe-certified-sparse-pbt-test
   (test-suite "ADR-0243 Campaign 2: Softcap-Raw Multi-Cut CEGAR & Router-Mass Certified MoE"
     (test-case "1. POO AlgorithmContract compliance for MoECertifiedSparseDriver."
       (check (element? AlgorithmContract MoECertifiedSparseDriver.) => #t)

@@ -238,7 +238,7 @@
                         (geglu-tau +ffn-geglu-min-decay-tau+)
                         (max-stripes 16)
                         (neurons-per-tg 64)
-                        (roi-cutoff 0.65)
+                        (roi-cutoff 0.50)
                         (lipschitz-gain 1.0))
   (let* ((p-pack-dt (%pso1 prog "mg_ffn_pack_wdown_t_and_norms_q4_0"))
          (p-pack-m2 (%pso1 prog "mg_ffn_pack_gate_msb2_q4_0"))
@@ -292,7 +292,7 @@
                        (act    (list-ref p 10))
                        (add-y  (list-ref p 11))
                        (nb-h   (quotient h-dim 32))
-                       (dt-sz  (* n-ff nb-h 18))
+                       (dt-sz  (* n-ff nb-h 34))
                        (m2-sz  (* n-ff nb-h 8))
                        (dg-sz  (* n-ff nb-h 2))
                        ;; Storage kind 0: persistent cold-arena sidecars survive `gpu-prog-reset!`

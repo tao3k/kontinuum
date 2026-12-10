@@ -282,7 +282,8 @@
           "kernel/tile-pipeline/graph-ast/exact-lloyd-lmhead-pruning-tiles.ss"
           "kernel/tile-pipeline/graph-ast/ptq-tglut-tiles.ss"
           "kernel/tile-pipeline/graph-ast/ffn-bitplane-pruning-tiles.ss"
-          "kernel/tile-pipeline/graph-ast/moe-router-mass-tiles.ss")))
+          "kernel/tile-pipeline/graph-ast/moe-router-mass-tiles.ss"
+          "kernel/tile-pipeline/graph-ast/moe-lookahead-confinement-tiles.ss")))
     ;; 7. Production Scheme planes MUST NOT carry redundant `smp` filenames.
     (for-each
       (lambda (sub)

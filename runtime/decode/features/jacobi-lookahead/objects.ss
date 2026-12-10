@@ -10,7 +10,8 @@
 
 (import (only-in :clan/poo/object .o object?)
         "types.ss"
-        "engine.ss")
+        "engine.ss"
+        "metal-driver.ss")
 
 (export DecodeJacobiLookaheadExports
         EnableDecodeJacobiLookahead)
@@ -41,7 +42,14 @@
       (roi-snapshot := jacobi-planner-roi-snapshot)
       (reset-planner! := jacobi-planner-reset!)
       (attach-sub-ms-slot! := jacobi-planner-attach-sub-ms-slot!)
-      (telemetry-snapshot := jacobi-planner-telemetry-snapshot)))
+      (telemetry-snapshot := jacobi-planner-telemetry-snapshot)
+      (jacobi-metal-driver := JacobiMetalDriver.)
+      (create-metal-driver := create-jacobi-metal-driver)
+      (make-shadow-draft-slot := make-shadow-draft-sub-ms-slot-adapter)
+      (metal-seed-tokens! := jacobi-metal-seed-tokens!)
+      (metal-draft-v! := jacobi-metal-draft-v!)
+      (metal-exec-wave! := jacobi-metal-exec-wave!)
+      (metal-driver-stats := jacobi-metal-driver-stats)))
 
 (def (EnableDecodeJacobiLookahead (inherited :~ object?))
   (.o (:: self inherited)
