@@ -38,6 +38,7 @@
         "expert-raw-slab-lane"
         "residency-mesh-bridge"
         "adaptive-actor-plan"
+        "adaptive-actor-types"
         "adaptive-actor-supervisor"
         "span-serving-actor"
         "mcone-hole-actor"

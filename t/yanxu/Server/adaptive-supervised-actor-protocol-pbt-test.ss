@@ -100,16 +100,14 @@
       (seed: 743)
       ((quantum (gen-fixnum-range 2 12))
        (steps   (gen-fixnum-range 1 40)))
-      (let* ((y0 (atomic-fxbox-ref (adaptive-actor-supervisor-yields-total-b %asap-bench-sup)
-                                   (memory-order acquire)))
+      (let* ((y0 (adaptive-actor-supervisor-yields-total %asap-bench-sup))
              (_  (with-adaptive-actor-effects
                    %asap-bench-sup
                    (lambda ()
                      (do ((i 0 (fx+ i 1))) ((fx>= i steps))
                        (actor-reduce-step! 1)))
                    quantum: quantum))
-             (y1 (atomic-fxbox-ref (adaptive-actor-supervisor-yields-total-b %asap-bench-sup)
-                                   (memory-order acquire))))
+             (y1 (adaptive-actor-supervisor-yields-total %asap-bench-sup)))
         (= (- y1 y0) (quotient steps quantum)))))
 
   (complexity

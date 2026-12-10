@@ -541,9 +541,9 @@
               ("mailbox_capacity" (adaptive-actor-plan-mailbox-capacity pl))
               ("max_inflight" (adaptive-actor-plan-max-inflight pl))
               ("reduction_quantum" (adaptive-actor-plan-reduction-quantum pl))
-              ("inflight" (atomic-fxbox-ref (adaptive-actor-supervisor-inflight-b pool) (memory-order acquire)))
-              ("restarts_total" (atomic-fxbox-ref (adaptive-actor-supervisor-restarts-total-b pool) (memory-order acquire)))
-              ("shed_total" (atomic-fxbox-ref (adaptive-actor-supervisor-shed-total-b pool) (memory-order acquire)))))
+              ("inflight" (adaptive-actor-supervisor-inflight pool))
+              ("restarts_total" (adaptive-actor-supervisor-restarts-total pool))
+              ("shed_total" (adaptive-actor-supervisor-shed-total pool))))
       (hash ("active" #f)
             ("protocol" proto:/kontinuum-adaptive-actor-pool)))))
 
