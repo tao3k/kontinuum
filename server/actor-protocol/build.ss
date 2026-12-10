@@ -8,6 +8,7 @@
   (.o spec:
       '("serve-ensemble"
         "native-actor-dispatch-pool"
+        "ensemble-peer-rx"
         "cluster-router"
         "shm-slab-lane"
         "offheap-data-lane"

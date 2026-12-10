@@ -13,8 +13,11 @@
 ;;;     `dispatch-calm-quorum!`, and `%dispatch-cancel-race-epoch!` via zero-thread
 ;;;     `DirectReplyPeer` callbacks + `thread-send-fast!` with exact-once inline
 ;;;     settlement guards (`stream-race-record-shard-done-once!`).
-;;;   - Preserves remote `Handle` fast-ctrl Lane-0 cancel and `spawn/name` RPC
-;;;     fallback transparently across heterogeneous meshes.
+;;;   - Dispatches BOTH `LocalActor` AND remote `ensemble-actor-host` `Handle`
+;;;     worker shards in `dispatch-distributed-tree-race!`, `dispatch-calm-quorum!`,
+;;;     and `%dispatch-cancel-race-epoch!` via zero-thread `DirectReplyPeer`
+;;;     callbacks + deterministic timeout waiter reclamation (and lazy persistent
+;;;     `native-actor-dispatch-pool` fallback for mock `ActorHost`s, ZERO `spawn/name`).
 
 (import :std/actor
         :std/actor/state
@@ -26,6 +29,7 @@
         :std/sync/threads
         :tao3k/kontinuum/runtime/concurrency/micro-stream
         :tao3k/kontinuum/runtime/concurrency/race-coordinator
+        :tao3k/kontinuum/server/actor-protocol/native-actor-dispatch-pool
         :tao3k/kontinuum/server/actor-protocol/engine-actor
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/cluster-placement)
@@ -41,7 +45,41 @@
     (if p (cdr p) defval)))
 
 (def %cluster-fast-ctrl-ct (new-eq-concurrent-table 32))
+(def %cluster-fallback-pool-ct (new-eq-concurrent-table 32))
 (def *cluster-fast-ctrl-sends* (make-atomic-fxbox 0))
+
+;; Lazy persistent `native-actor-dispatch-pool` used ONLY when a remote `Handle`
+;; runs over a custom/mock `ActorHost` that is not an `ensemble-actor-host`.
+(def (%cluster-fallback-pool! (s : cluster-state)) => native-actor-dispatch-pool
+  (let ((existing (concurrent-table-ref %cluster-fallback-pool-ct s #f)))
+    (if (native-actor-dispatch-pool? existing)
+      (:- existing native-actor-dispatch-pool)
+      (let* ((cand (start-native-actor-dispatch-pool!
+                     'kont-cluster-remote-fallback
+                     actor-host: s.actor-host))
+             (winner
+              (do-with-lock s.mu
+                (let ((again (concurrent-table-ref %cluster-fallback-pool-ct s #f)))
+                  (if (native-actor-dispatch-pool? again)
+                    again
+                    (begin
+                      (concurrent-table-set! %cluster-fallback-pool-ct s cand)
+                      cand))))))
+        (unless (eq? winner cand)
+          (native-actor-dispatch-pool-close! cand))
+        (:- winner native-actor-dispatch-pool)))))
+
+(def (%cancel-tracked-waiters! (eh : ensemble-actor-host) (rnames : :vector)) => :void
+  (let ((n (vector-length rnames)))
+    (let lp ((i 0))
+      (when (fx< i n)
+        (let ((rn (vector-ref rnames i)))
+          (when (string? rn)
+            (vector-set! rnames i #f)
+            (with-catch void
+              (lambda () (ensemble-host-cancel-reply-waiter! eh (:- rn :string))))))
+        (lp (fx+ i 1)))))
+  (void))
 
 ;; Enable Bit-30 zero-serde Lane-0 `CANCEL_RACE_EPOCH` broadcasts for remote
 ;; `EngineActor` workers exposing `<aname>/ctrl` (zero temp thread, 45-55 B).
@@ -161,18 +199,27 @@
                                                       continue: (ReplyOption seqno: 1)))))
                 (thread-send-fast! (LocalActor-thread la) env))))
           (when mark-down? (mark-worker-down! s (cluster-worker-node-id w))))))
+     ((and (ensemble-actor-host? s.ehost) (Handle? pr))
+      ;; Zero-thread non-blocking fire-and-forget wire cancel over already-connected channel.
+      (let* ((eh  (:- s.ehost ensemble-actor-host))
+             (dh  (:- pr Handle))
+             (env (Envelope source:   (Handle (ensemble-host-did eh) "__anon")
+                            dest:     dh
+                            message:  ['cancel-tree-race-epoch race-id launch-ep]
+                            protocol: proto:/kontinuum-engine
+                            options:  (Options expire: (%expiry-epoch-s 5.0)
+                                               continue: (ReplyOption seqno: 1)))))
+        (unless (ensemble-host-send-if-connected! eh env)
+          (when mark-down? (mark-worker-down! s (cluster-worker-node-id w))))))
      (else
-      (spawn/name tname
+      (native-actor-dispatch-pool-submit-reply!
+        (%cluster-fallback-pool! s)
+        #f
         (lambda ()
-          (let ((do-c
-                 (lambda ()
-                   (with-catch
-                     (lambda (_ce) (when mark-down? (mark-worker-down! s (cluster-worker-node-id w))))
-                     (lambda ()
-                       (engine-actor-call pr ['cancel-tree-race-epoch race-id launch-ep] timeout: 5.0))))))
-            (if s.actor-host
-              (parameterize ((current-actor-host s.actor-host)) (do-c))
-              (do-c)))))))))
+          (with-catch
+            (lambda (_ce) (when mark-down? (mark-worker-down! s (cluster-worker-node-id w))))
+            (lambda ()
+              (engine-actor-call pr ['cancel-tree-race-epoch race-id launch-ep] timeout: 5.0)))))))))
 
 (def (dispatch-distributed-tree-race! (cs : cluster-state)
                                       (race-id : :string)
@@ -210,6 +257,7 @@
                       (reverse acc)
                       (lp (fx+ i 1) (cdr cfgs) (cons (cons (vector-ref wvec i) (car cfgs)) acc)))))
                  (results (make-vector n-shards #f))
+                 (tracked-rnames (make-vector n-shards #f))
                  (win-node-box (box #f))
                  (win-json-box (box ""))
                  (cancel-bcast-box (make-atomic-fxbox 0))
@@ -243,7 +291,8 @@
                                         (string-append race-id "-sh" (number->string idx))
                                         prompt-str sh-max-toks dfa-regex ckpt-delim
                                         prefix-max-steps sh-branches 'race-first-valid max-repairs]))
-                            (if (LocalActor? pr)
+                            (cond
+                             ((LocalActor? pr)
                               (let ((la (:- pr LocalActor)))
                                 (if (%local-actor-alive? la)
                                   (let* ((tgt (make-%race-direct-target
@@ -264,60 +313,92 @@
                                       `((shard-idx . ,idx) (node-id . ,(cluster-worker-node-id w))
                                         (error . worker-crashed) (crashed . #t)
                                         (detail . "local worker terminated")))
-                                    (stream-race-record-shard-done-once! arb idx))))
-                              (spawn/name (list 'kont-dist-race race-id idx)
+                                    (stream-race-record-shard-done-once! arb idx)))))
+                             ((and (ensemble-actor-host? s.ehost) (Handle? pr))
+                              ;; Zero-thread remote wire `DirectReplyPeer` dispatch with tracked waiter.
+                              (let* ((eh  (:- s.ehost ensemble-actor-host))
+                                     (dh  (:- pr Handle))
+                                     (tgt (make-%race-direct-target
+                                            arb results idx w launch-ep
+                                            win-node-box win-json-box dead-shards-box s 0))
+                                     (rp  (DirectReplyPeer %race-direct-reply-cb tgt proto:/kontinuum-engine idx))
+                                     (env (Envelope source: rp
+                                                    dest: dh
+                                                    message: msg
+                                                    protocol: proto:/kontinuum-engine
+                                                    options: (Options expire: exp
+                                                                      continue: (ReplyOption seqno: idx)))))
+                                (with-catch
+                                  (lambda (e)
+                                    (when (fx= (:- (struct-atomic-cas! %race-direct-target tgt handled 0 1 acquire-release)
+                                                   :fixnum)
+                                               0)
+                                      (mark-worker-down! s (cluster-worker-node-id w))
+                                      (atomic-fxbox-fetch-add! dead-shards-box 1 (memory-order relaxed))
+                                      (%race-record-shard-outcome!
+                                        arb results idx w launch-ep win-node-box win-json-box
+                                        `((error . worker-crashed)
+                                          (crashed . #t)
+                                          (detail . ,(error-message e))))
+                                      (stream-race-record-shard-done-once! arb idx)))
+                                  (lambda ()
+                                    (let ((rn (ensemble-host-send-direct-tracked! eh env)))
+                                      (when (string? rn)
+                                        (vector-set! tracked-rnames idx rn)))))))
+                             (else
+                              (native-actor-dispatch-pool-submit-reply!
+                                (%cluster-fallback-pool! s)
+                                #f
                                 (lambda ()
-                                  (let ((exec-sh
-                                         (lambda ()
-                                           (unwind-protect
-                                             (let ((res
-                                                    (with-catch
-                                                      (lambda (e)
-                                                        (mark-worker-down! s (cluster-worker-node-id w))
-                                                        (atomic-fxbox-fetch-add! dead-shards-box 1 (memory-order relaxed))
-                                                        `((error . worker-crashed)
-                                                          (crashed . #t)
-                                                          (detail . ,(error-message e))))
-                                                      (lambda ()
-                                                        (let ((r (engine-actor-call pr msg timeout: 30.0)))
-                                                          (atomic-fxbox-fetch-add! (cluster-worker-served-b w) 1 (memory-order relaxed))
-                                                          r)))))
-                                               (%race-record-shard-outcome!
-                                                 arb results idx w launch-ep win-node-box win-json-box res))
-                                             (stream-race-record-shard-done-once! arb idx)))))
-                                    (if s.actor-host
-                                      (parameterize ((current-actor-host s.actor-host)) (exec-sh))
-                                      (exec-sh)))))))
+                                  (unwind-protect
+                                    (let ((res
+                                           (with-catch
+                                             (lambda (e)
+                                               (mark-worker-down! s (cluster-worker-node-id w))
+                                               (atomic-fxbox-fetch-add! dead-shards-box 1 (memory-order relaxed))
+                                               `((error . worker-crashed)
+                                                 (crashed . #t)
+                                                 (detail . ,(error-message e))))
+                                             (lambda ()
+                                               (let ((r (engine-actor-call pr msg timeout: 30.0)))
+                                                 (atomic-fxbox-fetch-add! (cluster-worker-served-b w) 1 (memory-order relaxed))
+                                                 r)))))
+                                      (%race-record-shard-outcome!
+                                        arb results idx w launch-ep win-node-box win-json-box res))
+                                    (stream-race-record-shard-done-once! arb idx)))))))
                           (lp (cdr xs) (fx+ k 1))))))))
             (spawn-shards!)
-            (let-values (((_wstat win-idx wpl _wep) (stream-race-await-winner! arb 30.0)))
-              (unless early-return?
-                (stream-race-await-drained! arb 30.0))
-              (let* ((res-list (filter list? (vector->list results)))
-                     (win-node (if (pair? wpl) (car wpl) (unbox win-node-box)))
-                     (win-json (if (pair? wpl) (cdr wpl) (unbox win-json-box)))
-                     (dead-n  (atomic-fxbox-ref dead-shards-box (memory-order acquire)))
-                     (cancelled-n
-                      (length (filter (lambda (r) (eq? (%alist-get/rqd r 'cancelled-by-coordinator #f) #t))
-                                      res-list))))
-                `((race-id . ,race-id)
-                  (race-epoch . ,launch-ep)
-                  (stream-early-return . ,early-return?)
-                  (require-0ulp . ,eff-req-0ulp?)
-                  (cluster-epoch . ,(atomic-fxbox-ref s.epoch-b (memory-order acquire)))
-                  (admitted-shards . ,n-shards)
-                  (excluded-fast-shards . ,excluded-fast-n)
-                  (dead-shards . ,dead-n)
-                  (failover-events . ,(atomic-fxbox-ref s.failover-events-b (memory-order acquire)))
-                  (fail-closed . ,(and eff-req-0ulp? (fx< win-idx 0)))
-                  (winner-shard-idx . ,win-idx)
-                  (winner-node-id . ,win-node)
-                  (winner-json . ,win-json)
-                  (cancel-broadcasts-sent . ,(atomic-fxbox-ref cancel-bcast-box (memory-order acquire)))
-                  (remote-cancelled-shards . ,cancelled-n)
-                  (settled-shards . ,(let ((p (assq 'settled_shards (stream-race-stats arb))))
-                                       (if p (cdr p) 0)))
-                  (shard-results . ,res-list))))))))))
+            (unwind-protect
+              (let-values (((_wstat win-idx wpl _wep) (stream-race-await-winner! arb 30.0)))
+                (unless early-return?
+                  (stream-race-await-drained! arb 30.0))
+                (let* ((res-list (filter list? (vector->list results)))
+                       (win-node (if (pair? wpl) (car wpl) (unbox win-node-box)))
+                       (win-json (if (pair? wpl) (cdr wpl) (unbox win-json-box)))
+                       (dead-n  (atomic-fxbox-ref dead-shards-box (memory-order acquire)))
+                       (cancelled-n
+                        (length (filter (lambda (r) (eq? (%alist-get/rqd r 'cancelled-by-coordinator #f) #t))
+                                        res-list))))
+                  `((race-id . ,race-id)
+                    (race-epoch . ,launch-ep)
+                    (stream-early-return . ,early-return?)
+                    (require-0ulp . ,eff-req-0ulp?)
+                    (cluster-epoch . ,(atomic-fxbox-ref s.epoch-b (memory-order acquire)))
+                    (admitted-shards . ,n-shards)
+                    (excluded-fast-shards . ,excluded-fast-n)
+                    (dead-shards . ,dead-n)
+                    (failover-events . ,(atomic-fxbox-ref s.failover-events-b (memory-order acquire)))
+                    (fail-closed . ,(and eff-req-0ulp? (fx< win-idx 0)))
+                    (winner-shard-idx . ,win-idx)
+                    (winner-node-id . ,win-node)
+                    (winner-json . ,win-json)
+                    (cancel-broadcasts-sent . ,(atomic-fxbox-ref cancel-bcast-box (memory-order acquire)))
+                    (remote-cancelled-shards . ,cancelled-n)
+                    (settled-shards . ,(let ((p (assq 'settled_shards (stream-race-stats arb))))
+                                         (if p (cdr p) 0)))
+                    (shard-results . ,res-list))))
+              (when (ensemble-actor-host? s.ehost)
+                (%cancel-tracked-waiters! (:- s.ehost ensemble-actor-host) tracked-rnames)))))))))
 
 ;; CALM `k-of-n` distributed quorum dispatcher (`REQ-ANIP-3`, `REQ-NARQS-5`):
 ;; Zero-thread `DirectReplyPeer` callback dispatch for `LocalActor` workers;
@@ -348,6 +429,7 @@
                       (reverse acc)
                       (lp (fx+ i 1) (cdr ms) (cons (cons (vector-ref wvec i) (car ms)) acc)))))
                  (cancel-sent (make-atomic-fxbox 0))
+                 (tracked-rnames (make-vector n #f))
                  (col
                   (new-calm-quorum-collector
                     required-k n monotone?
@@ -370,7 +452,8 @@
                          (msg (cdr pr))
                          (wp  (cluster-worker-peer w))
                          (nid (cluster-worker-node-id w)))
-                    (if (LocalActor? wp)
+                    (cond
+                     ((LocalActor? wp)
                       (let ((la (:- wp LocalActor)))
                         (if (%local-actor-alive? la)
                           (let* ((tgt (make-%calm-direct-target col nid))
@@ -382,27 +465,46 @@
                                                 options: (Options expire: exp
                                                                   continue: (ReplyOption seqno: i)))))
                             (thread-send-fast! (LocalActor-thread la) env))
-                          (calm-quorum-record-error! col nid "local-worker-terminated")))
-                      (spawn/name (list 'kont-calm-req nid)
+                          (calm-quorum-record-error! col nid "local-worker-terminated"))))
+                     ((and (ensemble-actor-host? s.ehost) (Handle? wp))
+                      ;; Zero-thread remote wire `DirectReplyPeer` dispatch with tracked waiter.
+                      (let* ((eh  (:- s.ehost ensemble-actor-host))
+                             (dh  (:- wp Handle))
+                             (tgt (make-%calm-direct-target col nid))
+                             (rp  (DirectReplyPeer %calm-direct-reply-cb tgt proto:/kontinuum-engine i))
+                             (env (Envelope source: rp
+                                            dest: dh
+                                            message: msg
+                                            protocol: proto:/kontinuum-engine
+                                            options: (Options expire: exp
+                                                              continue: (ReplyOption seqno: i)))))
+                        (with-catch
+                          (lambda (e) (calm-quorum-record-error! col nid (error-message e)))
+                          (lambda ()
+                            (let ((rn (ensemble-host-send-direct-tracked! eh env)))
+                              (when (string? rn)
+                                (vector-set! tracked-rnames i rn)))))))
+                     (else
+                      (native-actor-dispatch-pool-submit-reply!
+                        (%cluster-fallback-pool! s)
+                        #f
                         (lambda ()
-                          (let ((do-call
-                                 (lambda ()
-                                   (with-catch
-                                     (lambda (e) (calm-quorum-record-error! col nid (error-message e)))
-                                     (lambda ()
-                                       (let ((r (engine-actor-call wp msg timeout: timeout-s)))
-                                         (calm-quorum-submit! col nid r)))))))
-                            (if s.actor-host
-                              (parameterize ((current-actor-host s.actor-host)) (do-call))
-                              (do-call)))))))
+                          (with-catch
+                            (lambda (e) (calm-quorum-record-error! col nid (error-message e)))
+                            (lambda ()
+                              (let ((r (engine-actor-call wp msg timeout: timeout-s)))
+                                (calm-quorum-submit! col nid r))))))))
                   (lp (cdr xs) (fx+ i 1)))))
-            (let-values (((status res closed?) (calm-quorum-await! col timeout-s)))
-              `((status . ,status)
-                (monotone . ,monotone?)
-                (required-k . ,required-k)
-                (total-n . ,n)
-                (frontier-closed . ,closed?)
-                (race-epoch . ,launch-ep)
-                (cancel-broadcasts-sent . ,(atomic-fxbox-ref cancel-sent (memory-order acquire)))
-                (stats . ,(calm-quorum-stats col))
-                (results . ,res)))))))))
+            (unwind-protect
+              (let-values (((status res closed?) (calm-quorum-await! col timeout-s)))
+                `((status . ,status)
+                  (monotone . ,monotone?)
+                  (required-k . ,required-k)
+                  (total-n . ,n)
+                  (frontier-closed . ,closed?)
+                  (race-epoch . ,launch-ep)
+                  (cancel-broadcasts-sent . ,(atomic-fxbox-ref cancel-sent (memory-order acquire)))
+                  (stats . ,(calm-quorum-stats col))
+                  (results . ,res)))
+              (when (ensemble-actor-host? s.ehost)
+                (%cancel-tracked-waiters! (:- s.ehost ensemble-actor-host) tracked-rnames))))))))))

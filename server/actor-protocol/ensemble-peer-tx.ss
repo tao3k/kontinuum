@@ -74,6 +74,7 @@
         raw-slab-block-idx
         raw-slab-bytes
         deliver-disconnect-entry!
+        cancel-reply-waiter-entry!
         deliver-fast-rpc-disconnect!
         wake-channel-waiters!
         maybe-trim-channel-waiters!)
@@ -382,7 +383,14 @@
             (req-seqno (vector-ref entry 2))
             (proto     (vector-ref entry 3))
             (dest-h    (vector-ref entry 4)))
-        (when (and target-th req-seqno)
+        (cond
+         ((DirectReplyPeer? target-th)
+          (using (dp target-th :- DirectReplyPeer)
+            (atomic-fxbox-fetch-add! disconnect-wakeups 1 (memory-order relaxed))
+            (with-catch void
+              (lambda ()
+                (dp.callback dp.target dp.seqno (list '__kont_peer_disconnected dead-did))))))
+         ((and target-th req-seqno)
           (atomic-fxbox-fetch-add! disconnect-wakeups 1 (memory-order relaxed))
           (with-catch void
             (lambda ()
@@ -392,7 +400,26 @@
                           message:  (list '__kont_peer_disconnected dead-did)
                           protocol: proto
                           continue: req-seqno
-                          options:  #f)))))))))
+                          options:  #f))))))))))
+
+;; Atomic exact-once reclamation of an unclaimed wire reply waiter (timeout / early-return).
+;; Returns `#t` if this call claimed and removed the waiter, `#f` if already claimed.
+(def (cancel-reply-waiter-entry! (reply-waiters : ConcurrentTable)
+                                 (rname : :string))
+  => :boolean
+  (let ((e (concurrent-table-ref reply-waiters rname #f)))
+    (if (vector? e)
+      (let* ((ev      (:- e :vector))
+             (claimed (vector-ref ev 5)))
+        (if (fx= (atomic-fxbox-swap! claimed 1 (memory-order acquire-release)) 0)
+          (begin
+            (concurrent-table-delete! reply-waiters rname)
+            (let ((ch (vector-ref ev 6)))
+              (when (peer-channel? ch)
+                (peer-channel-waiter-live-add! (:- ch peer-channel) -1)))
+            #t)
+          #f))
+      #f)))
 
 (def (deliver-fast-rpc-disconnect! (fast-rpc-waiters : ConcurrentTable)
                                    (disconnect-wakeups : :t)

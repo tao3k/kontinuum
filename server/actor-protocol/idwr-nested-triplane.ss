@@ -18,6 +18,7 @@
 
 (import (only-in :clan/poo/object .@ .call)
         :std/sync/atomic
+        :std/sync/nursery
         :tao3k/kontinuum/server/actor-protocol/idwr-inline-router
         :tao3k/kontinuum/server/actor-protocol/idwr-ascent-mesh
         :tao3k/kontinuum/server/actor-protocol/idwr-triplane-tx)
@@ -190,13 +191,12 @@
 ;;; 3. Nested Depth-2 Cross-Layer Spec-Code Co-Evolution Engine (`REQ-IDWR-18`)
 ;;; =========================================================================
 (def (%parallel-run-verifiers verifiers idx probs cand)
-  (let* ((threads
-           (map (lambda (v)
-                  (spawn (lambda ()
-                           (let-values (((ok? note) (.call v verify-candidate #f idx probs cand)))
-                             (cons ok? note)))))
-                verifiers))
-         (res (map thread-join! threads)))
+  (let ((res
+         (parallel-map
+           (lambda (v)
+             (let-values (((ok? note) (.call v verify-candidate #f idx probs cand)))
+               (cons ok? note)))
+           verifiers)))
     (let lp ((rs res) (all-ok #t) (notes '()))
       (if (null? rs)
         (values all-ok (reverse notes))

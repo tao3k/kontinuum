@@ -24,6 +24,7 @@
 
 (import (only-in :clan/poo/object .def .o .@ .call .has?)
         :std/sync/atomic
+        :std/sync/nursery
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-string)
         :tao3k/kontinuum/server/actor-protocol/fast-rpc-wire
         :tao3k/kontinuum/server/actor-protocol/fast-rpc-encode
@@ -380,13 +381,12 @@
 ;;; 4. Tri-Plane Atomic Transactional `epistemic-amb` Execution Loop (`REQ-IDWR-17`)
 ;;; =========================================================================
 (def (%parallel-verify-all verifiers child-scope cand-idx probs cand)
-  (let* ((threads
-           (map (lambda (v)
-                  (spawn (lambda ()
-                           (let-values (((ok? note) (.call v verify-candidate child-scope cand-idx probs cand)))
-                             (cons ok? note)))))
-                verifiers))
-         (res (map thread-join! threads)))
+  (let ((res
+         (parallel-map
+           (lambda (v)
+             (let-values (((ok? note) (.call v verify-candidate child-scope cand-idx probs cand)))
+               (cons ok? note)))
+           verifiers)))
     (let lp ((rs res) (all-ok #t) (notes '()))
       (if (null? rs)
         (values all-ok (reverse notes))
