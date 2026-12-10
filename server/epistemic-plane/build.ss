@@ -17,6 +17,8 @@
         "tree-spec-drafter"
         "structural-cone-oracle"
         "mcone-hole-mop"
+        "mcone-stratum-scheduler"
+        "mcone-stratum-driver"
         "bitplane-fastweight-mop"
         "symbolic-fastweight-store"
         "multi-choice"

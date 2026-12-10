@@ -16,4 +16,5 @@
         "quant-dispatch"
         "spec-verify-lanes"
         "spec-verify"
-        "kernel-staging")))
+        "kernel-staging"
+        "device-stratum-actuator")))
