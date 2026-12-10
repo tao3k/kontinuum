@@ -35,6 +35,7 @@
         :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
         :tao3k/kontinuum/runtime/residency-guard/single-active-track-switcher
         :tao3k/kontinuum/runtime/residency-guard/adaptive-circuit-breaker
+        :tao3k/kontinuum/runtime/residency/slice-residency-governor
         :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/epistemic-plane/serving-regime-mop
         :tao3k/kontinuum/server/epistemic-plane/mcone-hole-mop
@@ -645,3 +646,11 @@
           ("plane1_shed_under_pressure"  (cdr (assq 'plane1-shed-under-pressure m)))
           ("breaker_open_denials"        (cdr (assq 'breaker-open-denials m)))
           ("breaker_half_open_probes"    (cdr (assq 'breaker-half-open-probes m))))))
+
+;; RT-166: Publish live single-authority horizon state into `SliceResidencyGovernor`
+;; at module init so lower-layer planes (`kv-slice-worker`, `spec-verify`, `pareto-kdt`,
+;; `scheduler-credit`, `layer-slice-continuation`) react to live breaker trips with zero cycles.
+(slice-residency-register-horizon-probe!
+  (lambda ()
+    (let-values (((adm? plvl _vs) (residency-wave-guard-live-horizon-state)))
+      (values adm? plvl (memory-governor-admit-allowed?)))))

@@ -15,7 +15,7 @@
 (import :std/sync/atomic
         :std/sync/concurrent
         :std/sync/mutex-guard
-        (only-in :clan/poo/object .def .o .mix .ref .slot?)
+        (only-in :clan/poo/object .def .o .mix .ref .slot? .call)
         (only-in :clan/poo/mop .defmethod)
         (only-in :tao3k/kontinuum/std/contracts/protocols policy-append)
         (only-in :tao3k/kontinuum/std/telemetry/types make-metric-entry)
@@ -46,6 +46,7 @@
         :tao3k/kontinuum/runtime/concurrency/continuation-registry
         :tao3k/kontinuum/runtime/concurrency/credit-stock
         :tao3k/kontinuum/runtime/concurrency/micro-stream
+        :tao3k/kontinuum/runtime/residency/slice-residency-governor
         :tao3k/kontinuum/server/scheduler-plane/serve-types-records)
 
 (export server-credit-default-capacity
@@ -82,6 +83,8 @@
         server-vsync-metrics)
 
 (def +LOCAL-CREDIT-NODE+ "local")
+(def *credit-pressure-denials*   (make-atomic-fxbox 0))
+(def *vsync-bg-pressure-denials* (make-atomic-fxbox 0))
 
 (defstruct %server-credit-state
   ((ledger           : credit-ledger)
@@ -159,22 +162,31 @@
         (with-owned-mutex-wait c.admit-mu
           (if (concurrent-table-ref c.req-leases-ct r.id #f)
             (values #t '())
-            (let* ((need (server-req-credit-need st req))
-                   (prio (fx+ 10 (fxmax 0 r.priority-boost))))
-              (let-values (((ls hibs)
-                            (credit-lease-acquire!
-                              c.ledger +LOCAL-CREDIT-NODE+ r.id need
-                              priority: prio hibernatable?: #f auto-hibernate?: auto-hib?)))
-                (if ls
-                  (begin
-                    (concurrent-table-update! c.req-leases-ct r.id (lambda (_f _o) ls))
-                    (lease-stat-slot-admitted-add! c.stat-slab 1)
-                    (when (pair? hibs)
-                      (lease-stat-slot-hibernated-add! c.stat-slab (length hibs)))
-                    (values #t hibs))
-                  (begin
-                    (lease-stat-slot-deferred-add! c.stat-slab 1)
-                    (values #f '())))))))))))
+            ;; RT-164: Fail closed before debiting 4D stock or hibernating parked
+            ;; continuations when ResidencyWaveGuard breaker is OPEN / critical!
+            (let-values (((adm? plvl madm?) (slice-residency-live-state)))
+              (if (not (slice-residency-credit-admissible? adm? plvl madm?))
+                (begin
+                  (atomic-fxbox-fetch-add! *credit-pressure-denials* 1 (memory-order relaxed))
+                  (.call (default-slice-residency-governor) record-credit-deny!)
+                  (lease-stat-slot-deferred-add! c.stat-slab 1)
+                  (values #f '()))
+                (let* ((need (server-req-credit-need st req))
+                       (prio (fx+ 10 (fxmax 0 r.priority-boost))))
+                  (let-values (((ls hibs)
+                                (credit-lease-acquire!
+                                  c.ledger +LOCAL-CREDIT-NODE+ r.id need
+                                  priority: prio hibernatable?: #f auto-hibernate?: auto-hib?)))
+                    (if ls
+                      (begin
+                        (concurrent-table-update! c.req-leases-ct r.id (lambda (_f _o) ls))
+                        (lease-stat-slot-admitted-add! c.stat-slab 1)
+                        (when (pair? hibs)
+                          (lease-stat-slot-hibernated-add! c.stat-slab (length hibs)))
+                        (values #t hibs))
+                      (begin
+                        (lease-stat-slot-deferred-add! c.stat-slab 1)
+                        (values #f '())))))))))))))
 
 ;; Idempotent single-release CAS invoked on every `finish-req!` exit path.
 (def (server-credit-release-req! (st : server-state) (req-id : :string)) => :boolean
@@ -271,6 +283,7 @@
               ("conserved" (and (%al-get ns 'conserved #t) #t))
               ("admitted" (lease-stat-slot-admitted c.stat-slab))
               ("deferred" (lease-stat-slot-deferred c.stat-slab))
+              ("pressure_denials" (atomic-fxbox-ref *credit-pressure-denials* (memory-order acquire)))
               ("released" (lease-stat-slot-released c.stat-slab))
               ("hibernations" (%al-get ns 'hibernations 0))
               ("rehydrations" (%al-get ns 'rehydrations 0))
@@ -461,10 +474,21 @@
                              (host-pressure : :fixnum)) => :fixnum
   (let ((cs (%get-credit-state st)))
     (using (c cs :- %server-credit-state)
-      (with-owned-mutex-wait c.vsync-mu
-        (frame-quantum-bank-fg-waiting-set! c.frame-bank (fxmax 0 fg-waiting))
-        (frame-quantum-bank-host-pressure-set! c.frame-bank (fxmax 0 host-pressure))
-        (frame-bank-admit-bg! c.frame-bank requested-us)))))
+      (:- (with-owned-mutex-wait c.vsync-mu
+            (let-values (((adm? plvl madm?) (slice-residency-live-state)))
+              (let ((eff-p (fxmax (fxmax 0 host-pressure) plvl))
+                    (fg-w  (fxmax 0 fg-waiting)))
+                (frame-quantum-bank-fg-waiting-set! c.frame-bank fg-w)
+                (frame-quantum-bank-host-pressure-set! c.frame-bank eff-p)
+                ;; RT-164: Deny background VSync quantum whenever live breaker is OPEN,
+                ;; MemoryGovernor denied, live pressure >= 2, or foreground waiters exist.
+                (if (not (slice-residency-bg-vsync-admissible? adm? eff-p madm? fg-w))
+                  (begin
+                    (atomic-fxbox-fetch-add! *vsync-bg-pressure-denials* 1 (memory-order relaxed))
+                    (.call (default-slice-residency-governor) record-bg-vsync-deny!)
+                    0)
+                  (frame-bank-admit-bg! c.frame-bank requested-us)))))
+          :fixnum))))
 
 (def (server-vsync-reset-frame! (st : server-state)
                                 (fg-waiting 0)
@@ -491,5 +515,6 @@
                 ("ui_headroom_us" hd)
                 ("fg_deferred" (frame-quantum-bank-fg-deferred fb))
                 ("bg_denials" (frame-quantum-bank-bg-denied-cnt fb))
+                ("bg_pressure_denials" (atomic-fxbox-ref *vsync-bg-pressure-denials* (memory-order acquire)))
                 ("invariants_ok" (and (fx<= (fx+ fg bg) +vsync-frame-bank-cap-us+)
                                       (fx>= hd (fx+ +vsync-ui-reserve-us+ +vsync-slc-guard-us+))))))))))

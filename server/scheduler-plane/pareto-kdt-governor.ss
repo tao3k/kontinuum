@@ -21,6 +21,8 @@
         :std/sync/threads
         :std/actor
         :tao3k/kontinuum/runtime/continuation/control-sync-governor
+        :tao3k/kontinuum/runtime/residency/slice-residency-governor
+        (only-in :clan/poo/object .call)
         :tao3k/kontinuum/server/continuation-plane/effect-handlers)
 
 (export +KDT-MAX-SRAM-BYTES+
@@ -66,8 +68,9 @@
 (def *pkdt-accepted*    (make-atomic-fxbox 0))
 (def *pkdt-rejected*    (make-atomic-fxbox 0))
 (def *pkdt-cas-flips*   (make-atomic-fxbox 0))
-(def *pkdt-sweeps*      (make-atomic-fxbox 0))
-(def *pkdt-profile-io*  (make-atomic-fxbox 0))
+(def *pkdt-sweeps*           (make-atomic-fxbox 0))
+(def *pkdt-profile-io*       (make-atomic-fxbox 0))
+(def *pkdt-pressure-denials* (make-atomic-fxbox 0))
 
 (defstruct kdt-segment
   ((slot-id     : :fixnum)
@@ -139,37 +142,47 @@
       (begin
         (atomic-fxbox-fetch-add! *pkdt-rejected* 1 (memory-order relaxed))
         #f)
-      (let-values (((admitted? new-gen)
-                    (%with-kdt-lock tbl
-                      (let* ((box (pareto-kdt-table-gen-word-box tbl))
-                             (w   (atomic-fxbox-ref box (memory-order acquire)))
-                             (req-audit? (fx= (kdt-word-custody w) 1))
-                             (cur (:- (vector-ref segs bucket) kdt-segment))
-                             (custody-ok? (or (not req-audit?) is-0ulp?))
-                             (sram-ok?    (and (fx> sram-bytes 0) (fx<= sram-bytes +KDT-MAX-SRAM-BYTES+)))
-                             (faster?     (and (fx> cand-us 0) (fx< cand-us (kdt-segment-active-us cur))))
-                             (gen-ok?     (fx< (kdt-word-gen w) +KDT-MAX-GEN+)))
-                        (if (and custody-ok? sram-ok? faster? gen-ok?)
-                          (let ((next-seg (make-kdt-segment slot-id sram-bytes is-0ulp? cand-us
-                                                            (kdt-segment-baseline-us cur))))
-                            (vector-set! segs bucket next-seg)
-                            (let ((nw (%cas-advance-gen! box (if req-audit? 1 0))))
-                              (if (fx>= nw 0)
-                                (begin
-                                  (atomic-fxbox-fetch-add! *pkdt-accepted* 1 (memory-order relaxed))
-                                  (values #t (kdt-word-gen nw)))
-                                (begin
-                                  (vector-set! segs bucket cur)
-                                  (atomic-fxbox-fetch-add! *pkdt-rejected* 1 (memory-order relaxed))
-                                  (values #f 0)))))
-                          (begin
-                            (atomic-fxbox-fetch-add! *pkdt-rejected* 1 (memory-order relaxed))
-                            (values #f 0)))))))
-        (when admitted?
-          (try-perform! 'kdt-pareto-calibrated
-                        (vector bucket slot-id cand-us new-gen)
-                        (lambda () #f)))
-        admitted?))))
+      (:- (let-values (((srg-adm? srg-lvl srg-madm?) (slice-residency-live-state)))
+            (let ((sram-cap (slice-residency-kdt-sram-ceiling
+                              +KDT-MAX-SRAM-BYTES+ srg-adm? srg-lvl srg-madm?)))
+              (if (fx<= sram-cap 0)
+                (begin
+                  (atomic-fxbox-fetch-add! *pkdt-pressure-denials* 1 (memory-order relaxed))
+                  (atomic-fxbox-fetch-add! *pkdt-rejected* 1 (memory-order relaxed))
+                  (.call (default-slice-residency-governor) record-kdt-sweep-deny!)
+                  #f)
+                (let-values (((admitted? new-gen)
+                              (%with-kdt-lock tbl
+                                (let* ((box (pareto-kdt-table-gen-word-box tbl))
+                                       (w   (atomic-fxbox-ref box (memory-order acquire)))
+                                       (req-audit? (fx= (kdt-word-custody w) 1))
+                                       (cur (:- (vector-ref segs bucket) kdt-segment))
+                                       (custody-ok? (or (not req-audit?) is-0ulp?))
+                                       (sram-ok?    (and (fx> sram-bytes 0) (fx<= sram-bytes sram-cap)))
+                                       (faster?     (and (fx> cand-us 0) (fx< cand-us (kdt-segment-active-us cur))))
+                                       (gen-ok?     (fx< (kdt-word-gen w) +KDT-MAX-GEN+)))
+                                  (if (and custody-ok? sram-ok? faster? gen-ok?)
+                                    (let ((next-seg (make-kdt-segment slot-id sram-bytes is-0ulp? cand-us
+                                                                      (kdt-segment-baseline-us cur))))
+                                      (vector-set! segs bucket next-seg)
+                                      (let ((nw (%cas-advance-gen! box (if req-audit? 1 0))))
+                                        (if (fx>= nw 0)
+                                          (begin
+                                            (atomic-fxbox-fetch-add! *pkdt-accepted* 1 (memory-order relaxed))
+                                            (values #t (kdt-word-gen nw)))
+                                          (begin
+                                            (vector-set! segs bucket cur)
+                                            (atomic-fxbox-fetch-add! *pkdt-rejected* 1 (memory-order relaxed))
+                                            (values #f 0)))))
+                                    (begin
+                                      (atomic-fxbox-fetch-add! *pkdt-rejected* 1 (memory-order relaxed))
+                                      (values #f 0)))))))
+                  (when admitted?
+                    (try-perform! 'kdt-pareto-calibrated
+                                  (vector bucket slot-id cand-us new-gen)
+                                  (lambda () #f)))
+                  admitted?))))
+          :boolean))))
 
 (def (pareto-kdt-switch-custody! (tbl : pareto-kdt-table) (require-audit? : :boolean)) => :boolean
   (%with-kdt-lock tbl
@@ -260,17 +273,24 @@
                                                        (:- us :fixnum)))
                      (lp))
                     (['calibrate-sweep candidates]
-                     (atomic-fxbox-fetch-add! *pkdt-sweeps* 1 (memory-order relaxed))
-                     (let ((admitted 0))
-                       (for-each
-                         (lambda (c)
-                           (when (pareto-kdt-admit-candidate!
-                                   tbl (:- (list-ref c 0) :fixnum) (:- (list-ref c 1) :fixnum)
-                                   (:- (list-ref c 2) :fixnum) (:- (list-ref c 3) :boolean)
-                                   (:- (list-ref c 4) :fixnum))
-                             (set! admitted (fx+ admitted 1))))
-                         candidates)
-                       (--> admitted))
+                     (let-values (((adm? plvl madm?) (slice-residency-live-state)))
+                       (if (not (slice-residency-kdt-sweep-admissible? adm? plvl madm?))
+                         (begin
+                           (atomic-fxbox-fetch-add! *pkdt-pressure-denials* 1 (memory-order relaxed))
+                           (.call (default-slice-residency-governor) record-kdt-sweep-deny!)
+                           (--> 0))
+                         (begin
+                           (atomic-fxbox-fetch-add! *pkdt-sweeps* 1 (memory-order relaxed))
+                           (let ((admitted 0))
+                             (for-each
+                               (lambda (c)
+                                 (when (pareto-kdt-admit-candidate!
+                                         tbl (:- (list-ref c 0) :fixnum) (:- (list-ref c 1) :fixnum)
+                                         (:- (list-ref c 2) :fixnum) (:- (list-ref c 3) :boolean)
+                                         (:- (list-ref c 4) :fixnum))
+                                   (set! admitted (fx+ admitted 1))))
+                               candidates)
+                             (--> admitted)))))
                      (lp))
                     (['switch-custody req-audit?]
                      (--> (pareto-kdt-switch-custody! tbl (:- req-audit? :boolean)))
@@ -331,19 +351,20 @@
               ['snapshot]
               proto:/kontinuum-pareto-kdt-governor timeout: 5.0))
 
-(def *live-kdt-governor* #f)
+;; RT-163: Lock-free SRFI-230 atomic box eliminates bare-mutable `*live-kdt-governor*` race.
+(def *live-kdt-governor-box* (make-atomic-box #f))
 (def *pkdt-live-waves* (make-atomic-fxbox 0))
-(def *pkdt-wave-observer* (box #f))
+(def *pkdt-wave-observer* (make-atomic-box #f))
 
 ;; Register an optional zero-overhead fast-wave observer (e.g. `CadenceOrchestratorProto.`)
 ;; invoked alongside every live `scheduler-core.ss` wave observation.
 (def (register-live-wave-observer! fn) => :void
-  (set-box! *pkdt-wave-observer* fn)
+  (atomic-box-set! *pkdt-wave-observer* fn (memory-order release))
   (void))
 
 ;; Couple live Pareto-KDT kernel custody with ADR-0074 self-evolution 0-ULP state.
 (def (pareto-kdt-couple-self-evolution! (require-0ulp? : :boolean))
-  (let ((tbl *live-kdt-governor*))
+  (let ((tbl (atomic-box-ref *live-kdt-governor-box* (memory-order acquire))))
     (if (pareto-kdt-table? tbl)
       (governor-switch-custody! tbl require-0ulp?)
       #f)))
@@ -351,7 +372,7 @@
 ;; ADR-0071 (`REQ-NO-UNWIRED-HOTPATH-SILOS`): install live Governor-Actor on server startup.
 ;; Fixed RT-6a: `audit-0ulp? = #t` enforces Audit0ULP custody (`custody=1`) and 0-ULP baseline segments!
 (def (install-live-pareto-kdt-governor! (backend : :string) (audit-0ulp? : :boolean))
-  (let ((prev *live-kdt-governor*))
+  (let ((prev (atomic-box-ref *live-kdt-governor-box* (memory-order acquire))))
     (when (pareto-kdt-table? prev)
       (stop-pareto-kdt-governor! prev)))
   (let* ((segs (vector (create-kdt-segment 143 12288 audit-0ulp? 1570)
@@ -360,15 +381,15 @@
                        (create-kdt-segment 146 16384 audit-0ulp? 3020)))
          (tbl  (start-pareto-kdt-governor!
                  (create-pareto-kdt-table backend segs audit-0ulp?))))
-    (set! *live-kdt-governor* tbl)
+    (atomic-box-set! *live-kdt-governor-box* tbl (memory-order release))
     tbl))
 
 ;; Lock-free hot-path wave observation for active Governor-Actor (`scheduler-core.ss`).
 (def (live-pareto-kdt-observe-wave! (batch-size : :fixnum) (wave-us : :fixnum)) => :fixnum
-  (let ((obs (unbox *pkdt-wave-observer*)))
+  (let ((obs (atomic-box-ref *pkdt-wave-observer* (memory-order acquire))))
     (when (and (procedure? obs) (fx> batch-size 0) (fx>= wave-us 0))
       (obs batch-size wave-us)))
-  (let ((tbl *live-kdt-governor*))
+  (let ((tbl (atomic-box-ref *live-kdt-governor-box* (memory-order acquire))))
     (if (and (pareto-kdt-table? tbl) (fx> batch-size 0) (fx>= wave-us 0))
       (begin
         (atomic-fxbox-fetch-add! *pkdt-live-waves* 1 (memory-order relaxed))
@@ -381,14 +402,13 @@
       0)))
 
 (def (shutdown-live-pareto-kdt-governor!) => :symbol
-  (let ((tbl *live-kdt-governor*))
-    (set! *live-kdt-governor* #f)
+  (let ((tbl (atomic-box-swap! *live-kdt-governor-box* #f (memory-order acquire-release))))
     (if (pareto-kdt-table? tbl)
       (stop-pareto-kdt-governor! tbl)
       'stopped)))
 
 (def (pareto-kdt-governor-telemetry)
-  (let ((tbl *live-kdt-governor*))
+  (let ((tbl (atomic-box-ref *live-kdt-governor-box* (memory-order acquire))))
     (hash ("live_wired"            (pareto-kdt-table? tbl))
           ("live_waves_observed"   (atomic-fxbox-ref *pkdt-live-waves* (memory-order acquire)))
           ("active_generation"     (if (pareto-kdt-table? tbl)
@@ -396,6 +416,7 @@
                                      0))
           ("calibrations_accepted" (atomic-fxbox-ref *pkdt-accepted* (memory-order acquire)))
           ("calibrations_rejected" (atomic-fxbox-ref *pkdt-rejected* (memory-order acquire)))
+          ("pressure_denials"      (atomic-fxbox-ref *pkdt-pressure-denials* (memory-order acquire)))
           ("cas_generation_flips"  (atomic-fxbox-ref *pkdt-cas-flips* (memory-order acquire)))
           ("pareto_sweeps"         (atomic-fxbox-ref *pkdt-sweeps* (memory-order acquire)))
           ("profile_io_ops"        (atomic-fxbox-ref *pkdt-profile-io* (memory-order acquire))))))

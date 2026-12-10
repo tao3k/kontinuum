@@ -11,6 +11,8 @@
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/runtime/emmu-kv/logits-sampler
+        :tao3k/kontinuum/runtime/residency/slice-residency-governor
+        (only-in :clan/poo/object .call)
         :tao3k/kontinuum/profiles/inference/spec-profile
         :tao3k/kontinuum/server/scheduler-plane/runtime-profile
         :tao3k/kontinuum/server/compute-plane/worker-executor
@@ -25,7 +27,18 @@
         smp-verify-spec-logits-f32!
         smp-spec-resolve-mask-outcome
         smp-parallel-spec-verify-waves-count
+        smp-spec-verify-pressure-denials-count
+        smp-spec-verify-reset-pressure-denials!
         smp-spec-verify-reset-metrics!)
+
+(def %spec-verify-pressure-denials (make-fx-counter 0))
+
+(def (smp-spec-verify-pressure-denials-count) => :fixnum
+  (fx-counter-ref %spec-verify-pressure-denials))
+
+(def (smp-spec-verify-reset-pressure-denials!) => :void
+  (fx-counter-set! %spec-verify-pressure-denials 0)
+  (void))
 
 ;; Engine-level Scheme-owned 3-pass coalesced speculative verification core.
 ;; Works on both live serving (`server-state`) and standalone engine unit tests.
@@ -48,26 +61,37 @@
                                (out-top-lps : :f64vector)
                                (max-workers : :fixnum := 4))
   => :fixnum
-  (let* ((num-reqs (vector-length descs-vec))
-         (V (c-kont-model-vocab-size model))
-         (tpb (c-kont-model-tokens-per-block model))
-         (max-w-cap (fxmin (spec-policy-desc-max-w (active-spec-policy))
-                           (fxmax 0 (fx- out-stride 1))))
-         (row-masks-vec (make-vector num-reqs #f))
-         (raw-eff-w (make-s32vector num-reqs 0))
-         (eff-w (make-s32vector num-reqs 0))
-         (row-off (make-s32vector num-reqs 0))
-         (req-unsat (make-vector num-reqs #f))
-         (tmp-masks-vec (make-vector num-reqs '()))
-         (scratches (make-vector num-reqs #f))
-         (borrowed-ssm (make-vector num-reqs #f))
-         (gpu-started? #f)
-         (any-borrowed? #f)
-         (any-dfa? #f)
-         (n-host-smp 0))
-    (if (fx= num-reqs 0)
-      0
-      (begin
+  (:- (let-values (((srg-adm? srg-lvl srg-madm?) (slice-residency-live-state)))
+    (let* ((num-reqs (vector-length descs-vec))
+           (raw-max-w (fxmin (spec-policy-desc-max-w (active-spec-policy))
+                             (fxmax 0 (fx- out-stride 1))))
+           (eff-max-w (slice-residency-spec-verify-cap raw-max-w srg-adm? srg-lvl srg-madm?))
+           (eff-workers (slice-residency-worker-fanout max-workers srg-adm? srg-lvl srg-madm?)))
+      (cond
+       ((fx= num-reqs 0) 0)
+       ;; RT-162: Fail closed BEFORE Pass-1 DFA, Pass-2 COW scratch forks, or SSM ring alloc!
+       ((fx< eff-max-w 0)
+        (fx-counter-add! %spec-verify-pressure-denials 1)
+        (.call (default-slice-residency-governor) record-spec-verify-deny!)
+        -1)
+       (else
+        (let* ((V (c-kont-model-vocab-size model))
+               (tpb (c-kont-model-tokens-per-block model))
+               (max-w-cap eff-max-w)
+               (max-workers eff-workers)
+               (row-masks-vec (make-vector num-reqs #f))
+               (raw-eff-w (make-s32vector num-reqs 0))
+               (eff-w (make-s32vector num-reqs 0))
+               (row-off (make-s32vector num-reqs 0))
+               (req-unsat (make-vector num-reqs #f))
+               (tmp-masks-vec (make-vector num-reqs '()))
+               (scratches (make-vector num-reqs #f))
+               (borrowed-ssm (make-vector num-reqs #f))
+               (gpu-started? #f)
+               (any-borrowed? #f)
+               (any-dfa? #f)
+               (n-host-smp 0))
+          (begin
         (let scan ((r 0))
           (when (fx< r num-reqs)
             (let ((d (vector-ref descs-vec r)))
@@ -210,16 +234,26 @@
                                        0))
                               0))))
                       (when exec-ok?
-                        (set! gpu-started? #t)
-                        (let* ((logits-mode (if any-dense-logits? 3 1))
-                               ;; Stage XV (ADR-0066): uniform `'exec-batch` algebraic effect dispatch
-                               ;; (zero embedded `if sliced else if async else sync` branches).
-                               (ran (perform-wave-exec!
-                                      model eng bctx deterministic-gemm logits-mode
-                                      'spec-verify await-fn)))
-                          (c-kont-batch-set-spec-ssm-capture bctx 0)
-                          (unless (fx= ran total-rows)
-                            (set! exec-ok? #f)))))
+                        ;; RT-162: Re-verify live residency state right before Metal submit
+                        ;; so mid-Pass-1 breaker trips produce 0 post-trip GPU submissions.
+                        (let-values (((adm2? lvl2 madm2?) (slice-residency-live-state)))
+                          (if (fx< (slice-residency-spec-verify-cap 0 adm2? lvl2 madm2?) 0)
+                            (begin
+                              (fx-counter-add! %spec-verify-pressure-denials 1)
+                              (.call (default-slice-residency-governor) record-spec-verify-deny!)
+                              (c-kont-batch-set-spec-ssm-capture bctx 0)
+                              (set! exec-ok? #f))
+                            (begin
+                              (set! gpu-started? #t)
+                              (let* ((logits-mode (if any-dense-logits? 3 1))
+                                     ;; Stage XV (ADR-0066): uniform `'exec-batch` algebraic effect dispatch
+                                     ;; (zero embedded `if sliced else if async else sync` branches).
+                                     (ran (perform-wave-exec!
+                                            model eng bctx deterministic-gemm logits-mode
+                                            'spec-verify await-fn)))
+                                (c-kont-batch-set-spec-ssm-capture bctx 0)
+                                (unless (fx= ran total-rows)
+                                  (set! exec-ok? #f))))))))
                     (if (not exec-ok?)
                       (if (and gpu-started? any-borrowed?) -2 -1)
                       (begin
@@ -396,7 +430,8 @@
                     (vector-set! scratches r #f)))
                 (for-each emmu-bitset-destroy! (vector-ref tmp-masks-vec r))
                 (vector-set! tmp-masks-vec r '())
-                (cl (fx+ r 1))))))))))
+                (cl (fx+ r 1))))))))))))
+      :fixnum))
 
 ;; Live serving adapter over `server-state` & `gen-req` vectors.
 (def (smp-exec-coalesced-spec-wave! (st : server-state)

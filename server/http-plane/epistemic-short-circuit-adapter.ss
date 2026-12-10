@@ -14,6 +14,8 @@
 (import :std/net/http/server
         :std/sync/atomic
         (only-in :std/sync/mutex-guard with-owned-mutex-wait)
+        (only-in :clan/poo/object .call)
+        :tao3k/kontinuum/runtime/residency/slice-residency-governor
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops +fnv32-offset+ fnv32-string)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/pipelines/objects
@@ -23,7 +25,8 @@
         :tao3k/kontinuum/server/http-plane/epistemic-wire-codec
         :tao3k/kontinuum/server/epistemic-plane/short-circuit-serving
         :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
-        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-pipeline)
+        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-pipeline
+        :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard)
 
 (export
   epistemic-string-hash-unboxed
@@ -135,7 +138,8 @@
          (kont (hash ("post_bandwidth_short_circuit" #t)
                      ("tier" "l0-short-circuit")
                      ("gpu_invoked" #f)
-                     ("dram_bytes_avoided" (al 'dram-bytes-avoided 20000000))
+                     ("dram_bytes_avoided"
+                      (al 'dram-bytes-avoided (slice-residency-avoided-dram-bytes 0 0)))
                      ("tlb_slot" (al 'slot -1))
                      ("graduated" (al 'graduated #f))
                      ("world_epoch" (al 'world-epoch 1))
@@ -213,12 +217,16 @@
               (wep  (al 'epoch cur-wep))
               (gen  (al 'generation 0)))
          (if (string? ans)
-           (let ((meta `((slot . ,slot)
-                         (graduated . #t)
-                         (dram-bytes-avoided . 20000000)
-                         (world-epoch . ,wep)
-                         (slab-generation . ,gen)
-                         (pipeline-stage . ,ostage))))
+           (let* ((avoided (slice-residency-avoided-dram-bytes 0 (string-length prompt-str)))
+                  (meta `((slot . ,slot)
+                          (graduated . #t)
+                          (dram-bytes-avoided . ,avoided)
+                          (world-epoch . ,wep)
+                          (slab-generation . ,gen)
+                          (pipeline-stage . ,ostage))))
+             ;; RT-165: Zero-GPU L0 relief is ALWAYS admissible & credited to ResidencyWaveGuard.
+             (residency-wave-guard-record-zero-gpu-save!)
+             (.call (default-slice-residency-governor) record-l0-relief-hit!)
              (values #t 'l0-short-circuit
                      (build-epistemic-short-circuit-openai-payload
                        req-id model-name is-chat? ans meta)
@@ -298,11 +306,14 @@
                       br phash chash cmask spec-ok? prompt-str seal-ep #f motif-id)))
         (if (and (eq? status 'l0-short-circuit) (string? ans))
           (let* ((cr (if (fixnum? created-s-opt) created-s-opt (now-epoch-s)))
+                 (avoided (slice-residency-avoided-dram-bytes 0 (string-length prompt-str)))
                  (wire-u8 (if stream?
                             (encode-epistemic-short-circuit-sse-u8
-                              req-id model-name is-chat? ans cr 20000000 slot #t wep gen)
+                              req-id model-name is-chat? ans cr avoided slot #t wep gen)
                             (encode-epistemic-short-circuit-json-u8
-                              req-id model-name is-chat? ans cr 20000000 slot #t wep gen))))
+                              req-id model-name is-chat? ans cr avoided slot #t wep gen))))
+            (residency-wave-guard-record-zero-gpu-save!)
+            (.call (default-slice-residency-governor) record-l0-relief-hit!)
             (values #t status wire-u8 slot wep gen))
           (values #f status #f -1 wep gen))))))
 
@@ -350,11 +361,14 @@
         0
         (let* ((wep (atomic-fxbox-ref (post-bandwidth-live-bridge-world-epoch-box br) (memory-order acquire)))
                (gen (atomic-fxbox-ref (post-bandwidth-live-bridge-cached-slab-gen-box br) (memory-order acquire)))
+               (avoided (slice-residency-avoided-dram-bytes 0 (string-length prompt-str)))
                (n   (if stream?
                       (encode-epistemic-short-circuit-sse-into!
-                        dst-u8 0 req-id model-name is-chat? ans created-s 20000000 0 #t wep gen)
+                        dst-u8 0 req-id model-name is-chat? ans created-s avoided 0 #t wep gen)
                       (encode-epistemic-short-circuit-json-into!
-                        dst-u8 0 req-id model-name is-chat? ans created-s 20000000 0 #t wep gen))))
+                        dst-u8 0 req-id model-name is-chat? ans created-s avoided 0 #t wep gen))))
+          (residency-wave-guard-record-zero-gpu-save!)
+          (.call (default-slice-residency-governor) record-l0-relief-hit!)
           (when (and enqueue-tx? (##fx> n 0))
             (still-byte-ring-try-enqueue-slice!
               (epistemic-serving-plane-tx-ring (post-bandwidth-live-bridge-serving-plane br))
@@ -391,22 +405,25 @@
 
 ;; Thread-safe registry for non-blocking Lane-B online symbolic fast-weight observers
 ;; fed by verified deterministic HTTP completions with captured triple-epoch fencing.
+;; RT-165: Lock-free SRFI-230 atomic-box publication eliminates unlocked box data race.
 (def %epistemic-lane-b-observers-mu (make-mutex 'epistemic-lane-b-observers))
-(def %epistemic-lane-b-observers    (box '()))
+(def %epistemic-lane-b-observers    (make-atomic-box '()))
 
 (def (register-epistemic-lane-b-observer! (id : :symbol) (fn : :procedure)) => :void
   (with-owned-mutex-wait %epistemic-lane-b-observers-mu
-    (set-box! %epistemic-lane-b-observers
-              (cons (cons id fn)
-                    (filter (lambda (p) (not (eq? (car p) id)))
-                            (unbox %epistemic-lane-b-observers)))))
+    (let ((cur (:- (atomic-box-ref %epistemic-lane-b-observers (memory-order acquire)) :list)))
+      (atomic-box-set! %epistemic-lane-b-observers
+                       (cons (cons id fn)
+                             (filter (lambda (p) (not (eq? (car p) id))) cur))
+                       (memory-order release))))
   (void))
 
 (def (unregister-epistemic-lane-b-observer! (id : :symbol)) => :void
   (with-owned-mutex-wait %epistemic-lane-b-observers-mu
-    (set-box! %epistemic-lane-b-observers
-              (filter (lambda (p) (not (eq? (car p) id)))
-                      (unbox %epistemic-lane-b-observers))))
+    (let ((cur (:- (atomic-box-ref %epistemic-lane-b-observers (memory-order acquire)) :list)))
+      (atomic-box-set! %epistemic-lane-b-observers
+                       (filter (lambda (p) (not (eq? (car p) id))) cur)
+                       (memory-order release))))
   (void))
 
 (def (%notify-epistemic-lane-b-observers! (prompt-str : :string)
@@ -416,14 +433,19 @@
                                           (start-pep : :fixnum)
                                           (start-rep : :fixnum)
                                           obj) => :void
-  (let ((obs (unbox %epistemic-lane-b-observers)))
-    (when (pair? obs)
-      (for-each
-        (lambda (p)
-          (with-catch
-            (lambda (_e) (void))
-            (lambda () ((cdr p) prompt-str final-text cone-mask start-wep start-pep start-rep obj))))
-        obs)))
+  ;; RT-165: Suppress non-essential Lane-B symbolic fast-weight allocation under
+  ;; hard/critical residency pressure or breaker OPEN (L0 short-circuit stays 100% open).
+  (let-values (((adm? plvl madm?) (slice-residency-live-state)))
+    (if (not (slice-residency-distill-admissible? adm? plvl madm?))
+      (.call (default-slice-residency-governor) record-distill-skip!)
+      (let ((obs (:- (atomic-box-ref %epistemic-lane-b-observers (memory-order acquire)) :list)))
+        (when (pair? obs)
+          (for-each
+            (lambda (p)
+              (with-catch
+                (lambda (_e) (void))
+                (lambda () ((cdr p) prompt-str final-text cone-mask start-wep start-pep start-rep obj))))
+            obs)))))
   (void))
 
 ;; Build a production L2 completion callback capturing `(start-world-epoch,

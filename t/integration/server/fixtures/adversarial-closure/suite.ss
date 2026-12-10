@@ -162,4 +162,11 @@
       (lean-proof "dev/proofs/lean/DispatchResidencyZeroLegacySafety.lean")
       (quint-spec "dev/proofs/quint/dispatch_residency_zero_legacy_spec.qnt")
       (case-file "t/integration/server/fixtures/adversarial-closure/cases/dispatch-residency-zero-legacy.ss")
-      (suite-export dispatch-residency-zero-legacy-test))))
+      (suite-export dispatch-residency-zero-legacy-test))
+    (fixture "slice-residency-zero-legacy"
+      (requirement "REQ-DELC-52")
+      (domain "residency/slice-residency-governor, scheduler-plane/residency-wave-guard, continuation-plane/layer-slice-continuation, kv-tiering-plane/kv-slice-worker, compute-plane/spec-verify, scheduler-plane/pareto-kdt-governor, scheduler-plane/scheduler-credit, http-plane/epistemic-short-circuit-adapter")
+      (lean-proof "dev/proofs/lean/SliceResidencyZeroLegacySafety.lean")
+      (quint-spec "dev/proofs/quint/slice_residency_zero_legacy_spec.qnt")
+      (case-file "t/integration/server/fixtures/adversarial-closure/cases/slice-residency-zero-legacy.ss")
+      (suite-export slice-residency-zero-legacy-test))))

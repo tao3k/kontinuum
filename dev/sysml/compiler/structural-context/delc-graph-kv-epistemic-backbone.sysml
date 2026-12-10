@@ -35,6 +35,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
     private import KontinuumDelcWaveHorizonGovernor::*;
     private import KontinuumDelcDispatchResidencyGovernor::*;
     private import KontinuumDelcUnifiedWaveCompiler::*;
+    private import KontinuumDelcSliceResidencyGovernor::*;
 
     calc def Audit {
         attribute epistemicCoreOk : Boolean =
@@ -89,6 +90,8 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             KontinuumDelcDispatchResidencyGovernor::Audit();
         attribute unifiedWaveCompilerOk : Boolean =
             KontinuumDelcUnifiedWaveCompiler::Audit();
+        attribute sliceResidencyGovernorOk : Boolean =
+            KontinuumDelcSliceResidencyGovernor::Audit();
 
         return passed : Boolean =
             epistemicCoreOk and
@@ -116,6 +119,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             postBandwidthZeroLegacyOk and
             waveHorizonGovernorOk and
             dispatchResidencyGovernorOk and
-            unifiedWaveCompilerOk;
+            unifiedWaveCompilerOk and
+            sliceResidencyGovernorOk;
     }
 }
