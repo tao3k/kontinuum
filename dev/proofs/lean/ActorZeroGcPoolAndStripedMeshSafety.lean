@@ -7,7 +7,7 @@
   `Delta-KV` Overlap (`dev/proofs/lean/ActorZeroGcPoolAndStripedMeshSafety.lean`).
 
   Grounds:
-    1. `server/actor-protocol/slab-buffer-pool.ss`  — Bounded lock-free `LFQueue`
+    1. `runtime/emmu-kv/features/slab-buffer-pool/pool.ss`  — Bounded lock-free `LFQueue`
        reusable slab pool + atomic one-shot release (`0 -> 1` CAS, no double-free,
        no aliasing, exact `[0..len)` slice ignoring stale tail bytes).
     2. `server/actor-protocol/ensemble-host.ss`     — Dual-plane mTLS: dedicated

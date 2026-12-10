@@ -3,16 +3,18 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Lock-Free Bounded Reusable KV-Slab Buffer Pool & Atomic One-Shot Lease
-;;; (`server/actor-protocol/slab-buffer-pool.ss`).
+;;; (`runtime/emmu-kv/features/slab-buffer-pool/pool.ss`).
 ;;;
 ;;; Eliminates 64 KiB GC heap allocation churn across Bit-31 raw KV-slab TX,
 ;;; RX, and disaggregated P/D staging (`LFQueue` + `AtomicFxBox`, zero mutexes).
-;;; Grounded in `dev/proofs/lean/ActorZeroGcPoolAndStripedMeshSafety.lean` (Thms 1-3, 8).
+;;; Grounded in `dev/proofs/lean/ActorZeroGcPoolAndStripedMeshSafety.lean`.
 
 (import :std/sync/atomic
-        :std/sync/concurrent)
+        :std/sync/concurrent
+        "./types.ss")
 
-(export slab-buffer-pool
+(export (import: "./types.ss")
+        slab-buffer-pool
         slab-buffer-pool?
         slab-buffer-pool-buf-bytes
         slab-buffer-pool-max-pooled
@@ -25,7 +27,8 @@
         new-slab-lease
         slab-lease-buf
         slab-lease-len
-        slab-lease-release!)
+        slab-lease-release!
+        make-slab-buffer-pool-iface)
 
 (defstruct slab-buffer-pool
   ((buf-bytes  :- :fixnum)
@@ -139,3 +142,32 @@
   (if (fx= (atomic-fxbox-swap! ls.claimed-b 1 (memory-order acquire-release)) 0)
     (slab-pool-release! ls.pool ls.buf)
     #f))
+
+(defstruct slab-buffer-pool-adapter () final: #t)
+
+(defmethod {create-pool slab-buffer-pool-adapter}
+  (lambda (_self buf-bytes max-pooled prewarm)
+    (make-slab-pool buf-bytes max-pooled prewarm: prewarm)))
+
+(defmethod {acquire! slab-buffer-pool-adapter}
+  (lambda (_self pool need-bytes exact?)
+    (slab-pool-acquire! pool need-bytes exact?: exact?)))
+
+(defmethod {release! slab-buffer-pool-adapter}
+  (lambda (_self pool buf)
+    (slab-pool-release! pool buf)))
+
+(defmethod {stats slab-buffer-pool-adapter}
+  (lambda (_self pool)
+    (slab-pool-stats pool)))
+
+(defmethod {create-lease slab-buffer-pool-adapter}
+  (lambda (_self pool buf len)
+    (new-slab-lease pool buf len)))
+
+(defmethod {release-lease! slab-buffer-pool-adapter}
+  (lambda (_self lease)
+    (slab-lease-release! lease)))
+
+(def (make-slab-buffer-pool-iface)
+  (SlabBufferPoolIface (make-slab-buffer-pool-adapter)))

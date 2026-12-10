@@ -26,11 +26,11 @@
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/server/actor-protocol/actor-dispatch-pool
-        :tao3k/kontinuum/server/actor-protocol/adaptive-actor-plan
+        :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-plan/plan
         :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types)
 
 (export
-  (import: :tao3k/kontinuum/server/actor-protocol/adaptive-actor-plan)
+  (import: :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-plan/plan)
   (struct-out adaptive-actor-shard)
   (struct-out adaptive-actor-supervisor)
   (struct-out adaptive-actor-future)

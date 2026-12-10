@@ -88,7 +88,8 @@
       +control-sync-governor
       +think-trap)
     (concurrency
-      +actor-coordination)
+      +actor-coordination
+      +adaptive-actor-plan)
     (thread-scheduler
       +actor-worker-pool)
     (fiber-scheduler)
@@ -120,7 +121,8 @@
       +spine-lda-wavefront
       +core-schedulers
       +elastic-wavefront-moe
-      +spine-migration)
+      +spine-migration
+      +spec-verify-lanes)
     (emmu-kv
       +kv-planner
       +strata-residency
@@ -137,7 +139,11 @@
       +mesh-emmu-feedback
       +packstore-integrity-guard
       +emmu-scope-runtime
-      +epistemic-mmu)
+      +epistemic-mmu
+      +subspace-head-bank
+      +branch-lease-lane
+      +slab-buffer-pool
+      +epoch-ledger)
     (recurrent-state)
     (inference-engine
       +execution-policy)

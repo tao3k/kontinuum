@@ -29,7 +29,7 @@
         :std/sync/threads
         (only-in :clan/poo/object .def .@)
         :tao3k/kontinuum/runtime/concurrency/control
-        :tao3k/kontinuum/server/actor-protocol/adaptive-actor-plan)
+        :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-plan/plan)
 
 (export
   proto:/kontinuum-plas-wavefront

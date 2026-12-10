@@ -21,12 +21,12 @@
         :tao3k/kontinuum/runtime/emmu-kv/shm-slab-engine
         :tao3k/kontinuum/runtime/emmu-kv/transport-single-flight
         :tao3k/kontinuum/runtime/emmu-kv/offheap-lane-planners
-        :tao3k/kontinuum/server/actor-protocol/adaptive-actor-plan
-        :tao3k/kontinuum/server/actor-protocol/branch-lease-lane
+        :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-plan/plan
+        :tao3k/kontinuum/runtime/emmu-kv/features/branch-lease-lane/lane
         :tao3k/kontinuum/server/actor-protocol/fast-rpc-codec
         :tao3k/kontinuum/server/actor-protocol/ensemble-host)
 
-(export (import: :tao3k/kontinuum/server/actor-protocol/branch-lease-lane)
+(export (import: :tao3k/kontinuum/runtime/emmu-kv/features/branch-lease-lane/lane)
         NativeDataPlaneLifecyclePolicy. adaptive-data-plane-max-workers
         +shm-state-free+ +shm-state-writing+ +shm-state-sealed+ +shm-state-retired+
         +shm-unpin-only+ +shm-unpin-retire+ +shm-unpin-recycle+

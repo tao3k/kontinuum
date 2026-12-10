@@ -2,18 +2,17 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Plane-3 Resident Bounded C11 ADR-0113 ARM64 I8MM Q6_K Head-Handle Bank &
-;;; Multi-Wave Stage-4 Wavefront Scorer (`ADR-0127`, `REQ-BANK-1,2,5`).
+;;; Resident Bounded ARM64 I8MM Q6_K Subspace Head-Handle Bank
+;;; (`runtime/emmu-kv/features/subspace-head-bank/bank.ss`).
 ;;;
 ;;; Key guarantees:
 ;;;   - Strict u32 tenant isolation (`[1, 4294967295]`, HTTP `403`, zero fallback).
-;;;   - Exclusive single-owner lease per resident C11 handle (`'idle <-> 'active`)
-;;;     preventing concurrent data races on mutable C11 scratch buffers
-;;;     (`tail_buf`, `q8_acts`, `q8_pairs`, `sparse_out`, `ref_ids`, `ref_scores`).
+;;;   - Exclusive single-owner lease per resident handle (`'idle <-> 'active`)
+;;;     preventing concurrent data races on mutable scratch buffers.
 ;;;   - `'opening` slot reservation keeps mutex hold times sub-microsecond:
-;;;     `open-fn` (`c-kont-e2e-head-open`) and `close-fn` (`c-kont-e2e-head-close`)
-;;;     ALWAYS execute outside `bank.mu`, while `opened == active + idle + closed`
-;;;     and `active + opening + idle <= max_slots` hold at every quiescent instant.
+;;;     `open-fn` and `close-fn` ALWAYS execute outside `bank.mu`, while
+;;;     `opened == active + idle + closed` and `active + opening + idle <= max_slots`
+;;;     hold at every quiescent instant.
 ;;;   - Double-release-proof leases (`released?` box + monotonic slot `gen`).
 ;;;   - Graceful drain closes all idle slots immediately and closes active handles
 ;;;     on release, guaranteeing `opened == closed` (`leaked_handles == 0`).
@@ -22,9 +21,11 @@
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
         :tao3k/kontinuum/runtime/residency/microkernel-serving-governor
         :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy
-        :tao3k/kontinuum/runtime/residency/head-bank-budget-policy)
+        :tao3k/kontinuum/runtime/residency/head-bank-budget-policy
+        "./types.ss")
 
-(export (struct-out i8mm-head-slot)
+(export (import: "./types.ss")
+        (struct-out i8mm-head-slot)
         (struct-out i8mm-head-lease)
         (struct-out i8mm-head-bank)
         new-i8mm-head-bank
@@ -80,7 +81,7 @@
   (set! s.last-used-ms 0)
   (set! s.use-count 0))
 
-;; Create a bounded resident C11 ADR-0113 Q6_K head-handle bank.
+;; Create a bounded resident Q6_K subspace head-handle bank.
 (def (new-i8mm-head-bank max-slots: (max-slots +head-bank-default-max-slots+)
                          idle-ttl-ms: (idle-ttl-ms +head-bank-default-idle-ttl-ms+)
                          open-fn: (open-fn #f)
@@ -206,8 +207,8 @@
 ;; Acquire an exclusive single-owner lease for `(tenant-u32, vocab-size, hidden-dim)`
 ;; covering at least `(req-reqs, req-cands)`. On cold miss, opens a handle sized to
 ;; `(alloc-max-reqs, alloc-max-cands)`. When `budget-bytes:` is a non-negative exact
-;; integer (`ADR-0128`), atomically evicts the fewest oldest idle LRU victims needed
-;; so `active + opening + idle + incoming <= budget-bytes`, closing detached handles
+;; integer, atomically evicts the fewest oldest idle LRU victims needed so
+;; `active + opening + idle + incoming <= budget-bytes`, closing detached handles
 ;; strictly outside `bank.mu`.
 ;; Returns `(values #t 200 lease)` or `(values #f http-code error-string)`.
 (def (i8mm-head-bank-acquire! (bk : i8mm-head-bank)
@@ -336,7 +337,7 @@
                              (%reset-slot! s)))
                          (set! bk.open-errors (fx+ bk.open-errors 1))
                          (set! bk.reject-503 (fx+ bk.reject-503 1))))
-                     (values #f 503 "adr0113-head-open-failed"))
+                     (values #f 503 "subspace-head-open-failed"))
                    (let ((res
                            (%with-bank-lock bk
                              (lambda ()
@@ -369,7 +370,7 @@
                          (values #f 503 "head-bank-draining")))))))))))))))
 
 ;; Idempotently release an exclusive lease (`#t` on first release, `#f` on duplicate).
-;; If bank is draining, closes the C11 handle outside `bank.mu` immediately.
+;; If bank is draining, closes the handle outside `bank.mu` immediately.
 (def (i8mm-head-bank-release! (bk : i8mm-head-bank) (lease : i8mm-head-lease))
   (let* ((now ((i8mm-head-bank-clock-fn bk)))
          (close-h

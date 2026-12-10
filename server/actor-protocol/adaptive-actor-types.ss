@@ -20,7 +20,7 @@
         :gerbil/runtime/util
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/server/actor-protocol/actor-dispatch-pool
-        :tao3k/kontinuum/server/actor-protocol/adaptive-actor-plan)
+        :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-plan/plan)
 
 (export
   (struct-out unchecked: #t adaptive-actor-shard)

@@ -2,49 +2,51 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Per-Lane Zero-Allocation Scratch Pool, Pass-1 DFA/Bitset Pruning, and
-;;; Pass-3 Keyed Host Verification Helpers (`server/compute-plane/spec-verify-lanes.ss`,
-;;; split from `server/compute-plane/spec-verify.ss`).
+;;; Per-Lane Zero-Allocation Scratch Pool, DFA/Bitset Pruning, and
+;;; Keyed Host Verification Helpers
+;;; (`runtime/decode/features/spec-verify-lanes/lanes.ss`).
 
-(import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :tao3k/kontinuum/runtime/concurrency/atomic
+(import :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
+        :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/thread-scheduler/actor-worker-pool
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
         (only-in :tao3k/kontinuum/models/oracles/spec-batch-oracles
                  oracle-spec-mask-resolve)
-        :tao3k/kontinuum/runtime/decode/features/sampler-config/engine)
+        :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
+        "./types.ss")
 
-(export smp-spec-resolve-mask-outcome
-        *smp-spec-verify-waves*
-        *smp-spec-empty-bids*
-        *smp-spec-empty-bvals*
-        smp-parallel-spec-verify-waves-count
-        smp-spec-verify-reset-metrics!
+(export (import: "./types.ss")
+        spec-verify-resolve-mask-outcome
+        *spec-verify-waves*
+        *spec-empty-bids*
+        *spec-empty-bvals*
+        parallel-spec-verify-waves-count
+        spec-verify-reset-metrics!
         %ensure-spec-lanes!
         %adopt-committed-fork!
         %fill-newest-first-hist!
         %pass1-prune-desc!
-        %pass3-verify-desc!)
+        %pass3-verify-desc!
+        make-spec-verify-lanes-iface)
 
-;; Unified 4-state speculative mask resolution rule (ADR-0051) sharing the
-;; single canonical decision function `oracle-spec-mask-resolve` with C11
-;; `csrc/core/spec_batch.c` Pass 1:
+;; Unified 4-state speculative mask resolution rule sharing the canonical
+;; decision function `oracle-spec-mask-resolve` with `csrc/core/spec_batch.c`:
 ;;   - `'unconstrained`: no DFA and no base mask
-;;   - `'mask-failed`:   active DFA enabled yet lookup/state/tok/OOM failed (fail-closed!)
+;;   - `'mask-failed`:   active DFA enabled yet lookup/state/tok/OOM failed (fail-closed)
 ;;   - `'unsat`:         effective mask allows 0 tokens (`popcount == 0`)
 ;;   - `'ready`:         effective mask allows >= 1 token
-(def smp-spec-resolve-mask-outcome oracle-spec-mask-resolve)
+(def spec-verify-resolve-mask-outcome oracle-spec-mask-resolve)
 
-(def *smp-spec-verify-waves* (make-fx-counter 0))
-(def *smp-spec-empty-bids* (make-s32vector 0 0))
-(def *smp-spec-empty-bvals* (make-f64vector 0 0.0))
+(def *spec-verify-waves* (make-fx-counter 0))
+(def *spec-empty-bids* (make-s32vector 0 0))
+(def *spec-empty-bvals* (make-f64vector 0 0.0))
 
-(def (smp-parallel-spec-verify-waves-count) => :fixnum
-  (fx-counter-ref *smp-spec-verify-waves*))
+(def (parallel-spec-verify-waves-count) => :fixnum
+  (fx-counter-ref *spec-verify-waves*))
 
-(def (smp-spec-verify-reset-metrics!) => :void
-  (fx-counter-set! *smp-spec-verify-waves* 0))
+(def (spec-verify-reset-metrics!) => :void
+  (fx-counter-set! *spec-verify-waves* 0))
 
 ;; Per-lane zero-allocation scratch:
 ;; `#(step-hist-s32-512 fp64-6 meta-f64-2 top-ids-20 top-lps-20)`.
@@ -123,8 +125,7 @@
          (w          (fxmin w0 max-seq-w))
          (rmasks     (make-vector (fx+ w 1) #f))
          (tmps       '()))
-    ;; Unified 4-state root mask resolution (ADR-0051, matches `spec_batch.c:128-150`):
-    ;; active DFA MUST NEVER silently fall back to unconstrained `base-m`!
+    ;; Unified 4-state root mask resolution: active DFA must never fall back to `base-m`.
     (let* ((dfa-bs   (if (and dfa tok (fx>= cur-s 0))
                        (emmu-dfa-get-state-mask dfa tok V cur-s)
                        #f))
@@ -145,7 +146,7 @@
                       ((and dfa base-m inter) (if inter-nonempty? 1 0))
                       (m0 (emmu-bitset-has-any? m0))
                       (else 0)))
-           (outcome0 (smp-spec-resolve-mask-outcome
+           (outcome0 (spec-verify-resolve-mask-outcome
                        (not (not dfa)) (not (not dfa-bs))
                        (not (not base-m)) (not (not inter))
                        pop0)))
@@ -194,16 +195,14 @@
                                            ((and dbs base-m inter1) (if inter1-nonempty? 1 0))
                                            (mj1 (emmu-bitset-has-any? mj1))
                                            (else 0)))
-                                  (out1   (smp-spec-resolve-mask-outcome
+                                  (out1   (spec-verify-resolve-mask-outcome
                                             #t (not (not dbs))
                                             (not (not base-m)) (not (not inter1))
                                             pop1)))
                              (cond
-                              ;; Fail closed on OOM bitset_create (matches `if (!inter) goto fail;`)
                               ((and dbs base-m (not inter1))
                                (fx-counter-set! pass1-failed 1)
                                j)
-                              ;; Fail closed: prune speculative step on mask lookup failure or unsat
                               ((or (eq? out1 'mask-failed) (eq? out1 'unsat))
                                j)
                               (else
@@ -252,8 +251,8 @@
          (top-k      (if (and use-samp? sp) (sampling-params-top-k sp) 0))
          (seed       (if (and use-samp? sp) (sampling-params-seed sp) 0))
          (blen       (if (and use-samp? sp) (sampling-params-bias-len sp) 0))
-         (bids       (if (and use-samp? sp (fx> blen 0)) (sampling-params-bias-ids sp) *smp-spec-empty-bids*))
-         (bvals      (if (and use-samp? sp (fx> blen 0)) (sampling-params-bias-vals sp) *smp-spec-empty-bvals*))
+         (bids       (if (and use-samp? sp (fx> blen 0)) (sampling-params-bias-ids sp) *spec-empty-bids*))
+         (bvals      (if (and use-samp? sp (fx> blen 0)) (sampling-params-bias-vals sp) *spec-empty-bvals*))
          (base       (fx* r-idx out-stride)))
     (when (and use-samp? sp)
       (f64vector-set! fp64-buf 0 (sampling-params-temperature sp))
@@ -304,3 +303,27 @@
                    (lp (fx+ i 1))))))))
       (u32vector-set! out-cnts r-idx accepted))))
 
+(defstruct spec-verify-lanes-adapter () final: #t)
+
+(defmethod {resolve-mask-outcome spec-verify-lanes-adapter}
+  (lambda (_self has-dfa? has-dfa-bs? has-base-m? has-inter? popcount)
+    (spec-verify-resolve-mask-outcome has-dfa? has-dfa-bs? has-base-m? has-inter? popcount)))
+
+(defmethod {waves-count spec-verify-lanes-adapter}
+  (lambda (_self)
+    (parallel-spec-verify-waves-count)))
+
+(defmethod {reset-metrics! spec-verify-lanes-adapter}
+  (lambda (_self)
+    (spec-verify-reset-metrics!)))
+
+(defmethod {ensure-lanes! spec-verify-lanes-adapter}
+  (lambda (_self n)
+    (%ensure-spec-lanes! n)))
+
+(defmethod {fill-newest-first-hist! spec-verify-lanes-adapter}
+  (lambda (_self step-hist out-toks base step-i rev-hist)
+    (%fill-newest-first-hist! step-hist out-toks base step-i rev-hist)))
+
+(def (make-spec-verify-lanes-iface)
+  (SpecVerifyLanesIface (make-spec-verify-lanes-adapter)))

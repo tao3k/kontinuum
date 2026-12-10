@@ -22,7 +22,7 @@
         :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u8-put-u16-be! u8-ref-u16-be u8-put-u32-be! u8-ref-u32-be)
-        :tao3k/kontinuum/server/actor-protocol/slab-buffer-pool)
+        :tao3k/kontinuum/runtime/emmu-kv/features/slab-buffer-pool/pool)
 
 (export max-wire-frame-bytes
         +wire-fast-rpc-flag+

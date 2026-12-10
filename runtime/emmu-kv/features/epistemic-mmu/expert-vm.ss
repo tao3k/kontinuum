@@ -3,23 +3,23 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; EMMU Demand-Paged Zero-Copy mmap Expert VM Governor & Gerbil-POO
-;;; Hardware-Adaptive Unified-Memory Residency Policy (`REQ-EMMU-17..18`):
+;;; Hardware-Adaptive Unified-Memory Residency Policy
+;;; (`runtime/emmu-kv/features/epistemic-mmu/expert-vm.ss`):
 ;;;   - Dynamically queries real host RAM (`sysctl hw.memsize`) & OS page size
-;;;     (zero hardcoded 32 GiB or 16 KiB magic numbers, Rule 4a).
+;;;     with zero hardcoded memory or page-size constants.
 ;;;   - Derives safe pinned shared-backbone + hot Zipf expert budgets purely from
-;;;     `ModelProfile.` POO slots so `Qwen4-35B-A3B` (29.84 GiB disk) and
-;;;     `Gemma-4-26B-A4B` (13.45 GiB disk) fit and even co-reside inside a
-;;;     32 GiB Unified-Memory host without OS swap thrashing!
+;;;     `ModelProfile.` POO slots so large MoE models fit and co-reside inside
+;;;     Unified-Memory hosts without OS swap thrashing.
 ;;;   - Exposes zero-copy mmap shard attachment, Plane-B `moe_routing_sketch`
-;;;     predictive `F_RDADVISE` / `MADV_WILLNEED` prefetch, tri-domain QSBR
-;;;     inward-aligned `MADV_DONTNEED` eviction, and kernel `mincore()` auditing.
+;;;     predictive prefetch, tri-domain QSBR inward-aligned eviction, and kernel
+;;;     `mincore()` residency auditing.
 
 (import :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
         :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
         :tao3k/kontinuum/std/algorithms/residency-vm
         (only-in :clan/poo/object .o .@ .call .has?)
         (only-in :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime host-hw-ram-mb host-process-rss-kb)
-        :tao3k/kontinuum/runtime/emmu-kv/features/epistemic-mmu/arena)
+        "./arena.ss")
 
 (export EmmuMemoryResidencyPolicy.
         (struct-out emmu-residency-plan)
@@ -122,7 +122,7 @@
   (let ((proto (or policy-override EmmuMemoryResidencyPolicy.)))
     (.call proto .plan prof host-ram-bytes)))
 
-;; --- Typed True-SMP Expert VM Governor Wrappers (`REQ-EMMU-17`) ---
+;; --- Typed Concurrent Expert VM Governor Wrappers ---
 
 (defstruct emmu-expert-vm
   ((ptr           : :t)

@@ -546,7 +546,31 @@ package 'Kontinuum' {
     }
 
     requirement <'REQ-EMMU-KV-EPISTEMIC-MMU-SINGLE-AUTHORITY'> 'singleAuthorityEmmuKvEpistemicMmuContract' : 'KontinuumInvariant' {
-        doc /* `runtime/emmu-kv/features/epistemic-mmu/` (`types.ss`, `arena.ss`, `frame.ss`, `policy.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(emmu-kv +epistemic-mmu)` (`EpistemicMmuIface`, `EmmuKvEpistemicMmuFeatureContract`) is the sole authoritative runtime owner for unified hybrid EMMU state arenas, columnar Super32 interval pruner and interop frames, and composable POO model memory policies with strict `RUNTIME_IMPORTS_SERVER = 0`. Callers import directly from the runtime feature with zero server forwarding shim. */
+        doc /* `runtime/emmu-kv/features/epistemic-mmu/` (`types.ss`, `arena.ss`, `frame.ss`, `policy.ss`, `cst.ss`, `expert-vm.ss`, `coordinator.ss`, `agent-protocol.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(emmu-kv +epistemic-mmu)` (`EpistemicMmuIface`, `EpistemicMmuWorkflowIface`, `EmmuKvEpistemicMmuFeatureContract`) is the sole authoritative runtime owner for unified hybrid EMMU state arenas, columnar Super32 interval pruner and interop frames, composable POO model memory policies, Split-Merkle CST differ and BPE token-span cache, demand-paged expert residency VM, Tier-3 PackStore session coordinator, and versioned agent protocol boundary with strict `RUNTIME_IMPORTS_SERVER = 0`. Callers import directly from the runtime feature with zero server forwarding shim. */
+    }
+
+    requirement <'REQ-EMMU-KV-SUBSPACE-HEAD-BANK-SINGLE-AUTHORITY'> 'singleAuthorityEmmuKvSubspaceHeadBankContract' : 'KontinuumInvariant' {
+        doc /* `runtime/emmu-kv/features/subspace-head-bank/` (`types.ss`, `bank.ss`, `scorer.ss`, `governor.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(emmu-kv +subspace-head-bank)` (`SubspaceHeadBankIface`, `EmmuKvSubspaceHeadBankFeatureContract`) is the sole authoritative runtime owner for bounded resident Q6_K subspace head-handle leasing, sparse CEGAR wavefront scoring, live UMA byte-budget governance, and cold-vs-warm amortization profiling with strict `RUNTIME_IMPORTS_SERVER = 0`. Callers import directly from the runtime feature with zero server forwarding shim. */
+    }
+
+    requirement <'REQ-DECODE-SPEC-VERIFY-LANES-SINGLE-AUTHORITY'> 'singleAuthorityDecodeSpecVerifyLanesContract' : 'KontinuumInvariant' {
+        doc /* `runtime/decode/features/spec-verify-lanes/` (`types.ss`, `lanes.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(decode +spec-verify-lanes)` (`SpecVerifyLanesIface`, `DecodeSpecVerifyLanesFeatureContract`) is the sole authoritative runtime owner for per-lane zero-allocation speculative verification scratch pools, four-state DFA/bitset pruning, and keyed host verification helpers with strict `RUNTIME_IMPORTS_SERVER = 0`. Callers import directly from the runtime feature with zero server forwarding shim. */
+    }
+
+    requirement <'REQ-EMMU-KV-BRANCH-LEASE-LANE-SINGLE-AUTHORITY'> 'singleAuthorityEmmuKvBranchLeaseLaneContract' : 'KontinuumInvariant' {
+        doc /* `runtime/emmu-kv/features/branch-lease-lane/` (`types.ss`, `lane.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(emmu-kv +branch-lease-lane)` (`BranchLeaseLaneIface`, `EmmuKvBranchLeaseLaneFeatureContract`) is the sole authoritative runtime owner for bi-temporal causal Merkle KV-prefix helpers and the wait-free 128B-isolated drain-before-destroy branch lease table with strict `RUNTIME_IMPORTS_SERVER = 0`. Callers import directly from the runtime feature with zero server forwarding shim. */
+    }
+
+    requirement <'REQ-EMMU-KV-SLAB-BUFFER-POOL-SINGLE-AUTHORITY'> 'singleAuthorityEmmuKvSlabBufferPoolContract' : 'KontinuumInvariant' {
+        doc /* `runtime/emmu-kv/features/slab-buffer-pool/` (`types.ss`, `pool.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(emmu-kv +slab-buffer-pool)` (`SlabBufferPoolIface`, `EmmuKvSlabBufferPoolFeatureContract`) is the sole authoritative runtime owner for the lock-free bounded reusable KV-slab buffer pool and atomic one-shot release lease with strict `RUNTIME_IMPORTS_SERVER = 0`. Callers import directly from the runtime feature with zero server forwarding shim. */
+    }
+
+    requirement <'REQ-EMMU-KV-EPOCH-LEDGER-SINGLE-AUTHORITY'> 'singleAuthorityEmmuKvEpochLedgerContract' : 'KontinuumInvariant' {
+        doc /* `runtime/emmu-kv/features/epoch-ledger/` (`types.ss`, `ledger.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(emmu-kv +epoch-ledger)` (`EpochLedgerIface`, `EmmuKvEpochLedgerFeatureContract`) is the sole authoritative runtime owner for the crash-safe POSIX atomic monotonic coordinator epoch ledger with strict `RUNTIME_IMPORTS_SERVER = 0`. Callers import directly from the runtime feature with zero server forwarding shim. */
+    }
+
+    requirement <'REQ-CONCURRENCY-ADAPTIVE-ACTOR-PLAN-SINGLE-AUTHORITY'> 'singleAuthorityConcurrencyAdaptiveActorPlanContract' : 'KontinuumInvariant' {
+        doc /* `runtime/concurrency/features/adaptive-actor-plan/` (`types.ss`, `plan.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(concurrency +adaptive-actor-plan)` (`AdaptiveActorPlanIface`, `ConcurrencyAdaptiveActorPlanFeatureContract`) is the sole authoritative runtime owner for hardware-adaptive supervised actor sizing, policy prototypes, sealed plan value structs, and 128B still telemetry collection with strict `RUNTIME_IMPORTS_SERVER = 0`. Callers import directly from the runtime feature with zero server forwarding shim. */
     }
 
     part 'placements' {

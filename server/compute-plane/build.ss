@@ -14,7 +14,6 @@
         "batch-prep-lanes"
         "batch-prep"
         "quant-dispatch"
-        "spec-verify-lanes"
         "spec-verify"
         "kernel-staging"
         "device-stratum-actuator"

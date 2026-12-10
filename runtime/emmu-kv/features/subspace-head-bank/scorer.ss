@@ -2,28 +2,23 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Plane-3 Resident Sparse Q6_K CEGAR Step & Stage-4 Wavefront Scorer
-;;; (`server/delta-strata/subspace-head-scorer.ss`, ADR-0129 / REQ-TAIL-3).
-;;;
-;;; Extracted from `server/delta-strata/subspace-head-bank.ss` (slimming the
-;;; core slot/lease bank from 771L down to ~535L with zero circular imports)
-;;; and extended with optional `budget-bytes:` passthrough so per-wave scorers
-;;; directly honor `ADR-0128` dynamic byte budgets.
+;;; Resident Sparse Q6_K CEGAR Step & Wavefront Scorer
+;;; (`runtime/emmu-kv/features/subspace-head-bank/scorer.ss`).
 
 (import :std/sync/atomic
         :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
         :tao3k/kontinuum/runtime/residency/microkernel-serving-governor
         :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy
-        :tao3k/kontinuum/server/delta-strata/subspace-head-bank)
+        "./bank.ss")
 
-(export run-resident-adr0113-sparse-q6k-cegar-step!
-        make-resident-adr0113-wavefront-scorer)
+(export run-resident-sparse-q6k-cegar-step!
+        make-resident-wavefront-scorer)
 
 (def (%with-scorer-bank-lock (bk : i8mm-head-bank) thunk)
   (with-owned-mutex-wait (i8mm-head-bank-mu bk) (thunk)))
 
-(def (run-resident-adr0113-sparse-q6k-cegar-step!
+(def (run-resident-sparse-q6k-cegar-step!
        (bk : i8mm-head-bank)
        (vocab-size : :fixnum)
        (hidden-dim : :fixnum)
@@ -59,7 +54,7 @@
       (%with-scorer-bank-lock bk
         (lambda ()
           (i8mm-head-bank-reject-400-set! bk (fx+ (i8mm-head-bank-reject-400 bk) 1))))
-      (values #f 400 "invalid-resident-adr0113-params"))
+      (values #f 400 "invalid-resident-subspace-head-params"))
      (else
       (let-values (((aok? acode lease-or-err)
                     (i8mm-head-bank-acquire!
@@ -88,7 +83,7 @@
                             cfg softcap t1-ids t1-s t2-s dmask f64-3 u32-4)))
                   (i8mm-head-bank-release! bk lease-or-err)
                   (if (not (= rc 0))
-                    (values #f 422 (hash ("error" "adr0113-proj-sparse-failed") ("rc" rc)))
+                    (values #f 422 (hash ("error" "subspace-head-proj-sparse-failed") ("rc" rc)))
                     (let ((merged-info
                             (if (and (u32vector? ver-ids) (f32vector? ver-s)
                                      (fx= (u32vector-length ver-ids) n-reqs)
@@ -150,11 +145,11 @@
             ((= (u32vector-ref v i) tid) i)
             (else (lp (fx+ i 1)))))))
 
-;; Builds a per-wave Stage-4 `(score-fn tid staged-h)` backed by the persistent
-;; resident `i8mm-head-bank`, amortizing `kont_substrate_e2e_head_open` across waves
-;; and honoring optional `budget-bytes:` (`ADR-0128`).
+;; Builds a per-wave `(score-fn tid staged-h)` backed by the persistent
+;; resident `i8mm-head-bank`, amortizing handle opens across waves and
+;; honoring optional `budget-bytes:`.
 ;; Returns `(values #t 200 score-fn stats-fn)` or `(values #f code error-reason)`.
-(def (make-resident-adr0113-wavefront-scorer
+(def (make-resident-wavefront-scorer
        (bk : i8mm-head-bank)
        (vocab-size : :fixnum)
        (hidden-dim : :fixnum)
@@ -183,7 +178,7 @@
         (values #f 400 "invalid-head-bank-budget-bytes"))
        (else
         (let* ((eff-k    (fxmax 1 (fxmin k-top cc)))
-               (mu       (make-mutex 'resident-adr0113-scorer))
+               (mu       (make-mutex 'resident-subspace-head-scorer))
                (doms     (u32vector tenant-u32))
                (cached   (make-atomic-box #f))
                (c11-cnt  (make-atomic-fxbox 0))
@@ -199,7 +194,7 @@
                             (atomic-box-set! last-err "non-finite-or-empty-staged-hidden" (memory-order release))
                             #f)
                           (let-values (((ok? code rep)
-                                        (run-resident-adr0113-sparse-q6k-cegar-step!
+                                        (run-resident-sparse-q6k-cegar-step!
                                           bk vocab-size hidden-dim y-f32 doms cand-ids-u32
                                           1 1 tenant-u32
                                           k-top: eff-k margin-tau-milli: marg-tau
@@ -243,7 +238,7 @@
             (let ((snap (%ensure-eval! staged-h)))
               (atomic-fxbox-fetch-add! tok-cnt 1 (memory-order relaxed))
               (if (not snap)
-                (error "resident-adr0113-wavefront-scorer-failed"
+                (error "resident-subspace-wavefront-scorer-failed"
                        (atomic-box-ref last-err (memory-order acquire)))
                 (let ((fid (hash-get snap "final_top1_id"))
                       (fsc (hash-get snap "final_top1_score"))

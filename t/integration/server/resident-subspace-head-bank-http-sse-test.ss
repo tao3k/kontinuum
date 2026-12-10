@@ -22,8 +22,8 @@
         :tao3k/kontinuum/server/delta-strata/epistemic-microkernel
         :tao3k/kontinuum/server/delta-strata/async-microkernel-wave
         :tao3k/kontinuum/server/delta-strata/microkernel-serving
-        :tao3k/kontinuum/server/delta-strata/subspace-head-bank
-        :tao3k/kontinuum/server/delta-strata/subspace-head-scorer
+        :tao3k/kontinuum/runtime/emmu-kv/features/subspace-head-bank/bank
+        :tao3k/kontinuum/runtime/emmu-kv/features/subspace-head-bank/scorer
         :tao3k/kontinuum/server/delta-strata/unified-http-listener)
 
 (export resident-subspace-head-bank-http-sse-test)
@@ -325,7 +325,7 @@
                          (h-out  (make-f32vector 12 -1.0))
                          (s0-sig (%f32-seal s0)))
                     (let-values (((mok mc sfn stfn)
-                                  (make-resident-adr0113-wavefront-scorer
+                                  (make-resident-wavefront-scorer
                                     hbk 2048 256 cvec +dom-a+
                                     k-top: 2
                                     margin-tau-milli: (if exact? 250 0)
@@ -427,7 +427,7 @@
                                               (i8mm-head-bank-release! hbk lease-or-err)
                                               ;; Also run full live C11 projection path
                                               (let-values (((rok rc _rep)
-                                                            (run-resident-adr0113-sparse-q6k-cegar-step!
+                                                            (run-resident-sparse-q6k-cegar-step!
                                                               hbk 512 256 y-f32 doms cands 1 1 dom k-top: 2)))
                                                 (cond
                                                  (rok (atomic-fxbox-fetch-add! ok-cnt 1 (memory-order relaxed)))

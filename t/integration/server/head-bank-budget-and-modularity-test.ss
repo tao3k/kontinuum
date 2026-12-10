@@ -17,8 +17,8 @@
         :tao3k/kontinuum/server/delta-strata/epistemic-microkernel
         :tao3k/kontinuum/server/delta-strata/async-microkernel-wave
         :tao3k/kontinuum/server/delta-strata/microkernel-serving
-        :tao3k/kontinuum/server/delta-strata/subspace-head-bank
-        :tao3k/kontinuum/server/delta-strata/subspace-head-bank-governor
+        :tao3k/kontinuum/runtime/emmu-kv/features/subspace-head-bank/bank
+        :tao3k/kontinuum/runtime/emmu-kv/features/subspace-head-bank/governor
         :tao3k/kontinuum/server/delta-strata/unified-http-listener)
 
 (export head-bank-budget-and-modularity-test)

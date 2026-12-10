@@ -29,7 +29,7 @@
         :tao3k/kontinuum/server/kv-tiering-plane/lineage-pool
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/runtime/emmu-kv/features/epistemic-mmu/frame
-        :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-coordinator
+        :tao3k/kontinuum/runtime/emmu-kv/features/epistemic-mmu/coordinator
         :tao3k/kontinuum/server/actor-protocol/ensemble-peer-tx
         :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline
         :tao3k/kontinuum/server/actor-protocol/mcone-hole-actor

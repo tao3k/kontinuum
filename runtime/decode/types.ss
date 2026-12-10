@@ -110,6 +110,7 @@
         spine-lda-wavefront:       [Object optional: #t]
         core-schedulers:           [Object optional: #t]
         elastic-wavefront-moe:     [Object optional: #t]
-        spine-migration:           [Object optional: #t])
+        spine-migration:           [Object optional: #t]
+        spec-verify-lanes:         [Object optional: #t])
        identity: 'decode-engine/scope
        sealed: #t))

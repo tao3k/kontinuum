@@ -10,6 +10,7 @@
 
 (export
   (interface-out EpistemicMmuIface)
+  (interface-out EpistemicMmuWorkflowIface)
   EmmuKvEpistemicMmuFeatureContract)
 
 (interface EpistemicMmuIface
@@ -27,6 +28,15 @@
   (sexp->frame sexp)
   (resolve-policy-proto prof)
   (project-model-policy prof policy-override))
+
+(interface EpistemicMmuWorkflowIface
+  (cst-from-plain-text domain-tag chunks toks-per-chunk)
+  (cst-diff-and-plan old-root new-root)
+  (plan-host-residency prof host-ram-bytes policy-override)
+  (agent-id-valid? s)
+  (agent-request-valid? req)
+  (agent-request->sexp req)
+  (sexp->agent-request sx))
 
 (def EmmuKvEpistemicMmuFeatureContract
   (make-feature-scope-contract

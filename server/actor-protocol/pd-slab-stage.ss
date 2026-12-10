@@ -21,7 +21,7 @@
 (import :std/sync/atomic
         :std/sync/completion
         :std/sync/concurrent
-        :tao3k/kontinuum/server/actor-protocol/slab-buffer-pool)
+        :tao3k/kontinuum/runtime/emmu-kv/features/slab-buffer-pool/pool)
 
 (export pd-slab-stage-bind-pool!
         pd-slab-stage-bind-release-hook!

@@ -41,7 +41,7 @@
         :tao3k/kontinuum/server/scheduler-plane/scheduler-credit
         :tao3k/kontinuum/server/scheduler-plane/scheduler-core
         :tao3k/kontinuum/server/http-plane/metrics-routes
-        :tao3k/kontinuum/server/actor-protocol/slab-buffer-pool
+        :tao3k/kontinuum/runtime/emmu-kv/features/slab-buffer-pool/pool
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/shm-slab-lane
         :tao3k/kontinuum/server/actor-protocol/expert-mesh-directory

@@ -5,7 +5,7 @@
 ;;; Scheme-Owned Persistent-Pool True-SMP Coalesced Speculative Co-Execution
 ;;; & Cooperative Async Verification Engine (`server/compute-plane/spec-verify.ss`).
 ;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t` types.
-;;; Re-exports Pass-1/Pass-3 lane helpers from `server/compute-plane/spec-verify-lanes.ss`.
+;;; Re-exports lane helpers from `runtime/decode/features/spec-verify-lanes/lanes.ss`.
 
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :tao3k/kontinuum/runtime/concurrency/atomic
@@ -18,7 +18,7 @@
         :tao3k/kontinuum/server/compute-plane/worker-executor
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
         :tao3k/kontinuum/server/compute-plane/batch-prep
-        :tao3k/kontinuum/server/compute-plane/spec-verify-lanes
+        :tao3k/kontinuum/runtime/decode/features/spec-verify-lanes/lanes
         :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
         :tao3k/kontinuum/server/scheduler-plane/serve-types)
 
@@ -30,6 +30,10 @@
         smp-spec-verify-pressure-denials-count
         smp-spec-verify-reset-pressure-denials!
         smp-spec-verify-reset-metrics!)
+
+(def smp-spec-resolve-mask-outcome spec-verify-resolve-mask-outcome)
+(def smp-parallel-spec-verify-waves-count parallel-spec-verify-waves-count)
+(def smp-spec-verify-reset-metrics! spec-verify-reset-metrics!)
 
 (def %spec-verify-pressure-denials (make-fx-counter 0))
 
@@ -280,7 +284,7 @@
                                           (lp3 (fx+ r 1))))))
                                   sv-min w3)))
                           (when ran-p3?
-                            (fx-counter-add! *smp-spec-verify-waves* 1)))
+                            (fx-counter-add! *spec-verify-waves* 1)))
                         ;; Commit each request's accepted COW prefix + sparse/dense SSM snapshot.
                         (let ((commit-ok? #t)
                               (any-committed? #f)
@@ -545,7 +549,7 @@
                                      (vector-ref r-logits i) vocab-size
                                      (vector-ref r-masks i) step-hist hlen
                                      fp64-buf top-k seed (fx+ base-st i) top-n
-                                     *smp-spec-empty-bids* *smp-spec-empty-bvals* 0
+                                     *spec-empty-bids* *spec-empty-bvals* 0
                                      meta-buf tids-buf tlps-buf)))
                          (s32vector-set! out-toks slot y-i)
                          (f64vector-set! out-chosen-lps slot (f64vector-ref meta-buf 0))
@@ -568,5 +572,5 @@
                      (lp (fx+ r 1))))))
              1 w)))
       (when ran-p?
-        (fx-counter-add! *smp-spec-verify-waves* 1)))
+        (fx-counter-add! *spec-verify-waves* 1)))
     w))

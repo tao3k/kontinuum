@@ -107,6 +107,10 @@
         mesh-emmu-feedback:          [Object optional: #t]
         packstore-integrity-guard:   [Object optional: #t]
         emmu-scope-runtime:          [Object optional: #t]
-        epistemic-mmu:               [Object optional: #t])
+        epistemic-mmu:               [Object optional: #t]
+        subspace-head-bank:          [Object optional: #t]
+        branch-lease-lane:           [Object optional: #t]
+        slab-buffer-pool:            [Object optional: #t]
+        epoch-ledger:                [Object optional: #t])
        identity: 'emmu-kv/scope
        sealed: #t))

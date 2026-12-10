@@ -2,34 +2,34 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: Server.ActorProtocol
-;;; Feature:   AdaptiveSupervisedActorProtocol
-;;;
 ;;; Hardware-Adaptive Sizing Planner, POO Policy Prototype, Sealed Plan Structs,
 ;;; and 128B `still` Telemetry Collector for Kontinuum's Native Scheme
-;;; Supervised `:std/actor` Protocol (`REQ-ASAP-1`, `REQ-ASAP-6`).
+;;; Supervised `:std/actor` Protocol
+;;; (`runtime/concurrency/features/adaptive-actor-plan/plan.ss`).
 ;;;
 ;;; Strictly 100% pure Gerbil/Gambit Scheme, ZERO C/FFI, ZERO raw mutex ops,
 ;;; ZERO hardcoded actor counts.
 
 (import (only-in :clan/poo/object .def .@)
         :tao3k/kontinuum/runtime/emmu-kv/host-os-probe
-        :tao3k/kontinuum/std/telemetry/objects)
+        :tao3k/kontinuum/std/telemetry/objects
+        "./types.ss")
 
-(export
-  proto:/kontinuum-adaptive-actor-pool
-  AdaptiveActorPolicy.
-  AdaptiveActorTelemetryCollector.
-  default-adaptive-actor-telemetry-sink
-  adaptive-actor-telemetry-snapshot
-  reset-adaptive-actor-telemetry!
-  (struct-out adaptive-hardware-sample)
-  (struct-out adaptive-actor-plan)
-  (struct-out actor-fault-reply)
-  (struct-out actor-backpressure-shed)
-  probe-adaptive-actor-hardware
-  compute-adaptive-actor-plan
-  adaptive-actor-plan->alist)
+(export (import: "./types.ss")
+        proto:/kontinuum-adaptive-actor-pool
+        AdaptiveActorPolicy.
+        AdaptiveActorTelemetryCollector.
+        default-adaptive-actor-telemetry-sink
+        adaptive-actor-telemetry-snapshot
+        reset-adaptive-actor-telemetry!
+        (struct-out adaptive-hardware-sample)
+        (struct-out adaptive-actor-plan)
+        (struct-out actor-fault-reply)
+        (struct-out actor-backpressure-shed)
+        probe-adaptive-actor-hardware
+        compute-adaptive-actor-plan
+        adaptive-actor-plan->alist
+        make-adaptive-actor-plan-iface)
 
 (def proto:/kontinuum-adaptive-actor-pool
   "/tao3k/kontinuum/adaptive-actor-pool/v1")
@@ -39,8 +39,8 @@
 ;; ============================================================================
 
 (.def (AdaptiveActorPolicy. self)
-  namespace:             'server/actor-protocol
-  feature:               'adaptive-supervised-actor-protocol
+  namespace:             'runtime/concurrency
+  feature:               'adaptive-actor-plan
   protocol-uri:          proto:/kontinuum-adaptive-actor-pool
   scheduler-tier:        'p-core-optimal
   overload-policy:       'reroute-least-loaded
@@ -244,3 +244,24 @@
       (scheduler-tier . ,pl.scheduler-tier)
       (overload-policy . ,pl.overload-policy)
       (strategy . ,pl.strategy))))
+
+(defstruct adaptive-actor-plan-adapter () final: #t)
+
+(defmethod {probe-hardware adaptive-actor-plan-adapter}
+  (lambda (_self) (probe-adaptive-actor-hardware)))
+
+(defmethod {compute-plan adaptive-actor-plan-adapter}
+  (lambda (_self pcores ecores avail-mib cache-kb pressure-level)
+    (compute-adaptive-actor-plan pcores ecores avail-mib cache-kb pressure-level)))
+
+(defmethod {plan->alist adaptive-actor-plan-adapter}
+  (lambda (_self plan) (adaptive-actor-plan->alist plan)))
+
+(defmethod {telemetry-snapshot adaptive-actor-plan-adapter}
+  (lambda (_self) (adaptive-actor-telemetry-snapshot)))
+
+(defmethod {reset-telemetry! adaptive-actor-plan-adapter}
+  (lambda (_self) (reset-adaptive-actor-telemetry!)))
+
+(def (make-adaptive-actor-plan-iface)
+  (AdaptiveActorPlanIface (make-adaptive-actor-plan-adapter)))

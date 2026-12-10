@@ -40,5 +40,6 @@
         oneshot-cell-promote!
         call-with-control-barrier))
   features: '(actor-coordination
+              adaptive-actor-plan
               event-latch
               topic-directory))

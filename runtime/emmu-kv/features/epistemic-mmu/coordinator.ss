@@ -3,23 +3,23 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Unified EMMU Tier-3 Pack-Store & Session Coordinator
-;;; (`server/actor-protocol/epistemic-mmu-coordinator.ss`, REQ-EMMU-12..13, ADR-0081):
-;;;   - Typed True-SMP wrappers for `kont_emmu_pack_*` single-mmap content-addressed
+;;; (`runtime/emmu-kv/features/epistemic-mmu/coordinator.ss`):
+;;;   - Typed concurrent wrappers for `kont_emmu_pack_*` single-mmap content-addressed
 ;;;     Pack-Store (zero per-restore syscalls, tenant-scoped exact blob dedup,
 ;;;     DRed retraction, crash-atomic generational compaction).
 ;;;   - Unified `emmu-coordinator` composing:
-;;;       1. Canonical 6-field frame admission (`REQ-EMMU-11`)
-;;;       2. Anti-Trap firewall quarantine guard (`REQ-TRAP-1..5`)
+;;;       1. Canonical 6-field frame admission
+;;;       2. Anti-Trap firewall quarantine guard
 ;;;       3. Universal `EmmuBasePolicy.` profile projection
-;;;       4. Tier-1 Plane-A lock-free lookup + ARM64 NEON Ghost scan (`REQ-EMMU-7`)
-;;;       5. Tier-3 Pack-Store zero-syscall restore & deduplicated checkpoint (`REQ-EMMU-12`)
-;;;       6. Columnar `Super32` NEON exact attention pruning (`REQ-EMMU-10`)
+;;;       4. Tier-1 Plane-A lock-free lookup + ARM64 NEON Ghost scan
+;;;       5. Tier-3 Pack-Store zero-syscall restore & deduplicated checkpoint
+;;;       6. Columnar `Super32` NEON exact attention pruning
 
 (import :std/sync/atomic
         :tao3k/kontinuum/std/algorithms/content-packstore
-        :tao3k/kontinuum/runtime/emmu-kv/features/epistemic-mmu/arena
-        :tao3k/kontinuum/runtime/emmu-kv/features/epistemic-mmu/policy
-        :tao3k/kontinuum/runtime/emmu-kv/features/epistemic-mmu/frame)
+        "./arena.ss"
+        "./policy.ss"
+        "./frame.ss")
 
 (export (struct-out emmu-packstore)
         (struct-out emmu-pack-stats)
@@ -40,13 +40,13 @@
         emmu-coordinator-admit-and-checkpoint!
         emmu-coordinator-restore-and-prune)
 
-;; --- Tier-3 Unified Single-mmap Pack-Store (`REQ-EMMU-12`) ---
+;; --- Tier-3 Unified Single-mmap Pack-Store ---
 
 (defstruct emmu-packstore
   ((ptr        : :t)
    (path       : :string)
    (closed-b   : :t)   ;; atomic-fxbox: 0=open, 1=closed exact-once
-   (inflight-b : :t))  ;; atomic-fxbox: RT-23a active native FFI borrows
+   (inflight-b : :t))  ;; atomic-fxbox: active native borrows
   transparent: #t
   final: #t)
 
@@ -91,7 +91,7 @@
   (or (not (fx= (atomic-fxbox-ref (emmu-packstore-closed-b ps) (memory-order acquire)) 0))
       (not (emmu-packstore-ptr ps))))
 
-;; RT-23a: Exact-once close draining all active inflight borrows before freeing native ptr.
+;; Exact-once close draining all active inflight borrows before freeing native ptr.
 (def (emmu-pack-close! (ps : emmu-packstore)) => :boolean
   (if (fx= (atomic-fxbox-swap! (emmu-packstore-closed-b ps) 1 (memory-order acquire-release)) 0)
     (begin
@@ -155,7 +155,7 @@
         (%decode-pack-stats out10)
         #f))))
 
-;; --- Unified EMMU Session Coordinator (`REQ-EMMU-13`) ---
+;; --- Unified EMMU Session Coordinator ---
 
 (defstruct emmu-coordinator
   ((arena      : :t)                 ; Tier-1 Dual-Plane 64 B SoA arena
@@ -163,7 +163,7 @@
    (super32    : emmu-super32-slab)  ; Columnar Super32 exact attention pruner
    (policy     : emmu-model-policy)  ; Universal POO model policy
    (closed-b   : :t)                 ; atomic-fxbox: 0=open, 1=closed exact-once
-   (inflight-b : :t))                ; atomic-fxbox: RT-23a active coordinator borrows
+   (inflight-b : :t))                ; atomic-fxbox: active coordinator borrows
   transparent: #t
   final: #t)
 
@@ -203,9 +203,8 @@
          (s32   (emmu-super32-create s32-blocks s32-head-dim)))
     (make-emmu-coordinator arena ps s32 pol (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
 
-;; Pure POO profile-driven constructor: derives Super32 head-dim (256 for Qwen4,
-;; 512 for Gemma-4 Global Attention) and retention policy automatically from
-;; `model-profile` + optional `policy-override` child prototype (zero hardcoding).
+;; Pure POO profile-driven constructor: derives Super32 head-dim and retention
+;; policy automatically from `model-profile` + optional `policy-override` child prototype.
 (def (emmu-coordinator-create-for-profile (model-profile : :t)
                                           (arena-slots : :fixnum)
                                           (pack-path : :string)
@@ -224,7 +223,7 @@
 (def (emmu-coordinator-closed? (coord : emmu-coordinator)) => :boolean
   (not (fx= (atomic-fxbox-ref (emmu-coordinator-closed-b coord) (memory-order acquire)) 0)))
 
-;; RT-23a: Exact-once coordinator close draining inflight ops before releasing resources.
+;; Exact-once coordinator close draining inflight ops before releasing resources.
 (def (emmu-coordinator-close! (coord : emmu-coordinator)) => :boolean
   (if (fx= (atomic-fxbox-swap! (emmu-coordinator-closed-b coord) 1 (memory-order acquire-release)) 0)
     (begin
@@ -272,11 +271,11 @@
         (if (not pstat)
           (%reject-receipt 'packstore-put-rejected)
           (let ((epoch (emmu-publish! (emmu-coordinator-arena coord)
-                                            slot-idx sp ghost-sig dom
-                                            token-len max-rho-q16 role
-                                            slot-idx (emmu-pack-stats-generation pstat))))
+                                      slot-idx sp ghost-sig dom
+                                      token-len max-rho-q16 role
+                                      slot-idx (emmu-pack-stats-generation pstat))))
             (if (= epoch 0)
-              ;; RT-23b: Compensating Tier-3 DRed retraction eliminates split-brain orphan blobs!
+              ;; Compensating Tier-3 DRed retraction eliminates split-brain orphan blobs.
               (begin
                 (emmu-pack-dred-retract! (emmu-coordinator-packstore coord) dom sp)
                 (%reject-receipt 'tier1-publish-rejected))

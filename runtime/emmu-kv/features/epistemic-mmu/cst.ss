@@ -3,16 +3,16 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Split-Merkle CST Differ & Scope-Header Sibling Reuse Planner
-;;; (`server/actor-protocol/epistemic-mmu-cst.ss`, ADR-0081, REQ-EMMU-1, REQ-TRAP-3):
+;;; (`runtime/emmu-kv/features/epistemic-mmu/cst.ss`):
 ;;;   - Builds immutable Split-Merkle CST trees (`H_spine` vs `H_dirty`) via
 ;;;     pure C11 FIPS 180-4 SHA-256 (`emmu-split-merkle`).
 ;;;   - Diffs old vs new CST in O(depth) by pruning unchanged `H_dirty` subtrees.
 ;;;   - Computes exact token-recompute plan comparing EMMU (Split-Merkle +
 ;;;     Scope-Header sibling exact fork) against a traditional 1D prefix cache.
 ;;;   - Provides zero-AST plain-text chunk fallback (`emmu-cst-from-plain-text`)
-;;;     ensuring zero regression on unstructured workloads (REQ-TRAP-3).
+;;;     ensuring zero regression on unstructured workloads.
 
-(import :tao3k/kontinuum/runtime/emmu-kv/features/epistemic-mmu/arena)
+(import "./arena.ss")
 
 (export (struct-out emmu-cst-node)
         (struct-out emmu-diff-plan)
@@ -100,7 +100,7 @@
                           (emmu-cst-node-body-toks node)
                           new-children))))
 
-;; Unstructured plain-text fallback (zero AST parsing tax; REQ-TRAP-3).
+;; Unstructured plain-text fallback (zero AST parsing tax).
 (def (emmu-cst-from-plain-text (domain-tag : :fixnum) (chunks : :list) (toks-per-chunk : :fixnum))
   (let ((leaves
          (let loop ((xs chunks) (i 0) (acc '()))
@@ -125,7 +125,7 @@
       acc
       (loop (cdr cs) (+ acc (emmu-cst-total-tokens (car cs)))))))
 
-;; Flatten tree to linear 1D sequence of `(list id spine-toks body-toks h-spine h-dirty)`
+;; Flatten tree to linear 1D sequence of `(list id total-toks h-spine body-text)`
 ;; to compute the exact 1D strict-prefix cache recomputation cost for ablation comparison.
 (def (%flatten-1d (node : emmu-cst-node) acc)
   (let ((self (list (emmu-cst-node-id node)

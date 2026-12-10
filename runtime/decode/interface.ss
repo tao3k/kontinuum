@@ -55,5 +55,6 @@
               core-schedulers
               elastic-wavefront-moe
               spine-migration
+              spec-verify-lanes
               execution-residency
               device-slab))

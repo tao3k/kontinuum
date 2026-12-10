@@ -24,12 +24,12 @@
         :tao3k/kontinuum/profiles/inference/llama-moe
         :tao3k/kontinuum/profiles/inference/openjev-compact
         :tao3k/kontinuum/runtime/emmu-kv/features/epistemic-mmu/arena
-        :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-cst
+        :tao3k/kontinuum/runtime/emmu-kv/features/epistemic-mmu/cst
         :tao3k/kontinuum/runtime/emmu-kv/features/epistemic-mmu/policy
         :tao3k/kontinuum/runtime/emmu-kv/features/epistemic-mmu/frame
-        :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-coordinator
-        :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-agent-protocol
-        :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-expert-vm)
+        :tao3k/kontinuum/runtime/emmu-kv/features/epistemic-mmu/coordinator
+        :tao3k/kontinuum/runtime/emmu-kv/features/epistemic-mmu/agent-protocol
+        :tao3k/kontinuum/runtime/emmu-kv/features/epistemic-mmu/expert-vm)
 
 (export epistemic-mmu-test)
 

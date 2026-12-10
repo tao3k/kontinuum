@@ -13,7 +13,7 @@
         :tao3k/kontinuum/runtime/concurrency/topic-directory
         :tao3k/kontinuum/server/actor-protocol/engine-actor
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
-        :tao3k/kontinuum/server/actor-protocol/epoch-ledger)
+        :tao3k/kontinuum/runtime/emmu-kv/features/epoch-ledger/ledger)
 
 (export proto:/kontinuum-cluster
         (struct-out cluster-worker)

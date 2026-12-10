@@ -43,4 +43,8 @@
               mesh-emmu-feedback
               packstore-integrity-guard
               emmu-scope-runtime
-              epistemic-mmu))
+              epistemic-mmu
+              subspace-head-bank
+              branch-lease-lane
+              slab-buffer-pool
+              epoch-ledger))

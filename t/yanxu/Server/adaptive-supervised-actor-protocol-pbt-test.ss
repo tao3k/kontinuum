@@ -26,7 +26,7 @@
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/profiles/config/objects
         :tao3k/kontinuum/runtime/config/dynamic-config
-        :tao3k/kontinuum/server/actor-protocol/adaptive-actor-plan
+        :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-plan/plan
         :tao3k/kontinuum/server/actor-protocol/adaptive-actor-supervisor
         :tao3k/kontinuum/server/actor-protocol/span-serving-actor
         :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config

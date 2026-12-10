@@ -25,8 +25,8 @@
         :tao3k/kontinuum/server/delta-strata/epistemic-microkernel
         :tao3k/kontinuum/server/delta-strata/async-microkernel-wave
         :tao3k/kontinuum/server/delta-strata/microkernel-serving
-        :tao3k/kontinuum/server/delta-strata/subspace-head-bank
-        :tao3k/kontinuum/server/delta-strata/subspace-head-scorer
+        :tao3k/kontinuum/runtime/emmu-kv/features/subspace-head-bank/bank
+        :tao3k/kontinuum/runtime/emmu-kv/features/subspace-head-bank/scorer
         :tao3k/kontinuum/server/delta-strata/unified-http-listener
         "./manifest-contract-test-kit.ss")
 
@@ -171,17 +171,17 @@
 
               ;; Warm up the resident C11 I8MM Q6_K head first so sync wave times reflect pure orchestration
               (let-values (((_s1 _s2 warm-fn _s3)
-                            (make-resident-adr0113-wavefront-scorer
+                            (make-resident-wavefront-scorer
                               hbk 2048 256 cands +dom-tail+ alloc-max-reqs: 1 alloc-max-cands: 16)))
                 (warm-fn 10 h-base))
 
               ;; Sync wave: `'multishot` vs `'tail-direct` (fresh `env`/`coord` per wave, shared warm `hbk`)
               (let-values (((_g2 _w2 env-td _cb2 _co2 _tb2 probe-td adp-td) (%make-fixture))
                            ((_a1 _a2 fn-ms _a3)
-                            (make-resident-adr0113-wavefront-scorer
+                            (make-resident-wavefront-scorer
                               hbk 2048 256 cands +dom-tail+ alloc-max-reqs: 1 alloc-max-cands: 16))
                            ((_b1 _b2 fn-td _b3)
-                            (make-resident-adr0113-wavefront-scorer
+                            (make-resident-wavefront-scorer
                               hbk 2048 256 cands +dom-tail+ alloc-max-reqs: 1 alloc-max-cands: 16)))
                 (let* ((res-before (hash-get (effect-handler-metrics) "effect_resumes"))
                        (t0 (%now-ms)))
@@ -303,20 +303,20 @@
           (begin
             ;; Tiny budget -> fail-closed 503 via extracted scorer passthrough
             (let-values (((ok1 c1 _r1)
-                          (run-resident-adr0113-sparse-q6k-cegar-step!
+                          (run-resident-sparse-q6k-cegar-step!
                             hbk 2048 256 y dom cnd 1 1 +dom-tail+ budget-bytes: 1024)))
               (check ok1 => #f)
               (check c1 => 503))
             ;; Negative budget on scorer builder -> 400
             (let-values (((ok2 c2 _r2)
-                          (make-resident-adr0113-wavefront-scorer
+                          (make-resident-wavefront-scorer
                             hbk 2048 256 cnd +dom-tail+ budget-bytes: -5)))
               (check ok2 => #f)
               (check c2 => 400))
             ;; Sufficient budget -> 200 live ARM64 I8MM hit/miss + zero leaks
             (let ((need (estimate-head-handle-total-bytes 2048 256 1 4)))
               (let-values (((ok3 c3 r3)
-                            (run-resident-adr0113-sparse-q6k-cegar-step!
+                            (run-resident-sparse-q6k-cegar-step!
                               hbk 2048 256 y dom cnd 1 1 +dom-tail+ budget-bytes: need)))
                 (check ok3 => #t)
                 (check c3 => 200)

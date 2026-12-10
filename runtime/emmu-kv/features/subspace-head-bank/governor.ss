@@ -2,12 +2,9 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Plane-3 Live Mach UMA Byte-Budget Governor, Unified EMMU Capability Matrix,
+;;; Live Mach UMA Byte-Budget Governor, Unified EMMU Capability Matrix,
 ;;; and Large-Vocab ARM64 I8MM Cold-vs-Warm Amortization Profiler
-;;; (`ADR-0128`, `REQ-GOV-1,3,5`).
-;;;
-;;; Strictly ZERO C/Metal/CUDA edits; composes over `subspace-head-bank.ss`
-;;; and live `ADR-0116` `probe-live-uma-headroom` via injectable IoC callback.
+;;; (`runtime/emmu-kv/features/subspace-head-bank/governor.ss`).
 
 (import :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/emmu/unified-end-to-end-wave
@@ -15,8 +12,8 @@
         :tao3k/kontinuum/runtime/emmu/ctx-governed-wave
         :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy
         :tao3k/kontinuum/runtime/residency/head-bank-budget-policy
-        :tao3k/kontinuum/server/delta-strata/subspace-head-bank
-        :tao3k/kontinuum/server/delta-strata/subspace-head-scorer)
+        "./bank.ss"
+        "./scorer.ss")
 
 (export (struct-out head-bank-governor)
         new-head-bank-governor
@@ -86,7 +83,7 @@
     (head-bank-governor-effective-budget gov)
     gov))
 
-;; Live fixnum capability matrix covering `ADR-0113..0116` + Mach UMA probe (`REQ-GOV-3`).
+;; Live fixnum capability matrix covering unified EMMU runtime + Mach UMA probe.
 (def (probe-governed-emmu-cap-matrix uma-probe-fn: (uma-fn #f))
   (let* ((e2e-c (with-catch (lambda (_) 0) (lambda () (unified-e2e-wave-caps))))
          (gss-c (with-catch (lambda (_) 0) (lambda () (graded-sparse-serving-caps))))
@@ -132,8 +129,6 @@
     (values eff uok? umib)))
 
 ;; Acquire an exclusive single-owner handle lease inside the live UMA byte budget.
-;; Atomically triggers multi-victim LRU eviction under `bank.mu` if idle handles must
-;; be evicted together to admit a larger vocabulary head.
 (def (head-bank-governor-acquire! (gov : head-bank-governor)
                                   tenant-u32
                                   vocab-size
@@ -167,7 +162,6 @@
 
 ;; Actively reclaim oldest `'idle` handles down to `target-bytes` (default: live
 ;; effective UMA budget). Never revokes `'active` or `'opening` handles.
-;; Returns `(values closed-count freed-bytes target-budget-bytes)`.
 (def (head-bank-governor-trim! (gov : head-bank-governor)
                                target-bytes: (target-override #f))
   (let-values (((eff _uok _umib) (head-bank-governor-effective-budget gov)))
@@ -230,11 +224,7 @@
 (def (%now-ms-fl)
   (* (time->seconds (current-time)) 1000.0))
 
-;; Isolated real-hardware C11 ADR-0113 ARM64 I8MM Q6_K cold-vs-warm amortization
-;; benchmark (`REQ-GOV-5`). Opens one resident head at `(vocab-size, hidden-dim)`
-;; on step 0 (cold), reuses it `warm-iters` times (warm), drains cleanly, and
-;; verifies `opened == 1`, `hits == warm-iters`, `closed == 1`, `leaked == 0`,
-;; and exact top-1 id agreement across all iterations.
+;; Isolated real-hardware ARM64 I8MM Q6_K cold-vs-warm amortization benchmark.
 (def (benchmark-resident-subspace-head-amortization!
        (vocab-size : :fixnum)
        (hidden-dim : :fixnum)
@@ -260,7 +250,7 @@
     (let* ((t0 (begin (%now-ms-fl)))
            (cold-res
              (let-values (((ok? code snap-or-err)
-                           (run-resident-adr0113-sparse-q6k-cegar-step!
+                           (run-resident-sparse-q6k-cegar-step!
                              bk vocab-size hidden-dim y doms cands n-reqs seq-len tenant-u32
                              k-top: 1 margin-tau-milli: 250 softcap: 0.0 audit-exact?: #f)))
                (list ok? code snap-or-err (- (%now-ms-fl) t0)))))
@@ -303,7 +293,7 @@
                         ("leaked_handles" (hash-get tel "leaked_handles")))))
               (let ((tw0 (%now-ms-fl)))
                 (let-values (((wok? _wc wsnap)
-                              (run-resident-adr0113-sparse-q6k-cegar-step!
+                              (run-resident-sparse-q6k-cegar-step!
                                 bk vocab-size hidden-dim y doms cands n-reqs seq-len tenant-u32
                                 k-top: 1 margin-tau-milli: 250 softcap: 0.0 audit-exact?: #f)))
                   (let ((dt (- (%now-ms-fl) tw0))

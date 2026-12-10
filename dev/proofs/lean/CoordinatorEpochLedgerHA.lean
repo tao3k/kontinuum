@@ -4,7 +4,7 @@
    Abstract Protocol Proof Suite (`dev/proofs/lean/CoordinatorEpochLedgerHA.lean`):
    Machine-checked algebraic invariants for Kontinuum's crash-safe POSIX atomic
    monotonic coordinator epoch ledger (`csrc/core/arena_disk.c:kont_epoch_ledger_*`
-   + `server/actor-protocol/epoch-ledger.ss` + `cluster-router.ss`):
+   + `runtime/emmu-kv/features/epoch-ledger/ledger.ss` + `cluster-router.ss`):
      1. Restarting Coordinator #2 against persisted epoch `E` strictly advances
         `bootEpoch = E + 1 > E` before serving any RPC.
      2. Every pre-crash route ticket (`ticketEpoch <= E`) issued by Coordinator #1

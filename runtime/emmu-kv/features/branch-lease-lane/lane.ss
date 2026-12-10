@@ -2,24 +2,20 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: server/actor-protocol
-;;; Feature:   ActorDataPlaneLifecycleProtocol
-;;;
 ;;; Bi-Temporal Causal Merkle KV-Prefix Helpers & Wait-Free Branch Lease Table
 ;;; with 128B-Isolated Packed `(closed-bit | active-ops)` Inline Atomic
-;;; Drain-Before-Destroy Lifecycle (`REQ-NADPLP-1`, `REQ-NADPLP-6`).
-;;;
-;;; Extracted from `shm-slab-lane.ss` (re-exported there for 100% ABI parity).
-;;; Eliminates heap-allocated boxed `closed-b` and closes concurrent
-;;; `close-branch-lease-table!` vs active `branch-lease-*` use-after-free races.
+;;; Drain-Before-Destroy Lifecycle
+;;; (`runtime/emmu-kv/features/branch-lease-lane/lane.ss`).
 
 (import :std/sync/atomic
         :std/sync/completion
         :tao3k/kontinuum/runtime/emmu-kv/transport-single-flight
         :tao3k/kontinuum/runtime/emmu-kv/offheap-lane-planners
-        :tao3k/kontinuum/runtime/emmu-kv/branch-steal-table)
+        :tao3k/kontinuum/runtime/emmu-kv/branch-steal-table
+        "./types.ss")
 
-(export merkle-kv-should-probe?
+(export (import: "./types.ss")
+        merkle-kv-should-probe?
         merkle-kv-compute-chain
         merkle-kv-first-divergence
         merkle-kv-valid-prefix-len
@@ -54,7 +50,8 @@
         branch-lease-accept-result!
         branch-lease-cancel-race!
         branch-lease-reclaim-expired!
-        branch-lease-stats)
+        branch-lease-stats
+        make-branch-lease-lane-iface)
 
 ;; --- Bi-Temporal Causal Merkle KV-Prefix Primitives ---
 
@@ -230,3 +227,45 @@
 
 (def (branch-lease-stats (t : branch-lease-table)) => :list
   (:- (%with-open-bst t (lambda (p) (bs-table-stats p))) :list))
+
+(defstruct branch-lease-lane-adapter () final: #t)
+
+(defmethod {should-probe? branch-lease-lane-adapter}
+  (lambda (_self prompt-tokens) (merkle-kv-should-probe? prompt-tokens)))
+
+(defmethod {plan-suffix branch-lease-lane-adapter}
+  (lambda (_self total-blocks match-len) (merkle-kv-plan-suffix total-blocks match-len)))
+
+(defmethod {open-table! branch-lease-lane-adapter}
+  (lambda (_self n-slots) (open-branch-lease-table! n-slots)))
+
+(defmethod {close-table! branch-lease-lane-adapter}
+  (lambda (_self t) (close-branch-lease-table! t)))
+
+(defmethod {table-closed? branch-lease-lane-adapter}
+  (lambda (_self t) (branch-lease-table-closed? t)))
+
+(defmethod {table-active-ops branch-lease-lane-adapter}
+  (lambda (_self t) (branch-lease-table-active-ops t)))
+
+(defmethod {park! branch-lease-lane-adapter}
+  (lambda (_self t slot branch-id race-epoch park-kt min-cut-pos block-count root32)
+    (branch-lease-park! t slot branch-id race-epoch park-kt min-cut-pos block-count root32)))
+
+(defmethod {mark-dirty! branch-lease-lane-adapter}
+  (lambda (_self t slot) (branch-lease-mark-dirty! t slot)))
+
+(defmethod {try-local-resume! branch-lease-lane-adapter}
+  (lambda (_self t slot cur-race-epoch) (branch-lease-try-local-resume! t slot cur-race-epoch)))
+
+(defmethod {cancel-race! branch-lease-lane-adapter}
+  (lambda (_self t slot fence-epoch) (branch-lease-cancel-race! t slot fence-epoch)))
+
+(defmethod {reclaim-expired! branch-lease-lane-adapter}
+  (lambda (_self t now-ns) (branch-lease-reclaim-expired! t now-ns)))
+
+(defmethod {stats branch-lease-lane-adapter}
+  (lambda (_self t) (branch-lease-stats t)))
+
+(def (make-branch-lease-lane-iface)
+  (BranchLeaseLaneIface (make-branch-lease-lane-adapter)))

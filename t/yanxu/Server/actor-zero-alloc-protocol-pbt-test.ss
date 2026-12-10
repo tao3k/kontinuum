@@ -25,7 +25,7 @@
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
-        :tao3k/kontinuum/server/actor-protocol/adaptive-actor-plan
+        :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-plan/plan
         :tao3k/kontinuum/server/actor-protocol/adaptive-actor-supervisor
         :tao3k/kontinuum/server/actor-protocol/idwr-mesh-actor)
 

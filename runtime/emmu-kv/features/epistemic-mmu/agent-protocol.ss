@@ -2,25 +2,23 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; EMMU Closed-Loop Escape-Velocity Runtime & Marlin Agent Core Protocol Boundary
-;;; (`server/actor-protocol/epistemic-mmu-agent-protocol.ss`, REQ-EMMU-15..16):
-;;;   - Clean, frozen, versioned Agent Protocol contract inside Kontinuum ready
-;;;     for Marlin Agent Core linkage (`kontinuum.emmu.agent-protocol.v1`):
-;;;       * Transports aligned with `marlin-agent-protocol::ModelGatewayTransport`
-;;;         (`'auto | 'sse | 'websocket | 'offheap-shm`).
-;;;       * Correlation ID validation aligned with `ModelToolCallId` (1..256 chars,
-;;;         zero control characters).
-;;;       * Embeds canonical 6-field `emmu-interop-frame` (`REQ-EMMU-11`).
+;;; EMMU Closed-Loop Escape-Velocity Runtime & Agent Protocol Boundary
+;;; (`runtime/emmu-kv/features/epistemic-mmu/agent-protocol.ss`):
+;;;   - Frozen, versioned Agent Protocol contract inside Kontinuum
+;;;     (`kontinuum.emmu.agent-protocol.v1`):
+;;;       * Transports: `'auto | 'sse | 'websocket | 'offheap-shm`.
+;;;       * Correlation ID validation (1..256 chars, zero control characters).
+;;;       * Embeds canonical 6-field `emmu-interop-frame`.
 ;;;       * Fail-closed demotion from `'cognitive-fast` to `'exact-0ulp` whenever
 ;;;         the Anti-Trap firewall is quarantined.
-;;;       * Dual-metric `ADR-0073` telemetry (`raw-emitted-tok-s` strictly separate
-;;;         from `effective-task-tok-s`, plus `escape-velocity-met?`).
+;;;       * Dual-metric telemetry (`raw-emitted-tok-s` strictly separate from
+;;;         `effective-task-tok-s`, plus `escape-velocity-met?`).
 
 (import :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
-        :tao3k/kontinuum/runtime/emmu-kv/features/epistemic-mmu/arena
-        :tao3k/kontinuum/runtime/emmu-kv/features/epistemic-mmu/policy
-        :tao3k/kontinuum/runtime/emmu-kv/features/epistemic-mmu/frame
-        :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-coordinator)
+        "./arena.ss"
+        "./policy.ss"
+        "./frame.ss"
+        "./coordinator.ss")
 
 (export +emmu-agent-protocol-version+
         +emmu-agent-valid-transports+
@@ -91,7 +89,7 @@
   transparent: #t
   final: #t)
 
-;; Aligned with `marlin-agent-protocol::ModelToolCallId`: 1..256 chars, zero control chars.
+;; Correlation ID validation: 1..256 chars, zero control chars.
 (def (emmu-agent-id-valid? s)
   (and (string? s)
        (let ((n (string-length s)))

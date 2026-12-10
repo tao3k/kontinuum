@@ -22,8 +22,8 @@
         :tao3k/kontinuum/server/delta-strata/epistemic-microkernel
         :tao3k/kontinuum/server/delta-strata/async-microkernel-wave
         :tao3k/kontinuum/server/delta-strata/microkernel-serving
-        :tao3k/kontinuum/server/delta-strata/subspace-head-bank
-        :tao3k/kontinuum/server/delta-strata/subspace-head-scorer
+        :tao3k/kontinuum/runtime/emmu-kv/features/subspace-head-bank/bank
+        :tao3k/kontinuum/runtime/emmu-kv/features/subspace-head-bank/scorer
         :tao3k/kontinuum/server/delta-strata/unified-http-listener
         :tao3k/kontinuum/server/http-plane/kontinuum
         "./manifest-contract-test-kit.ss")
@@ -186,7 +186,7 @@
                   (check (hash-get (async-wave-table-telemetry wt) "issued") => 0))))
             ;; Warm resident ARM64 I8MM head-bank scorer once
             (let-values (((sc-ok? _sc-code scorer _sc-stats)
-                          (make-resident-adr0113-wavefront-scorer hbk 2048 256 cands +dom-frame+)))
+                          (make-resident-wavefront-scorer hbk 2048 256 cands +dom-frame+)))
               (check sc-ok? => #t)
               (scorer 11 h-base)
               (let ((run-one

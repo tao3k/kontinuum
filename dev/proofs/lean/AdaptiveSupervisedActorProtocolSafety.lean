@@ -766,7 +766,7 @@ structure AdaptiveActorPlaneModule where
   deriving DecidableEq, Repr
 
 def convergedAdaptiveActorPlane : List AdaptiveActorPlaneModule :=
-  [ { moduleName := "server/actor-protocol/adaptive-actor-plan.ss"
+  [ { moduleName := "runtime/concurrency/features/adaptive-actor-plan/plan.ss"
       usesHardwareAdaptiveSizing := true
       usesSupervisionTree := true
       usesAlgebraicEffectHandlers := true
