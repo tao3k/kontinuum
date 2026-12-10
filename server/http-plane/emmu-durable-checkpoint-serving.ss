@@ -14,7 +14,10 @@
 ;;;   - `POST /v1/emmu/sessions/durable-stream/rehydrate`
 ;;;   - `GET  /v1/emmu/sessions/durable-stream/telemetry`
 
-(import :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank
+(import (only-in :std/sync/atomic
+                 make-atomic-box atomic-box-ref atomic-box-set! memory-order)
+        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
+        :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank
         :tao3k/kontinuum/runtime/emmu/durable-streaming-checkpoint
         :tao3k/kontinuum/server/http-plane/emmu-resumable-silicon-serving
         (only-in :tao3k/kontinuum/server/http-plane/route-contract
@@ -29,42 +32,45 @@
 (def +dsc-default-store-dir+ ".cache/emmu-durable-checkpoints")
 
 (def *dsc-serving-mu* (make-mutex 'dsc-serving-state))
-(def *dsc-serving-store* #f)
-(def *dsc-serving-dir* +dsc-default-store-dir+)
+;; Immutable paired snapshot `(dir . store)` published atomically to eliminate
+;; torn reads between directory path and durable store instance.
+(def *dsc-serving-pair-box* (make-atomic-box (cons +dsc-default-store-dir+ #f)))
 
 (def (%ensure-dsc-store!)
-  (mutex-lock! *dsc-serving-mu*)
-  (with-catch
-    (lambda (e) (mutex-unlock! *dsc-serving-mu*) (raise e))
-    (lambda ()
-      (unless *dsc-serving-store*
-        (set! *dsc-serving-store* (make-durable-checkpoint-store *dsc-serving-dir*)))
-      (let ((s *dsc-serving-store*))
-        (mutex-unlock! *dsc-serving-mu*)
-        s))))
+  (let ((cur (atomic-box-ref *dsc-serving-pair-box* (memory-order acquire))))
+    (if (and (pair? cur) (cdr cur))
+      (cdr cur)
+      (with-owned-mutex-wait *dsc-serving-mu*
+        (let ((cur2 (atomic-box-ref *dsc-serving-pair-box* (memory-order acquire))))
+          (if (and (pair? cur2) (cdr cur2))
+            (cdr cur2)
+            (let* ((dir (if (pair? cur2) (car cur2) +dsc-default-store-dir+))
+                   (s   (make-durable-checkpoint-store dir)))
+              (atomic-box-set! *dsc-serving-pair-box* (cons dir s) (memory-order release))
+              s)))))))
 
 (def (current-emmu-durable-checkpoint-store)
   (%ensure-dsc-store!))
 
 (def (reset-emmu-durable-checkpoint-serving! store-dir: (dir #f) store: (custom-store #f))
-  (mutex-lock! *dsc-serving-mu*)
-  (with-catch
-    (lambda (e) (mutex-unlock! *dsc-serving-mu*) (raise e))
-    (lambda ()
-      (when (and (string? dir) (> (string-length dir) 0))
-        (set! *dsc-serving-dir* dir))
-      (set! *dsc-serving-store*
-        (or custom-store (make-durable-checkpoint-store *dsc-serving-dir*)))
-      (mutex-unlock! *dsc-serving-mu*))))
+  (with-owned-mutex-wait *dsc-serving-mu*
+    (let* ((cur      (atomic-box-ref *dsc-serving-pair-box* (memory-order acquire)))
+           (prev-dir (if (pair? cur) (car cur) +dsc-default-store-dir+))
+           (next-dir (if (and (string? dir) (> (string-length dir) 0)) dir prev-dir))
+           (next-st  (or custom-store (make-durable-checkpoint-store next-dir))))
+      (atomic-box-set! *dsc-serving-pair-box* (cons next-dir next-st) (memory-order release))
+      (void))))
 
 ;; Simulates a hard server process crash/restart: drains the resident Metal 3 +
 ;; ARM64 I8MM DualSiliconBank to zero open handles and drops ALL in-memory
 ;; streaming sessions, preserving ONLY the durable Dual-Slot A/B disk store.
 (def (simulate-durable-checkpoint-restart! bank: (new-bank #f))
-  (let* ((bank (current-emmu-resumable-silicon-bank))
-         (drained (dual-silicon-bank-drain! bank)))
+  (let* ((bank    (current-emmu-resumable-silicon-bank))
+         (drained (dual-silicon-bank-drain! bank))
+         (cur     (atomic-box-ref *dsc-serving-pair-box* (memory-order acquire)))
+         (cur-dir (if (pair? cur) (car cur) +dsc-default-store-dir+)))
     (reset-emmu-resumable-silicon-serving! bank: new-bank)
-    (reset-emmu-durable-checkpoint-serving! store-dir: *dsc-serving-dir*)
+    (reset-emmu-durable-checkpoint-serving! store-dir: cur-dir)
     drained))
 
 (def (%dsc-json (ok? : :boolean) (code : :fixnum) ht)

@@ -17,7 +17,8 @@
 ;;;
 ;;; Strictly ZERO direct C/FFI imports; native `:clan/poo/type` sealed contracts.
 
-(import (only-in :clan/poo/object .cc .def .mix .o)
+(import (only-in :std/sync/mutex-guard with-owned-mutex-wait)
+        (only-in :clan/poo/object .cc .def .mix .o)
         (only-in :clan/poo/type define-type Type. Record Function. Symbol String Bool Object Exactly element?)
         (only-in :clan/poo/number Integer)
         :tao3k/kontinuum/models/mtl-graph/dsl
@@ -59,8 +60,7 @@
     (lambda (op mask _fact-id _world-ep)
       (when (or (eq? op 'policy-bump)
                 (and (fixnum? mask) (fx> mask 0)))
-        (mutex-lock! mu)
-        (unwind-protect
+        (with-owned-mutex-wait mu
           (unless (closed-fn)
             (cond
               ((eq? op 'retract)
@@ -77,8 +77,7 @@
                (when (procedure? on-event-fn) (on-event-fn 'reverify)))
               ((eq? op 'policy-bump)
                (epistemic-decision-collapse-bump-policy-epoch! dc)
-               (when (procedure? on-event-fn) (on-event-fn 'policy-bump)))))
-          (mutex-unlock! mu)))))
+               (when (procedure? on-event-fn) (on-event-fn 'policy-bump)))))))))
   obs-id)
 
 (def (decision-collapse-detach-bridge-observer! (obs-id : :symbol))

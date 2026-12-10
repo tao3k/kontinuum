@@ -1,0 +1,92 @@
+#+TITLE: Server.http-plane Plane-Wide Zero-Raw-Mutex & Native-Sync Convergence Architecture
+#+AUTHOR: tao3k team and Contributors
+#+DATE: 2026-12-10
+#+OPTIONS: toc:3 num:t
+
+- Namespace: server/http-plane
+- Feature: http-plane-sync-convergence
+- Formal Anchors:
+  - Lean 4 (Unbounded Universal Proofs on =tao3k/lean-poo=): [[file:../../dev/proofs/lean/HttpPlaneSyncSafety.lean][HttpPlaneSyncSafety.lean]]
+  - Quint (Bounded Multi-Actor Concurrent Interleavings): [[file:../../dev/proofs/quint/http_plane_sync_spec.qnt][http_plane_sync_spec.qnt]]
+  - SysML v2 Structural Requirements: [[file:../../dev/sysml/compiler/structural-context/http-plane-sync-convergence.sysml][http-plane-sync-convergence.sysml]] (=REQ-HPSC-1..6=)
+  - Fast Zero-GPU Verification Suite: [[file:../../t/yanxu/Server/http-plane-sync-convergence-pbt-test.ss][http-plane-sync-convergence-pbt-test.ss]]
+
+* 1. Problem Statement & Root Concurrency Defects Exposed
+
+Following complete zero-raw-mutex closure across all eight non-server top-level
+trees and nine of eleven =server/*= planes, =server/http-plane/= retained
+twelve residual raw-mutex modules (=69= executable =mutex-lock!= /
+=mutex-unlock!= operations) harboring five concrete concurrency defects:
+
+1. *Unprotected Lock Leak & Locked Singleton Fast-Path (=causal-abduction-bridge.ss=)*:
+   Incrementing =causal-lineage-session-qdig-seq= acquired =%quality-lineage-mu=
+   with zero =unwind-protect= or =with-catch=, permanently deadlocking quality
+   certification on any exception or delimited escape. In addition,
+   =%get-quality-lineage-session!= acquired =%quality-lineage-mu= on every
+   request instead of a wait-free =atomic-box= acquire fast-path.
+2. *SRFI-226 Delimited Continuation-Escape Deadlock (=decision-collapse-coordinator.ss=)*:
+   =decision-collapse-attach-bridge-observer!= invoked caller-supplied
+   =on-event-fn= under raw =mutex-lock!= + =unwind-protect= instead of native
+   =with-owned-mutex-wait=.
+3. *=with-catch=-Only Escape Deadlocks & Per-Request Hot-Path Mutex Contention Across Ten EMMU Serving Adapters*:
+   Seven EMMU serving adapters (=emmu-audit-policy-serving.ss=,
+   =emmu-distributed-handoff-serving.ss=, =emmu-distributed-protocol-serving.ss=,
+   =emmu-durable-checkpoint-serving.ss=, =emmu-observability-quota-serving.ss=,
+   =emmu-resumable-silicon-serving.ss=, =emmu-streaming-silicon-serving.ss=)
+   paired raw =mutex-lock!= with =with-catch= (leaking mutex ownership on any
+   SRFI-226 continuation escape), three more (=emmu-federated-bloom-serving.ss=,
+   =emmu-federated-reconciler-serving.ss=, =emmu-topology-governor-serving.ss=)
+   used raw =mutex-lock!= + =unwind-protect=, and all ten acquired a global
+   mutex on every steady-state HTTP route lookup.
+4. *Non-Atomic Dual-Field Torn Reads & In-Lock Silicon Bank Drain*:
+   =emmu-resumable-silicon-serving.ss= (=bank= + =registry=),
+   =emmu-distributed-protocol-serving.ss= (=bridge= + =registry=), and
+   =emmu-durable-checkpoint-serving.ss= (=dir= + =store=, with an unlocked read
+   of =*dsc-serving-dir*= in =simulate-durable-checkpoint-restart!=) stored
+   coupled state in separate mutable variables, enabling torn snapshots under
+   concurrent reset; moreover, =reset-emmu-resumable-silicon-serving!= drained
+   the previous silicon bank while still holding =*rsb-serving-mu*=.
+5. *Nested Cross-Adapter Mutex Acquisition During Cold-Start & Reset*:
+   =emmu-distributed-handoff-serving.ss=, =emmu-federated-reconciler-serving.ss=,
+   =emmu-topology-governor-serving.ss=, and =emmu-federated-bloom-serving.ss=
+   called =(current-emmu-distributed-protocol-bridge)= and/or
+   =(current-emmu-audit-policy-controller)= while holding their own local
+   serving mutex, creating nested lock acquisition across adapters.
+
+* 2. Post-Bandwidth Pure-Scheme Architecture (Zero Custom SMP Wrapper Layers)
+
+All twelve modules converge directly onto Gerbil-SMP native
+=:std/sync/atomic= and =:std/sync/mutex-guard=:
+
+- *Wait-Free Singleton Fast-Path*: Every singleton adapter stores its active
+  instance in an =atomic-box= read with =(memory-order acquire)= on steady-state
+  requests and written with =(memory-order release)= inside
+  =with-owned-mutex-wait= on cold-start or reset.
+- *Atomic Paired-Snapshot Publication & Out-of-Lock Drain*: Coupled
+  =(bank . reg)=, =(bridge . registry)=, and =(dir . store)= pairs are published
+  as single immutable cons cells in one =atomic-box=; =reset-emmu-resumable-silicon-serving!=
+  captures the retired bank under =with-owned-mutex-wait=, swaps in the new
+  immutable pair, exits the guard, and drains the retired bank outside the lock.
+- *Flat Lock-Depth Dependency Resolution (=depth <= 1=)*: Dependent EMMU
+  adapters resolve upstream bridge/audit singletons strictly before entering
+  =with-owned-mutex-wait=, eliminating cross-adapter lock nesting by
+  construction.
+- *Escape-Safe Owned Guards*: =causal-abduction-bridge.ss= and
+  =decision-collapse-coordinator.ss= execute all critical sections under native
+  =with-owned-mutex-wait=.
+
+* 3. Strict Formal Verification Division of Labor
+
+- *Lean 4 on =tao3k/lean-poo= (=HttpPlaneSyncSafety.lean=, Unbounded Universal)*:
+  Proves 4-tier native sync C3 linearization and =SlotSpec= precedence,
+  =RecordDescription= validation and frame preservation, arbitrary-depth
+  =Patch.frame= and =Obligation.stable=, =SharedCellRefinement= wait-free hit
+  refinement, =ComponentPublication.installChecked= permanence, unbounded
+  paired-snapshot zero-torn-read invariance across arbitrary operation lists,
+  flat lock-depth (=<= 1=) acyclicity, global =qdig= sequence injectivity, and
+  plane-wide twelve-module zero-raw-mutex closure.
+- *Quint (=http_plane_sync_spec.qnt=, Bounded Multi-Actor Interleaving)*:
+  Models fine-grained 2-Actor concurrent interleavings for SRFI-226
+  continuation-escape/exception unwind, paired-snapshot wait-free readers vs.
+  atomic reset + out-of-lock drain, and cross-adapter flat lock-depth
+  interleavings.

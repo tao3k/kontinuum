@@ -14,7 +14,10 @@
 ;;;   - `POST /v1/emmu/sessions/streaming-fabric/reap`
 ;;;   - `GET  /v1/emmu/sessions/streaming-fabric/telemetry`
 
-(import :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank
+(import (only-in :std/sync/atomic
+                 make-atomic-box atomic-box-ref atomic-box-set! memory-order)
+        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
+        :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank
         :tao3k/kontinuum/runtime/emmu/streaming-silicon-fabric
         :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/http-plane/emmu-resumable-silicon-serving
@@ -25,42 +28,35 @@
         current-emmu-streaming-silicon-registry)
 
 (def *ssf-serving-mu* (make-mutex 'ssf-serving-state))
-(def *ssf-serving-reg* #f)
+(def *ssf-serving-reg-box* (make-atomic-box #f))
 
 (def (%ensure-ssf-registry!)
-  (mutex-lock! *ssf-serving-mu*)
-  (with-catch
-    (lambda (e) (mutex-unlock! *ssf-serving-mu*) (raise e))
-    (lambda ()
-      (unless *ssf-serving-reg*
-        (set! *ssf-serving-reg*
-          (make-streaming-silicon-fabric-registry
-            max-sessions: +ssf-default-max-sessions+
-            static-cap-bytes: +ssf-default-static-cap-bytes+
-            headroom-bps: +ssf-default-headroom-bps+
-            min-reserve-bytes: +ssf-default-min-reserve-bytes+
-            fallback-bytes: +ssf-default-fallback-bytes+)))
-      (let ((r *ssf-serving-reg*))
-        (mutex-unlock! *ssf-serving-mu*)
-        r))))
+  (or (atomic-box-ref *ssf-serving-reg-box* (memory-order acquire))
+      (with-owned-mutex-wait *ssf-serving-mu*
+        (or (atomic-box-ref *ssf-serving-reg-box* (memory-order acquire))
+            (let ((r (make-streaming-silicon-fabric-registry
+                       max-sessions: +ssf-default-max-sessions+
+                       static-cap-bytes: +ssf-default-static-cap-bytes+
+                       headroom-bps: +ssf-default-headroom-bps+
+                       min-reserve-bytes: +ssf-default-min-reserve-bytes+
+                       fallback-bytes: +ssf-default-fallback-bytes+)))
+              (atomic-box-set! *ssf-serving-reg-box* r (memory-order release))
+              r)))))
 
 (def (current-emmu-streaming-silicon-registry)
   (%ensure-ssf-registry!))
 
 (def (reset-emmu-streaming-silicon-serving! registry: (custom-reg #f))
-  (mutex-lock! *ssf-serving-mu*)
-  (with-catch
-    (lambda (e) (mutex-unlock! *ssf-serving-mu*) (raise e))
-    (lambda ()
-      (set! *ssf-serving-reg*
-        (or custom-reg
-            (make-streaming-silicon-fabric-registry
-              max-sessions: +ssf-default-max-sessions+
-              static-cap-bytes: +ssf-default-static-cap-bytes+
-              headroom-bps: +ssf-default-headroom-bps+
-              min-reserve-bytes: +ssf-default-min-reserve-bytes+
-              fallback-bytes: +ssf-default-fallback-bytes+)))
-      (mutex-unlock! *ssf-serving-mu*))))
+  (with-owned-mutex-wait *ssf-serving-mu*
+    (let ((r (or custom-reg
+                 (make-streaming-silicon-fabric-registry
+                   max-sessions: +ssf-default-max-sessions+
+                   static-cap-bytes: +ssf-default-static-cap-bytes+
+                   headroom-bps: +ssf-default-headroom-bps+
+                   min-reserve-bytes: +ssf-default-min-reserve-bytes+
+                   fallback-bytes: +ssf-default-fallback-bytes+))))
+      (atomic-box-set! *ssf-serving-reg-box* r (memory-order release))
+      (void))))
 
 (def +ssf-max-force-evict+ 1024)
 

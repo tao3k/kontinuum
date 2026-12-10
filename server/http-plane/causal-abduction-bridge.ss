@@ -15,6 +15,9 @@
 ;;;          to `OpenJEV-4B` and gating every synthesized action through Tier-0 (`Lean 4 Thm 16`).
 
 (import :std/format
+        (only-in :std/sync/atomic
+                 make-atomic-box atomic-box-ref atomic-box-set! memory-order)
+        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
         :tao3k/kontinuum/reasoning/temporal-causality/causal-ir-kernel
         :tao3k/kontinuum/reasoning/temporal-causality/causal-dag-planner
         :tao3k/kontinuum/reasoning/temporal-causality/causal-abduction-loop
@@ -108,8 +111,7 @@
 ;; enabling `0 ms` (`0 GPU`) Lifter skip!
 (def (causal-ir-telemetry-slots-grounded? (w : causal-world) (vt : :fixnum))
   (using (cw w :- causal-world)
-    (mutex-lock! cw.mu)
-    (unwind-protect
+    (with-owned-mutex-wait cw.mu
       (let ((has-high-fact?
              (lambda (subj pred)
                (let lp ((fs cw.facts))
@@ -132,8 +134,7 @@
         (and (has-high-fact? 'us-east 'wal-ok)
              (has-high-fact? 'eu-west 'gdpr-ok)
              (has-high-res? 'hsm-active)
-             (has-high-res? 'west-lag-ms)))
-      (mutex-unlock! cw.mu))))
+             (has-high-res? 'west-lag-ms))))))
 
 ;; Parse JSON `belief_worlds` list into `belief-branch` structs.
 (def (causal-ir-parse-belief-worlds raw-bws)
@@ -235,18 +236,17 @@
       (values rep (reverse raw-lines) ptoks saved gtoks (- (%now-ms) t0)))))
 
 (def %quality-lineage-mu (make-mutex 'kont-quality-lineage-sess))
-(def %quality-lineage-sess #f)
+(def %quality-lineage-sess-box (make-atomic-box #f))
 
 (def (%get-quality-lineage-session!)
-  (mutex-lock! %quality-lineage-mu)
-  (unwind-protect
-    (begin
-      (unless %quality-lineage-sess
-        (set! %quality-lineage-sess (create-causal-lineage-session 8 3)))
-      %quality-lineage-sess)
-    (mutex-unlock! %quality-lineage-mu)))
+  (or (atomic-box-ref %quality-lineage-sess-box (memory-order acquire))
+      (with-owned-mutex-wait %quality-lineage-mu
+        (or (atomic-box-ref %quality-lineage-sess-box (memory-order acquire))
+            (let ((s (create-causal-lineage-session 8 3)))
+              (atomic-box-set! %quality-lineage-sess-box s (memory-order release))
+              s)))))
 
-;; Attach Ceiling XXXIX Unified Quality Certification (`Independent PCC`,
+;; Attach Unified Quality Certification (`Independent PCC`,
 ;; `Anti-Degeneracy Completeness & Pareto Ratio`, `Evidence Confidence Gradient
 ;; Quarantine Promotion (proposer != endorser)`, and `Ascent Lineage DAG Oracle`)
 ;; directly onto live serving responses (`cir-meta`).
@@ -260,11 +260,9 @@
          (emitted (proof-certificate-emitted-ids cert))
          (sel (or (and (symbol? selected-id) selected-id)
                   (and (pair? emitted) (car emitted))))
-         (qdig (begin
-                 (mutex-lock! %quality-lineage-mu)
+         (qdig (with-owned-mutex-wait %quality-lineage-mu
                  (let ((n (fx+ (causal-lineage-session-qdig-seq sess) 1)))
                    (causal-lineage-session-qdig-seq-set! sess n)
-                   (mutex-unlock! %quality-lineage-mu)
                    n)))
          (seal-rep (evidence-endorse-and-seal-pcc!
                      (causal-lineage-session-estore sess)
@@ -272,16 +270,10 @@
                      +PCC-INDEPENDENT-ENDORSER-ID+ '() model-name))
          (pcc (pcc-evidence-seal-report-verdict seal-rep))
          (audit (causal-audit-anti-degeneracy w actions vt emitted sel egress-cap))
-         (_ep (begin
-                (mutex-lock! %quality-lineage-mu)
-                (unwind-protect
-                  (causal-lineage-step-and-seal! sess 1 (fxmodulo qdig 40) #f)
-                  (mutex-unlock! %quality-lineage-mu))))
-         (lsum (begin
-                 (mutex-lock! %quality-lineage-mu)
-                 (unwind-protect
-                   (causal-lineage-session-summary sess)
-                   (mutex-unlock! %quality-lineage-mu)))))
+         (_ep (with-owned-mutex-wait %quality-lineage-mu
+                (causal-lineage-step-and-seal! sess 1 (fxmodulo qdig 40) #f)))
+         (lsum (with-owned-mutex-wait %quality-lineage-mu
+                 (causal-lineage-session-summary sess))))
     (hash-put! cir-meta "quality_certification"
       (hash ("pcc_valid" (pcc-verdict-valid? pcc))
             ("pcc_sound_waves" (pcc-verdict-sound-waves? pcc))

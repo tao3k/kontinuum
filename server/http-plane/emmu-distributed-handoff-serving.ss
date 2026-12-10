@@ -17,7 +17,10 @@
 ;;; launch completely isolated Node-A & Node-B live loopback TCP servers with
 ;;; zero shared global mutable state.
 
-(import (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-verify
+(import (only-in :std/sync/atomic
+                 make-atomic-box atomic-box-ref atomic-box-set! memory-order)
+        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
+        (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-verify
                  %has-prefix?)
         :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank
         :tao3k/kontinuum/runtime/emmu/durable-streaming-checkpoint
@@ -51,7 +54,7 @@
         dispatch-emmu-distributed-handoff-route)
 
 (def *dhm-serving-mu* (make-mutex 'dhm-serving-state))
-(def *dhm-serving-mesh* #f)
+(def *dhm-serving-mesh-box* (make-atomic-box #f))
 
 (defstruct EmmuDistributedNodeBundle
   (node-id
@@ -72,20 +75,21 @@
     (values code "application/json" (tl-to-json cp))))
 
 (def (%dhm-ensure-global-mesh!)
-  (mutex-lock! *dhm-serving-mu*)
-  (with-catch
-    (lambda (e) (mutex-unlock! *dhm-serving-mu*) (raise e))
-    (lambda ()
-      (unless (DistributedHandoffMesh? *dhm-serving-mesh*)
-        (let ((br (current-emmu-distributed-protocol-bridge)))
-          (set! *dhm-serving-mesh*
-                (make-distributed-handoff-mesh
-                  (if (DistributedProtocolBridge? br)
-                    (DistributedProtocolBridge-node-id br)
-                    "kontinuum-emmu-node")))))
-      (let ((m *dhm-serving-mesh*))
-        (mutex-unlock! *dhm-serving-mu*)
-        m))))
+  (let ((cur (atomic-box-ref *dhm-serving-mesh-box* (memory-order acquire))))
+    (if (DistributedHandoffMesh? cur)
+      cur
+      ;; Resolve upstream bridge strictly outside `*dhm-serving-mu*` (flat lock depth <= 1).
+      (let* ((br      (current-emmu-distributed-protocol-bridge))
+             (node-id (if (DistributedProtocolBridge? br)
+                        (DistributedProtocolBridge-node-id br)
+                        "kontinuum-emmu-node")))
+        (with-owned-mutex-wait *dhm-serving-mu*
+          (let ((cur2 (atomic-box-ref *dhm-serving-mesh-box* (memory-order acquire))))
+            (if (DistributedHandoffMesh? cur2)
+              cur2
+              (let ((m (make-distributed-handoff-mesh node-id)))
+                (atomic-box-set! *dhm-serving-mesh-box* m (memory-order release))
+                m))))))))
 
 (def (current-emmu-distributed-handoff-mesh)
   (%dhm-ensure-global-mesh!))
@@ -93,14 +97,10 @@
 (def (reset-emmu-distributed-handoff-serving!
        node-id: (node-id "kontinuum-emmu-node")
        max-handoff-hops: (max-hops 4))
-  (mutex-lock! *dhm-serving-mu*)
-  (with-catch
-    (lambda (e) (mutex-unlock! *dhm-serving-mu*) (raise e))
-    (lambda ()
-      (let ((m (make-distributed-handoff-mesh node-id max-handoff-hops: max-hops)))
-        (set! *dhm-serving-mesh* m)
-        (mutex-unlock! *dhm-serving-mu*)
-        m))))
+  (let ((m (make-distributed-handoff-mesh node-id max-handoff-hops: max-hops)))
+    (with-owned-mutex-wait *dhm-serving-mu*
+      (atomic-box-set! *dhm-serving-mesh-box* m (memory-order release))
+      m)))
 
 (def (make-emmu-distributed-handoff-node-bundle
        (node-id : :string)

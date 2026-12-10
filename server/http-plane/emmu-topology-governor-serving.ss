@@ -13,7 +13,10 @@
 ;;;   - `POST /v1/protocols/topology/evacuate-sla`
 ;;;   - `POST /v1/protocols/topology/rebalance`
 
-(import (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-proto
+(import (only-in :std/sync/atomic
+                 make-atomic-box atomic-box-ref atomic-box-set! memory-order)
+        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
+        (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-proto
                  proto-protocol-bridge-role-path?)
         :tao3k/kontinuum/runtime/emmu/topology-governor
         :tao3k/kontinuum/runtime/emmu/federated-quorum-reconciler
@@ -40,7 +43,7 @@
         dispatch-emmu-topology-governor-route)
 
 (def *etg-serving-mu* (make-mutex 'etg-serving-state))
-(def *etg-serving-gov* #f)
+(def *etg-serving-gov-box* (make-atomic-box #f))
 
 (defstruct EmmuTopologyGovernorNodeBundle
   (node-id
@@ -54,33 +57,38 @@
     (values code "application/json" (tl-to-json cp))))
 
 (def (%etg-ensure-global-gov!)
-  (mutex-lock! *etg-serving-mu*)
-  (unwind-protect
-    (begin
-      (unless (TopologyGovernorCoordinator? *etg-serving-gov*)
-        (let ((br (current-emmu-distributed-protocol-bridge)))
-          (set! *etg-serving-gov*
-                (make-topology-governor-coordinator
-                  (if (DistributedProtocolBridge? br)
-                    (DistributedProtocolBridge-node-id br)
-                    "kontinuum-emmu-cluster")
-                  audit-ctrl: (current-emmu-audit-policy-controller)))))
-      *etg-serving-gov*)
-    (mutex-unlock! *etg-serving-mu*)))
+  (let ((cur (atomic-box-ref *etg-serving-gov-box* (memory-order acquire))))
+    (if (TopologyGovernorCoordinator? cur)
+      cur
+      ;; Resolve upstream bridge & audit controller strictly outside `*etg-serving-mu*`.
+      (let* ((br         (current-emmu-distributed-protocol-bridge))
+             (audit-ctrl (current-emmu-audit-policy-controller))
+             (cluster-id (if (DistributedProtocolBridge? br)
+                           (DistributedProtocolBridge-node-id br)
+                           "kontinuum-emmu-cluster")))
+        (with-owned-mutex-wait *etg-serving-mu*
+          (let ((cur2 (atomic-box-ref *etg-serving-gov-box* (memory-order acquire))))
+            (if (TopologyGovernorCoordinator? cur2)
+              cur2
+              (let ((g (make-topology-governor-coordinator
+                         cluster-id
+                         audit-ctrl: audit-ctrl)))
+                (atomic-box-set! *etg-serving-gov-box* g (memory-order release))
+                g))))))))
 
 (def (current-emmu-topology-governor)
   (%etg-ensure-global-gov!))
 
 (def (reset-emmu-topology-governor-serving!
        cluster-id: (cluster-id "kontinuum-emmu-cluster"))
-  (mutex-lock! *etg-serving-mu*)
-  (unwind-protect
-    (let ((g (make-topology-governor-coordinator
-               cluster-id
-               audit-ctrl: (current-emmu-audit-policy-controller))))
-      (set! *etg-serving-gov* g)
-      g)
-    (mutex-unlock! *etg-serving-mu*)))
+  ;; Resolve upstream audit controller strictly outside `*etg-serving-mu*`.
+  (let* ((audit-ctrl (current-emmu-audit-policy-controller))
+         (g          (make-topology-governor-coordinator
+                       cluster-id
+                       audit-ctrl: audit-ctrl)))
+    (with-owned-mutex-wait *etg-serving-mu*
+      (atomic-box-set! *etg-serving-gov-box* g (memory-order release))
+      g)))
 
 (def (make-emmu-topology-governor-node-bundle
        node-id
