@@ -14,6 +14,8 @@
         (only-in :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
                  probe-model-format-kind resolve-linear-det-flag)
         :std/sync/atomic
+        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate)
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/runtime/residency/features/wave-arbiter/arbiter
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
@@ -30,13 +32,13 @@
         :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/repair
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-disk-store
-        :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-scope
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-disk-store
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/graph-kv-serve
         :tao3k/kontinuum/server/http-plane/agent-context-shield
         :tao3k/kontinuum/server/scheduler-plane/serve-types
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-tiering
-        :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-tiering
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
         :tao3k/kontinuum/server/speculative-plane/self-spec
         :tao3k/kontinuum/server/scheduler-plane/mode-selector
@@ -51,7 +53,7 @@
         :tao3k/kontinuum/server/scheduler-plane/dual-slot-pipeline
         :tao3k/kontinuum/server/scheduler-plane/pareto-kdt-governor
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
-        :tao3k/kontinuum/server/kv-tiering-plane/moe-strata-cache
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/moe-strata-cache
         :tao3k/kontinuum/server/speculative-plane/external-draft
         :tao3k/kontinuum/server/continuation-plane/continuation-vm
         :tao3k/kontinuum/server/http-plane/metrics-routes
@@ -629,7 +631,7 @@
                  (make-live-fact-store)
                  (create-graph-kv-store)
                  #f
-                 (make-mutex 'kont-q) #f '()
+                 (make-completion-fifo-gate 'kont-q) #f '()
                  (make-atomic-fxbox 0) (make-atomic-fxbox 1)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
@@ -648,7 +650,7 @@
               (c-kont-model-mmap-bytes model) (fxmax 128 min-commit-mb)
               (c-kont-model-n-layers model) (memory-governor-rolling-cold-layers) max-mem-mb
               (lambda (take-mib)
-                (let* ((m1 (moe-strata-live-shed-and-evict! take-mib))
+                (let* ((m1 (moe-strata-shed-and-evict! take-mib))
                        (ev-b (c-kont-engine-advise-cold-weights engine 2))
                        (m2 (if (> ev-b 0) (quotient ev-b 1024) 0)))
                   (fxmin take-mib (fx+ m1 m2))))))

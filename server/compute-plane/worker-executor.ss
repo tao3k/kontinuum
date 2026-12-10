@@ -17,7 +17,6 @@
 ;;; Strictly ZERO C/FFI imports, ZERO `Any`, ZERO `(thread-sleep!)`.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
         (only-in :clan/poo/object .def .@)
         (only-in :clan/poo/mop .defmethod)
         :tao3k/kontinuum/std/contracts/objects
@@ -103,10 +102,6 @@
 ;;; 1. Single-Box Atomic Policy & Memory-Envelope Snapshot (Zero Torn Reads)
 ;;; =========================================================================
 
-(defrules with-policy-lock ()
-  ((_ mu body ...)
-   (with-owned-mutex-wait mu body ...)))
-
 (defstruct exec-policy-snapshot
   ((conc       : concurrency-profile-desc)
    (mem        : memory-envelope-desc)
@@ -115,7 +110,6 @@
   final: #t
   id: tao3k/kontinuum#exec-policy-snapshot)
 
-(def %exec-policy-mu (make-mutex 'kont-smp-exec-policy))
 (def %exec-policy-snap-box
   (make-atomic-box
     (make-exec-policy-snapshot
@@ -159,11 +153,12 @@
 (def (smp-exec-install-policy! (conc : concurrency-profile-desc)
                                (mem : memory-envelope-desc := +ref-mem-envelope-unbounded+))
   => :void
-  (with-policy-lock %exec-policy-mu
+  (let cas ()
     (let* ((prev (smp-exec-policy-snapshot))
            (next (make-exec-policy-snapshot
                    conc mem #t (fx+ (exec-policy-snapshot-gen prev) 1))))
-      (atomic-box-set! %exec-policy-snap-box next (memory-order release))))
+      (unless (eq? (atomic-box-compare-and-swap! %exec-policy-snap-box prev next (memory-order acquire-release)) prev)
+        (cas))))
   (void))
 
 (def (smp-exec-policy) => concurrency-profile-desc
@@ -326,15 +321,14 @@
 
 (def (smp-exec-reset!) => :void
   (io-lane-reset!)
-  (with-policy-lock %exec-policy-mu
-    (atomic-box-set!
-      %exec-policy-snap-box
-      (make-exec-policy-snapshot
-        +ref-concurrency-default+
-        +ref-mem-envelope-unbounded+
-        #f
-        0)
-      (memory-order release)))
+  (atomic-box-set!
+    %exec-policy-snap-box
+    (make-exec-policy-snapshot
+      +ref-concurrency-default+
+      +ref-mem-envelope-unbounded+
+      #f
+      0)
+    (memory-order release))
   (atomic-box-set! %lane-a-sink-box (%make-lane-a-sink) (memory-order release))
   (atomic-fxbox-set! *exec-pressure-throttles* 0 (memory-order release))
   (smp-exec-reset-continuation-counters!)

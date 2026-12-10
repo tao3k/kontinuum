@@ -20,7 +20,8 @@
 (import :std/sync/atomic
         :std/sync/channel
         :std/sync/completion
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/std/telemetry/objects)
 
 (export
@@ -42,9 +43,9 @@
 
 (defrules with-io-lock ()
   ((_ mu body ...)
-   (with-owned-mutex-wait mu body ...)))
+   (with-completion-fifo-gate mu body ...)))
 
-(def %exec-io-mu                 (make-mutex 'kont-smp-exec-io))
+(def %exec-io-mu                 (make-completion-fifo-gate 'kont-smp-exec-io))
 (def %exec-io-chan-box           (make-atomic-box #f))
 (def %exec-io-threads            '())
 (def %exec-io-closing-b          (make-atomic-fxbox 0))

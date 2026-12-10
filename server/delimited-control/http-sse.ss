@@ -17,7 +17,6 @@
         (only-in :clan/poo/object .def .o .@)
         :std/sync/atomic
         :std/sync/completion
-        :std/sync/mutex-guard
         :std/sync/threads
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
@@ -190,7 +189,7 @@
          (snap-ab     (make-atomic-box dc-snap))
          (actor-ab    (make-atomic-box #f))
          (apool-ab    (make-atomic-box #f))
-         (admit-mtx   (make-mutex 'kont-big-moe-admission))
+         (admit-tail  (make-atomic-box #f))
          (in-fl-b     (box 0))
          (max-if-b    (box 0))
          (ser-b       (box 0))
@@ -229,7 +228,7 @@
              config-actor-atomic:      actor-ab
              adaptive-pool-atomic:     apool-ab
              admin-token:              p-admin-token
-             admission-mtx:            admit-mtx
+             admission-mtx:            admit-tail
              in-flight-box:            in-fl-b
              max-in-flight-box:        max-if-b
              serialized-count-box:     ser-b
@@ -280,9 +279,16 @@
     (.@ gw last-disconn-sent-atomic)
     gw))
 
+;; Lock-free CLH FIFO Completion gate (`max_in_flight == 1`, zero mutexes,
+;; zero spin, zero background thread leaks, escape-safe via `dynamic-wind`).
 (def (delimited-gateway-with-serialized-admission! gw thunk)
-  (with-owned-mutex-wait (.@ gw admission-mtx)
-    (let ((entered? #f))
+  (let* ((tail-box (.@ gw admission-mtx))
+         (my-done  (make-completion 'kont-big-moe-admit-handoff))
+         (prev     (atomic-box-swap! tail-box my-done (memory-order acquire-release))))
+    (when (Completion? prev)
+      (completion-wait! (:- prev Completion)))
+    (let ((entered? #f)
+          (released? #f))
       (dynamic-wind
         (lambda ()
           (unless entered?
@@ -297,11 +303,16 @@
         (lambda ()
           (when entered?
             (set! entered? #f)
-            (let* ((prev (atomic-fxbox-fetch-sub! (.@ gw in-flight-atomic) 1 (memory-order acquire-release)))
-                   (rem  (max 0 (fx- prev 1))))
-              (when (fx< prev 1)
+            (let* ((prev-c (atomic-fxbox-fetch-sub! (.@ gw in-flight-atomic) 1 (memory-order acquire-release)))
+                   (rem    (max 0 (fx- prev-c 1))))
+              (when (fx< prev-c 1)
                 (delimited-gateway-counter-set! (.@ gw in-flight-atomic) 0))
-              (set-box! (.@ gw in-flight-box) rem))))))))
+              (set-box! (.@ gw in-flight-box) rem)))
+          (unless released?
+            (set! released? #t)
+            (let ((was (atomic-box-compare-and-swap! tail-box my-done #f (memory-order acquire-release))))
+              (unless (eq? was my-done)
+                (completion-try-post! my-done #t)))))))))
 
 (def (%with-serialized-big-admission! gw thunk)
   (delimited-gateway-with-serialized-admission! gw thunk))

@@ -17,9 +17,9 @@
         :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/repair
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
-        :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
-        :tao3k/kontinuum/server/kv-tiering-plane/checkpoint-protocol)
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-scope
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/graph-kv-serve
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/checkpoint-protocol)
 
 (export (struct-out pinned-session)
         (struct-out fanout-group)
@@ -126,8 +126,8 @@
    (fanned-out?         :- :boolean)
    (terminal-reason     :? :symbol)    ;; #f while running, else 'cancelled/'timeout/'oom
    (aborted?            :  AtomicFxBox)
-   ;; Multiplexed parent mailbox: `(cons choice-index ev)` from all N choices.
-   (mux-mu              :- :mutex)
+   ;; Multiplexed parent mailbox: `(cons choice-index ev)` from all N choices (lock-free CAS).
+   (mux-mu              :- :object)
    (mux-cv              :- :object)
    (mux-queue           :- :list))
   final: #t)
@@ -232,11 +232,11 @@
    (sse-buf          :- :list)
    (sse-discarded    :- :fixnum)
    (fact-inv-flag    :  AtomicFxBox)
-   (fact-inv-mu      :- :mutex)
+   (fact-inv-mu      :- :object)
    (fact-inv-payload :- :list)
    (fact-inv-count   :- :fixnum)
-   ;; Thread-safe event mailbox from scheduler -> HTTP handler actor:
-   (ev-mutex         :- :mutex)
+   ;; Lock-free event mailbox from scheduler -> HTTP handler actor:
+   (ev-mutex         :- :object)
    (ev-cv            :- :object)
    (ev-queue         :- :list)
    (ev-closed?       :- :boolean)
@@ -275,7 +275,7 @@
    ;; Post-step lock-free channel:
    (post-chan        :- :object)
    ;; Pending request submission queue:
-   (q-mutex          :- :mutex)
+   (q-mutex          :- :t)
    (q-cv             :- :object)
    (pending-reqs     :- :list)
    (clear-sessions?  :  AtomicFxBox)

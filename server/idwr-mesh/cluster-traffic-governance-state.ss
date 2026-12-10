@@ -33,7 +33,8 @@
   cluster-traffic-governance-stats-alist)
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .o .@ .ref)
         :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance-codec)
 
@@ -165,7 +166,7 @@
          (buckets   (make-hash-table))
          (now-ms    (%now-ms))
          (ctrl      (make-traffic-governance-ctrl
-                      (make-mutex 'cluster-traffic-governance-state)
+                      (make-completion-fifo-gate 'cluster-traffic-governance-state)
                       cap
                       (make-atomic-box def-proto)
                       (make-atomic-box (vector 1 "" 0))
@@ -237,7 +238,7 @@
     (if (and (string? ltgt) (integer? lw) (exact? lw)
              (or (not (string=? ltgt (vector-ref csnap 1)))
                  (not (= lw (vector-ref csnap 2)))))
-      (with-owned-mutex-wait (traffic-governance-ctrl-state-mu ctrl)
+      (with-completion-fifo-gate (traffic-governance-ctrl-state-mu ctrl)
         (let* ((eff-w (if (and (> (string-length ltgt) 0) (>= lw 0) (<= lw +traffic-governance-canary-weight-max+))
                         lw 0))
                (ne    (%atomic-fx-inc! (traffic-governance-ctrl-canary-epoch-atom ctrl)))
@@ -301,7 +302,7 @@
                      "anonymous"))
          (now-ms   (if (and (integer? opt-now-ms) (exact? opt-now-ms)) opt-now-ms (%now-ms)))
          (unit     +traffic-governance-token-unit-milli+))
-    (with-owned-mutex-wait (traffic-governance-ctrl-state-mu ctrl)
+    (with-completion-fifo-gate (traffic-governance-ctrl-state-mu ctrl)
       (let* ((tbl (traffic-governance-ctrl-buckets-tbl ctrl))
              (cap (traffic-governance-ctrl-max-buckets ctrl))
              (cur (hash-get tbl tkey)))
@@ -357,7 +358,7 @@
 (def (traffic-governance-step-canary-bresenham! r observed-epoch)
   (let ((ctrl (traffic-governance-state-ctrl r))
         (st   (.@ r traffic-gov-state)))
-    (with-owned-mutex-wait (traffic-governance-ctrl-state-mu ctrl)
+    (with-completion-fifo-gate (traffic-governance-ctrl-state-mu ctrl)
       (let* ((csnap     (atomic-box-ref (traffic-governance-ctrl-canary-snap-atom ctrl)))
              (cur-epoch (vector-ref csnap 0))
              (weight    (vector-ref csnap 2)))
@@ -380,7 +381,7 @@
 ;; Atomically installs new canary (target, weight), increments canary-epoch, and resets accumulator.
 (def (traffic-governance-install-canary! r tgt weight)
   (let ((ctrl (traffic-governance-state-ctrl r)))
-    (with-owned-mutex-wait (traffic-governance-ctrl-state-mu ctrl)
+    (with-completion-fifo-gate (traffic-governance-ctrl-state-mu ctrl)
       (let* ((eff-w  (if (> (string-length tgt) 0) weight 0))
              (ne     (%atomic-fx-inc! (traffic-governance-ctrl-canary-epoch-atom ctrl)))
              (nsnap  (vector ne tgt eff-w)))
@@ -395,7 +396,7 @@
        reset-buckets?: (reset-buckets? #f)
        sync-canary-weight?: (sync-canary-weight? #f))
   (let ((ctrl (traffic-governance-state-ctrl r)))
-    (with-owned-mutex-wait (traffic-governance-ctrl-state-mu ctrl)
+    (with-completion-fifo-gate (traffic-governance-ctrl-state-mu ctrl)
       (let* ((new-burst-mt (* (.ref new-proto 'tenant-cluster-burst) +traffic-governance-token-unit-milli+))
              (tbl          (traffic-governance-ctrl-buckets-tbl ctrl))
              (new-pe       (%atomic-fx-inc! (traffic-governance-ctrl-proto-epoch-atom ctrl))))

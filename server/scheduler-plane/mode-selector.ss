@@ -21,7 +21,8 @@
         :tao3k/kontinuum/runtime/residency/dispatch-residency-governor
         (only-in :clan/poo/object .call)
         :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/profiles/inference/spec-profile
         :tao3k/kontinuum/server/http-plane/http-json
@@ -81,7 +82,7 @@
 (def *dfa-stage-tmp* (make-s32vector 64 0))
 (def *stage-meta-buf* (make-s32vector 2 0))
 
-(def *mode-mu* (make-mutex 'mode-selector))
+(def *mode-mu* (make-completion-fifo-gate 'mode-selector))
 (def *req-mode-tbl* (make-hash-table))
 
 (def *last-wave-mode* 'm0)
@@ -101,7 +102,7 @@
 
 (def (get-req-mode-state! (rid : :string))
   => req-mode-state
-  (with-owned-mutex-wait *mode-mu*
+  (with-completion-fifo-gate *mode-mu*
     (let ((st (hash-get *req-mode-tbl* rid)))
       (if st
         st
@@ -111,13 +112,13 @@
 
 (def (cleanup-req-mode-state! (rid : :string))
   => :void
-  (with-owned-mutex-wait *mode-mu*
+  (with-completion-fifo-gate *mode-mu*
     (hash-remove! *req-mode-tbl* rid))
   (void))
 
 (def (reset-mode-selector-stats!)
   => :void
-  (with-owned-mutex-wait *mode-mu*
+  (with-completion-fifo-gate *mode-mu*
     (set! *last-wave-mode* 'm0)
     (set! *last-wave-r* 0)
     (set! *hold-rem* 0)
@@ -171,7 +172,7 @@
 (def (bump-mode-counters! (mode : :symbol) (hetero? : :boolean) (r-cnt : :fixnum))
   => :void
   (let ((switched?
-         (with-owned-mutex-wait *mode-mu*
+         (with-completion-fifo-gate *mode-mu*
            (let ((sw (not (eq? mode *last-wave-mode*))))
              (when sw
                (set! *last-wave-mode* mode)

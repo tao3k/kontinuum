@@ -14,7 +14,7 @@
 ;;;      prefix hit (`global_spine_hit = #t`), diverged-stratum fallback to valid
 ;;;      exact shorter stratum, and LRU SSM-pool headroom eviction without OOM.
 ;;;   3. Tier-3 FIPS 180-4 SHA-256 Disk KV+SSM Cartridges (`arena_disk.c` `.kssm`,
-;;;      `server/kv-tiering-plane/kv-disk-store.ss`, `server/continuation-plane/continuation-vm-prefill.ss`):
+;;;      `server/emmu-kv-tiering-plane/kv-disk-store.ss`, `server/continuation-plane/continuation-vm-prefill.ss`):
 ;;;      verifies cold-restart hydration of BOTH GQA KV slabs and decoupled SSM
 ;;;      slot (`disk_restored = #t`, immediate HBM re-pin, literal 0-ULP parity vs
 ;;;      cold prefill), and fail-closed rejection of 1-byte `.kssm` corruption
@@ -30,18 +30,18 @@
         :std/sync/atomic
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/reasoning/temporal-causality/store
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
-        :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-disk-store
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-scope
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/graph-kv-serve
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-disk-store
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
         :tao3k/kontinuum/server/scheduler-plane/prefill-coalescer
-        :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/scheduler-plane/scheduler-core
         :tao3k/kontinuum/server/compute-plane/spec-verify
         :tao3k/kontinuum/server/speculative-plane/self-spec
         :tao3k/kontinuum/server/speculative-plane/self-spec-coalesced
-        :tao3k/kontinuum/server/kv-tiering-plane/lineage-pool
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/lineage-pool
         :tao3k/kontinuum/server/continuation-plane/continuation-vm-prefill)
 
 (export decoupled-ssm-spine-cartridge-and-spec-test)

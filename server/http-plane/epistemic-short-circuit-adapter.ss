@@ -13,7 +13,8 @@
 
 (import :std/net/http/server
         :std/sync/atomic
-        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
+        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/runtime/residency/slice-residency-governor
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops +fnv32-offset+ fnv32-string)
@@ -406,11 +407,11 @@
 ;; Thread-safe registry for non-blocking Lane-B online symbolic fast-weight observers
 ;; fed by verified deterministic HTTP completions with captured triple-epoch fencing.
 ;; RT-165: Lock-free SRFI-230 atomic-box publication eliminates unlocked box data race.
-(def %epistemic-lane-b-observers-mu (make-mutex 'epistemic-lane-b-observers))
+(def %epistemic-lane-b-observers-mu (make-completion-fifo-gate 'epistemic-lane-b-observers))
 (def %epistemic-lane-b-observers    (make-atomic-box '()))
 
 (def (register-epistemic-lane-b-observer! (id : :symbol) (fn : :procedure)) => :void
-  (with-owned-mutex-wait %epistemic-lane-b-observers-mu
+  (with-completion-fifo-gate %epistemic-lane-b-observers-mu
     (let ((cur (:- (atomic-box-ref %epistemic-lane-b-observers (memory-order acquire)) :list)))
       (atomic-box-set! %epistemic-lane-b-observers
                        (cons (cons id fn)
@@ -419,7 +420,7 @@
   (void))
 
 (def (unregister-epistemic-lane-b-observer! (id : :symbol)) => :void
-  (with-owned-mutex-wait %epistemic-lane-b-observers-mu
+  (with-completion-fifo-gate %epistemic-lane-b-observers-mu
     (let ((cur (:- (atomic-box-ref %epistemic-lane-b-observers (memory-order acquire)) :list)))
       (atomic-box-set! %epistemic-lane-b-observers
                        (filter (lambda (p) (not (eq? (car p) id))) cur)

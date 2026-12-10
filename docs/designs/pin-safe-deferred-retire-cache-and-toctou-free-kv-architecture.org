@@ -43,7 +43,7 @@ Auditing ADR-0205 (`Std.Cache` + `prompt-prefix-cache.ss` + `StdCacheDomainAndIn
    - Collect evicted/drained `(key . entry)` victims inside `mu`, release `mu`, and fire `cache-on-evict!` strictly outside `mu`.
    - Serialize `cache-store-reset-stats!` under `mu` with all `%cache-bump-stat!` writers.
    - Mirror `live-count`, `retired-count`, `epoch-fence`, `current-epoch`, and `closed?` in SRFI-230 `atomic-fxbox`es for wait-free read access (and zero re-entrancy deadlock when `on-evict!` queries store stats!).
-4. *Atomic Lookup-and-Pin & Bounded Trim (`server/kv-tiering-plane/prompt-prefix-cache.ss`)*:
+4. *Atomic Lookup-and-Pin & Bounded Trim (`server/emmu-kv-tiering-plane/prompt-prefix-cache.ss`)*:
    - Add `cache-store-lookup-and-pin!`, `cache-store-find-and-pin!`, `cache-store-unpin-entry!`, `cache-store-retired-count`, and `cache-store-epoch-fence` to `Std.Cache` (`Zero-Any`, `sealed: #t` `StdCacheScopeType`).
    - Rewire `lookup-subblock-prompt-prefix!` and `lookup-subblock-prefix-extension!` onto atomic pin + `with-catch` deterministic `cache-store-unpin-entry!` around `emmu-seq-fork`.
    - Bound `store-subblock-prompt-prefix!` `trim` to stop immediately if `cache-store-evict-lru!` returns `0`.

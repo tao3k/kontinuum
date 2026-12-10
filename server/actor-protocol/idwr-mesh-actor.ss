@@ -26,7 +26,8 @@
 ;;;      - Runs real `/usr/bin/clang -fsyntax-only -Wall -Werror -std=c11` on
 ;;;        candidate C11 patches and parses stderr into structured conflict tags.
 
-(import (only-in :clan/poo/object .call)
+(import :gerbil/runtime/thread
+        (only-in :clan/poo/object .call)
         :std/actor
         :std/actor/state
         :std/error

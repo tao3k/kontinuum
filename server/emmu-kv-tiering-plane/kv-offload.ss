@@ -6,10 +6,10 @@
 ;;; (Lean Theorem 71), Host DRAM Pool Cap/Eviction, and Victim-Safe Sliced
 ;;; Background Offload (Quint Spec #23 & Lean Theorems 75--77).
 ;;;
-;;; Extracted from `server/kv-tiering-plane/kv-tiering.ss` (cutting it from 898L -> ~510L) so
+;;; Extracted from `server/emmu-kv-tiering-plane/kv-tiering.ss` (cutting it from 898L -> ~510L) so
 ;;; cold HBM->DRAM eviction/offload mechanics stay cleanly decoupled from async
 ;;; prefetch, DRAM->HBM restore, and joint prefill/decode slab admission control.
-;;; Re-exported transparently by `server/kv-tiering-plane/kv-tiering.ss`.
+;;; Re-exported transparently by `server/emmu-kv-tiering-plane/kv-tiering.ss`.
 ;;;
 ;;; Strictly ZERO `Any` / `:t` types.
 
@@ -24,7 +24,7 @@
         :tao3k/kontinuum/runtime/residency/wave-horizon-governor
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/scheduler-plane/serve-types
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-slice-worker)
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-slice-worker)
 
 (export reset-kv-offload-stats!
         kv-offload-events-count

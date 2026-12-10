@@ -1,0 +1,51 @@
+#+TITLE: Actor-Protocol Plane Zero-Mutex Closure Architecture
+#+AUTHOR: tao3k team
+
+- Namespace: docs/designs/actor-protocol-zero-mutex-closure-architecture
+- Feature: ActorProtocolZeroMutexClosure
+
+* 1. Problem Statement & Final Five-File Audit
+
+After eliminating coordination raw mutexes across six hot modules, a complete scan across all 76 modules of =server/actor-protocol/= isolated the final five files still allocating raw =make-mutex= locks (six mutexes total) and eleven files still importing =:std/sync/mutex-guard=:
+
+1. =server/actor-protocol/single-flight-forest.ss= (=kont-sf-forest= + 7 heap-boxed atomic counters): serialized leader election, memo cap eviction, and bi-temporal retraction behind one global mutex while reading =dirty-mask= and =max-kt= non-atomically on the fast lookup path.
+2. =server/actor-protocol/merkle-kv-prefix.ss= (=kont-mkv-index= + 5 heap-boxed atomic counters): held a global mutex across chain registration and retraction sweeps, and updated =by-hash= via non-atomic =ref= + =set!=.
+3. =server/actor-protocol/offheap-session.ss= (=kont-oh-acceptor= and =kont-oh-cli-sess=): guarded single-owner actor =peer-servers= with a mutex and locked rekey/close transitions behind a client mutex.
+4. =server/actor-protocol/ensemble-host.ss= + =ensemble-peer-rx.ss= (=kont-ehost=): guarded cold-path =peer-addrs= hash table, three plain boxed lists (=peer-list-box=, =data-nets-box=, =data-ch-box=), and =disconnect-hook=/=disconnect-pool= behind a host mutex.
+5. =server/actor-protocol/cluster-router.ss= + =cluster-placement.ss= + =cluster-race-quorum-dispatch.ss= + =pd-handoff.ss= (=kont-cluster=): locked immutable COW =workers= reads, maintained a redundant plain =s.affinity= hash table alongside lock-free =cluster-affinity-directory=, and serialized epoch bumps and lazy fallback-pool installation behind =s.mu=.
+
+* 2. Architectural Design (=REQ-APZMC-1..6=)
+
+** =REQ-APZMC-1=: 64-Shard Inline-CAS Single-Flight Forest (=single-flight-forest.ss=)
+- Store =(vector epoch dirty-mask max-kt)= in an inline =struct-atomic-cas!= slot (=retract-snap=) joined monotonically under =(bitwise-ior dm dirty-mask)= and =(min mkt max-kt)= so wait-free =single-flight-lookup-memo= observes an atomic watermark pair.
+- Partition =memo-alist= and =live-alist= across 64 sealed =%sf-shard= inline-CAS buckets; leader election wins strictly via shard CAS, ensuring exact =N -> 1= deduplication with zero mutexes.
+- Leader completion executes two-phase memo publish + =retract-snap= re-check (retracting immediately if a concurrent =single-flight-retract-zones!= advanced the watermark mid-publish).
+- Inline all telemetry and entry flags onto sealed =final: #t= structs.
+
+** =REQ-APZMC-2=: Lock-Free Monotone Merkle-KV Index (=merkle-kv-prefix.ss=)
+- Store =(vector epoch server-kt dirty-mask)= in an inline =struct-atomic-cas!= slot (=watermark-snap=).
+- Replace plain =by-chain= hash table with 32 inline-CAS =%mkv-chain-shard= buckets and update =by-hash= strictly via atomic =concurrent-table-update!= (never =ref=+=set!=, never =delete!= racing =update!=).
+- Shrink =merkle-kv-entry= inline =valid-len= strictly monotonically via CAS-min, with post-install watermark re-check in =merkle-kv-register-chain!=.
+
+** =REQ-APZMC-3=: Single-Owner Actor Acceptor & Atomic-Snapshot Off-Heap Session (=offheap-session.ss=)
+- Upgrade =acc.peer-servers= to wait-free =ConcurrentTable=; route all server lifecycle mutations strictly through the single owner =spawn-actor= loop including ='stop= teardown before actor exit (zero =acc.mu=).
+- Replace =offheap-peer-session= mutable fields with an inline atomic =%oh-sess-snap= (=epoch=, =client=, =aead?=, =audit-0ulp?=). =close-offheap-peer-session!= atomically swaps =snap -> #f= and closes the prior client exactly once; =offheap-session-rekey!= dials a candidate and commits via CAS =cur -> next=, immediately closing the candidate if closed concurrently (zero leaked sockets, zero double-close).
+
+** =REQ-APZMC-4=: Lock-Free Ensemble Host Directory (=ensemble-host.ss=, =ensemble-peer-rx.ss=)
+- Upgrade =peer-addrs= to =ConcurrentTable=.
+- Convert =peer-list=, =data-nets=, =data-chs=, =disconnect-hook=, and =disconnect-pool= to inline =struct-atomic-cas!= slots; exact-once CAS removal from =peer-list= guarantees at-most-once =disconnect-hook= invocation.
+- Pass a lock-free rollback closure into =dial-parallel-data-lanes-nursery!= so =ensemble-peer-rx.ss= also drops =:std/sync/mutex-guard=.
+
+** =REQ-APZMC-5=: Lock-Free Cluster Registry & Monotonic CAS-Max Epoch Sync (=cluster-router.ss=, =cluster-placement.ss=, =cluster-race-quorum-dispatch.ss=, =pd-handoff.ss=)
+- Store immutable COW =workers= and lazy =fallback-pool= in inline =struct-atomic-cas!= slots on =cluster-state= (preserving 17-field positional =make-cluster-state= ABI compatibility with existing integration tests).
+- Route all affinity lookups, inserts, and reclaims exclusively through lock-free =cluster-affinity-directory= (=ConcurrentTable=), retiring redundant plain =s.affinity= mutations.
+- Synchronize healthy worker epochs with monotonic CAS-max (=cas-max-fxbox!=) and re-check cluster epoch after CAS-appending a newly registered worker so concurrent out-of-order epoch bumps never regress any worker epoch.
+
+** =REQ-APZMC-6=: Plane-Wide Zero-Mutex Closure
+- Remove all residual unused =:std/sync/mutex-guard= imports (including =semantic-repair-actor.ss= and =tree-repair-actor.ss=), achieving =0= =make-mutex= calls and =0= =:std/sync/mutex-guard= imports across all 76 modules of =server/actor-protocol/=, while keeping every module =<= 650= lines and preserving =SERVER_RAW_SPAWN=0=, =SERVER_LEGACY_THREAD_RECEIVE=0=, and =PRODUCTION_CONDVAR_CALLS=0=.
+
+* 3. Formal Verification Division of Labor
+
+- *Lean 4 Unbounded Universal Proofs (=tao3k/lean-poo=)*: [[file:../../dev/proofs/lean/ActorProtocolZeroMutexClosureSafety.lean][ActorProtocolZeroMutexClosureSafety.lean]] — proves four-tier C3 precedence, =RecordDescription= framing, arbitrary hot =Patch=/=Obligation= invariance, =SharedCellRefinement=, =ComponentPublication=, unbounded retraction join-semilattice laws and anti-monotonicity, unbounded monotonic valid-length shrink and dropped-block conservation, unbounded session snapshot rekey monotonicity and closed absorption, unbounded CAS-max epoch dominance, exact-once list removal length/nodup invariants, and plane-wide zero-mutex closure.
+- *Quint Bounded Multi-Actor Concurrent Interleavings*: [[file:../../dev/proofs/quint/actor_protocol_zero_mutex_closure_spec.qnt][actor_protocol_zero_mutex_closure_spec.qnt]] — models fine-grained multi-Actor CAS interleavings across all four tracks (4 adversarial tests + random trace simulation, zero duplicated Lean obligations).
+- *SysML v2 Structural & Executable Contract*: [[file:../../dev/sysml/compiler/structural-context/actor-protocol-zero-mutex-closure.sysml][actor-protocol-zero-mutex-closure.sysml]] (=REQ-APZMC-1..6=, =Audit() = true=).

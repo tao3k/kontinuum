@@ -37,6 +37,8 @@
         plas-wave3-decode-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@)
+        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
         :tao3k/kontinuum/profiles/inference/json-proto-codec
@@ -128,7 +130,7 @@
         merkle-dag: (make-merkle-chunk-dag dim)
         gdn-dim:    dim
         gdn-root:   (make-epistemic-gdn-root dim 16)
-        state-mtx:  (make-mutex 'plas-serving-state))))
+        state-mtx:  (make-completion-fifo-gate 'plas-serving-state))))
 
 (def (close-plas-serving-state! ps)
   (when ps

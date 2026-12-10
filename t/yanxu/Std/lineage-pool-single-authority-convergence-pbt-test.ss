@@ -16,7 +16,7 @@
         :tao3k/kontinuum/std/algorithms/features/lineage-pool/types
         :tao3k/kontinuum/std/algorithms/features/lineage-pool/objects
         :tao3k/kontinuum/std/algorithms/features/lineage-pool/interface
-        :tao3k/kontinuum/server/kv-tiering-plane/lineage-pool)
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/lineage-pool)
 
 (export lineage-pool-single-authority-core-spec-test
         lineage-pool-single-authority-convergence-pbt-test)

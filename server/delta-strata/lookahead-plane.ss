@@ -25,7 +25,8 @@
 ;;;        - `POST /v1/lookahead/slack-plan`
 ;;;        - `POST /v1/lookahead/cooldown-reset`
 
-(import :std/sync/mutex-guard
+(import (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/residency/lookahead-moe-routing-probe
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
         :tao3k/kontinuum/server/continuation-plane/oopp-effect-handlers
@@ -78,7 +79,7 @@
   final: #t)
 
 (def (%with-coord-lock (c : lookahead-prefetch-coordinator) thunk)
-  (with-owned-mutex-wait (lookahead-prefetch-coordinator-mu c) (thunk)))
+  (with-completion-fifo-gate (lookahead-prefetch-coordinator-mu c) (thunk)))
 
 (def (%active-key (domain-tag : :integer) (layer : :fixnum) (expert-id : :fixnum)) => :string
   (string-append (number->string domain-tag) ":" (number->string layer) ":" (number->string expert-id)))
@@ -130,7 +131,7 @@
      (else
       (values #t 200
               (make-lookahead-prefetch-coordinator
-                (make-mutex 'lookahead-coord)
+                (make-completion-fifo-gate 'lookahead-coord)
                 n-layers max-warm-slots slack-budget-us
                 probe-cost-us warmup-cost-us ep-issue-us
                 min-hit-bps recover-hit-bps min-cos-bps

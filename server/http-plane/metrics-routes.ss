@@ -24,23 +24,22 @@
         :tao3k/kontinuum/server/actor-protocol/serving-convergence-actor
         :tao3k/kontinuum/server/http-plane/http-five-tier-router
         :tao3k/kontinuum/server/compute-plane/device-span-wave-actuator
-        (only-in :tao3k/kontinuum/server/kv-tiering-plane/prompt-prefix-cache SubblockPrefixCacheCollector.)
+        (only-in :tao3k/kontinuum/server/emmu-kv-tiering-plane/prompt-prefix-cache SubblockPrefixCacheCollector.)
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :std/sync/atomic
-        :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/http-plane/serve-boot-config
         :tao3k/kontinuum/reasoning/temporal-causality/store
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-disk-store
-        :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-scope
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-disk-store
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/graph-kv-serve
         :tao3k/kontinuum/server/http-plane/agent-context-shield
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/scheduler-plane/scheduler-credit
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-tiering
-        :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-tiering
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
         :tao3k/kontinuum/server/speculative-plane/self-spec
         :tao3k/kontinuum/server/speculative-plane/spec-tree-actors
@@ -51,7 +50,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/objects
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
         :tao3k/kontinuum/server/continuation-plane/continuation-demand-ascent
-        :tao3k/kontinuum/server/kv-tiering-plane/moe-strata-cache
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/moe-strata-cache
         :tao3k/kontinuum/server/scheduler-plane/mode-selector
         :tao3k/kontinuum/server/speculative-plane/spec-batch
         :tao3k/kontinuum/server/scheduler-plane/prefill-coalescer
@@ -357,7 +356,7 @@
             ("external_draft" (external-draft-telemetry))
             ("dual_slot_pipeline" (dual-slot-pipeline-telemetry))
             ("pareto_kdt_governor" (pareto-kdt-governor-telemetry))
-            ("moe_strata_cache" (moe-strata-live-telemetry s.model))
+            ("moe_strata_cache" (moe-strata-telemetry s.model))
             ("continuation_registry"
              (let ((h (make-hash-table)))
                (for-each

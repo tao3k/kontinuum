@@ -8,7 +8,7 @@ package KontinuumDelcHotpathLowMemoryClosure {
     requirement def <'REQ-DELC-36'> LiveHotpathLowMemoryServingClosureRequirement {
         doc /* Live Hot-Path Landing of Unified Low-Memory Serving Stack (`RT-97..RT-103`):
              * (1) RT-97 & RT-100: `runtime/residency/cold-kv-subbit-compactor.ss` wired
-             *     into `server/kv-tiering-plane/memory-governor.ss` and bootstrapped in
+             *     into `server/emmu-kv-tiering-plane/memory-governor.ss` and bootstrapped in
              *     `single-machine-residency-bootstrap.ss` for BOTH dense and MoE models
              *     enforces attention-sink protection (`token-pos < sink-count`), selects
              *     3.0-bit TurboQuant QJL (soft) or 1.58-bit Hadamard ternary (hard/crit),

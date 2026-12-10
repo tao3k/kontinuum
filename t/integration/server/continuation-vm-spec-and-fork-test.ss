@@ -25,9 +25,9 @@
         :tao3k/kontinuum/compiler/program-ir/core
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/reasoning/temporal-causality/store
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
-        :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
-        :tao3k/kontinuum/server/kv-tiering-plane/lineage-pool
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-scope
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/graph-kv-serve
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/lineage-pool
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/scheduler-plane/scheduler-core
         :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor

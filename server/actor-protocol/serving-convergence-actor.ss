@@ -17,7 +17,8 @@
 ;;;     -> flush & stop Lane-B distillers -> stop coordinators -> close ledger
 ;;;     and owned child supervisors.
 
-(import :std/actor
+(import :gerbil/runtime/thread
+        :std/actor
         :std/error
         :std/interface
         :std/sync/atomic

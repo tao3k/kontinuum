@@ -2,13 +2,16 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
+;;; Namespace: server/actor-protocol
+;;; Feature:   ActorProtocolZeroMutexClosure
+;;;
 ;;; Distributed Cluster Worker Registry, Epoch Admission & Cost-Aware Placement
-;;; (`server/actor-protocol/cluster-placement.ss`, split from `cluster-router.ss`).
+;;; (`server/actor-protocol/cluster-placement.ss`, zero raw mutexes: inline CAS
+;;; COW worker list, wait-free `AffinityDirectory`, monotonic CAS-max epoch sync).
 
 (import :std/actor
         :std/error
         :std/sync/atomic
-        :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/concurrency/micro-stream
         :tao3k/kontinuum/runtime/concurrency/topic-directory
         :tao3k/kontinuum/server/actor-protocol/engine-actor
@@ -18,6 +21,8 @@
 (export proto:/kontinuum-cluster
         (struct-out cluster-worker)
         (struct-out cluster-state)
+        cluster-state-workers-atomic
+        cluster-state-register-worker!
         worker-healthy?
         worker-admitted?
         find-worker-by-id
@@ -58,9 +63,9 @@
   ((ehost               :? :object)     ;; #f or ensemble-actor-host
    (actor-host          :? :object)     ;; #f or ActorHost
    (epoch-ledger        :? coordinator-epoch-ledger) ;; #f or POSIX atomic fsync+rename epoch ledger
-   (mu                  : :mutex)
-   (workers             : :list)        ;; list of cluster-worker
-   (affinity            :~ hash-table?) ;; sid -> (cons node-id epoch)
+   (fallback-pool       :- :t)          ;; inline atomic lazy fallback dispatch pool (0 mutexes)
+   (workers             :- :t)          ;; inline atomic COW list of cluster-worker
+   (affinity            : :t)           ;; retained for 17-field ABI compatibility (runtime uses AffinityDirectory)
    (epoch-b             : AtomicFxBox)  ;; monotonic clusterEpoch
    (affinity-hits-b     : AtomicFxBox)
    (cost-spills-b       : AtomicFxBox)  ;; cost-aware spills off congested KV-pinned nodes
@@ -73,6 +78,29 @@
    (nursery-fanouts-b   : AtomicFxBox)
    (rpc-calls-b         : AtomicFxBox))
   final: #t)
+
+(def (cluster-state-workers-atomic (cs : cluster-state)) => :list
+  (:- (struct-atomic-ref cluster-state cs workers acquire) :list))
+
+(def (%cas-max-fxbox! (b : AtomicFxBox) (cand : :fixnum)) => :void
+  (let cas ()
+    (let ((cur (atomic-fxbox-ref b (memory-order acquire))))
+      (when (fx> cand cur)
+        (unless (fx= (atomic-fxbox-compare-and-swap! b cur cand (memory-order acquire-release)) cur)
+          (cas)))))
+  (void))
+
+(def (cluster-state-register-worker! (cs : cluster-state) (w : cluster-worker)) => :fixnum
+  (using (s cs :- cluster-state)
+    (let cas ()
+      (let* ((cur (:- (struct-atomic-ref cluster-state s workers acquire) :list))
+             (nxt (append cur (list w))))
+        (unless (eq? (struct-atomic-cas! cluster-state s workers cur nxt acquire-release) cur)
+          (cas))))
+    ;; Re-read epoch after CAS install so concurrent epoch bumps never leave worker stale.
+    (let ((ce (atomic-fxbox-ref s.epoch-b (memory-order acquire))))
+      (%cas-max-fxbox! (cluster-worker-epoch-b w) ce)
+      ce)))
 
 (def (worker-healthy? (w : cluster-worker))
   => :boolean
@@ -121,7 +149,8 @@
   (let ((ce (atomic-fxbox-ref (cluster-state-epoch-b cs) (memory-order acquire))))
     (affinity-lookup (cluster-affinity-directory cs) key ce)))
 
-;; Advance monotonic clusterEpoch and synchronize surviving healthy workers + affinity entries.
+;; Advance monotonic clusterEpoch and synchronize surviving healthy workers + affinity entries
+;; via lock-free monotonic CAS-max (out-of-order concurrent bumps never regress worker epochs).
 (def (bump-cluster-epoch-locked! (cs : cluster-state) (dead-node-id :? :string))
   => :fixnum
   (using (s cs :- cluster-state)
@@ -131,20 +160,8 @@
       (for-each
         (lambda (w)
           (when (worker-healthy? w)
-            (atomic-fxbox-set! (cluster-worker-epoch-b w) new-ep (memory-order release))))
-        s.workers)
-      ;; Evict affinity entries owned by dead worker; advance surviving entries to new-ep.
-      (let ((to-remove '())
-            (to-update '()))
-        (hash-for-each
-          (lambda (sid entry)
-            (let ((owner (car entry)))
-              (if (and dead-node-id (equal? owner dead-node-id))
-                (set! to-remove (cons sid to-remove))
-                (set! to-update (cons (cons sid owner) to-update)))))
-          s.affinity)
-        (for-each (lambda (sid) (hash-remove! s.affinity sid)) to-remove)
-        (for-each (lambda (p) (hash-put! s.affinity (car p) (cons (cdr p) new-ep))) to-update))
+            (%cas-max-fxbox! (cluster-worker-epoch-b w) new-ep)))
+        (cluster-state-workers-atomic s))
       (let ((raw (eq-ct-ref %cluster-mesh-ct cs)))
         (when (pair? raw)
           (when dead-node-id
@@ -152,8 +169,7 @@
           (affinity-advance-epoch! (:- (cdr raw) affinity-directory) new-ep dead-node-id)))
       new-ep)))
 
-;; Per-`cluster-state` disconnect hook invoked OUTSIDE `s.mu` whenever a healthy
-;; worker transitions `1 -> 0` (wired to `TimeoutHomeTakeover` in `pd-handoff.ss`).
+;; Per-`cluster-state` disconnect hook invoked whenever a healthy worker transitions `1 -> 0`.
 (def %cluster-down-hook-ct (new-eq-concurrent-table 32))
 
 (def (cluster-set-worker-down-hook! (cs : cluster-state) hook) => :void
@@ -163,22 +179,19 @@
 (def (mark-worker-down! (cs : cluster-state) (node-id-or-did : :string))
   => :fixnum
   (using (s cs :- cluster-state)
-    (let-values (((new-ep went-down-id)
-                  (do-with-lock s.mu
-                    (let ((w (or (find-worker-by-id s.workers node-id-or-did)
-                                 (find-worker-by-did s.workers node-id-or-did))))
-                      (if (and w (fx= (atomic-fxbox-swap! (cluster-worker-healthy-b w) 0 (memory-order acquire-release)) 1))
-                        (begin
-                          (atomic-fxbox-fetch-add! s.failover-events-b 1 (memory-order relaxed))
-                          (values (bump-cluster-epoch-locked! s (cluster-worker-node-id w))
-                                  (cluster-worker-node-id w)))
-                        (values (atomic-fxbox-ref s.epoch-b (memory-order acquire)) #f))))))
-      (when went-down-id
-        (let* ((b (eq-ct-ref %cluster-down-hook-ct cs))
-               (hook (and (box? b) (unbox b))))
+    (let* ((ws (cluster-state-workers-atomic s))
+           (w  (or (find-worker-by-id ws node-id-or-did)
+                   (find-worker-by-did ws node-id-or-did))))
+      (if (and w (fx= (atomic-fxbox-swap! (cluster-worker-healthy-b w) 0 (memory-order acquire-release)) 1))
+        (let* ((wid    (cluster-worker-node-id w))
+               (_      (atomic-fxbox-fetch-add! s.failover-events-b 1 (memory-order relaxed)))
+               (new-ep (bump-cluster-epoch-locked! s wid))
+               (b      (eq-ct-ref %cluster-down-hook-ct cs))
+               (hook   (and (box? b) (unbox b))))
           (when (procedure? hook)
-            (with-catch void (lambda () (hook cs went-down-id new-ep))))))
-      new-ep)))
+            (with-catch void (lambda () (hook cs wid new-ep))))
+          new-ep)
+        (atomic-fxbox-ref s.epoch-b (memory-order acquire))))))
 
 (def (select-least-inflight (candidates : :list))
   (let lp ((best (car candidates))
@@ -203,7 +216,7 @@
                                  (require-0ulp? : :boolean))
   (using (s cs :- cluster-state)
     (let* ((ce (atomic-fxbox-ref s.epoch-b (memory-order acquire)))
-           (ws s.workers)
+           (ws (cluster-state-workers-atomic s))
            (lookup-sid (or parent-sid session-id))
            (ae (and lookup-sid (affinity-lookup (cluster-affinity-directory s) lookup-sid ce)))
            (pinned-id (and (affinity-entry? ae) (affinity-entry-node-id (:- ae affinity-entry)))))
@@ -263,42 +276,42 @@
                                 (require-0ulp? : :boolean)
                                 reserve-inflight?: (reserve? : :boolean := #f))
   (using (s cs :- cluster-state)
-    (do-with-lock s.mu
-      (let* ((ce (atomic-fxbox-ref s.epoch-b (memory-order acquire)))
-             (lookup-sid (or parent-sid session-id))
-             (pinned (and lookup-sid (hash-get s.affinity lookup-sid)))
-             (pinned-id (and pinned (fx= (cdr pinned) ce) (car pinned)))
-             (eligible (filter (lambda (w) (worker-admitted? ce require-0ulp? w)) s.workers)))
-        (if (null? eligible)
-          (begin
-            (when require-0ulp?
-              (atomic-fxbox-fetch-add! s.audit-rejects-b 1 (memory-order relaxed)))
-            (values #f #f #f #f ce 0.0 0.0 0.0))
-          (let lp ((ws eligible)
-                   (best #f) (best-hit? #f)
-                   (best-tot 1e18) (best-q 0.0) (best-pf 0.0))
-            (if (null? ws)
-              (let ((spilled? (and pinned-id (not best-hit?) #t)))
-                (when best-hit?
-                  (atomic-fxbox-fetch-add! (cluster-worker-affinity-b best) 1 (memory-order relaxed))
-                  (atomic-fxbox-fetch-add! s.affinity-hits-b 1 (memory-order relaxed)))
-                (when spilled?
-                  (atomic-fxbox-fetch-add! s.cost-spills-b 1 (memory-order relaxed)))
-                (when reserve?
-                  (atomic-fxbox-fetch-add! (cluster-worker-inflight-b best) 1 (memory-order acquire-release)))
-                (values best best-hit? spilled? (if best-hit? parent-sid #f)
-                        ce best-tot best-q best-pf))
-              (let* ((w (car ws))
-                     (hit? (and pinned-id (equal? (cluster-worker-node-id w) pinned-id) #t)))
-                (let-values (((tot q pf _br)
-                              (estimate-worker-placement-ms
-                                w hit? prefix-tokens branch-count
-                                per-slot-queue-ms prefill-ms-per-tok)))
-                  (if (or (not best)
-                          (< tot best-tot)
-                          (and (= tot best-tot) hit? (not best-hit?)))
-                    (lp (cdr ws) w hit? tot q pf)
-                    (lp (cdr ws) best best-hit? best-tot best-q best-pf)))))))))))
+    (let* ((ce (atomic-fxbox-ref s.epoch-b (memory-order acquire)))
+           (ws (cluster-state-workers-atomic s))
+           (lookup-sid (or parent-sid session-id))
+           (ae (and lookup-sid (affinity-lookup (cluster-affinity-directory s) lookup-sid ce)))
+           (pinned-id (and (affinity-entry? ae) (affinity-entry-node-id (:- ae affinity-entry))))
+           (eligible (filter (lambda (w) (worker-admitted? ce require-0ulp? w)) ws)))
+      (if (null? eligible)
+        (begin
+          (when require-0ulp?
+            (atomic-fxbox-fetch-add! s.audit-rejects-b 1 (memory-order relaxed)))
+          (values #f #f #f #f ce 0.0 0.0 0.0))
+        (let lp ((ws eligible)
+                 (best #f) (best-hit? #f)
+                 (best-tot 1e18) (best-q 0.0) (best-pf 0.0))
+          (if (null? ws)
+            (let ((spilled? (and pinned-id (not best-hit?) #t)))
+              (when best-hit?
+                (atomic-fxbox-fetch-add! (cluster-worker-affinity-b best) 1 (memory-order relaxed))
+                (atomic-fxbox-fetch-add! s.affinity-hits-b 1 (memory-order relaxed)))
+              (when spilled?
+                (atomic-fxbox-fetch-add! s.cost-spills-b 1 (memory-order relaxed)))
+              (when reserve?
+                (atomic-fxbox-fetch-add! (cluster-worker-inflight-b best) 1 (memory-order acquire-release)))
+              (values best best-hit? spilled? (if best-hit? parent-sid #f)
+                      ce best-tot best-q best-pf))
+            (let* ((w (car ws))
+                   (hit? (and pinned-id (equal? (cluster-worker-node-id w) pinned-id) #t)))
+              (let-values (((tot q pf _br)
+                            (estimate-worker-placement-ms
+                              w hit? prefix-tokens branch-count
+                              per-slot-queue-ms prefill-ms-per-tok)))
+                (if (or (not best)
+                        (< tot best-tot)
+                        (and (= tot best-tot) hit? (not best-hit?)))
+                  (lp (cdr ws) w hit? tot q pf)
+                  (lp (cdr ws) best best-hit? best-tot best-q best-pf))))))))))
 
 (def (dispatch-generate-placed! (cs : cluster-state)
                                 req-id prompt-str max-toks ban-substr
@@ -339,14 +352,10 @@
                                                    eff-parent scfg]
                                         timeout: (max 5.0 (/ (exact->inexact timeout-ms) 1000.0)))))
                              (atomic-fxbox-fetch-add! (cluster-worker-served-b worker) 1 (memory-order relaxed))
-                             (when session-id
-                               (do-with-lock s.mu
-                                 (when (worker-healthy? worker)
-                                   (let ((ep-now (atomic-fxbox-ref s.epoch-b (memory-order acquire))))
-                                     (hash-put! s.affinity session-id
-                                                (cons wnode ep-now))
-                                     (affinity-put! (cluster-affinity-directory s)
-                                                    session-id wnode ep-now 0 "")))))
+                             (when (and session-id (worker-healthy? worker))
+                               (let ((ep-now (atomic-fxbox-ref s.epoch-b (memory-order acquire))))
+                                 (affinity-put! (cluster-affinity-directory s)
+                                                session-id wnode ep-now 0 "")))
                              (when failed-from
                                (atomic-fxbox-fetch-add! s.lost-kv-recoveries-b 1 (memory-order relaxed)))
                              (cons 'ok
@@ -409,15 +418,11 @@
                                                   eff-parent scfg]
                                        timeout: (max 5.0 (/ (exact->inexact timeout-ms) 1000.0)))))
                             (atomic-fxbox-fetch-add! (cluster-worker-served-b worker) 1 (memory-order relaxed))
-                            (when session-id
-                              (do-with-lock s.mu
-                                (when (worker-healthy? worker)
-                                  (let ((ep-now (atomic-fxbox-ref s.epoch-b (memory-order acquire))))
-                                    (hash-put! s.affinity session-id
-                                               (cons (cluster-worker-node-id worker) ep-now))
-                                    (affinity-put! (cluster-affinity-directory s)
-                                                   session-id (cluster-worker-node-id worker)
-                                                   ep-now 0 "")))))
+                            (when (and session-id (worker-healthy? worker))
+                              (let ((ep-now (atomic-fxbox-ref s.epoch-b (memory-order acquire))))
+                                (affinity-put! (cluster-affinity-directory s)
+                                               session-id (cluster-worker-node-id worker)
+                                               ep-now 0 "")))
                             (append `((node-id . ,(cluster-worker-node-id worker))
                                       (affinity-hit . ,aff-hit?)
                                       (cluster-epoch . ,(atomic-fxbox-ref s.epoch-b (memory-order acquire))))
@@ -431,27 +436,28 @@
   => :list
   (using (s cs :- cluster-state)
     (let* ((by-worker (make-hash-table))
-           (new-ep
-            (do-with-lock s.mu
-              (for-each
-                (lambda (sid)
-                  (let ((entry (hash-get s.affinity sid)))
-                    (when entry
-                      (let ((w (find-worker-by-id s.workers (car entry))))
-                        (when (and w (worker-healthy? w))
-                          (hash-put! by-worker (cluster-worker-node-id w)
-                                     (cons sid (or (hash-get by-worker (cluster-worker-node-id w)) '()))))))
-                    (hash-remove! s.affinity sid)
-                    (affinity-delete! (cluster-affinity-directory s) sid)))
-                sids)
-              (when (and (fx= (hash-length by-worker) 0) (pair? sids))
-                (for-each
-                  (lambda (w)
-                    (when (worker-healthy? w)
-                      (hash-put! by-worker (cluster-worker-node-id w) sids)))
-                  s.workers))
-              (bump-cluster-epoch-locked! s #f)))
-           (targets (hash->list by-worker))
+           (ws        (cluster-state-workers-atomic s))
+           (adir      (cluster-affinity-directory s))
+           (ce        (atomic-fxbox-ref s.epoch-b (memory-order acquire)))
+           (_         (begin
+                        (for-each
+                          (lambda (sid)
+                            (let ((ae (affinity-lookup adir sid ce)))
+                              (when (affinity-entry? ae)
+                                (let ((w (find-worker-by-id ws (affinity-entry-node-id (:- ae affinity-entry)))))
+                                  (when (and w (worker-healthy? w))
+                                    (hash-put! by-worker (cluster-worker-node-id w)
+                                               (cons sid (or (hash-get by-worker (cluster-worker-node-id w)) '())))))))
+                            (affinity-delete! adir sid))
+                          sids)
+                        (when (and (fx= (hash-length by-worker) 0) (pair? sids))
+                          (for-each
+                            (lambda (w)
+                              (when (worker-healthy? w)
+                                (hash-put! by-worker (cluster-worker-node-id w) sids)))
+                            ws))))
+           (new-ep    (bump-cluster-epoch-locked! s #f))
+           (targets   (hash->list by-worker))
            (total-box (make-atomic-fxbox 0)))
       (atomic-fxbox-fetch-add! s.reclaims-b 1 (memory-order relaxed))
       (when (pair? targets)
@@ -463,7 +469,7 @@
                        (lambda (pair)
                          (let* ((nid (car pair))
                                 (node-sids (cdr pair))
-                                (w (do-with-lock s.mu (find-worker-by-id s.workers nid))))
+                                (w (find-worker-by-id (cluster-state-workers-atomic s) nid)))
                            (when (and w (worker-healthy? w))
                              (nursery-spawn-actor/name an (list 'kont-cluster-reclaim nid)
                                (lambda ()

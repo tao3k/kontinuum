@@ -6,7 +6,7 @@
 ;;; Composes ALL THREE Beyond-PolyStrata runtime subsystems live across Gambit True-SMP:
 ;;;   1. SRFI-230 Lock-Free Packed CAS Dual-Slot Async Pipeline (`server/scheduler-plane/dual-slot-pipeline.ss`)
 ;;;      + Supervised Lane-A GPU Actor & Lane-B Prep/Retire Actor
-;;;   2. Predictive 3-Tier Router-Lookahead MoE Strata Cache (`server/kv-tiering-plane/moe-strata-cache.ss`)
+;;;   2. Predictive 3-Tier Router-Lookahead MoE Strata Cache (`server/emmu-kv-tiering-plane/moe-strata-cache.ss`)
 ;;;      + `MoE-Lookahead-Actor`
 ;;;   3. Depth-Parallel Zero-Clone Speculative Tree (`server/speculative-plane/spec-tree-actors.ss`)
 ;;;      + 4-Worker `Spec-Tree-Actor-Pool` + SRFI-226 Deep Algebraic Effects
@@ -19,7 +19,7 @@
         :std/sync/atomic
         :std/sync/completion
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
-        :tao3k/kontinuum/server/kv-tiering-plane/moe-strata-cache
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/moe-strata-cache
         :tao3k/kontinuum/server/speculative-plane/spec-tree-actors
         :tao3k/kontinuum/server/speculative-plane/draft-provider
         :tao3k/kontinuum/server/speculative-plane/external-draft
@@ -295,7 +295,7 @@
         (check (hash-ref (draft-provider-telemetry) "external_registered") => "tiny-ext")
         (unregister-external-draft-provider!)
         (check (hash-ref (draft-provider-telemetry) "external_registered") => #f))
-      (check (hash-ref (moe-strata-live-telemetry #f) "hot_path_wired") => #t))
+      (check (hash-ref (moe-strata-telemetry #f) "hot_path_wired") => #t))
 
     (test-case "Stage XXI-3: BUG H native F32/F16/Q8_0 zero-clone SSM tree + stateful ExternalTinyDraft guard"
       ;; Fail-closed vocab/EOS compatibility guard (Lean Thm 1: Qwen2.5 151936 != Qwen3.5 248320).

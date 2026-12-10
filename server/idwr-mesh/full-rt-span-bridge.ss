@@ -12,7 +12,8 @@
 
 (import :std/interface
         :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/std/algorithms/suffix-automaton
         :tao3k/kontinuum/models/mtl-graph/registry
@@ -51,7 +52,8 @@
    (active-slot       : :fixnum)
    backend
    span-sup
-   (mu                : :mutex)
+   (mu                : AtomicBox)
+   (mu-owner          : AtomicBox)
    (live-kv-rev       : :list)
    (live-kv-len       : :fixnum)
    (prefix-slot-id    : :fixnum)
@@ -78,7 +80,7 @@
                               (number->string
                                 (atomic-fxbox-fetch-add! %full-rt-hook-seq-b 1 (memory-order relaxed)))))))
     (make-full-rt-worker-ctx
-      #f 0 #f #f (make-mutex 'full-rt-worker-ctx)
+      #f 0 #f #f (make-completion-fifo-gate 'full-rt-worker-ctx) (make-atomic-box #f)
       '() 0 -1 0 '() -1 0 '() -1 -1 0 0 0 0 (make-atomic-fxbox 0) hid
       (make-atomic-box #f) (make-serving-convergence-coordinator))))
 
@@ -143,13 +145,22 @@
 ;; When `nonblocking?` is `#t` (used by circuit-breaker `on-trip` hooks running
 ;; inside `cb.mu`), performs pure lock-free atomic latch + 0-byte Shadow-DRAM
 ;; preservation WITHOUT ever acquiring `w.mu` (eliminating `cb.mu -> w.mu` cycle).
+(defrules %with-frt-gate ()
+  ((_ w body ...)
+   (let ((__w w))
+     (with-completion-fifo-gate (full-rt-worker-ctx-mu __w)
+       (dynamic-wind
+         (lambda () (atomic-box-set! (full-rt-worker-ctx-mu-owner __w) (current-thread) (memory-order release)))
+         (lambda () body ...)
+         (lambda () (atomic-box-set! (full-rt-worker-ctx-mu-owner __w) #f (memory-order release))))))))
+
 (def (full-rt-worker-evict-prefix-cache! (st : full-rt-worker-ctx) (nonblocking? : :boolean := #f)) => :boolean
   (using (w st :- full-rt-worker-ctx)
     (.call w.conv-coord .latch-breaker-evict!)
     (atomic-fxbox-fetch-add! w.prefix-evict-req-b 1 (memory-order acquire-release))
-    (if (or nonblocking? (eq? (mutex-state w.mu) (current-thread)))
+    (if (or nonblocking? (eq? (atomic-box-ref w.mu-owner (memory-order acquire)) (current-thread)))
       #t
-      (:- (with-owned-mutex-wait w.mu
+      (:- (%with-frt-gate w
             (let ((had? (or (fx>= w.prefix-slot-id 0) (fx>= w.mt-slot-id 0) (fx> w.live-kv-len 0))))
               (full-rt-worker-drain-evict-locked! w)
               had?))
@@ -157,7 +168,7 @@
 
 (def (full-rt-worker-prefix-stats (st : full-rt-worker-ctx)) => :list
   (using (w st :- full-rt-worker-ctx)
-    (:- (with-owned-mutex-wait w.mu
+    (:- (%with-frt-gate w
           (full-rt-worker-drain-evict-locked! w)
           (let ((ctel (.call w.conv-coord .telemetry-snapshot)))
             `((cached?      . ,(or (fx>= w.prefix-slot-id 0) (fx>= w.mt-slot-id 0) (fx> w.live-kv-len 0)))
@@ -201,7 +212,7 @@
           (circuit-breaker-unregister-evict-hook!
             (:- prev-cb residency-breaker) w.evict-hook-id)))
       (.call w.conv-coord .clear-shadow-anchor!)
-      (with-owned-mutex-wait w.mu
+      (%with-frt-gate w
         (full-rt-worker-release-prefix-locked! w #f)
         (set! w.live-kv-rev '())
         (set! w.live-kv-len 0)

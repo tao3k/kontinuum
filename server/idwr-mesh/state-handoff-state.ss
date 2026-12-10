@@ -35,7 +35,8 @@
 
 (import (only-in :clan/poo/object .@)
         :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-cache/cache
         :tao3k/kontinuum/server/idwr-mesh/packstore-ratelimit-audit
         :tao3k/kontinuum/server/idwr-mesh/state-handoff-codec)
@@ -65,7 +66,7 @@
    fifo-tail-box)
   final: #t)
 
-(def %handoff-lc-mu (make-mutex 'state-handoff-lc-registry))
+(def %handoff-lc-mu (make-completion-fifo-gate 'state-handoff-lc-registry))
 (def %handoff-lc-tbl (make-hash-table-eq))
 (def %handoff-lc-fifo-head (box '()))
 (def %handoff-lc-fifo-tail (box '()))
@@ -92,7 +93,7 @@
         item))))
 
 (def (%ctrl-for-lc lc)
-  (with-owned-mutex-wait %handoff-lc-mu
+  (with-completion-fifo-gate %handoff-lc-mu
     (or (hash-get %handoff-lc-tbl lc)
         (let* ((store (unbox (.@ lc responses-store-box)))
                (ctrl (make-state-handoff-ctrl
@@ -136,7 +137,7 @@
          (ctrl (%ctrl-for-lc lc))
          (cur  (atomic-box-ref (state-handoff-ctrl-proto-atom ctrl))))
     (or cur
-        (with-owned-mutex-wait (.@ lc mtx)
+        (with-completion-fifo-gate (.@ lc mtx)
           (let ((again (or (atomic-box-ref (state-handoff-ctrl-proto-atom ctrl))
                            (unbox (.@ lc state-handoff-proto-box)))))
             (if again
@@ -152,7 +153,7 @@
 (def (state-handoff-install-proto! gw nxt)
   (let* ((lc   (.@ gw lifecycle))
          (ctrl (%ctrl-for-lc lc)))
-    (with-owned-mutex-wait (.@ lc mtx)
+    (with-completion-fifo-gate (.@ lc mtx)
       (set-box! (.@ lc state-handoff-proto-box) nxt)
       (atomic-box-set! (state-handoff-ctrl-proto-atom ctrl) nxt)
       (atomic-fxbox-fetch-add! (state-handoff-ctrl-proto-reloads-atom ctrl) 1)
@@ -160,7 +161,7 @@
 
 (def (state-handoff-node-id gw)
   (let* ((lc  (.@ gw lifecycle))
-         (nid (with-owned-mutex-wait (.@ lc mtx)
+         (nid (with-completion-fifo-gate (.@ lc mtx)
                 (unbox (.@ lc node-id-box)))))
     (if (and (string? nid) (fx> (string-length nid) 0))
       nid
@@ -201,14 +202,14 @@
   (let* ((lc   (.@ gw lifecycle))
          (ctrl (%ctrl-for-lc lc))
          (nxt  (fx+ (atomic-fxbox-fetch-add! (state-handoff-ctrl-tamper-rejects-atom ctrl) 1) 1)))
-    (with-owned-mutex-wait (.@ lc mtx)
+    (with-completion-fifo-gate (.@ lc mtx)
       (set-box! (.@ lc state-tamper-409-box) nxt))
     nxt))
 
 ;; Synchronized sleep-state + resident-record lookup for state export.
 (def (state-handoff-store-export-lookup gw rid)
   (let ((lc (.@ gw lifecycle)))
-    (with-owned-mutex-wait (.@ lc mtx)
+    (with-completion-fifo-gate (.@ lc mtx)
       (values (and (unbox (.@ lc sleeping-box)) #t)
               (hash-get (unbox (.@ lc responses-store-box)) rid)))))
 
@@ -216,7 +217,7 @@
   (let* ((lc   (.@ gw lifecycle))
          (ctrl (%ctrl-for-lc lc))
          (nxt  (fx+ (atomic-fxbox-fetch-add! (state-handoff-ctrl-exports-atom ctrl) 1) 1)))
-    (with-owned-mutex-wait (.@ lc mtx)
+    (with-completion-fifo-gate (.@ lc mtx)
       (set-box! (.@ lc state-exports-box) nxt))
     nxt))
 
@@ -225,7 +226,7 @@
 (def (state-handoff-store-import! gw rid dom rec)
   (let* ((lc   (.@ gw lifecycle))
          (ctrl (%ctrl-for-lc lc)))
-    (with-owned-mutex-wait (.@ lc mtx)
+    (with-completion-fifo-gate (.@ lc mtx)
       (let* ((store    (unbox (.@ lc responses-store-box)))
              (existing (hash-get store rid))
              (cap      (max 1 (atomic-fxbox-ref (state-handoff-ctrl-max-entries-atom ctrl)))))
@@ -275,7 +276,7 @@
 (def (state-handoff-store-evict! gw rid exp-dom)
   (let* ((lc   (.@ gw lifecycle))
          (ctrl (%ctrl-for-lc lc)))
-    (with-owned-mutex-wait (.@ lc mtx)
+    (with-completion-fifo-gate (.@ lc mtx)
       (let* ((store (unbox (.@ lc responses-store-box)))
              (rec   (hash-get store rid)))
         (cond
@@ -294,7 +295,7 @@
   (let* ((lc   (.@ gw lifecycle))
          (ctrl (%ctrl-for-lc lc))
          (cap  (max 1 (atomic-fxbox-ref (state-handoff-ctrl-max-inventory-atom ctrl)))))
-    (with-owned-mutex-wait (.@ lc mtx)
+    (with-completion-fifo-gate (.@ lc mtx)
       (let* ((store    (unbox (.@ lc responses-store-box)))
              (sleeping (and (unbox (.@ lc sleeping-box)) #t))
              (total    (hash-length store))

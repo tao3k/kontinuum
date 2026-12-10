@@ -19,7 +19,8 @@
 
 (import :std/interface
         :std/sync/atomic
-        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
+        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .def .o .mix .@ object?)
         (only-in :clan/poo/mop .defgeneric .defmethod prototype)
         :tao3k/kontinuum/std/contracts/objects
@@ -436,14 +437,14 @@
 (def %admit-dfa-auto-epoch-box (clos-epoch-box-for 'admit-dfa-auto-spec-span?))
 (def %admit-dfa-auto-base-epoch
   (atomic-fxbox-ref %admit-dfa-auto-epoch-box (memory-order acquire)))
-(def %live-substrate-clos-fallback-mu (make-mutex 'live-substrate-clos-fallback))
+(def %live-substrate-clos-fallback-mu (make-completion-fifo-gate 'live-substrate-clos-fallback))
 
 (def (select-live-serving-tier-fast engine regime (ctx : live-tier-selection-ctx)) => :symbol
   (if (and (eq? engine LiveSubstrateEngine.)
            (##fx= (atomic-fxbox-ref %select-live-tier-epoch-box (memory-order acquire))
                   %select-live-tier-base-epoch))
     (%select-live-tier-core ctx)
-    (:- (with-owned-mutex-wait %live-substrate-clos-fallback-mu
+    (:- (with-completion-fifo-gate %live-substrate-clos-fallback-mu
           (select-live-serving-tier engine regime ctx))
         :symbol)))
 
@@ -466,7 +467,7 @@
       (fw-partial-hit?                                 'tier-2-fastweight-mcone)
       ((or (fx> dfa-forced-len 0) has-suffix-drafter?) 'tier-3-dfa-span-first)
       (else                                            'tier-4-kbp-progressive))
-    (:- (with-owned-mutex-wait %live-substrate-clos-fallback-mu
+    (:- (with-completion-fifo-gate %live-substrate-clos-fallback-mu
           (select-live-serving-tier
             engine regime
             (make-live-tier-selection-ctx
@@ -479,7 +480,7 @@
            (##fx= (atomic-fxbox-ref %admit-dfa-auto-epoch-box (memory-order acquire))
                   %admit-dfa-auto-base-epoch))
     (%admit-dfa-auto-core req)
-    (:- (with-owned-mutex-wait %live-substrate-clos-fallback-mu
+    (:- (with-completion-fifo-gate %live-substrate-clos-fallback-mu
           (admit-dfa-auto-spec-span? engine regime req))
         :boolean)))
 
@@ -508,18 +509,18 @@
 (def +live-convergence-trace-max-events+ 4096)
 
 (defstruct live-convergence-trace-recorder
-  ((mu          : :mutex)
+  ((mu          : AtomicBox)
    (event-count : :fixnum)
    (events-b    : :t))
   final: #t)
 
 (def (make-live-convergence-trace-recorder-empty) => live-convergence-trace-recorder
-  (make-live-convergence-trace-recorder (make-mutex 'live-conv-trace) 0 (box '())))
+  (make-live-convergence-trace-recorder (make-completion-fifo-gate 'live-conv-trace) 0 (box '())))
 
 (def (record-live-convergence-trace-event! (rec : live-convergence-trace-recorder)
                                            (ev : live-convergence-trace-event)) => :void
   (using (r rec :- live-convergence-trace-recorder)
-    (with-owned-mutex-wait r.mu
+    (with-completion-fifo-gate r.mu
       (when (fx< r.event-count +live-convergence-trace-max-events+)
         (set-box! r.events-b (cons ev (unbox r.events-b)))
         (set! r.event-count (fx+ r.event-count 1)))))
@@ -527,7 +528,7 @@
 
 (def (live-convergence-trace-recorder-events (rec : live-convergence-trace-recorder)) => :list
   (using (r rec :- live-convergence-trace-recorder)
-    (:- (with-owned-mutex-wait r.mu
+    (:- (with-completion-fifo-gate r.mu
           (reverse (unbox r.events-b)))
         :list)))
 

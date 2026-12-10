@@ -4,7 +4,7 @@
 
 ;;; Declarative runtime-residency module-closure root for `Server.scheduler-plane`.
 ;;; All server logic modules now live directly inside their own Yuanxu subpackages
-;;; (`delta-strata`, `scheduler-plane`, `kv-tiering-plane`, `continuation-plane`,
+;;; (`delta-strata`, `scheduler-plane`, `emmu-kv-tiering-plane`, `continuation-plane`,
 ;;; `speculative-plane`, `smp-plane`, `epistemic-plane`, `http-plane`).
 (import :tao3k/kontinuum/runtime/residency/emmu-slab-quant-codecs
         :tao3k/kontinuum/runtime/residency/emmu-slab-demotion-governor

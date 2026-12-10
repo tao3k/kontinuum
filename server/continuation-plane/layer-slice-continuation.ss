@@ -31,7 +31,7 @@
         :tao3k/kontinuum/server/continuation-plane/effect-syntax
         :tao3k/kontinuum/server/continuation-plane/layer-stream-coherency
         :tao3k/kontinuum/server/compute-plane/worker-executor
-        :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
         :tao3k/kontinuum/runtime/decode/features/epistemic-bridge/bridge)
 
 (export +KONT-SLICE-ENTRY-EMBED+

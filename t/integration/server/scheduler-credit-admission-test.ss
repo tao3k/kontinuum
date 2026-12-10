@@ -20,8 +20,8 @@
         :tao3k/kontinuum/runtime/concurrency/credit-stock
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/reasoning/temporal-causality/store
-        :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/graph-kv-serve
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-scope
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
         :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/repair

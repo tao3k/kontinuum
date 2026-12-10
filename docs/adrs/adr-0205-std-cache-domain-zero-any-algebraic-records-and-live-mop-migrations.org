@@ -8,7 +8,7 @@
 :ID: kont-adr-0205
 :FEATURE_NAME: bounded-causal-epoch-cache-domain, clos-mop-eviction-and-zero-leak-teardown-protocol, zero-any-algebraic-std-record-contracts, inference-engine-clos-mop-multidispatch-and-telemetry, unified-serving-plane-prometheus-telemetry
 :IMPLEMENTATION_NAME: interface-vtable-clos-eviction-and-still-stat-slab-cache, pin-and-ttl-protected-lru-epoch-fence-store, algebraic-union-orfalse-pair-unit-sealed-record-scopes, execution-engine-policy-append-contract-and-still-telemetry-collector, std-cache-backed-radix-and-subblock-prefix-caches
-:YUANXU_MODULE: (Std (types) (contracts) (ops) (telemetry) (cache) (pipelines) (testing)) (Runtime (emmu-kv) (inference-engine)) (Server (kv-tiering-plane) (http-plane))
+:YUANXU_MODULE: (Std (types) (contracts) (ops) (telemetry) (cache) (pipelines) (testing)) (Runtime (emmu-kv) (inference-engine)) (Server (emmu-kv-tiering-plane) (http-plane))
 :POO_CONTRACTS: CachePolicyRecord, CacheStoreDomainRecord, StdCacheScopeType, StdTypesScopeType, StdContractsScopeType, StdOpsScopeType, StdTelemetryScopeType, StdPipelinesScopeType, StdTestingScopeType, ExecutionEngineProtoRecord, InferenceEngineScopeType
 :FORMAL_SCOPE: hybrid-disjoint
 :FORMAL_PROOFS: dev/proofs/lean/StdCacheDomainAndInferenceMopSafety.lean, dev/proofs/quint/std_cache_domain_and_inference_mop_spec.qnt
@@ -18,7 +18,7 @@
 Following ADR-0201 (which established open CLOS-MOP dispatch, compiled 128B `still`-slab schemas, `Std.Telemetry`, and `Std.Pipelines` across the top-level `Std` plane), a codebase-wide business-layer audit revealed three architectural gaps:
 
 1. **Unsafe `Any` / `AnyFunctionType` Escape Hatches in POO Type Contracts**: Previous `std/*/types.ss` and `runtime/inference-engine/types.ss` still referenced `Any` and `AnyFunctionType`, weakening static/runtime structural safety despite `:clan/poo/type` providing full algebraic combinators (`Or`, `OrFalse`, `Pair`, `Unit`, `List`, `Record`, `Function.`, `ClosGenericProtocol`, `ClosMethodBundle`, `ClosGenericFunction`).
-2. **Duplicated Bounded Cache Infrastructure Across 124 Modules**: `runtime/emmu-kv/radix-prefix-cache.ss`, `server/kv-tiering-plane/prompt-prefix-cache.ss`, and sibling residency/tiering modules each hand-rolled locks, LRU scans, TTL pin protection, atomic stat boxes, and resource teardown loops with no shared `Std.Cache` domain.
+2. **Duplicated Bounded Cache Infrastructure Across 124 Modules**: `runtime/emmu-kv/radix-prefix-cache.ss`, `server/emmu-kv-tiering-plane/prompt-prefix-cache.ss`, and sibling residency/tiering modules each hand-rolled locks, LRU scans, TTL pin protection, atomic stat boxes, and resource teardown loops with no shared `Std.Cache` domain.
 3. **Zero CLOS-MOP Dispatch & Ad-Hoc Hash Telemetry in Live Business Planes**: The newly landed pure-Scheme `runtime/inference-engine/` (`4,935` lines) and `server/http-plane/metrics-routes.ss` did not participate in `Std.Contracts` CLOS-MOP generics or `Std.Telemetry` compiled `still` slabs.
 
 ** Architecture & Implementation (100% Pure Scheme, Zero C/FFI, Zero `Any`)
@@ -37,7 +37,7 @@ Following ADR-0201 (which established open CLOS-MOP dispatch, compiled 128B `sti
 
 3. **Live Business-Layer Migrations**:
    - **`runtime/emmu-kv/radix-prefix-cache.ss` (`252L -> 185L`, `0` FFI)**: Migrated onto `Std.Cache` (`PinProtectedLruPolicy.` + atomic `on-admit` `emmu-slab-retain!` + deterministic `on-evict!` `emmu-slab-release!`) with zero-GC `still` stats (`radix-cache-stats`, `radix-cache-telemetry-collector`).
-   - **`server/kv-tiering-plane/prompt-prefix-cache.ss` (`268L -> 259L`)**: Migrated onto `Std.Cache` (`TtlFirstLruEvictionPolicy.` + deterministic `emmu-seq-release-all!` teardown) and `Std.Telemetry` (`SubblockPrefixCacheCollector.`).
+   - **`server/emmu-kv-tiering-plane/prompt-prefix-cache.ss` (`268L -> 259L`)**: Migrated onto `Std.Cache` (`TtlFirstLruEvictionPolicy.` + deterministic `emmu-seq-release-all!` teardown) and `Std.Telemetry` (`SubblockPrefixCacheCollector.`).
    - **`server/http-plane/metrics-routes.ss`**: Replaced loose Ascent scheduler atomic boxes with compiled `still-telemetry-sink` + `AscentSchedulerTelemetryCollector.`, and added unified `build-std-telemetry-prometheus-metrics` aggregating `AscentSchedulerTelemetryCollector.`, `SubblockPrefixCacheCollector.`, and `PostBandwidthTelemetryCollector.`.
    - **`runtime/inference-engine/{types,dtype-bridge,execution-engine}.ss`**:
      - `dtype-bridge.ss`: Delegates `dtype-int->proto` and `dtype-matrix-bytes` directly onto `Std.Types` open `DTypeProto.` SSOT.

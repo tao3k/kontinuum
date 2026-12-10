@@ -14,7 +14,8 @@
 ;;;   - `POST /v1/protocols/quorum/tx/step`
 ;;;   - `POST /v1/protocols/quorum/failover-orchestrate`
 
-(import (only-in :std/sync/mutex-guard with-owned-mutex-wait)
+(import (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/emmu/cluster-quorum-failover
         :tao3k/kontinuum/runtime/emmu/distributed-handoff-mesh
         :tao3k/kontinuum/runtime/emmu/distributed-protocol-bridge
@@ -38,7 +39,7 @@
         current-emmu-cluster-quorum-coordinator
         dispatch-emmu-cluster-quorum-route)
 
-(def *cqf-serving-mu* (make-mutex 'cqf-serving-state))
+(def *cqf-serving-mu* (make-completion-fifo-gate 'cqf-serving-state))
 (def *cqf-serving-coord* #f)
 
 (defstruct EmmuClusterQuorumNodeBundle
@@ -53,7 +54,7 @@
     (values code "application/json" (tl-to-json cp))))
 
 (def (%cqf-ensure-global-coord!)
-  (with-owned-mutex-wait *cqf-serving-mu*
+  (with-completion-fifo-gate *cqf-serving-mu*
     (unless (ClusterQuorumFailoverCoordinator? *cqf-serving-coord*)
       (let ((br (current-emmu-distributed-protocol-bridge)))
         (set! *cqf-serving-coord*
@@ -72,7 +73,7 @@
        lease-ttl-ms: (lease-ttl-ms 15000)
        failure-threshold: (failure-threshold 2)
        cooldown-ms: (cooldown-ms 5000))
-  (with-owned-mutex-wait *cqf-serving-mu*
+  (with-completion-fifo-gate *cqf-serving-mu*
     (let ((c (make-cluster-quorum-failover-coordinator
                node-id
                cluster-size: cluster-size

@@ -35,8 +35,8 @@
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/server/scheduler-plane/hw-calibration
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-slice-worker
-        :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-slice-worker
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/scheduler-plane/pareto-kdt-governor
         :tao3k/kontinuum/server/scheduler-plane/prefill-coalescer
         :tao3k/kontinuum/server/speculative-plane/self-spec-core

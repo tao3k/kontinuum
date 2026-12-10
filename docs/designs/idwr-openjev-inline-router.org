@@ -500,7 +500,7 @@ stay within =staticSramBytes <= 16384= (16 KiB).
       - =init.ss= upgraded from coarse =:load-modules "." (server)= to explicit per-domain Yuanxu modules with composable =+feature= refinements (modeled on =poo-flow/modules/sandbox=):
         - =Server.delimited-control= (=+preemption +tool-park +epistemic-fork +crash-recovery +entropy-prune=, with formal =requires:= edges).
         - =Server.idwr-mesh= (=+sparse-pager +host-simd-fabric +host-os-governor +epoch-burst=).
-        - =Server.actor-protocol=, =Server.scheduler-plane=, and =Server.kv-tiering-plane=.
+        - =Server.actor-protocol=, =Server.scheduler-plane=, and =Server.emmu-kv-tiering-plane=.
       - Live Apple M2 Pro Benchmarks (=gxi -:p4=, =HARNESS-OK=, =nan=0=, Coordinator =203 MiB=, =delta = 0 MiB=, =0 MB= GPU):
         - Real OS =SIGKILL= (=kill -9 75453=) Worker Crash Self-Healing: one-shot delimited continuation captured suspended stack, respawned fresh Worker OS PID (=75606=, =recovery_ms=8.45 s= including full =OpenJev-4B= Metal GPU cold boot), retried seamlessly, and resumed =(k recovered)= (=resumed_toks=8=, =resumed_ok=1=).
         - Multi-Shot Promoted 3-Way Epistemic Tree Search with =abort-current-continuation= Pruning: low-confidence branch pruned after 4-token prefix probe saving =12= full-30L Metal AMX token steps; surviving =Gemma-4-26B= 30L ran =53.32 E2E tok/s= (=1,044 MiB=) and =Qwen4-35B= 40L + =16x= Cold =PLE= ran =50.61 E2E tok/s= (=798 MiB=) with =max_active_big == 1= throughout.

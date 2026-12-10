@@ -18,7 +18,8 @@
 ;;;     `offheap-tcp-server.ss` & `offheap-tcp-wire.ss`, plus tracked CLOS-MOP
 ;;;     prototype `OffheapTcpLaneEngine.`.
 
-(import :std/io
+(import :gerbil/runtime/thread
+        :std/io
         :std/net/address
         :std/actor
         :std/sync/atomic

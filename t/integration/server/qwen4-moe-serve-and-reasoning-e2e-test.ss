@@ -43,12 +43,12 @@
         :tao3k/kontinuum/reasoning/temporal-causality/think-stream
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/reasoning/temporal-causality/store
-        :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/graph-kv-serve
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
         :tao3k/kontinuum/server/speculative-plane/spec-tree-actors
         :tao3k/kontinuum/server/speculative-plane/draft-provider
-        :tao3k/kontinuum/server/kv-tiering-plane/moe-strata-cache
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/moe-strata-cache
         :tao3k/kontinuum/server/scheduler-plane/runtime-profile
         :tao3k/kontinuum/server/continuation-plane/effect-handlers)
 
@@ -206,7 +206,7 @@
       (reset-draft-provider-metrics!)
       (let-values (((st tok m a eng bctx bctx-pf radix) (%mk-moe-hook-env)))
         (unwind-protect
-          (let* ((_ (install-live-moe-strata-cache! 2 8 2 4096))
+          (let* ((_ (install-moe-strata-cache! 2 8 2 4096))
                  (cp (install-server-runtime-profile! st))
                  (hp (runtime-profile-health-payload))
                  (prov (make-draft-provider
@@ -241,7 +241,7 @@
           (begin
             (unregister-external-draft-provider!)
             (reset-server-runtime-profile!)
-            (shutdown-live-moe-strata-cache!)
+            (shutdown-moe-strata-cache!)
             (radix-destroy! radix)
             (c-kont-batch-ctx-destroy bctx-pf)
             (c-kont-batch-ctx-destroy bctx)

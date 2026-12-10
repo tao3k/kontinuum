@@ -12,7 +12,8 @@
 ;;; Pure-Scheme, ZERO C/FFI, ZERO `Any`, ZERO raw `mutex-lock!` calls.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
         :tao3k/kontinuum/reasoning/temporal-causality/causal-ir-kernel
@@ -149,7 +150,7 @@
   final: #t)
 
 ;; Global native `:std/sync/mutex-guard` registry + bounded FIFO eviction queue.
-(def %cir-registry-mu   (make-mutex 'kont-cir-registry))
+(def %cir-registry-mu   (make-completion-fifo-gate 'kont-cir-registry))
 (def %cir-entries       (make-hash-table-eq))
 (def %cir-last-gen      (make-hash-table-eq))
 (def %cir-fifo-front    '())
@@ -195,7 +196,7 @@
   (causal-ir-registry-capacity))
 
 (def (causal-ir-registry-size)
-  (with-owned-mutex-wait %cir-registry-mu
+  (with-completion-fifo-gate %cir-registry-mu
     (hash-length %cir-entries)))
 
 (def (%fifo-push-locked! rt)
@@ -303,14 +304,14 @@
     nxt))
 
 (def (causal-ir-runtime-generation rt)
-  (with-owned-mutex-wait %cir-registry-mu
+  (with-completion-fifo-gate %cir-registry-mu
     (let ((entry (hash-get %cir-entries rt)))
       (if (cir-runtime-entry? entry)
         (atomic-fxbox-ref (cir-runtime-entry-generation-box entry) 'acquire)
         (hash-ref %cir-last-gen rt 0)))))
 
 (def (causal-ir-runtime-lifecycle rt)
-  (with-owned-mutex-wait %cir-registry-mu
+  (with-completion-fifo-gate %cir-registry-mu
     (let ((entry (hash-get %cir-entries rt)))
       (if (cir-runtime-entry? entry)
         (atomic-fxbox-ref (cir-runtime-entry-lifecycle-box entry) 'acquire)
@@ -318,7 +319,7 @@
 
 (def (causal-ir-world-for-runtime rt)
   (let-values (((w evicted)
-                (with-owned-mutex-wait %cir-registry-mu
+                (with-completion-fifo-gate %cir-registry-mu
                   (let ((entry (hash-get %cir-entries rt)))
                     (if (and (cir-runtime-entry? entry)
                              (causal-world? (cir-runtime-entry-world entry)))
@@ -338,7 +339,7 @@
 
 (def (causal-ir-reset-world-for-runtime! rt (safety-floor : :list := +cir-default-safety-floor+))
   (let-values (((nw evicted)
-                (with-owned-mutex-wait %cir-registry-mu
+                (with-completion-fifo-gate %cir-registry-mu
                   (let* ((existing (hash-get %cir-entries rt))
                          (ev (if (cir-runtime-entry? existing)
                                '()
@@ -362,7 +363,7 @@
 
 (def (causal-ir-device-cache-for-runtime rt sess)
   (let-values (((mc evicted replaced-mc)
-                (with-owned-mutex-wait %cir-registry-mu
+                (with-completion-fifo-gate %cir-registry-mu
                   (let ((entry (hash-get %cir-entries rt)))
                     (if (cir-runtime-entry? entry)
                       (let* ((cur (cir-runtime-entry-metal-cache entry))
@@ -396,7 +397,7 @@
 
 ;; Exact-once, unwind-safe shutdown of a runtime's Causal IR world and Metal cache.
 (def (causal-ir-shutdown-runtime! rt (sess #f) (on-release-hook #f))
-  (let ((entry (with-owned-mutex-wait %cir-registry-mu
+  (let ((entry (with-completion-fifo-gate %cir-registry-mu
                  (let ((ent (hash-get %cir-entries rt)))
                    (when (cir-runtime-entry? ent)
                      (hash-remove! %cir-entries rt)

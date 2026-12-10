@@ -87,7 +87,7 @@
                  lazy-model-attach-ctx)
         (only-in :tao3k/kontinuum/profiles/inference/concurrency-core
                  make-memory-envelope-desc)
-        (only-in :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
+        (only-in :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
                  reset-memory-governor!
                  apply-memory-envelope-policy!
                  memory-governor-rolling-cold-layers

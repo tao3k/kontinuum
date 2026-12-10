@@ -16,7 +16,8 @@
 ;;; optional `strict-sse?: #t` fail-closed `502` abort on bare non-finite floats),
 ;;; and graceful shutdown with automatic head-bank drain.
 
-(import :std/sync/mutex-guard
+(import (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy
         :tao3k/kontinuum/runtime/residency/head-bank-budget-policy
         (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-proto
@@ -43,7 +44,7 @@
   final: #t)
 
 (def (%with-lst-lock (lst : unified-serving-http-listener) thunk)
-  (with-owned-mutex-wait lst.mu (thunk)))
+  (with-completion-fifo-gate lst.mu (thunk)))
 
 (def (%lst-json (ok? : :boolean) (code : :fixnum) ht)
   (let ((cp (hash-copy ht)))
@@ -203,7 +204,7 @@
                                            live-emmu-executor: (live-exec #f))
   (let* ((eff-bk (or bk (and gov (head-bank-governor-bank gov))))
          (lst (make-unified-serving-http-listener
-                (make-mutex 'unified-serving-http-listener)
+                (make-completion-fifo-gate 'unified-serving-http-listener)
                 gw eff-bk gov #f 0 (if strict-sse? #t #f)
                 slab-pool live-exec
                 0 0 0 0 0 0 0 0 0 0 0)))

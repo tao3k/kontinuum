@@ -19,7 +19,6 @@
         :std/error
         :std/sync/atomic
         :std/sync/concurrent
-        :std/sync/mutex-guard
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops +fnv32-prime+)
         :tao3k/kontinuum/runtime/concurrency/continuation-registry
         :tao3k/kontinuum/runtime/concurrency/credit-stock
@@ -215,18 +214,17 @@
            (nstock (alist->stock-4d need))
            (req-bm (and (pair? expert-ids) (expert-bitmap-from-ids expert-ids 256))))
       (let-values (((ce eligible)
-                    (do-with-lock s.mu
-                      (let* ((ep (atomic-fxbox-ref s.epoch-b (memory-order acquire)))
-                             (ws (filter
-                                   (lambda (w)
-                                     (let ((nid (cluster-worker-node-id w)))
-                                       (and (worker-admitted? ep require-0ulp? w)
-                                            (%role-matches? (cluster-worker-role cs nid) role)
-                                            (or (not exclude-node) (not (equal? nid exclude-node))))))
-                                   s.workers)))
-                        (when (and (null? ws) require-0ulp?)
-                          (atomic-fxbox-fetch-add! s.audit-rejects-b 1 (memory-order relaxed)))
-                        (values ep ws)))))
+                    (let* ((ep (atomic-fxbox-ref s.epoch-b (memory-order acquire)))
+                           (ws (filter
+                                 (lambda (w)
+                                   (let ((nid (cluster-worker-node-id w)))
+                                     (and (worker-admitted? ep require-0ulp? w)
+                                          (%role-matches? (cluster-worker-role cs nid) role)
+                                          (or (not exclude-node) (not (equal? nid exclude-node))))))
+                                 (cluster-state-workers-atomic s))))
+                      (when (and (null? ws) require-0ulp?)
+                        (atomic-fxbox-fetch-add! s.audit-rejects-b 1 (memory-order relaxed)))
+                      (values ep ws))))
         (if (null? eligible)
           (values #f #f '() #f ce 0)
           (let ((ranked
@@ -277,16 +275,16 @@
     (let* ((pd (%get-pd cs))
            (tr (cluster-pd-state-tracker pd)))
       (let-values (((ce survivors dead-did)
-                    (do-with-lock s.mu
-                      (let ((ep (atomic-fxbox-ref s.epoch-b (memory-order acquire)))
-                            (dw (find-worker-by-id s.workers dead-node-id)))
-                        (values ep
-                                (filter
-                                  (lambda (w)
-                                    (and (worker-admitted? ep require-0ulp? w)
-                                         (not (equal? (cluster-worker-node-id w) dead-node-id))))
-                                  s.workers)
-                                (and dw (cluster-worker-did (:- dw cluster-worker))))))))
+                    (let* ((ep (atomic-fxbox-ref s.epoch-b (memory-order acquire)))
+                           (ws (cluster-state-workers-atomic s))
+                           (dw (find-worker-by-id ws dead-node-id)))
+                      (values ep
+                              (filter
+                                (lambda (w)
+                                  (and (worker-admitted? ep require-0ulp? w)
+                                       (not (equal? (cluster-worker-node-id w) dead-node-id))))
+                                ws)
+                              (and dw (cluster-worker-did (:- dw cluster-worker)))))))
         (let* ((purged-slabs
                 (fx+ (pd-slab-stage-purge-peer! dead-node-id)
                      (if (and dead-did (not (equal? dead-did dead-node-id)))

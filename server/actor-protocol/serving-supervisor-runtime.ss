@@ -21,7 +21,8 @@
 ;;;
 ;;; Strictly pure Scheme: ZERO C/FFI, ZERO condition variables, ZERO raw mutexes.
 
-(import :std/actor
+(import :gerbil/runtime/thread
+        :std/actor
         :std/error
         :std/sync/atomic
         :std/sync/completion

@@ -15,7 +15,8 @@
 (export standard-protocol-try-http-route!)
 
 (import (only-in :clan/poo/object .@)
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-cache/cache
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/universal-spectral-basis
@@ -195,7 +196,7 @@
           (begin
             (standard-responses-store-delete! gw rid)
             (let ((gm (.@ gw gpu-mutex)))
-              (with-owned-mutex-wait gm
+              (with-completion-fifo-gate gm
                 (with-exception-catcher (lambda (_e) #f)
                   (lambda ()
                     (cloud-daemon-retract-lazy!
@@ -333,7 +334,7 @@
                          (string=? path "/flush_cache")))
           (or (%require-admin-or-403 gw auth)
               (let* ((gm (.@ gw gpu-mutex))
-                     (cr (with-owned-mutex-wait gm
+                     (cr (with-completion-fifo-gate gm
                            (cloud-daemon-maybe-auto-compact! gw 1))))
                 (audit-trail-record-event! gw "cache_flush" 200 rl "admin-http" 0 path)
                 (list "200 OK"

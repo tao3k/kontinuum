@@ -17,7 +17,7 @@
 ;;;      resubmit (`client-resubmits = 0`) across mid-stream semantic rollbacks.
 ;;;   2. True SRFI-226 delimited prompt (`with-unified-checkpoint-prompt` /
 ;;;      `abort-unified-checkpoint-prompt`) unwinding speculative decode branches.
-;;;   3. Unified Checkpoint boundary (`server/kv-tiering-plane/checkpoint-protocol.ss`) uniting
+;;;   3. Unified Checkpoint boundary (`server/emmu-kv-tiering-plane/checkpoint-protocol.ss`) uniting
 ;;;      continuation prompt tag, KV cursor + pending token, Byte-DFA state,
 ;;;      sampler state, fact revision/generation, and monotonic output cursor.
 ;;;      Prefix COW fork copies 0 KV tensor bytes with `O(prefix_blocks)` block-ID
@@ -31,14 +31,13 @@
         :std/error
         :std/sync/atomic
         :std/sync/completion
-        :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/concurrency/micro-stream
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/server/scheduler-plane/serve-types
-        :tao3k/kontinuum/server/kv-tiering-plane/checkpoint-protocol
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/checkpoint-protocol
         :tao3k/kontinuum/compiler/contract-decoder/dfa-compiler)
 
 (export has-scheduler-exclusive?

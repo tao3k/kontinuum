@@ -93,6 +93,9 @@
 (def (mesh-with-owned-lock mtx thunk)
   (serving-with-owned-lock mtx thunk))
 
+(defrule (%mesh-lock mtx body ...)
+  (mesh-with-owned-lock mtx (lambda () body ...)))
+
 (def (mesh-program-singleton-get-or-compile! (cell : serving-singleton-cell) compile-fn)
   (serving-cell-get-or-init! cell compile-fn))
 
@@ -268,7 +271,7 @@
 
 (def (mesh-monotonic-policy-commit! mtx version-box candidate-ver on-commit-fn on-reject-fn
                                     auto-advance?: (auto-advance? #f))
-  (with-owned-mutex-wait mtx
+  (%mesh-lock mtx
     (let ((cur-ver (unbox version-box)))
       (if (or auto-advance? (and (integer? candidate-ver) (> candidate-ver cur-ver)))
         (on-commit-fn cur-ver)
@@ -283,7 +286,7 @@
 ;; throws or escapes.
 (def (mesh-daemon-fd-release-once! mtx fd-box release-fd-fn) => :boolean
   (let ((fd-to-close
-         (with-owned-mutex-wait mtx
+         (%mesh-lock mtx
            (let ((fd (unbox fd-box)))
              (if (and (integer? fd) (>= fd 0))
                (begin
@@ -302,7 +305,7 @@
   (if (not (and (number? interval-sec) (> interval-sec 0)))
     #f
     (let ((claimed?
-           (with-owned-mutex-wait mtx
+           (%mesh-lock mtx
              (if (unbox running-box)
                #f
                (begin
@@ -313,12 +316,12 @@
         (let ((ok? #f))
           (:- (unwind-protect
                 (let ((th (spawn-fn)))
-                  (with-owned-mutex-wait mtx
+                  (%mesh-lock mtx
                     (set-box! thread-box th))
                   (set! ok? #t)
                   #t)
                 (unless ok?
-                  (with-owned-mutex-wait mtx
+                  (%mesh-lock mtx
                     (set-box! running-box #f)
                     (set-box! thread-box #f))))
               :boolean))))))
@@ -326,7 +329,7 @@
 ;; Signals stop and detaches thread handle under `mtx`, then joins strictly
 ;; off-lock so background ticks trying to inspect lifecycle state cannot deadlock.
 (def (mesh-daemon-scheduler-stop-and-join! mtx running-box thread-box timeout-sec) => :boolean
-  (let ((th (with-owned-mutex-wait mtx
+  (let ((th (%mesh-lock mtx
               (set-box! running-box #f)
               (let ((cur (unbox thread-box)))
                 (set-box! thread-box #f)
@@ -340,7 +343,7 @@
       #f)))
 
 (def (mesh-drain-enter! mtx draining-box inflight-box drain-rejects-box) => :boolean
-  (:- (with-owned-mutex-wait mtx
+  (:- (%mesh-lock mtx
         (if (unbox draining-box)
           (begin
             (set-box! drain-rejects-box (+ (unbox drain-rejects-box) 1))
@@ -351,7 +354,7 @@
       :boolean))
 
 (def (mesh-drain-leave! mtx draining-box inflight-box drained-total-box)
-  (with-owned-mutex-wait mtx
+  (%mesh-lock mtx
     (let ((cur (unbox inflight-box)))
       (set-box! inflight-box (max 0 (- cur 1)))
       (when (unbox draining-box)
@@ -359,14 +362,14 @@
 
 (def (mesh-drain-begin! mtx draining-box inflight-box
                         draining-gate: (draining-gate #f))
-  (with-owned-mutex-wait mtx
+  (%mesh-lock mtx
     (set-box! draining-box #t)
     (when (mesh-oneshot-gate? draining-gate)
       (mesh-oneshot-gate-try-close! draining-gate))
     (unbox inflight-box)))
 
 (def (mesh-drain-snapshot mtx draining-box inflight-box drained-total-box drain-rejects-box)
-  (with-owned-mutex-wait mtx
+  (%mesh-lock mtx
     (values (unbox draining-box)
             (unbox inflight-box)
             (unbox drained-total-box)

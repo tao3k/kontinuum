@@ -46,7 +46,7 @@
         :tao3k/kontinuum/runtime/residency/overclock-telemetry
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/reasoning/temporal-causality/store
-        :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/graph-kv-serve
         :tao3k/kontinuum/server/scheduler-plane/pareto-kdt-governor
         :tao3k/kontinuum/server/speculative-plane/self-spec-core
         :tao3k/kontinuum/server/http-plane/metrics-routes

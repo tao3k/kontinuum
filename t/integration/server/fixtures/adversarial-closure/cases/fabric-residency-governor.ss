@@ -13,8 +13,8 @@
         :tao3k/kontinuum/runtime/residency/slice-residency-governor
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
         :tao3k/kontinuum/server/continuation-plane/rollback-engine
-        :tao3k/kontinuum/server/kv-tiering-plane/prompt-prefix-cache
-        :tao3k/kontinuum/server/kv-tiering-plane/moe-strata-cache
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/prompt-prefix-cache
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/moe-strata-cache
         :tao3k/kontinuum/server/compute-plane/worker-executor
         :tao3k/kontinuum/server/compute-plane/batch-prep
         :tao3k/kontinuum/runtime/decode/features/structural-cone-spec/oracle
@@ -121,12 +121,12 @@
       (check (fabric-residency-moe-lookahead-width 8 #t #t 1) => 4)
       (check (fabric-residency-moe-lookahead-width 8 #t #t 2) => 0)
       (check (fabric-residency-moe-prefetch-admissible? #f #t 0) => #f)
-      ;; Live `live-moe-strata-wave-step!` suppresses async prefetch under breaker OPEN
-      (let ((before (moe-strata-live-prefetch-suppressions)))
+      ;; `moe-strata-wave-step!` suppresses async prefetch under breaker OPEN
+      (let ((before (moe-strata-prefetch-suppressions)))
         (%with-probe-state #f 3 #t
           (lambda ()
-            (check (live-moe-strata-wave-step! 0 4) => #f)))
-        (check (> (moe-strata-live-prefetch-suppressions) before) => #t)))
+            (check (moe-strata-wave-step! 0 4) => #f)))
+        (check (> (moe-strata-prefetch-suppressions) before) => #t)))
 
     (test-case "RT-177: Compute-plane antitone SMP workers & prefetch-gated/reclaim-open IO"
       (check (fabric-residency-effective-workers 8 #t #t 0) => 8)

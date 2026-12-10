@@ -19,7 +19,7 @@
         :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
         :tao3k/kontinuum/runtime/residency-guard/single-active-track-switcher
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
-        :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/http-plane/single-machine-residency-bootstrap)
 
 (export metal-shadow-anchor-convergence-test)

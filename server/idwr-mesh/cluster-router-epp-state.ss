@@ -40,7 +40,8 @@
 
 (import (only-in :clan/poo/object .o .@ .ref)
         :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
         :tao3k/kontinuum/server/idwr-mesh/state-handoff-protocol
@@ -189,7 +190,7 @@
           (qbox (.@ r owner-fifo-box))
           (cap  (.@ r owner-map-capacity))
           (ev   (.@ r owner-evictions-atomic)))
-      (with-owned-mutex-wait (.@ r mtx)
+      (with-completion-fifo-gate (.@ r mtx)
         (if (hash-key? omap k)
           (hash-put! omap k bidx)
           (begin
@@ -203,23 +204,23 @@
 (def (cluster-router-lookup-owner r bearer-tok resp-id)
   (if (and (string? resp-id) (fx> (string-length resp-id) 0))
     (let ((k (cluster-router-owner-key bearer-tok resp-id)))
-      (with-owned-mutex-wait (.@ r mtx)
+      (with-completion-fifo-gate (.@ r mtx)
         (hash-get (.@ r owner-map) k)))
     #f))
 
 (def (cluster-router-forget-owner! r bearer-tok resp-id)
   (when (and (string? resp-id) (fx> (string-length resp-id) 0))
     (let ((k (cluster-router-owner-key bearer-tok resp-id)))
-      (with-owned-mutex-wait (.@ r mtx)
+      (with-completion-fifo-gate (.@ r mtx)
         (hash-remove! (.@ r owner-map) k)))))
 
 (def (cluster-router-owner-count r)
-  (with-owned-mutex-wait (.@ r mtx)
+  (with-completion-fifo-gate (.@ r mtx)
     (hash-length (.@ r owner-map))))
 
 ;; Serialized torn-free policy reload under native `:std/sync/mutex-guard`.
 (def (cluster-router-reload-policy! r path: (p #f) datum: (d #f))
-  (with-owned-mutex-wait (.@ r mtx)
+  (with-completion-fifo-gate (.@ r mtx)
     (with-exception-catcher
       (lambda (e) `((ok . #f) (status . 400) (error . ,(with-output-to-string (lambda () (display e))))))
       (lambda ()
@@ -297,7 +298,7 @@
                      registrations-box:             (box 0)
                      deregistrations-box:           (box 0)
                      admin-token:                   p-admin-token
-                     mtx:                           (make-mutex)
+                     mtx:                           (make-completion-fifo-gate 'cluster-router-epp)
                      running-box:                   (box #f)
                      srv-port-box:                  (box #f)
                      srv-thread-box:                (box #f)

@@ -22,7 +22,8 @@
 ;;;   4. Composable IoC HTTP routes:
 ;;;      `GET /v1/traps/telemetry`, `POST /v1/traps/tax-savings`, `POST /v1/traps/reap`.
 
-(import :std/sync/mutex-guard
+(import (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/gdn-chunk-wave-compiler
         :tao3k/kontinuum/runtime/residency/latent-thought-graft-bridge
@@ -93,7 +94,7 @@
 
 (def (make-empty-trap-syscall-table initial-tick: (t0 1))
   (make-trap-syscall-table
-    (make-mutex 'trap-syscall-table)
+    (make-completion-fifo-gate 'trap-syscall-table)
     (make-parked-continuation-registry)
     (make-hash-table)
     1
@@ -103,7 +104,7 @@
     0 0))
 
 (def (%with-trap-lock (tbl : trap-syscall-table) (thunk : :procedure))
-  (with-owned-mutex-wait (trap-syscall-table-mtx tbl) (thunk)))
+  (with-completion-fifo-gate (trap-syscall-table-mtx tbl) (thunk)))
 
 ;; Must be called with `tbl.mtx` held. Transitions slot out of active/pin accounting.
 (def (%settle-slot-locked! (tbl : trap-syscall-table) (sl : trap-slot) (terminal : :symbol))

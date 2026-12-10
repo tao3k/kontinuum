@@ -9,8 +9,8 @@
 ;;; AND hybrid CPU-NEON/bitplane/sub-bit compression across:
 ;;;   - `runtime/residency/cold-kv-subbit-compactor.ss`
 ;;;   - `runtime/residency/hybrid-compute-offload-router.ss`
-;;;   - `server/kv-tiering-plane/memory-governor.ss`
-;;;   - `server/kv-tiering-plane/moe-strata-cache.ss`
+;;;   - `server/emmu-kv-tiering-plane/memory-governor.ss`
+;;;   - `server/emmu-kv-tiering-plane/moe-strata-cache.ss`
 ;;;   - `server/scheduler-plane/kbp-bilinear-decoder.ss`
 ;;;   - `server/http-plane/single-machine-residency-bootstrap.ss`
 
@@ -22,8 +22,8 @@
         :tao3k/kontinuum/runtime/residency/cold-kv-subbit-compactor
         :tao3k/kontinuum/runtime/residency/hybrid-compute-offload-router
         :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop
-        :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
-        :tao3k/kontinuum/server/kv-tiering-plane/moe-strata-cache
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/moe-strata-cache
         :tao3k/kontinuum/runtime/decode/features/kbp-bilinear-decoder/decoder
         :tao3k/kontinuum/server/http-plane/single-machine-residency-bootstrap)
 
@@ -137,7 +137,7 @@
             (host-os-set-memory-probe-override! #f)))))
 
     (test-case "RT-98 & RT-103: Live MoE wave CPU-NEON leases release exact-once on end, unwind, duplicate end & shutdown"
-      (let* ((tbl (install-live-moe-strata-cache! 4 8 2 1048576))
+      (let* ((tbl (install-moe-strata-cache! 4 8 2 1048576))
              (mp  (make-mixed-precision-expert-pool 4 8 (* 4 1048576) (* 32 1048576)))
              (arb (make-cross-plane-memory-arbitrator (* 64 1048576) (* 16 1048576) (* 16 1048576) (* 32 1048576)
                                                       expert-pool: mp))
@@ -146,37 +146,37 @@
         (try
           (moe-strata-attach-low-memory-stack! mp arb hr)
           ;; 1. Small decode wave (batch=1) acquires CPU-NEON lanes & records co-activation on end!
-          (let ((r1 (moe-strata-live-begin-wave! tbl 1 1 'decode)))
+          (let ((r1 (moe-strata-begin-wave! tbl 1 1 'decode)))
             (let ((ht1 (hybrid-router-telemetry hr))
-                  (mt1 (moe-strata-live-telemetry)))
+                  (mt1 (moe-strata-telemetry)))
               (check (fx> (hash-get ht1 "cpu_inflight") 0) => #t)
               (check (hash-get mt1 "active_wave_leases") => 1))
-            (moe-strata-live-end-wave! tbl r1 #f)
+            (moe-strata-end-wave! tbl r1 #f)
             ;; Duplicate end MUST be idempotent (zero underflow)!
-            (moe-strata-live-end-wave! tbl r1 #f)
+            (moe-strata-end-wave! tbl r1 #f)
             (let ((ht2 (hybrid-router-telemetry hr))
-                  (mt2 (moe-strata-live-telemetry)))
+                  (mt2 (moe-strata-telemetry)))
               (check (hash-get ht2 "cpu_inflight") => 0)
               (check (hash-get mt2 "active_wave_leases") => 0)
               (check (fx> (hash-get mt2 "coactivation_edges_total") 0) => #t)))
           ;; 2. Aborted wave unwind MUST release ALL acquired CPU-NEON lanes!
-          (let ((r2 (moe-strata-live-begin-wave! tbl 2 1 'decode)))
+          (let ((r2 (moe-strata-begin-wave! tbl 2 1 'decode)))
             (check (fx> (hash-get (hybrid-router-telemetry hr) "cpu_inflight") 0) => #t)
-            (moe-strata-live-end-wave! tbl r2 #t)
+            (moe-strata-end-wave! tbl r2 #t)
             (check (hash-get (hybrid-router-telemetry hr) "cpu_inflight") => 0))
           ;; 3. Large prefill wave (batch=64 > max-cpu-batch=8) MUST trigger prefill GPU guard!
-          (let ((r3 (moe-strata-live-begin-wave! tbl 3 64 'prefill)))
+          (let ((r3 (moe-strata-begin-wave! tbl 3 64 'prefill)))
             (let ((ht3 (hybrid-router-telemetry hr)))
               (check (hash-get ht3 "cpu_inflight") => 0)
               (check (fx> (hash-get ht3 "prefill_gpu_guards") 0) => #t))
-            (moe-strata-live-end-wave! tbl r3 #f))
+            (moe-strata-end-wave! tbl r3 #f))
           ;; 4. Shutdown while wave is STILL active MUST drain all CPU-NEON leases (`RT-103`)!
-          (let ((_r4 (moe-strata-live-begin-wave! tbl 4 1 'decode)))
+          (let ((_r4 (moe-strata-begin-wave! tbl 4 1 'decode)))
             (check (fx> (hash-get (hybrid-router-telemetry hr) "cpu_inflight") 0) => #t)
-            (shutdown-live-moe-strata-cache!)
+            (shutdown-moe-strata-cache!)
             (check (hash-get (hybrid-router-telemetry hr) "cpu_inflight") => 0))
           (finally
-            (shutdown-live-moe-strata-cache!)
+            (shutdown-moe-strata-cache!)
             (.call arb .close!)
             (.call mp .close!)))))
 
@@ -198,7 +198,7 @@
                 (check (cdr (assq 'plane1-budget-denials (live-kbp-decoder-stats dec-raw))) => 1)
                 (check (<= (hash-get (hybrid-router-telemetry hr-tight) "resident_bitplane_bytes") 2000) => #t)))))
         ;; Adequate budget: verifies RT-99b (no cross-request y0 fallback) + Stage-A2 Plane-1 shed!
-        (let* ((tbl     (install-live-moe-strata-cache! 2 4 1 1048576))
+        (let* ((tbl     (install-moe-strata-cache! 2 4 1 1048576))
                (hr-full (make-hybrid-compute-offload-router 2 4 (* 2 1048576) (* 2 1048576) (* 16 1048576))))
           (try
             (moe-strata-attach-low-memory-stack! #f #f hr-full)
@@ -222,12 +222,12 @@
                   (check (cdr (assq 'cache-misses (live-kbp-decoder-stats dec-raw))) => 1)
                   (check (hybrid-router-bitplane-state hr-full 0 2) => 'plane0+1)
                   ;; Stage-A2 live pressure shed demotes Plane-1 back to Plane-0 while preserving Plane-0!
-                  (let ((reclaimed (moe-strata-live-shed-and-evict! 2)))
+                  (let ((reclaimed (moe-strata-shed-and-evict! 2)))
                     (check (fx>= reclaimed 2) => #t)
                     (check (hybrid-router-bitplane-state hr-full 0 2) => 'plane0)
-                    (check (fx>= (hash-get (moe-strata-live-telemetry) "bitplane_p1_sheds_total") 1) => #t)))))
+                    (check (fx>= (hash-get (moe-strata-telemetry) "bitplane_p1_sheds_total") 1) => #t)))))
             (finally
-              (shutdown-live-moe-strata-cache!))))))
+              (shutdown-moe-strata-cache!))))))
 
     (test-case "RT-101 & RT-102: Live memory-governor arbitrage conserves floor across MiniCache fold + Split-Merkle VoI"
       (reset-memory-governor!)

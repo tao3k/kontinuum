@@ -33,7 +33,7 @@
         :tao3k/kontinuum/runtime/wave-compiler/heterogeneous-wave-graph
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/reasoning/temporal-causality/store
-        :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/graph-kv-serve
         :tao3k/kontinuum/server/speculative-plane/spec-batch
         :tao3k/kontinuum/server/scheduler-plane/cadence-evolution-bootstrap)
 

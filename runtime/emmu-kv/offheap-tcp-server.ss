@@ -15,7 +15,8 @@
 ;;;   - Fail-closed RX wire gate (magic, reserved word, flag mask, payload
 ;;;     bound, monotonic anti-replay, IV binding, constant-time HMAC, CRC32C).
 
-(import :std/io
+(import :gerbil/runtime/thread
+        :std/io
         :std/net/address
         :std/actor
         :std/sync/atomic

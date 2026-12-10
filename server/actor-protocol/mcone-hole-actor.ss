@@ -13,7 +13,8 @@
 ;;;     completing 4-step Drain-Before-Stop (`native-actor-dispatch-pool-close!`)
 ;;;     before closing the lease ledger and epistemic backbone.
 
-(import :std/actor
+(import :gerbil/runtime/thread
+        :std/actor
         :std/error
         :std/interface
         :std/sync/atomic

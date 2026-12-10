@@ -13,6 +13,8 @@
 
 (import :std/test
         :std/sync/atomic
+        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate)
         :std/sync/completion
         (only-in :clan/poo/object .@ .call)
         :tao3k/kontinuum/std/testing/objects
@@ -23,8 +25,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/runtime/decode/features/epistemic-bridge/bridge
-        :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/graph-kv-serve
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-scope
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/scheduler-plane/scheduler-credit
         :tao3k/kontinuum/server/scheduler-plane/scheduler-core)
@@ -38,7 +40,7 @@
     8 4096 32 4096 16 128
     (make-hash-table) (make-hash-table)
     (make-live-fact-store) (create-graph-kv-store) #f
-    (make-mutex 'test-sched-q) (make-condition-variable 'test-sched-q) '()
+    (make-completion-fifo-gate 'test-sched-q) #f '()
     (make-atomic-fxbox 0) (make-atomic-fxbox 1)
     (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
     (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
@@ -61,8 +63,8 @@
     0 0 0 0 0 2000 0 0 0.0 0 0
     0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0 0.0 0.0 0.0 0
     #f #f 'keep 0 0 0 '() 0 '() 0 '() #t #f 0.0 0.0 0.0 0.0 0.0 0 0 0
-    '() 0 (make-atomic-fxbox 0) (make-mutex 'req-finv) '() 0
-    (make-mutex 'req-ev) (make-condition-variable 'req-ev) '() #f
+    '() 0 (make-atomic-fxbox 0) #f '() 0
+    #f #f '() #f
     (default-kv-scope "1:0:1:8") ""
     0 #f #f #f))
 

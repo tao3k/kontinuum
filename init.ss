@@ -305,7 +305,8 @@
       +delta-strata
       +oopp-hybrid-wave
       +sse-zero-rollback)
-    (kv-tiering-plane)
+    (emmu-kv-tiering-plane
+      +emmu-kv-projection)
     (continuation-plane)
     (speculative-plane)
     (compute-plane)

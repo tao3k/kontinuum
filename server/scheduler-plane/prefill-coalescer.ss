@@ -24,14 +24,14 @@
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/runtime/residency/wave-horizon-governor
         :tao3k/kontinuum/server/http-plane/http-json
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-scope
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-disk-store
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-disk-store
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
         :tao3k/kontinuum/server/epistemic-plane/multi-choice
         :tao3k/kontinuum/server/scheduler-plane/mode-selector
-        :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation)
 
 (export reset-prefill-coalescer-state!

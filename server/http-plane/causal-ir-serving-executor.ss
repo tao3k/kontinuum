@@ -14,7 +14,8 @@
 
 (import :std/format
         :std/net/http/server
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 with-completion-fifo-gate)
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
         (only-in :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
@@ -23,7 +24,7 @@
         (only-in :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
                  residency-wave-guard-execute!
                  residency-wave-guard-circuit-breaker)
-        (only-in :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
+        (only-in :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
                  memory-governor-admit-allowed?
                  memory-governor-record-reject!
                  memory-governor-budget-mb
@@ -148,7 +149,7 @@
                              root-sys prose))
          (stop-fn    (schema-compile-lift-stop-predicate eff-schema)))
     (let-values (((raw ptoks saved gtoks)
-                  (with-owned-mutex-wait mu
+                  (with-completion-fifo-gate mu
                     (let-values (((tot sv) (cir-begin-chat-root-slot-locked! sess mc wire eff-schema)))
                       (let-values (((txt ng) (cir-decode-short-locked! sess 24 stop-fn)))
                         (values txt tot sv ng))))))
@@ -187,7 +188,7 @@
                (if (fx< (length feas) 2)
                  0
                  (let ((opt-labels (map causal-action-label feas)))
-                   (with-owned-mutex-wait mu
+                   (with-completion-fifo-gate mu
                      (let-values (((best-idx probs _logits hms tms)
                                    (decision-head-score-session!
                                      head sess state-arg question-txt opt-labels pcache
@@ -226,7 +227,7 @@
                            (and (fx> (string-length acc) 40)
                                 (char=? (string-ref acc (fx- (string-length acc) 1)) #\.))))))
     (let-values (((raw-body ptoks saved gtoks)
-                  (with-owned-mutex-wait mu
+                  (with-completion-fifo-gate mu
                     (let-values (((tot sv) (cir-begin-chat-root-slot-locked! sess mc wire eff-schema)))
                       (let-values (((b ng) (cir-decode-short-locked! sess lim stop-fn #f "" "" is-chat?)))
                         (values b tot sv ng))))))
@@ -351,7 +352,7 @@
                                                   (set! pending-wire wire)
                                                   (values 0 0))
                                                 (lambda (lim sp)
-                                                  (with-owned-mutex-wait mu
+                                                  (with-completion-fifo-gate mu
                                                     (let ((cur-s (sess-fn rt)))
                                                       (if (not cur-s)
                                                         (values "" 0)

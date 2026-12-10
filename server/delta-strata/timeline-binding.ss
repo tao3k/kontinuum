@@ -20,7 +20,8 @@
 ;;;     1-byte file tamper is rejected fail-closed (`422`) without mutating live state.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate with-completion-fifo-gate)
         :std/misc/ports
         :clan/poo/object
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
@@ -71,9 +72,9 @@
         (forks-b     (box '()))           ;; non-destructive DAG fork edges
         (merges-b    (box '()))           ;; dual-parent DAG merge nodes
         (prunes-b    (box '()))           ;; sealed failed-branch policy prune audit edges
-        (mtx         (make-mutex 'policy-bound-timeline)))
+        (mtx         (make-completion-fifo-gate 'policy-bound-timeline)))
     (def (with-lock thunk)
-      (with-owned-mutex-wait mtx (thunk)))
+      (with-completion-fifo-gate mtx (thunk)))
     (.o (:: @ [PolicyBoundTimelineProto.])
         schema: +policy-timeline-schema+
         .record-turn!:

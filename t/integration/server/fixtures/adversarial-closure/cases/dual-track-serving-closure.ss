@@ -34,7 +34,7 @@
         :tao3k/kontinuum/runtime/residency-guard/single-active-track-switcher
         :tao3k/kontinuum/runtime/residency/device-shadow-anchor-bridge
         :tao3k/kontinuum/runtime/residency/dual-track-orchestrator
-        :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
         :tao3k/kontinuum/server/http-plane/http-five-tier-router
         :tao3k/kontinuum/server/http-plane/causal-ir-serving-state

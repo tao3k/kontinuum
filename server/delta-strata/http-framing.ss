@@ -17,7 +17,8 @@
 ;;;     fail-closed HTTP `503 Service Unavailable` (`too-many-connections`) under flood.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate with-completion-fifo-gate)
         :std/encoding/json
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-trim str-strip-cr))
 
@@ -227,7 +228,7 @@
                                            reuse-address: #t)))
          (pnum      (socket-info-port-number (tcp-server-socket-info srv)))
          (stopb     (make-atomic-fxbox 0))
-         (st-mtx    (make-mutex 'kont-http-framing-stats))
+         (st-mtx    (make-completion-fifo-gate 'kont-http-framing-stats))
          (active-b  (box 0))
          (peak-b    (box 0))
          (rej503-b  (make-atomic-fxbox 0))
@@ -235,12 +236,12 @@
          (trunc-b   (make-atomic-fxbox 0))
          (release-slot!
            (lambda ()
-             (with-owned-mutex-wait st-mtx
+             (with-completion-fifo-gate st-mtx
                (set-box! active-b (fxmax 0 (fx- (unbox active-b) 1))))))
          (stats-fn
            (lambda ()
              (let-values (((act pk)
-                           (with-owned-mutex-wait st-mtx
+                           (with-completion-fifo-gate st-mtx
                              (values (unbox active-b) (unbox peak-b)))))
                (hash ("active_conns"        act)
                      ("peak_conns"          pk)
@@ -257,7 +258,7 @@
                                 (when (and conn (not (eof-object? conn))
                                            (fx= (atomic-fxbox-ref stopb (memory-order acquire)) 0))
                                   (let ((admitted?
-                                          (with-owned-mutex-wait st-mtx
+                                          (with-completion-fifo-gate st-mtx
                                             (let ((cur (unbox active-b)))
                                               (if (fx>= cur max-conns)
                                                 #f

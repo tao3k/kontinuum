@@ -26,6 +26,8 @@
         packstore-daemon-lifecycle-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@ .ref)
+        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
         (only-in :tao3k/kontinuum/runtime/concurrency/features/event-latch/objects
@@ -57,7 +59,7 @@
          (.o (:: @ MeshPackstoreDaemonLifecycle.)
              lock-path:            (packstore-lock-path pack-path)
              lock-fd-box:          (box (or lock-fd -1))
-             mtx:                  (make-mutex 'idwr-daemon-lifecycle)
+             mtx:                  (make-completion-fifo-gate 'idwr-daemon-lifecycle)
              draining-box:         (box #f)
              draining-gate:        (create-mesh-oneshot-gate)
              inflight-box:         (box 0)

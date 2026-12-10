@@ -23,7 +23,9 @@
 ;;; Strictly ZERO `Any`, ZERO raw `mutex-lock!`/`mutex-unlock!`, ZERO C/FFI,
 ;;; ZERO `server/` imports (`RUNTIME_IMPORTS_SERVER = 0`).
 
-(import :std/sync/atomic
+(import :gerbil/runtime/thread
+        :std/sync/atomic
+        :std/sync/completion
         :std/sync/mutex-guard
         (only-in :clan/poo/object .cc .def)
         (only-in :clan/poo/type Record Bool Symbol Exactly)
@@ -234,16 +236,51 @@
 ;; 3. Fast-Path Closed-Guard Owned-Mutex Observer Dispatch & Lock Helper
 ;; ============================================================================
 
+(def (%serving-call-with-fifo-gate (tail-box : AtomicBox) (thunk : :procedure))
+  (let* ((my-done (make-completion 'serving-fifo-gate))
+         (entered? #f)
+         (released? #f)
+         (release-now!
+          (lambda ()
+            (unless released?
+              (set! released? #t)
+              (unless (eq? (atomic-box-compare-and-swap! tail-box my-done #f (memory-order acquire-release)) my-done)
+                (completion-try-post! my-done #t)))))
+         (prev (atomic-box-swap! tail-box my-done (memory-order acquire-release))))
+    (dynamic-wind
+      void
+      (lambda ()
+        (when (Completion? prev)
+          (completion-wait! (:- prev Completion)))
+        (set! entered? #t)
+        (thunk))
+      (lambda ()
+        (cond
+         (released? (void))
+         (entered? (release-now!))
+         ((Completion? prev)
+          (spawn-actor
+            (lambda ()
+              (with-catch void (lambda () (completion-wait! (:- prev Completion))))
+              (release-now!))
+            '() 'serving-fifo-gate-handoff #f))
+         (else (release-now!)))))))
+
 (def (serving-guarded-observer-dispatch! mu (closed-fn : :procedure) (body-fn : :procedure))
   (unless (closed-fn)
-    (with-owned-mutex-wait mu
-      (unless (closed-fn)
-        (body-fn))))
+    (let ((run (lambda ()
+                 (unless (closed-fn)
+                   (body-fn)))))
+      (if (atomic-box? mu)
+        (%serving-call-with-fifo-gate (:- mu AtomicBox) run)
+        (with-owned-mutex-wait mu (run)))))
   (void))
 
 (def (serving-with-owned-lock mu (thunk : :procedure))
-  (with-owned-mutex-wait mu
-    (thunk)))
+  (if (atomic-box? mu)
+    (%serving-call-with-fifo-gate (:- mu AtomicBox) thunk)
+    (with-owned-mutex-wait mu
+      (thunk))))
 
 ;; ============================================================================
 ;; 4. Overflow-Proof Bounded Signed Decimal Token Extraction

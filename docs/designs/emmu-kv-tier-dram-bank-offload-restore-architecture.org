@@ -6,9 +6,9 @@
 
 - *Target Namespace*: =:tao3k/kontinuum/runtime/emmu-kv/tier-dram-bank= (=runtime/emmu-kv/tier-dram-bank.ss=)
 - *Primary Upstream Callers*:
-  - =:tao3k/kontinuum/server/kv-tiering-plane/kv-offload=
-  - =:tao3k/kontinuum/server/kv-tiering-plane/kv-tiering=
-  - =:tao3k/kontinuum/server/kv-tiering-plane/kv-slice-worker=
+  - =:tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-offload=
+  - =:tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-tiering=
+  - =:tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-slice-worker=
   - =:tao3k/kontinuum/server/speculative-plane/spec-pipeline=
 - *Core Features*:
   1. Reusable Host-DRAM =u8vector= slab pool with =O(1)= free-count tracking, bounded soft cap, immediate shrink trim, and exact buffer conservation.

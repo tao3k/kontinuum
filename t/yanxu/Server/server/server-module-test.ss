@@ -29,10 +29,10 @@
             actor-protocol
             delta-strata
             scheduler-plane
-            kv-tiering-plane
+            emmu-kv-tiering-plane
             continuation-plane
             speculative-plane
-            smp-plane
+            compute-plane
             epistemic-plane
             http-plane))
         (check (length exe-slots) => 1)

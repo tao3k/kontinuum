@@ -18,8 +18,8 @@
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/pipelines/objects
         :tao3k/kontinuum/server/scheduler-plane/serve-types
-        :tao3k/kontinuum/server/kv-tiering-plane/lineage-pool
-        :tao3k/kontinuum/server/kv-tiering-plane/prompt-prefix-cache
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/lineage-pool
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/prompt-prefix-cache
         "spec-egress-broker.ss"
         "spec-prefix-admission.ss"
         "spec-decode-step.ss")

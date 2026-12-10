@@ -28,9 +28,9 @@
         :tao3k/kontinuum/profiles/platforms/cuda-nvidia
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/compute-plane/worker-executor
-        :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/speculative-plane/draft-provider
-        :tao3k/kontinuum/server/kv-tiering-plane/moe-strata-cache)
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/moe-strata-cache)
 
 (export install-server-runtime-profile!
         hotswap-server-runtime-profile!
@@ -369,7 +369,7 @@
         (if (fx> ne 0)
           (register-frontier-lookahead-hook!
             (lambda (_f drafted _pid)
-              (live-moe-strata-wave-step! 0 drafted)
+              (moe-strata-wave-step! 0 drafted)
               (void)))
           (unregister-frontier-lookahead-hook!)))
       (set! *active-model-desc* mp)

@@ -6,7 +6,7 @@
 ;;; Verifies SRFI-226 (Delimited Algebraic Effects) x SRFI-230 (`:std/sync/atomic`
 ;;; Lock-Free Packed CAS) x Gerbil `:std/actor` (Supervised SMP Actor Mesh) across:
 ;;;   1. Predictive 3-Tier Speculative Router-Lookahead MoE Strata Cache
-;;;      (`server/kv-tiering-plane/moe-strata-cache.ss`) + `MoE-Lookahead-Actor`
+;;;      (`server/emmu-kv-tiering-plane/moe-strata-cache.ss`) + `MoE-Lookahead-Actor`
 ;;;   2. Depth-Parallel Zero-Clone Hybrid-SSM + GQA Speculative Tree Engine
 ;;;      (`server/speculative-plane/spec-tree-actors.ss`) + 4-Worker `Spec-Tree-Actor-Pool`
 
@@ -14,7 +14,7 @@
         :std/sync/atomic
         :std/sync/completion
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
-        :tao3k/kontinuum/server/kv-tiering-plane/moe-strata-cache
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/moe-strata-cache
         :tao3k/kontinuum/server/speculative-plane/spec-tree-actors)
 
 (export stage18-beyond-polystrata-levers-test)

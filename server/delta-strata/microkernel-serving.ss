@@ -27,7 +27,8 @@
 ;;;            (`+nan.0`, `-nan.0`, `+inf.0`, `-inf.0`) before emitting SSE frames.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/residency/microkernel-serving-governor
         :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy
         (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-verify
@@ -126,7 +127,7 @@
         (values #f 400 "invalid-adr0113-scorer-params"))
        (else
         (let* ((eff-k   (fxmax 1 (fxmin k-top cc)))
-               (mu      (make-mutex 'adr0113-wavefront-scorer))
+               (mu      (make-completion-fifo-gate 'adr0113-wavefront-scorer))
                (doms    (u32vector tenant-u32))
                (cached  (make-atomic-box #f))
                (c11-cnt (make-atomic-fxbox 0))
@@ -134,7 +135,7 @@
                (last-err (make-atomic-box #f)))
           (def (%ensure-eval! (staged-h : :f32vector))
             (or (atomic-box-ref cached (memory-order acquire))
-                (with-owned-mutex-wait mu
+                (with-completion-fifo-gate mu
                   (or (atomic-box-ref cached (memory-order acquire))
                       (let-values (((eok? y-f32) (%embed-hidden-f32 staged-h hidden-dim)))
                         (if (not eok?)
@@ -221,13 +222,13 @@
   final: #t)
 
 (def (%with-gw-lock (gw : unified-serving-gateway) thunk)
-  (with-owned-mutex-wait gw.mu (thunk)))
+  (with-completion-fifo-gate gw.mu (thunk)))
 
 (def (new-unified-serving-gateway (wt : async-microkernel-wave-table)
                                   emmu-dispatcher: (emmu-disp #f)
                                   idwr-dispatcher: (idwr-disp #f))
   (make-unified-serving-gateway
-    (make-mutex 'unified-serving-gateway)
+    (make-completion-fifo-gate 'unified-serving-gateway)
     wt emmu-disp idwr-disp
     0 0 0 0 0 0 0 0))
 

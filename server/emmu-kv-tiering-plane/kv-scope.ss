@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Physical 4-Tuple KV Prefix Isolation Scope (`server/kv-tiering-plane/kv-scope.ss`):
+;;; Physical 4-Tuple KV Prefix Isolation Scope (`server/emmu-kv-tiering-plane/kv-scope.ss`):
 ;;; enforces non-aliasing of GPU/DRAM KV cache prefixes across opaque
 ;;; gateway-supplied `(domain, principal, restriction_digest)` scopes
 ;;; paired with the engine's live `producer_key`. Policy evaluation,

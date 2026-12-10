@@ -18,12 +18,12 @@
         :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/repair
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-disk-store
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-scope
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-disk-store
         :tao3k/kontinuum/server/scheduler-plane/serve-types
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-tiering
-        :tao3k/kontinuum/server/kv-tiering-plane/lineage-pool
-        :tao3k/kontinuum/server/kv-tiering-plane/prompt-prefix-cache
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-tiering
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/lineage-pool
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/prompt-prefix-cache
         "spec-egress-broker.ss")
 
 (export spec-disk-prefix-admissible?
@@ -365,8 +365,8 @@
                   0 0 0 0 0 2000 0 0 0.0 0 +fnv64-offset+
                   (now-s) 0.0 tok-ms 0.0 0.0 0.0 0.0 0.0 0 0.0 0.0 0.0 0
                   #f #f 'keep 0 0 0 '() 0 '() 0 '() #t #f 0.0 0.0 0.0 0.0 0.0 0 0 0
-                  '() 0 (make-atomic-fxbox 0) (make-mutex 'req-finv) '() 0
-                  (make-mutex 'req-ev) #f '() #f
+                  '() 0 (make-atomic-fxbox 0) #f '() 0
+                  #f #f '() #f
                   gov ""
                   0 #f #f
                   (and (string? parent-sid) (fx> (string-length parent-sid) 0) parent-sid))))

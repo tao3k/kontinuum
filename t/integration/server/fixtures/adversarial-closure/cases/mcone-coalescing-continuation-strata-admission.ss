@@ -25,7 +25,7 @@
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
         :tao3k/kontinuum/server/continuation-plane/hole-dag-effects
         :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline
-        :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/http-plane/decision-head-runtime
         :tao3k/kontinuum/server/http-plane/decision-head-eval)
 

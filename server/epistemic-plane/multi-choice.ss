@@ -20,18 +20,19 @@
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/io
         :std/encoding/json
         :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 with-completion-fifo-gate)
         :std/net/http/server
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/runtime/residency/dispatch-residency-governor
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-scope
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-tiering
-        :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-tiering
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
         :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler)
@@ -155,7 +156,7 @@
                       (atomic-fxbox-fetch-add! *mc-fanout-requests* 1 (memory-order relaxed))
                       (atomic-fxbox-fetch-add! *mc-choices-served* g.n (memory-order relaxed))
                       (atomic-fxbox-fetch-add! *mc-prompt-slabs-saved* saved (memory-order relaxed))
-                      (with-owned-mutex-wait s.q-mutex
+                      (with-completion-fifo-gate s.q-mutex
                         (for-each
                           (lambda ((sib :- gen-req))
                             (set! s.pending-reqs (append s.pending-reqs (list sib)))
@@ -602,7 +603,7 @@
                            n-choices plen req-id siblings #f 0
                            (if can-share? (fx- n-choices 1) 0)
                            (not can-share?) #f (make-atomic-fxbox 0)
-                           (make-mutex 'mc-mux) #f '())))
+                           #f #f '())))
                 (using (lr leader :- gen-req)
                   (set! lr.choice-index 0)
                   (set! lr.fanout fg)

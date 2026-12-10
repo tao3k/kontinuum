@@ -10,7 +10,7 @@
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/runtime/residency-guard/objects
         :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
-        :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
         :tao3k/kontinuum/runtime/emmu-kv/delc-jtms-superposition
         :tao3k/kontinuum/runtime/emmu-kv/delc-zero-trust-ensemble
         :tao3k/kontinuum/runtime/emmu-kv/delc-right-affine-algebra)

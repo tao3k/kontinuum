@@ -41,6 +41,8 @@
         protocol-registry-load-json-file!)
 
 (import (only-in :clan/poo/object .def .o .@ .ref .slot?)
+        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor)
 
@@ -176,7 +178,7 @@
            (init-snap (list tbl ord 1 0 json-tbl))
            (cow-cell  (create-mesh-cow-snapshot-cell 'idwr-protocol-registry init-snap 1))
            (reg       (.o (:: @ MeshProtocolRegistry.)
-                          mtx:               (make-mutex 'idwr-protocol-registry)
+                          mtx:               (make-completion-fifo-gate 'idwr-protocol-registry)
                           snap-cell:         cow-cell
                           protos-box:        (box tbl)
                           order-box:         (box ord)

@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Unified Inference Checkpoint Protocol (`server/kv-tiering-plane/checkpoint-protocol.ss`).
+;;; Unified Inference Checkpoint Protocol (`server/emmu-kv-tiering-plane/checkpoint-protocol.ss`).
 ;;;
 ;;; Codifies the single logical recovery boundary specified in
 ;;; `docs/architecture/clause-continuation.org`, jointly capturing and validating:

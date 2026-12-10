@@ -9,7 +9,7 @@
 // and native `:std/actor` serving-plane upgrades in
 // `server/scheduler-plane/dual-slot-pipeline.ss`,
 // `server/scheduler-plane/pareto-kdt-governor.ss`,
-// `server/kv-tiering-plane/moe-strata-cache.ss`, and
+// `server/emmu-kv-tiering-plane/moe-strata-cache.ss`, and
 // `server/speculative-plane/self-spec.ss`.
 
 package KontinuumActorOffheapLanePipelineProtocol {

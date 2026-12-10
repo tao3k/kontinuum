@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Bounded O(1) COW Sub-Block Exact-Prompt Prefix Cache Backed by `Std.Cache`
-;;; & `Std.Telemetry` (`server/kv-tiering-plane/prompt-prefix-cache.ss`).
+;;; & `Std.Telemetry` (`server/emmu-kv-tiering-plane/prompt-prefix-cache.ss`).
 ;;;
 ;;; Eliminates redundant 96-layer short-prompt prefill on `tpb=64` models where
 ;;; prompts `< 64` tokens (or unaligned tails `plen % 64 != 0`) cannot enter the
@@ -22,7 +22,7 @@
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/server/http-plane/http-json
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-scope
         :tao3k/kontinuum/server/scheduler-plane/serve-types)
 
 (export store-subblock-prompt-prefix!

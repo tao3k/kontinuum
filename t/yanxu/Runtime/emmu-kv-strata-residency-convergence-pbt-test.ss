@@ -18,7 +18,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/strata-residency/types
         :tao3k/kontinuum/runtime/emmu-kv/features/strata-residency/objects
         :tao3k/kontinuum/runtime/emmu-kv/features/strata-residency/interface
-        :tao3k/kontinuum/server/kv-tiering-plane/moe-strata-cache)
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/moe-strata-cache)
 
 (export emmu-kv-strata-residency-core-spec-test
         emmu-kv-strata-residency-convergence-pbt-test)
@@ -241,16 +241,16 @@
           (check (<= (hash-ref st "hot_count") 8) => #t)
           (check (<= (hash-ref st "warm_count") 8) => #t))))
 
-    (test-case "Thin leaf server adapter live lifecycle and actor integration"
-      (let ((tbl (install-live-moe-strata-cache! 2 8 2 4096)))
+    (test-case "Thin leaf server adapter lifecycle and actor integration"
+      (let ((tbl (install-moe-strata-cache! 2 8 2 4096)))
         (check (moe-strata-table? tbl) => #t)
-        (let ((rec (moe-strata-live-begin-wave! tbl 3)))
+        (let ((rec (moe-strata-begin-wave! tbl 3)))
           (check (vector? rec) => #t)
           (check (> (vector-length rec) 0) => #t)
-          (moe-strata-live-end-wave! tbl rec #f))
-        (check (live-moe-strata-wave-step! 0 2) => #t)
-        (let ((tel (live-moe-strata-telemetry)))
-          (check (hash-ref tel "live_wired") => #t)
+          (moe-strata-end-wave! tbl rec #f))
+        (check (moe-strata-wave-step! 0 2) => #t)
+        (let ((tel (moe-strata-telemetry)))
+          (check (hash-ref tel "wired") => #t)
           (check (hash-ref tel "hot_path_wired") => #t))
-        (check (shutdown-live-moe-strata-cache!) => 'stopped)
+        (check (shutdown-moe-strata-cache!) => 'stopped)
         (check (moe-strata-closed? tbl) => #t)))))

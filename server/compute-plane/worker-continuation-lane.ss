@@ -17,7 +17,8 @@
 ;;; Strictly ZERO C/FFI imports, ZERO `Any`, ZERO `(thread-sleep!)`.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/concurrency/control
@@ -64,7 +65,7 @@
 
 (defrules with-sched-lock ()
   ((_ mu body ...)
-   (with-owned-mutex-wait mu body ...)))
+   (with-completion-fifo-gate mu body ...)))
 
 ;; Unified 60-bit inline atomic actor continuation header:
 ;;   `state:2 | mode:1 | dirty:1 | gen:12 | epoch:44`.
@@ -151,7 +152,7 @@
   => kont-fiber-scheduler
   (make-kont-fiber-scheduler
     (make-prompt-token name)
-    (make-mutex 'kont-actor-sched)
+    (make-completion-fifo-gate 'kont-actor-sched)
     (make-atomic-fxbox 1)
     (make-hash-table-eq)
     (make-atomic-fxbox 0)

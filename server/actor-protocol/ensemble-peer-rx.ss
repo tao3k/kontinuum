@@ -30,7 +30,6 @@
         :std/sync/atomic
         :std/sync/completion
         :std/sync/concurrent
-        :std/sync/mutex-guard
         :std/sync/nursery
         :std/sync/threads
         :std/ensemble/network
@@ -364,9 +363,8 @@
     (completion-wait! comp)))
 
 ;; Structured `:std/sync/nursery` parallel data-lane dialer with deterministic
-;; partial-failure rollback (`REQ-NATWDRP-5`, zero orphan dials, zero leaked sockets).
-(def (dial-parallel-data-lanes-nursery! (mu : :mutex)
-                                        (data-nets-box :~ box?)
+;; lock-free partial-failure rollback (zero raw mutexes, zero orphan dials).
+(def (dial-parallel-data-lanes-nursery! remove-data-net!
                                         (peer-data-lanes : ConcurrentTable)
                                         (proto-id : :string)
                                         (peer-did : :string)
@@ -387,8 +385,7 @@
               (when (peer-channel? ch)
                 (with-catch void (lambda () (close-data-channel! (:- ch peer-channel) #t))))
               (when dn
-                (do-with-lock mu
-                  (set-box! data-nets-box (remove-eq-item dn (:- (unbox data-nets-box) :list))))
+                (remove-data-net! dn)
                 (with-catch void (lambda () (Network-close (:- dn Network))))))
             (lp (fx+ i 1))))
         (raise e))
@@ -401,9 +398,7 @@
               (with-catch
                 (lambda (de)
                   (vector-set! dn-vec idx #f)
-                  (do-with-lock mu
-                    (set-box! data-nets-box
-                              (remove-eq-item dn (:- (unbox data-nets-box) :list))))
+                  (remove-data-net! dn)
                   (with-catch void (lambda () (Network-close dn)))
                   (raise de))
                 (lambda ()

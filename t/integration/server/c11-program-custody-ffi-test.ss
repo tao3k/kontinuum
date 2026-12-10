@@ -13,8 +13,8 @@
 (import :std/test
         :tao3k/kontinuum/compiler/program-ir/core
         :tao3k/kontinuum/compiler/stratum-graph-kv/ascent-live
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
-        :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-scope
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/graph-kv-serve
         :tao3k/kontinuum/server/continuation-plane/continuation-vm)
 
 (export c11-program-custody-ffi-test)

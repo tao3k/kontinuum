@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Server-Side C4-Linearized Graph-Native KV Session Adapter (`server/kv-tiering-plane/graph-kv-serve.ss`):
+;;; Server-Side C4-Linearized Graph-Native KV Session Adapter (`server/emmu-kv-tiering-plane/graph-kv-serve.ss`):
 ;;;   Thin HTTP/JSON + ProducerDigest + bi-temporal fact-retraction session adapter
 ;;;   delegating ALL C4 linearization, canonical S-expr hashing, wire projection,
 ;;;   transitive invalidation, Tier-2 PIC gating, and lossless epoch-rebase directly
@@ -10,13 +10,13 @@
 ;;;   Strictly ZERO `Any` types.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        :std/sync/concurrent
         :tao3k/kontinuum/compiler/stratum-graph-kv/core
         :tao3k/kontinuum/compiler/stratum-graph-kv/ascent-live
         :tao3k/kontinuum/runtime/emmu-kv/delc-right-affine-algebra
         :tao3k/kontinuum/runtime/emmu-kv/delc-zero-trust-ensemble
         :tao3k/kontinuum/server/http-plane/http-json
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-scope)
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-scope)
 
 (export (struct-out graph-kv-store)
         gkv-json-value?
@@ -76,9 +76,17 @@
    (last-gov          :- kv-scope))
   final: #t)
 
+(def (%clone-gkv-session (s : gkv-session)) => gkv-session
+  (using (se s :- gkv-session)
+    (let ((nt (make-hash-table)))
+      (hash-for-each (lambda (k v) (hash-put! nt k v)) se.nodes)
+      (gkv-session nt se.next-epoch se.last-segs se.last-spine se.last-spine-hash
+                   se.rebase-count se.compaction-count se.last-epoch-id
+                   se.last-producer-key se.last-gov))))
+
 (defstruct graph-kv-store
-  ((mu                   :- :mutex)
-   (sessions             :~ hash-table?)
+  ((sessions             :- :t)           ;; inline atomic `ConcurrentTable[sid -> gkv-session]` (0 mutexes)
+   (session-keys         :  AtomicBox)    ;; lock-free CAS list of registered session IDs for peer spine scan
    (total-execs          :  AtomicFxBox)
    (prefix-appends       :  AtomicFxBox)
    (selective-rollbacks  :  AtomicFxBox)
@@ -95,8 +103,8 @@
 (def (create-graph-kv-store)
   => graph-kv-store
   (make-graph-kv-store
-    (make-mutex 'graph-kv-store)
-    (make-hash-table)
+    (make-concurrent-table 64 equal? equal?-hash)
+    (make-atomic-box '())
     (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)
@@ -248,16 +256,19 @@
            (task-suffix (let ((ts (json-get obj "task_suffix"))) (if (string? ts) ts ""))))
       (when (fx= (string-length root-id) 0)
         (error "Missing root_id in context_graph request"))
-      (with-owned-mutex-wait st.mu
-      (let* ((sess (or (hash-get st.sessions sid)
-                       (let ((fresh (gkv-session (make-hash-table) 1 '() 0 0 0 0 live-epoch-id live-producer-key req-gov)))
-                         (hash-put! st.sessions sid fresh)
-                         fresh)))
-             (prev-segs (gkv-session-last-segs sess))
-             (prev-spine-hash (gkv-session-last-spine-hash sess))
-             (prev-prod-key (gkv-session-last-producer-key sess))
-             (prev-gov (gkv-session-last-gov sess)))
-        (let-values (((kv-admit? kv-admit-reason)
+      (let ((ct (:- (struct-atomic-ref graph-kv-store st sessions acquire) ConcurrentTable))
+            (res-pair #f))
+        (concurrent-table-update! ct sid
+          (lambda (existed? old)
+            (let* ((sess (if (and existed? (gkv-session? old))
+                           (%clone-gkv-session (:- old gkv-session))
+                           (gkv-session (make-hash-table) 1 '() 0 0 0 0 live-epoch-id live-producer-key req-gov)))
+                   (prev-segs (gkv-session-last-segs sess))
+                   (prev-spine-hash (gkv-session-last-spine-hash sess))
+                   (prev-prod-key (gkv-session-last-producer-key sess))
+                   (prev-gov (gkv-session-last-gov sess)))
+              (set! res-pair
+                (let-values (((kv-admit? kv-admit-reason)
                       (if (pair? prev-segs)
                         (kv-scope-admit-prefix prev-gov req-gov "" "" #t)
                         (values #t "isolated-prefix-reusable"))))
@@ -327,17 +338,19 @@
                    (spine-hash (if (fx> (string-length spine-text) 0)
                                  (c4-fnv1a-64-string (string-append scope-key "|" spine-text))
                                  0))
-                   ;; Collect peer sessions' salted Spine hashes for live Datalog discovery
+                   ;; Collect peer sessions' salted Spine hashes for Datalog discovery (lock-free)
                    (peer-spines
-                    (let ((acc '()))
-                      (hash-for-each
-                        (lambda (other-sid other-sess)
-                          (unless (string=? other-sid sid)
-                            (let ((osh (gkv-session-last-spine-hash other-sess)))
-                              (when (> osh 0)
-                                (set! acc (cons (cons other-sid osh) acc))))))
-                        st.sessions)
-                      acc))
+                    (let lp ((ks (atomic-box-ref st.session-keys (memory-order acquire))) (acc '()))
+                      (if (null? ks)
+                        acc
+                        (let ((other-sid (car ks)))
+                          (if (string=? other-sid sid)
+                            (lp (cdr ks) acc)
+                            (let ((other-sess (concurrent-table-ref ct other-sid #f)))
+                              (if (gkv-session? other-sess)
+                                (let ((osh (gkv-session-last-spine-hash (:- other-sess gkv-session))))
+                                  (lp (cdr ks) (if (> osh 0) (cons (cons other-sid osh) acc) acc)))
+                                (lp (cdr ks) acc))))))))
                    ;; Live embedded `:gerbil-ascent` semi-naive Datalog analysis:
                    ;; cycle check, transitive causal invalidation, stratified-negation
                    ;; Tier-2 PIC independence gate, dead overrides & cross-session Spine peers.
@@ -439,7 +452,7 @@
                ((string=? action "selective-rollback") (atomic-fxbox-fetch-add! st.selective-rollbacks 1 (memory-order relaxed)))
                ((string=? action "epoch-rebase") (atomic-fxbox-fetch-add! st.epoch-rebases 1 (memory-order relaxed)))
                (else (atomic-fxbox-fetch-add! st.cold-prefills 1 (memory-order relaxed))))
-              (values
+              (cons
                 prompt-str
                 (hash ("session_id" sid)
                       ("wire_format" wire-fmt)
@@ -492,12 +505,20 @@
                                  ("invalidated_nodes" d.invalidated-nodes)
                                  ("preserved_nodes" d.preserved-nodes)
                                  ("refresh_bps" d.refresh-bps)))))
-                      ("rendered_chars" total-chars)))))))))))
+                      ("rendered_chars" total-chars)))))))
+              sess)))
+        (let lp ()
+          (let ((cur (atomic-box-ref st.session-keys (memory-order acquire))))
+            (unless (member sid cur)
+              (unless (eq? (atomic-box-compare-and-swap! st.session-keys cur (cons sid cur)
+                                                         (memory-order acquire-release))
+                           cur)
+                (lp)))))
+        (values (car res-pair) (cdr res-pair))))))
 
 (def (graph-kv-store-stats (store : graph-kv-store))
   (using (st store :- graph-kv-store)
-    (let ((n-sess (with-owned-mutex-wait st.mu
-                    (hash-length st.sessions))))
+    (let ((n-sess (concurrent-table-size (:- (struct-atomic-ref graph-kv-store st sessions acquire) ConcurrentTable))))
       (hash ("active_graph_sessions" n-sess)
             ("total_graph_execs" (atomic-fxbox-ref st.total-execs (memory-order acquire)))
             ("prefix_appends" (atomic-fxbox-ref st.prefix-appends (memory-order acquire)))
@@ -516,6 +537,6 @@
 (def (graph-kv-store-clear! (store : graph-kv-store))
   => :void
   (using (st store :- graph-kv-store)
-    (with-owned-mutex-wait st.mu
-      (set! st.sessions (make-hash-table))))
+    (struct-atomic-set! graph-kv-store st sessions (make-concurrent-table 64 equal? equal?-hash) release)
+    (atomic-box-set! st.session-keys '() (memory-order release)))
   (void))

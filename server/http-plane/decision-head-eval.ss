@@ -11,7 +11,8 @@
 ;;;
 ;;; Strictly ZERO direct C/FFI imports, ZERO raw `mutex-lock!`, ZERO `:t`/`Any`.
 
-(import :std/sync/mutex-guard
+(import (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 with-completion-fifo-gate)
         :std/sync/threads
         :std/net/http/server
         :tao3k/kontinuum/models/mtl-graph/dsl
@@ -24,7 +25,7 @@
                  memory-floor-gov?
                  floor-governor-acquire-wave-borrow!
                  floor-governor-release-wave-borrow!)
-        (only-in :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
+        (only-in :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
                  memory-governor-admit-allowed?
                  memory-governor-record-reject!
                  memory-governor-budget-mb
@@ -340,7 +341,7 @@
             ;; REQ-DELC-66: Phase 1 acquires `rt.mu` ONLY for L1 scoring & L0 seal,
             ;; releasing `rt.mu` BEFORE Phase 2 off-lock sliced L2 escalation & SSE I/O.
             (let ((phase1
-                   (with-owned-mutex-wait (live-decision-head-runtime-mu rt)
+                   (with-completion-fifo-gate (live-decision-head-runtime-mu rt)
                      (when (live-decision-head-runtime-closed? rt)
                        (error "live-decision-head-runtime is shut down"))
                      (decision-head-runtime-sync-policy-epoch! rt)
@@ -430,7 +431,7 @@
                                 (if auto-e?
                                   (decision-collapse-run-l2-escalation-sliced!
                                     (lambda (thunk)
-                                      (with-owned-mutex-wait (live-decision-head-runtime-mu rt)
+                                      (with-completion-fifo-gate (live-decision-head-runtime-mu rt)
                                         (thunk)))
                                     (lambda ()
                                       (if (or (live-decision-head-runtime-closed? rt)
@@ -532,7 +533,7 @@
                               ("created" (now-epoch-s)) ("model" model-name) ("choices" (list choice))
                               ("usage" usage) ("kontinuum" kont))))))))))
          (phase1
-          (with-owned-mutex-wait (live-decision-head-runtime-mu rt)
+          (with-completion-fifo-gate (live-decision-head-runtime-mu rt)
             (cond
               ((live-decision-head-runtime-closed? rt)
                (cons 'io
@@ -617,7 +618,7 @@
              max-toks
              (lambda (channel cur-step)
                (let ((slice-t0 (now-s)))
-                 (with-owned-mutex-wait (live-decision-head-runtime-mu rt)
+                 (with-completion-fifo-gate (live-decision-head-runtime-mu rt)
                    (let ((live-sess (live-decision-head-runtime-sess rt)))
                      (if (or (live-decision-head-runtime-closed? rt)
                              (live-decision-head-runtime-hibernated? rt)

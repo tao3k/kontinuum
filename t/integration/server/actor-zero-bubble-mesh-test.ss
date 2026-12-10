@@ -30,11 +30,11 @@
         :tao3k/kontinuum/runtime/concurrency/topic-directory
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/reasoning/temporal-causality/store
-        :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-slice-worker
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-disk-store
-        :tao3k/kontinuum/server/kv-tiering-plane/moe-strata-cache
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/graph-kv-serve
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-scope
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-slice-worker
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-disk-store
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/moe-strata-cache
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
         :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/repair
@@ -634,11 +634,11 @@
 
     (test-case "lock-free SSE egress, fire-and-forget MoE lookahead, scheduler fastpath & async Tier-3 KV"
       ;; 1. Fire-and-forget Lane-B MoE warm promotion runs concurrently and leaves pinned_hot == 0
-      (let ((tbl (install-live-moe-strata-cache! 4 16 2 4096)))
-        (let ((ev (moe-strata-live-begin-wave! tbl 3)))
-          (moe-strata-live-end-wave! tbl ev #f))
+      (let ((tbl (install-moe-strata-cache! 4 16 2 4096)))
+        (let ((ev (moe-strata-begin-wave! tbl 3)))
+          (moe-strata-end-wave! tbl ev #f))
         ;; FIFO 'stop barrier guarantees async 'prefetch-lookahead-notify has completed.
-        (shutdown-live-moe-strata-cache!)
+        (shutdown-moe-strata-cache!)
         (let ((st (moe-strata-stats tbl)))
           (check (fx>= (hash-ref st "actor_prefetches" 0) 1) => #t)
           (check (hash-ref st "pinned_hot" -1) => 0)))

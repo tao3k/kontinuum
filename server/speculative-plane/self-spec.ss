@@ -7,18 +7,17 @@
 ;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
 ;;; Re-exports core self-speculation & metrics from `server/speculative-plane/self-spec-core.ss`.
 
-(import
+(import :gerbil/runtime/thread
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/actor
         :std/sync/atomic
         :std/sync/completion
-        :std/sync/mutex-guard
         :std/sync/threads
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/residency/wave-horizon-governor
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
-        :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/compute-plane/worker-executor
         :tao3k/kontinuum/server/speculative-plane/self-spec-core
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation)
@@ -137,72 +136,77 @@
   (void))
 
 ;;; Lazily initialize a supervised True-SMP pool of `n` `:std/actor` Spec-Slice
-;;; workers, each owning a strictly isolated `spec-actor-ctx`.
-(def %ss-pool-mu     (make-mutex 'kont-spec-actor-pool))
-(def %ss-pool-peers  #f)
-(def %ss-pool-ths    #f)
-(def %ss-pool-size   0)
+;;; workers, each owning a strictly isolated `spec-actor-ctx` (zero mutexes via
+;;; immutable atomic snapshot CAS with exact-once rollback on CAS loss).
+(defstruct %ss-pool-snap
+  ((peers : :vector)
+   (ths   : :vector)
+   (size  : :fixnum))
+  final: #t)
+
+(def %ss-pool-snap-box (make-atomic-box #f))
+
+(def (%ss-stop-range! (peers : :vector) (ths : :vector) (lo : :fixnum) (hi : :fixnum)) => :void
+  (let lp ((i lo))
+    (when (fx< i hi)
+      (let ((p (vector-ref peers i))
+            (t (vector-ref ths i)))
+        (when p (stop-spec-actor! p t)))
+      (lp (fx+ i 1))))
+  (void))
 
 (def (ensure-spec-actor-pool! (n-workers : :fixnum := 4))
   (let ((n (fxmax 1 (fxmin 8 n-workers))))
-    (with-owned-mutex-wait %ss-pool-mu
-      (if (and %ss-pool-peers (fx>= %ss-pool-size n))
-        %ss-pool-peers
-        (let* ((old-peers %ss-pool-peers)
-               (old-ths   %ss-pool-ths)
-               (old-sz    (if (and old-peers old-ths) %ss-pool-size 0))
-               (peers     (make-vector n #f))
-               (ths       (make-vector n #f))
-               (spawned   old-sz)
-               (committed? #f))
-          (let cp ((i 0))
-            (when (fx< i old-sz)
-              (vector-set! peers i (vector-ref old-peers i))
-              (vector-set! ths   i (vector-ref old-ths   i))
-              (cp (fx+ i 1))))
-          (try
-            (begin
-              (let lp ((i old-sz))
-                (when (fx< i n)
-                  (let-values (((p th) (start-spec-actor! 'kont-spec-pool-actor)))
-                    (vector-set! peers i p)
-                    (vector-set! ths i th)
-                    (set! spawned (fx+ i 1)))
-                  (lp (fx+ i 1))))
-              (set! %ss-pool-peers peers)
-              (set! %ss-pool-ths ths)
-              (set! %ss-pool-size n)
-              (atomic-fxbox-set! %ss-pool-size-box n (memory-order release))
-              (set! committed? #t)
-              peers)
-            (finally
-              ;; Clean up any partially spawned actors on unwind to prevent leaks.
-              (unless committed?
-                (let cl ((i old-sz))
-                  (when (fx< i spawned)
-                    (let ((p (vector-ref peers i))
-                          (t (vector-ref ths i)))
-                      (when p (stop-spec-actor! p t)))
-                    (cl (fx+ i 1))))))))))))
+    (let cas ()
+      (let ((cur (atomic-box-ref %ss-pool-snap-box (memory-order acquire))))
+        (if (and (%ss-pool-snap? cur)
+                 (fx>= (%ss-pool-snap-size (:- cur %ss-pool-snap)) n))
+          (%ss-pool-snap-peers (:- cur %ss-pool-snap))
+          (let* ((old-s     (and (%ss-pool-snap? cur) (:- cur %ss-pool-snap)))
+                 (old-peers (and old-s (%ss-pool-snap-peers old-s)))
+                 (old-ths   (and old-s (%ss-pool-snap-ths old-s)))
+                 (old-sz    (if old-s (%ss-pool-snap-size old-s) 0))
+                 (peers     (make-vector n #f))
+                 (ths       (make-vector n #f))
+                 (spawned   old-sz)
+                 (committed? #f))
+            (let cp ((i 0))
+              (when (fx< i old-sz)
+                (vector-set! peers i (vector-ref old-peers i))
+                (vector-set! ths   i (vector-ref old-ths   i))
+                (cp (fx+ i 1))))
+            (try
+              (begin
+                (let lp ((i old-sz))
+                  (when (fx< i n)
+                    (let-values (((p th) (start-spec-actor! 'kont-spec-pool-actor)))
+                      (vector-set! peers i p)
+                      (vector-set! ths i th)
+                      (set! spawned (fx+ i 1)))
+                    (lp (fx+ i 1))))
+                (let* ((nxt  (make-%ss-pool-snap peers ths n))
+                       (prev (atomic-box-compare-and-swap! %ss-pool-snap-box cur nxt (memory-order acquire-release))))
+                  (if (eq? prev cur)
+                    (begin
+                      (atomic-fxbox-set! %ss-pool-size-box n (memory-order release))
+                      (set! committed? #t)
+                      peers)
+                    ;; CAS lost: stop newly spawned [old-sz..spawned) and retry!
+                    (begin
+                      (%ss-stop-range! peers ths old-sz spawned)
+                      (set! committed? #t)
+                      (cas)))))
+              (finally
+                ;; Clean up any partially spawned actors on unwind to prevent leaks.
+                (unless committed?
+                  (%ss-stop-range! peers ths old-sz spawned))))))))))
 
 (def (shutdown-spec-actor-pool!) => :void
-  (let-values (((ps ts sz)
-                (with-owned-mutex-wait %ss-pool-mu
-                  (let ((cur-ps %ss-pool-peers)
-                        (cur-ts %ss-pool-ths)
-                        (cur-sz %ss-pool-size))
-                    (set! %ss-pool-peers #f)
-                    (set! %ss-pool-ths #f)
-                    (set! %ss-pool-size 0)
-                    (atomic-fxbox-set! %ss-pool-size-box 0 (memory-order release))
-                    (values cur-ps cur-ts cur-sz)))))
-    (when (and ps ts (fx> sz 0))
-      (let lp ((i 0))
-        (when (fx< i sz)
-          (let ((p (vector-ref ps i))
-                (t (vector-ref ts i)))
-            (when p (stop-spec-actor! p t)))
-          (lp (fx+ i 1))))))
+  (let ((cur (atomic-box-swap! %ss-pool-snap-box #f (memory-order acquire-release))))
+    (atomic-fxbox-set! %ss-pool-size-box 0 (memory-order release))
+    (when (%ss-pool-snap? cur)
+      (let ((s (:- cur %ss-pool-snap)))
+        (%ss-stop-range! (%ss-pool-snap-peers s) (%ss-pool-snap-ths s) 0 (%ss-pool-snap-size s)))))
   (void))
 
 (def (remove-req-eq (target : gen-req) (xs : :list))

@@ -22,7 +22,7 @@
         :tao3k/kontinuum/runtime/concurrency/continuation-registry
         :tao3k/kontinuum/runtime/concurrency/topic-directory
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
-        :tao3k/kontinuum/server/kv-tiering-plane/checkpoint-protocol
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/checkpoint-protocol
         :tao3k/kontinuum/server/actor-protocol/engine-actor
         :tao3k/kontinuum/server/actor-protocol/cluster-router)
 

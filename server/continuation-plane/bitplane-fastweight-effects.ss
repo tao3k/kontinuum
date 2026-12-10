@@ -22,7 +22,6 @@
 
 (import :std/sync/atomic
         :std/sync/completion
-        :std/sync/mutex-guard
         :std/sync/threads
         (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/telemetry/objects
@@ -358,16 +357,19 @@
    (done-c : :t))      ;; completion holding resumed value
   final: #t)
 
+(defstruct %lsb-barrier-state
+  ((expected : :fixnum)
+   (parked   : :list)
+   (closed?  : :boolean))
+  final: #t)
+
 (defstruct lsb-plane-coalescer
   ((decoder        : ProgressiveBitPlaneIface)
-   (expected-box   : :t)   ;; atomic-fxbox of remaining active slots
-   (mu             : :t)
-   (parked-box     : :t)   ;; box of list of lsb-parked-slot
-   (closed-box     : :t)   ;; atomic-fxbox (0=open, 1=flushed/aborted)
-   (waves-box      : :t)   ;; atomic-fxbox coalesced LSB waves
-   (resumed-box    : :t)   ;; atomic-fxbox live slots resumed
-   (stale-box      : :t)   ;; atomic-fxbox DRED-invalidated stale rejections
-   (pre-flush-hook : :t))  ;; #f or (slots-list) -> void (deterministic pre-flush DRED hook!)
+   (state          :- :t)   ;; inline atomic `%lsb-barrier-state` (single-CAS barrier, 0 mutexes)
+   (waves-box      : :t)    ;; atomic-fxbox coalesced LSB waves
+   (resumed-box    : :t)    ;; atomic-fxbox live slots resumed
+   (stale-box      : :t)    ;; atomic-fxbox DRED-invalidated stale rejections
+   (pre-flush-hook : :t))   ;; #f or (slots-list) -> void (deterministic pre-flush DRED hook!)
   final: #t)
 
 (def (make-lsb-plane-coalescer-barrier (decoder : ProgressiveBitPlaneIface)
@@ -375,10 +377,7 @@
                                        (pre-flush-hook #f)) => lsb-plane-coalescer
   (make-lsb-plane-coalescer
     decoder
-    (make-atomic-fxbox (fxmax 0 expected-slots))
-    (make-mutex 'lsb-plane-coalescer)
-    (box '())
-    (make-atomic-fxbox 0)
+    (make-%lsb-barrier-state (fxmax 0 expected-slots) '() #f)
     (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)
@@ -458,8 +457,8 @@
                   (lp (cdr ss) (if (pair? rs) (cdr rs) '()))))))))))
   (void))
 
-;; Submits an already-parked `effect-continuation` `ek` into the coalescing LSB
-;; barrier and waits on its own thread until the coalesced batch completes!
+;; Submits an already-parked `effect-continuation` `ek` into the single-CAS coalescing
+;; LSB barrier and waits on its own thread until the coalesced batch completes (0 mutexes).
 (def (lsb-coalescer-submit-parked! (c : lsb-plane-coalescer)
                                    (ef-req : ef-lazy-lsb-req)
                                    (ek : effect-continuation)) => lsb-upgrade-result
@@ -471,54 +470,59 @@
                     dred-ep))
          (dc      (make-completion 'lsb-parked-slot))
          (sl      (make-lsb-parked-slot lreq ek dc))
-         (to-flush #f))
-    (with-owned-mutex-wait (lsb-plane-coalescer-mu c)
-      (if (fx= (atomic-fxbox-ref (lsb-plane-coalescer-closed-box c) (memory-order acquire)) 1)
-        (begin
-          (invalidate-effect-k! ek)
-          (set! to-flush (list sl)))
-        (let* ((cur (cons sl (unbox (lsb-plane-coalescer-parked-box c))))
-               (exp (atomic-fxbox-ref (lsb-plane-coalescer-expected-box c) (memory-order acquire))))
-          (set-box! (lsb-plane-coalescer-parked-box c) cur)
-          (when (fx>= (length cur) exp)
-            (set-box! (lsb-plane-coalescer-parked-box c) '())
-            (atomic-fxbox-set! (lsb-plane-coalescer-closed-box c) 1 (memory-order release))
-            (set! to-flush cur)))))
+         (to-flush
+          (let cas ()
+            (let ((st (:- (struct-atomic-ref lsb-plane-coalescer c state acquire) %lsb-barrier-state)))
+              (if (%lsb-barrier-state-closed? st)
+                (begin
+                  (invalidate-effect-k! ek)
+                  (list sl))
+                (let* ((exp    (%lsb-barrier-state-expected st))
+                       (parked (cons sl (%lsb-barrier-state-parked st)))
+                       (fire?  (fx>= (length parked) exp))
+                       (nxt    (if fire?
+                                 (make-%lsb-barrier-state exp '() #t)
+                                 (make-%lsb-barrier-state exp parked #f))))
+                  (if (eq? (struct-atomic-cas! lsb-plane-coalescer c state st nxt acquire-release) st)
+                    (and fire? parked)
+                    (cas))))))))
     (when to-flush
       (%lsb-flush-parked-slots! c to-flush))
     (:- (completion-wait! dc) lsb-upgrade-result)))
 
-;; Retires one slot that was resolved via MSB-only (0 LSB bytes!), shrinking the
-;; barrier quorum so parked ambiguous siblings flush immediately without deadlock.
+;; Retires one slot resolved via MSB-only (0 LSB bytes!), shrinking barrier quorum via single CAS.
 (def (lsb-coalescer-retire-slot! (c : lsb-plane-coalescer)) => :void
-  (let ((to-flush #f))
-    (with-owned-mutex-wait (lsb-plane-coalescer-mu c)
-      (when (fx= (atomic-fxbox-ref (lsb-plane-coalescer-closed-box c) (memory-order acquire)) 0)
-        (let* ((prev (atomic-fxbox-fetch-add! (lsb-plane-coalescer-expected-box c) -1
-                                              (memory-order acquire-release)))
-               (rem  (fxmax 0 (fx- prev 1)))
-               (cur  (unbox (lsb-plane-coalescer-parked-box c))))
-          (when (and (pair? cur) (fx>= (length cur) rem))
-            (set-box! (lsb-plane-coalescer-parked-box c) '())
-            (atomic-fxbox-set! (lsb-plane-coalescer-closed-box c) 1 (memory-order release))
-            (set! to-flush cur)))))
+  (let ((to-flush
+         (let cas ()
+           (let ((st (:- (struct-atomic-ref lsb-plane-coalescer c state acquire) %lsb-barrier-state)))
+             (if (%lsb-barrier-state-closed? st)
+               #f
+               (let* ((rem    (fxmax 0 (fx- (%lsb-barrier-state-expected st) 1)))
+                      (parked (%lsb-barrier-state-parked st))
+                      (fire?  (and (pair? parked) (fx>= (length parked) rem)))
+                      (nxt    (if fire?
+                                (make-%lsb-barrier-state rem '() #t)
+                                (make-%lsb-barrier-state rem parked #f))))
+                 (if (eq? (struct-atomic-cas! lsb-plane-coalescer c state st nxt acquire-release) st)
+                   (and fire? parked)
+                   (cas))))))))
     (when to-flush
       (%lsb-flush-parked-slots! c to-flush)))
   (void))
 
-;; Instant causal DRED invalidation of all currently parked LSB continuations:
-;; flips the 60-bit atomic `dirty` bit via `invalidate-effect-k!` (ZERO TOCTOU!)
-;; and flushes them as aborted with ZERO LSB DRAM reads!
+;; Instant causal DRED invalidation of all currently parked LSB continuations (0 mutexes).
 (def (lsb-coalescer-abort-all! (c : lsb-plane-coalescer)) => :fixnum
-  (let ((to-abort '()))
-    (with-owned-mutex-wait (lsb-plane-coalescer-mu c)
-      (atomic-fxbox-set! (lsb-plane-coalescer-closed-box c) 1 (memory-order release))
-      (set! to-abort (unbox (lsb-plane-coalescer-parked-box c)))
-      (set-box! (lsb-plane-coalescer-parked-box c) '())
-      (for-each
-        (lambda (sl)
-          (invalidate-effect-k! (:- (lsb-parked-slot-k (:- sl lsb-parked-slot)) effect-continuation)))
-        to-abort))
+  (let ((to-abort
+         (let cas ()
+           (let* ((st  (:- (struct-atomic-ref lsb-plane-coalescer c state acquire) %lsb-barrier-state))
+                  (nxt (make-%lsb-barrier-state (%lsb-barrier-state-expected st) '() #t)))
+             (if (eq? (struct-atomic-cas! lsb-plane-coalescer c state st nxt acquire-release) st)
+               (%lsb-barrier-state-parked st)
+               (cas))))))
+    (for-each
+      (lambda (sl)
+        (invalidate-effect-k! (:- (lsb-parked-slot-k (:- sl lsb-parked-slot)) effect-continuation)))
+      to-abort)
     (unless (null? to-abort)
       (%lsb-flush-parked-slots! c to-abort))
     (length to-abort)))

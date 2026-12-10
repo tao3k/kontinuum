@@ -11,7 +11,7 @@
     - RT-17: Nominal-only `aux-decision` rehydration gate blocks rehydration under
              both `warn` and `critical` OS pressure plus verifies floor & live RAM.
     - RT-18: Serving-plane fail-closed conjunction (`server_ok && floor_ok`) closes
-             split-brain admission between `server/kv-tiering-plane/memory-governor`
+             split-brain admission between `server/emmu-kv-tiering-plane/memory-governor`
              and `runtime/residency-guard/memory-floor-governor`.
     - RT-19: Two-layer permanent/ephemeral 2-bit superposition join (`perm ||| ephem`)
              guarantees permanent `noneOf` refutation is strictly immune to ephemeral

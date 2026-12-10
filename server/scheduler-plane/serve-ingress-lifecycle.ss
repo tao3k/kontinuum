@@ -16,7 +16,8 @@
 (import :std/sync/atomic
         :std/sync/completion
         :std/sync/concurrent
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/concurrency/micro-stream
         :tao3k/kontinuum/server/scheduler-plane/serve-record-defs)
 
@@ -69,7 +70,7 @@
 ;; `eq?` `ConcurrentTable` (`%ingress-reg-ct`) with ZERO global mutex contention;
 ;; `%ingress-reg-mu` is acquired ONLY on cold first-insert, eviction, or detach.
 (def %ingress-reg-ct   (new-eq-concurrent-table 64))
-(def %ingress-reg-mu   (make-mutex 'serve-ingress-registry))
+(def %ingress-reg-mu   (make-completion-fifo-gate 'serve-ingress-registry))
 (def %ingress-reg-tbl  (make-table test: eq?))
 (def %ingress-fifo-hd  '())
 (def %ingress-fifo-tl  '())
@@ -130,7 +131,7 @@
   (let ((fast (eq-ct-ref %ingress-reg-ct st)))
     (if (%server-ingress? fast)
       (:- fast %server-ingress)
-      (:- (with-owned-mutex-wait %ingress-reg-mu
+      (:- (with-completion-fifo-gate %ingress-reg-mu
             (let ((existing (table-ref %ingress-reg-tbl st #f)))
               (if (%server-ingress? existing)
                 (begin
@@ -218,17 +219,17 @@
 (def (server-ingress-configure-max-entries! (max-entries : :fixnum)) => :fixnum
   (let ((clamped (fxmax 1 max-entries)))
     (atomic-fxbox-set! %ingress-max-entries clamped (memory-order release))
-    (with-owned-mutex-wait %ingress-reg-mu
+    (with-completion-fifo-gate %ingress-reg-mu
       (%evict-to-limit-locked! clamped))
     clamped))
 
 (def (server-ingress-registry-size) => :fixnum
-  (:- (with-owned-mutex-wait %ingress-reg-mu
+  (:- (with-completion-fifo-gate %ingress-reg-mu
         (table-length %ingress-reg-tbl))
       :fixnum))
 
 (def (server-ingress-detach! (st : server-state)) => :boolean
-  (and (with-owned-mutex-wait %ingress-reg-mu
+  (and (with-completion-fifo-gate %ingress-reg-mu
          (if (table-ref %ingress-reg-tbl st #f)
            (begin
              (table-set! %ingress-reg-tbl st)

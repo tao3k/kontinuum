@@ -21,7 +21,6 @@
 
 (import :std/sync/atomic
         :std/sync/completion
-        :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/concurrency/micro-stream
         :tao3k/kontinuum/server/scheduler-plane/serve-record-defs)
 
@@ -99,30 +98,32 @@
   (void))
 
 (def (%ensure-req-ev-stream! (r : gen-req)) => %ev-stream
-  (let ((q r.ev-queue))
+  (let ((q (struct-atomic-ref gen-req r ev-queue acquire)))
     (if (and (pair? q) (%ev-stream? (car q)))
       (:- (car q) %ev-stream)
-      (:- (with-owned-mutex-wait r.ev-mutex
-            (let ((q2 r.ev-queue))
-              (if (and (pair? q2) (%ev-stream? (car q2)))
-                (car q2)
-                (let ((fresh (%new-ev-stream)))
-                  (set! r.ev-queue (list fresh))
-                  fresh))))
-          %ev-stream))))
+      (let* ((fresh (%new-ev-stream))
+             (cand  (list fresh))
+             (prev  (struct-atomic-cas! gen-req r ev-queue '() cand acquire-release)))
+        (if (eq? prev '())
+          fresh
+          (if (and (pair? prev) (%ev-stream? (car prev)))
+            (:- (car prev) %ev-stream)
+            (let ((q2 (struct-atomic-ref gen-req r ev-queue acquire)))
+              (:- (car q2) %ev-stream))))))))
 
 (def (%ensure-fanout-ev-stream! (g : fanout-group)) => %ev-stream
-  (let ((q g.mux-queue))
+  (let ((q (struct-atomic-ref fanout-group g mux-queue acquire)))
     (if (and (pair? q) (%ev-stream? (car q)))
       (:- (car q) %ev-stream)
-      (:- (with-owned-mutex-wait g.mux-mu
-            (let ((q2 g.mux-queue))
-              (if (and (pair? q2) (%ev-stream? (car q2)))
-                (car q2)
-                (let ((fresh (%new-ev-stream)))
-                  (set! g.mux-queue (list fresh))
-                  fresh))))
-          %ev-stream))))
+      (let* ((fresh (%new-ev-stream))
+             (cand  (list fresh))
+             (prev  (struct-atomic-cas! fanout-group g mux-queue '() cand acquire-release)))
+        (if (eq? prev '())
+          fresh
+          (if (and (pair? prev) (%ev-stream? (car prev)))
+            (:- (car prev) %ev-stream)
+            (let ((q2 (struct-atomic-ref fanout-group g mux-queue acquire)))
+              (:- (car q2) %ev-stream))))))))
 
 ;; Zero-mutex, zero-condvar multi-waiter epoch broadcast via native 4-state `Completion`.
 ;; Dekker `seq_cst` ordering with waiter registration guarantees every parked waiter

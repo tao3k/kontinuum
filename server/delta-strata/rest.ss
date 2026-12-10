@@ -16,7 +16,8 @@
 ;;;   - `start-delta-strata-loopback-server!` / `stop-delta-strata-loopback-server!`
 ;;;     (ephemeral `127.0.0.1:0` HTTP/1.1 TCP server for live loopback serving)
 
-(import :std/sync/mutex-guard
+(import (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate with-completion-fifo-gate)
         :std/encoding/json
         :clan/poo/object
         :tao3k/kontinuum/runtime/residency/quantized-delta-strata
@@ -117,9 +118,9 @@
         (epoch-b        (box 1))
         (fp-comp-b      (box 0))
         (fp-hits-b      (box 0))
-        (mtx            (make-mutex 'delta-strata-cp)))
+        (mtx            (make-completion-fifo-gate 'delta-strata-cp)))
     (def (with-lock thunk)
-      (with-owned-mutex-wait mtx (thunk)))
+      (with-completion-fifo-gate mtx (thunk)))
     (def (cache-bundle-fp! bid bdl)
       (let ((dig  (bundle-content-fnv64 bdl))
             (lsig (bundle-layer-sigs bdl)))

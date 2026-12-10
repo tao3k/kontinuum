@@ -25,8 +25,8 @@
         :tao3k/kontinuum/runtime/residency-guard/types
         :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
         :tao3k/kontinuum/runtime/emmu-kv/delc-graph-session
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
-        :tao3k/kontinuum/server/kv-tiering-plane/lineage-pool
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-scope
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/lineage-pool
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/runtime/emmu-kv/features/epistemic-mmu/frame
         :tao3k/kontinuum/runtime/emmu-kv/features/epistemic-mmu/coordinator

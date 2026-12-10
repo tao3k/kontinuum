@@ -12,7 +12,8 @@
 ;;; `compact-graph-dirty-cone` (failing closed on cycle, leak, or divergence).
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate with-completion-fifo-gate)
         :gerbil-ascent/program/api
         :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/delta-strata/dag-sealing)
@@ -73,12 +74,12 @@
 
     (limits 4096 32768 131072)))
 
-(def %policy-cone-mu (make-mutex 'kont-ascent-policy-cone))
+(def %policy-cone-mu (make-completion-fifo-gate 'kont-ascent-policy-cone))
 (def %policy-cone-prog (make-atomic-box #f))
 
 (def (%get-policy-dirty-cone-program)
   (or (atomic-box-ref %policy-cone-prog (memory-order acquire))
-      (with-owned-mutex-wait %policy-cone-mu
+      (with-completion-fifo-gate %policy-cone-mu
         (or (atomic-box-ref %policy-cone-prog (memory-order acquire))
             (let ((prog (%make-policy-dirty-cone-program)))
               (atomic-box-set! %policy-cone-prog prog (memory-order release))

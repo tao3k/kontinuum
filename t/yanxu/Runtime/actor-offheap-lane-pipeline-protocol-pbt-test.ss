@@ -16,7 +16,7 @@
 ;;;   - Native `spawn-actor` serving-plane pipelines
 ;;;     (`server/scheduler-plane/dual-slot-pipeline.ss`,
 ;;;      `server/scheduler-plane/pareto-kdt-governor.ss`,
-;;;      `server/kv-tiering-plane/moe-strata-cache.ss`).
+;;;      `server/emmu-kv-tiering-plane/moe-strata-cache.ss`).
 
 (import :std/test
         :gerbil/runtime/thread
@@ -35,7 +35,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/offheap-tcp-lane
         :tao3k/kontinuum/server/scheduler-plane/dual-slot-pipeline
         :tao3k/kontinuum/server/scheduler-plane/pareto-kdt-governor
-        :tao3k/kontinuum/server/kv-tiering-plane/moe-strata-cache)
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/moe-strata-cache)
 
 (export actor-offheap-lane-pipeline-protocol-spec-pbt-test
         actor-offheap-lane-pipeline-protocol-adversarial-test)

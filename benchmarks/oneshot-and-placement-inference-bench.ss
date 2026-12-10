@@ -51,7 +51,7 @@
         :tao3k/kontinuum/compiler/contract-decoder/regex-ast
         :tao3k/kontinuum/compiler/contract-decoder/dfa-compiler
         :tao3k/kontinuum/server/http-plane/http-json
-        :tao3k/kontinuum/server/kv-tiering-plane/checkpoint-protocol
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/checkpoint-protocol
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/engine-actor
         :tao3k/kontinuum/server/actor-protocol/cluster-router)

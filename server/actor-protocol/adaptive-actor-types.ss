@@ -17,6 +17,7 @@
         :std/error
         :std/sync/atomic
         :std/sync/completion
+        :gerbil/runtime/thread
         :gerbil/runtime/util
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/server/actor-protocol/actor-dispatch-pool
@@ -62,7 +63,10 @@
   adaptive-actor-supervisor-reroutes-total
   adaptive-actor-supervisor-yields-total
   adaptive-actor-shard-depth
-  adaptive-actor-shard-epoch)
+  adaptive-actor-shard-epoch
+  make-completion-fifo-gate
+  call-with-completion-fifo-gate
+  with-completion-fifo-gate)
 
 ;; ============================================================================
 ;; 1. Inline MOP Atomic Structs (`final: #t`, 128B Cache-Line Isolated Shards)
@@ -421,3 +425,47 @@
             (if (fx< d best-d)
               (lp (fx+ i 1) i d)
               (lp (fx+ i 1) best-i best-d))))))))
+
+;; ============================================================================
+;; 5. Canonical Cancellable CLH FIFO Completion Gate (Zero Mutexes, Escape-Safe)
+;; ============================================================================
+
+(def (make-completion-fifo-gate (tag : :symbol := 'fifo-gate)) => AtomicBox
+  (void tag)
+  (make-atomic-box #f))
+
+(def (call-with-completion-fifo-gate gate (thunk : :procedure))
+  (unless (atomic-box? gate)
+    (error "call-with-completion-fifo-gate: expected AtomicBox gate" gate))
+  (let* ((tail-box (:- gate AtomicBox))
+         (my-done (make-completion 'fifo-gate))
+         (entered? #f)
+         (released? #f)
+         (release-now!
+          (lambda ()
+            (unless released?
+              (set! released? #t)
+              (unless (eq? (atomic-box-compare-and-swap! tail-box my-done #f (memory-order acquire-release)) my-done)
+                (completion-try-post! my-done #t)))))
+         (prev (atomic-box-swap! tail-box my-done (memory-order acquire-release))))
+    (dynamic-wind
+      void
+      (lambda ()
+        (when (Completion? prev)
+          (completion-wait! (:- prev Completion)))
+        (set! entered? #t)
+        (thunk))
+      (lambda ()
+        (cond
+         (released? (void))
+         (entered? (release-now!))
+         ((Completion? prev)
+          (spawn-actor
+            (lambda ()
+              (with-catch void (lambda () (completion-wait! (:- prev Completion))))
+              (release-now!))
+            '() 'fifo-gate-cancel-handoff #f))
+         (else (release-now!)))))))
+
+(defrule (with-completion-fifo-gate gate body ...)
+  (call-with-completion-fifo-gate gate (lambda () body ...)))

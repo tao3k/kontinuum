@@ -2,19 +2,19 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Bi-Temporal Causal Merkle KV-Prefix Index & 1-RTT Bit-30 Opcode-12 Probe
-;;; Actor (`server/actor-protocol/merkle-kv-prefix.ss`, Lever H14a).
+;;; Namespace: server/actor-protocol
+;;; Feature:   ActorProtocolZeroMutexClosure
 ;;;
-;;; Turns cross-node KV prefix transfer from O(M) raw bytes (`64 MiB` for 256
-;;; blocks) into a 48-byte Bit-30 opcode-12 root probe (`1,398,101x` wire cut
-;;; on full hit) with exact monotone O(log M) sampled divergence narrowing on
-;;; partial hits, zone-isolated BPE domain separation, `< 512`-token anti-ROI
-;;; skip gate, and strict bi-temporal retraction cutting any dirty block plus
-;;; ALL downstream causal descendants (`LMCache #3238` impossible; immune
-;;; sibling branches stay 100% intact).
+;;; Bi-Temporal Causal Merkle KV-Prefix Index & 1-RTT Bit-30 Opcode-12 Probe
+;;; Actor (`server/actor-protocol/merkle-kv-prefix.ss`):
+;;;   - Zero raw mutexes: 32-shard inline CAS chain directory, `ConcurrentTable`
+;;;     atomic `concurrent-table-update!` hash buckets, atomic `watermark-snap`
+;;;     retraction join-semilattice, and monotonic CAS-min `valid-len` shrink.
+;;;   - Exact monotone O(log M) divergence narrowing on partial hits, zone-isolated
+;;;     BPE domain separation, `< 512`-token anti-ROI skip gate, and strict
+;;;     bi-temporal causal retraction.
 ;;;
 ;;; Zero direct FFI imports (layers cleanly over `shm-slab-lane`).
-;;; Grounded in `ActorWorkStealAndMerkleKvSafety.lean` (10/10) & CBMC (7/7).
 
 (import :gerbil/runtime/thread
         :std/actor
@@ -23,7 +23,6 @@
         :std/sync/atomic
         :std/sync/completion
         :std/sync/concurrent
-        :std/sync/mutex-guard
         :std/sync/threads
         :tao3k/kontinuum/server/actor-protocol/fast-rpc-codec
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
@@ -49,32 +48,49 @@
         merkle-kv-select-best-peer
         merkle-kv-probe-best-peer!)
 
+(defrule (%mkv-fx-add! obj slot delta)
+  (let lp ()
+    (let* ((cur (:- (struct-atomic-ref merkle-kv-index obj slot acquire) :fixnum))
+           (nxt (fx+ cur delta)))
+      (unless (fx= (:- (struct-atomic-cas! merkle-kv-index obj slot cur nxt acquire-release) :fixnum) cur)
+        (lp)))))
+
 (def +mkv-probe-flag-want-partial+ 1)
 (def +u64-max+ #xffffffffffffffff)
 (def +zero-hash32+ (make-u8vector 32 0))
+(def +mkv-chain-shards+ 32)
+(def +mkv-chain-mask+ 31)
 
 (defstruct merkle-kv-entry
-  ((chain-id     : :string)
-   (chain-u8     : :u8vector)
-   (zones-u32    : :t)
-   (fact-kts-u64 : :t)
-   (orig-len     : :fixnum)
-   (valid-len-b  : :t))     ;; atomic-fxbox for lock-free reads
+  ((chain-id       : :string)
+   (chain-u8       : :u8vector)
+   (zones-u32      : :t)
+   (fact-kts-u64   : :t)
+   (orig-len       : :fixnum)
+   (valid-len-slot :- :fixnum)) ;; inline atomic, monotonically shrunk via CAS-min
+  final: #t)
+
+(defstruct %mkv-chain-shard
+  ((entries :- :t)
+   (p0 :- :fixnum) (p1 :- :fixnum) (p2 :- :fixnum) (p3 :- :fixnum)
+   (p4 :- :fixnum) (p5 :- :fixnum) (p6 :- :fixnum) (p7 :- :fixnum))
   final: #t)
 
 (defstruct merkle-kv-index
-  ((mu              : :mutex)
-   (by-chain        : :t)   ;; hash[chain-id -> merkle-kv-entry]
-   (by-hash         : :t)   ;; ConcurrentTable[hash32-u8 -> list of (entry . prefix-len)]
-   (retracted-roots : :t)   ;; ConcurrentTable[hash32-u8 -> #t]
-   (server-kt       : :t)   ;; monotonic knowledge-time watermark
-   (dirty-mask      : :t)   ;; cumulative 64-bit retracted zone mask
-   (probes-b        : :t)
-   (full-hits-b     : :t)
-   (partial-hits-b  : :t)
-   (misses-b        : :t)
-   (retractions-b   : :t))
+  ((by-chain-shards  : :vector) ;; 32 x `%mkv-chain-shard` inline CAS alist[chain-id -> entry]
+   (by-hash          : :t)      ;; ConcurrentTable[hash32-u8 -> list of (entry . prefix-len)]
+   (retracted-roots  : :t)      ;; ConcurrentTable[hash32-u8 -> #t]
+   (watermark-snap   :- :t)     ;; inline atomic `#(epoch server-kt dirty-mask)`
+   (chains-slot      :- :fixnum)
+   (probes-slot      :- :fixnum)
+   (full-hits-slot   :- :fixnum)
+   (partial-hits-slot :- :fixnum)
+   (misses-slot      :- :fixnum)
+   (retractions-slot :- :fixnum))
   final: #t)
+
+(def (merkle-kv-index-server-kt (idx : merkle-kv-index))
+  (vector-ref (:- (struct-atomic-ref merkle-kv-index idx watermark-snap acquire) :vector) 1))
 
 (def (%slice32 (chain-u8 : :u8vector) (idx : :fixnum)) => :u8vector
   (let ((out (make-u8vector 32))
@@ -89,25 +105,26 @@
       (%slice32 chain-u8 (fx- n 1)))))
 
 (def (new-merkle-kv-index (initial-kt +u64-max+)) => merkle-kv-index
-  (make-merkle-kv-index
-    (make-mutex 'kont-mkv-index)
-    (make-hash-table)
-    (make-concurrent-table 1024 equal? equal?-hash)
-    (make-concurrent-table 128 equal? equal?-hash)
-    initial-kt
-    0
-    (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
-    (make-atomic-fxbox 0) (make-atomic-fxbox 0)))
+  (let ((sh (make-vector +mkv-chain-shards+ #f)))
+    (do ((i 0 (fx+ i 1))) ((fx= i +mkv-chain-shards+))
+      (vector-set! sh i (make-%mkv-chain-shard '() 0 0 0 0 0 0 0 0)))
+    (make-merkle-kv-index
+      sh
+      (make-concurrent-table 1024 equal? equal?-hash)
+      (make-concurrent-table 128 equal? equal?-hash)
+      (vector 0 initial-kt 0)
+      0 0 0 0 0 0)))
 
 (def (merkle-kv-index-stats (idx : merkle-kv-index)) => :list
-  `((chains . ,(hash-length idx.by-chain))
-    (server-kt . ,idx.server-kt)
-    (dirty-mask . ,idx.dirty-mask)
-    (probes . ,(atomic-fxbox-ref idx.probes-b (memory-order relaxed)))
-    (full-hits . ,(atomic-fxbox-ref idx.full-hits-b (memory-order relaxed)))
-    (partial-hits . ,(atomic-fxbox-ref idx.partial-hits-b (memory-order relaxed)))
-    (misses . ,(atomic-fxbox-ref idx.misses-b (memory-order relaxed)))
-    (retractions . ,(atomic-fxbox-ref idx.retractions-b (memory-order relaxed)))))
+  (let ((wm (:- (struct-atomic-ref merkle-kv-index idx watermark-snap acquire) :vector)))
+    `((chains . ,(fxmax 0 (:- (struct-atomic-ref merkle-kv-index idx chains-slot acquire) :fixnum)))
+      (server-kt . ,(vector-ref wm 1))
+      (dirty-mask . ,(vector-ref wm 2))
+      (probes . ,(:- (struct-atomic-ref merkle-kv-index idx probes-slot relaxed) :fixnum))
+      (full-hits . ,(:- (struct-atomic-ref merkle-kv-index idx full-hits-slot relaxed) :fixnum))
+      (partial-hits . ,(:- (struct-atomic-ref merkle-kv-index idx partial-hits-slot relaxed) :fixnum))
+      (misses . ,(:- (struct-atomic-ref merkle-kv-index idx misses-slot relaxed) :fixnum))
+      (retractions . ,(:- (struct-atomic-ref merkle-kv-index idx retractions-slot relaxed) :fixnum)))))
 
 (def (%hash-live? (idx : merkle-kv-index) (h32 : :u8vector) (want-len : :fixnum := -1)) => :boolean
   (let ((lst (concurrent-table-ref idx.by-hash h32 #f)))
@@ -117,7 +134,7 @@
                 (let* ((p (car xs))
                        (e (:- (car p) merkle-kv-entry))
                        (l (:- (cdr p) :fixnum))
-                       (vl (atomic-fxbox-ref (merkle-kv-entry-valid-len-b e) (memory-order acquire))))
+                       (vl (:- (struct-atomic-ref merkle-kv-entry e valid-len-slot acquire) :fixnum)))
                   (if (and (fx<= l vl) (or (fx< want-len 0) (fx= l want-len)))
                     #t
                     (lp (cdr xs)))))))))
@@ -126,80 +143,121 @@
                             (from-i : :fixnum) (to-i : :fixnum))
   (let lp ((i from-i))
     (when (fx< i to-i)
-      (let* ((h (%slice32 e.chain-u8 i))
-             (cur (concurrent-table-ref idx.by-hash h #f)))
-        (when (pair? cur)
-          (let ((kept (let flt ((xs cur) (acc '()))
-                        (if (null? xs) (reverse acc)
-                            (if (eq? (caar xs) e)
-                              (flt (cdr xs) acc)
-                              (flt (cdr xs) (cons (car xs) acc)))))))
-            (if (null? kept)
-              (concurrent-table-delete! idx.by-hash h)
-              (concurrent-table-set! idx.by-hash h kept)))))
+      (let ((h (%slice32 e.chain-u8 i)))
+        (concurrent-table-update! idx.by-hash h
+          (lambda (existed? old)
+            (if (and existed? (pair? old))
+              (let flt ((xs old) (acc '()))
+                (if (null? xs) (reverse acc)
+                    (if (eq? (caar xs) e)
+                      (flt (cdr xs) acc)
+                      (flt (cdr xs) (cons (car xs) acc)))))
+              '()))))
       (lp (fx+ i 1)))))
 
+(def (%mkv-shrink-entry! (idx : merkle-kv-index) (e : merkle-kv-entry)
+                         eff-kt eff-mask) => :fixnum
+  (:-
+    (let cas ()
+      (let ((old-v (:- (struct-atomic-ref merkle-kv-entry e valid-len-slot acquire) :fixnum)))
+        (if (fx<= old-v 0)
+          0
+          (let ((new-v (merkle-kv-valid-prefix-len
+                         (merkle-kv-entry-fact-kts-u64 e)
+                         (merkle-kv-entry-zones-u32 e)
+                         eff-kt eff-mask count: old-v)))
+            (if (fx>= new-v old-v)
+              0
+              (if (fx= (:- (struct-atomic-cas! merkle-kv-entry e valid-len-slot old-v new-v acquire-release) :fixnum) old-v)
+                (let ((old-tip (%slice32 (merkle-kv-entry-chain-u8 e) (fx- old-v 1))))
+                  (%remove-entry-hashes! idx e new-v old-v)
+                  (unless (%hash-live? idx old-tip)
+                    (concurrent-table-set! idx.retracted-roots old-tip #t))
+                  (fx- old-v new-v))
+                (cas)))))))
+    :fixnum))
+
 ;; Register a content-addressed Merkle KV prefix chain (`chain-u8` = 32*n bytes).
-;; Immediately truncates against any already-retracted zone mask / `max-valid-kt`.
+;; Lock-free CAS shard swap + atomic `concurrent-table-update!` + post-install watermark recheck.
 (def (merkle-kv-register-chain! (idx : merkle-kv-index) (chain-id : :string)
                                 (chain-u8 : :u8vector) zones-u32 fact-kts-u64
                                 count: (cnt : :fixnum := -1)) => :fixnum
   (let ((n (if (fx< cnt 0) (fxquotient (u8vector-length chain-u8) 32) cnt)))
     (when (or (fx< n 0) (fx< (u8vector-length chain-u8) (fx* n 32)))
       (error "merkle-kv-register-chain! length mismatch" n (u8vector-length chain-u8)))
-    (do-with-lock idx.mu
-      (let ((old (hash-get idx.by-chain chain-id)))
-        (when old
-          (let ((oe (:- old merkle-kv-entry)))
-            (%remove-entry-hashes! idx oe 0
-              (atomic-fxbox-ref (merkle-kv-entry-valid-len-b oe) (memory-order acquire))))))
-      (let* ((vlen (if (fx= n 0) 0
-                     (merkle-kv-valid-prefix-len fact-kts-u64 zones-u32
-                                                 idx.server-kt idx.dirty-mask count: n)))
-             (e (make-merkle-kv-entry chain-id chain-u8 zones-u32 fact-kts-u64 n
-                                      (make-atomic-fxbox vlen))))
-        (hash-put! idx.by-chain chain-id e)
-        (let lp ((i 0))
-          (when (fx< i vlen)
-            (let* ((h (%slice32 chain-u8 i))
-                   (cur (concurrent-table-ref idx.by-hash h '())))
-              (concurrent-table-delete! idx.retracted-roots h)
-              (concurrent-table-set! idx.by-hash h (cons (cons e (fx+ i 1)) cur)))
-            (lp (fx+ i 1))))
-        vlen))))
+    (let* ((wm1  (:- (struct-atomic-ref merkle-kv-index idx watermark-snap acquire) :vector))
+           (vlen (if (fx= n 0) 0
+                   (merkle-kv-valid-prefix-len fact-kts-u64 zones-u32
+                                               (vector-ref wm1 1) (vector-ref wm1 2) count: n)))
+           (e    (make-merkle-kv-entry chain-id chain-u8 zones-u32 fact-kts-u64 n vlen))
+           (sh   (:- (vector-ref idx.by-chain-shards
+                                 (fxand (:- (equal?-hash chain-id) :fixnum) +mkv-chain-mask+))
+                     %mkv-chain-shard))
+           (old-e
+            (let cas ()
+              (let ((cur (:- (struct-atomic-ref %mkv-chain-shard sh entries acquire) :list)))
+                (let lp ((xs cur) (acc '()) (prev #f))
+                  (cond
+                   ((null? xs)
+                    (let ((nxt (if prev (reverse acc) (cons (cons chain-id e) cur))))
+                      (if (eq? (struct-atomic-cas! %mkv-chain-shard sh entries cur nxt acquire-release) cur)
+                        (begin
+                          (unless prev
+                            (%mkv-fx-add! idx chains-slot 1))
+                          prev)
+                        (cas))))
+                   ((equal? (caar xs) chain-id)
+                    (lp (cdr xs) (cons (cons chain-id e) acc) (cdar xs)))
+                   (else
+                    (lp (cdr xs) (cons (car xs) acc) prev))))))))
+      (when old-e
+        (let* ((oe (:- old-e merkle-kv-entry))
+               (ov (:- (struct-atomic-swap! merkle-kv-entry oe valid-len-slot 0 acquire-release) :fixnum)))
+          (when (fx> ov 0)
+            (%remove-entry-hashes! idx oe 0 ov))))
+      (let lp ((i 0))
+        (when (fx< i vlen)
+          (let ((h (%slice32 chain-u8 i)))
+            (concurrent-table-delete! idx.retracted-roots h)
+            (concurrent-table-update! idx.by-hash h
+              (lambda (existed? old)
+                (cons (cons e (fx+ i 1)) (if (and existed? (pair? old)) old '())))))
+          (lp (fx+ i 1))))
+      ;; Post-install watermark re-check closes concurrent register-vs-retract window!
+      (let ((wm2 (:- (struct-atomic-ref merkle-kv-index idx watermark-snap acquire) :vector)))
+        (unless (eq? wm1 wm2)
+          (%mkv-shrink-entry! idx e (vector-ref wm2 1) (vector-ref wm2 2))))
+      (:- (struct-atomic-ref merkle-kv-entry e valid-len-slot acquire) :fixnum))))
 
-;; Bi-temporal retraction: drops earliest dirty/stale block AND all downstream
-;; causal descendants across every registered chain. Immune branches remain 100%
-;; intact with zero collateral eviction. Returns total KV blocks dropped.
+;; Lock-free bi-temporal retraction: CAS-joins `watermark-snap` and monotonically
+;; shrinks every chain's `valid-len-slot` via CAS-min (exact once-per-block drop accounting).
 (def (merkle-kv-retract-zones! (idx : merkle-kv-index) dirty-zone-mask
                                max-valid-kt: (max-kt #f)) => :fixnum
-  (do-with-lock idx.mu
-    (let* ((eff-kt (if max-kt (min idx.server-kt max-kt) idx.server-kt))
-           (eff-mask (bitwise-ior idx.dirty-mask dirty-zone-mask))
-           (dropped 0))
-      (set! idx.server-kt eff-kt)
-      (set! idx.dirty-mask eff-mask)
-      (hash-for-each
-        (lambda (_cid raw-e)
-          (let* ((e (:- raw-e merkle-kv-entry))
-                 (vlb (merkle-kv-entry-valid-len-b e))
-                 (old-v (atomic-fxbox-ref vlb (memory-order acquire))))
-            (when (fx> old-v 0)
-              (let ((new-v (merkle-kv-valid-prefix-len
-                             (merkle-kv-entry-fact-kts-u64 e)
-                             (merkle-kv-entry-zones-u32 e)
-                             eff-kt eff-mask count: old-v)))
-                (when (fx< new-v old-v)
-                  (let ((old-tip (%slice32 (merkle-kv-entry-chain-u8 e) (fx- old-v 1))))
-                    (atomic-fxbox-set! vlb new-v (memory-order release))
-                    (%remove-entry-hashes! idx e new-v old-v)
-                    (unless (%hash-live? idx old-tip)
-                      (concurrent-table-set! idx.retracted-roots old-tip #t))
-                    (set! dropped (fx+ dropped (fx- old-v new-v)))))))))
-        idx.by-chain)
-      (when (fx> dropped 0)
-        (atomic-fxbox-fetch-add! idx.retractions-b 1 (memory-order relaxed)))
-      dropped)))
+  (let* ((wm-new
+          (let cas ()
+            (let* ((cur (:- (struct-atomic-ref merkle-kv-index idx watermark-snap acquire) :vector))
+                   (ep  (:- (vector-ref cur 0) :fixnum))
+                   (kt  (if max-kt (min (vector-ref cur 1) max-kt) (vector-ref cur 1)))
+                   (dm  (bitwise-ior (vector-ref cur 2) dirty-zone-mask))
+                   (nxt (vector (fx+ ep 1) kt dm)))
+              (if (eq? (struct-atomic-cas! merkle-kv-index idx watermark-snap cur nxt acquire-release) cur)
+                nxt
+                (cas)))))
+         (eff-kt   (vector-ref wm-new 1))
+         (eff-mask (vector-ref wm-new 2))
+         (dropped  0))
+    (let lp ((i 0))
+      (when (fx< i +mkv-chain-shards+)
+        (let ((sh (:- (vector-ref idx.by-chain-shards i) %mkv-chain-shard)))
+          (for-each
+            (lambda (p)
+              (let ((d (%mkv-shrink-entry! idx (:- (cdr p) merkle-kv-entry) eff-kt eff-mask)))
+                (when (fx> d 0) (set! dropped (fx+ dropped d)))))
+            (:- (struct-atomic-ref %mkv-chain-shard sh entries acquire) :list)))
+        (lp (fx+ i 1))))
+    (when (fx> dropped 0)
+      (%mkv-fx-add! idx retractions-slot 1))
+    dropped))
 
 ;; Local O(log M) exact prefix match against a candidate chain in `idx`.
 ;; Returns `(values status match-len)` where `status ∈ {'full-hit 'partial-hit 'retracted 'miss}`.
@@ -251,13 +309,13 @@
          (cnt  (mkv-probe-count pl))
          (sidx (mkv-probe-sample-idxs pl))
          (shsh (mkv-probe-sample-hashes pl))
-         (skt  idx.server-kt))
-    (atomic-fxbox-fetch-add! idx.probes-b 1 (memory-order relaxed))
+         (skt  (merkle-kv-index-server-kt idx)))
+    (%mkv-fx-add! idx probes-slot 1)
     (let-values (((status match-len)
                   (cond
                    ((fx<= cnt 0) (values +mkv-status-full-hit+ 0))
                    ((and (not sidx) (%hash-live? idx root cnt))
-                    (atomic-fxbox-fetch-add! idx.full-hits-b 1 (memory-order relaxed))
+                    (%mkv-fx-add! idx full-hits-slot 1)
                     (values +mkv-status-full-hit+ cnt))
                    (sidx
                     ;; Binary search ascending sampled `(block_idx, hash32)` pairs.
@@ -267,10 +325,10 @@
                         (if (fx>= lo hi)
                           (if (fx> best 0)
                             (begin
-                              (atomic-fxbox-fetch-add! idx.partial-hits-b 1 (memory-order relaxed))
+                              (%mkv-fx-add! idx partial-hits-slot 1)
                               (values +mkv-status-partial+ best))
                             (begin
-                              (atomic-fxbox-fetch-add! idx.misses-b 1 (memory-order relaxed))
+                              (%mkv-fx-add! idx misses-slot 1)
                               (values +mkv-status-miss+ 0)))
                           (let* ((mid (fx+ lo (fxquotient (fx- hi lo) 2)))
                                  (bidx (:- (u32vector-ref sidx mid) :fixnum))
@@ -279,10 +337,10 @@
                               (lp (fx+ mid 1) hi (fx+ bidx 1))
                               (lp lo mid best)))))))
                    ((concurrent-table-ref idx.retracted-roots root #f)
-                    (atomic-fxbox-fetch-add! idx.misses-b 1 (memory-order relaxed))
+                    (%mkv-fx-add! idx misses-slot 1)
                     (values +mkv-status-retracted+ 0))
                    (else
-                    (atomic-fxbox-fetch-add! idx.misses-b 1 (memory-order relaxed))
+                    (%mkv-fx-add! idx misses-slot 1)
                     (values +mkv-status-miss+ 0)))))
       (ensemble-host-reply-fast-rpc!
         ehost msg

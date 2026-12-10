@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; True-SMP Server Unit Suite: ADR-0052 Stage I-A — Wedge A Foundation
-;;;   1. Live `server/kv-tiering-plane/graph-kv-serve.ss` C4 Stratified Tail Compaction GC,
+;;;   1. Live `server/emmu-kv-tiering-plane/graph-kv-serve.ss` C4 Stratified Tail Compaction GC,
 ;;;      fail-closed Spine-drop rejection (mutex-deadlock-free), exact
 ;;;      `prefix_char_reuse_pct` & `tail_compactions` telemetry.
 ;;;   2. Live `server/http-plane/route-contract.ss` ingress validation of `compact_tail` /
@@ -19,9 +19,9 @@
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/test
         :std/os/pid
         :tao3k/kontinuum/server/http-plane/route-contract
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
-        :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-disk-store
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-scope
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/graph-kv-serve
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-disk-store
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
         :tao3k/kontinuum/server/compute-plane/worker-pool
         :tao3k/kontinuum/server/compute-plane/spec-verify)

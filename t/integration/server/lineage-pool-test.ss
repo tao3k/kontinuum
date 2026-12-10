@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-;;; Pure-Scheme Unit Tests for `server/kv-tiering-plane/lineage-pool.ss` and transparent
+;;; Pure-Scheme Unit Tests for `server/emmu-kv-tiering-plane/lineage-pool.ss` and transparent
 ;;; re-export parity via `server/speculative-plane/spec-pipeline.ss`:
 ;;;   - Phase K1 `salt-lineage-key-with-producer` (Lean Thm 53 & Quint #15):
 ;;;     non-zero, deterministic, and distinct ProducerDigests never alias
@@ -12,7 +12,7 @@
 ;;;   - `get-or-init-spec-ctrl!` clamping `[2, 6]` & `take-spec-ctrl!` one-shot cleanup
 
 (import :std/test
-        :tao3k/kontinuum/server/kv-tiering-plane/lineage-pool
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/lineage-pool
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline)
 
 (export lineage-pool-test)

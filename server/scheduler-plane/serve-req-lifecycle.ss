@@ -8,15 +8,14 @@
 ;;; Exact-once CAS request resource reclamation (`reclaim-req-resources!`),
 ;;; transactional SSE buffer flush/discard helpers, and unwind-safe coalescing
 ;;; bounded fact-invalidation dependency binding converged onto native Gerbil
-;;; `:std/sync/atomic` & `:std/sync/mutex-guard`.
+;;; `:std/sync/atomic` inline CAS/Swap (zero mutexes).
 ;;; Pure-Scheme, ZERO raw `mutex-lock!`, ZERO custom SMP wrappers, ZERO `Any`/`:t`.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/repair
-        :tao3k/kontinuum/server/kv-tiering-plane/checkpoint-protocol
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/checkpoint-protocol
         :tao3k/kontinuum/server/scheduler-plane/serve-record-defs
         :tao3k/kontinuum/server/scheduler-plane/serve-egress-mailbox)
 
@@ -110,7 +109,7 @@
        #t))
 
 ;; Coalesces an incoming watched-fact invalidation into `r.fact-inv-payload`
-;; under native `:std/sync/mutex-guard` (`with-owned-mutex-wait`) so concurrent
+;; via lock-free inline `struct-atomic-cas!` (zero mutexes) so concurrent
 ;; invalidations never overwrite or silently drop earlier unconsumed bans.
 (def (req-record-fact-invalidation! (req : gen-req)
                                     (canon-fid : :string)
@@ -120,8 +119,8 @@
   (using (r req :- gen-req)
     (let ((new-rule (if (not valid?) "live_fact_invalidated" "live_fact_budget_exceeded"))
           (cap (fxmax 1 (atomic-fxbox-ref %fact-inv-max-bans (memory-order acquire)))))
-      (with-owned-mutex-wait r.fact-inv-mu
-        (let* ((prev r.fact-inv-payload)
+      (let cas ()
+        (let* ((prev (:- (struct-atomic-ref gen-req r fact-inv-payload acquire) :list))
                (has-prev? (pair? prev))
                (prev-rule (if has-prev? (%alist-val prev 'rule new-rule) new-rule))
                (prev-bans (if has-prev?
@@ -134,41 +133,52 @@
                              (string=? (:- prev-rule :string) "live_fact_invalidated")))
                   "live_fact_invalidated"
                   new-rule))
+               (dropped? #f)
                (merged-bans
                 (cond
                  ((%string-member? canon-fid prev-bans) prev-bans)
                  ((fx< (length prev-bans) cap)
                   (append prev-bans (list canon-fid)))
                  (else
-                  (atomic-fxbox-fetch-add! %fact-inv-dropped-bans 1 (memory-order relaxed))
-                  prev-bans))))
-          (when has-prev?
-            (atomic-fxbox-fetch-add! %fact-inv-coalesced-total 1 (memory-order relaxed)))
-          (set! r.fact-inv-payload
+                  (set! dropped? #t)
+                  prev-bans)))
+               (next-payload
                 `((rule . ,merged-rule)
                   (offending . ,canon-fid)
                   (bans . ,merged-bans)
                   (valid-quotes . ,live-qs)))
-          (set! r.fact-inv-count (fx+ r.fact-inv-count 1))
-          (atomic-fxbox-fetch-add! %fact-inv-recorded-total 1 (memory-order relaxed))
-          (atomic-fxbox-set! r.fact-inv-flag 1 (memory-order release)))))
+               (actual (struct-atomic-cas! gen-req r fact-inv-payload prev next-payload acquire-release)))
+          (if (eq? actual prev)
+            (begin
+              (when dropped?
+                (atomic-fxbox-fetch-add! %fact-inv-dropped-bans 1 (memory-order relaxed)))
+              (when has-prev?
+                (atomic-fxbox-fetch-add! %fact-inv-coalesced-total 1 (memory-order relaxed)))
+              (let clp ()
+                (let* ((c (:- (struct-atomic-ref gen-req r fact-inv-count relaxed) :fixnum))
+                       (p (:- (struct-atomic-cas! gen-req r fact-inv-count c (fx+ c 1) relaxed) :fixnum)))
+                  (unless (fx= p c) (clp))))
+              (atomic-fxbox-fetch-add! %fact-inv-recorded-total 1 (memory-order relaxed))
+              (atomic-fxbox-set! r.fact-inv-flag 1 (memory-order sequentially-consistent)))
+            (cas)))))
     (void)))
 
 (def (req-consume-fact-invalidation! (req : gen-req)) => (Maybe :list)
   (using (r req :- gen-req)
-    (if (fx= (atomic-fxbox-ref r.fact-inv-flag (memory-order acquire)) 0)
-      #f
-      (let ((payload
-             (with-owned-mutex-wait r.fact-inv-mu
-               (let ((p r.fact-inv-payload))
-                 (set! r.fact-inv-payload '())
-                 (atomic-fxbox-set! r.fact-inv-flag 0 (memory-order release))
-                 p))))
-        (if (pair? payload)
-          (begin
-            (atomic-fxbox-fetch-add! %fact-inv-consumed-total 1 (memory-order relaxed))
-            (:- payload :list))
-          #f)))))
+    (let ((peek (:- (struct-atomic-ref gen-req r fact-inv-payload acquire) :list)))
+      (if (and (null? peek)
+               (fx= (atomic-fxbox-ref r.fact-inv-flag (memory-order acquire)) 0))
+        #f
+        (let ((payload (:- (struct-atomic-swap! gen-req r fact-inv-payload '() sequentially-consistent) :list)))
+          ;; Dekker re-check: clear flag only when no concurrent producer published a newer payload.
+          (atomic-fxbox-set! r.fact-inv-flag 0 (memory-order sequentially-consistent))
+          (when (pair? (:- (struct-atomic-ref gen-req r fact-inv-payload sequentially-consistent) :list))
+            (atomic-fxbox-set! r.fact-inv-flag 1 (memory-order release)))
+          (if (pair? payload)
+            (begin
+              (atomic-fxbox-fetch-add! %fact-inv-consumed-total 1 (memory-order relaxed))
+              payload)
+            #f))))))
 
 (def (bind-req-fact-dep! (st : server-state) (req : gen-req) (fid : :string)) => :void
   (using ((s st :- server-state)

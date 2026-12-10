@@ -6,12 +6,12 @@
 ;;; Live Apple M2 Pro Benchmark for ADR-0055 (Stage V):
 ;;; Compares cold semi-naive `:gerbil-ascent` Datalog evaluation vs bounded
 ;;; exact-EDB CAS memoization (`compiler/stratum-graph-kv/ascent-live.ss`) inside
-;;; `server/kv-tiering-plane/graph-kv-serve.ss` across 16 / 32 / 64-node Coding Agent C4 DAGs.
+;;; `server/emmu-kv-tiering-plane/graph-kv-serve.ss` across 16 / 32 / 64-node Coding Agent C4 DAGs.
 
 (import :tao3k/kontinuum/compiler/stratum-graph-kv/ascent-live
         :tao3k/kontinuum/server/http-plane/http-json
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
-        :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve)
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-scope
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/graph-kv-serve)
 
 (export main)
 

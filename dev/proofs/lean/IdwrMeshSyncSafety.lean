@@ -536,7 +536,7 @@ def allNineteenRepoTrees : List RepoTreeAuditEntry :=
   , { treeName := "server/epistemic-plane",   rawMutexOps := 0, customSmpWrapper := 0 }
   , { treeName := "server/http-plane",        rawMutexOps := 0, customSmpWrapper := 0 }
   , { treeName := "server/idwr-mesh",         rawMutexOps := 0, customSmpWrapper := 0 }
-  , { treeName := "server/kv-tiering-plane",  rawMutexOps := 0, customSmpWrapper := 0 }
+  , { treeName := "server/emmu-kv-tiering-plane",  rawMutexOps := 0, customSmpWrapper := 0 }
   , { treeName := "server/scheduler-plane",   rawMutexOps := 0, customSmpWrapper := 0 }
   , { treeName := "server/speculative-plane", rawMutexOps := 0, customSmpWrapper := 0 } ]
 

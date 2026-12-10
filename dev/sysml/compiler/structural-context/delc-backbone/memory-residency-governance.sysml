@@ -59,7 +59,7 @@ package KontinuumDelcMemoryResidencyGovernance {
              *     double-spending across consecutive admissions between telemetry polls.
              * (3) RT-17: `floor-governor-rehydrate-aux!` strictly requires `'nominal` OS pressure,
              *     floor headroom, anti-pinning reserve, and live-RAM headroom.
-             * (4) RT-18: `server/kv-tiering-plane/memory-governor` binds `MemoryFloorGovernor`
+             * (4) RT-18: `server/emmu-kv-tiering-plane/memory-governor` binds `MemoryFloorGovernor`
              *     via fail-closed admission conjunction and hard/critical reclaim forwarding.
              * (5) RT-19: Two-layer permanent/ephemeral 2-bit superposition join guarantees
              *     permanent `noneOf` immunity across ephemeral clears & acyclic witness registration.

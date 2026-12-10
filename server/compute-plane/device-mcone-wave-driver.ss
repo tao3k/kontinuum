@@ -15,7 +15,6 @@
 ;;; Strictly ZERO C/FFI imports, ZERO `Any`, ZERO `ObjectContract.`, ZERO raw mutex.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/emmu-kv/tree

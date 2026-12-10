@@ -14,7 +14,8 @@
 ;;; Strictly ZERO direct C/FFI imports.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops +fnv32-offset+ fnv32-string)
         :tao3k/kontinuum/runtime/emmu-kv/gambit-emmu-slab
         :tao3k/kontinuum/runtime/decode/features/epistemic-frame-scheduler/scheduler
@@ -22,7 +23,7 @@
         :tao3k/kontinuum/runtime/residency/features/frontier-governance/coordinator
         :tao3k/kontinuum/runtime/emmu-kv/features/short-circuit-serving/engine
         :tao3k/kontinuum/server/epistemic-plane/probationary-distiller
-        :tao3k/kontinuum/server/kv-tiering-plane/lineage-pool
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/lineage-pool
         :tao3k/kontinuum/reasoning/lineage/long-horizon-coordinator
         :tao3k/kontinuum/std/algorithms/single-node-lowmem-energy-engine
         :tao3k/kontinuum/std/algorithms/long-horizon-resumable-branch-governor
@@ -58,7 +59,7 @@
 ;; Escape-safe owned-mutex acquisition via `:std/sync/mutex-guard`.
 (defrules with-bridge-lock ()
   ((_ mu body ...)
-   (with-owned-mutex-wait mu body ...)))
+   (with-completion-fifo-gate mu body ...)))
 
 (defstruct epistemic-bridge
   ((mu                        : :t)
@@ -144,7 +145,7 @@
          (ss  (epistemic-slot-slab-create cap))
          (hs  (make-padded-cpu-stripes)))
     (make-epistemic-bridge
-      (make-mutex 'epistemic-bridge)
+      (make-completion-fifo-gate 'epistemic-bridge)
       fs fg sp (probationary-distiller-create 256 3) lh rr bg wd el hf cf cl cap
       ss (##still-copy (make-s64vector cap 0)) (##still-copy (make-s64vector cap 0))
       (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
@@ -155,7 +156,7 @@
       (make-atomic-fxbox 1) (make-atomic-fxbox 1200) (make-atomic-fxbox 0) #f
       (make-atomic-fxbox -1) (make-atomic-fxbox 0) (make-atomic-fxbox 0) '())))
 
-(def %default-epistemic-bridge-mu (make-mutex 'default-epistemic-bridge))
+(def %default-epistemic-bridge-mu (make-completion-fifo-gate 'default-epistemic-bridge))
 (def %default-epistemic-bridge-box (make-atomic-box #f))
 
 (def (default-epistemic-bridge)
@@ -200,7 +201,7 @@
          (eq? (epistemic-bridge-config-fence br) (epistemic-serving-plane-config-fence sp)))))
 
 ;; Thread-safe global & bridge-scoped fact mutation / semantic policy-bump observer registries.
-(def %epistemic-fact-observers-mu (make-mutex 'epistemic-fact-observers))
+(def %epistemic-fact-observers-mu (make-completion-fifo-gate 'epistemic-fact-observers))
 (def %epistemic-fact-observers-box (make-atomic-box '()))
 
 (def (epistemic-register-fact-observer! (id : :symbol) (fn : :procedure)) => :void

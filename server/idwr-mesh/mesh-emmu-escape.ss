@@ -17,7 +17,8 @@
         emmu-escape-try-http-route!
         mesh-emmu-escape-contract-admitted?)
 
-(import :std/sync/mutex-guard
+(import (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 with-completion-fifo-gate)
         (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
         :tao3k/kontinuum/std/algorithms/interval-pruner
@@ -318,7 +319,7 @@
 (def (emmu-escape-try-http-route! rl sid dom ec fb esc mtx)
   (cond
    ((http-rl-match? rl "POST" "/v1/8d/emmu/escape")
-    (let* ((res (with-owned-mutex-wait mtx
+    (let* ((res (with-completion-fifo-gate mtx
                   (emmu-escape-execute-session! ec fb esc sid dom)))
            (code (%alist-ref res 'status)))
       (if (%alist-ref res 'ok)
@@ -341,7 +342,7 @@
                 (list->hash-table
                   `(("ok" . #f) ("error" . ,(%alist-ref res 'error)))))))))
    ((http-rl-match? rl "POST" "/v1/8d/emmu/firewall-drill")
-    (let* ((res (with-owned-mutex-wait mtx
+    (let* ((res (with-completion-fifo-gate mtx
                   (emmu-escape-firewall-drill! ec fb esc sid dom)))
            (code (%alist-ref res 'status)))
       (if (%alist-ref res 'ok)
@@ -362,7 +363,7 @@
                 (list->hash-table
                   '(("ok" . #f) ("error" . "firewall_drill_failed"))))))))
    ((http-rl-match? rl "POST" "/v1/8d/emmu/bitplane-upgrade")
-    (let* ((res (with-owned-mutex-wait mtx
+    (let* ((res (with-completion-fifo-gate mtx
                   (emmu-escape-bitplane-upgrade! ec esc sid dom)))
            (code (%alist-ref res 'status)))
       (if (%alist-ref res 'ok)

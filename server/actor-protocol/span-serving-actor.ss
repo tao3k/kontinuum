@@ -9,7 +9,8 @@
 ;;; facade for the entropy-driven span-first continuation serving kernel.
 ;;; Turn execution lives in `span-serving-turn-exec.ss` (`<= 650L` per module).
 
-(import :std/actor
+(import :gerbil/runtime/thread
+        :std/actor
         :std/error
         :std/interface
         :std/sync/atomic

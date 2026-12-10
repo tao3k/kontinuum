@@ -17,7 +17,7 @@
         :tao3k/kontinuum/runtime/residency/hadamard-subbit-codec
         :tao3k/kontinuum/runtime/emmu-kv/features/bitplane-pager/pager
         :tao3k/kontinuum/runtime/emmu-kv/features/predictive-pager/pager
-        :tao3k/kontinuum/server/kv-tiering-plane/moe-strata-cache)
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/moe-strata-cache)
 
 (export hybrid-offload-bitplane-and-hadamard-subbit-test)
 
@@ -255,12 +255,12 @@
             (when (fx< e 8)
               (.call mp .admit-expert! 0 e 10 9000)
               (lp (fx+ e 1))))
-          (install-live-moe-strata-cache! 2 8 2 q4b)
+          (install-moe-strata-cache! 2 8 2 q4b)
           (moe-strata-attach-low-memory-stack! mp arb hr)
           ;; Trigger Stage-3 pressure shed of 4 MiB -> MUST reclaim via Stage-A Q4->Q2 demotion
           ;; FIRST, keeping ALL 8 experts resident (0 cold evictions!)
-          (let* ((reclaimed-mib (moe-strata-live-shed-and-evict! 4))
-                 (tel (moe-strata-live-telemetry #f))
+          (let* ((reclaimed-mib (moe-strata-shed-and-evict! 4))
+                 (tel (moe-strata-telemetry #f))
                  (mp-snap (hash-get tel "mixed_precision_telemetry")))
             (check (>= reclaimed-mib 4) => #t)
             (check (hash-get tel "mixed_precision_attached") => #t)
@@ -270,6 +270,6 @@
             (check (hash-get mp-snap "evictions_total") => 0)
             (check (hash-get mp-snap "resident_slots") => 8))
           (finally
-            (shutdown-live-moe-strata-cache!)
+            (shutdown-moe-strata-cache!)
             (.call arb .close!)
             (.call mp .close!)))))))

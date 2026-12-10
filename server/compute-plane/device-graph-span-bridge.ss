@@ -12,7 +12,8 @@
 
 (import :std/interface
         :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate with-completion-fifo-gate)
         :clan/poo/object
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/runtime/concurrency/control
@@ -31,7 +32,7 @@
         :tao3k/kontinuum/runtime/decode/engine
         :tao3k/kontinuum/runtime/residency-guard/adaptive-circuit-breaker
         :tao3k/kontinuum/runtime/residency/device-shadow-anchor-bridge
-        :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
         :tao3k/kontinuum/runtime/decode/features/structural-cone-spec/drafter
         :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
@@ -81,7 +82,7 @@
    (eos-ids : :list) (wave-bytes : :integer) fg-opt (track-id : :symbol)
    (pending-tok : :fixnum) (step-seed : :fixnum) (prompt-toks : :list)
    (toks-in : :s32vector) (toks-out : :s32vector) (utf8-buf : :u8vector)
-   (turn-mu : :mutex) closed-b
+   (turn-mu : AtomicBox) (turn-owner : AtomicBox) closed-b
    ;; Dual-anchor zero-reset GPU KV+GDN state (exact prompt-end + pre-think multi-turn)
    (prefix-slot-id : :fixnum) (prefix-slot-epoch : :fixnum)
    (prefix-pf-toks : :list) (prefix-full-toks : :list)
@@ -115,6 +116,15 @@
              (nv  (make-s32vector cap 0)))
         (set! (device-graph-span-handle-toks-in dh) nv)
         nv))))
+
+(defrules %with-dg-turn-gate ()
+  ((_ dh body ...)
+   (let ((__dh dh))
+     (with-completion-fifo-gate (device-graph-span-handle-turn-mu __dh)
+       (dynamic-wind
+         (lambda () (atomic-box-set! (device-graph-span-handle-turn-owner __dh) (current-thread) (memory-order release)))
+         (lambda () body ...)
+         (lambda () (atomic-box-set! (device-graph-span-handle-turn-owner __dh) #f (memory-order release))))))))
 
 ;; Sync circuit-breaker eviction hook outside `dh.turn-mu` (lock-order safe).
 (def (%dg-sync-breaker-hook! (dh : device-graph-span-handle)) => :void
@@ -217,9 +227,9 @@
       #f
       (begin
         (atomic-fxbox-fetch-add! dh.prefix-evict-req-b 1 (memory-order acquire-release))
-        (if (eq? (mutex-state dh.turn-mu) (current-thread))
+        (if (eq? (atomic-box-ref dh.turn-owner (memory-order acquire)) (current-thread))
           (begin (%dg-demote-shadow-off-lock! dh) #t)
-          (let ((had? (:- (with-owned-mutex-wait dh.turn-mu
+          (let ((had? (:- (%with-dg-turn-gate dh
                             (if (not (%dg-live-locked? dh)) #f
                               (let ((was? (or (fx>= dh.prefix-slot-id 0) (fx>= dh.mt-slot-id 0) (fx> dh.live-kv-len 0))))
                                 (%dg-drain-pending-evict-locked! dh) was?))) :boolean)))
@@ -232,7 +242,7 @@
 (def (device-graph-span-prefix-cache-stats (h : device-graph-span-handle)) => :list
   (using (dh h :- device-graph-span-handle)
     (let-values (((evicted? base-stats)
-                  (with-owned-mutex-wait dh.turn-mu
+                  (%with-dg-turn-gate dh
                     (values (%dg-drain-pending-evict-locked! dh)
                             `((cached? . ,(or (fx>= dh.prefix-slot-id 0) (fx>= dh.mt-slot-id 0) (fx> dh.live-kv-len 0)))
                               (slot-id . ,dh.prefix-slot-id) (mt-slot-id . ,dh.mt-slot-id)
@@ -251,7 +261,7 @@
 
 (def (device-graph-span-last-begin-stats (h : device-graph-span-handle)) => :list
   (using (dh h :- device-graph-span-handle)
-    (:- (with-owned-mutex-wait dh.turn-mu
+    (:- (%with-dg-turn-gate dh
           `((prompt-tokens . ,dh.last-begin-ntok) (prefix-saved . ,dh.last-begin-saved)
             (delta-prefill . ,dh.last-begin-delta) (begin-ms . ,dh.last-begin-ms)))
         :list)))
@@ -303,7 +313,7 @@
                            sess prog tenc bk (if (pair? eoss) eoss '(-1)) wb
                            fg-opt track-id 0 1 '()
                            (make-s32vector 64 0) (make-s32vector 64 -1) (make-u8vector 256 0)
-                           (make-mutex 'device-graph-span-handle) (make-atomic-fxbox 0)
+                           (make-completion-fifo-gate 'device-graph-span-handle) (make-atomic-box #f) (make-atomic-fxbox 0)
                            -1 0 '() '() "" #f -1 0 '()
                            (:- et-nt :fixnum) (:- et-th :fixnum)
                            (if (list? ct-nt) ct-nt '()) (if (list? ct-th) ct-th '()) (:- bl-nt :fixnum)
@@ -330,7 +340,7 @@
           (when (residency-circuit-breaker? old-cb)
             (circuit-breaker-unregister-evict-hook!
               (:- old-cb residency-breaker) dh.evict-hook-id)))
-        (with-owned-mutex-wait dh.turn-mu
+        (%with-dg-turn-gate dh
           (%dg-release-prefix-slot-locked! dh #f)
           (when dh.sess
             (with-catch void (lambda () (model-session-close! dh.sess)))
@@ -366,7 +376,7 @@
                (eff-ps  (if (string? policy-seal-opt) policy-seal-opt dh.policy-seal))
                (sc      dh.shadow-coord))
           (let-values (((ok? ev-demote? cap-args)
-                        (with-owned-mutex-wait dh.turn-mu
+                        (%with-dg-turn-gate dh
                           (if (not (%dg-live-locked? dh))
                             (values #f #f #f)
                             (let* ((ev-d?  (%dg-drain-pending-evict-locked! dh))
@@ -539,7 +549,7 @@
       (begin
         (%dg-sync-breaker-hook! dh)
         (let-values (((ok? ev-demote?)
-                      (with-owned-mutex-wait dh.turn-mu
+                      (%with-dg-turn-gate dh
                         (if (not (%dg-live-locked? dh))
                           (values #f #f)
                           (let* ((ev-d?   (%dg-drain-pending-evict-locked! dh))
@@ -599,7 +609,7 @@
       (if (or (not (fixnum? tid)) (fx< tid 0)
               (not (fx= (atomic-fxbox-ref dh.closed-b (memory-order acquire)) 0)))
         ""
-        (:- (with-owned-mutex-wait dh.turn-mu
+        (:- (%with-dg-turn-gate dh
               (if (not (%dg-live-locked? dh))
                 ""
                 (let ((plen (:- (model-session-decode-token->utf8! dh.sess tid #f dh.utf8-buf) :fixnum)))
@@ -612,7 +622,7 @@
       (if (or (not (string? s)) (fx= (string-length s) 0)
               (not (fx= (atomic-fxbox-ref dh.closed-b (memory-order acquire)) 0)))
         '()
-        (:- (with-owned-mutex-wait dh.turn-mu
+        (:- (%with-dg-turn-gate dh
               (if (not (%dg-live-locked? dh)) '() (model-session-encode-text dh.sess s)))
             :list)))))
 
@@ -657,7 +667,7 @@
   (using (dh h :- device-graph-span-handle)
     (if (not (fx= (atomic-fxbox-ref dh.closed-b (memory-order acquire)) 0))
       0
-      (:- (with-owned-mutex-wait dh.turn-mu
+      (:- (%with-dg-turn-gate dh
             (if (and (%dg-live-locked? dh) (cegar-live-session? dh.cegar-ctx))
               (cegar-live-flush-tail! dh.cegar-ctx)
               0))
@@ -669,7 +679,7 @@
     (if (not (fx= (atomic-fxbox-ref dh.closed-b (memory-order acquire)) 0))
       (vector 0 -1 0 #f 0 #f)
       (let-values (((ev-demote? out-vec)
-                    (with-owned-mutex-wait dh.turn-mu
+                    (%with-dg-turn-gate dh
                       (if (not (%dg-live-locked? dh))
                         (values #f (vector 0 -1 0 #f 0 #f))
                         (let* ((ev-d? (%dg-drain-pending-evict-locked! dh))
@@ -698,7 +708,7 @@
               (not (fx= (atomic-fxbox-ref dh.closed-b (memory-order acquire)) 0)))
         (vector (make-vector bn (vector 0 -1 0 #f 1000 200 100)) 0)
         (let-values (((ev-demote? out-vec)
-                      (with-owned-mutex-wait dh.turn-mu
+                      (%with-dg-turn-gate dh
                         (if (not (%dg-live-locked? dh))
                           (values #f (vector (make-vector bn (vector 0 -1 0 #f 1000 200 100)) 0))
                           (let* ((ev-d? (%dg-drain-pending-evict-locked! dh))
@@ -743,7 +753,7 @@
           (values (apply string-append (reverse parts-rev)) (reverse ids-rev) step
                   (* (- (time->seconds (current-time)) t-dec0) 1000.0) (* (- (time->seconds (current-time)) t0) 1000.0))
           (let* ((step-res
-                  (with-owned-mutex-wait dh.turn-mu
+                  (%with-dg-turn-gate dh
                     (if (not (%dg-live-locked? dh)) (cons -1 1)
                       (let ((r (residency-wave-guard-execute!
                                  (lambda () (let-values (((nt nanf) (step-fn in-tok 0.0 (fx+ 1 step)))) (cons nt nanf)))
@@ -761,7 +771,7 @@
 (def (run-device-graph-sequential-baseline-encoded! (h : device-graph-span-handle) (pids : :list) (max-tokens : :fixnum))
   (let ((t0 (time->seconds (current-time))))
     (using (dh h :- device-graph-span-handle)
-      (with-owned-mutex-wait dh.turn-mu
+      (%with-dg-turn-gate dh
         (unless (%dg-live-locked? dh) (error "run-device-graph-sequential-baseline-encoded!: handle closed"))
         (%dg-release-prefix-slot-locked! dh #t)
         (let ((nt (:- (model-session-begin-chat-with-encoded-tokens! dh.sess pids) :fixnum)))

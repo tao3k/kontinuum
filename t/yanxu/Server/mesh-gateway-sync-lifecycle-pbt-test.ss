@@ -15,6 +15,8 @@
 ;;; and `Std.Pipelines` composition.
 
 (import :std/test
+        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate)
         (only-in :clan/poo/object .o .@ .call)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
@@ -43,7 +45,7 @@
                     init-resident-mb: 190
                     legacy-stats-vec: st))
          (gw      (.o ctrl: gw-ctrl
-                      gpu-mutex: (make-mutex 'mock-gateway-gpu)
+                      gpu-mutex: (make-completion-fifo-gate 'mock-gateway-gpu)
                       server-box: (box #f)
                       thread-box: (box #f)
                       running-box: (box #f)

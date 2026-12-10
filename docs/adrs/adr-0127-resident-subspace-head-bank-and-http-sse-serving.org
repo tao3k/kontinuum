@@ -54,7 +54,7 @@ In addition, Phase 79 reflections and explicit architectural review established 
    =server/*.ss= logic files (retaining only root Yuanxu descriptors =build.ss=, =interface.ss=,
    =objects.ss=, =types.ss=), organizing every module into cohesive Yuanxu subpackages with
    *zero digits* in migrated filenames and module namespaces (stripping digits from
-   =c4-lazy-expert-loader= -> =kv-tiering-plane/lazy-expert-loader= and
+   =c4-lazy-expert-loader= -> =emmu-kv-tiering-plane/lazy-expert-loader= and
    =delta-strata-i8mm-head-bank= -> =delta-strata/subspace-head-bank=) so POO extensibility and
    feature mental models remain unpolluted.
 
@@ -83,7 +83,7 @@ In addition, Phase 79 reflections and explicit architectural review established 
    explicitly in =init.ss= (alongside untouched =actor-protocol=, =delimited-control=, =idwr-mesh=):
    - =server/delta-strata/= (=19= modules: =DeltaStrata=)
    - =server/scheduler-plane/= (=15= modules + runtime-residency =plane-roots=: =SchedulerPlane=)
-   - =server/kv-tiering-plane/= (=12= modules, incl. =lazy-expert-loader=: =KvTieringPlane=)
+   - =server/emmu-kv-tiering-plane/= (=12= modules, incl. =lazy-expert-loader=: =EmmuKvTieringPlane=)
    - =server/continuation-plane/= (=11= modules: =ContinuationPlane=)
    - =server/speculative-plane/= (=9= modules: =SpeculativePlane=)
    - =server/smp-plane/= (=9= modules: =SmpPlane=)

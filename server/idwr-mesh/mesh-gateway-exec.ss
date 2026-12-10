@@ -21,6 +21,8 @@
         mesh-gateway-execute-inference!)
 
 (import (only-in :clan/poo/object .o .@ .has?)
+        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate)
         (only-in :tao3k/kontinuum/runtime/config/dynamic-config
                  dynamic-config-runtime?)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
@@ -194,7 +196,7 @@
                          lifecycle:       lc
                          qwen-slot:       qslot
                          gemma-slot:      gslot
-                         gpu-mutex:       (make-mutex 'unified-8d-gpu)
+                         gpu-mutex:       (make-completion-fifo-gate 'unified-8d-gpu)
                          server-box:      (box #f)
                          thread-box:      (box #f)
                          running-box:     (box #f)

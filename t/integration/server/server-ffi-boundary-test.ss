@@ -18,7 +18,7 @@
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/server/scheduler-plane/pareto-kdt-governor
         :tao3k/kontinuum/server/scheduler-plane/dual-slot-pipeline
-        :tao3k/kontinuum/server/kv-tiering-plane/moe-strata-cache)
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/moe-strata-cache)
 (export server-ffi-boundary-test)
 
 (def (%strip-comment (line : :string)) => :string
@@ -204,7 +204,7 @@
           (check (%file-has-exact-import? "server/scheduler-plane/scheduler-core.ss" mod) => #t))
         '(":tao3k/kontinuum/server/scheduler-plane/pareto-kdt-governor"
           ":tao3k/kontinuum/server/scheduler-plane/dual-slot-pipeline"
-          ":tao3k/kontinuum/server/kv-tiering-plane/moe-strata-cache"))
+          ":tao3k/kontinuum/server/emmu-kv-tiering-plane/moe-strata-cache"))
       ;; Live lifecycle & wave execution smoke test for all 3 controllers:
       (install-live-pareto-kdt-governor! "metal" #f)
       (check (> (live-pareto-kdt-observe-wave! 16 1570) 0) => #t)
@@ -218,10 +218,10 @@
         (check (hash-get (dual-slot-pipeline-telemetry) "hot_path_wired") => #t)
         (shutdown-default-dual-slot-pipeline!))
 
-      (install-live-moe-strata-cache! 4 8 2)
-      (check (live-moe-strata-wave-step! 0 2) => #t)
-      (check (hash-get (live-moe-strata-telemetry) "live_wired") => #t)
-      (check (shutdown-live-moe-strata-cache!) => 'stopped))
+      (install-moe-strata-cache! 4 8 2)
+      (check (moe-strata-wave-step! 0 2) => #t)
+      (check (hash-get (moe-strata-telemetry) "wired") => #t)
+      (check (shutdown-moe-strata-cache!) => 'stopped))
 
     (test-case "Root build.ss & Justfile enforce Yuanxu Server __std-make-spec projection, FFI guard, defbuild-script, -MMD, native gerbil build, single-source codegen & serve-dev"
       (check (file-exists? "dev/build-smp-serve.ss") => #f)

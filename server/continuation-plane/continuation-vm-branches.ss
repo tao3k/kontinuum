@@ -18,7 +18,7 @@
         :tao3k/kontinuum/server/continuation-plane/continuation-demand-ascent
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/server/scheduler-plane/serve-types
-        :tao3k/kontinuum/server/kv-tiering-plane/checkpoint-protocol
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/checkpoint-protocol
         :tao3k/kontinuum/server/epistemic-plane/program-verifiers
         :tao3k/kontinuum/server/continuation-plane/continuation-vm-spec
         :tao3k/kontinuum/server/continuation-plane/continuation-vm-prefill)

@@ -13,7 +13,8 @@
 ;;; Strictly ZERO direct C/FFI imports, ZERO raw `mutex-lock!`, ZERO `:t`/`Any`.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/models/mtl-graph/registry
         :tao3k/kontinuum/server/http-plane/features/decision-stream/objects
@@ -148,20 +149,20 @@
   (hibernated-box gguf-path tok-path max-seq gdn-slots backend-profile)
   final: #t)
 
-(def %dh-hib-mu  (make-mutex 'kont-dh-hib-meta))
+(def %dh-hib-mu  (make-completion-fifo-gate 'kont-dh-hib-meta))
 (def %dh-hib-tbl (make-hash-table-eq weak-keys: #t))
 
 (def (%dh-hib-state-for rt)
-  (with-owned-mutex-wait %dh-hib-mu
+  (with-completion-fifo-gate %dh-hib-mu
     (hash-get %dh-hib-tbl rt)))
 
 (def (%dh-hib-register! rt gguf tokp max-seq gdn-slots backend-profile)
-  (with-owned-mutex-wait %dh-hib-mu
+  (with-completion-fifo-gate %dh-hib-mu
     (hash-put! %dh-hib-tbl rt
       (make-%dh-hib-state (make-atomic-fxbox 0) gguf tokp max-seq gdn-slots backend-profile))))
 
 (def (%dh-hib-remove! rt)
-  (with-owned-mutex-wait %dh-hib-mu
+  (with-completion-fifo-gate %dh-hib-mu
     (hash-remove! %dh-hib-tbl rt)))
 
 ;; Lock-free atomic telemetry accessors preserving 100% legacy field API.
@@ -314,7 +315,7 @@
                    (_pool (model-session-attach-gdn-pool! sess (fxmax 4 (fxmin 32 gdn-slots))))
                    (mnt   (decision-head-mount-backend! head sess backend-profile))
                    (mname (path-strip-directory (%strip-slash model-dir)))
-                   (mu    (make-mutex 'kont-live-dh-rt))
+                   (mu    (make-completion-fifo-gate 'kont-live-dh-rt))
                    (dc    (epistemic-decision-collapse-create))
                    (obsid (gensym 'live-dh-obs))
                    (init-proj (active-serve-fact-projection-mode 'dfa-constrained))
@@ -348,7 +349,7 @@
   (if (or (not (live-decision-head-runtime? rt))
           (live-decision-head-runtime-closed? rt))
     #f
-    (:- (with-owned-mutex-wait (live-decision-head-runtime-mu rt)
+    (:- (with-completion-fifo-gate (live-decision-head-runtime-mu rt)
           (cond
             ((live-decision-head-runtime-closed? rt) #f)
             ((live-decision-head-runtime-hibernated? rt) #t)
@@ -382,7 +383,7 @@
   (if (or (not (live-decision-head-runtime? rt))
           (live-decision-head-runtime-closed? rt))
     #f
-    (:- (with-owned-mutex-wait (live-decision-head-runtime-mu rt)
+    (:- (with-completion-fifo-gate (live-decision-head-runtime-mu rt)
           (cond
             ((live-decision-head-runtime-closed? rt) #f)
             ((not (live-decision-head-runtime-hibernated? rt))
@@ -425,7 +426,7 @@
     (let ((prev (atomic-fxbox-compare-and-swap!
                   (live-decision-head-runtime-closed-box rt) 0 1 'acquire-release)))
       (when (fx= prev 0)
-        (with-owned-mutex-wait (live-decision-head-runtime-mu rt)
+        (with-completion-fifo-gate (live-decision-head-runtime-mu rt)
           (%run-isolated!
             (lambda ()
               (decision-collapse-detach-bridge-observer!
@@ -471,7 +472,7 @@
 (def (live-decision-head-runtime-telemetry rt)
   (if (not (live-decision-head-runtime? rt))
     (hash ("mounted" #f))
-    (with-owned-mutex-wait (live-decision-head-runtime-mu rt)
+    (with-completion-fifo-gate (live-decision-head-runtime-mu rt)
       (let* ((head   (live-decision-head-runtime-head rt))
              (sess   (live-decision-head-runtime-sess rt))
              (closed (live-decision-head-runtime-closed? rt))
@@ -609,7 +610,7 @@
 
 ;; Closed-guarded alternating A/B PackStore commit & hydration under owned mutex.
 (def (live-decision-head-persist-l0! (rt : live-decision-head-runtime) (store-dir : :string))
-  (with-owned-mutex-wait (live-decision-head-runtime-mu rt)
+  (with-completion-fifo-gate (live-decision-head-runtime-mu rt)
     (when (live-decision-head-runtime-closed? rt)
       (error "live-decision-head-persist-l0!: runtime is shut down"))
     (let* ((dc    (live-decision-head-runtime-collapse-slab rt))
@@ -620,7 +621,7 @@
       res)))
 
 (def (live-decision-head-hydrate-l0! (rt : live-decision-head-runtime) (store-dir : :string))
-  (with-owned-mutex-wait (live-decision-head-runtime-mu rt)
+  (with-completion-fifo-gate (live-decision-head-runtime-mu rt)
     (when (live-decision-head-runtime-closed? rt)
       (error "live-decision-head-hydrate-l0!: runtime is shut down"))
     (let* ((dc    (live-decision-head-runtime-collapse-slab rt))

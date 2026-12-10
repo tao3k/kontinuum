@@ -20,9 +20,9 @@
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/os/pid
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
-        :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-disk-store
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-scope
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/graph-kv-serve
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-disk-store
         :tao3k/kontinuum/server/compute-plane/worker-pool)
 
 (export main)
@@ -63,8 +63,8 @@
   (let ((chunk-sys  (%repeat-str "RULE: Preserve 0-ULP custody & fail-closed boundaries. " 8))
         (chunk-arch (%repeat-str "ARCH: C4 Stratified Spine + COW Arena + Byte-DFA. " 8))
         (chunk-mod1 (%repeat-str "MOD1: compiler/stratum-graph-kv/core.ss linearize+rebase. " 8))
-        (chunk-mod2 (%repeat-str "MOD2: server/kv-tiering-plane/graph-kv-serve.ss compaction+telemetry. " 8))
-        (chunk-mod3 (%repeat-str "MOD3: server/kv-tiering-plane/kv-disk-store.ss sha256-cartridge. " 8))
+        (chunk-mod2 (%repeat-str "MOD2: server/emmu-kv-tiering-plane/graph-kv-serve.ss compaction+telemetry. " 8))
+        (chunk-mod3 (%repeat-str "MOD3: server/emmu-kv-tiering-plane/kv-disk-store.ss sha256-cartridge. " 8))
         (chunk-mod4 (%repeat-str "MOD4: csrc/core/hybrid_ssm.c gdn-cow-snapshot. " 8)))
     (list
       (hash ("id" "spine-sys")  ("version" 1) ("stratum" 0) ("suffix" #t) ("parents" '())             ("payload" chunk-sys))
@@ -113,7 +113,7 @@
     (let lp ((t 1) (active-turns '()) (prev-turn-id "spine-m4"))
       (when (<= t n-turns)
         (let* ((git-status (string-append "GIT_STATUS_T" (number->string t)
-                                          ": modified=server/kv-tiering-plane/graph-kv-serve.ss +"
+                                          ": modified=server/emmu-kv-tiering-plane/graph-kv-serve.ss +"
                                           (number->string (* t 13)) "L"))
                (is-compact? (or (= t 5) (= t 9)))
                (turn-id (if is-compact?

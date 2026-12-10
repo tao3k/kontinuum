@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
+;;; Namespace: :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
 ;;; Feature:   Closed-loop three-tier unified memory stability governor backed
 ;;;            by atomic immutable policy snapshots, lock-free CAS monotonic-max
 ;;;            credit tracking, exact distinct-page cold-tail sizing, sound
@@ -23,9 +23,9 @@
         :tao3k/kontinuum/profiles/inference/concurrency-core
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/scheduler-plane/serve-types
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-tiering
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-disk-store
-        :tao3k/kontinuum/server/kv-tiering-plane/memory-governor-policy)
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-tiering
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-disk-store
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor-policy)
 
 (export reset-memory-governor!
         configure-memory-governor!

@@ -23,7 +23,8 @@
 
 (import :std/interface
         :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/runtime/concurrency/control
@@ -204,7 +205,7 @@
    (cdfa-opt       : :t)
    (dfa-state      : :fixnum)
    (hole-cursors   : :t)       ;; hash-table: hole-id -> device-hole-cursor
-   (sess-mu        : :mutex)
+   (sess-mu        : AtomicBox)
    (closed-b       : :t)       ;; atomic-fxbox exact-once release latch
    (out-toks       : :s32vector)
    (out-cnts       : :u32vector)
@@ -340,7 +341,7 @@
   (using (ds self :- device-span-session)
     (if (not (fx= (atomic-fxbox-ref ds.closed-b (memory-order acquire)) 0))
       (vector 0 -1 0 #f 0)
-      (with-owned-mutex-wait ds.sess-mu
+      (with-completion-fifo-gate ds.sess-mu
         ;; Re-verify closed & base-seq inside `ds.sess-mu` to prevent UAF TOCTOU.
         (if (or (not (fx= (atomic-fxbox-ref ds.closed-b (memory-order acquire)) 0))
                 (not ds.base-seq))
@@ -432,7 +433,7 @@
       (if (or (fx<= bn 0)
               (not (fx= (atomic-fxbox-ref ds.closed-b (memory-order acquire)) 0)))
         (vector (make-vector bn (vector 0 -1 0 #f 1000 200 100)) 0)
-        (with-owned-mutex-wait ds.sess-mu
+        (with-completion-fifo-gate ds.sess-mu
           (if (or (not (fx= (atomic-fxbox-ref ds.closed-b (memory-order acquire)) 0))
                   (not ds.base-seq)
                   (not (s32vector? hole-ids))
@@ -561,7 +562,7 @@
       (when (fx= (atomic-fxbox-swap! ds.closed-b 1 (memory-order acquire-release)) 0)
         (let ((rel-cnt 0))
           ;; Acquire `ds.sess-mu` so no in-flight wave races sequence reclamation.
-          (with-owned-mutex-wait ds.sess-mu
+          (with-completion-fifo-gate ds.sess-mu
             (with-catch
               void
               (lambda ()
@@ -622,7 +623,7 @@
                             #f (fx- plen 1) (:- (vector-ref pvec (fx- plen 1)) :fixnum) 0
                             cdfa-opt (if cdfa-opt 0 -1)
                             (make-hash-table-eq)
-                            (make-mutex 'device-span-session)
+                            (make-completion-fifo-gate 'device-span-session)
                             (make-atomic-fxbox 0)
                             (make-s32vector (fx* max-h stride) -1)
                             (make-u32vector max-h 0)

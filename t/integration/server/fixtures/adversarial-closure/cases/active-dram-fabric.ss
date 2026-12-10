@@ -30,8 +30,8 @@
         :tao3k/kontinuum/runtime/residency/lane-actuators
         :tao3k/kontinuum/runtime/residency/active-dram-fabric
         :tao3k/kontinuum/runtime/residency/cross-plane-memory-arbitrage
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-offload
-        :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-offload
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/http-plane/single-machine-residency-bootstrap)
 
 (export active-dram-fabric-test)

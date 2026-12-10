@@ -86,7 +86,7 @@
           tao3k/kontinuum/server/actor-protocol/interface
           tao3k/kontinuum/server/delta-strata/interface
           tao3k/kontinuum/server/scheduler-plane/interface
-          tao3k/kontinuum/server/kv-tiering-plane/interface
+          tao3k/kontinuum/server/emmu-kv-tiering-plane/interface
           tao3k/kontinuum/server/continuation-plane/interface
           tao3k/kontinuum/server/speculative-plane/interface
           tao3k/kontinuum/server/compute-plane/interface

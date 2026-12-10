@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Tier-3 Content-Addressed Persistent NVMe/Disk KV Prefix Store Bridge
-;;; (`server/kv-tiering-plane/kv-disk-store.ss`, ADR-0017; Quint Spec #25; Lean Thms 83--86).
+;;; (`server/emmu-kv-tiering-plane/kv-disk-store.ss`, ADR-0017; Quint Spec #25; Lean Thms 83--86).
 ;;; Wraps `csrc/core/arena_disk.c` with model/backend/dtype-fenced domain keys,
 ;;; strictly typed u32 token marshalling, and atomic metrics counters.
 
@@ -13,7 +13,6 @@
         :std/sync/atom
         :std/sync/completion
         :std/sync/concurrent
-        :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/residency/dispatch-residency-governor
         (only-in :clan/poo/object .call)
@@ -60,11 +59,9 @@
 (def *disk-cartridge-persists* (make-atomic-fxbox 0))
 (def *disk-smp-persist-waves* (make-fx-counter 0))
 (def *disk-smp-hydrate-waves* (make-fx-counter 0))
-;; RT-117: Lock-free atom for `*disk-restore-ms*`, owned-mutex guard for
-;; `*disk-req-inflight*` RMW and `*disk-hydrate-ct*` check-and-insert, plus
-;; floor-pressure gate preventing Tier-3 NVMe->HBM hydration bypass under pressure.
+;; Lock-free atom for `*disk-restore-ms*` and atomic `concurrent-table-update!`
+;; for `*disk-req-inflight*` RMW and `*disk-hydrate-ct*` insert-once (0 mutexes).
 (def *disk-restore-ms*    (atom 0.0))
-(def %disk-ct-mu          (make-mutex 'kv-disk-store-ct))
 (def %disk-floor-pressure-fn (make-atomic-box #f))
 (def *disk-floor-skips*   (make-atomic-fxbox 0))
 (def *disk-dup-hyd-skips* (make-atomic-fxbox 0))
@@ -85,7 +82,7 @@
         (if (fixnum? res) (:- res :fixnum) 3)))))
 
 (def (%disk-floor-allows-hbm-hydrate?) => :boolean
-  (dispatch-residency-disk-hydrate-admissible? #t (%disk-live-floor-pressure-level)))
+  (:- (dispatch-residency-disk-hydrate-admissible? #t (%disk-live-floor-pressure-level)) :boolean))
 ;; Zero-bubble async COW Tier-3 NVMe prefix persist state (Lane B overlap).
 ;; Completed COW `kont_seq_t*` snapshots are returned on `*disk-ready-snaps*`
 ;; so `c-kont-seq-release-all` executes strictly single-owner on the scheduler thread!
@@ -374,10 +371,10 @@
                  (done-b (make-atomic-fxbox 0))
                  (comp (make-completion 'kont-disk-persist-async))
                  (rec (vector comp done-b req-id)))
-            ;; RT-117: Serialize per-request list append under owned mutex (zero dropped persists!).
-            (with-owned-mutex-wait %disk-ct-mu
-              (let ((prev (concurrent-table-ref *disk-req-inflight* req-id '())))
-                (concurrent-table-set! *disk-req-inflight* req-id (cons rec (if (list? prev) prev '())))))
+            ;; Lock-free atomic per-request list append via `concurrent-table-update!` (0 mutexes).
+            (concurrent-table-update! *disk-req-inflight* req-id
+              (lambda (existed? prev)
+                (cons rec (if (and existed? (list? prev)) prev '()))))
             (lf-queue-enqueue! *disk-all-inflight* rec)
             (atomic-fxbox-fetch-add! *disk-async-sub* 1 (memory-order relaxed))
             (smp-exec-io-submit!
@@ -405,11 +402,12 @@
 ;; completed COW snapshots on the scheduler thread (`0 ms` when already overlapped).
 (def (kv-disk-await-req-persists! (req-id : :string))
   => :void
-  (let ((recs (with-owned-mutex-wait %disk-ct-mu
-                (let ((r (concurrent-table-ref *disk-req-inflight* req-id #f)))
-                  (when (pair? r)
-                    (concurrent-table-delete! *disk-req-inflight* req-id))
-                  r))))
+  (let ((recs '()))
+    (concurrent-table-update! *disk-req-inflight* req-id
+      (lambda (existed? r)
+        (if (and existed? (pair? r))
+          (begin (set! recs r) '())
+          (begin (set! recs '()) '()))))
     (when (pair? recs)
       (for-each
         (lambda (rec)
@@ -476,14 +474,15 @@
              (res-box (box (cons #f 0)))
              (comp (make-completion 'kont-disk-hydrate-async))
              (rec (vector comp done-b claimed-b res-box req-id))
-             ;; RT-117: Atomic check-and-insert preventing duplicate hydrate TOCTOU overwrite!
+             ;; Lock-free atomic check-and-insert preventing duplicate hydrate TOCTOU overwrite (0 mutexes).
              (inserted?
-              (with-owned-mutex-wait %disk-ct-mu
-                (if (concurrent-table-ref *disk-hydrate-ct* req-id #f)
-                  #f
-                  (begin
-                    (concurrent-table-set! *disk-hydrate-ct* req-id rec)
-                    #t)))))
+              (let ((won? #f))
+                (concurrent-table-update! *disk-hydrate-ct* req-id
+                  (lambda (existed? old)
+                    (if (and existed? old)
+                      (begin (set! won? #f) old)
+                      (begin (set! won? #t) rec))))
+                won?)))
         (if (not inserted?)
           (begin
             (atomic-fxbox-fetch-add! *disk-dup-hyd-skips* 1 (memory-order relaxed))

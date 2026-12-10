@@ -19,7 +19,8 @@
 
 (import :std/format
         :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .def .mix .o)
         (only-in :clan/poo/mop .defgeneric prototype)
         :tao3k/kontinuum/std/contracts/objects
@@ -205,7 +206,7 @@
 (def (create-tenant-lineage-registry (max-tenants : :fixnum := +DEFAULT-TENANT-LINEAGE-MAX-SLOTS+))
   (make-tenant-lineage-registry
     (fxmax 1 max-tenants)
-    (make-mutex 'kont-tenant-lineage-registry)
+    (make-completion-fifo-gate 'kont-tenant-lineage-registry)
     (make-atomic-box (make-hash-table-eq))
     '()
     (make-atomic-fxbox 0)))
@@ -223,7 +224,7 @@
          (hit  (hash-get snap tenant-key)))
     (if hit
       hit
-      (with-owned-mutex-wait (tenant-lineage-registry-mu reg)
+      (with-completion-fifo-gate (tenant-lineage-registry-mu reg)
         (let* ((cur  (atomic-box-ref (tenant-lineage-registry-table-box reg) 'acquire))
                (hit2 (hash-get cur tenant-key)))
           (if hit2
@@ -240,7 +241,7 @@
                   (let ((slot (make-tenant-lineage-slot
                                 tenant-key
                                 (create-causal-lineage-session 8 3)
-                                (make-mutex 'kont-tenant-lineage-op)
+                                (make-completion-fifo-gate 'kont-tenant-lineage-op)
                                 (make-atomic-fxbox 1))))
                     (hash-put! tbl tenant-key slot)
                     (set! (tenant-lineage-registry-fifo-order reg) (append o (list tenant-key)))
@@ -248,7 +249,7 @@
                     slot))))))))))
 
 (def (tenant-lineage-evict! (reg : tenant-lineage-registry) tenant-key) => :boolean
-  (with-owned-mutex-wait (tenant-lineage-registry-mu reg)
+  (with-completion-fifo-gate (tenant-lineage-registry-mu reg)
     (let ((cur (atomic-box-ref (tenant-lineage-registry-table-box reg) 'acquire)))
       (if (not (hash-get cur tenant-key))
         #f
@@ -262,7 +263,7 @@
 
 (def (tenant-lineage-reset! (reg : tenant-lineage-registry) tenant-key)
   (let ((slot (tenant-lineage-get-or-create! reg tenant-key)))
-    (with-owned-mutex-wait (tenant-lineage-slot-op-mu slot)
+    (with-completion-fifo-gate (tenant-lineage-slot-op-mu slot)
       (set! (tenant-lineage-slot-session slot) (create-causal-lineage-session 8 3))
       (atomic-fxbox-fetch-add! (tenant-lineage-slot-generation-box slot) 1 'release))
     slot))
@@ -278,7 +279,7 @@
                                        (endorser-id : :string)
                                        (model-name : :string))
   (let ((slot (tenant-lineage-get-or-create! reg tenant-key)))
-    (with-owned-mutex-wait (tenant-lineage-slot-op-mu slot)
+    (with-completion-fifo-gate (tenant-lineage-slot-op-mu slot)
       (let* ((sess (tenant-lineage-slot-session slot))
              (qdig (fx+ (causal-lineage-session-qdig-seq sess) 1))
              (_    (causal-lineage-session-qdig-seq-set! sess qdig))

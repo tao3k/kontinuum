@@ -23,7 +23,8 @@
 ;;;   - F5: Exercises `'emmu/graft-latent-capsule` directly via `perform!` inside
 ;;;         the grand-loop and exposes joint cross-plane conservation telemetry.
 
-(import :std/sync/mutex-guard
+(import (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-prefix?)
         :tao3k/kontinuum/runtime/residency/gdn-algebraic-cartridge
@@ -77,7 +78,7 @@
   final: #t)
 
 (def (%with-mk-lock (env : epistemic-microkernel-env) thunk)
-  (with-owned-mutex-wait env.mu (thunk)))
+  (with-completion-fifo-gate env.mu (thunk)))
 
 (def (new-epistemic-microkernel-env (domain-tag : :integer)
                                     (policy-seal : :string)
@@ -98,7 +99,7 @@
      (else
       (values #t 200
               (make-epistemic-microkernel-env
-                (make-mutex 'epistemic-microkernel)
+                (make-completion-fifo-gate 'epistemic-microkernel)
                 domain-tag policy-seal src-model dst-model
                 cartridge-bank lookahead-coord trap-table
                 0 0 0 0 0 0 0 0 #f #f))))))

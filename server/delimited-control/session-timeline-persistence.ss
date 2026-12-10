@@ -6,13 +6,13 @@
 ;;; Feature:   Wait-free `:std/sync/atomic` temp-file nonce sequencing, atomic
 ;;;            `.tmp -> rename-file` record persistence with fail-safe cleanup,
 ;;;            whole-DAG FNV-1a envelope sealing, and fail-closed v1/v2 disk
-;;;            save/load guarded by native `:std/sync/mutex-guard` and exact-once
+;;;            save/load on lock-free `ConcurrentTable` and exact-once
 ;;;            closed-store fencing.
 ;;;
-;;; Strictly ZERO direct C/FFI imports, ZERO raw `mutex-lock!`.
+;;; Strictly ZERO direct C/FFI imports, ZERO raw `mutex-lock!`, ZERO mutexes.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        :std/sync/concurrent
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/server/delimited-control/session-timeline-dag)
 
@@ -65,6 +65,16 @@
           (with-catch (lambda (_e) #f)
             (lambda () (when (file-exists? tmp) (delete-file tmp)))))))))
 
+(def (%store-record-key! store sid)
+  (let ((kb (with-catch (lambda (_e) #f) (lambda () (.@ store keys-box)))))
+    (when kb
+      (let cas ()
+        (let ((cur (:- (atomic-box-ref kb (memory-order acquire)) :list)))
+          (unless (member sid cur)
+            (let ((nxt (cons sid cur)))
+              (unless (eq? (atomic-box-compare-and-swap! kb cur nxt (memory-order acquire-release)) cur)
+                (cas)))))))))
+
 ;; Atomically persists the entire multi-branch session DAG wrapped in a
 ;; whole-DAG FNV-1a envelope seal (PID + wait-free atomic nonce `.tmp` -> rename).
 (def (timeline-save-disk! store session-id path)
@@ -73,12 +83,9 @@
           (not (string? path))
           (= (string-length path) 0))
     #f
-    (let* ((mtx (.@ store mtx))
-           (tbl (.@ store timelines-tbl))
-           (dag (with-owned-mutex-wait mtx
-                  (if (%store-closed? store)
-                    #f
-                    (hash-get tbl session-id)))))
+    (let* ((tbl (.@ store timelines-tbl))
+           (dag (and (not (%store-closed? store))
+                     (concurrent-table-ref tbl session-id #f))))
       (if (not dag)
         #f
         (let* ((act  (timeline-dag-active-branch dag))
@@ -148,18 +155,17 @@
                        (abrc       (timeline-dag-get-branch dag act)))
                   (if (and abrc (timeline-dag-valid? dag))
                     (let ((aent (cdr (assq 'entries abrc)))
-                          (mtx  (.@ store mtx))
                           (tbl  (.@ store timelines-tbl)))
-                      (let ((installed?
-                              (with-owned-mutex-wait mtx
-                                (if (%store-closed? store)
-                                  #f
-                                  (begin
-                                    (hash-put! tbl target-sid dag)
-                                    #t)))))
+                      (let ((installed? #f))
+                        (concurrent-table-update! tbl target-sid
+                          (lambda (existed? old)
+                            (if (%store-closed? store)
+                              (begin (set! installed? #f) (if existed? old #f))
+                              (begin (set! installed? #t) dag))))
                         (if (not installed?)
                           #f
                           (begin
+                            (%store-record-key! store target-sid)
                             (%store-bump-atomic! store 'head-rev)
                             (%store-bump-atomic! store 'commits)
                             (%store-bump-atomic! store 'disk-loads)
@@ -188,15 +194,15 @@
                   (if (timeline-entries-contiguous? entries)
                     (let ((dag `((active-branch . "main")
                                  (branches      . (("main" . ,(timeline-make-branch-rec "" 0 entries))))))
-                          (mtx (.@ store mtx))
                           (tbl (.@ store timelines-tbl)))
-                      (let ((installed?
-                              (with-owned-mutex-wait mtx
-                                (if (%store-closed? store)
-                                  #f
-                                  (begin
-                                    (hash-put! tbl target-sid dag)
-                                    #t)))))
+                      (let ((installed? #f))
+                        (concurrent-table-update! tbl target-sid
+                          (lambda (existed? old)
+                            (if (%store-closed? store)
+                              (begin (set! installed? #f) (if existed? old #f))
+                              (begin (set! installed? #t) dag))))
+                        (when installed?
+                          (%store-record-key! store target-sid))
                         (if (not installed?)
                           #f
                           (begin

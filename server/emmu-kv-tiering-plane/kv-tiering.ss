@@ -28,13 +28,12 @@
         :std/sync/atom
         :std/sync/channel
         :std/sync/completion
-        :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/server/http-plane/http-json
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-scope
         :tao3k/kontinuum/server/scheduler-plane/serve-types
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-slice-worker
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-offload)
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-slice-worker
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-offload)
 
 (export reset-kv-tiering-stats!
         configure-kv-dram-pool!

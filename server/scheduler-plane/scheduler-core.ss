@@ -39,10 +39,10 @@
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
         (only-in :tao3k/kontinuum/server/scheduler-plane/online-profile-tuner
                  preempt-low-priority-reqs-on-pressure!)
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-disk-store
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-tiering
-        :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
-        :tao3k/kontinuum/server/kv-tiering-plane/moe-strata-cache
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-disk-store
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-tiering
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/moe-strata-cache
         :tao3k/kontinuum/server/speculative-plane/self-spec-core
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
         :tao3k/kontinuum/server/speculative-plane/spec-batch
@@ -157,7 +157,7 @@
                       (when s.bctx    (c-kont-batch-advise-spec-ssm-ring-idle s.bctx    s.model 0))
                       (when s.bctx-pf (c-kont-batch-advise-spec-ssm-ring-idle s.bctx-pf s.model 0)))
                     (when moe-tbl
-                      (moe-strata-live-reclaim-idle! (:- moe-tbl moe-strata-table) s.model))
+                      (moe-strata-reclaim-idle! (:- moe-tbl moe-strata-table) s.model))
                     (set! reclaimed-since-active? #t)))
                 (let* ((step-t0-s (now-s))
                        (now-step-ms (inexact->exact (floor (* step-t0-s 1000.0))))
@@ -248,7 +248,7 @@
                                            (moe-pinned-ev (if (and moe-tbl (pair? active))
                                                             (begin
                                                               (set! moe-tick (fx+ moe-tick 1))
-                                                              (moe-strata-live-begin-wave!
+                                                              (moe-strata-begin-wave!
                                                                 (:- moe-tbl moe-strata-table) moe-tick))
                                                             #f))
                                            (moe-completed? #f))
@@ -403,7 +403,7 @@
                                         (set! moe-completed? #t)))))
                                 (lambda ()
                                   (when (and moe-tbl moe-pinned-ev)
-                                    (moe-strata-live-end-wave!
+                                    (moe-strata-end-wave!
                                       (:- moe-tbl moe-strata-table)
                                       (:- moe-pinned-ev :vector)
                                       (not moe-completed?))

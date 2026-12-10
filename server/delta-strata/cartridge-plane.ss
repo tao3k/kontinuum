@@ -20,7 +20,8 @@
 ;;;      `GET /v1/cartridges/telemetry` and `POST /v1/cartridges/compose`.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate with-completion-fifo-gate)
         :std/misc/ports
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops
                  u32->hex8 f32vector->hex-be hex-be->f32vector)
@@ -218,7 +219,7 @@
   (unless (and (fixnum? max-c) (fx>= max-c 1))
     (error "make-gdn-cartridge-bank: max-composed must be >= 1" max-c))
   (make-gdn-cartridge-bank-rec
-    (make-mutex 'gdn-cartridge-bank)
+    (make-completion-fifo-gate 'gdn-cartridge-bank)
     max-c
     (make-hash-table)
     (make-hash-table)
@@ -226,7 +227,7 @@
     (box 0) (box 0) (box 0) (box 0) (box 0)))
 
 (def (%with-bank-lock (b : gdn-cartridge-bank-rec) thunk)
-  (with-owned-mutex-wait (gdn-cartridge-bank-rec-mtx b) (thunk)))
+  (with-completion-fifo-gate (gdn-cartridge-bank-rec-mtx b) (thunk)))
 
 (def (%order-cache-key (dtag : :integer) (pseal : :string) (ids : :list)) => :string
   (let ((joined (let lp ((xs ids) (f? #t) (acc ""))

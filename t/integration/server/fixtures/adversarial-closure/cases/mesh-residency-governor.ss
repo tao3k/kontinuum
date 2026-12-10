@@ -15,7 +15,7 @@
         :tao3k/kontinuum/runtime/residency/mesh-residency-governor
         :tao3k/kontinuum/server/actor-protocol/triple-overlap-scheduler
         :tao3k/kontinuum/server/actor-protocol/single-flight-forest
-        :tao3k/kontinuum/server/kv-tiering-plane/lineage-pool)
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/lineage-pool)
 
 (export mesh-residency-governor-test)
 

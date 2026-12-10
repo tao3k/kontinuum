@@ -15,9 +15,11 @@
 ;;;
 ;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
 
-(import :std/sync/atomic
+(import :gerbil/runtime/thread
+        :std/sync/atomic
         :std/sync/completion
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate with-completion-fifo-gate)
         :std/sync/threads
         :std/actor
         :tao3k/kontinuum/runtime/continuation/control-sync-governor
@@ -87,14 +89,14 @@
 (defstruct pareto-kdt-table
   ((backend     : :string)
    (segments    : :vector)   ;; vector[N] of kdt-segment
-   (mu          : :mutex)    ;; serializes admit/switch-custody writes (0 TOCTOU)
+   (mu          : AtomicBox)    ;; serializes admit/switch-custody writes (0 TOCTOU)
    gen-word-box              ;; SRFI-230 atomic-fxbox: (custody:1 | segs:7 | gen:24)
    governor-peer)            ;; Peer | #f
   final: #t)
 
 (defrules %with-kdt-lock ()
   ((_ tbl body ...)
-   (with-owned-mutex-wait (pareto-kdt-table-mu tbl) body ...)))
+   (with-completion-fifo-gate (pareto-kdt-table-mu tbl) body ...)))
 
 (def (create-pareto-kdt-table (backend : :string) (init-segments : :vector)
                               (require-audit? : :boolean := #t)) => pareto-kdt-table
@@ -106,7 +108,7 @@
         (lp (fx+ i 1))))
     (make-pareto-kdt-table
       backend v
-      (make-mutex 'kont-pareto-kdt-table)
+      (make-completion-fifo-gate 'kont-pareto-kdt-table)
       (make-atomic-fxbox (kdt-pack-gen-word (if require-audit? 1 0) n 1))
       #f)))
 

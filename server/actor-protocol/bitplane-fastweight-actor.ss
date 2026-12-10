@@ -15,7 +15,8 @@
 ;;;   - Executes strict 4-step Drain-Before-Stop before closing the lease ledger
 ;;;     and owned child M-Cone supervisor.
 
-(import :std/actor
+(import :gerbil/runtime/thread
+        :std/actor
         :std/error
         :std/interface
         :std/sync/atomic

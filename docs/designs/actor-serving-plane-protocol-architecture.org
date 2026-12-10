@@ -24,7 +24,7 @@ request/egress/scheduler signaling boundary:
    `server/scheduler-plane/scheduler-ingress-admit.ss`,
    `server/scheduler-plane/serve-types.ss`,
    `server/actor-protocol/semantic-repair-actor.ss`,
-   `server/kv-tiering-plane/kv-tiering.ss`,
+   `server/emmu-kv-tiering-plane/kv-tiering.ss`,
    `server/epistemic-plane/multi-choice.ss`,
    `server/http-plane/kontinuum-serve.ss`, and
    `server/http-plane/metrics-routes.ss`: held `s.q-mutex` across idle and

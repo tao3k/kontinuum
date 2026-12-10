@@ -13,7 +13,8 @@
 ;;;     - 26 (`+op-idwr-full-step+`):    [64B header] -> [64B reply + M UTF-8 bytes piece]
 ;;;     - 27 (`+op-idwr-full-stream+`):  [64B header + turns_wire + strat] -> streaming frames
 
-(import :std/sync/mutex-guard
+(import (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 with-completion-fifo-gate)
         (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-ref-u32-le)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
@@ -135,7 +136,7 @@
             (displayln "[full-rt-worker] unknown slot=" slot (current-error-port))
             (write-subu8vector (%enc-frame +op-idwr-full-prefill+ seq 2 '(0)) 0 64 conn)
             (force-output conn))
-          (with-owned-mutex-wait (full-rt-worker-ctx-mu st)
+          (with-completion-fifo-gate (full-rt-worker-ctx-mu st)
             (let* ((t0 (%now-us))
                    (gguf (list-ref (cdr entry) 1)))
               (%ensure-slot-session-locked! host st slot gguf close-moe-fn)
@@ -165,7 +166,7 @@
         (write-subu8vector (%enc-frame +op-idwr-full-step+ seq 2 '(0)) 0 64 conn)
         (force-output conn))))
     (lambda ()
-      (with-owned-mutex-wait (full-rt-worker-ctx-mu st)
+      (with-completion-fifo-gate (full-rt-worker-ctx-mu st)
         (full-rt-worker-drain-evict-locked! st)
         (let ((rt (full-rt-worker-ctx-rt st)))
           (if (or (not rt) (not (residency-wave-budget-admit-gpu-wave? (residency-wave-guard-snapshot-budget))))
@@ -229,7 +230,7 @@
           (begin
             (write-subu8vector (%enc-frame +op-idwr-full-stream+ seq 2 '(0)) 0 64 conn)
             (force-output conn))
-          (with-owned-mutex-wait (full-rt-worker-ctx-mu st)
+          (with-completion-fifo-gate (full-rt-worker-ctx-mu st)
             (let* ((t0 (%now-us))
                    (gguf (list-ref (cdr entry) 1)))
               (%ensure-slot-session-locked! host st slot gguf close-moe-fn)

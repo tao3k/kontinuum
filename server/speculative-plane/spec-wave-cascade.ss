@@ -18,7 +18,6 @@
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
         :std/sync/atomic
-        :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/decode/speculative-draft-engine
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/std/algorithms/lineage-pool
@@ -39,9 +38,6 @@
         spec-cascade-propose-wave-smp!)
 
 (def *live-smt-slot*       (create-spec-lease-slot 'kont-live-smt))
-(def *commit-trace-mu*     (make-mutex 'kont-smt-commit-buf))
-(def *commit-trace-u32*    (make-u32vector 20 0))
-(def *cascade-slab-pool-mu* (make-mutex 'kont-cascade-slab-pool))
 (def *cascade-slab-pool-box* (make-atomic-box #f))
 (def *spec-memo-hits* (make-atomic-fxbox 0))
 (def *spec-chained-waves* (make-atomic-fxbox 0))
@@ -72,15 +68,11 @@
   (let ((cur (atomic-box-ref *cascade-slab-pool-box* (memory-order acquire))))
     (if (worker-slab-pool? cur)
       (:- cur worker-slab-pool)
-      (:-
-        (with-owned-mutex-wait *cascade-slab-pool-mu*
-          (let ((cur2 (atomic-box-ref *cascade-slab-pool-box* (memory-order acquire))))
-            (if (worker-slab-pool? cur2)
-              cur2
-              (let ((np (create-worker-slab-pool)))
-                (atomic-box-set! *cascade-slab-pool-box* np (memory-order release))
-                np))))
-        worker-slab-pool))))
+      (let* ((np   (create-worker-slab-pool))
+             (prev (atomic-box-compare-and-swap! *cascade-slab-pool-box* #f np (memory-order acquire-release))))
+        (if (eq? prev #f)
+          np
+          (:- prev worker-slab-pool))))))
 
 (def (ensure-live-spec-memo-index!) => spec-memo-index
   (:- (spec-lease-slot-ensure-ref! *live-smt-slot* %open-live-smt-index! %close-live-smt-index!)
@@ -112,7 +104,7 @@
                   (lp (fx+ k 1)))))))))))
 
 ;; Record committed suffix of `(hist[0..hlen-1])` into borrow-fenced memo-tree
-;; using a dedicated serialized commit buffer (zero contention on worker slab 0).
+;; using a lock-free per-call commit scratch buffer (zero mutexes, zero contention).
 (def (spec-cascade-record-committed! (model-digest : :integer)
                                      (quant-mode : :fixnum)
                                      (hist : :s32vector)
@@ -125,19 +117,18 @@
         %open-live-smt-index!
         %close-live-smt-index!
         (lambda (idx)
-          (with-owned-mutex-wait *commit-trace-mu*
-            (let* ((trace-u32 *commit-trace-u32*)
-                   (take (fxmin hlen 20))
-                   (off (fx- hlen take)))
-              (let lp ((i 0 :- :fixnum)) => :boolean
-                (if (fx>= i take)
-                  (spec-memo-record! (:- idx spec-memo-index) model-digest quant-mode 1 1 trace-u32 take)
-                  (let ((tk (s32vector-ref hist (fx+ off i))))
-                    (if (fx< tk 0)
-                      #f
-                      (begin
-                        (u32vector-set! trace-u32 i tk)
-                        (lp (fx+ i 1))))))))))
+          (let* ((take (fxmin hlen 20))
+                 (trace-u32 (make-u32vector take 0))
+                 (off (fx- hlen take)))
+            (let lp ((i 0 :- :fixnum)) => :boolean
+              (if (fx>= i take)
+                (spec-memo-record! (:- idx spec-memo-index) model-digest quant-mode 1 1 trace-u32 take)
+                (let ((tk (s32vector-ref hist (fx+ off i))))
+                  (if (fx< tk 0)
+                    #f
+                    (begin
+                      (u32vector-set! trace-u32 i tk)
+                      (lp (fx+ i 1)))))))))
         (lambda () #f))
       :boolean)))
 

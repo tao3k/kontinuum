@@ -2,14 +2,14 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-;;; Pure-Scheme Unit Tests for `server/kv-tiering-plane/kv-scope.ss`:
+;;; Pure-Scheme Unit Tests for `server/emmu-kv-tiering-plane/kv-scope.ss`:
 ;;;   - Opaque gateway-supplied 4-tuple KV prefix isolation
 ;;;     `(domain, principal, restriction_digest, producer_key)`
 ;;;   - Cross-domain, cross-principal, restriction-mismatch, and producer-drift
 ;;;     KV cache reuse rejection with atomic `/metrics` accounting.
 
 (import :std/test
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-scope)
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-scope)
 
 (export kv-scope-test)
 

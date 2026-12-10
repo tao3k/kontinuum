@@ -13,9 +13,11 @@
 ;;;
 ;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
 
-(import :std/sync/atomic
+(import :gerbil/runtime/thread
+        :std/sync/atomic
         :std/sync/completion
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate with-completion-fifo-gate)
         :std/sync/threads
         :std/actor
         :tao3k/kontinuum/server/continuation-plane/effect-handlers)
@@ -66,7 +68,7 @@
 (def *ds-slot-flips*        (make-atomic-fxbox 0))
 (def *ds-aborted-unwinds*   (make-atomic-fxbox 0))
 (def *ds-default-timeout-s* 120.0)
-(def *ds-default-pipe-mu*   (make-mutex 'dual-slot-default-pipe))
+(def *ds-default-pipe-mu*   (make-completion-fifo-gate 'dual-slot-default-pipe))
 
 ;; Disjoint Double-Buffered Slot Pipeline (ZERO hot-path mutexes — 100% SRFI-230 atomics!)
 (defstruct dual-slot-pipeline
@@ -419,7 +421,7 @@
 ;;; ── Live HTTP Scheduler Zero-Hop SRFI-230 Dual-Slot Custody Hooks (ADR-0071 Step 1) ──
 
 (def (ensure-default-dual-slot-pipeline!) => dual-slot-pipeline
-  (:- (with-owned-mutex-wait *ds-default-pipe-mu*
+  (:- (with-completion-fifo-gate *ds-default-pipe-mu*
         (or *ds-default-pipe*
             (let ((np (create-dual-slot-pipeline)))
               (set! *ds-default-pipe* np)
@@ -427,7 +429,7 @@
       dual-slot-pipeline))
 
 (def (shutdown-default-dual-slot-pipeline!) => :void
-  (let ((p (with-owned-mutex-wait *ds-default-pipe-mu*
+  (let ((p (with-completion-fifo-gate *ds-default-pipe-mu*
              (let ((cur *ds-default-pipe*))
                (set! *ds-default-pipe* #f)
                cur))))

@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/server/kv-tiering-plane/memory-governor-policy
+;;; Namespace: :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor-policy
 ;;; Feature:   Atomic immutable unified-memory policy snapshots, lock-free CAS
 ;;;            monotonic-max credit tracking, antitone pressure-to-thermal TDP
 ;;;            coupling into `lowmem-energy-store`, exact-once shutdown fence,
@@ -11,7 +11,6 @@
 ;;; Strictly ZERO C/FFI imports, ZERO `Any`, ZERO unlocked mutable boxes.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
         (only-in :clan/poo/object .def .o .@)
         (only-in :clan/poo/mop .defmethod prototype)
         :tao3k/kontinuum/std/contracts/objects
@@ -62,7 +61,6 @@
   %gov-probe-chunks-saved
   %gov-zero-syscall-skips
   %gov-thermal-throttles
-  %gov-policy-mu
   pressure-code->string
   gov-policy-evaluate-pressure-level
   gov-policy-budget-mb
@@ -135,8 +133,7 @@
 (def (%default-policy-snapshot)
   (make-sanitized-memory-policy-snapshot 0 80 92 98 250 #t 0 0 1))
 
-;; Single atomic-box publishing immutable memory policy snapshots (zero torn reads).
-(def %gov-policy-mu          (make-mutex 'memory-governor-policy))
+;; Single atomic-box publishing immutable memory policy snapshots via lock-free CAS (0 mutexes).
 (def %gov-policy-snap-box    (make-atomic-box (%default-policy-snapshot)))
 (def %gov-closed-b           (make-atomic-fxbox 0))
 (def %gov-lowmem-store-box   (make-atomic-box #f))
@@ -244,7 +241,7 @@
   (atomic-box-set! %gov-test-probe-box (if (procedure? fn) fn #f) (memory-order release))
   (void))
 
-;; Serialized atomic snapshot publish; resets probe throttle when watermarks or budget shift.
+;; Lock-free CAS atomic snapshot publish; resets probe throttle when watermarks or budget shift.
 (def (memory-governor-publish-snapshot!
        (budget-mb : :fixnum)
        (raw-soft : :fixnum)
@@ -256,60 +253,65 @@
        (keep-floor? : :boolean := #t)) => memory-envelope-snapshot
   (if (memory-governor-closed?)
     (memory-governor-policy-snapshot)
-    (:- (with-owned-mutex-wait %gov-policy-mu
-          (let* ((old (memory-governor-policy-snapshot))
-                 (old-rc (:- (memory-envelope-snapshot-rolling-cold-layers old) :fixnum))
-                 (afloor (cond
-                           ((or (not keep-floor?) (fx<= budget-mb 0)) 0)
-                           ((fx< rolling-cold old-rc) (fxmax 0 rolling-cold))
-                           (else (:- (memory-envelope-snapshot-analytic-floor old) :fixnum))))
-                 (next (make-sanitized-memory-policy-snapshot
-                         budget-mb raw-soft raw-hard raw-crit raw-probe-ms
-                         preempt-hard? rolling-cold afloor
-                         (fx+ (:- (memory-envelope-snapshot-policy-epoch old) :fixnum) 1)))
-                 (new-rc (:- (memory-envelope-snapshot-rolling-cold-layers next) :fixnum)))
-            (atomic-box-set! %gov-policy-snap-box next (memory-order release))
-            (when (or (fx<= new-rc 0) (fx< new-rc old-rc))
-              (atomic-fxbox-set! %gov-reclaim-cold 0 (memory-order release)))
-            (when (or (not (fx= (:- (memory-envelope-snapshot-budget-mb next) :fixnum)
-                                (:- (memory-envelope-snapshot-budget-mb old) :fixnum)))
-                      (not (fx= (:- (memory-envelope-snapshot-soft-pct next) :fixnum)
-                                (:- (memory-envelope-snapshot-soft-pct old) :fixnum)))
-                      (not (fx= (:- (memory-envelope-snapshot-hard-pct next) :fixnum)
-                                (:- (memory-envelope-snapshot-hard-pct old) :fixnum)))
-                      (not (fx= (:- (memory-envelope-snapshot-crit-pct next) :fixnum)
-                                (:- (memory-envelope-snapshot-crit-pct old) :fixnum)))
-                      (not (fx= (:- (memory-envelope-snapshot-rolling-cold-layers next) :fixnum)
-                                (:- (memory-envelope-snapshot-rolling-cold-layers old) :fixnum))))
-              (atomic-fxbox-set! %gov-last-probe-ms-box 0 (memory-order release)))
-            next))
-        memory-envelope-snapshot)))
+    (:-
+      (let cas ()
+        (let* ((old (memory-governor-policy-snapshot))
+               (old-rc (:- (memory-envelope-snapshot-rolling-cold-layers old) :fixnum))
+               (afloor (cond
+                         ((or (not keep-floor?) (fx<= budget-mb 0)) 0)
+                         ((fx< rolling-cold old-rc) (fxmax 0 rolling-cold))
+                         (else (:- (memory-envelope-snapshot-analytic-floor old) :fixnum))))
+               (next (make-sanitized-memory-policy-snapshot
+                       budget-mb raw-soft raw-hard raw-crit raw-probe-ms
+                       preempt-hard? rolling-cold afloor
+                       (fx+ (:- (memory-envelope-snapshot-policy-epoch old) :fixnum) 1)))
+               (new-rc (:- (memory-envelope-snapshot-rolling-cold-layers next) :fixnum)))
+          (if (eq? (atomic-box-compare-and-swap! %gov-policy-snap-box old next (memory-order acquire-release)) old)
+            (begin
+              (when (or (fx<= new-rc 0) (fx< new-rc old-rc))
+                (atomic-fxbox-set! %gov-reclaim-cold 0 (memory-order release)))
+              (when (or (not (fx= (:- (memory-envelope-snapshot-budget-mb next) :fixnum)
+                                  (:- (memory-envelope-snapshot-budget-mb old) :fixnum)))
+                        (not (fx= (:- (memory-envelope-snapshot-soft-pct next) :fixnum)
+                                  (:- (memory-envelope-snapshot-soft-pct old) :fixnum)))
+                        (not (fx= (:- (memory-envelope-snapshot-hard-pct next) :fixnum)
+                                  (:- (memory-envelope-snapshot-hard-pct old) :fixnum)))
+                        (not (fx= (:- (memory-envelope-snapshot-crit-pct next) :fixnum)
+                                  (:- (memory-envelope-snapshot-crit-pct old) :fixnum)))
+                        (not (fx= (:- (memory-envelope-snapshot-rolling-cold-layers next) :fixnum)
+                                  (:- (memory-envelope-snapshot-rolling-cold-layers old) :fixnum))))
+                (atomic-fxbox-set! %gov-last-probe-ms-box 0 (memory-order release)))
+              next)
+            (cas))))
+      memory-envelope-snapshot)))
 
-;; Monotonically raise analytic rolling-cold floor inside the immutable snapshot.
+;; Monotonically raise analytic rolling-cold floor via lock-free CAS on `%gov-policy-snap-box`.
 (def (memory-governor-raise-rolling-floor! (auto-rc : :fixnum)) => :fixnum
   (if (or (memory-governor-closed?) (fx<= auto-rc 0))
     (gov-policy-rolling-cold-layers)
-    (:- (with-owned-mutex-wait %gov-policy-mu
-          (let* ((old (memory-governor-policy-snapshot))
-                 (cur-rc (:- (memory-envelope-snapshot-rolling-cold-layers old) :fixnum)))
-            (if (fx<= auto-rc cur-rc)
-              cur-rc
-              (let ((next (make-sanitized-memory-policy-snapshot
-                            (:- (memory-envelope-snapshot-budget-mb old) :fixnum)
-                            (:- (memory-envelope-snapshot-soft-pct old) :fixnum)
-                            (:- (memory-envelope-snapshot-hard-pct old) :fixnum)
-                            (:- (memory-envelope-snapshot-crit-pct old) :fixnum)
-                            (:- (memory-envelope-snapshot-probe-ms old) :fixnum)
-                            (:- (memory-envelope-snapshot-preempt-hard? old) :boolean)
-                            auto-rc
-                            auto-rc
-                            (fx+ (:- (memory-envelope-snapshot-policy-epoch old) :fixnum) 1))))
-                (atomic-box-set! %gov-policy-snap-box next (memory-order release))
-                auto-rc))))
-        :fixnum)))
+    (:-
+      (let cas ()
+        (let* ((old (memory-governor-policy-snapshot))
+               (cur-rc (:- (memory-envelope-snapshot-rolling-cold-layers old) :fixnum)))
+          (if (fx<= auto-rc cur-rc)
+            cur-rc
+            (let ((next (make-sanitized-memory-policy-snapshot
+                          (:- (memory-envelope-snapshot-budget-mb old) :fixnum)
+                          (:- (memory-envelope-snapshot-soft-pct old) :fixnum)
+                          (:- (memory-envelope-snapshot-hard-pct old) :fixnum)
+                          (:- (memory-envelope-snapshot-crit-pct old) :fixnum)
+                          (:- (memory-envelope-snapshot-probe-ms old) :fixnum)
+                          (:- (memory-envelope-snapshot-preempt-hard? old) :boolean)
+                          auto-rc
+                          auto-rc
+                          (fx+ (:- (memory-envelope-snapshot-policy-epoch old) :fixnum) 1))))
+              (if (eq? (atomic-box-compare-and-swap! %gov-policy-snap-box old next (memory-order acquire-release)) old)
+                auto-rc
+                (cas))))))
+      :fixnum)))
 
 (def (memory-governor-reset-policy-state!) => :void
-  (with-owned-mutex-wait %gov-policy-mu
+  (begin
     (atomic-fxbox-set! %gov-closed-b 0 (memory-order release))
     (atomic-box-set! %gov-policy-snap-box (%default-policy-snapshot) (memory-order release))
     (atomic-box-set! %gov-test-probe-box #f (memory-order release))

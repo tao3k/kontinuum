@@ -10,7 +10,7 @@
   `runtime/emmu-kv/offheap-tcp-lane.ss`) and Native Serving-Plane Actor
   Pipelines (`server/scheduler-plane/dual-slot-pipeline.ss`,
   `server/scheduler-plane/pareto-kdt-governor.ss`,
-  `server/kv-tiering-plane/moe-strata-cache.ss`,
+  `server/emmu-kv-tiering-plane/moe-strata-cache.ss`,
   `server/speculative-plane/self-spec.ss`), mechanized on `tao3k/lean-poo`
   (`v4.34.0`).
 

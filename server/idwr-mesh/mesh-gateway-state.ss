@@ -87,7 +87,8 @@
 (import (only-in :clan/poo/object .def .@)
         :std/sync/atomic
         :std/sync/completion
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/runtime/config/dynamic-config
                  dynamic-config-runtime?
                  dynamic-config-active-gen)
@@ -179,7 +180,7 @@
       (make-atomic-fxbox 0)
       (make-atomic-fxbox 0)
       (make-atomic-box snap)
-      (make-mutex 'mesh-gateway-stats-publish)
+      (make-completion-fifo-gate 'mesh-gateway-stats-publish)
       (make-atomic-box #f)
       legacy-vec)))
 
@@ -453,7 +454,7 @@
 (def (mesh-gateway-with-gpu-lock gw thunk)
   (let* ((mtx  (.@ gw gpu-mutex))
          (ctrl (.@ gw ctrl)))
-    (with-owned-mutex-wait mtx
+    (with-completion-fifo-gate mtx
       (atomic-fxbox-fetch-add! (mesh-gateway-ctrl-gpu-lock-acquires-ab ctrl) 1)
       (atomic-fxbox-fetch-add! (mesh-gateway-ctrl-gpu-lock-inflight-ab ctrl) 1)
       (with-exception-catcher
@@ -496,7 +497,7 @@
 (def (mesh-gateway-record-inference-stats!
        ctrl model-id-or-flag nemit early-exit? escalated?
        phys mtl hr resm anon-delta nan-delta neon-used? endo-us)
-  (with-owned-mutex-wait (mesh-gateway-ctrl-stats-publish-mtx ctrl)
+  (with-completion-fifo-gate (mesh-gateway-ctrl-stats-publish-mtx ctrl)
     (let* ((old    (atomic-box-ref (mesh-gateway-ctrl-stats-snap-ab ctrl)))
            (mid    (cond
                     ((string? model-id-or-flag) model-id-or-flag)

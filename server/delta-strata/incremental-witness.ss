@@ -24,7 +24,8 @@
 ;;;   3. `dispatch-policy-incremental-proof-route`: composable read-only IoC HTTP route
 ;;;      `POST /v1/timelines/diff-snapshots`.
 
-(import :std/sync/mutex-guard
+(import (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate with-completion-fifo-gate)
         :std/algorithm/graph
         :std/algorithm/witness
         :std/misc/ports
@@ -56,7 +57,7 @@
   (unless (and (fixnum? max-e) (fx>= max-e 1))
     (error "make-snapshot-audit-cache: max-entries must be >= 1" max-e))
   (make-snapshot-audit-cache-rec
-    (make-mutex 'snapshot-audit-cache)
+    (make-completion-fifo-gate 'snapshot-audit-cache)
     max-e
     (make-hash-table)
     (box '())
@@ -65,7 +66,7 @@
     (box 0)))
 
 (def (%with-cache-lock (c : snapshot-audit-cache-rec) thunk)
-  (with-owned-mutex-wait (snapshot-audit-cache-rec-mtx c) (thunk)))
+  (with-completion-fifo-gate (snapshot-audit-cache-rec-mtx c) (thunk)))
 
 (def (snapshot-audit-cache-stats (c : snapshot-audit-cache-rec))
   (%with-cache-lock c

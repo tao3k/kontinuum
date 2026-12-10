@@ -11,11 +11,12 @@
         :std/os/device
         :std/sync/atomic
         :std/sync/completion
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 with-completion-fifo-gate)
         :std/time/timeout
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/server/http-plane/http-json
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-scope
         :tao3k/kontinuum/server/scheduler-plane/serve-types-records)
 
 (export (import: :tao3k/kontinuum/server/scheduler-plane/serve-types-records)
@@ -359,7 +360,7 @@
   (using (s st :- server-state)
     (when (pair? sids)
       (let ((done (make-completion 'kont-reclaim-done)))
-        (with-owned-mutex-wait s.q-mutex
+        (with-completion-fifo-gate s.q-mutex
           (set! s.pending-session-releases (append s.pending-session-releases sids))
           (set! s.pending-release-waiters (cons done s.pending-release-waiters))
           (atomic-fxbox-set! s.sweep-needed? 1 (memory-order release)))

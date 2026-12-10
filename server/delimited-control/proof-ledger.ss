@@ -24,7 +24,7 @@
         :std/algorithm/scc
         :std/algorithm/witness
         :std/sync/atomic
-        :std/sync/mutex-guard
+        :std/sync/concurrent
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
         :tao3k/kontinuum/server/delimited-control/session-timeline
@@ -433,22 +433,37 @@
   engine-id:  'proof-oracle-cache
   role:       'content-addressed-formal-proof-cache
   tbl:        #f
+  keys-box:   #f
   mtx:        #f
   hits-box:   #f
   misses-box: #f)
 
+(def (%proof-cache-record-key! keys-box key)
+  (let cas ()
+    (let ((cur (:- (atomic-box-ref keys-box (memory-order acquire)) :list)))
+      (unless (member key cur)
+        (let ((nxt (cons key cur)))
+          (unless (eq? (atomic-box-compare-and-swap! keys-box cur nxt (memory-order acquire-release)) cur)
+            (cas)))))))
+
 (def (make-proof-oracle-cache)
-  (.o (:: @ ProofOracleCache.)
-    tbl:        (make-hash-table)
-    mtx:        (make-mutex 'kont-proof-oracle-cache)
-    hits-box:   (box 0)
-    misses-box: (box 0)))
+  (let ((c (.o (:: @ ProofOracleCache.)
+             tbl:        (make-concurrent-table 64 equal? equal?-hash)
+             keys-box:   (make-atomic-box '())
+             mtx:        #f
+             hits-box:   (make-atomic-fxbox 0)
+             misses-box: (make-atomic-fxbox 0))))
+    (.@ c tbl)
+    (.@ c keys-box)
+    (.@ c mtx)
+    (.@ c hits-box)
+    (.@ c misses-box)
+    c))
 
 (def (proof-cache-stats cache)
-  (with-owned-mutex-wait (.@ cache mtx)
-    `((hits    . ,(unbox (.@ cache hits-box)))
-      (misses  . ,(unbox (.@ cache misses-box)))
-      (entries . ,(hash-length (.@ cache tbl))))))
+  `((hits    . ,(atomic-fxbox-ref (.@ cache hits-box) (memory-order acquire)))
+    (misses  . ,(atomic-fxbox-ref (.@ cache misses-box) (memory-order acquire)))
+    (entries . ,(concurrent-table-size (.@ cache tbl)))))
 
 (def (%derive-cert-from-verdict verdict)
   (let* ((ok? (and (pair? verdict) (let ((p (assq 'passed verdict))) (and p (cdr p)))))
@@ -471,14 +486,12 @@
            (ple  (cdr (assq 'total-ple-lookups res)))
            (nan  (cdr (assq 'total-nan-inf res)))
            (key  (list oracle-tag min-ple-required slot toks ple nan))
-           (mtx  (.@ cache mtx))
            (tbl  (.@ cache tbl))
            (hit  (and (not bypass-cache?)
-                      (with-owned-mutex-wait mtx
-                        (let ((v (hash-get tbl key)))
-                          (when v
-                            (set-box! (.@ cache hits-box) (+ (unbox (.@ cache hits-box)) 1)))
-                          v)))))
+                      (let ((v (concurrent-table-ref tbl key #f)))
+                        (when v
+                          (atomic-fxbox-fetch-add! (.@ cache hits-box) 1 (memory-order relaxed)))
+                        v))))
       (if hit
         `((passed         . ,(cdr (assq 'passed hit)))
           (subprocess     . #f)
@@ -495,10 +508,10 @@
                (rec  `((passed     . ,ok?)
                        (oracle-bin . ,obin)
                        (proof-cert . ,cert))))
-          (with-owned-mutex-wait mtx
-            (set-box! (.@ cache misses-box) (+ (unbox (.@ cache misses-box)) 1))
-            (unless bypass-cache?
-              (hash-put! tbl key rec)))
+          (atomic-fxbox-fetch-add! (.@ cache misses-box) 1 (memory-order relaxed))
+          (unless bypass-cache?
+            (concurrent-table-set! tbl key rec)
+            (%proof-cache-record-key! (.@ cache keys-box) key))
           (if (pair? raw)
             (append raw `((cache-hit . #f) (proof-cert . ,cert)))
             `((passed . ,ok?) (subprocess . #f) (sysml-subprocs . 0) (cbmc-subprocs . 0)
@@ -526,19 +539,22 @@
 (def (proof-cache-save-disk! cache path)
   ;; Atomically persists all content-addressed proof verdicts with per-entry AND
   ;; whole-ledger FNV-1a cryptographic seals (PID + lock-free atomic seq `.tmp -> rename-file`).
-  (let* ((mtx (.@ cache mtx))
-         (tbl (.@ cache tbl))
+  (let* ((tbl  (.@ cache tbl))
+         (keys (:- (atomic-box-ref (.@ cache keys-box) (memory-order acquire)) :list))
          (rows
-           (with-owned-mutex-wait mtx
-             (map (lambda (k)
-                    (let* ((rec  (hash-get tbl k))
-                           (ok?  (cdr (assq 'passed rec)))
-                           (obin (cdr (assq 'oracle-bin rec)))
-                           (cert (cdr (assq 'proof-cert rec)))
-                           (body (list k ok? obin cert))
-                           (esl  (%sexp-seal body)))
-                      (list body esl)))
-                  (hash-keys tbl)))))
+           (let lp ((ks keys) (acc '()))
+             (if (null? ks)
+               (reverse acc)
+               (let* ((k   (car ks))
+                      (rec (concurrent-table-ref tbl k #f)))
+                 (if rec
+                   (let* ((ok?  (cdr (assq 'passed rec)))
+                          (obin (cdr (assq 'oracle-bin rec)))
+                          (cert (cdr (assq 'proof-cert rec)))
+                          (body (list k ok? obin cert))
+                          (esl  (%sexp-seal body)))
+                     (lp (cdr ks) (cons (list body esl) acc)))
+                   (lp (cdr ks) acc)))))))
     (if (or (null? rows) (not (string? path)) (= (string-length path) 0))
       #f
       (let* ((payload (list 'kont-idwr-proof-ledger-v1 rows))
@@ -599,17 +615,18 @@
                              rows)))
                 (if (not ok?)
                   #f
-                  (let ((mtx (.@ cache mtx))
-                        (tbl (.@ cache tbl)))
-                    (with-owned-mutex-wait mtx
-                      (for-each
-                        (lambda (r)
-                          (let ((b (car r)))
-                            (hash-put! tbl (list-ref b 0)
-                              `((passed     . ,(list-ref b 1))
-                                (oracle-bin . ,(list-ref b 2))
-                                (proof-cert . ,(list-ref b 3))))))
-                        rows))
+                  (let ((tbl (.@ cache tbl))
+                        (kb  (.@ cache keys-box)))
+                    (for-each
+                      (lambda (r)
+                        (let* ((b (car r))
+                               (k (list-ref b 0)))
+                          (concurrent-table-set! tbl k
+                            `((passed     . ,(list-ref b 1))
+                              (oracle-bin . ,(list-ref b 2))
+                              (proof-cert . ,(list-ref b 3))))
+                          (%proof-cache-record-key! kb k)))
+                      rows)
                     `((loaded         . #t)
                       (seal-verified  . #t)
                       (entries-loaded . ,(length rows))

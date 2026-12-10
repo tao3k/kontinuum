@@ -14,7 +14,8 @@
 
 (import :std/sync/atomic
         :std/sync/concurrent
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .def .o .mix .ref .slot? .call)
         (only-in :clan/poo/mop .defmethod)
         (only-in :tao3k/kontinuum/std/contracts/protocols policy-append)
@@ -89,8 +90,8 @@
 (defstruct %server-credit-state
   ((ledger           : credit-ledger)
    (frame-bank       : frame-quantum-bank)
-   (admit-mu         : :mutex)    ;; RT-37a: serializes deduplicated lease table insert/delete
-   (vsync-mu         : :mutex)    ;; RT-37b: serializes frame-quantum-bank mutations & reads
+   (admit-mu         : AtomicBox) ;; RT-37a: serializes deduplicated lease table insert/delete
+   (vsync-mu         : AtomicBox) ;; RT-37b: serializes frame-quantum-bank mutations & reads
    (req-leases-ct    : :object)   ;; ConcurrentTable[req-id -> credit-lease]
    (parked-leases-ct : :object)   ;; ConcurrentTable[cont-id -> credit-lease]
    (stat-slab        : :object))  ;; Compiled 128B `still` `lease-stat-slot` (`Std.Lease`)
@@ -121,8 +122,8 @@
             (make-%server-credit-state
               lg
               (frame-quantum-bank-create)
-              (make-mutex 'server-credit-admit)
-              (make-mutex 'server-credit-vsync)
+              (make-completion-fifo-gate 'server-credit-admit)
+              (make-completion-fifo-gate 'server-credit-vsync)
               (make-concurrent-table 128 equal? equal?-hash)
               (new-eq-concurrent-table 128)
               (make-lease-stat-slot)))))
@@ -159,7 +160,7 @@
   (using (r req :- gen-req)
     (let ((cs (%get-credit-state st)))
       (using (c cs :- %server-credit-state)
-        (with-owned-mutex-wait c.admit-mu
+        (with-completion-fifo-gate c.admit-mu
           (if (concurrent-table-ref c.req-leases-ct r.id #f)
             (values #t '())
             ;; RT-164: Fail closed before debiting 4D stock or hibernating parked
@@ -194,7 +195,7 @@
     (if (not (%server-credit-state? raw))
       #f
       (using (c (:- raw %server-credit-state) :- %server-credit-state)
-        (let ((ls (with-owned-mutex-wait c.admit-mu
+        (let ((ls (with-completion-fifo-gate c.admit-mu
                     (let ((cur (concurrent-table-ref c.req-leases-ct req-id #f)))
                       (when (credit-lease? cur)
                         (concurrent-table-delete! c.req-leases-ct req-id))
@@ -216,7 +217,7 @@
                                      descriptor: (desc #f))
   (let ((cs (%get-credit-state st)))
     (using (c cs :- %server-credit-state)
-      (with-owned-mutex-wait c.admit-mu
+      (with-completion-fifo-gate c.admit-mu
         (let ((existing (and (fx>= cont-id 0)
                              (concurrent-table-ref c.parked-leases-ct cont-id #f))))
           (if (credit-lease? existing)
@@ -235,7 +236,7 @@
     (if (not (%server-credit-state? raw))
       #f
       (using (c (:- raw %server-credit-state) :- %server-credit-state)
-        (let ((ls (with-owned-mutex-wait c.admit-mu
+        (let ((ls (with-completion-fifo-gate c.admit-mu
                     (let ((cur (concurrent-table-ref c.parked-leases-ct cont-id #f)))
                       (when (credit-lease? cur)
                         (concurrent-table-delete! c.parked-leases-ct cont-id))
@@ -465,7 +466,7 @@
 (def (server-vsync-admit-fg! (st : server-state) (requested-us : :fixnum)) => :fixnum
   (let ((cs (%get-credit-state st)))
     (using (c cs :- %server-credit-state)
-      (with-owned-mutex-wait c.vsync-mu
+      (with-completion-fifo-gate c.vsync-mu
         (frame-bank-admit-fg! c.frame-bank requested-us)))))
 
 (def (server-vsync-admit-bg! (st : server-state)
@@ -474,7 +475,7 @@
                              (host-pressure : :fixnum)) => :fixnum
   (let ((cs (%get-credit-state st)))
     (using (c cs :- %server-credit-state)
-      (:- (with-owned-mutex-wait c.vsync-mu
+      (:- (with-completion-fifo-gate c.vsync-mu
             (let-values (((adm? plvl madm?) (slice-residency-live-state)))
               (let ((eff-p (fxmax (fxmax 0 host-pressure) plvl))
                     (fg-w  (fxmax 0 fg-waiting)))
@@ -495,14 +496,14 @@
                                 (host-pressure 0)) => :void
   (let ((cs (%get-credit-state st)))
     (using (c cs :- %server-credit-state)
-      (with-owned-mutex-wait c.vsync-mu
+      (with-completion-fifo-gate c.vsync-mu
         (frame-bank-reset-tick! c.frame-bank fg-waiting host-pressure))))
   (void))
 
 (def (server-vsync-metrics (st : server-state))
   (let ((cs (%get-credit-state st)))
     (using (c cs :- %server-credit-state)
-      (with-owned-mutex-wait c.vsync-mu
+      (with-completion-fifo-gate c.vsync-mu
         (let* ((fb c.frame-bank)
                (fg (frame-quantum-bank-fg-used-us fb))
                (bg (frame-quantum-bank-bg-used-us fb))

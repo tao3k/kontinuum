@@ -36,7 +36,8 @@
 
 (import (only-in :clan/poo/object .@)
         :std/sync/atomic
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/server/idwr-mesh/packstore-ratelimit-audit
         :tao3k/kontinuum/server/idwr-mesh/paged-multiturn-bank
         :tao3k/kontinuum/server/idwr-mesh/standard-serving-codec)
@@ -68,7 +69,7 @@
    fifo-tail-box)
   final: #t)
 
-(def %lc-state-mu (make-mutex 'standard-serving-lc-state))
+(def %lc-state-mu (make-completion-fifo-gate 'standard-serving-lc-state))
 (def %lc-state-tbl (make-hash-table-eq))
 (def %lc-state-fifo-head (box '()))
 (def %lc-state-fifo-tail (box '()))
@@ -103,7 +104,7 @@
      (else +standard-sleep-level-one+))))
 
 (def (%state-for-lc lc)
-  (with-owned-mutex-wait %lc-state-mu
+  (with-completion-fifo-gate %lc-state-mu
     (or (hash-get %lc-state-tbl lc)
         (let* ((store (unbox (.@ lc responses-store-box)))
                (st (make-standard-protocol-state
@@ -151,7 +152,7 @@
 (def (standard-protocol-admin-authorized? gw auth) => :boolean
   (let* ((lc  (.@ gw lifecycle))
          (mtx (.@ lc mtx))
-         (pol-active? (with-owned-mutex-wait mtx
+         (pol-active? (with-completion-fifo-gate mtx
                         (and (unbox (.@ lc auth-policy-box)) #t)))
          (is-admin?   (and (standard-alist-ref auth 'is-admin #f) #t)))
     (or (not pol-active?) is-admin?)))
@@ -166,7 +167,7 @@
       (let* ((lc  (.@ gw lifecycle))
              (st  (%state-for-lc lc))
              (mtx (.@ lc mtx))
-             (res (with-owned-mutex-wait mtx
+             (res (with-completion-fifo-gate mtx
                     (let* ((tbl (unbox (.@ lc tenant-inflight-box)))
                            (cur (or (hash-get tbl tok) 0)))
                       (if (fx>= cur cap)
@@ -203,7 +204,7 @@
             #f
             (let* ((lc  (.@ gw lifecycle))
                    (mtx (.@ lc mtx)))
-              (with-owned-mutex-wait mtx
+              (with-completion-fifo-gate mtx
                 (let* ((tbl (unbox (.@ lc tenant-inflight-box)))
                        (cur (or (hash-get tbl tok) 0)))
                   (if (fx<= cur 1)
@@ -235,7 +236,7 @@
       #f
       (let ((mtx (.@ lc mtx)))
         (atomic-fxbox-fetch-add! (standard-protocol-state-sleep-rejects-atom st) 1)
-        (with-owned-mutex-wait mtx
+        (with-completion-fifo-gate mtx
           (set-box! (.@ lc sleep-503-box) (fx+ (unbox (.@ lc sleep-503-box)) 1)))
         (list "503 Service Unavailable"
               (standard-openai-error-hash "server_error" "server_sleeping"
@@ -251,9 +252,9 @@
          (word (if (and (fixnum? lvl) (fx= lvl 2))
                  +standard-sleep-level-two+
                  +standard-sleep-level-one+)))
-    (with-owned-mutex-wait gm
+    (with-completion-fifo-gate gm
       (let ((ck (checkpoint-fn)))
-        (with-owned-mutex-wait mtx
+        (with-completion-fifo-gate mtx
           (set-box! (.@ lc sleeping-box) #t)
           (set-box! (.@ lc sleep-level-box) word)
           (atomic-fxbox-set! (standard-protocol-state-sleep-word-atom st) word)
@@ -266,11 +267,11 @@
          (st  (%state-for-lc lc))
          (gm  (.@ gw gpu-mutex))
          (mtx (.@ lc mtx)))
-    (with-owned-mutex-wait gm
+    (with-completion-fifo-gate gm
       (let ((rh (with-exception-catcher
                   (lambda (_e) '((ok . #t) (rehydrated-sessions . 0)))
                   rehydrate-fn)))
-        (with-owned-mutex-wait mtx
+        (with-completion-fifo-gate mtx
           (set-box! (.@ lc sleeping-box) #f)
           (set-box! (.@ lc sleep-level-box) 0)
           (atomic-fxbox-set! (standard-protocol-state-sleep-word-atom st) +standard-sleep-awake+)
@@ -282,7 +283,7 @@
   (let* ((lc  (.@ gw lifecycle))
          (st  (%state-for-lc lc))
          (seq (fx+ (atomic-fxbox-fetch-add! (standard-protocol-state-responses-seq-atom st) 1) 1)))
-    (with-owned-mutex-wait (.@ lc mtx)
+    (with-completion-fifo-gate (.@ lc mtx)
       (when (fx> seq (unbox (.@ lc responses-seq-box)))
         (set-box! (.@ lc responses-seq-box) seq)))
     seq))
@@ -290,13 +291,13 @@
 (def (standard-responses-store-get gw rid)
   (let* ((lc  (.@ gw lifecycle))
          (mtx (.@ lc mtx)))
-    (with-owned-mutex-wait mtx
+    (with-completion-fifo-gate mtx
       (hash-get (unbox (.@ lc responses-store-box)) rid))))
 
 (def (standard-responses-increment-branch! gw parent)
   (let* ((lc  (.@ gw lifecycle))
          (mtx (.@ lc mtx)))
-    (with-owned-mutex-wait mtx
+    (with-completion-fifo-gate mtx
       (let* ((cb (standard-alist-ref parent 'children-box #f))
              (n  (if cb (unbox cb) 0)))
         (when cb (set-box! cb (fx+ n 1)))
@@ -308,7 +309,7 @@
          (st  (%state-for-lc lc))
          (mtx (.@ lc mtx))
          (cap (max 1 (atomic-fxbox-ref (standard-protocol-state-max-responses-atom st)))))
-    (with-owned-mutex-wait mtx
+    (with-completion-fifo-gate mtx
       (when store?
         (let ((store (unbox (.@ lc responses-store-box))))
           (unless (hash-key? store rid)
@@ -344,7 +345,7 @@
   (let* ((lc  (.@ gw lifecycle))
          (st  (%state-for-lc lc))
          (mtx (.@ lc mtx)))
-    (with-owned-mutex-wait mtx
+    (with-completion-fifo-gate mtx
       (let ((store (unbox (.@ lc responses-store-box))))
         (hash-remove! store rid)
         (atomic-fxbox-set! (standard-protocol-state-responses-stored-atom st)
@@ -354,7 +355,7 @@
   (let* ((lc  (.@ gw lifecycle))
          (mtx (.@ lc mtx))
          (tcs (paged-multiturn-all-tenant-counts (.@ gw paged-bank))))
-    (with-owned-mutex-wait mtx
+    (with-completion-fifo-gate mtx
       (let* ((pol  (unbox (.@ lc auth-policy-box)))
              (itbl (unbox (.@ lc tenant-inflight-box)))
              (rows '()))

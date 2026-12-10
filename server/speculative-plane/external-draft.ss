@@ -23,19 +23,21 @@
 ;;;
 ;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
 
-(import
+(import :gerbil/runtime/thread
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
         :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         (only-in :tao3k/kontinuum/runtime/emmu-kv/platform-catalog probe-model-format-kind)
         :std/sync/atomic
-        :std/sync/mutex-guard
+        :std/sync/completion
+        :std/sync/threads
+        :std/actor
         :tao3k/kontinuum/runtime/decode/speculative-draft-engine
         :tao3k/kontinuum/runtime/residency/vm-residency-governor
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/scheduler-plane/serve-types
-        :tao3k/kontinuum/server/kv-tiering-plane/lineage-pool
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/lineage-pool
         :tao3k/kontinuum/server/speculative-plane/spec-tree-actors
         :tao3k/kontinuum/server/epistemic-plane/dag-compiler
         :tao3k/kontinuum/server/speculative-plane/draft-provider)
@@ -64,8 +66,8 @@
   final: #t)
 
 (defstruct ext-draft-ctx
-  (mu                           ;; per-context mutex guarding engine/bctx/reqs
-   prov-gen-box                 ;; atomic-fxbox storing registered provider generation
+  (owner-th                     ;; single-owner :std/actor thread serializing engine/bctx/reqs
+   prov-gen-box                 ;; atomic-fxbox: 0=pending, >0=registered pgen, -1=destroyed
    (label          : :string)
    model                        ;; kont_model_t*
    arena                        ;; kont_arena_t*
@@ -86,7 +88,6 @@
    reqs)
   final: #t)
 
-(def *ed-lifecycle-mu*   (make-mutex 'kont-external-draft-lifecycle))
 (def *ed-lease-slot*     (create-spec-lease-slot 'kont-external-draft-slot))
 (def *ed-waves*          (make-atomic-fxbox 0))
 (def *ed-draft-steps*    (make-atomic-fxbox 0))
@@ -138,12 +139,67 @@
 (def (external-draft-active?) => :boolean
   (spec-lease-slot-active? *ed-lease-slot*))
 
+;; Single-owner `:std/actor` serializer for an `ext-draft-ctx` (zero mutexes, zero polling).
+(def proto:/kontinuum-external-draft-owner "/tao3k/kontinuum/external-draft-owner/v1")
+
+(def (%ed-start-owner-actor!)
+  (let* ((ready (make-completion 'ed-owner-ready))
+         (th
+          (spawn-actor
+            (lambda ()
+              (actor-local-state)
+              (completion-try-post! ready #t)
+              (let lp ()
+                (<- protocol: proto:/kontinuum-external-draft-owner
+                    (['exec thunk reply]
+                     (with-catch
+                       (lambda (e)
+                         (completion-try-post! (:- reply Completion) (cons 'err e)))
+                       (lambda ()
+                         (call-with-values thunk
+                           (lambda vals
+                             (completion-try-post! (:- reply Completion) (cons 'ok vals))))))
+                     (lp))
+                    ('stop
+                     (--> 'stopped)))))
+            '()
+            'kont-external-draft-owner
+            #f)))
+    (completion-wait! ready)
+    (LocalActor th)))
+
+(def (%ed-call-owner! (e : ext-draft-ctx) (thunk : :procedure))
+  (let* ((peer  (:- e.owner-th Peer))
+         (reply (make-completion 'ed-owner-reply))
+         (env   (Envelope source:   (actor-local-peer)
+                          dest:     peer
+                          message:  ['exec thunk reply]
+                          protocol: proto:/kontinuum-external-draft-owner
+                          continue: #f
+                          options:  #f)))
+    (if (LocalActor? peer)
+      (using (d peer :- LocalActor)
+        (thread-send-fast! d.thread env))
+      (send-message! env))
+    (let ((res (completion-wait! reply)))
+      (if (and (pair? res) (eq? (car res) 'ok))
+        (apply values (cdr res))
+        (raise (if (pair? res) (cdr res) (error "external-draft owner actor fault")))))))
+
+(def (%ed-stop-owner-actor! peer) => :void
+  (when (Peer? peer)
+    (with-catch void
+      (lambda () (actor-call (:- peer Peer) 'stop proto:/kontinuum-external-draft-owner timeout: 5.0))))
+  (void))
+
 (def (%ed-destroy-ctx! ec) => :void
   (when (ext-draft-ctx? ec)
     (using (e ec :- ext-draft-ctx)
-      (let ((pgen (atomic-fxbox-ref e.prov-gen-box (memory-order acquire))))
+      ;; Exact-once atomic rendezvous with attach's provider registration (`0/-1/pgen`).
+      (let ((pgen (atomic-fxbox-swap! e.prov-gen-box -1 (memory-order acquire-release))))
         (when (fx> pgen 0)
           (unregister-external-draft-provider-if-gen! pgen)))
+      (%ed-stop-owner-actor! e.owner-th)
       (hash-for-each
         (lambda (_k dr)
           (using (d dr :- ext-draft-req)
@@ -426,85 +482,84 @@
               (using ((e ec :- ext-draft-ctx)
                       (s st :- server-state)
                       (r req :- gen-req))
-                (with-owned-mutex-wait e.mu
-                  (if (fx>= cur-pos e.max-seq)
-                    (values 0 0)
-                    (let-values (((hbuf hlen) (get-req-history-s32! req)))
-                      (if (fx< hlen cur-pos)
-                        (begin
-                          (atomic-fxbox-fetch-add! *ed-faults* 1 (memory-order relaxed))
-                          (values 0 0))
-                        (let* ((rid r.id)
-                               (dr0 (hash-get e.reqs rid))
-                               (dr  (or dr0
-                                        (let* ((mb (fxmax 1 (fxquotient (fx+ e.max-seq e.tpb -1) e.tpb)))
-                                               (sq (emmu-seq-create e.arena mb)))
-                                          (and sq
-                                               (let ((nd (make-ext-draft-req
-                                                           sq
-                                                           (make-vector (fxmax 64 (fx+ cur-pos 16)) 0)
-                                                           0
-                                                           5000 0 #f 5.0 30.0 0)))
-                                                 (hash-put! e.reqs rid nd)
-                                                 nd))))))
-                          (if (not dr)
-                            (begin
-                              (atomic-fxbox-fetch-add! *ed-faults* 1 (memory-order relaxed))
-                              (values 0 0))
-                            (using (d dr :- ext-draft-req)
-                              (let* ((w-cap (fxmin gov-w (fxmax 0 (fx- e.max-seq cur-pos))))
-                                     (cost-bp (spec-draft-compute-cost-bp d.draft-step-ms d.target-wave-ms))
-                                     (was-probe? (and e.adaptive? (fx= d.cooldown 0) d.just-exited-cd?))
-                                     (prev-cd d.cooldown))
-                                (let-values (((w-eff next-cd)
-                                              (if e.adaptive?
-                                                (adaptive-draft-step
-                                                  w-cap +ed-probe-w+ +ed-cooldown-max+
-                                                  d.cooldown d.ewma-acc-bp cost-bp d.just-exited-cd?)
-                                                (values w-cap 0))))
-                                  (set! d.cooldown next-cd)
-                                  (set! d.just-exited-cd?
-                                    (and e.adaptive? (fx= prev-cd 1) (fx= next-cd 0)))
-                                  (if (fx<= w-eff 0)
-                                    (begin
-                                      (set! d.last-drafted 0)
-                                      (atomic-fxbox-fetch-add! *ed-cooldown-skips* 1 (memory-order relaxed))
-                                      (values 0 0))
-                                    (begin
-                                      (when was-probe?
-                                        (atomic-fxbox-fetch-add! *ed-probe-waves* 1 (memory-order relaxed)))
-                                      (if (not (%ed-sync-req! ec (:- dr ext-draft-req) hbuf cur-pos))
-                                        (begin
-                                          (atomic-fxbox-fetch-add! *ed-faults* 1 (memory-order relaxed))
-                                          (values 0 0))
-                                        (let* ((eos (c-kont-tok-eos-id s.tok))
-                                               (k-eff (fxmax 1 (fxmin e.branch-k (fxmin 4 gov-k))))
-                                               (td0 (now-s)))
-                                          (let-values (((nb added steps-run stop0-bp)
-                                                        (if (fx= k-eff 1)
-                                                          (%ed-propose-linear! ec (:- dr ext-draft-req) cur-pos r.last-tok w-eff eos f)
-                                                          (let-values (((nb2 a2)
-                                                                        (%ed-propose-topk-tree! ec (:- dr ext-draft-req) cur-pos r.last-tok w-eff k-eff eos f)))
-                                                            (values nb2 a2 (if (fx> a2 0) w-eff 1) -1)))))
-                                            (let ((step-elapsed-ms (* (- (now-s) td0) 1000.0)))
-                                              (when (and (fx> steps-run 0) (finite? step-elapsed-ms) (> step-elapsed-ms 0.0))
-                                                (let ((per-step (/ step-elapsed-ms (:- (exact->inexact steps-run) :flonum))))
-                                                  (set! d.draft-step-ms
-                                                    (spec-draft-update-ewma-ms d.draft-step-ms per-step 0.3)))))
-                                            (when (fx>= stop0-bp 0)
-                                              ;; Step-0 confidence gate stopped before appending: reflect
-                                              ;; observed low p1 in EWMA so prose enters cooldown promptly.
-                                              (set! d.ewma-acc-bp
-                                                (fxquotient (fx+ (fx* 6 d.ewma-acc-bp) (fx* 4 stop0-bp)) 10)))
-                                            (set! d.last-drafted added)
-                                            (when (fx> added 0)
-                                              (atomic-fxbox-fetch-add! *ed-waves* 1 (memory-order relaxed)))
-                                            (let ((us-raw (* (- (now-s) t0) 1000000.0)))
-                                              (when (and (finite? us-raw) (>= us-raw 0.0))
-                                                (atomic-fxbox-fetch-add! *ed-draft-us*
-                                                  (inexact->exact (round us-raw))
-                                                  (memory-order relaxed))))
-                                            (values nb added)))))))))))))))))
+                (%ed-call-owner! e
+                  (lambda ()
+                    (if (fx>= cur-pos e.max-seq)
+                      (values 0 0)
+                      (let-values (((hbuf hlen) (get-req-history-s32! req)))
+                        (if (fx< hlen cur-pos)
+                          (begin
+                            (atomic-fxbox-fetch-add! *ed-faults* 1 (memory-order relaxed))
+                            (values 0 0))
+                          (let* ((rid r.id)
+                                 (dr0 (hash-get e.reqs rid))
+                                 (dr  (or dr0
+                                          (let* ((mb (fxmax 1 (fxquotient (fx+ e.max-seq e.tpb -1) e.tpb)))
+                                                 (sq (emmu-seq-create e.arena mb)))
+                                            (and sq
+                                                 (let ((nd (make-ext-draft-req
+                                                             sq
+                                                             (make-vector (fxmax 64 (fx+ cur-pos 16)) 0)
+                                                             0
+                                                             5000 0 #f 5.0 30.0 0)))
+                                                   (hash-put! e.reqs rid nd)
+                                                   nd))))))
+                            (if (not dr)
+                              (begin
+                                (atomic-fxbox-fetch-add! *ed-faults* 1 (memory-order relaxed))
+                                (values 0 0))
+                              (using (d dr :- ext-draft-req)
+                                (let* ((w-cap (fxmin gov-w (fxmax 0 (fx- e.max-seq cur-pos))))
+                                       (cost-bp (spec-draft-compute-cost-bp d.draft-step-ms d.target-wave-ms))
+                                       (was-probe? (and e.adaptive? (fx= d.cooldown 0) d.just-exited-cd?))
+                                       (prev-cd d.cooldown))
+                                  (let-values (((w-eff next-cd)
+                                                (if e.adaptive?
+                                                  (adaptive-draft-step
+                                                    w-cap +ed-probe-w+ +ed-cooldown-max+
+                                                    d.cooldown d.ewma-acc-bp cost-bp d.just-exited-cd?)
+                                                  (values w-cap 0))))
+                                    (set! d.cooldown next-cd)
+                                    (set! d.just-exited-cd?
+                                      (and e.adaptive? (fx= prev-cd 1) (fx= next-cd 0)))
+                                    (if (fx<= w-eff 0)
+                                      (begin
+                                        (set! d.last-drafted 0)
+                                        (atomic-fxbox-fetch-add! *ed-cooldown-skips* 1 (memory-order relaxed))
+                                        (values 0 0))
+                                      (begin
+                                        (when was-probe?
+                                          (atomic-fxbox-fetch-add! *ed-probe-waves* 1 (memory-order relaxed)))
+                                        (if (not (%ed-sync-req! ec (:- dr ext-draft-req) hbuf cur-pos))
+                                          (begin
+                                            (atomic-fxbox-fetch-add! *ed-faults* 1 (memory-order relaxed))
+                                            (values 0 0))
+                                          (let* ((eos (c-kont-tok-eos-id s.tok))
+                                                 (k-eff (fxmax 1 (fxmin e.branch-k (fxmin 4 gov-k))))
+                                                 (td0 (now-s)))
+                                            (let-values (((nb added steps-run stop0-bp)
+                                                          (if (fx= k-eff 1)
+                                                            (%ed-propose-linear! ec (:- dr ext-draft-req) cur-pos r.last-tok w-eff eos f)
+                                                            (let-values (((nb2 a2)
+                                                                          (%ed-propose-topk-tree! ec (:- dr ext-draft-req) cur-pos r.last-tok w-eff k-eff eos f)))
+                                                              (values nb2 a2 (if (fx> a2 0) w-eff 1) -1)))))
+                                              (let ((step-elapsed-ms (* (- (now-s) td0) 1000.0)))
+                                                (when (and (fx> steps-run 0) (finite? step-elapsed-ms) (> step-elapsed-ms 0.0))
+                                                  (let ((per-step (/ step-elapsed-ms (:- (exact->inexact steps-run) :flonum))))
+                                                    (set! d.draft-step-ms
+                                                      (spec-draft-update-ewma-ms d.draft-step-ms per-step 0.3)))))
+                                              (when (fx>= stop0-bp 0)
+                                                (set! d.ewma-acc-bp
+                                                  (fxquotient (fx+ (fx* 6 d.ewma-acc-bp) (fx* 4 stop0-bp)) 10)))
+                                              (set! d.last-drafted added)
+                                              (when (fx> added 0)
+                                                (atomic-fxbox-fetch-add! *ed-waves* 1 (memory-order relaxed)))
+                                              (let ((us-raw (* (- (now-s) t0) 1000000.0)))
+                                                (when (and (finite? us-raw) (>= us-raw 0.0))
+                                                  (atomic-fxbox-fetch-add! *ed-draft-us*
+                                                    (inexact->exact (round us-raw))
+                                                    (memory-order relaxed))))
+                                              (values nb added))))))))))))))))))
             (lambda () (values 0 0)))))))))
 
 ;; Attach an already-constructed `kont_model_t*` as the live `ExternalTinyDraft` provider.
@@ -549,7 +604,7 @@
           (let* ((eff-det (if (fx= det-gemm 0) 0 1))
                  (dag-ok? (install-private-engine-dag! eng draft-model (fx= eff-det 1) 'decode 16))
                  (ctx (make-ext-draft-ctx
-                        (make-mutex 'kont-external-draft-ctx)
+                        (%ed-start-owner-actor!)
                         (make-atomic-fxbox 0)
                         label draft-model arena eng bc owns-model?
                         dv draft-eos tpb ms mb is-ssm?
@@ -559,16 +614,20 @@
                         (%ed-env-adaptive?)
                         dag-ok?
                         (make-hash-table))))
-            (:-
-              (with-owned-mutex-wait *ed-lifecycle-mu*
-                (let ((slot-gen (spec-lease-slot-swap! *ed-lease-slot* ctx %ed-destroy-ctx!)))
-                  (if (fx> slot-gen 0)
-                    (let ((pgen (register-external-draft-provider-with-gen!
-                                  (make-draft-provider 'external-tiny-draft 'external %ed-propose-frontier!))))
-                      (atomic-fxbox-set! (ext-draft-ctx-prov-gen-box ctx) pgen (memory-order release))
-                      #t)
-                    #f)))
-              :boolean))))))))
+            (let ((slot-gen (spec-lease-slot-swap! *ed-lease-slot* ctx %ed-destroy-ctx!)))
+              (if (fx> slot-gen 0)
+                (begin
+                  (when (fx= (atomic-fxbox-ref (ext-draft-ctx-prov-gen-box ctx) (memory-order acquire)) 0)
+                    (let* ((pgen (register-external-draft-provider-with-gen!
+                                   (make-draft-provider 'external-tiny-draft 'external %ed-propose-frontier!)))
+                           (prev (atomic-fxbox-compare-and-swap!
+                                   (ext-draft-ctx-prov-gen-box ctx) 0 pgen (memory-order acquire-release))))
+                      (unless (fx= prev 0)
+                        (unregister-external-draft-provider-if-gen! pgen))))
+                  #t)
+                (begin
+                  (%ed-destroy-ctx! ctx)
+                  #f))))))))))
 
 ;; Load a draft model from disk and attach fail-closed against `target-model` / `target-tok`.
 (def (attach-external-draft-model! (model-dir : :string) (format-req : :string)
@@ -609,16 +668,17 @@
     *ed-lease-slot*
     (lambda (ec)
       (using (e ec :- ext-draft-ctx)
-        (with-owned-mutex-wait e.mu
-          (let ((dr (hash-get e.reqs req-id)))
-            (when dr
-              (using (d dr :- ext-draft-req)
-                (set! d.target-wave-ms
-                  (spec-draft-update-ewma-ms d.target-wave-ms verify-ms 0.3))
-                (when (fx> drafted 0)
-                  (let ((obs-bp (fxmin 10000 (fxmax 0 (fxquotient (fx* accepted 10000) drafted)))))
-                    (set! d.ewma-acc-bp
-                      (fxquotient (fx+ (fx* 6 d.ewma-acc-bp) (fx* 4 obs-bp)) 10))))))))))
+        (%ed-call-owner! e
+          (lambda ()
+            (let ((dr (hash-get e.reqs req-id)))
+              (when dr
+                (using (d dr :- ext-draft-req)
+                  (set! d.target-wave-ms
+                    (spec-draft-update-ewma-ms d.target-wave-ms verify-ms 0.3))
+                  (when (fx> drafted 0)
+                    (let ((obs-bp (fxmin 10000 (fxmax 0 (fxquotient (fx* accepted 10000) drafted)))))
+                      (set! d.ewma-acc-bp
+                        (fxquotient (fx+ (fx* 6 d.ewma-acc-bp) (fx* 4 obs-bp)) 10)))))))))))
     void)
   (void))
 
@@ -627,20 +687,20 @@
     *ed-lease-slot*
     (lambda (ec)
       (using (e ec :- ext-draft-ctx)
-        (with-owned-mutex-wait e.mu
-          (let ((dr (hash-get e.reqs req-id)))
-            (when dr
-              (hash-remove! e.reqs req-id)
-              (using (d dr :- ext-draft-req)
-                (when d.seq
-                  (emmu-seq-release-all! d.seq)
-                  (set! d.seq #f))))))))
+        (%ed-call-owner! e
+          (lambda ()
+            (let ((dr (hash-get e.reqs req-id)))
+              (when dr
+                (hash-remove! e.reqs req-id)
+                (using (d dr :- ext-draft-req)
+                  (when d.seq
+                    (emmu-seq-release-all! d.seq)
+                    (set! d.seq #f)))))))))
     void)
   (void))
 
 (def (shutdown-external-draft!) => :void
-  (with-owned-mutex-wait *ed-lifecycle-mu*
-    (spec-lease-slot-clear! *ed-lease-slot*))
+  (spec-lease-slot-clear! *ed-lease-slot*)
   (void))
 
 (def (external-draft-telemetry)
@@ -648,17 +708,18 @@
              *ed-lease-slot*
              (lambda (ec)
                (using (e ec :- ext-draft-ctx)
-                 (with-owned-mutex-wait e.mu
-                   (hash ("attached"         #t)
-                         ("model"            e.label)
-                         ("vocab_size"       e.vocab-size)
-                         ("branch_k"         e.branch-k)
-                         ("is_ssm"           e.is-ssm?)
-                         ("min_prob"         e.min-prob)
-                         ("adaptive"         e.adaptive?)
-                         ("dag_installed"    e.dag-installed?)
-                         ("live_draft_seqs"  (hash-length e.reqs))
-                         ("live_draft_slabs" (emmu-arena-live-blocks e.arena))))))
+                 (%ed-call-owner! e
+                   (lambda ()
+                     (hash ("attached"         #t)
+                           ("model"            e.label)
+                           ("vocab_size"       e.vocab-size)
+                           ("branch_k"         e.branch-k)
+                           ("is_ssm"           e.is-ssm?)
+                           ("min_prob"         e.min-prob)
+                           ("adaptive"         e.adaptive?)
+                           ("dag_installed"    e.dag-installed?)
+                           ("live_draft_seqs"  (hash-length e.reqs))
+                           ("live_draft_slabs" (emmu-arena-live-blocks e.arena)))))))
              (lambda ()
                (hash ("attached"         #f)
                      ("model"            #f)

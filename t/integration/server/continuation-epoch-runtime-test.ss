@@ -16,10 +16,10 @@
         :tao3k/kontinuum/server/continuation-plane/effect-syntax
         :tao3k/kontinuum/server/continuation-plane/continuation-demand-ascent
         :tao3k/kontinuum/reasoning/temporal-causality/store
-        :tao3k/kontinuum/server/kv-tiering-plane/moe-strata-cache
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/moe-strata-cache
         :tao3k/kontinuum/server/compute-plane/worker-executor
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
-        :tao3k/kontinuum/server/kv-tiering-plane/checkpoint-protocol
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/checkpoint-protocol
         :tao3k/kontinuum/server/continuation-plane/continuation-vm-branches)
 
 (export continuation-epoch-runtime-test)
@@ -616,7 +616,7 @@
               'moe-reader)
             ;; Even with CPU=2, GPU=2, parked continuation at epoch 1 blocks background reclaim!
             (check (moe-strata-reclaim-unpinned! tbl reg 2 2) => 0)
-            (check (moe-strata-live-reclaim-idle! tbl #f reg) => 0)
+            (check (moe-strata-reclaim-idle! tbl #f reg) => 0)
             ;; Hot-path pressure eviction MUST also skip epoch-1 expert while `pk` stays parked!
             (check (moe-strata-pin-lookahead! tbl 0 '#(1)) => 0)
             (let ((st (moe-strata-stats tbl)))

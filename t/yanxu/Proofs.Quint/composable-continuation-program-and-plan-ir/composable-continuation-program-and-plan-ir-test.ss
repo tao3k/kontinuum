@@ -42,7 +42,7 @@
       (check ((.get ff matches-paths?) '("compiler/stratum-graph-kv/core.ss")) => #t)
       (check ((.get ff matches-paths?) '("compiler/program-ir/core.ss")) => #t)
       (check ((.get ff matches-paths?) '("csrc/core/program_budget.c")) => #t)
-      (check ((.get ff matches-paths?) '("server/kv-tiering-plane/graph-kv-serve.ss")) => #t)
+      (check ((.get ff matches-paths?) '("server/emmu-kv-tiering-plane/graph-kv-serve.ss")) => #t)
       (check ((.get ff matches-paths?) '("compiler/graph-ir/plan-bytecode.ss")) => #t)
       (check ((.get ff matches-paths?) '("csrc/core/plan_bytecode.c")) => #t)
       (check ((.get ff matches-paths?) '("csrc/backends/linear/kontinuum_cuda_providers.c")) => #t)

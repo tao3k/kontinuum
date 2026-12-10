@@ -15,7 +15,8 @@
 
 (import :std/sync/atomic
         :std/sync/completion
-        :std/sync/mutex-guard
+        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 with-completion-fifo-gate)
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
@@ -27,8 +28,8 @@
         :tao3k/kontinuum/server/scheduler-plane/prefill-coalescer
         :tao3k/kontinuum/server/scheduler-plane/mode-selector
         :tao3k/kontinuum/server/scheduler-plane/online-profile-tuner
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-tiering
-        :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-tiering
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
         :tao3k/kontinuum/server/continuation-plane/rollback-engine
         :tao3k/kontinuum/server/compute-plane/worker-executor
@@ -255,7 +256,7 @@
           (scheduler-fastpath-record-mutex! #f)
           ;; Phase 1: Drain ingress and check whether idle sleep is needed (outside `s.q-mutex`!).
           (let ((need-idle-wait? #f))
-            (with-owned-mutex-wait s.q-mutex
+            (with-completion-fifo-gate s.q-mutex
               (drain-server-ingress! s)
               (when (and (null? cur-active)
                          (null? s.pending-reqs)
@@ -278,7 +279,7 @@
               (set! cur-ms (inexact->exact (floor (* cur-t0 1000.0))))))
           ;; Phase 2: Bounded outside-lock micro-coalescing (<= 8 ms, zero condvar, zero thread-sleep!)
           (let ((do-coalesce? #f))
-            (with-owned-mutex-wait s.q-mutex
+            (with-completion-fifo-gate s.q-mutex
               (drain-server-ingress! s)
               (when (and (not cur-coal)
                          (null? cur-active)
@@ -295,7 +296,7 @@
                      (deadline (+ (now-s) 0.008)))
                 (let clp ()
                   (let ((pend-n
-                         (:- (with-owned-mutex-wait s.q-mutex
+                         (:- (with-completion-fifo-gate s.q-mutex
                                (drain-server-ingress! s)
                                (length s.pending-reqs))
                              :fixnum)))
@@ -310,7 +311,7 @@
                         (server-ingress-wait! s rem (lambda () (%ingress-coalesce-ready? s)))
                         (clp))))))))
           ;; Phase 3: Queue critical section: unwind-safe waiter sweep & O(N) pending admission.
-          (with-owned-mutex-wait s.q-mutex
+          (with-completion-fifo-gate s.q-mutex
             (drain-server-ingress! s)
             (let* ((force-clear? (fx> (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0))
                    (sweep-req?   (fx> (atomic-fxbox-ref s.sweep-needed? (memory-order acquire)) 0))
@@ -354,7 +355,7 @@
           ;; Outside-lock maintenance: exclusive & Continuation-VM quanta execute strictly outside `s.q-mutex`.
           (when need-outside-drain?
             (%drain-outside-lock-quanta! s cur-active)
-            (with-owned-mutex-wait s.q-mutex
+            (with-completion-fifo-gate s.q-mutex
               (drain-server-ingress! s)
               (set! cur-active (%admit-pending-batch-locked! s cur-active ssm-decoupled?))))
           (values cur-active cur-next-sw cur-t0 cur-ms cur-coal))))))
@@ -373,7 +374,7 @@
     (with-catch
       (lambda (_e) (void))
       (lambda ()
-        (with-owned-mutex-wait s.q-mutex
+        (with-completion-fifo-gate s.q-mutex
           (drain-server-ingress! s)
           (drain-preempted-reqs-on-shutdown! s finish-req!)
           (let ((pend s.pending-reqs)

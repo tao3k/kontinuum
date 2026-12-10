@@ -12,7 +12,6 @@
 ;;; Strictly ZERO C/FFI imports, ZERO `Any`, ZERO unlocked mutable hashes.
 
 (import :std/sync/atomic
-        :std/sync/mutex-guard
         (only-in :clan/poo/object .def .o .@)
         (only-in :clan/poo/mop .defmethod prototype)
         :tao3k/kontinuum/std/contracts/objects
@@ -24,7 +23,7 @@
         :tao3k/kontinuum/std/algorithms/lowmem-pingpong-stream
         :tao3k/kontinuum/std/algorithms/lowmem-energy-store
         :tao3k/kontinuum/server/compute-plane/worker-executor
-        :tao3k/kontinuum/server/kv-tiering-plane/memory-governor-policy)
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor-policy)
 
 (export
   +LSC-DEFAULT-LAYER-KIB+
@@ -193,7 +192,6 @@
           (cons 'safe?                    (lowmem-safe? st)))))
 
 ;; Process-default coherency coordinator (paired with memory-governor thermal coupling).
-(def %lsc-default-mu (make-mutex 'layer-stream-default-coord))
 (def %lsc-default-coord-box
   (let ((c (layer-stream-coord-create #f)))
     (memory-governor-bind-lowmem-store! (layer-stream-coherency-coord-store c))
@@ -204,25 +202,25 @@
       layer-stream-coherency-coord))
 
 (def (layer-stream-reset-default-coord!) => layer-stream-coherency-coord
-  (:- (with-owned-mutex-wait %lsc-default-mu
-        (let ((old  (layer-stream-default-coord))
-              (next (layer-stream-coord-create #f)))
-          (atomic-box-set! %lsc-default-coord-box next (memory-order release))
-          (memory-governor-bind-lowmem-store! (layer-stream-coherency-coord-store next))
-          (layer-stream-close! old)
-          next))
-      layer-stream-coherency-coord))
+  (let* ((next (layer-stream-coord-create #f))
+         (old  (:- (atomic-box-swap! %lsc-default-coord-box next (memory-order acquire-release))
+                   layer-stream-coherency-coord)))
+    (memory-governor-bind-lowmem-store! (layer-stream-coherency-coord-store next))
+    (layer-stream-close! old)
+    next))
 
-;; Thread-safe immutable-list backend eligibility registry (wait-free acquire read).
-(def %lsc-backends-mu  (make-mutex 'layer-stream-backends))
+;; Thread-safe immutable-list backend eligibility registry (wait-free acquire read, lock-free CAS write).
 (def %lsc-backends-box (make-atomic-box '("metal" "cpu" "cuda")))
 
 (def (layer-stream-register-backend! (backend-name : :string)) => :void
   (when (and (string? backend-name) (fx> (string-length backend-name) 0))
-    (with-owned-mutex-wait %lsc-backends-mu
+    (let cas ()
       (let ((cur (:- (atomic-box-ref %lsc-backends-box (memory-order acquire)) :list)))
         (unless (member backend-name cur)
-          (atomic-box-set! %lsc-backends-box (cons backend-name cur) (memory-order release))))))
+          (unless (eq? (atomic-box-compare-and-swap! %lsc-backends-box cur (cons backend-name cur)
+                                                     (memory-order acquire-release))
+                       cur)
+            (cas))))))
   (void))
 
 (def (layer-stream-backend-supported? (backend-name : :string)) => :boolean
@@ -232,7 +230,6 @@
     #f))
 
 ;; Atomic continuation-scheduler handoff closing replaced schedulers deterministically.
-(def %lsc-sched-mu          (make-mutex 'layer-stream-live-sched))
 (def %lsc-sched-box         (make-atomic-box (create-kont-fiber-scheduler 'kont-live-layer-slice-prompt)))
 (def %lsc-sched-swaps-b     (make-atomic-fxbox 0))
 (def %lsc-sched-closed-b    (make-atomic-fxbox 0))
@@ -242,17 +239,13 @@
       kont-fiber-scheduler))
 
 (def (layer-stream-swap-scheduler! (prompt-sym : :symbol := 'kont-live-layer-slice-prompt)) => kont-fiber-scheduler
-  (let ((old
-         (with-owned-mutex-wait %lsc-sched-mu
-           (let ((prev (layer-stream-active-scheduler))
-                 (next (create-kont-fiber-scheduler prompt-sym)))
-             (atomic-box-set! %lsc-sched-box next (memory-order release))
-             (atomic-fxbox-fetch-add! %lsc-sched-swaps-b 1 (memory-order relaxed))
-             prev))))
+  (let* ((next (create-kont-fiber-scheduler prompt-sym))
+         (old  (atomic-box-swap! %lsc-sched-box next (memory-order acquire-release))))
+    (atomic-fxbox-fetch-add! %lsc-sched-swaps-b 1 (memory-order relaxed))
     (when (kont-fiber-scheduler? old)
       (smp-exec-continuation-scheduler-close! old)
       (atomic-fxbox-fetch-add! %lsc-sched-closed-b 1 (memory-order relaxed)))
-    (layer-stream-active-scheduler)))
+    next))
 
 (def (layer-stream-scheduler-swaps) => :fixnum
   (atomic-fxbox-ref %lsc-sched-swaps-b (memory-order acquire)))

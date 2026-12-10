@@ -16,7 +16,7 @@
 ;;;
 ;;; Architecture:
 ;;;   1. Single Shared-Prefix Prefill (`prompt-prefills = 1`, `reprefilled-prompt-tokens = 0`)
-;;;      followed by a Unified Checkpoint (`server/kv-tiering-plane/checkpoint-protocol.ss`) and
+;;;      followed by a Unified Checkpoint (`server/emmu-kv-tiering-plane/checkpoint-protocol.ss`) and
 ;;;      zero-KV-copy COW fork (`O(prefix_blocks)` block-ID/refcount metadata copy)
 ;;;      into K concurrent branches.
 ;;;   2. All active branches execute together in ONE GPU batch wave (`B = active_branches`).
@@ -32,7 +32,6 @@
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/control
         :std/sync/atomic
-        :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/concurrency/race-coordinator
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/server/http-plane/http-json
@@ -40,7 +39,7 @@
         :tao3k/kontinuum/server/continuation-plane/effect-syntax
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/server/scheduler-plane/serve-types
-        :tao3k/kontinuum/server/kv-tiering-plane/checkpoint-protocol
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/checkpoint-protocol
         :tao3k/kontinuum/compiler/contract-decoder/dfa-compiler
         :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor)
 

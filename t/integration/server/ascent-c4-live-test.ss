@@ -4,12 +4,12 @@
 ;;;
 ;;; True-SMP Server Unit Suite: Live Embedded `:gerbil-ascent` Semi-Naive
 ;;; Datalog C4 Graph-KV Engine (`compiler/stratum-graph-kv/ascent-live.ss` +
-;;; `server/kv-tiering-plane/graph-kv-serve.ss`).
+;;; `server/emmu-kv-tiering-plane/graph-kv-serve.ss`).
 
 (import :std/test
         :tao3k/kontinuum/compiler/stratum-graph-kv/ascent-live
-        :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
-        :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve)
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-scope
+        :tao3k/kontinuum/server/emmu-kv-tiering-plane/graph-kv-serve)
 
 (export ascent-c4-live-test)
 

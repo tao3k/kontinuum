@@ -26,7 +26,8 @@
 ;;;   - F10: Consumes `plan-8d-endogenous-microkernel` & `probe-all-upstream-emmu-caps`.
 ;;;   - Normalized canonical 3-value IoC HTTP router `dispatch-async-microkernel-route`.
 
-(import :std/sync/mutex-guard
+(import (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+)
         :tao3k/kontinuum/runtime/residency/gdn-cartridge-row-quant-codec
         :tao3k/kontinuum/runtime/residency/latent-thought-graft-bridge
@@ -68,11 +69,11 @@
   final: #t)
 
 (def (%with-wt-lock (wt : async-microkernel-wave-table) thunk)
-  (with-owned-mutex-wait wt.mu (thunk)))
+  (with-completion-fifo-gate wt.mu (thunk)))
 
 (def (new-async-microkernel-wave-table (env : epistemic-microkernel-env))
   (make-async-microkernel-wave-table
-    (make-mutex 'async-microkernel-waves) env 1 (make-hash-table-eq)
+    (make-completion-fifo-gate 'async-microkernel-waves) env 1 (make-hash-table-eq)
     0 0 0 0 0 0 0 0 0 0 0 0 0))
 
 (def (%release-explicit-frame-locked! (wt : async-microkernel-wave-table)

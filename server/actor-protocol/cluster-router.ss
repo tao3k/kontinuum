@@ -19,7 +19,6 @@
         :std/sync/atomic
         :std/sync/completion
         :std/sync/concurrent
-        :std/sync/mutex-guard
         :std/sync/threads
         :tao3k/kontinuum/runtime/concurrency/micro-stream
         :tao3k/kontinuum/runtime/concurrency/topic-directory
@@ -109,7 +108,7 @@
                       (epoch-ledger-open-and-advance! ledger-path)))
          (boot-ep (if ledger (coordinator-epoch-ledger-boot-epoch ledger) 1))
          (cs (make-cluster-state
-               ehost ahost ledger (make-mutex 'kont-cluster) '() (make-hash-table)
+               ehost ahost ledger #f '() #f
                (make-atomic-fxbox boot-ep)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0)
@@ -159,32 +158,28 @@
                              (<- protocol: proto:/kontinuum-cluster
                                  (['register-worker node-id did peer linear-mode linear-0ulp?]
                                   (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
-                                  (let ((ep (do-with-lock (cluster-state-mu cs)
-                                              (let* ((ce (atomic-fxbox-ref (cluster-state-epoch-b cs) (memory-order acquire)))
-                                                     (w (make-cluster-worker
-                                                          node-id did peer linear-mode (and linear-0ulp? #t)
-                                                          (make-atomic-fxbox 1)
-                                                          (make-atomic-fxbox ce)
-                                                          (make-atomic-fxbox 0)
-                                                          (make-atomic-fxbox 0)
-                                                          (make-atomic-fxbox 0)
-                                                          (make-atomic-fxbox 0))))
-                                                (cluster-state-workers-set! cs
-                                                  (append (cluster-state-workers cs) (list w)))
-                                                ce))))
+                                  (let* ((ce (atomic-fxbox-ref (cluster-state-epoch-b cs) (memory-order acquire)))
+                                         (w  (make-cluster-worker
+                                               node-id did peer linear-mode (and linear-0ulp? #t)
+                                               (make-atomic-fxbox 1)
+                                               (make-atomic-fxbox ce)
+                                               (make-atomic-fxbox 0)
+                                               (make-atomic-fxbox 0)
+                                               (make-atomic-fxbox 0)
+                                               (make-atomic-fxbox 0)))
+                                         (ep (cluster-state-register-worker! cs w)))
                                     (--> `((registered . ,node-id) (cluster-epoch . ,ep))))
                                   (serve))
                                  (['set-worker-queue-hint node-id queue-ms]
                                   (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
-                                  (let ((ok? (do-with-lock (cluster-state-mu cs)
-                                               (let ((w (find-worker-by-id (cluster-state-workers cs) node-id)))
-                                                 (if w
-                                                   (begin
-                                                     (atomic-fxbox-set! (cluster-worker-queue-hint-ms-b w)
-                                                                        (fxmax 0 queue-ms)
-                                                                        (memory-order release))
-                                                     #t)
-                                                   #f)))))
+                                  (let* ((w (find-worker-by-id (cluster-state-workers-atomic cs) node-id))
+                                         (ok? (if w
+                                                (begin
+                                                  (atomic-fxbox-set! (cluster-worker-queue-hint-ms-b w)
+                                                                     (fxmax 0 queue-ms)
+                                                                     (memory-order release))
+                                                  #t)
+                                                #f)))
                                     (--> `((node-id . ,node-id) (queue-hint-ms . ,queue-ms) (updated . ,ok?))))
                                   (serve))
                                  (['select-placement session-id parent-sid prefix-tokens branch-count
@@ -469,7 +464,7 @@
                                   (serve))
                                  (['cluster-stats]
                                   (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
-                                  (let* ((ws (do-with-lock (cluster-state-mu cs) (cluster-state-workers cs)))
+                                  (let* ((ws (cluster-state-workers-atomic cs))
                                          (healthy-n (length (filter worker-healthy? ws)))
                                          (wstats
                                           (map (lambda (w)

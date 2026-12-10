@@ -3,21 +3,20 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: server/actor-protocol
-;;; Feature:   ActorTransportWireDirectReplyProtocol
+;;; Feature:   ActorProtocolZeroMutexClosure
 ;;;
-;;; Native Zero-Lock Symmetric Coalescing Gerbil `ActorHost` over
+;;; Zero-Mutex Symmetric Coalescing Gerbil `ActorHost` over
 ;;; `:std/ensemble/network` + `:std/actor/serde` (`server/actor-protocol/ensemble-host.ss`):
-;;;   - Wait-free-read `ConcurrentTable` dispatch tables (`local-actors`,
-;;;     `reply-waiters`, `peer-channels`) eliminate global `h.mu` contention.
+;;;   - Wait-free-read `ConcurrentTable` dispatch & address tables (`local-actors`,
+;;;     `reply-waiters`, `fast-rpc-waiters`, `peer-channels`, `peer-data-lanes`, `peer-addrs`).
+;;;   - Lock-free inline `struct-atomic-cas!` immutable list slots (`peer-list`,
+;;;     `data-nets`, `data-chs`) and exact-once CAS disconnect hook/pool lifecycle (0 mutexes).
 ;;;   - Per-peer lock-free `LFQueue` TX coalescing writer Actor (`ensemble-peer-tx.ss`)
-;;;     and symmetric native `spawn-actor` RX reader Actor (`ensemble-peer-rx.ss`).
-;;;   - Native remote `Handle` wire `DirectReplyPeer` registration, exact-once
+;;;     and symmetric `spawn-actor` RX reader Actor (`ensemble-peer-rx.ss`).
+;;;   - Remote `Handle` wire `DirectReplyPeer` registration, exact-once
 ;;;     callback delivery, sub-millisecond crash wakeup, and timeout reclamation.
-;;;   - Hardware-adaptive Drain-Before-Stop disconnect-hook `native-actor-dispatch-pool`
+;;;   - Hardware-adaptive Drain-Before-Stop disconnect-hook `actor-dispatch-pool`
 ;;;     and structured `:std/sync/nursery` parallel data-lane dial with rollback.
-;;;   - Bit-31 Zero-Serde Raw Binary Slab fast lane (`ensemble-host-send-raw-slab!`)
-;;;     bypasses `marshal-envelope` / `unmarshal-envelope` completely for
-;;;     disaggregated P/D `Delta-KV` slab streaming over encrypted mTLS.
 
 (import :std/actor
         :std/actor/serde
@@ -28,7 +27,6 @@
         :std/sync/atomic
         :std/sync/completion
         :std/sync/concurrent
-        :std/sync/mutex-guard
         :std/sync/threads
         :std/time/timeout
         :std/ensemble/network
@@ -81,16 +79,15 @@
    (net-cfg             : NetworkConfig)
    (net-lim             : NetworkLimits)
    (network             : Network)
-   (mu                  : :mutex)           ;; cold path ONLY (connect/disconnect/addrs/hook)
    (local-actors        : ConcurrentTable)  ;; actor-name -> thread (wait-free read)
    (reply-waiters       : ConcurrentTable)  ;; "__reply/<seq>" -> #(th did seqno proto dest claimed ch)
    (fast-rpc-waiters    : ConcurrentTable)  ;; fixnum seqno -> #(comp did claimed ch)
    (peer-channels       : ConcurrentTable)  ;; peer-did -> control peer-channel (Lane 0)
    (peer-data-lanes     : ConcurrentTable)  ;; peer-did -> #(ch_0 .. ch_{K-1}) striped Bit-31 data lanes
-   (peer-list-box       :~ box?)            ;; immutable COW list of open control peer-channels
-   (data-nets-box       :~ box?)            ;; list of owned parallel data-lane Networks
-   (data-ch-box         :~ box?)            ;; list of open data-lane peer-channels
-   (peer-addrs          :~ hash-table?)     ;; peer-did -> (list Address ...) (cold, under mu)
+   (peer-addrs          : ConcurrentTable)  ;; peer-did -> (list Address ...) (wait-free)
+   (peer-list           :- :t)              ;; inline atomic COW list of open control peer-channels
+   (data-nets           :- :t)              ;; inline atomic list of owned parallel data-lane Networks
+   (data-chs            :- :t)              ;; inline atomic list of open data-lane peer-channels
    (tx-slab-pool        : slab-buffer-pool) ;; zero-GC bounded TX pre-framed slab pool
    (rx-slab-pool        : slab-buffer-pool) ;; zero-GC bounded RX 64 KiB payload slab pool
    (tx-counters         : :vector)          ;; shared counter vector for `ensemble-peer-tx`
@@ -101,8 +98,24 @@
    (rx-raw-slabs : :t) (tx-fast-rpc : :t) (rx-fast-rpc : :t) (tx-scratch-reuses : :t)
    (tx-direct-writes : :t) (rx-raw-direct : :t) (data-lane-sends : :t)
    (wire-fastpath-skips : :t) (disconnect-wakeups : :t)
-   (disconnect-hook : :t) (disconnect-pool : :t) (closed-b : :t) (host-iface : :t))
+   (disconnect-hook :- :t) (disconnect-pool :- :t) (closed-b : :t) (host-iface : :t))
   final: #t)
+
+(def (%eh-cas-remove-peer! (h : ensemble-actor-host) (c : peer-channel)) => :boolean
+  (:- (let cas ()
+        (let ((cur (:- (struct-atomic-ref ensemble-actor-host h peer-list acquire) :list)))
+          (if (not (memq c cur)) #f
+            (if (eq? (struct-atomic-cas! ensemble-actor-host h peer-list cur (remove-eq-item c cur) acquire-release) cur)
+              #t (cas)))))
+      :boolean))
+
+(def (%eh-cas-remove-data-net! (h : ensemble-actor-host) dn) => :void
+  (let cas ()
+    (let ((cur (:- (struct-atomic-ref ensemble-actor-host h data-nets acquire) :list)))
+      (when (memq dn cur)
+        (unless (eq? (struct-atomic-cas! ensemble-actor-host h data-nets cur (remove-eq-item dn cur) acquire-release) cur)
+          (cas)))))
+  (void))
 
 (def (%marshal-safe-envelope (h : ensemble-actor-host) (env : Envelope)) => :u8vector
   (let* ((msg env.message)
@@ -139,26 +152,22 @@
 (def (remove-peer-channel! (self : ensemble-actor-host) (ch : peer-channel) (abort? : :boolean := #t)) => :void
   (using ((h self :- ensemble-actor-host)
           (c ch :- peer-channel))
-    (when abort?
-      (peer-channel-mark-abort! c))
+    (when abort? (peer-channel-mark-abort! c))
     (peer-channel-mark-closed! c)
     (signal-channel-tx! c)
-    (let ((hook #f) (dp #f) (removed? #f))
-      (do-with-lock h.mu
-        (when (eq? (concurrent-table-ref h.peer-channels c.peer-did #f) c)
-          (concurrent-table-delete! h.peer-channels c.peer-did)
-          (set-box! h.peer-list-box (remove-eq-item c (:- (unbox h.peer-list-box) :list)))
-          (set! removed? #t)
-          (set! hook h.disconnect-hook)
-          (set! dp h.disconnect-pool)))
+    (let ((removed? (%eh-cas-remove-peer! h c)))
+      (when (eq? (concurrent-table-ref h.peer-channels c.peer-did #f) c)
+        (concurrent-table-delete! h.peer-channels c.peer-did))
       (%wake-channel-waiters! h c)
-      (when (and removed? (procedure? hook)
-                 (fx= (atomic-fxbox-ref h.closed-b (memory-order acquire)) 0)
-                 (native-actor-dispatch-pool? dp))
-        (native-actor-dispatch-pool-submit-reply!
-          (:- dp native-actor-dispatch-pool)
-          #f
-          (lambda () (with-catch void (lambda () (hook c.peer-did)))))))))
+      (when (and removed?
+                 (fx= (atomic-fxbox-ref h.closed-b (memory-order acquire)) 0))
+        (let ((hook (struct-atomic-ref ensemble-actor-host h disconnect-hook acquire))
+              (dp   (struct-atomic-ref ensemble-actor-host h disconnect-pool acquire)))
+          (when (and (procedure? hook) (native-actor-dispatch-pool? dp))
+            (native-actor-dispatch-pool-submit-reply!
+              (:- dp native-actor-dispatch-pool)
+              #f
+              (lambda () (with-catch void (lambda () (hook c.peer-did)))))))))))
 
 (def (%enqueue-tx-item! (h : ensemble-actor-host) (c : peer-channel) item (fbytes : :fixnum)) => :void
   (enqueue-tx-item! h.tx-counters c item fbytes))
@@ -168,15 +177,20 @@
   => peer-channel
   (using (h self :- ensemble-actor-host)
     (let ((ch (new-peer-channel peer-did stream)))
-      (do-with-lock h.mu
-        (if data-lane?
-          (set-box! h.data-ch-box (cons ch (:- (unbox h.data-ch-box) :list)))
-          (let ((prev (concurrent-table-ref h.peer-channels peer-did #f)))
-            (concurrent-table-set! h.peer-channels peer-did ch)
-            (let ((base (if (peer-channel? prev)
-                          (remove-eq-item prev (:- (unbox h.peer-list-box) :list))
-                          (:- (unbox h.peer-list-box) :list))))
-              (set-box! h.peer-list-box (cons ch base))))))
+      (if data-lane?
+        (let cas ()
+          (let* ((cur (:- (struct-atomic-ref ensemble-actor-host h data-chs acquire) :list))
+                 (nxt (cons ch cur)))
+            (unless (eq? (struct-atomic-cas! ensemble-actor-host h data-chs cur nxt acquire-release) cur)
+              (cas))))
+        (let ((prev (concurrent-table-ref h.peer-channels peer-did #f)))
+          (concurrent-table-set! h.peer-channels peer-did ch)
+          (let cas ()
+            (let* ((cur  (:- (struct-atomic-ref ensemble-actor-host h peer-list acquire) :list))
+                   (base (if (peer-channel? prev) (remove-eq-item prev cur) cur))
+                   (nxt  (cons ch base)))
+              (unless (eq? (struct-atomic-cas! ensemble-actor-host h peer-list cur nxt acquire-release) cur)
+                (cas))))))
       (spawn-channel-tx-actor! h.tx-counters ch (lambda (cc) (remove-peer-channel! h cc #t)) data-lane?)
       (spawn-channel-rx-actor! h.local-actors h.reply-waiters h.fast-rpc-waiters
                                h.rx-slab-pool h.rx-counters +rx-buf-cap-bytes+
@@ -199,7 +213,7 @@
       (if (and (peer-channel? existing)
                (not (peer-channel-closed? (:- existing peer-channel))))
         (:- existing peer-channel)
-        (let ((addrs (or (do-with-lock h.mu (hash-get h.peer-addrs peer-did)) '())))
+        (let ((addrs (or (concurrent-table-ref h.peer-addrs peer-did #f) '())))
           (let* ((conn (Network-connect! h.network peer-did addrs #f))
                  (stream (Connection-open-stream! conn proto:/kontinuum-actor-wire #f)))
             (install-peer-stream! h peer-did stream)))))))
@@ -425,7 +439,7 @@
     (for-each
       (lambda (ch)
         (with-catch void (lambda () (write-envelope-to-channel! h (:- ch peer-channel) env))))
-      (:- (unbox h.peer-list-box) :list))))
+      (:- (struct-atomic-ref ensemble-actor-host h peer-list acquire) :list))))
 
 (implement ActorHost ensemble-actor-host
   (name ensemble-host-name)
@@ -467,13 +481,14 @@
          (tx-ctrs (vector fs bs tb tf tc ws wk sr dw))
          (rx-ctrs (vector fr br rr rrs rrd rfr wsk))
          (h (make-ensemble-actor-host
-              did cap-ctx net-cfg net-lim net (make-mutex 'kont-ehost)
+              did cap-ctx net-cfg net-lim net
               (make-concurrent-table 64 equal? equal?-hash)
               (make-concurrent-table 1024 equal? equal?-hash)
               (make-concurrent-table 1024 eq? eq?-hash)
               (make-concurrent-table 64 equal? equal?-hash)
               (make-concurrent-table 64 equal? equal?-hash)
-              (box '()) (box '()) (box '()) (make-hash-table)
+              (make-concurrent-table 64 equal? equal?-hash)
+              '() '() '()
               (make-slab-pool +default-tx-slab-bytes+ pool-cap)
               (make-slab-pool +default-rx-slab-bytes+ pool-cap)
               tx-ctrs rx-ctrs (make-atomic-fxbox 1)
@@ -492,10 +507,13 @@
   (let* ((dmon (ensemble-host-monitor (vector h) #t))
          (dnet (new-network h.did h.cap-ctx (NetworkMonitor dmon)
                             limits: h.net-lim config: h.net-cfg)))
-    (do-with-lock h.mu (set-box! h.data-nets-box (cons dnet (:- (unbox h.data-nets-box) :list))))
+    (let cas ()
+      (let* ((cur (:- (struct-atomic-ref ensemble-actor-host h data-nets acquire) :list))
+             (nxt (cons dnet cur)))
+        (unless (eq? (struct-atomic-cas! ensemble-actor-host h data-nets cur nxt acquire-release) cur)
+          (cas))))
     dnet))
 
-;; Open `lanes` independent TCP+TLS 1.3 data-plane listeners sharing `h`'s DID/UCAN identity.
 (def (ensemble-host-listen-data! (h : ensemble-actor-host) (addr : Address)
                                  (lanes : :fixnum := 4)) => :list
   (let lp ((i 0) (acc '()))
@@ -503,12 +521,11 @@
       (reverse acc)
       (lp (fx+ i 1) (cons (Network-listen! (%spawn-data-network! h) addr) acc)))))
 
-;; Connect `K = length(lane-addrs)` independent parallel mTLS data lanes in 1x RTT
-;; using structured `:std/sync/nursery` with deterministic partial-failure rollback.
 (def (ensemble-host-connect-data! (h : ensemble-actor-host) (peer-did : :string)
                                   (lane-addrs : :list)) => :vector
   (dial-parallel-data-lanes-nursery!
-    h.mu h.data-nets-box h.peer-data-lanes proto:/kontinuum-actor-wire
+    (lambda (dn) (%eh-cas-remove-data-net! h dn))
+    h.peer-data-lanes proto:/kontinuum-actor-wire
     peer-did lane-addrs
     (lambda () (%spawn-data-network! h))
     (lambda (pid st) (install-peer-stream! h pid st #t))))
@@ -520,29 +537,25 @@
 (def (ensemble-host-recycle-rx-slab! (h : ensemble-actor-host) (buf : :u8vector)) => :boolean (slab-pool-release! (ensemble-actor-host-rx-slab-pool h) buf))
 (def (ensemble-host-listen! (h : ensemble-actor-host) (addr : Address)) => Address (Network-listen! (ensemble-actor-host-network h) addr))
 (def (ensemble-host-register-peer-addrs! (h : ensemble-actor-host) (peer-did : :string) (addrs : :list)) => :void
-  (do-with-lock (ensemble-actor-host-mu h) (hash-put! (ensemble-actor-host-peer-addrs h) peer-did addrs)))
+  (concurrent-table-set! (ensemble-actor-host-peer-addrs h) peer-did addrs) (void))
 (def (ensemble-host-connect! (h : ensemble-actor-host) (peer-did : :string) (addrs : :list)) => peer-channel
   (ensemble-host-register-peer-addrs! h peer-did addrs) (ensure-peer-channel! h peer-did))
 (def (ensemble-host-set-disconnect-hook! (h : ensemble-actor-host) hook) => :void
   (using (s h :- ensemble-actor-host)
-    (let ((need-pool?
-           (do-with-lock s.mu
-             (set! s.disconnect-hook hook)
-             (and (procedure? hook)
-                  (not s.disconnect-pool)
-                  (fx= (atomic-fxbox-ref s.closed-b (memory-order acquire)) 0)))))
-      (when need-pool?
-        (let* ((cand (start-native-actor-dispatch-pool!
-                       'kont-peer-down-pool
-                       workers: (resolve-adaptive-disconnect-workers)))
-               (discard?
-                (do-with-lock s.mu
-                  (if (and (not s.disconnect-pool)
-                           (fx= (atomic-fxbox-ref s.closed-b (memory-order acquire)) 0))
-                    (begin (set! s.disconnect-pool cand) #f)
-                    #t))))
-          (when discard?
-            (native-actor-dispatch-pool-close! cand)))))))
+    (struct-atomic-set! ensemble-actor-host s disconnect-hook hook release)
+    (when (and (procedure? hook)
+               (not (struct-atomic-ref ensemble-actor-host s disconnect-pool acquire))
+               (fx= (atomic-fxbox-ref s.closed-b (memory-order acquire)) 0))
+      (let ((cand (start-native-actor-dispatch-pool!
+                    'kont-peer-down-pool
+                    workers: (resolve-adaptive-disconnect-workers))))
+        (unless (and (fx= (atomic-fxbox-ref s.closed-b (memory-order acquire)) 0)
+                     (eq? (struct-atomic-cas! ensemble-actor-host s disconnect-pool #f cand acquire-release) #f))
+          (native-actor-dispatch-pool-close! cand))
+        (when (not (fx= (atomic-fxbox-ref s.closed-b (memory-order acquire)) 0))
+          (let ((dp (struct-atomic-swap! ensemble-actor-host s disconnect-pool #f acquire-release)))
+            (when (native-actor-dispatch-pool? dp)
+              (native-actor-dispatch-pool-close! (:- dp native-actor-dispatch-pool)))))))))
 (def (ensemble-host-disconnect-peer! (h : ensemble-actor-host) (peer-did : :string)) => :void
   (using (s h :- ensemble-actor-host)
     (let ((dv (concurrent-table-ref s.peer-data-lanes peer-did #f)))
@@ -558,31 +571,22 @@
           (with-catch void (lambda () (Writer-close c.writer)))
           (with-catch void (lambda () (Connection-close (Stream-connection c.stream)))))))))
 
-(def (%ensemble-host-send-raw-slab-default! (h : ensemble-actor-host)
-                                            (peer-did : :string)
-                                            (actor-name : :string)
-                                            (tag : :string)
-                                            (stream-id : :fixnum)
-                                            (block-idx : :fixnum)
-                                            (raw-bytes : :u8vector))
-  => :void
+(def (%ensemble-host-send-raw-slab-default! (h : ensemble-actor-host) (peer-did : :string)
+                                            (actor-name : :string) (tag : :string)
+                                            (stream-id : :fixnum) (block-idx : :fixnum) (raw-bytes : :u8vector)) => :void
   (ensemble-host-send-raw-slab! h peer-did actor-name tag stream-id block-idx raw-bytes))
 
 (implement EnsembleWireTransport ensemble-actor-host
-  (did ensemble-host-did)
-  (actor-host ensemble-host-actor-host)
-  (listen! ensemble-host-listen!)
-  (connect! ensemble-host-connect!)
-  (disconnect-peer! ensemble-host-disconnect-peer!)
-  (set-disconnect-hook! ensemble-host-set-disconnect-hook!)
-  (listen-data! ensemble-host-listen-data!)
-  (connect-data! ensemble-host-connect-data!)
-  (send-raw-slab! %ensemble-host-send-raw-slab-default!)
-  (recycle-rx-slab! ensemble-host-recycle-rx-slab!))
+  (did ensemble-host-did) (actor-host ensemble-host-actor-host)
+  (listen! ensemble-host-listen!) (connect! ensemble-host-connect!)
+  (disconnect-peer! ensemble-host-disconnect-peer!) (set-disconnect-hook! ensemble-host-set-disconnect-hook!)
+  (listen-data! ensemble-host-listen-data!) (connect-data! ensemble-host-connect-data!)
+  (send-raw-slab! %ensemble-host-send-raw-slab-default!) (recycle-rx-slab! ensemble-host-recycle-rx-slab!))
 
 (def (ensemble-host-connected-peer-dids (h : ensemble-actor-host)) => :list
   (using (s h :- ensemble-actor-host)
-    (let lp ((chs (:- (unbox s.peer-list-box) :list)) (acc '() :- :list))
+    (let lp ((chs (:- (struct-atomic-ref ensemble-actor-host s peer-list acquire) :list))
+             (acc '() :- :list))
       => :list
       (if (null? chs)
         (reverse acc)
@@ -606,31 +610,24 @@
         (wire-fastpath-skips . ,(r s.wire-fastpath-skips))
         (disconnect-wakeups . ,(r s.disconnect-wakeups))
         (connected-peers . ,(concurrent-table-size s.peer-channels))
-        (data-networks . ,(length (:- (unbox s.data-nets-box) :list)))
+        (data-networks . ,(length (:- (struct-atomic-ref ensemble-actor-host s data-nets acquire) :list)))
         (tx-pool . ,(slab-pool-stats s.tx-slab-pool))
         (rx-pool . ,(slab-pool-stats s.rx-slab-pool))))))
 
 (def (ensemble-host-close! (h : ensemble-actor-host)) => :void
   (using (s h :- ensemble-actor-host)
     (when (fx= (atomic-fxbox-swap! s.closed-b 1 (memory-order acquire-release)) 0)
-      (let-values (((chs dchs dnets dp)
-                    (do-with-lock s.mu
-                      (let ((vals (:- (unbox s.peer-list-box) :list))
-                            (dv   (:- (unbox s.data-ch-box) :list))
-                            (dn   (:- (unbox s.data-nets-box) :list))
-                            (pool s.disconnect-pool))
-                        (for-each
-                          (lambda (ch)
-                            (let ((pid (peer-channel-peer-did (:- ch peer-channel))))
-                              (concurrent-table-delete! s.peer-channels pid)
-                              (concurrent-table-delete! s.peer-data-lanes pid)))
-                          vals)
-                        (set-box! s.peer-list-box '())
-                        (set-box! s.data-ch-box '())
-                        (set-box! s.data-nets-box '())
-                        (set! s.disconnect-hook #f)
-                        (set! s.disconnect-pool #f)
-                        (values vals dv dn pool)))))
+      (struct-atomic-set! ensemble-actor-host s disconnect-hook #f release)
+      (let ((chs   (:- (struct-atomic-swap! ensemble-actor-host s peer-list '() acquire-release) :list))
+            (dchs  (:- (struct-atomic-swap! ensemble-actor-host s data-chs '() acquire-release) :list))
+            (dnets (:- (struct-atomic-swap! ensemble-actor-host s data-nets '() acquire-release) :list))
+            (dp    (struct-atomic-swap! ensemble-actor-host s disconnect-pool #f acquire-release)))
+        (for-each
+          (lambda (ch)
+            (let ((pid (peer-channel-peer-did (:- ch peer-channel))))
+              (concurrent-table-delete! s.peer-channels pid)
+              (concurrent-table-delete! s.peer-data-lanes pid)))
+          chs)
         (for-each (lambda (dc) (close-data-channel! (:- dc peer-channel) #f)) dchs)
         (for-each
           (lambda (ch)

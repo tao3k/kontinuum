@@ -14,7 +14,7 @@ package KontinuumDelcKvLineageDecodePlanes {
              *     `DelcZeroTrustEnsembleEngine.`, `DelcRightAffineEngine.`, and
              *     `EmmuKvPlannerFeatureContract`) as hard architectural constraints rather
              *     than introducing parallel KV planners or engines (`externalKvPlanners == 0`).
-             * (2) Serving adapters (`server/kv-tiering-plane/`) MUST delegate Sink-Tail
+             * (2) Serving adapters (`server/emmu-kv-tiering-plane/`) MUST delegate Sink-Tail
              *     certification (`total * 100 >= retained * 395`) to
              *     `delc-zero-trust-ensemble.ss`, Def-Use selective refresh (`< 8%`) to
              *     `delc-right-affine-algebra.ss`, and sliced offload/restore ownership
@@ -79,7 +79,7 @@ package KontinuumDelcKvLineageDecodePlanes {
              *     operands and enforce `bShared + uUniq * bExpert + bDraft < accepted * (bShared + kActive * bExpert)`.
              * (5) Lifecycle teardown MUST enforce an exact-once atomic close fence failing closed
              *     on post-close pins/evictions while allowing safe drain of held receipts, and
-             *     serving adapters (`server/kv-tiering-plane/moe-strata-cache.ss`) MUST stay thin
+             *     serving adapters (`server/emmu-kv-tiering-plane/moe-strata-cache.ss`) MUST stay thin
              *     leaf callers with zero raw unguarded mutexes. */
     }
 
@@ -133,7 +133,7 @@ package KontinuumDelcKvLineageDecodePlanes {
              *     (`LineagePoolDrafter.`, `StdLineagePoolFeatureContract`) is the sole authoritative
              *     lineage-shared trajectory drafter, Ascent lineage-graph acyclicity/quarantine store,
              *     and per-request trajectory session ledger (`lineage-pool-core.ss`, `lineage-pool-session.ss`,
-             *     `lineage-pool.ss`), with ZERO raw unguarded mutexes across `server/kv-tiering-plane/`
+             *     `lineage-pool.ss`), with ZERO raw unguarded mutexes across `server/emmu-kv-tiering-plane/`
              *     and `std/algorithms/lineage-pool*.ss`;
              * (2) Lock-free Seqlock trajectory reads MUST dual-fence policy epoch, quarantine count,
              *     parent count, close flag, and even slot parity across read entry and commit so

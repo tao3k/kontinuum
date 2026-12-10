@@ -1,0 +1,45 @@
+#+TITLE: Four Core Server Planes Zero-Mutex Closure Architecture
+#+AUTHOR: tao3k team
+
+- Namespace: docs/designs/server-core-planes-zero-mutex-closure-architecture
+- Feature: ServerCorePlanesZeroMutexClosure
+
+* 1. Motivation & Four-Plane Mutex Audit
+
+With =server/actor-protocol/= converged to zero raw mutexes (=AP_MUTEX=0=), auditing the remaining ten server planes identified four execution/serving planes tightly coupled to the Actor control plane carrying 19 residual =make-mutex= allocations (plus one shared =mc-mux= in =epistemic-plane/multi-choice.ss=):
+
+1. =server/continuation-plane/= (3 files, 5 mutexes): =layer-stream-coherency.ss= (3 singleton/registry locks), =bitplane-fastweight-effects.ss= (1 coalescer barrier lock), and =hole-dag-effects.ss= (1 coalescer barrier lock).
+2. =server/emmu-kv-tiering-plane/= (4 files, 4 mutexes + 1 unused import): =memory-governor-policy.ss=, =kv-disk-store.ss=, =moe-strata-cache.ss=, =graph-kv-serve.ss=, and =kv-tiering.ss=.
+3. =server/speculative-plane/= (4 files, 7 mutexes) + per-request locks: =spec-wave-cascade.ss= (2), =self-spec.ss= (1), =spec-prefix-admission.ss= (2 per-request mutexes =req-finv=/=req-ev= created on every request), and =external-draft.ss= (2).
+4. =server/delimited-control/= (3 files, 3 mutexes): =proof-ledger.ss=, =http-sse.ss=, and =session-timeline-store.ss= / =session-timeline-persistence.ss=.
+
+* 2. Lock-Free & Single-Owner Actor Architecture (=REQ-SCPZMC-1..6=)
+
+** =REQ-SCPZMC-1=: Continuation Plane (=continuation-plane/= -> =0= mutexes)
+- =layer-stream-coherency.ss=: replace =%lsc-default-mu= and =%lsc-sched-mu= with =atomic-box-swap!= (closing the returned previous coordinator/scheduler deterministically) and replace =%lsc-backends-mu= with a lock-free =atomic-box-compare-and-swap!= list insert.
+- =bitplane-fastweight-effects.ss= & =hole-dag-effects.ss=: pack barrier quorum state into immutable structs (=%lsb-barrier-state=, =%mcone-barrier-state=) updated by a single inline =struct-atomic-cas!= on =submit=, =retire=, and =abort-all=, eliminating per-barrier mutexes and boxed counters.
+
+** =REQ-SCPZMC-2=: KV-Tiering Plane (=emmu-kv-tiering-plane/= -> =0= mutexes)
+- =memory-governor-policy.ss=: replace =%gov-policy-mu= with CAS loops on =%gov-policy-snap-box=.
+- =kv-disk-store.ss=: replace all three =%disk-ct-mu= critical sections with atomic =concurrent-table-update!=.
+- =moe-strata-cache.ss=: store lifecycle wiring in an immutable =%moe-strata-snap= inside an =atomic-box= and store active CPU-NEON wave leases in a CAS immutable =eq?= alist with exact-once rollback on concurrent shutdown (zero redundant =live= identifiers).
+- =emmu-kv-server-plane.ss= & =features/emmu-kv-projection=: compose all five authoritative =runtime/emmu-kv= POO feature scopes (=kv-planner=, =dram-residency=, =strata-residency=, =fabric-session=, =mesh-serving-sync-governor=) with =DelcSplitMerkleHybridPolicy.= and =EmmuKvCausalGovernedTree.= into =ServerEmmuKvPlane.= via incremental POO inheritance.
+- =graph-kv-serve.ss=: replace =st.mu= + plain hash table with an =atomic-box= holding a =ConcurrentTable= updated per session via copy-on-write =concurrent-table-update!=.
+- =kv-tiering.ss=: remove unused =:std/sync/mutex-guard= import.
+
+** =REQ-SCPZMC-3=: Speculative Plane & Per-Request Lifecycle (=speculative-plane/= -> =0= mutexes)
+- =spec-wave-cascade.ss=: replace =*cascade-slab-pool-mu*= with =atomic-box-compare-and-swap!= and replace shared =*commit-trace-mu*= buffer with a private 20-element =u32vector=.
+- =self-spec.ss=: store =#(peers ths size)= in an =atomic-box= updated via CAS grow (stopping losing newly spawned actors on contention) and atomic swap shutdown.
+- =serve-record-defs.ss=, =serve-egress-mailbox.ss=, =serve-req-lifecycle.ss=, =spec-prefix-admission.ss=, =multi-choice.ss=: replace lazy one-shot =ev-mutex= / =mux-mu= initialization with inline =struct-atomic-cas!= and replace =fact-inv-mu= with inline =struct-atomic-cas!= / =struct-atomic-swap!=, eliminating two per-request mutex allocations on every inference request.
+- =external-draft.ss=: replace =*ed-lifecycle-mu*= with atomic monotonic provider-generation CAS and route =ext-draft-ctx= C11 engine mutations through a single-owner =spawn-actor= cleanly terminated in =%ed-destroy-ctx!=.
+
+** =REQ-SCPZMC-4=: Delimited Control Plane (=delimited-control/= -> =0= mutexes)
+- =proof-ledger.ss=: replace =ProofOracleCache.= mutex + hash table with =ConcurrentTable=, CAS key list, and =atomic-fxbox= counters.
+- =http-sse.ss=: replace =kont-big-moe-admission= mutex with a single-owner FIFO =spawn-actor= admission gate issuing per-waiter =Completion= grants (zero spin, escape-safe =dynamic-wind= release, stopped cleanly on gateway shutdown).
+- =session-timeline-store.ss= & =session-timeline-persistence.ss=: upgrade =timelines-tbl= to =ConcurrentTable= with lock-free per-session =concurrent-table-update!= CAS over immutable timeline DAGs.
+
+* 3. Formal Verification Division of Labor
+
+- *Lean 4 Unbounded Universal Proofs (=tao3k/lean-poo=)*: [[file:../../dev/proofs/lean/ServerCorePlanesZeroMutexClosureSafety.lean][ServerCorePlanesZeroMutexClosureSafety.lean]]
+- *Quint Bounded Multi-Actor Concurrent Interleavings*: [[file:../../dev/proofs/quint/server_core_planes_zero_mutex_spec.qnt][server_core_planes_zero_mutex_spec.qnt]]
+- *SysML v2 Contract*: [[file:../../dev/sysml/compiler/structural-context/server-core-planes-zero-mutex-closure.sysml][server-core-planes-zero-mutex-closure.sysml]]

@@ -16,7 +16,8 @@
 ;;;
 ;;; Declaratively registered in `server/scheduler-plane/plane-roots.ss`.
 
-(import :std/sync/mutex-guard
+(import (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+                 make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-verify
                  %has-prefix?)
         (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-proto
@@ -46,12 +47,12 @@
         reset-emmu-session-telemetry!)
 
 (def +max-emmu-session-tenants+ 4096)
-(def *emmu-session-ema-mutex* (make-mutex 'emmu-session-ema))
+(def *emmu-session-ema-mutex* (make-completion-fifo-gate 'emmu-session-ema))
 (def *emmu-session-ema-table* (make-hash-table))
 (def *emmu-session-firewall-table* (make-hash-table))
 
 (def (reset-emmu-session-telemetry!)
-  (with-owned-mutex-wait *emmu-session-ema-mutex*
+  (with-completion-fifo-gate *emmu-session-ema-mutex*
     (set! *emmu-session-ema-table* (make-hash-table))
     (set! *emmu-session-firewall-table* (make-hash-table)))
   (reset-emmu-resumable-silicon-serving!)
@@ -69,7 +70,7 @@
   (reset-emmu-federated-bloom-serving!))
 
 (def (%tenant-firewall-quarantined? tenant)
-  (with-owned-mutex-wait *emmu-session-ema-mutex*
+  (with-completion-fifo-gate *emmu-session-ema-mutex*
     (let ((fw (hash-get *emmu-session-firewall-table* tenant)))
       (and fw (CausalFirewallState-quarantined? fw)))))
 
@@ -258,7 +259,7 @@
                         (let* ((p13 (plan-13lever-graded-sparse-wave gss-pol top-k ffn-dim))
                                (eff-dirty (min dirty n-reqs))
                                (snap
-                                (with-owned-mutex-wait *emmu-session-ema-mutex*
+                                (with-completion-fifo-gate *emmu-session-ema-mutex*
                                   (let ((st (if (= tenant 0) #f (%get-or-init-tenant-ema! tenant))))
                                     (if (not st)
                                       'table-full
@@ -386,7 +387,7 @@
                          (admit?    (cdr (assq 'admit-accel-wave? pgov)))
                          (eff-dirty (min dirty n-reqs))
                          (snap
-                          (with-owned-mutex-wait *emmu-session-ema-mutex*
+                          (with-completion-fifo-gate *emmu-session-ema-mutex*
                             (let ((st (if (valid-tenant-domain? tenant) (%get-or-init-tenant-ema! tenant) #f)))
                               (if (not st)
                                 'table-full
@@ -456,7 +457,7 @@
               (%asg-json-resp #f 422 (hash ("error" "invalid-firewall-boolean-param"))))
              (else
               (let ((res
-                     (with-owned-mutex-wait *emmu-session-ema-mutex*
+                     (with-completion-fifo-gate *emmu-session-ema-mutex*
                        (let ((fw (%get-or-init-tenant-firewall! tenant)))
                          (if (not fw)
                            'table-full
@@ -548,7 +549,7 @@
                          (gss-pol   (make-graded-sparse-serving-policy audit-exact?: audit?))
                          (eff-dirty (min dirty n-reqs))
                          (snap
-                          (with-owned-mutex-wait *emmu-session-ema-mutex*
+                          (with-completion-fifo-gate *emmu-session-ema-mutex*
                             (let ((fw (%get-or-init-tenant-firewall! tenant))
                                   (st (%get-or-init-tenant-ema! tenant)))
                               (if (or (not fw) (not st))
@@ -622,7 +623,7 @@
       (if (not (valid-tenant-domain? tenant))
           (%asg-json-resp #f 403 (hash ("error" "forbidden-zero-tenant-domain")))
           (let ((snap
-                 (with-owned-mutex-wait *emmu-session-ema-mutex*
+                 (with-completion-fifo-gate *emmu-session-ema-mutex*
                    (let ((st (hash-get *emmu-session-ema-table* tenant)))
                      (and st
                           (list (OnlineEmaTelemetryState-ema-gpu-us st)

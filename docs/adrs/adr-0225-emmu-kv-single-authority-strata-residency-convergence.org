@@ -22,7 +22,7 @@
 
 ** Context
 
-While =runtime/emmu-kv/lazy-overclock.ss= and =runtime/emmu-kv/lazy-model-extents.ss= own authoritative sparse MoE lazy expert residency, GPU fence epochs, and unified headroom ceilings inside =runtime/emmu-kv/=, =server/kv-tiering-plane/moe-strata-cache.ss= previously maintained a 705-LOC parallel three-tier MoE strata table directly in =server/=.
+While =runtime/emmu-kv/lazy-overclock.ss= and =runtime/emmu-kv/lazy-model-extents.ss= own authoritative sparse MoE lazy expert residency, GPU fence epochs, and unified headroom ceilings inside =runtime/emmu-kv/=, =server/emmu-kv-tiering-plane/moe-strata-cache.ss= previously maintained a 705-LOC parallel three-tier MoE strata table directly in =server/=.
 
 Audit of the serving-layer table uncovered six concrete concurrency, safety, and split-brain defects:
 1. Blind unpinning without caller-owned pin receipts allowed a wave whose lookahead pin partially failed under capacity pressure to unpin and steal another concurrent wave's active pin.
@@ -36,7 +36,7 @@ Audit of the serving-layer table uncovered six concrete concurrency, safety, and
 
 1. Extend the positive SysML v2 single-authority architectural constraints (=project.sysml=, =dev/sysml/system-requirements.sysml= =REQ-EMMU-KV-SINGLE-AUTHORITY=, and =dev/sysml/compiler/structural-context/delc-graph-kv-epistemic-backbone.sysml= =REQ-DELC-14= + executable =Audit()=): sparse MoE expert strata residency belongs exclusively in =runtime/emmu-kv/= with =RUNTIME_IMPORTS_SERVER=0=.
 2. Implement the single authoritative engine in =runtime/emmu-kv/moe-strata-engine.ss= (=EmmuKvStrataResidencyEngine.=), coupled directly to =runtime/emmu-kv/lazy-overclock.ss= (=lazy-overclock-gpu-fence-epoch=, =with-owned-mutex-wait=), and mount it as explicit Yuanxu Feature =(emmu-kv +strata-residency)= under =runtime/emmu-kv/features/strata-residency/{types,objects,interface}.ss=.
-3. Shrink =server/kv-tiering-plane/moe-strata-cache.ss= from 705 LOC to a thin leaf caller hosting only the supervised =:std/actor= lookahead prefetcher and live HTTP server singleton wiring, using caller-owned pin receipts, exact-once close fences, and =:std/sync/mutex-guard=.
+3. Shrink =server/emmu-kv-tiering-plane/moe-strata-cache.ss= from 705 LOC to a thin leaf caller hosting only the supervised =:std/actor= lookahead prefetcher and live HTTP server singleton wiring, using caller-owned pin receipts, exact-once close fences, and =:std/sync/mutex-guard=.
 
 ** Consequences
 

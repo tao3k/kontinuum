@@ -25,7 +25,6 @@
         :std/error
         :std/sync/atomic
         :std/sync/concurrent
-        :std/sync/mutex-guard
         :std/sync/threads
         :tao3k/kontinuum/runtime/concurrency/micro-stream
         :tao3k/kontinuum/runtime/concurrency/race-coordinator
@@ -48,26 +47,20 @@
 (def %cluster-fallback-pool-ct (new-eq-concurrent-table 32))
 (def *cluster-fast-ctrl-sends* (make-atomic-fxbox 0))
 
-;; Lazy persistent `native-actor-dispatch-pool` used ONLY when a remote `Handle`
-;; runs over a custom/mock `ActorHost` that is not an `ensemble-actor-host`.
+;; Lazy persistent `actor-dispatch-pool` installed via lock-free inline CAS
+;; on `cluster-state.fallback-pool` (zero raw mutexes, exact-once winner).
 (def (%cluster-fallback-pool! (s : cluster-state)) => native-actor-dispatch-pool
-  (let ((existing (concurrent-table-ref %cluster-fallback-pool-ct s #f)))
-    (if (native-actor-dispatch-pool? existing)
-      (:- existing native-actor-dispatch-pool)
-      (let* ((cand (start-native-actor-dispatch-pool!
-                     'kont-cluster-remote-fallback
-                     actor-host: s.actor-host))
-             (winner
-              (do-with-lock s.mu
-                (let ((again (concurrent-table-ref %cluster-fallback-pool-ct s #f)))
-                  (if (native-actor-dispatch-pool? again)
-                    again
-                    (begin
-                      (concurrent-table-set! %cluster-fallback-pool-ct s cand)
-                      cand))))))
-        (unless (eq? winner cand)
-          (native-actor-dispatch-pool-close! cand))
-        (:- winner native-actor-dispatch-pool)))))
+  (let ((cur (struct-atomic-ref cluster-state s fallback-pool acquire)))
+    (if (native-actor-dispatch-pool? cur)
+      (:- cur native-actor-dispatch-pool)
+      (let ((cand (start-native-actor-dispatch-pool!
+                    'kont-cluster-remote-fallback
+                    actor-host: s.actor-host)))
+        (if (eq? (struct-atomic-cas! cluster-state s fallback-pool cur cand acquire-release) cur)
+          cand
+          (let ((again (struct-atomic-ref cluster-state s fallback-pool acquire)))
+            (native-actor-dispatch-pool-close! cand)
+            (:- again native-actor-dispatch-pool)))))))
 
 (def (%cancel-tracked-waiters! (eh : ensemble-actor-host) (rnames : :vector)) => :void
   (let ((n (vector-length rnames)))
@@ -236,14 +229,13 @@
     (let* ((ctx-audit? (equal? (actor-context-ref 'linear-mode) "audit"))
            (eff-req-0ulp? (or require-0ulp? ctx-audit?)))
       (let-values (((admitted excluded-fast-n launch-ep)
-                    (do-with-lock s.mu
-                      (let* ((ce (atomic-fxbox-ref s.epoch-b (memory-order acquire)))
-                             (healthy (filter worker-healthy? s.workers))
-                             (ok-ws (filter (lambda (w) (worker-admitted? ce eff-req-0ulp? w)) healthy))
-                             (excl (fx- (length healthy) (length ok-ws))))
-                        (when (and (null? ok-ws) eff-req-0ulp?)
-                          (atomic-fxbox-fetch-add! s.audit-rejects-b 1 (memory-order relaxed)))
-                        (values ok-ws excl ce)))))
+                    (let* ((ce (atomic-fxbox-ref s.epoch-b (memory-order acquire)))
+                           (healthy (filter worker-healthy? (cluster-state-workers-atomic s)))
+                           (ok-ws (filter (lambda (w) (worker-admitted? ce eff-req-0ulp? w)) healthy))
+                           (excl (fx- (length healthy) (length ok-ws))))
+                      (when (and (null? ok-ws) eff-req-0ulp?)
+                        (atomic-fxbox-fetch-add! s.audit-rejects-b 1 (memory-order relaxed)))
+                      (values ok-ws excl ce))))
         (if (null? admitted)
           `((error . ,(if eff-req-0ulp? 'audit-0ulp-fail-closed 'cluster-unavailable))
             (require-0ulp . ,eff-req-0ulp?)
@@ -264,7 +256,7 @@
                  (dead-shards-box (make-atomic-fxbox 0))
                  (bcast-cancel!
                   (lambda (win-idx _payload)
-                    (do-with-lock s.mu (bump-cluster-epoch-locked! s #f))
+                    (bump-cluster-epoch-locked! s #f)
                     (let clp ((ys assignments) (j 0))
                       (when (pair? ys)
                         (unless (fx= j win-idx)
@@ -414,9 +406,10 @@
   => :list
   (using (s cs :- cluster-state)
     (let-values (((admitted launch-ep)
-                  (do-with-lock s.mu
-                    (let ((ce (atomic-fxbox-ref s.epoch-b (memory-order acquire))))
-                      (values (filter (lambda (w) (worker-admitted? ce require-0ulp? w)) s.workers) ce)))))
+                  (let ((ce (atomic-fxbox-ref s.epoch-b (memory-order acquire))))
+                    (values (filter (lambda (w) (worker-admitted? ce require-0ulp? w))
+                                    (cluster-state-workers-atomic s))
+                            ce))))
       (let* ((wvec (list->vector admitted))
              (nw   (vector-length wvec))
              (n    (fxmin nw (length worker-msg-list))))
