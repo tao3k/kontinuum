@@ -203,6 +203,7 @@
                run-mcts-cow-search: [(.cc Function. inputs: [Integer Integer] outputs: [MctsSearchReportValue])]
                run-semantic-rollback-verification: [(.cc Function. inputs: [Integer] outputs: [SemanticRollbackReportValue])]
                run-nested-prompt-composition: [(.cc Function. inputs: [Integer] outputs: [NestedControlReportValue])]
-               control-sync-governor: [Object optional: #t])
+               control-sync-governor: [Object optional: #t]
+               think-trap: [Object optional: #t])
        identity: 'continuation/scope
        sealed: #t))

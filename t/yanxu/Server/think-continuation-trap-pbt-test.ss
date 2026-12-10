@@ -6,10 +6,20 @@
 ;;; Fact Syscall, Triple-Barrier Convergence & Dynamic Config Property-Based Suite.
 
 (import :std/test
-        (only-in :clan/poo/object .@)
+        :std/interface
+        (only-in :clan/poo/object .@ .o)
+        (only-in :clan/poo/type element?)
         :tao3k/kontinuum/profiles/config/objects
         :tao3k/kontinuum/runtime/config/dynamic-config
+        :tao3k/kontinuum/runtime/continuation/features/think-trap/types
+        :tao3k/kontinuum/runtime/continuation/features/think-trap/governor
+        :tao3k/kontinuum/runtime/continuation/features/think-trap/objects
+        (prefix-in :tao3k/kontinuum/runtime/continuation/features/think-trap/interface tt-feat-)
         :tao3k/kontinuum/server/continuation-plane/think-continuation-trap
+        (only-in :tao3k/kontinuum/server/epistemic-plane/serving-regime-mop
+                 make-sync-buffer-span-emitter-iface)
+        :tao3k/kontinuum/server/http-plane/http-five-tier-router
+        :tao3k/kontinuum/server/http-plane/metrics-routes
         (only-in "../../../dev/check-actuator-boundary.ss"
                  assert-pure-scheme-control-plane-boundary!))
 
@@ -317,4 +327,99 @@
         (let-values (((rb-ok? _g _m) (dynamic-config-rollback! rt 'serving)))
           (check rb-ok? => #t)
           (check (host-symbiotic-serving-desc-thinking-mode
-                   (dynamic-config-active-desc rt 'serving)) => 'exact-lossless))))))
+                   (dynamic-config-active-desc rt 'serving)) => 'exact-lossless))))
+
+    ;; ------------------------------------------------------------------------
+    ;; 7. Yuanxu Feature `(continuation +think-trap)` Contract & Interface Closure
+    ;; ------------------------------------------------------------------------
+    (test-case "Yuanxu Feature (continuation +think-trap) refines scope, dispatches via ThinkTrapGovernorIface & honors pure-Scheme boundary"
+      (let* ((refined ((.@ tt-feat-Feature refine) (.o)))
+             (feat    (.@ refined think-trap))
+             (gov-obj (.@ feat governor))
+             (gov-if  default-think-trap-governor-iface))
+        (check (element? ThinkTrapFeatureScopeType refined) => #t)
+        (check (.@ feat feature) => 'think-trap)
+        (check (.@ gov-obj authority-module) => 'runtime/continuation/features/think-trap/governor)
+        (check (.@ gov-obj default-exact-lossless?) => #t)
+        (check (ThinkTrapGovernorIface? gov-if) => #t)
+        (using (g gov-if :- ThinkTrapGovernorIface)
+          (let* ((pol  (:- (g.active-policy) think-trap-policy))
+                 (sess (:- (g.open-session pol) think-trap-session))
+                 (dec  (:- (g.record-step! sess 'ans-a) think-convergence-decision))
+                 (mh   (g.metrics-hash)))
+            (check (think-trap-policy-mode pol) => 'exact-lossless)
+            (check (think-convergence-decision-force-close-think? dec) => #f)
+            (check (hash-get mh "authority") => "runtime/continuation/features/think-trap")
+            (check (hash-get mh "six_guard_required") => #t)))
+        (assert-pure-scheme-control-plane-boundary!
+          "runtime/continuation/features/think-trap/types.ss")
+        (assert-pure-scheme-control-plane-boundary!
+          "runtime/continuation/features/think-trap/governor.ss")
+        (assert-pure-scheme-control-plane-boundary!
+          "runtime/continuation/features/think-trap/objects.ss")
+        (assert-pure-scheme-control-plane-boundary!
+          "runtime/continuation/features/think-trap/interface.ss")))
+
+    ;; ------------------------------------------------------------------------
+    ;; 8. Live Platform-Agnostic HTTP Serving Turn & `/metrics` Prometheus Closure
+    ;; ------------------------------------------------------------------------
+    (test-case "live HTTP governed think turn honors lossless default, opt-in shortcircuit, fail-closed overrides & Prometheus exposition"
+      (reset-think-trap-metrics!)
+      (let* ((oracle (make-closure-think-fact-oracle-iface
+                       (lambda (_s _v _k) #f) (lambda () 1) (lambda (_s) 1)))
+             (probe  (make-closure-think-convergence-probe-iface
+                       (lambda (step _h) (if (fx>= step 20) 'ans-42 #f))))
+             (producer (lambda (iter _inj)
+                         (if (fx< iter 64) (list 'token (fx+ 3000 iter) 'h) #f)))
+             (render (lambda (out)
+                       (if (think-turn-outcome-closed-via-shortcircuit? out)
+                         (string-append "<think>done" (think-turn-outcome-close-text out) "42")
+                         "<think>full</think>42")))
+             (mk-sse (lambda (_w _cap) (make-sync-buffer-span-emitter-iface)))
+             (wm-fn  (lambda (_raw) 0))
+             (captured-json '())
+             (write-json! (lambda (_resp _status obj)
+                            (set! captured-json (cons obj captured-json))
+                            (void)))
+             (begin-sse! (lambda (_resp) 'mock-writer)))
+        ;; Invalid request override fails closed to `'exact-lossless`!
+        (let ((bad-pol (epistemic-extract-think-trap-policy
+                         (hash ("thinking_mode" "certified-shortcircuit")
+                               ("think_min_budget" 8)))))
+          (check (think-trap-policy-mode bad-pol) => 'exact-lossless))
+        ;; Default request (`{}`) preserves full 64-step lossless trace.
+        (let-values (((out-loss pay-loss)
+                      (serve-openai-governed-think-turn!
+                        'mock-resp (hash) #t #f "req-tt-1" "mock-model"
+                        oracle probe producer render mk-sse wm-fn
+                        128 default-think-trap-governor-iface begin-sse! write-json!)))
+          (check (think-turn-outcome-closed-via-shortcircuit? out-loss) => #f)
+          (check (think-turn-outcome-think-steps out-loss) => 64)
+          (check (hash-get (hash-get pay-loss "kontinuum_think_trap") "mode") => "exact-lossless")
+          (check (hash-get (hash-get pay-loss "kontinuum_think_trap") "closed_via_shortcircuit") => #f))
+        ;; Opt-in `'certified-shortcircuit` cuts cleanly at step 32 and exposes live telemetry + Prometheus lines.
+        (let-values (((out-sc pay-sc)
+                      (serve-openai-governed-think-turn!
+                        'mock-resp
+                        (hash ("thinking_mode" "certified-shortcircuit")
+                              ("think_min_budget" 32)
+                              ("think_stable_convergence_k" 3))
+                        #t #f "req-tt-2" "mock-model"
+                        oracle probe producer render mk-sse wm-fn
+                        128 default-think-trap-governor-iface begin-sse! write-json!)))
+          (check (think-turn-outcome-closed-via-shortcircuit? out-sc) => #t)
+          (check (think-turn-outcome-think-steps out-sc) => 32)
+          (check (hash-get (hash-get pay-sc "kontinuum_think_trap") "mode") => "certified-shortcircuit")
+          (check (hash-get (hash-get pay-sc "kontinuum_think_trap") "closed_via_shortcircuit") => #t)
+          (let* ((mh    (think-trap-metrics-hash))
+                 (lines (build-std-telemetry-prometheus-metrics))
+                 (has-tt? (let lp ((xs lines))
+                            (cond
+                             ((null? xs) #f)
+                             ((and (string? (car xs))
+                                   (%string-contains? (car xs) "think_trap_shortcircuits_issued"))
+                              #t)
+                             (else (lp (cdr xs)))))))
+            (check (hash-get mh "shortcircuits_issued") => 1)
+            (check (fx>= (hash-get mh "step_probes") 96) => #t)
+            (check has-tt? => #t)))))))

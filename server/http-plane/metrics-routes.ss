@@ -67,6 +67,9 @@
         :tao3k/kontinuum/server/compute-plane/worker-executor
         :tao3k/kontinuum/server/scheduler-plane/epistemic-live-bridge
         :tao3k/kontinuum/runtime/residency/overclock-telemetry
+        (only-in :tao3k/kontinuum/runtime/continuation/features/think-trap/governor
+                 ThinkTrapTelemetryCollector.
+                 think-trap-metrics-hash)
         (only-in :tao3k/kontinuum/server/compute-plane/batch-prep
                  smp-tokenize-waves-count
                  smp-c4-compile-waves-count))
@@ -163,7 +166,8 @@
           (telemetry-prometheus-lines LiveConvergenceActorCollector.)
           (telemetry-prometheus-lines ResidencyWaveGuardCollector.)
           (telemetry-prometheus-lines HttpFiveTierRouterCollector.)
-          (telemetry-prometheus-lines DeviceSpanActuatorCollector.)))
+          (telemetry-prometheus-lines DeviceSpanActuatorCollector.)
+          (telemetry-prometheus-lines ThinkTrapTelemetryCollector.)))
 
 (def (epoch->producer-key (ep :~ hash-table?) (kv-dtype-name : :string := ""))
   => :string
@@ -259,6 +263,8 @@
              (epistemic-health-summary (default-epistemic-live-bridge)))
             ("dynamic_config"
              (build-dynamic-config-health-summary))
+            ("think_continuation_trap"
+             (think-trap-metrics-hash))
             ("structured_outputs_dfa" #t)
             ("openai_tool_calling_dfa" #t)
             ("streaming_tool_calls_sse" #t)
@@ -430,6 +436,7 @@
             ("residency_wave_guard" (residency-wave-guard-metrics-hash))
             ("http_five_tier" (http-five-tier-telemetry-hash))
             ("device_span_actuator" (device-span-actuator-telemetry-hash))
+            ("think_trap" (think-trap-metrics-hash))
             ("std_telemetry_prometheus_lines"
              (length (build-std-telemetry-prometheus-metrics)))))))
 

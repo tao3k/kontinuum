@@ -85,7 +85,8 @@
     :profiles (exec.baseline-sim tiering.eta-predictive assurance.contract-verified)
     :test-dir "./t"
     (continuation
-      +control-sync-governor)
+      +control-sync-governor
+      +think-trap)
     (concurrency
       +actor-coordination)
     (thread-scheduler

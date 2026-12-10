@@ -33,6 +33,11 @@
         :tao3k/kontinuum/server/scheduler-plane/epistemic-live-bridge
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
         :tao3k/kontinuum/server/epistemic-plane/symbolic-fastweight-store
+        :tao3k/kontinuum/runtime/continuation/features/think-trap/types
+        (only-in :tao3k/kontinuum/runtime/continuation/features/think-trap/governor
+                 default-think-trap-governor-iface)
+        (only-in :tao3k/kontinuum/server/continuation-plane/think-continuation-trap
+                 run-governed-think-loop!)
         "http-json.ss"
         "epistemic-wire-codec.ss"
         "epistemic-short-circuit-adapter.ss")
@@ -55,7 +60,11 @@
   try-serve-openai-tier2-mcone!
   try-serve-openai-tier3-dfa-span!
   serve-openai-five-tier-http-direct!
-  serve-openai-zero-gpu-under-pressure-core!)
+  serve-openai-zero-gpu-under-pressure-core!
+
+  ;; 4. Live Platform-Agnostic `<think>` Continuation-Trap Turn Governance
+  epistemic-extract-think-trap-policy
+  serve-openai-governed-think-turn!)
 
 ;; ============================================================================
 ;; 1. 128B `still`-Slab 5-Tier HTTP Amplification Telemetry
@@ -592,3 +601,64 @@
                     (record-http-five-tier-metrics! 1 toks 0 0 20000000 wm #f)
                     #t))
                 #f))))))))
+
+;; ============================================================================
+;; 4. Live Platform-Agnostic `<think>` Continuation-Trap Turn Governance
+;; ============================================================================
+
+;; Resolve effective `<think>` trap policy for an OpenAI JSON request object
+;; through `ThinkTrapGovernorIface` (defaults strictly to `'exact-lossless` and
+;; fails closed on invalid mode/floor overrides).
+(def (epistemic-extract-think-trap-policy req-obj
+                                          (gov-iface default-think-trap-governor-iface))
+  => think-trap-policy
+  (using (g gov-iface :- ThinkTrapGovernorIface)
+    (:- (g.resolve-request-policy req-obj) think-trap-policy)))
+
+;; Execute a live governed `<think>` turn on the serving HTTP/SSE path through
+;; `(continuation +think-trap)` and `run-governed-think-loop!`:
+;;   - Preserves default `'exact-lossless` zero-edit firewall unless opt-in
+;;     `'certified-shortcircuit` is active via Dynamic Config or valid request
+;;     override.
+;;   - Attaches certified `<think>` trap telemetry metadata to JSON responses
+;;     and emits zero-hop SSE frames when `stream? = #t`.
+;;   - Returns `(values outcome payload-or-#f)`.
+(def (serve-openai-governed-think-turn! resp
+                                        req-obj
+                                        (is-chat? : :boolean)
+                                        (stream? : :boolean)
+                                        (req-id : :string)
+                                        (model-name : :string)
+                                        oracle
+                                        probe
+                                        (step-producer : :procedure)
+                                        (answer-render-fn : :procedure)
+                                        (make-sse-emitter-fn : :procedure)
+                                        (watermark-fn : :procedure)
+                                        (max-steps : :fixnum := 512)
+                                        (gov-iface default-think-trap-governor-iface)
+                                        (begin-sse-fn : :procedure := begin-sse-stream!)
+                                        (write-json-fn : :procedure := write-json-response!))
+  (let* ((pol     (epistemic-extract-think-trap-policy req-obj gov-iface))
+         (outcome (run-governed-think-loop! pol oracle probe step-producer max-steps))
+         (text    (:- (answer-render-fn outcome) :string))
+         (payload (if stream?
+                    #f
+                    (let ((base (make-openai-completion-json-payload
+                                  req-id model-name is-chat? text "stop")))
+                      (hash-put!
+                        base "kontinuum_think_trap"
+                        (hash ("mode" (symbol->string (think-trap-policy-mode pol)))
+                              ("status" (symbol->string (think-turn-outcome-status outcome)))
+                              ("closed_via_shortcircuit"
+                               (think-turn-outcome-closed-via-shortcircuit? outcome))
+                              ("close_text" (think-turn-outcome-close-text outcome))
+                              ("think_steps" (think-turn-outcome-think-steps outcome))
+                              ("stable_count" (think-turn-outcome-stable-count outcome))
+                              ("facts_injected" (think-turn-outcome-facts-injected outcome))
+                              ("facts_declined" (think-turn-outcome-facts-declined outcome))))
+                      base))))
+    (emit-openai-direct-response!
+      resp is-chat? stream? req-id model-name text
+      make-sse-emitter-fn watermark-fn payload begin-sse-fn write-json-fn)
+    (values outcome payload)))
