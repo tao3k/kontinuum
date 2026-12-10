@@ -2,10 +2,17 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Native Gerbil Distributed KV-Affinity Cluster Router Actor & Tree-Race Fanout
+;;; Namespace: server/actor-protocol
+;;; Feature:   NativeActorRaceQuorumStreamProtocol
+;;;
+;;; Native Gerbil Distributed KV-Affinity Cluster Router Actor & Zero-Thread
+;;; `DirectReplyPeer` Tree-Race / CALM Quorum Fanout
 ;;; (`server/actor-protocol/cluster-router.ss`, `KontinuumDistributedActorCluster`).
 
-(import :std/actor
+(import :gerbil/runtime/thread
+        :std/actor
+        :std/actor/state
+        :std/actor/interaction
         :std/control
         :std/error
         :std/sync/atomic
@@ -21,6 +28,7 @@
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/epoch-ledger
         :tao3k/kontinuum/server/actor-protocol/cluster-placement
+        :tao3k/kontinuum/server/actor-protocol/cluster-race-quorum-dispatch
         :tao3k/kontinuum/server/actor-protocol/pd-handoff)
 
 (export proto:/kontinuum-cluster
@@ -59,249 +67,8 @@
   (let ((p (and (list? al) (assq k al))))
     (if p (cdr p) defval)))
 
-(def %cluster-fast-ctrl-ct (new-eq-concurrent-table 32))
-(def *cluster-fast-ctrl-sends* (make-atomic-fxbox 0))
-
-;; Enable Bit-30 zero-serde Lane-0 `CANCEL_RACE_EPOCH` broadcasts for real
-;; `EngineActor` workers exposing `<aname>/ctrl` (zero temp thread, 45-55 B).
-(def (cluster-set-fast-ctrl! (cs : cluster-state) (enabled? : :boolean)) => :void
-  (concurrent-table-set! %cluster-fast-ctrl-ct cs enabled?)
-  (void))
-(def (cluster-fast-ctrl? (cs : cluster-state)) => :boolean
-  (and (concurrent-table-ref %cluster-fast-ctrl-ct cs #f) #t))
-(def (cluster-fast-ctrl-sends) => :fixnum
-  (atomic-fxbox-ref *cluster-fast-ctrl-sends* (memory-order acquire)))
-
-(def (%dispatch-cancel-race-epoch! (s : cluster-state) (w : cluster-worker)
-                                   (race-id : :string) (launch-ep : :fixnum)
-                                   (tname : :t) (mark-down? : :boolean)) => :void
-  (let ((pr (cluster-worker-peer w)))
-    (if (and (cluster-fast-ctrl? s) (ensemble-actor-host? s.ehost) (Handle? pr))
-      (let ((dh (:- pr Handle)))
-        (with-catch
-          (lambda (_ce) (when mark-down? (mark-worker-down! s (cluster-worker-node-id w))))
-          (lambda ()
-            (atomic-fxbox-fetch-add! *cluster-fast-ctrl-sends* 1 (memory-order relaxed))
-            (engine-actor-fast-cancel-race!
-              (:- s.ehost ensemble-actor-host) (Handle-host dh) race-id launch-ep
-              actor-name: (Handle-actor dh) sync?: #f))))
-      (spawn/name tname
-        (lambda ()
-          (let ((do-c
-                 (lambda ()
-                   (with-catch
-                     (lambda (_ce) (when mark-down? (mark-worker-down! s (cluster-worker-node-id w))))
-                     (lambda ()
-                       (engine-actor-call pr ['cancel-tree-race-epoch race-id launch-ep] timeout: 5.0))))))
-            (if s.actor-host
-              (parameterize ((current-actor-host s.actor-host)) (do-c))
-              (do-c))))))))
-
-(def (dispatch-distributed-tree-race! (cs : cluster-state)
-                                      (race-id : :string)
-                                      (prompt-str : :string)
-                                      (dfa-regex : :string)
-                                      (ckpt-delim :? :string)
-                                      (prefix-max-steps : :fixnum)
-                                      (shard-configs : :list)
-                                      (max-repairs : :fixnum)
-                                      (require-0ulp? : :boolean)
-                                      stream-early-return?: (early-return? : :boolean := #f))
-  => :list
-  (using (s cs :- cluster-state)
-    (let* ((ctx-audit? (equal? (actor-context-ref 'linear-mode) "audit"))
-           (eff-req-0ulp? (or require-0ulp? ctx-audit?)))
-      (let-values (((admitted excluded-fast-n launch-ep)
-                    (do-with-lock s.mu
-                      (let* ((ce (atomic-fxbox-ref s.epoch-b (memory-order acquire)))
-                             (healthy (filter worker-healthy? s.workers))
-                             (ok-ws (filter (lambda (w) (worker-admitted? ce eff-req-0ulp? w)) healthy))
-                             (excl (fx- (length healthy) (length ok-ws))))
-                        (when (and (null? ok-ws) eff-req-0ulp?)
-                          (atomic-fxbox-fetch-add! s.audit-rejects-b 1 (memory-order relaxed)))
-                        (values ok-ws excl ce)))))
-        (if (null? admitted)
-          `((error . ,(if eff-req-0ulp? 'audit-0ulp-fail-closed 'cluster-unavailable))
-            (require-0ulp . ,eff-req-0ulp?)
-            (excluded-fast-shards . ,excluded-fast-n))
-          (let* ((wvec (list->vector admitted))
-                 (nw (vector-length wvec))
-                 (n-shards (fxmin nw (length shard-configs)))
-                 (assignments
-                  (let lp ((i 0) (cfgs shard-configs) (acc '()))
-                    (if (or (fx>= i n-shards) (null? cfgs))
-                      (reverse acc)
-                      (lp (fx+ i 1) (cdr cfgs) (cons (cons (vector-ref wvec i) (car cfgs)) acc)))))
-                 (results (make-vector n-shards #f))
-                 (win-node-box (box #f))
-                 (win-json-box (box ""))
-                 (cancel-bcast-box (make-atomic-fxbox 0))
-                 (dead-shards-box (make-atomic-fxbox 0))
-                 (bcast-cancel!
-                  (lambda (win-idx _payload)
-                    (do-with-lock s.mu (bump-cluster-epoch-locked! s #f))
-                    ;; Broadcast epoch-fenced cancel ONLY to healthy losing sibling workers
-                    ;; (`StreamingRaceCalmSafety.lean` Thm 1 + `CrashResilientDistributedRace.lean`).
-                    (let clp ((ys assignments) (j 0))
-                      (when (pair? ys)
-                        (unless (fx= j win-idx)
-                          (let ((lw (car (car ys))))
-                            (when (worker-healthy? lw)
-                              (atomic-fxbox-fetch-add! cancel-bcast-box 1 (memory-order relaxed))
-                              (%dispatch-cancel-race-epoch!
-                                s lw race-id launch-ep (list 'kont-dist-cancel race-id j) #t))))
-                        (clp (cdr ys) (fx+ j 1))))))
-                 (arb (new-stream-race-arbiter race-id launch-ep n-shards bcast-cancel!))
-                 (spawn-shards!
-                  (lambda ()
-                    (let lp ((xs assignments) (k 0))
-                      (when (pair? xs)
-                        (let* ((pair (car xs))
-                               (w (car pair))
-                               (cfg (cdr pair))
-                               (sh-max-toks (list-ref cfg 0))
-                               (sh-branches (list-ref cfg 1))
-                               (idx k))
-                          (spawn/name (list 'kont-dist-race race-id idx)
-                            (lambda ()
-                              (let ((exec-sh
-                                     (lambda ()
-                                       (unwind-protect
-                                         (let ((res
-                                                (with-catch
-                                                  (lambda (e)
-                                                    (mark-worker-down! s (cluster-worker-node-id w))
-                                                    (atomic-fxbox-fetch-add! dead-shards-box 1 (memory-order relaxed))
-                                                    `((error . worker-crashed)
-                                                      (crashed . #t)
-                                                      (detail . ,(error-message e))))
-                                                  (lambda ()
-                                                    (let ((r (engine-actor-call
-                                                               (cluster-worker-peer w)
-                                                               ['tree-repair-race-shard-epoch race-id launch-ep
-                                                                 (string-append race-id "-sh" (number->string idx))
-                                                                 prompt-str sh-max-toks dfa-regex ckpt-delim
-                                                                 prefix-max-steps sh-branches 'race-first-valid max-repairs]
-                                                               timeout: 30.0)))
-                                                      (atomic-fxbox-fetch-add! (cluster-worker-served-b w) 1 (memory-order relaxed))
-                                                      r)))))
-                                           (vector-set! results idx
-                                             (append `((shard-idx . ,idx) (node-id . ,(cluster-worker-node-id w))) res))
-                                           (let ((widx (alist-get/cr res 'winner-idx -1)))
-                                             (when (and (fixnum? widx) (fx>= widx 0))
-                                               (let* ((brs (alist-get/cr res 'branches '()))
-                                                      (wbr (and (pair? brs) (fx< widx (length brs)) (list-ref brs widx)))
-                                                      (wtxt (if wbr (alist-get/cr wbr 'full-text "") "")))
-                                                 (when (stream-race-propose! arb idx launch-ep (cons (cluster-worker-node-id w) wtxt))
-                                                   (set-box! win-node-box (cluster-worker-node-id w))
-                                                   (set-box! win-json-box wtxt))))))
-                                         (stream-race-record-done! arb)))))
-                                (if s.actor-host
-                                  (parameterize ((current-actor-host s.actor-host)) (exec-sh))
-                                  (exec-sh))))))
-                        (lp (cdr xs) (fx+ k 1)))))))
-            (spawn-shards!)
-            (let-values (((_wstat win-idx wpl _wep) (stream-race-await-winner! arb 30.0)))
-              (unless early-return?
-                (stream-race-await-drained! arb))
-              (let* ((res-list (filter list? (vector->list results)))
-                     (win-node (if (pair? wpl) (car wpl) (unbox win-node-box)))
-                     (win-json (if (pair? wpl) (cdr wpl) (unbox win-json-box)))
-                     (dead-n  (atomic-fxbox-ref dead-shards-box (memory-order acquire)))
-                     (cancelled-n
-                      (length (filter (lambda (r) (eq? (alist-get/cr r 'cancelled-by-coordinator #f) #t))
-                                      res-list))))
-                `((race-id . ,race-id)
-                  (race-epoch . ,launch-ep)
-                  (stream-early-return . ,early-return?)
-                  (require-0ulp . ,eff-req-0ulp?)
-                  (cluster-epoch . ,(atomic-fxbox-ref s.epoch-b (memory-order acquire)))
-                  (admitted-shards . ,n-shards)
-                  (excluded-fast-shards . ,excluded-fast-n)
-                  (dead-shards . ,dead-n)
-                  (failover-events . ,(atomic-fxbox-ref s.failover-events-b (memory-order acquire)))
-                  (fail-closed . ,(and eff-req-0ulp? (fx< win-idx 0)))
-                  (winner-shard-idx . ,win-idx)
-                  (winner-node-id . ,win-node)
-                  (winner-json . ,win-json)
-                  (cancel-broadcasts-sent . ,(atomic-fxbox-ref cancel-bcast-box (memory-order acquire)))
-                  (remote-cancelled-shards . ,cancelled-n)
-                  (settled-shards . ,(let ((p (assq 'settled_shards (stream-race-stats arb))))
-                                       (if p (cdr p) 0)))
-                  (shard-results . ,res-list))))))))))
-
-;; CALM `k-of-n` distributed quorum dispatcher (`REQ-ANIP-3`, `StreamingRaceCalmSafety.lean` Thms 3-4):
-;; When `monotone? = #t`, wakes as soon as `k` DISTINCT workers reply and cancels remaining
-;; stragglers via optional `cancel-race-id`; when `monotone? = #f` (stratified negation),
-;; strictly holds until ALL `n` admitted workers settle (`frontier-closed = #t`)!
-(def (dispatch-calm-quorum! (cs : cluster-state)
-                            (required-k : :fixnum)
-                            (monotone? : :boolean)
-                            (worker-msg-list : :list)
-                            (timeout-s : :real := 15.0)
-                            (require-0ulp? : :boolean := #f)
-                            (cancel-race-id :? :string := #f))
-  => :list
-  (using (s cs :- cluster-state)
-    (let-values (((admitted launch-ep)
-                  (do-with-lock s.mu
-                    (let ((ce (atomic-fxbox-ref s.epoch-b (memory-order acquire))))
-                      (values (filter (lambda (w) (worker-admitted? ce require-0ulp? w)) s.workers) ce)))))
-      (let* ((wvec (list->vector admitted))
-             (nw   (vector-length wvec))
-             (n    (fxmin nw (length worker-msg-list))))
-        (if (fx= n 0)
-          `((status . quorum-impossible) (frontier-closed . #t) (required-k . ,required-k)
-            (total-n . 0) (monotone . ,monotone?) (results . ()))
-          (let* ((pairs
-                  (let lp ((i 0) (ms worker-msg-list) (acc '()))
-                    (if (or (fx>= i n) (null? ms))
-                      (reverse acc)
-                      (lp (fx+ i 1) (cdr ms) (cons (cons (vector-ref wvec i) (car ms)) acc)))))
-                 (cancel-sent (make-atomic-fxbox 0))
-                 (col
-                  (new-calm-quorum-collector
-                    required-k n monotone?
-                    (lambda (_hint)
-                      (when cancel-race-id
-                        (for-each
-                          (lambda (pr)
-                            (let ((w (car pr)))
-                              (when (worker-healthy? w)
-                                (atomic-fxbox-fetch-add! cancel-sent 1 (memory-order relaxed))
-                                (%dispatch-cancel-race-epoch!
-                                  s w cancel-race-id launch-ep
-                                  (list 'kont-calm-cancel (cluster-worker-node-id w)) #f))))
-                          pairs))))))
-            (for-each
-              (lambda (pr)
-                (let ((w (car pr)) (msg (cdr pr)))
-                  (spawn/name (list 'kont-calm-req (cluster-worker-node-id w))
-                    (lambda ()
-                      (let ((do-call
-                             (lambda ()
-                               (with-catch
-                                 (lambda (e) (calm-quorum-record-error! col (cluster-worker-node-id w) (error-message e)))
-                                 (lambda ()
-                                   (let ((r (engine-actor-call (cluster-worker-peer w) msg timeout: timeout-s)))
-                                     (calm-quorum-submit! col (cluster-worker-node-id w) r)))))))
-                        (if s.actor-host
-                          (parameterize ((current-actor-host s.actor-host)) (do-call))
-                          (do-call)))))))
-              pairs)
-            (let-values (((status res closed?) (calm-quorum-await! col timeout-s)))
-              `((status . ,status)
-                (monotone . ,monotone?)
-                (required-k . ,required-k)
-                (total-n . ,n)
-                (frontier-closed . ,closed?)
-                (race-epoch . ,launch-ep)
-                (cancel-broadcasts-sent . ,(atomic-fxbox-ref cancel-sent (memory-order acquire)))
-                (stats . ,(calm-quorum-stats col))
-                (results . ,res)))))))))
-
-;;; Structured cross-node speculative branch fan-out using SRFI-226 `with-actor-context`
-;;; + `with-actor-nursery` (zero orphan remote or local actors).
+;;; Pipelined zero-thread cross-node speculative branch fan-out using SRFI-226
+;;; `with-actor-context` + native `cluster-call-async` `Completion` gather.
 (def (cluster-fanout-branches! (router : Peer)
                                (actor-ctx : :list)
                                (branch-specs : :list)
@@ -311,20 +78,22 @@
     (if (fx= n 0)
       '()
       (let* ((results (make-vector n #f))
+             (compls  (make-vector n #f))
              (run-fanout
-             (lambda ()
-               (with-actor-context actor-ctx
-                 (lambda ()
-                   (with-actor-nursery
-                     (lambda (an)
-                       (let lp ((xs branch-specs) (i 0))
-                         (when (pair? xs)
-                           (let ((spec (car xs))
-                                 (idx i))
-                             (nursery-spawn-actor/name an (list 'kont-cluster-branch idx)
-                               (lambda ()
-                                 (vector-set! results idx (cluster-call router spec)))))
-                           (lp (cdr xs) (fx+ i 1)))))))))))
+              (lambda ()
+                (with-actor-context actor-ctx
+                  (lambda ()
+                    (let flp ((xs branch-specs) (i 0))
+                      (when (pair? xs)
+                        (vector-set! compls i (cluster-call-async router (car xs)))
+                        (flp (cdr xs) (fx+ i 1))))
+                    (let glp ((i 0))
+                      (when (fx< i n)
+                        (let ((res (completion-wait! (:- (vector-ref compls i) Completion))))
+                          (when (peer-disconnected-reply? res)
+                            (error "remote cluster router disconnected" (peer-disconnected-did res)))
+                          (vector-set! results i res))
+                        (glp (fx+ i 1)))))))))
         (if host
           (parameterize ((current-actor-host host)) (run-fanout))
           (run-fanout))
@@ -349,8 +118,11 @@
     (when ehost
       (ensemble-host-set-disconnect-hook! ehost
         (lambda (peer-did) (mark-worker-down! cs peer-did))))
-    (let ((th (spawn/name 'kontinuum-cluster-router
+    (let ((th (spawn-actor
                 (lambda ()
+                  ;; Eagerly initialize `ActorState` so `thread-send-fast!` bumps `inbox-seq`
+                  ;; and `<-` runs Gerbil-SMP's 96-iteration SMP adaptive spin-before-park.
+                  (actor-local-state)
                   (let ((serve-loop
                          (lambda ()
                            (let serve ()
@@ -507,7 +279,7 @@
                                                      (and require-0ulp? #t))))
                                           (send-reply! res in-reply)))))
                                   (serve))
-                                 ;; Wave D4 streaming instant first-winner return + CALM k-of-n verb (`REQ-ANIP-3`).
+                                 ;; Streaming instant first-winner return + CALM k-of-n verb (`REQ-ANIP-3`).
                                  (['distributed-tree-race-streaming race-id prompt-str dfa-regex ckpt-delim
                                    prefix-max-steps shard-configs max-repairs require-0ulp?]
                                   (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
@@ -586,7 +358,7 @@
                                         (let ((res (reclaim-sessions-across-cluster! cs sids)))
                                           (send-reply! res in-reply)))))
                                   (serve))
-                                 ;; Wave D3 binary `:std/actor` topic mesh, wait-free affinity & MoE expert verbs
+                                 ;; Binary `:std/actor` topic mesh, wait-free affinity & MoE expert verbs
                                  ;; (`REQ-ANIP-2`, `REQ-ANIP-4`, `REQ-ANIP-5`).
                                  (['topic-subscribe node-id keys opaque?]
                                   (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
@@ -657,7 +429,7 @@
                                                (epoch . ,e.epoch) (warm-blocks . ,e.warm-blocks)))
                                            `((hit . #f)))))
                                   (serve))
-                                 ;; Wave D5 binary P/D handoff, 4D Stock credit backpressure & takeover verbs
+                                 ;; Binary P/D handoff, 4D Stock credit backpressure & takeover verbs
                                  ;; (`REQ-ANIP-2` data plane + `REQ-ANIP-6` + `REQ-ANIP-7`).
                                  (['set-worker-role node-id role]
                                   (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
@@ -737,7 +509,8 @@
                                   (--> 'stopped)))))))
                     (if ahost
                       (parameterize ((current-actor-host ahost)) (serve-loop))
-                      (serve-loop)))))))
+                      (serve-loop))))
+                '() 'kontinuum-cluster-router #f)))
       (LocalActor th))))
 
 (def (cluster-call (router : Peer) msg timeout: (timeo : :real := 30.0))
