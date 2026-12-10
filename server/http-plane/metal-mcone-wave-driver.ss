@@ -21,6 +21,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/tree
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/runtime/decode/epistemic-wave-governor
+        :tao3k/kontinuum/runtime/decode/cegar-early-exit-driver
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
         :tao3k/kontinuum/runtime/decode/metal-wave-actuator
         :tao3k/kontinuum/runtime/decode/concurrent-batch-server
@@ -51,7 +52,8 @@
                          pending-tok step-seed toks-in toks-out
                          live-kv-rev live-kv-len
                          sync-s32 sync-n tree-toks tree-pars n-nodes
-                         set-state-fn! (wave-gov-opt #f))
+                         set-state-fn! (wave-gov-opt #f)
+                         (mcde-ok? #f) (cegar-opt #f))
   (let* ((sn     (fxmax 0 (:- sync-n :fixnum)))
          (nn-raw (fxmax 1 (:- n-nodes :fixnum)))
          (budget (residency-wave-guard-snapshot-budget #f (fxmax 1 (fx- nn-raw 1)) #f fg-opt track-id)))
@@ -63,11 +65,13 @@
       (let* ((cur-pend pending-tok)
              (cur-rev  live-kv-rev)
              (cur-len  live-kv-len)
+             (has-ceg? (and (cegar-live-session? cegar-opt) (cegar-live-session-supported? cegar-opt)))
              (sync-ok?
               (if (fx<= sn 0)
                 #t
                 (let ((rc (residency-wave-guard-execute!
                             (lambda ()
+                              (when has-ceg? (cegar-live-flush-tail! cegar-opt))
                               (s32vector-set! toks-in 0 cur-pend)
                               (let cp ((i 0 :- :fixnum))
                                 (when (fx< i (fx- sn 1))
@@ -129,15 +133,24 @@
               ((fx<= eff-n 0)
                (vector 0 (car eos-ids) 0 #f 0 #f))
               ((fx= eff-n 1)
-               (let ((res (residency-wave-guard-execute!
-                            (lambda ()
-                              (let-values (((nt nanf) ((decode-backend-step-fn bk) cur-pend 0.0 step-seed)))
-                                (cons nt nanf)))
-                            (lambda (_deny)
-                              (telemetry-sink-record-slot! default-metal-span-actuator-telemetry-sink 7 1)
-                              (cons -1 1))
-                            fg-opt track-id)))
-                 (let ((nt (:- (car res) :fixnum)) (nanf (:- (cdr res) :fixnum)))
+               (let* ((use-ceg? (and mcde-ok? has-ceg?))
+                      (res (residency-wave-guard-execute!
+                             (lambda ()
+                               (if use-ceg?
+                                 (let-values (((nt nanf dex? _marg)
+                                               (cegar-live-exec-step! cegar-opt cur-pend #t)))
+                                   (vector nt nanf dex?))
+                                 (begin
+                                   (when has-ceg? (cegar-live-flush-tail! cegar-opt))
+                                   (let-values (((nt nanf) ((decode-backend-step-fn bk) cur-pend 0.0 step-seed)))
+                                     (vector nt nanf #f)))))
+                             (lambda (_deny)
+                               (telemetry-sink-record-slot! default-metal-span-actuator-telemetry-sink 7 1)
+                               (vector -1 1 #f))
+                             fg-opt track-id)))
+                 (let ((nt (:- (vector-ref res 0) :fixnum))
+                       (nanf (:- (vector-ref res 1) :fixnum))
+                       (dex? (and (vector-ref res 2) #t)))
                    (if (or (fx< nt 0) (not (fx= nanf 0)))
                      (begin
                        (telemetry-sink-record-slot! default-metal-span-actuator-telemetry-sink 10 1)
@@ -149,7 +162,7 @@
                        (set-state-fn! nt (cons cur-pend cur-rev) (fx+ cur-len 1) next-sd)
                        (telemetry-sink-record-slot! default-metal-span-actuator-telemetry-sink 1 1)
                        (telemetry-sink-record-slot! default-metal-span-actuator-telemetry-sink 2 1)
-                       (vector 0 nt 220 #f wave-bytes #f))))))
+                       (vector 0 nt (if dex? 50 220) dex? wave-bytes #f))))))
               (else
                (let ((pars-in (make-s32vector eff-n -1))
                      (tv      (:- tree-toks :s32vector))
@@ -161,6 +174,7 @@
                    (s32vector-set! pars-in i (s32vector-ref pv i)))
                  (let ((res (residency-wave-guard-execute!
                               (lambda ()
+                                (when has-ceg? (cegar-live-flush-tail! cegar-opt))
                                 (let-values (((na nanf)
                                               (if linear?
                                                 ((decode-backend-verify-batch-fn bk)

@@ -722,4 +722,82 @@ theorem neural_roi_gate_zero_regret_bounds
   · intro h1 h2; simp [neuralRoiStep, h1, h2]
   · intro a u ms p; simp [neuralRoiStep]
 
+-- ============================================================================
+-- 14. SRFI-226 Early-Exit Prefix Independence, CEGAR Margin & R0 Causal Cones
+-- ============================================================================
+
+/-- Causal Prefix Independence for Deferred Batched Tail Continuation Resume:
+    In any causal layered model split into prefix state `P` (layers `0..L-1`)
+    and tail state `T` (layers `L..N-1`) where `stepPrefix : P × Tok → P × Mid`
+    does NOT depend on `T`, stepping `K` tokens through prefix layers first and
+    flushing tail layers afterwards yields bit-identical prefix states `P` and
+    intermediate hidden vectors `List Mid` to full-depth interleaved execution. -/
+def interleavedPrefixTrace {P T Tok Mid : Type}
+    (stepPrefix : P → Tok → P × Mid)
+    (stepTail : T → Mid → T)
+    (p0 : P) (t0 : T) : List Tok → P × List Mid × T
+  | [] => (p0, [], t0)
+  | x :: xs =>
+    let (p1, m) := stepPrefix p0 x
+    let t1 := stepTail t0 m
+    let (pf, ms, tf) := interleavedPrefixTrace stepPrefix stepTail p1 t1 xs
+    (pf, m :: ms, tf)
+
+def deferredPrefixOnly {P Tok Mid : Type}
+    (stepPrefix : P → Tok → P × Mid)
+    (p0 : P) : List Tok → P × List Mid
+  | [] => (p0, [])
+  | x :: xs =>
+    let (p1, m) := stepPrefix p0 x
+    let (pf, ms) := deferredPrefixOnly stepPrefix p1 xs
+    (pf, m :: ms)
+
+theorem early_exit_prefix_independence
+    {P T Tok Mid : Type}
+    (stepPrefix : P → Tok → P × Mid)
+    (stepTail : T → Mid → T)
+    (p0 : P) (t0 : T) (toks : List Tok) :
+    let full := interleavedPrefixTrace stepPrefix stepTail p0 t0 toks
+    let pref := deferredPrefixOnly stepPrefix p0 toks
+    full.1 = pref.1 ∧ full.2.1 = pref.2 ∧
+    full.2.2 = pref.2.foldl stepTail t0 := by
+  induction toks generalizing p0 t0 with
+  | nil =>
+    simp [interleavedPrefixTrace, deferredPrefixOnly]
+  | cons x xs ih =>
+    simp only [interleavedPrefixTrace, deferredPrefixOnly, List.foldl_cons]
+    have h := ih (stepPrefix p0 x).1 (stepTail t0 (stepPrefix p0 x).2)
+    rcases h with ⟨h1, h2, h3⟩
+    exact ⟨h1, by rw [h2], h3⟩
+
+/-- CEGAR Margin Certificate Soundness (Unbounded Integer/Fixed-Point Logits):
+    If every vocab logit shifts by at most `remBound` across the remaining tail
+    layers `L..N-1` (`|zF(t) - zL(t)| ≤ remBound`), and the top-1 candidate `t*`
+    beats every competitor `t ≠ t*` by strictly more than `2 * remBound`, then
+    `t*` is strictly the unique argmax of the full-depth logits `zF` (0-ULP!). -/
+theorem cegar_margin_early_exit_argmax_preserved
+    (zL zF : Nat → Int) (tStar : Nat) (remBound : Int)
+    (hPert : ∀ t, zL t - remBound ≤ zF t ∧ zF t ≤ zL t + remBound)
+    (hMarg : ∀ t, t ≠ tStar → zL tStar - zL t > 2 * remBound) :
+    ∀ t, t ≠ tStar → zF tStar > zF t := by
+  intro t hne
+  have h1 := (hPert tStar).1
+  have h2 := (hPert t).2
+  have hm := hMarg t hne
+  omega
+
+/-- Sub-Turn R0 Causal Cone Invariance Soundness:
+    If two multi-turn contexts `ctx1, ctx2` agree on the causal-cone dependency
+    projection `depProj` of an immutable sub-turn cone `C`, reusing `C`'s cached
+    output span yields bit-identical tokens to cold recomputation on `ctx2`. -/
+theorem subturn_causal_cone_invariant_splice
+    {Ctx Proj Out : Type}
+    (depProj : Ctx → Proj)
+    (evalCone : Ctx → Out)
+    (evalFactor : Proj → Out)
+    (hFactor : ∀ c, evalCone c = evalFactor (depProj c))
+    (ctx1 ctx2 : Ctx) (hEq : depProj ctx1 = depProj ctx2) :
+    evalCone ctx1 = evalCone ctx2 := by
+  rw [hFactor ctx1, hFactor ctx2, hEq]
+
 end MultiturnPrefixContinuationSafety

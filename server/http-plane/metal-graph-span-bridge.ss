@@ -18,6 +18,7 @@
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/runtime/decode/epistemic-wave-governor
+        :tao3k/kontinuum/runtime/decode/cegar-early-exit-driver
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
         :tao3k/kontinuum/runtime/decode/metal-wave-actuator
         :tao3k/kontinuum/runtime/decode/engine
@@ -51,7 +52,10 @@
   metal-graph-span-first-tok
   metal-graph-span-eos-ids
   metal-graph-span-decode-piece-fn
+  metal-graph-span-encode-text-fn
   metal-graph-span-neural-draft-fn
+  metal-graph-span-cegar-stats
+  metal-graph-span-flush-cegar-tail!
   run-metal-graph-sequential-baseline!
   run-metal-graph-sequential-baseline-wire!
   run-metal-graph-sequential-baseline-encoded!)
@@ -99,7 +103,7 @@
    (domain-tag : :string) (policy-seal : :string)
    (shadow-demotions : :fixnum) (shadow-resumes : :fixnum)
    (compositional-resumes : :fixnum) (anchor-advances : :fixnum)
-   wave-gov (mcone-holes : :t))
+   wave-gov (mcone-holes : :t) cegar-ctx)
   final: #t)
 
 (def (%mg-live-locked? (mh : metal-graph-span-handle)) => :boolean
@@ -195,6 +199,7 @@
       (set! m.prefix-wire "") (set! m.prefix-think? #f) (set! m.mt-slot-id -1) (set! m.mt-pf-toks '())
       (when count-evict?
         (hash-clear! m.mcone-holes)
+        (when (cegar-live-session? m.cegar-ctx) (cegar-live-reset! m.cegar-ctx))
         (set! m.live-kv-rev '()) (set! m.live-kv-len 0)
         (when m.sess (with-catch void (lambda () (model-session-reset! m.sess)))))
       (when (and had? count-evict?)
@@ -308,7 +313,8 @@
                            (make-atomic-box (and (residency-circuit-breaker? cb) cb))
                            sc sid-s tenant-id domain-tag policy-seal 0 0 0 0
                            (create-epistemic-wave-governor 'metal-graph-wave-governor)
-                           (make-hash-table)))))
+                           (make-hash-table)
+                           (create-cegar-live-session prog tenc)))))
             (when (residency-circuit-breaker? cb)
               (circuit-breaker-register-evict-hook!
                 (:- cb residency-breaker) hid
@@ -464,6 +470,7 @@
                                       (set! mh.pending-tok ftok)
                                       (set! mh.step-seed 1)
                                       (hash-clear! mh.mcone-holes)
+                                      (when (cegar-live-session? mh.cegar-ctx) (cegar-live-reset! mh.cegar-ctx))
                                       (if (fx> op-len 1)
                                         (begin
                                           (set! mh.live-kv-rev (%mg-list-take-rev out-pids (fx- op-len 1)))
@@ -560,7 +567,10 @@
                                       (last-tok (:- (list-ref delta pf-cnt) :fixnum))
                                       (wbox     (box (if (fx<= pf-cnt 0) 0 (fxquotient (fx+ pf-cnt 63) 64))))
                                       (rok?     (residency-wave-guard-execute!
-                                                  (lambda () (when (fx> pf-cnt 0) (model-session-forward-hidden! mh.sess pf-delta 64)) #t)
+                                                  (lambda ()
+                                                    (when (cegar-live-session? mh.cegar-ctx)
+                                                      (cegar-live-flush-tail! mh.cegar-ctx))
+                                                    (when (fx> pf-cnt 0) (model-session-forward-hidden! mh.sess pf-delta 64)) #t)
                                                   (lambda (_d) (%mg-trec! 7 1) #f) mh.fg-opt mh.track-id #f wbox))
                                       (beg-ms   (* (- (time->seconds (current-time)) t0) 1000.0)))
                                  (if (not rok?)
@@ -604,6 +614,16 @@
                     ""))))
             :string)))))
 
+(def (metal-graph-span-encode-text-fn (h : metal-graph-span-handle)) => :procedure
+  (using (mh h :- metal-graph-span-handle)
+    (lambda (s)
+      (if (or (not (string? s)) (fx= (string-length s) 0)
+              (not (fx= (atomic-fxbox-ref mh.closed-b (memory-order acquire)) 0)))
+        '()
+        (:- (with-owned-mutex-wait mh.turn-mu
+              (if (not (%mg-live-locked? mh)) '() (model-session-encode-text mh.sess s)))
+            :list)))))
+
 ;; Surface native MTP head or opt-in zero-extra-RAM Reduced-K MoE self-drafting
 ;; for pluggable Tier-2B neural speculation inside `SpanDrafterIface`.
 (def (metal-graph-span-neural-draft-fn (h : metal-graph-span-handle) (self-draft-topk : :fixnum := 0))
@@ -638,11 +658,26 @@
     (let ((w (%mg-exec-tree-wave! self sync-s32 sync-n toks pars nn mcde-ok?)))
       (vector (vector-ref w 0) (vector-ref w 1) (vector-ref w 2) (vector-ref w 3) (vector-ref w 4)))))
 
+(def (metal-graph-span-cegar-stats (h : metal-graph-span-handle)) => :list
+  (let ((c (metal-graph-span-handle-cegar-ctx h)))
+    (if (cegar-live-session? c) (cegar-live-stats c) '())))
+
+(def (metal-graph-span-flush-cegar-tail! (h : metal-graph-span-handle)) => :fixnum
+  (using (mh h :- metal-graph-span-handle)
+    (if (not (fx= (atomic-fxbox-ref mh.closed-b (memory-order acquire)) 0))
+      0
+      (:- (with-owned-mutex-wait mh.turn-mu
+            (if (and (%mg-live-locked? mh) (cegar-live-session? mh.cegar-ctx))
+              (cegar-live-flush-tail! mh.cegar-ctx)
+              0))
+          :fixnum))))
+
 ;; Zero-Legacy Tree-First Metal Wave Actuator (`TreeWaveActuatorIface`):
 ;; executes topological branching trees (`is_tree = 1`, Zero-Blit Tree-WY GDN on
-;; `openjev-4b`, full `EmmuKvBranchingTree.` on `Gemma-4`) OR wide linear chains (`B<=32`)!
+;; `openjev-4b`, full `EmmuKvBranchingTree.` on `Gemma-4`), wide linear chains (`B<=32`),
+;; AND live SRFI-226 `EarlyExitContinuationScheduler.` CEGAR depth exits when `mcde-ok?`!
 (def (%mg-exec-tree-wave! (self : metal-graph-span-handle)
-                          sync-s32 sync-n tree-toks tree-pars n-nodes _mcde-ok?)
+                          sync-s32 sync-n tree-toks tree-pars n-nodes mcde-ok?)
   (using (mh self :- metal-graph-span-handle)
     (if (not (fx= (atomic-fxbox-ref mh.closed-b (memory-order acquire)) 0))
       (vector 0 -1 0 #f 0 #f)
@@ -662,7 +697,7 @@
                                           (set! mh.live-kv-rev new-rev)
                                           (set! mh.live-kv-len new-len)
                                           (set! mh.step-seed new-seed))
-                                        mh.wave-gov)))
+                                        mh.wave-gov mcde-ok? mh.cegar-ctx)))
                           (values ev-d? wres))))))
         (when ev-demote? (%mg-demote-shadow-off-lock! mh))
         out-vec))))
@@ -682,6 +717,8 @@
                         (if (not (%mg-live-locked? mh))
                           (values #f (vector (make-vector bn (vector 0 -1 0 #f 1000 200 100)) 0))
                           (let* ((ev-d? (%mg-drain-pending-evict-locked! mh))
+                                 (_fl   (when (cegar-live-session? mh.cegar-ctx)
+                                          (cegar-live-flush-tail! mh.cegar-ctx)))
                                  (mres  (mg-exec-single-wave-mcone!
                                           mh.prog mh.tenc mh.pending-tok mh.wave-bytes mh.fg-opt mh.track-id
                                           mh.mcone-holes hole-ids bn)))

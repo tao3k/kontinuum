@@ -15,6 +15,7 @@
         "epistemic-execution-backbone"
         "serving-regime-mop"
         "tree-spec-drafter"
+        "structural-cone-oracle"
         "mcone-hole-mop"
         "bitplane-fastweight-mop"
         "symbolic-fastweight-store"

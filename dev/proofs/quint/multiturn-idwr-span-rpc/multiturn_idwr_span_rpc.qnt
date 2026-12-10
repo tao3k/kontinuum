@@ -28,6 +28,7 @@ module multiturn_idwr_span_rpc {
   var liveKvLen: int
   var liveRecLen: int
   var treeVerifyInFlight: bool
+  var pendingTailDepth: int
   var prefixSlotAllocated: bool
   var muOwner: str        // "none" | "worker" | "evictor"
   var workerPhase: Phase
@@ -42,6 +43,7 @@ module multiturn_idwr_span_rpc {
   var crossSlotReuseDetected: bool
   var staleEvictReuseDetected: bool
   var recDesyncDetected: bool
+  var tailContDoubleResumeDetected: bool
 
   action init = all {
     breakerState' = "closed",
@@ -50,6 +52,7 @@ module multiturn_idwr_span_rpc {
     liveKvLen' = 0,
     liveRecLen' = 0,
     treeVerifyInFlight' = false,
+    pendingTailDepth' = 0,
     prefixSlotAllocated' = false,
     muOwner' = "none",
     workerPhase' = "idle",
@@ -64,6 +67,7 @@ module multiturn_idwr_span_rpc {
     crossSlotReuseDetected' = false,
     staleEvictReuseDetected' = false,
     recDesyncDetected' = false,
+    tailContDoubleResumeDetected' = false,
   }
 
   // Worker starts a new multi-turn request for `reqSlot`, acquiring `mu`, draining
@@ -84,6 +88,7 @@ module multiturn_idwr_span_rpc {
         liveKvLen' = 0,
         liveRecLen' = 0,
         treeVerifyInFlight' = false,
+        pendingTailDepth' = 0,
         prefixSlotAllocated' = false,
         evictAckSeq' = evictReqSeq,
         muOwner' = "none",
@@ -99,6 +104,7 @@ module multiturn_idwr_span_rpc {
         crossSlotReuseDetected' = crossSlotReuseDetected,
         staleEvictReuseDetected' = staleEvictReuseDetected,
         recDesyncDetected' = recDesyncDetected,
+        tailContDoubleResumeDetected' = tailContDoubleResumeDetected,
       }
     } else {
       // Admitted: acquire `mu` + borrow, reuse live KV only if same slot & not evicted
@@ -111,6 +117,7 @@ module multiturn_idwr_span_rpc {
         liveKvLen' = nextLen,
         liveRecLen' = nextLen,
         treeVerifyInFlight' = false,
+        pendingTailDepth' = 0,
         prefixSlotAllocated' = true,
         evictAckSeq' = evictReqSeq,
         muOwner' = "worker",
@@ -126,6 +133,7 @@ module multiturn_idwr_span_rpc {
         crossSlotReuseDetected' = (crossSlotReuseDetected or reusedCross),
         staleEvictReuseDetected' = (staleEvictReuseDetected or reusedStale),
         recDesyncDetected' = recDesyncDetected,
+        tailContDoubleResumeDetected' = tailContDoubleResumeDetected,
       }
     }
   }
@@ -150,6 +158,7 @@ module multiturn_idwr_span_rpc {
         liveKvLen' = liveKvLen,
         liveRecLen' = liveRecLen,
         treeVerifyInFlight' = false,
+        pendingTailDepth' = pendingTailDepth,
         prefixSlotAllocated' = prefixSlotAllocated,
         muOwner' = muOwner,
         workerPhase' = workerPhase,
@@ -162,6 +171,7 @@ module multiturn_idwr_span_rpc {
         crossSlotReuseDetected' = crossSlotReuseDetected,
         staleEvictReuseDetected' = staleEvictReuseDetected,
         recDesyncDetected' = recDesyncDetected,
+        tailContDoubleResumeDetected' = tailContDoubleResumeDetected,
       }
     } else {
       val nextLen = if (liveKvLen < 12) liveKvLen + 1 else liveKvLen
@@ -169,6 +179,8 @@ module multiturn_idwr_span_rpc {
         liveKvLen' = nextLen,
         liveRecLen' = nextLen,
         treeVerifyInFlight' = false,
+        // Normal batch/non-MCDE wave flushes any parked CEGAR tail states first
+        pendingTailDepth' = 0,
         breakerState' = breakerState,
         activeSlot' = activeSlot,
         liveKvSlot' = liveKvSlot,
@@ -186,7 +198,80 @@ module multiturn_idwr_span_rpc {
         crossSlotReuseDetected' = crossSlotReuseDetected,
         staleEvictReuseDetected' = staleEvictReuseDetected,
         recDesyncDetected' = recDesyncDetected,
+        tailContDoubleResumeDetected' = tailContDoubleResumeDetected,
       }
+    }
+  }
+
+  // SRFI-226 CEGAR certified early exit (`EarlyExitContinuationScheduler.`):
+  // parks `b-x[0]` in `h-mid-buf` (`pendingTailDepth < 4`), retires one-shot
+  // continuation linearly, and skips tail layers `[L_exit..N-1)`!
+  action workerCegarCertifiedExit: bool = all {
+    workerPhase == "streaming",
+    muOwner == "worker",
+    activeBorrows == 1,
+    not(cancelFlag),
+    not(treeVerifyInFlight),
+    pendingTailDepth < 4,
+    val nextLen = if (liveKvLen < 12) liveKvLen + 1 else liveKvLen
+    all {
+      liveKvLen' = nextLen,
+      liveRecLen' = nextLen,
+      pendingTailDepth' = pendingTailDepth + 1,
+      treeVerifyInFlight' = false,
+      breakerState' = breakerState,
+      activeSlot' = activeSlot,
+      liveKvSlot' = liveKvSlot,
+      prefixSlotAllocated' = prefixSlotAllocated,
+      muOwner' = muOwner,
+      workerPhase' = workerPhase,
+      evictReqSeq' = evictReqSeq,
+      evictAckSeq' = evictAckSeq,
+      activeBorrows' = activeBorrows,
+      clientBroken' = clientBroken,
+      cancelFlag' = cancelFlag,
+      doneFramesThisTurn' = doneFramesThisTurn,
+      errorFramesThisTurn' = errorFramesThisTurn,
+      selfDeadlockDetected' = selfDeadlockDetected,
+      crossSlotReuseDetected' = crossSlotReuseDetected,
+      staleEvictReuseDetected' = staleEvictReuseDetected,
+      recDesyncDetected' = recDesyncDetected,
+      tailContDoubleResumeDetected' = tailContDoubleResumeDetected,
+    }
+  }
+
+  // Batched SRFI-226 `.resume-tail!` flush (`B = pendingTailDepth + 1`):
+  // commits all parked tail KV+GDN layers in ONE AMX batch and resets `pendingTailDepth = 0`.
+  action workerCegarTailResumeFlush: bool = all {
+    workerPhase == "streaming",
+    muOwner == "worker",
+    activeBorrows == 1,
+    not(treeVerifyInFlight),
+    pendingTailDepth > 0,
+    val nextLen = if (liveKvLen < 12) liveKvLen + 1 else liveKvLen
+    all {
+      liveKvLen' = nextLen,
+      liveRecLen' = nextLen,
+      pendingTailDepth' = 0,
+      treeVerifyInFlight' = false,
+      breakerState' = breakerState,
+      activeSlot' = activeSlot,
+      liveKvSlot' = liveKvSlot,
+      prefixSlotAllocated' = prefixSlotAllocated,
+      muOwner' = muOwner,
+      workerPhase' = workerPhase,
+      evictReqSeq' = evictReqSeq,
+      evictAckSeq' = evictAckSeq,
+      activeBorrows' = activeBorrows,
+      clientBroken' = clientBroken,
+      cancelFlag' = cancelFlag,
+      doneFramesThisTurn' = doneFramesThisTurn,
+      errorFramesThisTurn' = errorFramesThisTurn,
+      selfDeadlockDetected' = selfDeadlockDetected,
+      crossSlotReuseDetected' = crossSlotReuseDetected,
+      staleEvictReuseDetected' = staleEvictReuseDetected,
+      recDesyncDetected' = recDesyncDetected,
+      tailContDoubleResumeDetected' = tailContDoubleResumeDetected,
     }
   }
 
@@ -202,6 +287,8 @@ module multiturn_idwr_span_rpc {
     liveKvLen' = liveKvLen,
     liveRecLen' = liveRecLen,
     treeVerifyInFlight' = not(mconeOnly),
+    // Flushes any parked CEGAR tail before running tree/M-Cone wave
+    pendingTailDepth' = 0,
     breakerState' = breakerState,
     activeSlot' = activeSlot,
     liveKvSlot' = liveKvSlot,
@@ -219,6 +306,7 @@ module multiturn_idwr_span_rpc {
     crossSlotReuseDetected' = crossSlotReuseDetected,
     staleEvictReuseDetected' = staleEvictReuseDetected,
     recDesyncDetected' = (recDesyncDetected or (liveRecLen != liveKvLen)),
+    tailContDoubleResumeDetected' = tailContDoubleResumeDetected,
   }
 
   // Winning-path commit after Read-Only Tree-WY GDN verify: commits both KV and
@@ -235,6 +323,7 @@ module multiturn_idwr_span_rpc {
         liveKvLen' = liveKvLen,
         liveRecLen' = liveRecLen,
         treeVerifyInFlight' = false,
+        pendingTailDepth' = 0,
         cancelFlag' = true,
         activeSlot' = activeSlot,
         liveKvSlot' = liveKvSlot,
@@ -250,6 +339,7 @@ module multiturn_idwr_span_rpc {
         crossSlotReuseDetected' = crossSlotReuseDetected,
         staleEvictReuseDetected' = staleEvictReuseDetected,
         recDesyncDetected' = recDesyncDetected,
+        tailContDoubleResumeDetected' = tailContDoubleResumeDetected,
       }
     } else if (cancelFlag or evictReqSeq != evictAckSeq) {
       // Aborted mid-wave: discard speculative tree without mutating persistent GDN state
@@ -257,6 +347,7 @@ module multiturn_idwr_span_rpc {
         liveKvLen' = liveKvLen,
         liveRecLen' = liveRecLen,
         treeVerifyInFlight' = false,
+        pendingTailDepth' = 0,
         breakerState' = breakerState,
         activeSlot' = activeSlot,
         liveKvSlot' = liveKvSlot,
@@ -274,6 +365,7 @@ module multiturn_idwr_span_rpc {
         crossSlotReuseDetected' = crossSlotReuseDetected,
         staleEvictReuseDetected' = staleEvictReuseDetected,
         recDesyncDetected' = recDesyncDetected,
+        tailContDoubleResumeDetected' = tailContDoubleResumeDetected,
       }
     } else {
       val nextLen = if (liveKvLen < 11) liveKvLen + 2 else liveKvLen
@@ -281,6 +373,7 @@ module multiturn_idwr_span_rpc {
         liveKvLen' = nextLen,
         liveRecLen' = nextLen,
         treeVerifyInFlight' = false,
+        pendingTailDepth' = 0,
         breakerState' = breakerState,
         activeSlot' = activeSlot,
         liveKvSlot' = liveKvSlot,
@@ -298,6 +391,7 @@ module multiturn_idwr_span_rpc {
         crossSlotReuseDetected' = crossSlotReuseDetected,
         staleEvictReuseDetected' = staleEvictReuseDetected,
         recDesyncDetected' = recDesyncDetected,
+        tailContDoubleResumeDetected' = tailContDoubleResumeDetected,
       }
     }
   }
@@ -314,6 +408,7 @@ module multiturn_idwr_span_rpc {
     liveKvLen' = liveKvLen,
     liveRecLen' = liveRecLen,
     treeVerifyInFlight' = treeVerifyInFlight,
+    pendingTailDepth' = pendingTailDepth,
     prefixSlotAllocated' = prefixSlotAllocated,
     muOwner' = muOwner,
     workerPhase' = workerPhase,
@@ -326,10 +421,10 @@ module multiturn_idwr_span_rpc {
     crossSlotReuseDetected' = crossSlotReuseDetected,
     staleEvictReuseDetected' = staleEvictReuseDetected,
     recDesyncDetected' = recDesyncDetected,
+    tailContDoubleResumeDetected' = tailContDoubleResumeDetected,
   }
 
-  // Worker drains pending eviction latch, releases borrow & `mu`, and emits DONE
-  // exact-once (suppressed cleanly if client socket is already broken).
+  // Worker drains pending eviction latch + flushes parked CEGAR tail, releases borrow & `mu`
   action workerFinishTurn: bool = all {
     workerPhase == "streaming",
     muOwner == "worker",
@@ -339,6 +434,7 @@ module multiturn_idwr_span_rpc {
       liveKvLen' = if (needDrain) 0 else liveKvLen,
       liveRecLen' = if (needDrain) 0 else liveRecLen,
       treeVerifyInFlight' = false,
+      pendingTailDepth' = 0,
       prefixSlotAllocated' = if (needDrain) false else prefixSlotAllocated,
       activeBorrows' = 0,
       muOwner' = "none",
@@ -355,6 +451,7 @@ module multiturn_idwr_span_rpc {
       crossSlotReuseDetected' = crossSlotReuseDetected,
       staleEvictReuseDetected' = staleEvictReuseDetected,
       recDesyncDetected' = recDesyncDetected,
+      tailContDoubleResumeDetected' = tailContDoubleResumeDetected,
     }
   }
 
@@ -372,6 +469,7 @@ module multiturn_idwr_span_rpc {
         liveKvLen' = 0,
         liveRecLen' = 0,
         treeVerifyInFlight' = false,
+        pendingTailDepth' = 0,
         prefixSlotAllocated' = false,
         activeSlot' = activeSlot,
         liveKvSlot' = liveKvSlot,
@@ -386,6 +484,7 @@ module multiturn_idwr_span_rpc {
         crossSlotReuseDetected' = crossSlotReuseDetected,
         staleEvictReuseDetected' = staleEvictReuseDetected,
         recDesyncDetected' = recDesyncDetected,
+        tailContDoubleResumeDetected' = tailContDoubleResumeDetected,
       }
     } else {
       all {
@@ -395,6 +494,7 @@ module multiturn_idwr_span_rpc {
         liveKvLen' = liveKvLen,
         liveRecLen' = liveRecLen,
         treeVerifyInFlight' = treeVerifyInFlight,
+        pendingTailDepth' = pendingTailDepth,
         prefixSlotAllocated' = prefixSlotAllocated,
         activeSlot' = activeSlot,
         liveKvSlot' = liveKvSlot,
@@ -409,6 +509,7 @@ module multiturn_idwr_span_rpc {
         crossSlotReuseDetected' = crossSlotReuseDetected,
         staleEvictReuseDetected' = staleEvictReuseDetected,
         recDesyncDetected' = recDesyncDetected,
+        tailContDoubleResumeDetected' = tailContDoubleResumeDetected,
       }
     }
   }
@@ -422,6 +523,7 @@ module multiturn_idwr_span_rpc {
     liveKvLen' = liveKvLen,
     liveRecLen' = liveRecLen,
     treeVerifyInFlight' = treeVerifyInFlight,
+    pendingTailDepth' = pendingTailDepth,
     prefixSlotAllocated' = prefixSlotAllocated,
     muOwner' = muOwner,
     workerPhase' = workerPhase,
@@ -436,6 +538,7 @@ module multiturn_idwr_span_rpc {
     crossSlotReuseDetected' = crossSlotReuseDetected,
     staleEvictReuseDetected' = staleEvictReuseDetected,
     recDesyncDetected' = recDesyncDetected,
+    tailContDoubleResumeDetected' = tailContDoubleResumeDetected,
   }
 
   action step = any {
@@ -443,6 +546,8 @@ module multiturn_idwr_span_rpc {
     workerBeginTurn(s),
     workerWaveStep(false),
     workerWaveStep(true),
+    workerCegarCertifiedExit,
+    workerCegarTailResumeFlush,
     workerTreeVerifyStep(false),
     workerTreeVerifyStep(true),
     workerTreeCommitStep(false),
@@ -459,13 +564,16 @@ module multiturn_idwr_span_rpc {
     not(crossSlotReuseDetected),
     not(staleEvictReuseDetected),
     not(recDesyncDetected),
+    not(tailContDoubleResumeDetected),
+    pendingTailDepth >= 0 and pendingTailDepth <= 4,
     liveRecLen == liveKvLen,
     activeBorrows >= 0 and activeBorrows <= 1,
-    (workerPhase == "idle") implies (activeBorrows == 0 and muOwner == "none" and not(treeVerifyInFlight)),
+    (workerPhase == "idle") implies
+      (activeBorrows == 0 and muOwner == "none" and not(treeVerifyInFlight) and pendingTailDepth == 0),
     (workerPhase == "streaming") implies (activeBorrows == 1 and muOwner == "worker"),
     (liveKvLen > 0) implies (liveKvSlot == activeSlot),
     (workerPhase == "idle" and evictReqSeq == evictAckSeq and breakerState == "open") implies
-      (liveKvLen == 0 and liveRecLen == 0 and not(prefixSlotAllocated)),
+      (liveKvLen == 0 and liveRecLen == 0 and pendingTailDepth == 0 and not(prefixSlotAllocated)),
     doneFramesThisTurn <= 1,
     not(doneFramesThisTurn > 0 and errorFramesThisTurn > 0),
     (workerPhase == "idle" and clientBroken) implies (doneFramesThisTurn == 0),
@@ -550,6 +658,27 @@ module multiturn_idwr_span_rpc {
         assert(liveRecLen == 0),
         assert(not(treeVerifyInFlight)),
         assert(not(recDesyncDetected)),
+        breakerRecover,
+      })
+  }
+
+  // Adversarial Test 5: SRFI-226 CEGAR certified early exit parking -> batched
+  // tail resume flush -> mid-parking telemetry trip drains cleanly with zero dangling tail
+  run cegarEarlyExitDeferredFlushAndTripTest = {
+    init
+      .then(workerBeginTurn(1))
+      .then(workerCegarCertifiedExit)     // Parks b-x[0] (pendingTailDepth=1)
+      .then(workerCegarCertifiedExit)     // Parks b-x[1] (pendingTailDepth=2)
+      .then(workerCegarTailResumeFlush)   // Batched B=3 SRFI-226 tail resume (pendingTailDepth=0)
+      .then(workerCegarCertifiedExit)     // Parks new tail (pendingTailDepth=1)
+      .then(externalTelemetryTrip)        // Breaker trips while tail parked!
+      .then(workerFinishTurn)             // Drains eviction + resets pendingTailDepth=0
+      .then(all {
+        assert(invMaster),
+        assert(pendingTailDepth == 0),
+        assert(liveKvLen == 0),
+        assert(liveRecLen == 0),
+        assert(not(tailContDoubleResumeDetected)),
         breakerRecover,
       })
   }

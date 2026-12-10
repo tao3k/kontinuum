@@ -25,6 +25,7 @@
         :tao3k/kontinuum/server/epistemic-plane/epistemic-execution-backbone
         :tao3k/kontinuum/server/epistemic-plane/serving-regime-mop
         :tao3k/kontinuum/server/epistemic-plane/tree-spec-drafter
+        :tao3k/kontinuum/server/epistemic-plane/structural-cone-oracle
         :tao3k/kontinuum/server/epistemic-plane/mcone-hole-mop
         :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop
         :tao3k/kontinuum/server/epistemic-plane/symbolic-fastweight-store
@@ -410,6 +411,7 @@
                                          engram-table:     (engram-opt #f)
                                          neural-draft-fn:  (neural-opt #f)
                                          prompt-tokens:    (prompt-tokens : :list := '())
+                                         encode-text-fn:   (encode-text-fn #f)
                                          engine:           (eng DefaultSpanServingEngine.))
   (let-values (((summary cone-mask sys-h file-h hist-h int-h code-chunks)
                 (decompose-openai-messages-cones obj prompt-str enable-thinking? temperature n-choices)))
@@ -418,21 +420,28 @@
            (sd     (if cold?
                      #f
                      (workspace-suffix-drafter-for-turn! sys-h file-h code-chunks prompt-tokens)))
-           (_seed  (unless cold? (seed-turn-engram-from-tokens! engram-opt prompt-tokens 790)))
+           (_seed  (unless cold? (seed-turn-engram-from-tokens! engram-opt prompt-tokens 860)))
+           (_cones (unless cold? (extract-and-register-subturn-cones! obj encode-text-fn sd engram-opt)))
+           ;; Pillar B: Auto-compile live zero-DRAM R1 structural oracle (eliminates legacy `noop`!)
+           (eff-oracle (or oracle
+                           (compile-request-structural-oracle
+                             obj encode-text-fn (fx> (request-signal-summary-code-fence-count summary) 0))))
            (tctx   `((cone-mask         . ,cone-mask)
                      (system-cone-hash  . ,sys-h)
                      (file-cone-hash    . ,file-h)
                      (history-cone-hash . ,hist-h)
                      (intent-cone-hash  . ,int-h)
                      (recurrent-model?  . ,recurrent?)
-                     (span-oracle       . ,oracle)
+                     (span-oracle       . ,eff-oracle)
                      (suffix-drafter    . ,sd)
                      (engram-table      . ,engram-opt)
                      (neural-draft-fn   . ,neural-opt)
                      (l2-ranker         . ,l2-ranker)
                      (temperature       . ,temperature)))
            (plan   (compile-turn-span-plan eng regime tctx)))
-      (unless cold? (prime-drafter-ctx-ring! (turn-span-plan-span-drafter plan) prompt-tokens))
+      (unless cold?
+        (set-drafter-recurrent-mode! (turn-span-plan-span-drafter plan) recurrent?)
+        (prime-drafter-ctx-ring! (turn-span-plan-span-drafter plan) prompt-tokens))
       (values plan summary))))
 
 ;; ============================================================================

@@ -100,6 +100,7 @@
   model-session-decode-token->utf8!
   model-session-hidden-size
   model-session-read-hidden-f32!
+  model-session-encode-text
   model-session-encode-chat-tokens
   model-session-forward-hidden!
   model-session-copy-hidden-to-buf!
@@ -461,6 +462,10 @@
                 (vector-set! sess 9 #f)
                 n)
               -4)))))))
+
+(def (model-session-encode-text sess text)
+  (let ((tok (vector-ref sess 3)))
+    (if (and tok (string? text)) (mg-tok-encode-list tok text) '())))
 
 (def (model-session-begin-chat! sess turns-wire)
   (let* ((tok      (vector-ref sess 3))

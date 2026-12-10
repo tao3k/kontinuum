@@ -203,7 +203,8 @@
                                                 enable-thinking?: #f temperature: 0.0 n-choices: 1
                                                 recurrent-model?: #t
                                                 engram-table: engram
-                                                prompt-tokens: (metal-graph-span-prompt-tokens mh))))
+                                                prompt-tokens: (metal-graph-span-prompt-tokens mh)
+                                                encode-text-fn: (metal-graph-span-encode-text-fn mh))))
                                   (execute-span-turn-actor!
                                     sp-sup
                                     (make-span-turn-request

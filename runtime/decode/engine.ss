@@ -195,9 +195,13 @@
   id: tao3k/kontinuum#decode-backend)
 
 (def +backend-recurrent-table+ (make-hash-table-eq weak-keys: #t))
+(def +backend-ple-table+       (make-hash-table-eq weak-keys: #t))
 
 (def (decode-backend-recurrent? bk)
   (and (hash-get +backend-recurrent-table+ bk) #t))
+
+(def (decode-backend-has-ple? bk)
+  (and (hash-get +backend-ple-table+ bk) #t))
 
 ;; Backend-agnostic decode backend over ANY `WaveActuator.` POO adapter
 ;; (Apple Metal, NVIDIA CUDA, AMD ROCm, Huawei Ascend CANN, Vulkan, CPU SIMD).
@@ -297,6 +301,7 @@
      mseq-fn
      eos-ids)))
       (when has-rec? (hash-put! +backend-recurrent-table+ bk #t))
+      (when has-ple? (hash-put! +backend-ple-table+ bk #t))
       bk))))
 
 ;; Backwards-compatible Apple Metal backend wrapper delegating to `make-actuator-decode-backend`.
@@ -569,12 +574,15 @@
                                               pos mseq))))
                  (eff-mn  (%effective-suffix-min-n eng))
                  (suf-cap (%effective-suffix-cap eng cap-g))
-                 ;; Recurrent-hybrid models (GDN/PLE) project trees to a single deepest chain;
-                 ;; pass `max-branches = 1` so 100% of `suf-cap` builds the primary match chain!
-                 (eff-br  (if (decode-backend-recurrent? bk) 1 (.@ strat tree-branch)))
-                 (tree-n0 (if (and use-tree? (> cap-g 0) (.@ strat enable-suffix?))
-                            (suffix-drafter-propose-tree sd cur (+ 1 suf-cap) eff-br toks-in pars-in eff-mn)
-                            1))
+                 ;; Zero-Blit Tree-WY GDN unlocks multi-branch `EmmuKvBranchingTree.` (`<= 8` nodes)
+                 ;; on non-PLE recurrent models (`openjev-4b`); only PLE models project to 1D chain!
+                 (rec?      (decode-backend-recurrent? bk))
+                 (lin-only? (and rec? (decode-backend-has-ple? bk)))
+                 (tree-cap  (if (and rec? (not lin-only?)) (min (+ 1 suf-cap) 8) (+ 1 suf-cap)))
+                 (eff-br    (if lin-only? 1 (.@ strat tree-branch)))
+                 (tree-n0   (if (and use-tree? (> cap-g 0) (.@ strat enable-suffix?))
+                              (suffix-drafter-propose-tree sd cur tree-cap eff-br toks-in pars-in eff-mn)
+                              1))
                  (sal-xs  (let ((hs (%decode-engine-hot-suffix eng)))
                             (if (and sal-en? (> cap-g 0) (pair? (hot-suffix-record-tokens hs)))
                               (salvage-graft-plan-tokens
@@ -582,20 +590,20 @@
                                                        (.@ strat lossless?) #f))
                               '())))
                  ;; Native POO C4 Diamond Tree Composition: graft MTP + Zero-Cost Salvaged Suffix
-                 ;; as parallel root branches inside ONE single EMMU-KV verify wave (non-recurrent only:
-                 ;; recurrent GDN/PLE models project trees to one chain, so keep Tier-1/Tier-2 linear!).
-                 (rec?    (decode-backend-recurrent? bk))
-                 (tree-n1 (if (and (not rec?) use-tree? (> cap-g 0)
+                 ;; as parallel root branches inside ONE single EMMU-KV verify wave (including
+                 ;; non-PLE GDN via Zero-Blit Tree-WY GDN up to 8 nodes!).
+                 (graft-cap (if (and rec? (not lin-only?)) (min (+ 1 cap-g) 8) (+ 1 cap-g)))
+                 (tree-n1 (if (and (not lin-only?) use-tree? (> cap-g 0)
                                    (or (> tree-n0 1) (pair? sal-xs))
                                    (.@ strat enable-mtp?) (decode-backend-mtp-draft-fn bk))
-                            (let* ((rem-room (- (+ 1 cap-g) tree-n0))
+                            (let* ((rem-room (- graft-cap tree-n0))
                                    (mtp-xs   (if (> rem-room 0)
                                                ((decode-backend-mtp-draft-fn bk) cur (min 8 rem-room))
                                                '())))
-                              (%graft-tree-branch! toks-in pars-in tree-n0 (+ 1 cap-g) mtp-xs))
+                              (%graft-tree-branch! toks-in pars-in tree-n0 graft-cap mtp-xs))
                             tree-n0))
-                 (tree-n  (if (and (not rec?) use-tree? (> cap-g 0) (pair? sal-xs) (< tree-n1 (+ 1 cap-g)))
-                            (%graft-tree-branch! toks-in pars-in tree-n1 (+ 1 cap-g) sal-xs)
+                 (tree-n  (if (and (not lin-only?) use-tree? (> cap-g 0) (pair? sal-xs) (< tree-n1 graft-cap))
+                            (%graft-tree-branch! toks-in pars-in tree-n1 graft-cap sal-xs)
                             tree-n1))
                  (from-suffix? (> tree-n0 1)))
             (let-values (((draft lin-suf?) (if (> tree-n 1)

@@ -466,6 +466,11 @@
                        ((eq? action 'abort)
                         (when aux-th (with-catch (lambda (_) #f) (lambda () (thread-join! aux-th))))
                         (.call self .abort-wave! st release-fn (list 'pruned-at-stratum sidx op-hi)))
+                       ((and (pair? action) (eq? (car action) 'rebatch) (pair? (cdr action)))
+                        ;; Zero-GC tail-capability rebatch: advance directly to the next stratum
+                        ;; with updated `(batch-size . pos0)` inside the same SRFI-226 prompt!
+                        (let ((rb (cdr action)))
+                          (lp (cdr ss) (+ sidx 1) (car rb) (cdr rb))))
                        ((eq? action 'capture)
                         ;; Suspend via native one-shot SRFI-226 continuation!
                         ;; Caller resumes with `(cons new-batch-size new-pos0)` to execute tail in batch.

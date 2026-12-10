@@ -21,6 +21,8 @@
   (interface-out TreeSpanDrafterIface)
   (interface-out TreeWaveActuatorIface)
   seed-turn-engram-from-tokens!
+  seed-user-turn-high-signal-engram!
+  set-drafter-recurrent-mode!
   prime-drafter-ctx-ring!
   (struct-out structural-forced-span-oracle)
   make-structural-forced-span-oracle-iface
@@ -48,16 +50,52 @@
 
 ;; Seed an `engram-table` directly from prompt/history token IDs (zero GPU cost)
 ;; so multi-branch tree drafting has instant 2..4-gram phrase coverage on Turn 1..N!
-(def (seed-turn-engram-from-tokens! engram-opt (prompt-tokens : :list) (base-score : :fixnum := 790)) => :fixnum
+;; Conversation history seeds at `base-score = 860`; latest user prompt tail (last 96
+;; tokens) seeds at high-signal priority `910` so domain phrases in pure prose turns
+;; ("heap allocation", "GC pause", "wave budget") build multi-branch candidate trees!
+(def (seed-turn-engram-from-tokens! engram-opt (prompt-tokens : :list) (base-score : :fixnum := 860)) => :fixnum
   (if (or (not (engram-table? engram-opt)) (not (pair? prompt-tokens)))
     0
-    (let* ((n   (fxmin 4096 (length prompt-tokens)))
+    (let* ((et  (:- engram-opt engram-table))
+           (n   (fxmin 4096 (length prompt-tokens)))
            (vec (make-s32vector n 0)))
       (let fill ((xs prompt-tokens) (i 0))
         (when (and (pair? xs) (fx< i n))
           (s32vector-set! vec i (:- (car xs) :fixnum))
           (fill (cdr xs) (fx+ i 1))))
-      (:- (engram-insert-sequence! (:- engram-opt engram-table) vec base-score) :fixnum))))
+      (let ((ins (:- (engram-insert-sequence! et vec base-score) :fixnum)))
+        ;; Boost the latest user prompt tail (`<= 96` tokens) with high-signal priority `910`
+        (when (fx>= n 4)
+          (let* ((tlen (fxmin 96 n))
+                 (toff (fx- n tlen))
+                 (tvec (make-s32vector tlen 0)))
+            (do ((j 0 (fx+ j 1))) ((fx>= j tlen))
+              (s32vector-set! tvec j (s32vector-ref vec (fx+ toff j))))
+            (engram-insert-sequence! et tvec (fxmax 910 (fx+ base-score 50)))))
+        ins))))
+
+;; Explicitly insert high-signal phrase/causal-cone token sequences (`score = 920`).
+(def (seed-user-turn-high-signal-engram! engram-opt (toks : :list) (score : :fixnum := 920)) => :fixnum
+  (if (or (not (engram-table? engram-opt)) (not (pair? toks)))
+    0
+    (let* ((n   (fxmin 512 (length toks)))
+           (vec (make-s32vector n 0)))
+      (let lp ((xs toks) (i 0))
+        (when (and (pair? xs) (fx< i n))
+          (s32vector-set! vec i (:- (car xs) :fixnum))
+          (lp (cdr xs) (fx+ i 1))))
+      (:- (engram-insert-sequence! (:- engram-opt engram-table) vec score) :fixnum))))
+
+(def +drafter-recurrent-table+ (make-hash-table-eq weak-keys: #t))
+
+(def (set-drafter-recurrent-mode! drafter-iface (recurrent? : :boolean)) => :void
+  (when (interface-instance? drafter-iface)
+    (let ((raw (interface-instance-object drafter-iface)))
+      (when (suffix-automaton-span-drafter? raw)
+        (if recurrent?
+          (hash-put! +drafter-recurrent-table+ raw #t)
+          (hash-remove! +drafter-recurrent-table+ raw)))))
+  (void))
 
 ;; Prime `suffix-automaton-span-drafter`'s 8-token `ctx-ring` from the tail of
 ;; `prompt-tokens` (without double-ingesting into `d.sd`) so Wave 0 immediately
@@ -153,8 +191,13 @@
                 (s32vector-set! out-pars (fx+ i 1) i))
               (set! d.last-dn (fxmin lin-n (s32vector-length d.last-draft)))
               (fx+ lin-n 1))
-            ;; Multi-branch Tree-First path (capped cleanly at `tree-cap <= 8` on bifurcation!)
-            (let* ((tree-cap (fxmin lim (fxmin (fx+ max-draft 1) 8)))
+            ;; Multi-branch Tree-First path:
+            ;;   - Recurrent GDN (`openjev-4b`): exact `<= 8`-node Zero-Blit Tree-WY GDN
+            ;;     ceiling (zero truncation, full primary branch depth inside `[0..7]`)!
+            ;;   - Pure-attention (`Gemma-4`): extends up to `16`-node `EmmuKvBranchingTree.`!
+            (let* ((rec?     (and (hash-get +drafter-recurrent-table+ d) #t))
+                   (tree-cap (fxmin lim (fxmin (fx+ max-draft 1)
+                                               (if rec? 8 (if (fx= d.hits 0) 8 16)))))
                    (min-n    (cond ((fx>= d.miss-streak 2) 4)
                                    ((fx= d.miss-streak 1)  3)
                                    ((fx= d.hits 0)         3)
@@ -180,26 +223,32 @@
                                           nn))
                                        (else (scan (fx+ k 1)))))))))
                    ;; 3. Multi-Order Multi-Fanout Engram Tree:
-                   ;;    - On active bifurcation (`n2 > 1`): graft up to 3 sibling branches + 1-step rollout
-                   ;;    - On cold novel prose (`n2 == 1`): zero-regret guard! Require 3..4-gram context
-                   ;;      (`ctx-len >= 3`), `miss-streak == 0`, high confidence (`sc >= 900`), and cap at
-                   ;;      a single `B=2` linear probe (+6 ms vs +50 ms branching tree miss!).
+                   ;;    - On active bifurcation (`n2 > 1`): graft up to 3 siblings (`sc >= 810`) + rollout
+                   ;;    - On pure prose (`n2 == 1`):
+                   ;;      * Pure-attention AMX: full multi-fanout context prose tree (`<= 5` nodes, `sc >= 900`)
+                   ;;      * Recurrent GDN: zero-regret `B=2` single-probe guard (`ctx >= 3`, `streak == 0`, `sc >= 910`)
                    (n3       (if (or (not (engram-table? d.engram-opt))
                                      (fx>= n2 tree-cap)
-                                     (if (fx> n2 1)
-                                       (fx< d.ctx-len 2)
-                                       (or (fx< d.ctx-len 3) (fx> d.miss-streak 0))))
+                                     (fx< d.ctx-len 2)
+                                     (and rec? (fx= n2 1) (or (fx< d.ctx-len 3) (fx> d.miss-streak 0))))
                                n2
                                (let* ((et     (:- d.engram-opt engram-table))
                                       (cold?  (fx= n2 1))
-                                      (req-k  (if cold? 1 3))
+                                      (cap-3  (cond ((not cold?) tree-cap)
+                                                    (rec? (fxmin tree-cap 2))
+                                                    ((fx< d.miss-streak 2) (fxmin tree-cap 5))
+                                                    (else (fxmin tree-cap 2))))
+                                      (req-k  (if (and cold? (or rec? (fx>= d.miss-streak 2))) 1 3))
                                       (nf     (:- (engram-query-into!
                                                     et d.ctx-ring d.ctx-len
                                                     d.eng-toks d.eng-scores req-k)
                                                   :fixnum))
-                                      (thr    (if cold? 900 810)))
+                                      (thr    (cond ((not cold?) 810)
+                                                    (rec? 910)
+                                                    ((fx< d.miss-streak 2) 900)
+                                                    (else 915))))
                                  (let lp ((i 0 :- :fixnum) (cn n2 :- :fixnum)) => :fixnum
-                                   (if (or (fx>= i nf) (fx>= cn tree-cap))
+                                   (if (or (fx>= i nf) (fx>= cn cap-3))
                                      cn
                                      (let ((tk (u32vector-ref d.eng-toks i))
                                            (sc (u16vector-ref d.eng-scores i)))
@@ -207,8 +256,8 @@
                                          (lp (fx+ i 1) cn)
                                          (let-values (((cidx nn)
                                                        (%tree-find-or-add-child!
-                                                         out-toks out-pars cn tree-cap 0 tk)))
-                                           (if (or cold? (fx< cidx 0) (fx>= nn tree-cap))
+                                                         out-toks out-pars cn cap-3 0 tk)))
+                                           (if (or (fx< cidx 0) (fx>= nn cap-3))
                                              (lp (fx+ i 1) nn)
                                              ;; 1-step greedy engram extension under child `cidx`
                                              (let* ((tmp (make-s32vector 4 0))
@@ -220,10 +269,10 @@
                                                (let ((et2 (make-u32vector 1 0))
                                                      (es2 (make-u16vector 1 0)))
                                                  (let ((nf2 (:- (engram-query-into! et tmp (fx+ c0 1) et2 es2 1) :fixnum)))
-                                                   (if (and (fx> nf2 0) (fx>= (u16vector-ref es2 0) 850))
+                                                   (if (and (fx> nf2 0) (fx>= (u16vector-ref es2 0) (if cold? 880 850)))
                                                      (let-values (((_g nn2)
                                                                    (%tree-find-or-add-child!
-                                                                     out-toks out-pars nn tree-cap cidx
+                                                                     out-toks out-pars nn cap-3 cidx
                                                                      (u32vector-ref et2 0))))
                                                        (lp (fx+ i 1) nn2))
                                                      (lp (fx+ i 1) nn))))))))))))))
