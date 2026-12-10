@@ -5,8 +5,8 @@
 ;;; Namespace: Server.HttpPlane
 ;;; Feature:   CausalIrServingBridge
 ;;;
-;;; Backwards-compatible public facade for the modular Bi-Temporal Causal IR
-;;; Live Serving Bridge (`causal-ir-serving-{codec,state,metal,bridge}.ss`).
+;;; Public facade for the modular Bi-Temporal Causal IR
+;;; Live Serving Bridge (`causal-ir-serving-{codec,state,executor,bridge}.ss`).
 ;;; Converges all concurrency directly onto native Gerbil `:std/sync/atomic`
 ;;; & `:std/sync/mutex-guard`, eagerly materializes POO slots for True-SMP
 ;;; safety, and provides tracked CLOS-MOP `CausalIrServingBridgeEngine.`,
@@ -24,13 +24,13 @@
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/http-plane/causal-ir-serving-codec
         :tao3k/kontinuum/server/http-plane/causal-ir-serving-state
-        :tao3k/kontinuum/server/http-plane/causal-ir-serving-metal)
+        :tao3k/kontinuum/server/http-plane/causal-ir-serving-executor)
 
 (export
-  ;; Re-export all modular codec, state, and Metal serving symbols
+  ;; Re-export all modular codec, state, and device executor symbols
   (import: :tao3k/kontinuum/server/http-plane/causal-ir-serving-codec)
   (import: :tao3k/kontinuum/server/http-plane/causal-ir-serving-state)
-  (import: :tao3k/kontinuum/server/http-plane/causal-ir-serving-metal)
+  (import: :tao3k/kontinuum/server/http-plane/causal-ir-serving-executor)
   ;; Sealed POO contract & derivation
   CausalIRServingBridgeContract
   derive-causal-ir-serving-bridge

@@ -283,7 +283,7 @@
           "kernel/tile-pipeline/graph-ast/ptq-tglut-tiles.ss"
           "kernel/tile-pipeline/graph-ast/ffn-bitplane-pruning-tiles.ss"
           "kernel/tile-pipeline/graph-ast/moe-router-mass-tiles.ss")))
-    ;; 7. Production Scheme planes MUST NOT carry redundant `smp` filenames (True-SMP is native).
+    ;; 7. Production Scheme planes MUST NOT carry redundant `smp` filenames.
     (for-each
       (lambda (sub)
         (%for-each-ss (string-append srcdir "/" sub) sub
@@ -291,6 +291,15 @@
             (when (%sub-contains? (string-downcase rel) "smp")
               (set! leaks (cons (string-append "REDUNDANT_SMP_PROD_FILENAME: " rel) leaks))))))
       '("std" "runtime" "server" "compiler" "kernel" "models"))
+    ;; 8. HTTP serving plane MUST remain platform-agnostic (zero vendor-locked filenames).
+    (%for-each-ss (string-append srcdir "/server/http-plane") "server/http-plane"
+      (lambda (_full rel)
+        (let ((lc (string-downcase rel)))
+          (for-each
+            (lambda (vendor)
+              (when (%sub-contains? lc vendor)
+                (set! leaks (cons (string-append "VENDOR_LOCKED_HTTP_PLANE_FILENAME: " rel) leaks))))
+            '("metal" "cuda" "rocm" "vulkan" "ascend")))))
     (unless (null? leaks)
       (error "BUILD CONTRACT VIOLATION: Positive C-Actuator Allowlist breached!"
              (reverse leaks))))

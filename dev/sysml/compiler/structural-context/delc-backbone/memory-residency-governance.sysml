@@ -259,7 +259,7 @@ package KontinuumDelcMemoryResidencyGovernance {
              *     host-probed `MemoryFloorGovernor`, admit `primary-gen`, attach `memory-governor` & `delc-session`,
              *     gate `aux-decision` and `aux-draft` mounting strictly BEFORE Metal allocation, and tick
              *     `memory-governor-tick!` whenever `floor-governor` is attached (even with `budget == 0`).
-             * (2) RT-65: `causal-ir-serving-metal.ss` guards ALL 4 Metal GPU operators (Lifter, Abductor, Residual
+             * (2) `causal-ir-serving-executor.ss` guards ALL 4 device GPU operators (Lifter, Abductor, Residual
              *     Scorer, Metal Renderer) behind `memory-governor-admit-allowed?` and RAII `MemoryFloorGovernor`
              *     wave borrows, failing closed (or falling back to 0-GPU Proof-AST CNL) when hibernated/critical.
              * (3) RT-66: `host-os-probe.ss` eliminates all 4 raw mutexes and fails closed to `(0, critical)` on

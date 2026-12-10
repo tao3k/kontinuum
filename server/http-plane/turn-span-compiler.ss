@@ -39,11 +39,11 @@
         :tao3k/kontinuum/server/actor-protocol/live-serving-convergence-actor
         :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
         :tao3k/kontinuum/server/scheduler-plane/live-substrate-wave-actuator
+        :tao3k/kontinuum/server/compute-plane/device-span-wave-actuator
         "http-json.ss"
         "epistemic-wire-codec.ss"
         "epistemic-short-circuit-adapter.ss"
-        "http-five-tier-router.ss"
-        "metal-span-wave-actuator.ss")
+        "http-five-tier-router.ss")
 
 (export
   (struct-out live-sse-span-emitter)
@@ -515,7 +515,7 @@
                                        (max-tokens : :fixnum := 64)
                                        (stop-seqs : :list := '())
                                        (on-distill-fn #f)
-                                       (metal-session-opener-opt #f))
+                                       (device-session-opener-opt #f))
   (let* ((dfa-oracle (if (and dfa-opt tok-opt (fx> vocab-size-opt 0))
                        (let-values (((o _r) (make-live-dfa-substrate-oracle-iface
                                               dfa-opt tok-opt vocab-size-opt 0 -1 16 4)))
@@ -533,7 +533,7 @@
               contaminated?
               (not (and (flfinite? temperature) (fl= temperature 0.0)))
               (and (turn-span-plan-cold-bypass? plan)
-                   (not wave-actuator-opt) (not (procedure? metal-session-opener-opt))))
+                   (not wave-actuator-opt) (not (procedure? device-session-opener-opt))))
         (begin
           (telemetry-sink-record-slot! default-http-five-tier-telemetry-sink 11 1)
           (values #f plan summary))
@@ -551,28 +551,29 @@
                                   make-live-sse-span-emitter-iface live-sse-emitter-flushed-watermark
                                   wave-actuator-opt decode-piece-fn-opt max-tokens 20000000
                                   begin-sse-stream! write-json-response! 0 '(-1) stop-seqs on-distill-fn)
-                                (and (metal-session-opener-opt
+                                (and (device-session-opener-opt
                                        prompt-str
-                                       (lambda (msess)
-                                         (let-values (((bpe-plan _bpe-sum)
-                                                       (compile-turn-span-plan-from-openai
-                                                         obj prompt-str
-                                                         enable-thinking?: enable-thinking?
-                                                         temperature: temperature n-choices: n-choices
-                                                         recurrent-model?: recurrent? span-oracle: dfa-oracle
-                                                         engram-table: (make-engram-table-raw 8192 4 3)
-                                                         prompt-tokens: (metal-span-session-prompt-tokens msess))))
-                                           (try-serve-openai-tier3-dfa-span!
-                                             resp is-chat? stream? req-id model-name prompt-str
-                                             bpe-plan (default-http-span-kernel-supervisor) csup
-                                             make-live-sse-span-emitter-iface live-sse-emitter-flushed-watermark
-                                             (metal-span-session-wave-actuator msess)
-                                             (metal-span-session-decode-piece-fn msess)
-                                             max-tokens 20000000
-                                             begin-sse-stream! write-json-response!
-                                             (metal-span-session-first-tok msess)
-                                             (list (metal-span-session-eos-id msess))
-                                             stop-seqs on-distill-fn))))
+                                       (lambda (raw-sess)
+                                         (let* ((dsess (DeviceSpanSessionIface raw-sess)))
+                                           (let-values (((bpe-plan _bpe-sum)
+                                                         (compile-turn-span-plan-from-openai
+                                                           obj prompt-str
+                                                           enable-thinking?: enable-thinking?
+                                                           temperature: temperature n-choices: n-choices
+                                                           recurrent-model?: recurrent? span-oracle: dfa-oracle
+                                                           engram-table: (make-engram-table-raw 8192 4 3)
+                                                           prompt-tokens: (DeviceSpanSessionIface-prompt-tokens dsess))))
+                                             (try-serve-openai-tier3-dfa-span!
+                                               resp is-chat? stream? req-id model-name prompt-str
+                                               bpe-plan (default-http-span-kernel-supervisor) csup
+                                               make-live-sse-span-emitter-iface live-sse-emitter-flushed-watermark
+                                               (DeviceSpanSessionIface-wave-actuator dsess)
+                                               (DeviceSpanSessionIface-decode-piece-fn dsess)
+                                               max-tokens 20000000
+                                               begin-sse-stream! write-json-response!
+                                               (DeviceSpanSessionIface-first-token dsess)
+                                               (DeviceSpanSessionIface-eos-ids dsess)
+                                               stop-seqs on-distill-fn)))))
                                      #t))))
                      (unless ok? (telemetry-sink-record-slot! default-http-five-tier-telemetry-sink 11 1))
                      (values ok? plan summary)))))
@@ -623,7 +624,7 @@
                                 (fastweight-match-result-instantiated-text (:- fw-hit fastweight-match-result))
                                 (:- (json-get obj "hole_template") :string)))
                          (ok? (cond
-                               ((or batched-actuator-opt (not (procedure? metal-session-opener-opt)))
+                               ((or batched-actuator-opt (not (procedure? device-session-opener-opt)))
                                 (try-serve-openai-tier2-mcone!
                                   resp is-chat? stream? req-id model-name prompt-str
                                   reg cmask tpl (default-http-mcone-hole-supervisor) csup
@@ -631,22 +632,23 @@
                                   batched-actuator-opt decode-piece-fn-opt
                                   begin-sse-stream! write-json-response! '(-1) on-distill-fn))
                                (else
-                                (and (metal-session-opener-opt
+                                (and (device-session-opener-opt
                                        prompt-str
-                                       (lambda (msess)
-                                         (try-serve-openai-tier2-mcone!
-                                           resp is-chat? stream? req-id model-name prompt-str
-                                           reg cmask tpl (default-http-mcone-hole-supervisor) csup
-                                           make-live-sse-span-emitter-iface live-sse-emitter-flushed-watermark
-                                           (metal-span-session-batched-actuator msess)
-                                           (metal-span-session-decode-piece-fn msess)
-                                           begin-sse-stream! write-json-response!
-                                           (list (metal-span-session-eos-id msess)) on-distill-fn)))
+                                       (lambda (raw-sess)
+                                         (let ((dsess (DeviceSpanSessionIface raw-sess)))
+                                           (try-serve-openai-tier2-mcone!
+                                             resp is-chat? stream? req-id model-name prompt-str
+                                             reg cmask tpl (default-http-mcone-hole-supervisor) csup
+                                             make-live-sse-span-emitter-iface live-sse-emitter-flushed-watermark
+                                             (DeviceSpanSessionIface-batched-actuator dsess)
+                                             (DeviceSpanSessionIface-decode-piece-fn dsess)
+                                             begin-sse-stream! write-json-response!
+                                             (DeviceSpanSessionIface-eos-ids dsess) on-distill-fn))))
                                      #t)))))
                     (unless ok? (telemetry-sink-record-slot! default-http-five-tier-telemetry-sink 11 1))
                     (values ok? plan summary)))
-                 ;; Tier 3: Live Byte-DFA Forced-Span + Tree-First Suffix/Engram Drafter -> Coalesced Metal Wave
-                 ((and (or wave-actuator-opt (procedure? metal-session-opener-opt))
+                 ;; Tier 3: Live Byte-DFA Forced-Span + Tree-First Suffix/Engram Drafter -> Coalesced Device Wave
+                 ((and (or wave-actuator-opt (procedure? device-session-opener-opt))
                        (or dfa-oracle (turn-span-plan-r2-draft-enabled? plan)))
                   (run-t3!))
                  ;; Tier 4: Progressive `.kbp` Bit-Plane Zero-ULP Decoding

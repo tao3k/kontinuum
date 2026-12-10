@@ -17,4 +17,7 @@
         "spec-verify-lanes"
         "spec-verify"
         "kernel-staging"
-        "device-stratum-actuator")))
+        "device-stratum-actuator"
+        "device-span-wave-actuator"
+        "device-mcone-wave-driver"
+        "device-graph-span-bridge")))

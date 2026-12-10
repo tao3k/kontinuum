@@ -23,7 +23,7 @@
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
         :tao3k/kontinuum/server/actor-protocol/live-serving-convergence-actor
         :tao3k/kontinuum/server/http-plane/http-five-tier-router
-        :tao3k/kontinuum/server/http-plane/metal-span-wave-actuator
+        :tao3k/kontinuum/server/compute-plane/device-span-wave-actuator
         (only-in :tao3k/kontinuum/server/kv-tiering-plane/prompt-prefix-cache SubblockPrefixCacheCollector.)
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
@@ -163,7 +163,7 @@
           (telemetry-prometheus-lines LiveConvergenceActorCollector.)
           (telemetry-prometheus-lines ResidencyWaveGuardCollector.)
           (telemetry-prometheus-lines HttpFiveTierRouterCollector.)
-          (telemetry-prometheus-lines MetalSpanActuatorCollector.)))
+          (telemetry-prometheus-lines DeviceSpanActuatorCollector.)))
 
 (def (epoch->producer-key (ep :~ hash-table?) (kv-dtype-name : :string := ""))
   => :string
@@ -429,7 +429,7 @@
              (post-bandwidth-live-metrics-payload (default-post-bandwidth-live-bridge)))
             ("residency_wave_guard" (residency-wave-guard-metrics-hash))
             ("http_five_tier" (http-five-tier-telemetry-hash))
-            ("metal_span_actuator" (metal-span-actuator-telemetry-hash))
+            ("device_span_actuator" (device-span-actuator-telemetry-hash))
             ("std_telemetry_prometheus_lines"
              (length (build-std-telemetry-prometheus-metrics)))))))
 

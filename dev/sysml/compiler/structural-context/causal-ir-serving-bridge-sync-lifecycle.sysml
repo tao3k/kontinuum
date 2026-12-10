@@ -56,7 +56,7 @@ package CausalIrServingBridgeSyncLifecycle {
   requirement def <'REQ-CIRB-6'> ModularFourFileSplitAndTrackedEngine {
     doc /* `server/http-plane/causal-ir-serving-bridge.ss` MUST be decomposed
          * into four focused `< 450L` modules (`causal-ir-serving-codec.ss`,
-         * `causal-ir-serving-state.ss`, `causal-ir-serving-metal.ss`, and
+         * `causal-ir-serving-state.ss`, `causal-ir-serving-executor.ss`, and
          * facade `causal-ir-serving-bridge.ss`) registered in
          * `server/http-plane/build.ss` & `objects.ss`, with Zero-Any,
          * Zero-FFI, eager POO slot materialization, zero direct
@@ -76,10 +76,10 @@ package CausalIrServingBridgeSyncLifecycle {
          * wait-free telemetry (`server/http-plane/causal-ir-serving-state.ss`). */
   }
 
-  part def CausalIrServingMetalModule {
-    doc /* Guarded prefix-anchored Metal micro-operators (Lifter, Residual
+  part def CausalIrServingExecutorModule {
+    doc /* Guarded prefix-anchored device micro-operators (Lifter, Residual
          * Scorer, Abduction Ping-Pong, Hybrid Renderer) and unwind-safe
-         * HTTP/SSE serving entrypoint (`server/http-plane/causal-ir-serving-metal.ss`). */
+         * HTTP/SSE serving entrypoint (`server/http-plane/causal-ir-serving-executor.ss`). */
   }
 
   part def CausalIrServingFacadeModule {

@@ -105,7 +105,7 @@
   (max 1 (fnv64-string s)))
 
 ;; Pure helper: derive canonical single-spine `metal-anchor-block-spec` from a raw token list
-;; when caller uses unstructured `metal-graph-span-begin-turn!` (`0` hardcoded keywords).
+;; when caller uses unstructured `device-graph-span-begin-turn!` (`0` hardcoded keywords).
 (def (shadow-anchor-block-specs-from-tokens (session-id : :string)
                                             (tokens : :list)
                                             (bytes-per-tok : :fixnum := 256)) => :list

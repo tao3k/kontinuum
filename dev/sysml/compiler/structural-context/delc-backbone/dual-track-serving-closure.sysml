@@ -27,7 +27,7 @@ package KontinuumDelcDualTrackServingClosure {
          *           key folding + concave `max-holes` clamping in `http-five-tier-router.ss`.
          *   RT-128: Live `(sess-fn rt)` re-fetch inside admission+mutex, concave
          *           `ResidencyWaveGuard` circuit-breaker gating with 0-GPU Proof-AST CNL
-         *           fallback, and off-lock SSE emission in `causal-ir-serving-metal.ss`.
+         *           fallback, and off-lock SSE emission in `causal-ir-serving-executor.ss`.
          *   RT-129: Unconditional hibernated-shutdown reclamation of all 6 subsystems,
          *           fail-safe session rollback on failed `rehydrate!`, and fail-closed
          *           null-session cache guard in `decision-head-runtime.ss`.

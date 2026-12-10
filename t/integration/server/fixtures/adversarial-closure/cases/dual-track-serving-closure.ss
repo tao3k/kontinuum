@@ -38,7 +38,7 @@
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
         :tao3k/kontinuum/server/http-plane/http-five-tier-router
         :tao3k/kontinuum/server/http-plane/causal-ir-serving-state
-        :tao3k/kontinuum/server/http-plane/causal-ir-serving-metal
+        :tao3k/kontinuum/server/http-plane/causal-ir-serving-executor
         :tao3k/kontinuum/server/http-plane/decision-head-runtime
         :tao3k/kontinuum/server/http-plane/single-machine-residency-bootstrap
         :tao3k/kontinuum/std/algorithms/epistemic-decision-collapse)
@@ -181,7 +181,7 @@
             (check (circuit-breaker-ingest-telemetry! cb 18000 128 0 0 #f) => 'open)
             ;; Override JSON responder? `try-serve-causal-ir-request!` writes to `resp` via `write-json-response!`
             ;; -> verify `causal-ir-world-for-runtime` + breaker state + non-GPU proof-ast fast-path via `render_mode=proof-ast`
-            ;; and verify `cir-render-proof-via-metal!` is never invoked when breaker is OPEN!
+            ;; and verify `cir-render-proof-via-device!` is never invoked when breaker is OPEN!
             (let ((gpu-called? #f))
               (let ((ok? (residency-wave-guard-execute!
                            (lambda () (set! gpu-called? #t) #t)

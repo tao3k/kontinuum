@@ -96,7 +96,9 @@
       +speculative-draft
       +epistemic-wave-governor
       +unified-wave-compiler
-      +geometric-wave-horizon)
+      +geometric-wave-horizon
+      +structural-grammar
+      +jacobi-lookahead)
     (emmu-kv
       +kv-planner
       +strata-residency

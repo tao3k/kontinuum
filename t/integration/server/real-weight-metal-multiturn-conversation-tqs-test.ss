@@ -35,8 +35,8 @@
         :tao3k/kontinuum/server/actor-protocol/span-serving-actor
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
         :tao3k/kontinuum/server/http-plane/turn-span-compiler
-        :tao3k/kontinuum/server/http-plane/metal-span-wave-actuator
-        :tao3k/kontinuum/server/http-plane/metal-graph-span-bridge
+        :tao3k/kontinuum/server/compute-plane/device-span-wave-actuator
+        :tao3k/kontinuum/server/compute-plane/device-graph-span-bridge
         :tao3k/kontinuum/server/idwr-mesh/full-rt-rpc)
 
 (export real-weight-metal-multiturn-conversation-tqs-test)
@@ -152,15 +152,15 @@
             (unwind-protect
               (begin
                 (reset-residency-wave-guard-metrics!)
-                (reset-metal-span-actuator-telemetry!)
+                (reset-device-span-actuator-telemetry!)
                 (check (floor-admission-verdict-admitted? (floor-governor-admit-model! fg pspec)) => #t)
                 (track-switcher-register-track! sw 'primary-gen 'primary (lambda () #t) (lambda () #t) #f #t)
                 (residency-wave-guard-attach-floor-governor! fg 'primary-gen sw)
                 (residency-wave-guard-attach-circuit-breaker! cb)
 
                 ;; Open 2048-context real Metal session for full 5-turn progressive conversation
-                (set! mh (open-metal-graph-span-handle! gguf-path 2048 tok-path fg 'primary-gen #t))
-                (check (metal-graph-span-handle? mh) => #t)
+                (set! mh (open-device-graph-span-handle! gguf-path 2048 tok-path fg 'primary-gen #t))
+                (check (device-graph-span-handle? mh) => #t)
 
                 (let* ((sys-msg  (cons "system" "You are a concise Gerbil Scheme systems engineer. Answer briefly and accurately."))
                        (history  (list sys-msg))
@@ -187,10 +187,10 @@
                              ;; Live-Cursor Multi-Turn Append (0 resets, 0 GDN restore blits,
                              ;; 0 re-prefill of previous assistant reply A_{t-1}!)
                              (beg-ok (if (fx= idx 1)
-                                       (metal-graph-span-begin-turn-messages! mh msgs #f)
-                                       (metal-graph-span-continue-user-turn! mh u-txt #f))))
+                                       (device-graph-span-begin-turn-messages! mh msgs #f)
+                                       (device-graph-span-continue-user-turn! mh u-txt #f))))
                         (check beg-ok => #t)
-                        (let* ((bstats (metal-graph-span-last-begin-stats mh))
+                        (let* ((bstats (device-graph-span-last-begin-stats mh))
                                (ptoks  (%alist-ref bstats 'prompt-tokens 0))
                                (psaved (%alist-ref bstats 'prefix-saved 0))
                                (pdelta (%alist-ref bstats 'delta-prefill 0))
@@ -203,17 +203,17 @@
                                                 enable-thinking?: #f temperature: 0.0 n-choices: 1
                                                 recurrent-model?: #t
                                                 engram-table: engram
-                                                prompt-tokens: (metal-graph-span-prompt-tokens mh)
-                                                encode-text-fn: (metal-graph-span-encode-text-fn mh))))
+                                                prompt-tokens: (device-graph-span-prompt-tokens mh)
+                                                encode-text-fn: (device-graph-span-encode-text-fn mh))))
                                   (execute-span-turn-actor!
                                     sp-sup
                                     (make-span-turn-request
                                       (string-append "real-5t-" (number->string idx))
                                       "openjev-4b" #t max-toks 1
-                                      (metal-graph-span-first-tok mh) plan (%make-sse-capture)
-                                      (metal-graph-span-wave-actuator mh)
-                                      (metal-graph-span-decode-piece-fn mh)
-                                      #f #f #f (metal-graph-span-eos-ids mh) '()
+                                      (device-graph-span-first-tok mh) plan (%make-sse-capture)
+                                      (device-graph-span-wave-actuator mh)
+                                      (device-graph-span-decode-piece-fn mh)
+                                      #f #f #f (device-graph-span-eos-ids mh) '()
                                       2300000000 0 36 0 10.0 2.0 0.5))))
                                (dms    (- (%now-ms) t-d0))
                                (tr-ms  (- (%now-ms) t-tr0))
@@ -228,7 +228,7 @@
                             ;; Every turn >= 2 MUST reuse prior conversation KV+GDN prefix!
                             (check (fx> psaved 0) => #t))
                           (when (fx= idx 5)
-                            (set! turn5-pids (metal-graph-span-prompt-tokens mh))
+                            (set! turn5-pids (device-graph-span-prompt-tokens mh))
                             (set! turn5-txt reply)
                             (set! turn5-toks gtoks))
                           (set! tot-prompt-cold (fx+ tot-prompt-cold ptoks))
@@ -261,7 +261,7 @@
                     ;; Verify 100% 0-ULP EXACT multi-turn parity on Turn 5 (deep 5-turn live-continued context)
                     ;; by evicting cache and running a cold 1-token sequential Metal baseline on `turn5-pids`!
                     (let-values (((b-txt _b-ids b-w b-dec-ms b-tot-ms)
-                                  (run-metal-graph-sequential-baseline-encoded! mh turn5-pids max-toks)))
+                                  (run-device-graph-sequential-baseline-encoded! mh turn5-pids max-toks)))
                       (check turn5-txt => b-txt)
                       (let* ((base-dec-tps (if (> b-dec-ms 0.0) (/ (* turn5-toks 1000.0) b-dec-ms) 0.0))
                              (base-e2e-tps (if (> b-tot-ms 0.0) (/ (* turn5-toks 1000.0) b-tot-ms) 0.0))
@@ -291,7 +291,7 @@
               (begin
                 (residency-wave-guard-attach-circuit-breaker! #f)
                 (residency-wave-guard-attach-floor-governor! #f)
-                (when mh (close-metal-graph-span-handle! mh))
+                (when mh (close-device-graph-span-handle! mh))
                 (stop-span-kernel-supervisor! sp-sup)
                 (track-switcher-close! sw)
                 (floor-governor-release-model! fg 'primary-gen)

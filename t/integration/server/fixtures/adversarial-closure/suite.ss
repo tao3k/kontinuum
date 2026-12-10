@@ -67,7 +67,7 @@
       (suite-export federated-evolution-capacity-champion-wire-gossip-test))
     (fixture "single-machine-dual-track-residency"
       (requirement "REQ-DELC-26")
-      (domain "emmu-kv/host-os-probe, residency-guard/memory-floor-governor, residency-guard/dual-track-residency-plan, kv-tiering-plane/memory-governor, http-plane/causal-ir-serving-metal, http-plane/decision-head-runtime, http-plane/single-machine-residency-bootstrap")
+      (domain "emmu-kv/host-os-probe, residency-guard/memory-floor-governor, residency-guard/dual-track-residency-plan, kv-tiering-plane/memory-governor, http-plane/causal-ir-serving-executor, http-plane/decision-head-runtime, http-plane/single-machine-residency-bootstrap")
       (lean-proof "dev/proofs/lean/SingleMachineDualTrackResidencySafety.lean")
       (quint-spec "dev/proofs/quint/single_machine_dual_track_residency_spec.qnt")
       (case-file "t/integration/server/fixtures/adversarial-closure/cases/single-machine-dual-track-residency.ss")
@@ -123,14 +123,14 @@
       (suite-export compositional-shadow-dram-test))
     (fixture "metal-shadow-anchor-convergence"
       (requirement "REQ-DELC-43")
-      (domain "residency/metal-shadow-anchor-bridge, residency-guard/adaptive-circuit-breaker, scheduler-plane/residency-wave-guard, http-plane/metal-graph-span-bridge, http-plane/metal-span-wave-actuator, kv-tiering-plane/memory-governor, http-plane/single-machine-residency-bootstrap")
+      (domain "residency/metal-shadow-anchor-bridge, residency-guard/adaptive-circuit-breaker, scheduler-plane/residency-wave-guard, compute-plane/device-graph-span-bridge, compute-plane/device-span-wave-actuator, kv-tiering-plane/memory-governor, http-plane/single-machine-residency-bootstrap")
       (lean-proof "dev/proofs/lean/MetalShadowAnchorSafety.lean")
       (quint-spec "dev/proofs/quint/metal_shadow_anchor_spec.qnt")
       (case-file "t/integration/server/fixtures/adversarial-closure/cases/metal-shadow-anchor-convergence.ss")
       (suite-export metal-shadow-anchor-convergence-test))
     (fixture "dual-track-serving-closure"
       (requirement "REQ-DELC-45")
-      (domain "residency/dual-track-orchestrator, residency-guard/dual-track-residency-plan, residency-guard/single-active-track-switcher, http-plane/http-five-tier-router, http-plane/causal-ir-serving-metal, http-plane/decision-head-runtime, kv-tiering-plane/memory-governor, http-plane/single-machine-residency-bootstrap")
+      (domain "residency/dual-track-orchestrator, residency-guard/dual-track-residency-plan, residency-guard/single-active-track-switcher, http-plane/http-five-tier-router, http-plane/causal-ir-serving-executor, http-plane/decision-head-runtime, kv-tiering-plane/memory-governor, http-plane/single-machine-residency-bootstrap")
       (lean-proof "dev/proofs/lean/DualTrackServingClosureSafety.lean")
       (quint-spec "dev/proofs/quint/dual_track_serving_closure_spec.qnt")
       (case-file "t/integration/server/fixtures/adversarial-closure/cases/dual-track-serving-closure.ss")

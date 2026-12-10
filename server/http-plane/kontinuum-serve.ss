@@ -57,7 +57,7 @@
         :tao3k/kontinuum/server/http-plane/metrics-routes
         :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
         :tao3k/kontinuum/server/http-plane/turn-span-compiler
-        :tao3k/kontinuum/server/http-plane/metal-span-wave-actuator
+        :tao3k/kontinuum/server/compute-plane/device-span-wave-actuator
         :tao3k/kontinuum/server/http-plane/decision-head-adapter
         :tao3k/kontinuum/server/http-plane/single-machine-residency-bootstrap
         :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
@@ -402,12 +402,12 @@
                                                 prompt-str contract-dig
                                                 (sampling-params-temperature sampling)
                                                 n-choices contaminated? eff-obj))
-                                             (metal-span-opener
+                                             (device-span-opener
                                               (and (not ban-substr)
                                                    (not contract)
                                                    (not verify-logits?)
                                                    (not (sampling-params-needs-host-sampler? sampling))
-                                                   (make-server-metal-span-session-opener s #f cdfa))))
+                                                   (make-server-device-span-session-opener s #f cdfa))))
                                         (let-values (((span-served? _span-plan _span-sig)
                                                       (try-serve-openai-span-fast-path!
                                                         resp is-chat? stream? req-id s.model-name
@@ -417,7 +417,7 @@
                                                         eff-obj (fx= (c-kont-model-state-kind s.model) 2)
                                                         cdfa s.tok (c-kont-model-vocab-size s.model)
                                                         #f #f #f #f
-                                                        max-toks stop-seqs l2-distill-cb metal-span-opener)))
+                                                        max-toks stop-seqs l2-distill-cb device-span-opener)))
                                           (if span-served?
                                             (begin
                                               (when enable-thinking? (detach-req-ascent-think-stream! req-id))

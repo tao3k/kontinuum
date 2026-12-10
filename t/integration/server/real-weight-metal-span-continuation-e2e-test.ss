@@ -35,8 +35,8 @@
         :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
         :tao3k/kontinuum/server/http-plane/http-five-tier-router
         :tao3k/kontinuum/server/http-plane/turn-span-compiler
-        :tao3k/kontinuum/server/http-plane/metal-span-wave-actuator
-        :tao3k/kontinuum/server/http-plane/metal-graph-span-bridge)
+        :tao3k/kontinuum/server/compute-plane/device-span-wave-actuator
+        :tao3k/kontinuum/server/compute-plane/device-graph-span-bridge)
 
 (export real-weight-metal-span-continuation-e2e-test)
 
@@ -154,7 +154,7 @@
             (unwind-protect
               (begin
                 (reset-residency-wave-guard-metrics!)
-                (reset-metal-span-actuator-telemetry!)
+                (reset-device-span-actuator-telemetry!)
                 (reset-http-five-tier-telemetry!)
                 (unless (post-bandwidth-serving-online? pb)
                   (post-bandwidth-boot-serving-plane! pb 1))
@@ -163,8 +163,8 @@
                 (residency-wave-guard-attach-floor-governor! fg 'primary-gen sw)
                 (residency-wave-guard-attach-circuit-breaker! cb)
 
-                (set! mh (open-metal-graph-span-handle! gguf-path 1024 tok-path fg 'primary-gen #t))
-                (check (metal-graph-span-handle? mh) => #t)
+                (set! mh (open-device-graph-span-handle! gguf-path 1024 tok-path fg 'primary-gen #t))
+                (check (device-graph-span-handle? mh) => #t)
 
                 ;; ── Test 2: Real Metal 0-ULP Exact Parity + BPE Suffix-Drafter Amplification ──
                 (let* ((code-prompt
@@ -178,11 +178,11 @@
                           "```"))
                        (max-toks 48))
                   (let-values (((base-txt base-ids base-waves base-dec-ms _base-tot-ms)
-                                (run-metal-graph-sequential-baseline! mh code-prompt max-toks #f)))
+                                (run-device-graph-sequential-baseline! mh code-prompt max-toks #f)))
                     (check (fx> (length base-ids) 8) => #t)
 
                     ;; Execute the EXACT same turn via Tier-3 Entropy-Driven Span-First Actor Kernel!
-                    (check (metal-graph-span-begin-turn! mh code-prompt #f) => #t)
+                    (check (device-graph-span-begin-turn! mh code-prompt #f) => #t)
                     (let* ((t-s0 (%now-ms))
                            (span-rcpt
                             (let-values (((plan _sum)
@@ -190,16 +190,16 @@
                                             #f code-prompt
                                             enable-thinking?: #f temperature: 0.0 n-choices: 1
                                             recurrent-model?: #f
-                                            prompt-tokens: (metal-graph-span-prompt-tokens mh))))
+                                            prompt-tokens: (device-graph-span-prompt-tokens mh))))
                               (let-values (((em _er _bw _rw) (make-mem-sse-capture)))
                                 (execute-span-turn-actor!
                                   sp-sup
                                   (make-span-turn-request
                                     "real-metal-t3" "openjev-4b" #t max-toks 1
-                                    (metal-graph-span-first-tok mh) plan em
-                                    (metal-graph-span-wave-actuator mh)
-                                    (metal-graph-span-decode-piece-fn mh)
-                                    #f #f #f (metal-graph-span-eos-ids mh) '()
+                                    (device-graph-span-first-tok mh) plan em
+                                    (device-graph-span-wave-actuator mh)
+                                    (device-graph-span-decode-piece-fn mh)
+                                    #f #f #f (device-graph-span-eos-ids mh) '()
                                     2300000000 0 36 0 10.0 2.0 0.5)))))
                            (span-ms  (- (%now-ms) t-s0))
                            (span-txt (span-turn-receipt-output-text span-rcpt))
@@ -228,20 +228,20 @@
                                  " tier3_tok_s=" (inexact->exact (round span-tps)))
 
                       ;; ── Test 3: Real Metal Tier-2 M-Cone Multi-Hole Execution ──
-                      (check (metal-graph-span-begin-turn! mh "Fill three identifiers for patch:" #f) => #t)
+                      (check (device-graph-span-begin-turn! mh "Fill three identifiers for patch:" #f) => #t)
                       (let* ((tpl "fn patch() { let a = {{HOLE:H0:ident:3}}; let b = {{HOLE:H1:ident:3}}; let c = {{HOLE:H2:ident:3}}; return a + b + c; }")
                              (mcone-rcpt
                               (let-values (((em _er _bw _rw) (make-mem-sse-capture)))
                                 (let* ((dag  (parse-template-into-hole-dag tpl 'coding-edit 1 4))
                                        (mreq (make-mcone-turn-request
                                                "real-metal-t2" "openjev-4b" #t dag MConeCodingEditRegime.
-                                               em (metal-graph-span-batched-actuator mh)
+                                               em (device-graph-span-batched-actuator mh)
                                                (make-msb-bitplane-interval-oracle-iface)
-                                               (metal-graph-span-decode-piece-fn mh)
-                                               (metal-graph-span-eos-ids mh)
+                                               (device-graph-span-decode-piece-fn mh)
+                                               (device-graph-span-eos-ids mh)
                                                (s64vector 4 200 100 1) 2300000000 #f #f #f)))
                                   (execute-mcone-turn-actor! mc-sup mreq))))
-                             (ms-snap (metal-span-actuator-telemetry-snapshot)))
+                             (ms-snap (device-span-actuator-telemetry-snapshot)))
                         (check (mcone-turn-receipt-status mcone-rcpt) => 'ok)
                         (check (mcone-turn-receipt-num-holes mcone-rcpt) => 3)
                         (check (>= (%alist-ref ms-snap 'mcone-holes-batched 0) 3) => #t)
@@ -260,34 +260,34 @@
                           (lp-dist (fx+ k 1))))
                       ;; 4a. `'warn` (`11000 MiB`, above adaptive OS reserve): throttles gamma <= 2, still 0-ULP exact!
                       (floor-governor-update-live-telemetry! fg 11000 'warn)
-                      (check (metal-graph-span-begin-turn! mh code-prompt #f) => #t)
+                      (check (device-graph-span-begin-turn! mh code-prompt #f) => #t)
                       (let ((warn-rcpt
                              (let-values (((plan _s)
                                            (compile-turn-span-plan-from-openai
                                              #f code-prompt enable-thinking?: #f temperature: 0.0 n-choices: 1
                                              recurrent-model?: #f
-                                             prompt-tokens: (metal-graph-span-prompt-tokens mh))))
+                                             prompt-tokens: (device-graph-span-prompt-tokens mh))))
                                (let-values (((em _er _bw _rw) (make-mem-sse-capture)))
                                  (execute-span-turn-actor!
                                    sp-sup
                                    (make-span-turn-request
                                      "real-metal-warn" "openjev-4b" #t max-toks 1
-                                     (metal-graph-span-first-tok mh) plan em
-                                     (metal-graph-span-wave-actuator mh)
-                                     (metal-graph-span-decode-piece-fn mh)
-                                     #f #f #f (metal-graph-span-eos-ids mh) '()
+                                     (device-graph-span-first-tok mh) plan em
+                                     (device-graph-span-wave-actuator mh)
+                                     (device-graph-span-decode-piece-fn mh)
+                                     #f #f #f (device-graph-span-eos-ids mh) '()
                                      2300000000 0 36 0 10.0 2.0 0.5))))))
                         (check (span-turn-receipt-output-text warn-rcpt) => base-txt)
                         (check (> (%alist-ref (residency-wave-guard-metrics) 'warn-throttled-waves 0) 0) => #t))
                       ;; 4b. Circuit-Breaker Swapout-Velocity Trip (`OPEN`): auto-evicts GPU KV/GDN prefix anchor,
                       ;; blocks Metal fail-closed, AND Tier-0 zero-GPU rescues cleanly!
                       (floor-governor-update-live-telemetry! fg 22000 'nominal)
-                      (check (metal-graph-span-begin-turn! mh code-prompt #f) => #t)
-                      (check (%alist-ref (metal-graph-span-prefix-cache-stats mh) 'cached? #f) => #t)
+                      (check (device-graph-span-begin-turn! mh code-prompt #f) => #t)
+                      (check (%alist-ref (device-graph-span-prefix-cache-stats mh) 'cached? #f) => #t)
                       (check (circuit-breaker-ingest-telemetry! cb 18000 128 0 0 #f) => 'open)
-                      (check (%alist-ref (metal-graph-span-prefix-cache-stats mh) 'cached? #t) => #f)
-                      (check (>= (%alist-ref (metal-graph-span-prefix-cache-stats mh) 'evictions 0) 1) => #t)
-                      (check (metal-graph-span-begin-turn! mh code-prompt #f) => #f)
+                      (check (%alist-ref (device-graph-span-prefix-cache-stats mh) 'cached? #t) => #f)
+                      (check (>= (%alist-ref (device-graph-span-prefix-cache-stats mh) 'evictions 0) 1) => #t)
+                      (check (device-graph-span-begin-turn! mh code-prompt #f) => #f)
                       (let ((rescued-json #f))
                         (let ((ok0? (serve-openai-zero-gpu-under-pressure-core!
                                       (hash ("temperature" 0.0) ("n" 1) ("stream" #f)
@@ -306,39 +306,39 @@
                       ;; 4c. Hibernated `'primary-gen` track -> FAILS CLOSED!
                       (floor-governor-update-live-telemetry! fg 22000)
                       (let-values (((_h-ok _h-r) (track-switcher-hibernate-active! sw)))
-                        (check (metal-graph-span-begin-turn! mh code-prompt #f) => #f))
+                        (check (device-graph-span-begin-turn! mh code-prompt #f) => #f))
                       (track-switcher-activate! sw 'primary-gen)
 
                       ;; ── Test 5: Real Metal Zero-Reset GPU KV+GDN Prefix Reuse & Multi-Turn Effective TQS ──
                       ;; Warm the GPU KV+GDN prefix anchor once before timing warm multi-turn reuse!
-                      (check (metal-graph-span-begin-turn! mh code-prompt #f) => #t)
+                      (check (device-graph-span-begin-turn! mh code-prompt #f) => #t)
                       (let* ((t-mix0 (%now-ms))
                              (mix-toks 0)
                              (mix-waves 0)
-                             (hits-before (%alist-ref (metal-graph-span-prefix-cache-stats mh) 'hits 0)))
+                             (hits-before (%alist-ref (device-graph-span-prefix-cache-stats mh) 'hits 0)))
                         ;; 2 warm Tier-3 real-Metal coding-edit turns (zero-reset KV/GDN prefix reuse!) + 6 Tier-0
                         (let ((t3-warm-ms 0.0)
                               (t3-warm-toks 0)
                               (t3-warm-waves 0))
                         (let lp-t3 ((k 0))
                           (when (fx< k 2)
-                            (check (metal-graph-span-begin-turn! mh code-prompt #f) => #t)
+                            (check (device-graph-span-begin-turn! mh code-prompt #f) => #t)
                             (let* ((tw0 (%now-ms))
                                    (r (let-values (((plan _s)
                                                     (compile-turn-span-plan-from-openai
                                                       #f code-prompt enable-thinking?: #f temperature: 0.0 n-choices: 1
                                                       recurrent-model?: #f
-                                                      prompt-tokens: (metal-graph-span-prompt-tokens mh))))
+                                                      prompt-tokens: (device-graph-span-prompt-tokens mh))))
                                         (let-values (((em _er _bw _rw) (make-mem-sse-capture)))
                                           (execute-span-turn-actor!
                                             sp-sup
                                             (make-span-turn-request
                                               (string-append "mix-t3-" (number->string k))
                                               "openjev-4b" #t max-toks 1
-                                              (metal-graph-span-first-tok mh) plan em
-                                              (metal-graph-span-wave-actuator mh)
-                                              (metal-graph-span-decode-piece-fn mh)
-                                              #f #f #f (metal-graph-span-eos-ids mh) '()
+                                              (device-graph-span-first-tok mh) plan em
+                                              (device-graph-span-wave-actuator mh)
+                                              (device-graph-span-decode-piece-fn mh)
+                                              #f #f #f (device-graph-span-eos-ids mh) '()
                                               2300000000 0 36 0 10.0 2.0 0.5)))))
                                    (dtw (- (%now-ms) tw0)))
                               ;; Verify zero-reset GPU prefix reuse preserves 100% 0-ULP EXACT output!
@@ -349,7 +349,7 @@
                               (set! mix-toks (fx+ mix-toks (span-turn-receipt-total-tokens r)))
                               (set! mix-waves (fx+ mix-waves (span-turn-receipt-gpu-waves r))))
                             (lp-t3 (fx+ k 1))))
-                        (let* ((pstats (metal-graph-span-prefix-cache-stats mh))
+                        (let* ((pstats (device-graph-span-prefix-cache-stats mh))
                                (hits-delta (fx- (%alist-ref pstats 'hits 0) hits-before))
                                (toks-saved (%alist-ref pstats 'tokens-saved 0)))
                           (check (fx>= hits-delta 2) => #t)
@@ -385,7 +385,7 @@
               (begin
                 (residency-wave-guard-attach-circuit-breaker! #f)
                 (residency-wave-guard-attach-floor-governor! #f)
-                (when mh (close-metal-graph-span-handle! mh))
+                (when mh (close-device-graph-span-handle! mh))
                 (stop-span-kernel-supervisor! sp-sup)
                 (stop-mcone-hole-supervisor! mc-sup)
                 (track-switcher-close! sw)
