@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Full-Stack True Heterogeneous Benchmark for ADR-0107 (`Runtime.emmu +metal-async-ffn`):
+;;; Full-Stack True Heterogeneous Benchmark for ADR-0107 (`Runtime.emmu +device-async-ffn`):
 ;;;   8 CPU P-Cores (EMMU 1,024x Mixed KV + Q8_0 I8MM 8x2 GDN + Spec Tree K=8)
 ;;;   || 19-Core Apple Silicon Metal GPU (Zero-Copy UMA Async MPS Fused GLU/FFN)!
 ;;;
@@ -20,7 +20,7 @@
         :tao3k/kontinuum/runtime/emmu/mixed-kv-tier-executor
         :tao3k/kontinuum/runtime/emmu/merkle-hybrid-graph
         :tao3k/kontinuum/runtime/emmu/spec-tree-verify
-        :tao3k/kontinuum/runtime/emmu/metal-async-ffn)
+        :tao3k/kontinuum/runtime/emmu/device-async-ffn)
 
 (export main)
 

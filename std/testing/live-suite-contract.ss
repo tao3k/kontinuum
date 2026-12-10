@@ -7,9 +7,9 @@
 ;;;
 ;;; Formal anchors:
 ;;;   - Design Spec: `docs/designs/declarative-live-testing-suite-architecture.org`
-;;;   - SysML v2:    `dev/sysml/compiler/structural-context/declarative-live-testing-suite.sysml` (`REQ-DLTS-1..5`)
-;;;   - Lean 4:      `dev/proofs/lean/DeclarativeLiveTestingSuiteSafety.lean`
-;;;   - Quint:       `dev/proofs/quint/declarative_live_testing_suite_spec.qnt`
+;;;   - SysML v2:    `dev/sysml/compiler/structural-context/declarative-testing-suite.sysml` (`REQ-DLTS-1..5`)
+;;;   - Lean 4:      `dev/proofs/lean/DeclarativeTestingSuiteSafety.lean`
+;;;   - Quint:       `dev/proofs/quint/declarative_testing_suite_spec.qnt`
 ;;;
 ;;; Architectural Properties:
 ;;;   - Strictly ZERO C/FFI imports, ZERO `Any`, ZERO ASCII digits in exported

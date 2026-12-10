@@ -21,7 +21,7 @@
         (only-in :tao3k/kontinuum/std/protocols/syntax defmethod/tracked)
         (only-in :tao3k/kontinuum/std/protocols/objects clos-bump-epoch!)
         (only-in :tao3k/kontinuum/std/telemetry/objects TelemetryCollectorBase.)
-        :tao3k/kontinuum/runtime/inference-engine/metal-evaluator)
+        :tao3k/kontinuum/runtime/inference-engine/device-evaluator)
 
 (export ExecutionEngineProto.
         CpuExecutionEngineProto.

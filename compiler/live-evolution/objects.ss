@@ -435,7 +435,7 @@
                      e.artifact-sha256 'decline routes prev kv-ok? budget-ok? healthy? 'declined)))))))))))
 
 ;;; Gerbil Actor safe-point adoption turn (mirrors `actorEpochTurn` in
-;;; `LiveEvolutionActorHandoff.lean`):
+;;; `EvolutionActorHandoffSafety.lean`):
 ;;;   1. Rejects immediately if fail-closed `worker-broken` latch tripped;
 ;;;   2. Rejects foreign actor/branch replies without touching one-shot cell;
 ;;;   3. Rejects cross-epoch/parser skew unless `cut-migratable?` is certified;

@@ -23,7 +23,7 @@
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/test
         :tao3k/kontinuum/compiler/graph-ir/plan-bytecode
         :tao3k/kontinuum/kernel/tile-pipeline/msl-staging
-        :tao3k/kontinuum/runtime/evolution/metal-eval-bridge
+        :tao3k/kontinuum/runtime/evolution/device-eval-bridge
         :tao3k/kontinuum/server/epistemic-plane/dag-compiler
         :tao3k/kontinuum/server/compute-plane/kernel-staging)
 

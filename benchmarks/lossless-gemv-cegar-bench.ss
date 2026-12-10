@@ -20,7 +20,7 @@
 
 (import :tao3k/kontinuum/kernel/tile-pipeline/lossless-gemv-cegar-ast
         :tao3k/kontinuum/std/algorithms/lossless-gemv-cegar-planner
-        :tao3k/kontinuum/runtime/decode/metal-gpu-capability)
+        :tao3k/kontinuum/runtime/decode/device-gpu-capability)
 
 (export main)
 

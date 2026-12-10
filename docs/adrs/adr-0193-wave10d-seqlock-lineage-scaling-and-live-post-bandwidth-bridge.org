@@ -61,9 +61,9 @@ silicon measurements exposed two remaining architectural ceilings:
 
 * Verification
 
-- *Lean 4*: `dev/proofs/lean/SeqlockLineageAndLiveServingBridgeSafety.lean`
+- *Lean 4*: `dev/proofs/lean/SeqlockLineageAndServingBridgeSafety.lean`
   (`24/24` theorems, `-DwarningAsError=true`, `0 sorry`, `0 axioms`, `DIGIT_IDENTS=[]`).
-- *SysML v2*: `dev/sysml/compiler/structural-context/seqlock-lineage-and-live-bridge-protocols.sysml`
+- *SysML v2*: `dev/sysml/compiler/structural-context/seqlock-lineage-and-serving-bridge-protocols.sysml`
   (`sysml -validate -strict`, `0 errors`, `Audit() = true`).
 - *True-SMP Silicon (`-:p8` Apple M2 Pro)*:
   `LineagePoolDrafter.` scales from `439.9 kops/s` (`w=1`) -> `1,515.5 kops/s`

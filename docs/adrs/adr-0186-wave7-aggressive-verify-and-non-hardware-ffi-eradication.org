@@ -68,6 +68,6 @@ production runtime =libkontinuum_substrate.dylib= and shackling Scheme:
    =(c-kont-verify-*=, =(c-kont-bench-*=, =(c-kont-emit-*=, and =-self-test=.
 
 ** Formal & Live Verification
-- Lean 4: [[file:../../dev/proofs/lean/ZeroLegacyVerifyAndNonHardwareExcisionSafety.lean][ZeroLegacyVerifyAndNonHardwareExcisionSafety.lean]] (=28/28=, =-DwarningAsError=true=, =0 sorry=).
-- SysML v2 (59th): [[file:../../dev/sysml/compiler/structural-context/zero-legacy-verify-and-non-hardware-excision-protocols.sysml][zero-legacy-verify-and-non-hardware-excision-protocols.sysml]] (=0 errors=, =Audit() = true=).
+- Lean 4: [[file:../../dev/proofs/lean/VerifyAndNonHardwareExcisionSafety.lean][VerifyAndNonHardwareExcisionSafety.lean]] (=28/28=, =-DwarningAsError=true=, =0 sorry=).
+- SysML v2 (59th): [[file:../../dev/sysml/compiler/structural-context/verify-and-non-hardware-excision-protocols.sysml][verify-and-non-hardware-excision-protocols.sysml]] (=0 errors=, =Audit() = true=).
 - Live M2 Pro True-SMP: clean =build-native-lib= (=0= excised/verify dylib symbols, =OTOOL_CRYPTO_SSL_HITS=0=), =dev/check-actuator-boundary.ss=, clean =build-smp-ffi= & =build-serve-libs=, and =--no-cache= True-SMP suites with hard 90s timeouts.

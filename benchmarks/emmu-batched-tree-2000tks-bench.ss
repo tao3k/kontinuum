@@ -16,7 +16,7 @@
         :tao3k/kontinuum/runtime/emmu/mixed-kv-tier-executor
         :tao3k/kontinuum/runtime/emmu/merkle-hybrid-graph
         :tao3k/kontinuum/runtime/emmu/spec-tree-verify
-        :tao3k/kontinuum/runtime/emmu/metal-async-ffn
+        :tao3k/kontinuum/runtime/emmu/device-async-ffn
         :tao3k/kontinuum/runtime/emmu/batched-tree-emmu)
 
 (export main)

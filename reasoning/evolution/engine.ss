@@ -9,11 +9,11 @@
 ;;;   - Closed Dusa admissible route solver (`admissible-evolution-routes`)
 ;;;   - Fail-closed `CandidateEnvelope` admission & Anti-Hallucination Calibration
 ;;;   - Injectable `evolution-hw-actuator` hook docked by `Runtime.evolution`
-;;;     (`runtime/evolution/metal-eval-bridge.ss`) for Apple Metal 0-ULP evaluation.
+;;;     (`runtime/evolution/device-eval-bridge.ss`) for Apple Metal 0-ULP evaluation.
 ;;;
 ;;; Formally aligned with:
-;;;   - `dev/proofs/lean/LiveEvolutionChoice.lean`
-;;;   - `dev/proofs/lean/LiveEvolutionActorHandoff.lean`
+;;;   - `dev/proofs/lean/EvolutionChoiceSafety.lean`
+;;;   - `dev/proofs/lean/EvolutionActorHandoffSafety.lean`
 ;;;   - `dev/proofs/lean/ReasoningDomainAndFactoredOptionWaveSafety.lean`
 
 (import :std/sync/mutex-guard

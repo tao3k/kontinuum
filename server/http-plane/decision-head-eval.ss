@@ -18,6 +18,7 @@
         :tao3k/kontinuum/models/mtl-graph/registry
         :tao3k/kontinuum/server/http-plane/features/decision-stream/types
         :tao3k/kontinuum/server/http-plane/features/decision-stream/objects
+        :tao3k/kontinuum/server/http-plane/features/escalation-stream/objects
         :tao3k/kontinuum/runtime/emmu-kv/delc-graph-session
         (only-in :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
                  memory-floor-gov?
@@ -336,108 +337,146 @@
           (if l0-hit?
             (%build-fast-hit-openai-hash rt req-id model-name is-chat? hkind hinfo flabels sid
                                          t-req0 l0-win l0-p l0-txt l0-lvec l0-cone l0-wep l0-pol)
-            (with-owned-mutex-wait (live-decision-head-runtime-mu rt)
-              (when (live-decision-head-runtime-closed? rt)
-                (error "live-decision-head-runtime is shut down"))
-              (decision-head-runtime-sync-policy-epoch! rt)
-              (let* ((sess    (live-decision-head-runtime-sess rt))
-                     (pol-ep2 (epistemic-decision-collapse-policy-epoch dc))
-                     (ckey2   (if (fx= pol-ep2 pol-ep) ckey
-                                (decision-collapse-canonical-key
-                                  anchor-s delta-s question options model-name hkind pol-ep2))))
-                (let-values (((l0-hit2? _st2 l0-win2 l0-p2 l0-txt2 l0-lvec2 l0-cone2 l0-wep2 l0-pol2)
-                              (if bypass?
-                                (values #f 'bypass -1 0.0 "" #f 0 0 0)
-                                (epistemic-decision-collapse-lookup! dc ckey2 min-conf #f cone-msk))))
-                  (if l0-hit2?
-                    (%build-fast-hit-openai-hash rt req-id model-name is-chat? hkind hinfo flabels sid
-                                                 t-req0 l0-win2 l0-p2 l0-txt2 l0-lvec2 l0-cone2 l0-wep2 l0-pol2)
-                    (if (or (live-decision-head-runtime-hibernated? rt) (not sess))
-                      (begin
-                        (decision-head-runtime-record-rejection! rt)
-                        (error "memory_budget_exceeded: aux DecisionHead track is hibernated"))
-                      (%with-dh-gpu-admission!
-                      (lambda ()
-                        (decision-head-runtime-record-rejection! rt)
-                        (error "memory_budget_exceeded: DecisionHead GPU evaluation rejected by MemoryGovernor/FloorGovernor"))
-                      (lambda ()
-                        (let* ((pcache   (and sid (decision-head-runtime-acquire-session-cache-locked! rt sid reset?)))
-                               (eval-wep (epistemic-decision-collapse-world-epoch dc))
-                               (eval-pol pol-ep2)
-                               (h0       (decision-head-handoff-stats))
-                               (zc0      (cdr (assq 'zero-copy-handoffs h0)))
-                               (hr0      (cdr (assq 'host-roundtrips h0)))
-                               (lm0      (cdr (assq 'lmhead-vocab-calls h0))))
-                          (let-values (((best-idx probs logits head-ms total-ms)
-                                        (decision-head-score-session!
-                                          head sess state-a question options pcache eval-wep eval-pol)))
-                            (unless (and (fixnum? best-idx)
-                                         (f64vector? probs)
-                                         (decision-head-score-bounds-valid?
-                                           best-idx (length options) (f64vector-length probs)))
-                              (decision-head-runtime-record-rejection! rt)
-                              (error "decision-head scorer returned out-of-bounds winner index" best-idx))
-                            (epistemic-decision-collapse-record-eval! dc)
-                            (let* ((win-opt  (list-ref options best-idx))
-                                   (win-p    (f64vector-ref probs best-idx))
-                                   (escal?   (and (> min-conf 0.0) (< win-p min-conf)))
-                                   (auto-e?  (and escal? (eq? (json-get dreq "auto_escalate") #t)))
-                                   (_esc     (when escal? (epistemic-decision-collapse-record-escalation! dc)))
-                                   (sealed?  (and (not escal?)
-                                                  (epistemic-decision-collapse-seal!
-                                                    dc ckey2 cone-msk eval-wep eval-pol
-                                                    best-idx win-p win-opt logits #f seal-thr)))
-                                   (emt-raw  (json-get dreq "escalation_max_tokens"))
-                                   (e-max    (decision-head-sanitize-max-tokens emt-raw +DCC-DEFAULT-ESCALATION-MAX-TOKENS+))
-                                   (e-prompt (json-get dreq "escalation_prompt"))
-                                   (ethk-raw (json-get dreq "enable_thinking"))
-                                   (e-thk?   (if (boolean? ethk-raw) ethk-raw (active-serve-enable-thinking? #t))))
-                              (let-values (((out-txt l2-ptoks l2-saved l2-gen l2-ms)
-                                            (if auto-e?
-                                              (begin
-                                                (decision-head-runtime-record-escalation! rt)
-                                                (decision-collapse-run-l2-escalation-locked!
-                                                  sess pcache state-a question options win-opt win-p
-                                                  eval-wep eval-pol e-thk? e-max e-prompt
-                                                  sse-writer req-id model-name is-chat?))
-                                              (values win-opt 0 0 0 0.0))))
-                                (let* ((tot-ms  (+ total-ms l2-ms))
-                                       (tier-s  (cond (auto-e? "l2-autoregressive-escalated")
-                                                      (escal?  "l2-escalate")
-                                                      (else    "l1-metal-decision-head")))
-                                       (win-lbl (and (list? flabels) (fx< best-idx (length flabels)) (list-ref flabels best-idx)))
-                                       (h1      (decision-head-handoff-stats))
-                                       (pstats  (and pcache (decision-head-prefix-cache-stats pcache)))
-                                       (dh-meta
-                                        (hash ("tier" tier-s) ("gpu_invoked" #t) ("sealed_to_l0" sealed?)
-                                              ("l2_escalated" auto-e?) ("l2_streamed" (and auto-e? (if sse-writer #t #f)))
-                                              ("l2_prompt_tokens" l2-ptoks) ("l2_prefix_tokens_saved" l2-saved)
-                                              ("l2_completion_tokens" l2-gen) ("l2_decode_ms" l2-ms)
-                                              ("world_epoch" eval-wep) ("policy_epoch" eval-pol) ("cone_mask" cone-msk)
-                                              ("head_kind" hkind)
-                                              ("head_profile_id" (symbol->string (cdr (assq 'head-profile-id hinfo))))
-                                              ("backend" (symbol->string (cdr (assq 'backend hinfo))))
-                                              ("device_mounted" (cdr (assq 'device-mounted? hinfo)))
-                                              ("winner_index" best-idx) ("winner_probability" win-p) ("winner_label" (or win-lbl win-opt))
-                                              ("probabilities" (%f64vec->list probs)) ("logits" (%f64vec->list logits))
-                                              ("head_gpu_ms" head-ms) ("total_ms" tot-ms)
-                                              ("zero_copy_handoffs" (fx- (cdr (assq 'zero-copy-handoffs h1)) zc0))
-                                              ("host_roundtrips" (fx- (cdr (assq 'host-roundtrips h1)) hr0))
-                                              ("lmhead_calls" (fx- (cdr (assq 'lmhead-vocab-calls h1)) lm0))
-                                              ("session_id" (or sid ""))
-                                              ("prefix_hits" (if pstats (cdr (assq 'hits pstats)) 0))
-                                              ("prefix_promotions" (if pstats (cdr (assq 'promotions pstats)) 0))
-                                              ("prefix_tokens_saved" (if pstats (cdr (assq 'tokens-saved pstats)) 0))
-                                              ("fact_projection_mode" (symbol->string (active-serve-fact-projection-mode 'dfa-constrained)))))
-                                       (choice
-                                        (if is-chat?
-                                          (hash ("index" 0) ("message" (hash ("role" "assistant") ("content" out-txt))) ("finish_reason" "stop"))
-                                          (hash ("index" 0) ("text" out-txt) ("finish_reason" "stop")))))
-                                  (decision-head-runtime-record-slow-eval! rt head-ms tot-ms)
-                                  (hash ("id" req-id) ("object" (if is-chat? "chat.completion" "text_completion"))
-                                        ("created" (now-epoch-s)) ("model" model-name) ("choices" (list choice))
-                                        ("usage" (hash ("prompt_tokens" l2-ptoks) ("completion_tokens" l2-gen) ("total_tokens" (fx+ l2-ptoks l2-gen))))
-                                        ("kontinuum" (hash ("decision_head" dh-meta))))))))))))))))))))))
+            ;; REQ-DELC-66: Phase 1 acquires `rt.mu` ONLY for L1 scoring & L0 seal,
+            ;; releasing `rt.mu` BEFORE Phase 2 off-lock sliced L2 escalation & SSE I/O.
+            (let ((phase1
+                   (with-owned-mutex-wait (live-decision-head-runtime-mu rt)
+                     (when (live-decision-head-runtime-closed? rt)
+                       (error "live-decision-head-runtime is shut down"))
+                     (decision-head-runtime-sync-policy-epoch! rt)
+                     (let* ((sess    (live-decision-head-runtime-sess rt))
+                            (pol-ep2 (epistemic-decision-collapse-policy-epoch dc))
+                            (ckey2   (if (fx= pol-ep2 pol-ep) ckey
+                                       (decision-collapse-canonical-key
+                                         anchor-s delta-s question options model-name hkind pol-ep2))))
+                       (let-values (((l0-hit2? _st2 l0-win2 l0-p2 l0-txt2 l0-lvec2 l0-cone2 l0-wep2 l0-pol2)
+                                     (if bypass?
+                                       (values #f 'bypass -1 0.0 "" #f 0 0 0)
+                                       (epistemic-decision-collapse-lookup! dc ckey2 min-conf #f cone-msk))))
+                         (if l0-hit2?
+                           (cons 'hit
+                                 (%build-fast-hit-openai-hash rt req-id model-name is-chat? hkind hinfo flabels sid
+                                                              t-req0 l0-win2 l0-p2 l0-txt2 l0-lvec2 l0-cone2 l0-wep2 l0-pol2))
+                           (if (or (live-decision-head-runtime-hibernated? rt) (not sess))
+                             (begin
+                               (decision-head-runtime-record-rejection! rt)
+                               (error "memory_budget_exceeded: aux DecisionHead track is hibernated"))
+                             (%with-dh-gpu-admission!
+                               (lambda ()
+                                 (decision-head-runtime-record-rejection! rt)
+                                 (error "memory_budget_exceeded: DecisionHead GPU evaluation rejected by MemoryGovernor/FloorGovernor"))
+                               (lambda ()
+                                 (let* ((pcache   (and sid (decision-head-runtime-acquire-session-cache-locked! rt sid reset?)))
+                                        (eval-wep (epistemic-decision-collapse-world-epoch dc))
+                                        (eval-pol pol-ep2)
+                                        (h0       (decision-head-handoff-stats))
+                                        (zc0      (cdr (assq 'zero-copy-handoffs h0)))
+                                        (hr0      (cdr (assq 'host-roundtrips h0)))
+                                        (lm0      (cdr (assq 'lmhead-vocab-calls h0))))
+                                   (let-values (((best-idx probs logits head-ms total-ms)
+                                                 (decision-head-score-session!
+                                                   head sess state-a question options pcache eval-wep eval-pol)))
+                                     (unless (and (fixnum? best-idx)
+                                                  (f64vector? probs)
+                                                  (decision-head-score-bounds-valid?
+                                                    best-idx (length options) (f64vector-length probs)))
+                                       (decision-head-runtime-record-rejection! rt)
+                                       (error "decision-head scorer returned out-of-bounds winner index" best-idx))
+                                     (epistemic-decision-collapse-record-eval! dc)
+                                     (let* ((win-opt  (list-ref options best-idx))
+                                            (win-p    (f64vector-ref probs best-idx))
+                                            (escal?   (and (> min-conf 0.0) (< win-p min-conf)))
+                                            (auto-e?  (and escal? (eq? (json-get dreq "auto_escalate") #t)))
+                                            (_esc     (when escal? (epistemic-decision-collapse-record-escalation! dc)))
+                                            (sealed?  (and (not escal?)
+                                                           (epistemic-decision-collapse-seal!
+                                                             dc ckey2 cone-msk eval-wep eval-pol
+                                                             best-idx win-p win-opt logits #f seal-thr)))
+                                            (emt-raw  (json-get dreq "escalation_max_tokens"))
+                                            (e-max    (decision-head-sanitize-max-tokens emt-raw +DCC-DEFAULT-ESCALATION-MAX-TOKENS+))
+                                            (e-prompt (json-get dreq "escalation_prompt"))
+                                            (ethk-raw (json-get dreq "enable_thinking"))
+                                            (e-thk?   (if (boolean? ethk-raw) ethk-raw (active-serve-enable-thinking? #t))))
+                                       (when auto-e?
+                                         (decision-head-runtime-record-escalation! rt))
+                                       (cons 'scored
+                                             (vector pcache eval-wep eval-pol zc0 hr0 lm0
+                                                     best-idx probs logits head-ms total-ms
+                                                     win-opt win-p escal? auto-e? sealed?
+                                                     e-max e-prompt e-thk?))))))))))))))
+              (if (eq? (car phase1) 'hit)
+                (cdr phase1)
+                (let* ((v        (cdr phase1))
+                       (pcache   (vector-ref v 0))
+                       (eval-wep (vector-ref v 1))
+                       (eval-pol (vector-ref v 2))
+                       (zc0      (vector-ref v 3))
+                       (hr0      (vector-ref v 4))
+                       (lm0      (vector-ref v 5))
+                       (best-idx (vector-ref v 6))
+                       (probs    (vector-ref v 7))
+                       (logits   (vector-ref v 8))
+                       (head-ms  (vector-ref v 9))
+                       (total-ms (vector-ref v 10))
+                       (win-opt  (vector-ref v 11))
+                       (win-p    (vector-ref v 12))
+                       (escal?   (vector-ref v 13))
+                       (auto-e?  (vector-ref v 14))
+                       (sealed?  (vector-ref v 15))
+                       (e-max    (vector-ref v 16))
+                       (e-prompt (vector-ref v 17))
+                       (e-thk?   (vector-ref v 18)))
+                  (let-values (((out-txt l2-ptoks l2-saved l2-gen l2-ms)
+                                (if auto-e?
+                                  (decision-collapse-run-l2-escalation-sliced!
+                                    (lambda (thunk)
+                                      (with-owned-mutex-wait (live-decision-head-runtime-mu rt)
+                                        (thunk)))
+                                    (lambda ()
+                                      (if (or (live-decision-head-runtime-closed? rt)
+                                              (live-decision-head-runtime-hibernated? rt)
+                                              (not (memory-governor-admit-allowed?)))
+                                        #f
+                                        (live-decision-head-runtime-sess rt)))
+                                    pcache state-a question options win-opt win-p
+                                    eval-wep eval-pol e-thk? e-max e-prompt
+                                    sse-writer req-id model-name is-chat?)
+                                  (values win-opt 0 0 0 0.0))))
+                    (let* ((tot-ms  (+ total-ms l2-ms))
+                           (tier-s  (resolve-decision-tier-label auto-e? escal? (cdr (assq 'backend hinfo))))
+                           (win-lbl (and (list? flabels) (fx< best-idx (length flabels)) (list-ref flabels best-idx)))
+                           (h1      (decision-head-handoff-stats))
+                           (pstats  (and pcache (decision-head-prefix-cache-stats pcache)))
+                           (dh-meta
+                            (hash ("tier" tier-s) ("gpu_invoked" #t) ("sealed_to_l0" sealed?)
+                                  ("l2_escalated" auto-e?) ("l2_streamed" (and auto-e? (if sse-writer #t #f)))
+                                  ("l2_prompt_tokens" l2-ptoks) ("l2_prefix_tokens_saved" l2-saved)
+                                  ("l2_completion_tokens" l2-gen) ("l2_decode_ms" l2-ms)
+                                  ("world_epoch" eval-wep) ("policy_epoch" eval-pol) ("cone_mask" cone-msk)
+                                  ("head_kind" hkind)
+                                  ("head_profile_id" (symbol->string (cdr (assq 'head-profile-id hinfo))))
+                                  ("backend" (symbol->string (cdr (assq 'backend hinfo))))
+                                  ("device_mounted" (cdr (assq 'device-mounted? hinfo)))
+                                  ("winner_index" best-idx) ("winner_probability" win-p) ("winner_label" (or win-lbl win-opt))
+                                  ("probabilities" (%f64vec->list probs)) ("logits" (%f64vec->list logits))
+                                  ("head_gpu_ms" head-ms) ("total_ms" tot-ms)
+                                  ("zero_copy_handoffs" (fx- (cdr (assq 'zero-copy-handoffs h1)) zc0))
+                                  ("host_roundtrips" (fx- (cdr (assq 'host-roundtrips h1)) hr0))
+                                  ("lmhead_calls" (fx- (cdr (assq 'lmhead-vocab-calls h1)) lm0))
+                                  ("session_id" (or sid ""))
+                                  ("prefix_hits" (if pstats (cdr (assq 'hits pstats)) 0))
+                                  ("prefix_promotions" (if pstats (cdr (assq 'promotions pstats)) 0))
+                                  ("prefix_tokens_saved" (if pstats (cdr (assq 'tokens-saved pstats)) 0))
+                                  ("fact_projection_mode" (symbol->string (active-serve-fact-projection-mode 'dfa-constrained)))))
+                           (choice
+                            (if is-chat?
+                              (hash ("index" 0) ("message" (hash ("role" "assistant") ("content" out-txt))) ("finish_reason" "stop"))
+                              (hash ("index" 0) ("text" out-txt) ("finish_reason" "stop")))))
+                      (decision-head-runtime-record-slow-eval! rt head-ms tot-ms)
+                      (hash ("id" req-id) ("object" (if is-chat? "chat.completion" "text_completion"))
+                            ("created" (now-epoch-s)) ("model" model-name) ("choices" (list choice))
+                            ("usage" (hash ("prompt_tokens" l2-ptoks) ("completion_tokens" l2-gen) ("total_tokens" (fx+ l2-ptoks l2-gen))))
+                            ("kontinuum" (hash ("decision_head" dh-meta)))))))))))))))
 
 (def (%messages->wire msgs)
   (apply string-append

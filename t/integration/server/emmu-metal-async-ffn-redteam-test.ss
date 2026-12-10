@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; ADR-0107 Red-Team / Blue-Team & Heterogeneous CPU-EMMU || Metal-GPU UMA
-;;; Qualification Suite (`Runtime.emmu +metal-async-ffn`).
+;;; Qualification Suite (`Runtime.emmu +device-async-ffn`).
 
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :std/test
@@ -13,7 +13,7 @@
         :tao3k/kontinuum/runtime/emmu/mixed-kv-tier-executor
         :tao3k/kontinuum/runtime/emmu/merkle-hybrid-graph
         :tao3k/kontinuum/runtime/emmu/spec-tree-verify
-        :tao3k/kontinuum/runtime/emmu/metal-async-ffn)
+        :tao3k/kontinuum/runtime/emmu/device-async-ffn)
 
 (export emmu-metal-async-ffn-redteam-test)
 

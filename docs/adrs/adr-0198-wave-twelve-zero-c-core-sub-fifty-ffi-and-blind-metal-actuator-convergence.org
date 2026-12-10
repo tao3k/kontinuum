@@ -62,7 +62,7 @@ retaining only the minimal stateless hardware sidecars:
      head dimensions, GeGLU-tanh, SWA, K=V, 4-norm sandwich, MLA+DSA Top-K,
      Hybrid SSM/GDN + COW snapshot ring, Looped Depth, and multi-segment
      layer-slice hidden-state handoff.
-   - =runtime/inference-engine/metal-evaluator.ss=: 100% pure-Scheme live Apple
+   - =runtime/inference-engine/device-evaluator.ss=: 100% pure-Scheme live Apple
      Silicon Metal 0-ULP candidate evaluator, CST-generated shader digest
      registry, PSO promotion/rollback, and =mtl-cap-*= primitives driven
      strictly over the 256-byte blind GPU dispatch tape (=metal_device_actuator.m=)

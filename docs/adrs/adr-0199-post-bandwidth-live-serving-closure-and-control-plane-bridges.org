@@ -11,7 +11,7 @@
 :YUANXU_MODULE: (Server (epistemic-plane) (http-plane) (scheduler-plane) (speculative-plane) (continuation-plane) (idwr-mesh)) (Runtime (decode)) (Reasoning (evolution))
 :POO_CONTRACTS: ByteDfaEpistemicHookAdapter, DisjointDecisionPanelFolder, VsyncPreWaveAdmissionGuard, CeilingNineStratumExitBridge, PostBandwidthDecodeOrchestrator, VsyncParetoMicroQuantumScheduler, LatentMicroPropagator, ShortCircuitEmmu
 :FORMAL_SCOPE: hybrid-disjoint
-:FORMAL_PROOFS: dev/proofs/lean/PostBandwidthLiveServingClosureSafety.lean, dev/proofs/quint/post_bandwidth_live_serving_closure_spec.qnt
+:FORMAL_PROOFS: dev/proofs/lean/PostBandwidthServingClosureSafety.lean, dev/proofs/quint/post_bandwidth_serving_closure_spec.qnt
 :END:
 
 ** Context
@@ -41,8 +41,8 @@ Following the upstream Post-Bandwidth Epistemic Convergence foundation (ADR-0190
    - Updated `t/yanxu/Runtime/decode/post-bandwidth-refactor-pbt-test.ss` to import `:tao3k/kontinuum/reasoning/evolution/self-evolution-loop`.
 
 ** 4-Gate Verification Evidence
-- **Gate 1 — Lean 4 (`-DwarningAsError=true`, `0 sorry`, `0 axiom`, `0` digit idents)**: `dev/proofs/lean/PostBandwidthLiveServingClosureSafety.lean` (`264L`, `25` public theorems) PASS.
-- **Gate 2 — Quint Model Checking & Run Tests**: `dev/proofs/quint/post_bandwidth_live_serving_closure_spec.qnt` (`329L`): `2/2` `run` tests PASS (`autoDistillAndSurgicalPurgeTest`, `vsyncAndStratumBarrierTest`) + `2,000` samples x `25` steps `invMaster` (`0` violations at `19,802 traces/s`).
+- **Gate 1 — Lean 4 (`-DwarningAsError=true`, `0 sorry`, `0 axiom`, `0` digit idents)**: `dev/proofs/lean/PostBandwidthServingClosureSafety.lean` (`264L`, `25` public theorems) PASS.
+- **Gate 2 — Quint Model Checking & Run Tests**: `dev/proofs/quint/post_bandwidth_serving_closure_spec.qnt` (`329L`): `2/2` `run` tests PASS (`autoDistillAndSurgicalPurgeTest`, `vsyncAndStratumBarrierTest`) + `2,000` samples x `25` steps `invMaster` (`0` violations at `19,802 traces/s`).
 - **Gate 3 — Positive-Allowlist Boundary, Zero-FFI & Hygiene**: `(assert-pure-scheme-control-plane-boundary! ".")` -> `BOUNDARY_PASS` (`<= 183` FFI, `<= 48` Metal files, `0` new C/FFI, `0` `*graph*` in `csrc/`); `0` ADR numbers in new code/tests; all modified/new files strictly `<= 787L` (`<= 800L` hard cap).
 - **Gate 4 — Full AOT `gxc -O` Compilation & Hygienic `gxtest --no-cache` (`4/4` suites PASS)**:
   - All 8 modified/new runtime & server modules compiled cleanly with `gxc -O` (including `kontinuum-serve.ss`, `scheduler-core.ss`, `full-rt-rpc.ss`, `draft-provider.ss`, `dfa-tools.ss`, `layer-slice-continuation.ss`, `post-bandwidth-decode-bridge.ss`).

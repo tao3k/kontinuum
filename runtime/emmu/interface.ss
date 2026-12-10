@@ -34,7 +34,7 @@
               async-overlap
               merkle-hybrid
               spec-tree-verify
-              metal-async-ffn
+              device-async-ffn
               batched-tree-emmu
               vpt-megawave
               tiered-pyramid-ring

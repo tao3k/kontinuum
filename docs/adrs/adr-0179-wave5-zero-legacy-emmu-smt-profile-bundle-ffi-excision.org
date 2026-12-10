@@ -70,11 +70,11 @@ shims, and =0= =pure-= prefixed filenames):
 ** Verification
 
 - **Gate 1 (Formal)**:
-  - Lean 4: =dev/proofs/lean/ZeroLegacyEmmuSmtProfileBundleFfiExcisionSafety.lean=
+  - Lean 4: =dev/proofs/lean/EmmuSmtProfileBundleFfiExcisionSafety.lean=
     (standalone zero-import, 24/24 theorems, =-DwarningAsError=true=, =0 sorry=,
     =0= ASCII digits in code).
   - Strict SysML v2 (57th session package):
-    =dev/sysml/compiler/structural-context/zero-legacy-emmu-smt-profile-bundle-ffi-protocols.sysml=
+    =dev/sysml/compiler/structural-context/emmu-smt-profile-bundle-ffi-protocols.sysml=
     (=KontinuumZeroLegacyEmmuSmtProfileBundleFfiProtocols::Audit() = true=, =0= errors).
 - **Gate 2 (Real Apple M2 Pro)**:
   - Native =libkontinuum_substrate.dylib= relinked cleanly (=EXCISED_DYLIB_SYMBOLS=0=,

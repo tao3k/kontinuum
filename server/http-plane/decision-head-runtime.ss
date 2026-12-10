@@ -321,7 +321,7 @@
                    (init-thk  (and (active-serve-enable-thinking? #t) #t))
                    (rt    (make-live-decision-head-runtime
                             model-dir mname head sess mnt mu
-                            (fxmax 1 (fxmin 16 max-sessions))
+                            (fxmax 1 (fxmin (profile-max-sessions 'generic) max-sessions))
                             (make-hash-table) '()
                             (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                             (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)

@@ -63,9 +63,9 @@ general-purpose algorithmic engines that belong in the top-level Yuanxu
        `csrc/ffi-emmu`.
 
 ** Verification
-- **Lean 4**: `dev/proofs/lean/ZeroLegacyStdAlgorithmsEmmuExcisionSafety.lean`
+- **Lean 4**: `dev/proofs/lean/StdAlgorithmsEmmuExcisionSafety.lean`
   (zero imports, `-DwarningAsError=true`, 0 `sorry`, 0 ASCII digits in code).
-- **SysML v2 (#58th)**: `dev/sysml/compiler/structural-context/zero-legacy-std-algorithms-emmu-excision-protocols.sysml`
+- **SysML v2 (#58th)**: `dev/sysml/compiler/structural-context/std-algorithms-emmu-excision-protocols.sysml`
   (`sysml -validate` 0 errors, `Audit() = true`).
 - **Apple M2 Pro True-SMP & PBT**: Clean `just build-native-lib`,
   `EXCISED_DYLIB_SYMBOLS=0`, `OTOOL_CRYPTO_SSL_HITS=0`, clean `.gerbil/smp-lib`

@@ -69,7 +69,7 @@
         :tao3k/kontinuum/compiler/program-ir/core
         :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler
         :tao3k/kontinuum/reasoning/evidence/store
-        :tao3k/kontinuum/runtime/evolution/metal-eval-bridge
+        :tao3k/kontinuum/runtime/evolution/device-eval-bridge
         :tao3k/kontinuum/runtime/config/cli-bridge
         :tao3k/kontinuum/reasoning/temporal-causality/objects)
 (export main)

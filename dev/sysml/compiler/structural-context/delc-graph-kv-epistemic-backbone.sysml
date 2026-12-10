@@ -49,6 +49,9 @@ package KontinuumDelcGraphKvEpistemicBackbone {
     private import KontinuumDelcDecoupledDecisionStream::*;
     private import KontinuumDelcSparseExpertWaveRouting::*;
     private import KontinuumDelcPortableResidencyConvergence::*;
+    private import KontinuumDelcOffLockEscalationAndSpanStream::*;
+    private import KontinuumDelcLockFreeEngineIndexAndTopicDirectory::*;
+    private import KontinuumDelcContinuousWaveScalingAndPortableDevice::*;
 
     calc def Audit {
         attribute epistemicCoreOk : Boolean =
@@ -131,6 +134,12 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             KontinuumDelcSparseExpertWaveRouting::Audit();
         attribute portableResidencyConvergenceOk : Boolean =
             KontinuumDelcPortableResidencyConvergence::Audit();
+        attribute offLockEscalationAndSpanStreamOk : Boolean =
+            KontinuumDelcOffLockEscalationAndSpanStream::Audit();
+        attribute lockFreeEngineIndexAndTopicDirectoryOk : Boolean =
+            KontinuumDelcLockFreeEngineIndexAndTopicDirectory::Audit();
+        attribute continuousWaveScalingAndPortableDeviceOk : Boolean =
+            KontinuumDelcContinuousWaveScalingAndPortableDevice::Audit();
 
         return passed : Boolean =
             epistemicCoreOk and
@@ -172,6 +181,9 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             unifiedHttpServingDispatchOk and
             decoupledDecisionStreamOk and
             sparseExpertWaveRoutingOk and
-            portableResidencyConvergenceOk;
+            portableResidencyConvergenceOk and
+            offLockEscalationAndSpanStreamOk and
+            lockFreeEngineIndexAndTopicDirectoryOk and
+            continuousWaveScalingAndPortableDeviceOk;
     }
 }

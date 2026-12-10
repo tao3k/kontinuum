@@ -34,7 +34,12 @@
         (only-in :tao3k/kontinuum/runtime/residency/features/execution-residency/governor
                  exec-residency-live-engine-batch-admit?)
         (only-in :tao3k/kontinuum/runtime/residency/features/sparse-expert-residency/objects
-                 execute-sparse-expert-routed-waves!))
+                 execute-sparse-expert-routed-waves!)
+        (only-in :tao3k/kontinuum/runtime/inference-engine/features/engine-state-index/objects
+                 create-engine-state-index
+                 engine-state-index-register!
+                 engine-state-index-unregister!
+                 engine-state-index-lookup))
 
 (export ;; Re-exported POO backend prototypes (`execution-engine-protos.ss`)
         ExecutionEngineProto.
@@ -176,9 +181,9 @@
 (def *mincore-last-probed-b* (make-atomic-fxbox 0))
 (def *mincore-last-total-b*  (make-atomic-fxbox 0))
 
-;; Synchronized weak-key `eq?` fast index `eng -> engine-runtime-state`.
-(def *engine-state-weak-index* (make-table weak-keys: #t test: eq?))
-(def *engine-state-index-mu*   (make-mutex 'engine-state-index))
+;; REQ-DELC-67: Lock-free POO-slot-first + atomic COW fallback engine state index
+;; (ZERO global `*engine-state-index-mu*` mutex on the hot `%try-eng-st` path!).
+(def *engine-state-index* (create-engine-state-index))
 
 (def (register-lazy-wave-hook! fn)
   (when (procedure? fn)
@@ -203,16 +208,9 @@
         jacobi-lookahead-experts: j-experts
         expert-bytes-fn: bytes-fn))))
 
-;; Synchronized lookup for `engine-runtime-state` (falls back to POO slot).
+;; Wait-free POO-slot-first lookup for `engine-runtime-state` (0 mutex acquisitions!).
 (def (%try-eng-st x)
-  (let ((hit (with-owned-mutex-wait *engine-state-index-mu*
-               (table-ref *engine-state-weak-index* x #f))))
-    (if (engine-runtime-state? hit)
-      hit
-      (and (object? x)
-           (.slot? x 'engine-state)
-           (let ((st (.ref x 'engine-state)))
-             (and (engine-runtime-state? st) st))))))
+  (engine-state-index-lookup *engine-state-index* x engine-runtime-state?))
 
 (def (engine-instance? x)
   (if (%try-eng-st x) #t #f))
@@ -356,13 +354,13 @@
                         (make-atomic-fxbox 0)
                         (make-atomic-fxbox 0)))
                (eng   (.o (:: @ proto) engine-state: st)))
-          (with-owned-mutex-wait *engine-state-index-mu*
-            (table-set! *engine-state-weak-index* eng st))
+          (engine-state-index-register! *engine-state-index* eng st)
           eng)))))
 
 (def (engine-destroy! eng)
   (let ((est (%try-eng-st eng)))
     (when est
+      (engine-state-index-unregister! *engine-state-index* eng)
       (let ((old (with-owned-mutex-wait (engine-runtime-state-plan-mu est)
                    (if (%cas-ok? (engine-runtime-state-destroyed-box est) 0 1)
                      (let ((cur (engine-runtime-state-active-plan est)))

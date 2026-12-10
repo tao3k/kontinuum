@@ -25,7 +25,7 @@
         (only-in :tao3k/kontinuum/runtime/decode/geometric-wave-horizon
                  match-depth->confidence-bp)
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
-        :tao3k/kontinuum/runtime/decode/metal-wave-actuator
+        :tao3k/kontinuum/runtime/decode/device-wave-actuator
         :tao3k/kontinuum/runtime/decode/concurrent-batch-server
         :tao3k/kontinuum/runtime/decode/engine
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard

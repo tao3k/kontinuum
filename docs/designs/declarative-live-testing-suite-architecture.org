@@ -66,6 +66,6 @@ explanation) against a real LLM requires:
 
 * 3. Formal Anchors
 
-- SysML v2: ~dev/sysml/compiler/structural-context/declarative-live-testing-suite.sysml~
-- Lean 4: ~dev/proofs/lean/DeclarativeLiveTestingSuiteSafety.lean~
-- Quint: ~dev/proofs/quint/declarative_live_testing_suite_spec.qnt~
+- SysML v2: ~dev/sysml/compiler/structural-context/declarative-testing-suite.sysml~
+- Lean 4: ~dev/proofs/lean/DeclarativeTestingSuiteSafety.lean~
+- Quint: ~dev/proofs/quint/declarative_testing_suite_spec.qnt~

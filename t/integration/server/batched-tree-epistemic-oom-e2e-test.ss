@@ -19,10 +19,10 @@
         :tao3k/kontinuum/runtime/emmu/spec-tree-verify
         :tao3k/kontinuum/runtime/emmu/batched-tree-emmu
         :tao3k/kontinuum/runtime/emmu/merkle-hybrid-graph
-        :tao3k/kontinuum/runtime/emmu/metal-async-ffn
+        :tao3k/kontinuum/runtime/emmu/device-async-ffn
         :tao3k/kontinuum/runtime/oopp-prefill/objects
         :tao3k/kontinuum/runtime/residency/quantized-delta-strata
-        :tao3k/kontinuum/runtime/residency/policy-metal-async-bridge
+        :tao3k/kontinuum/runtime/residency/policy-device-async-bridge
         :tao3k/kontinuum/runtime/residency/policy-batched-tree-epistemic-bridge
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
         :tao3k/kontinuum/server/continuation-plane/oopp-effect-handlers

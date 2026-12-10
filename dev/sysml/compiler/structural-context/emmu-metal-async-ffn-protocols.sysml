@@ -6,7 +6,7 @@ package KontinuumEmmuMetalAsyncFfnProtocols {
 
   // ===========================================================================
   // ADR-0107: Zero-Copy UMA Async Metal GPU Fused GLU/FFN || CPU EMMU Ping-Pong
-  //           Dual-Engine Overlap (`Runtime.emmu +metal-async-ffn`)
+  //           Dual-Engine Overlap (`Runtime.emmu +device-async-ffn`)
   // ===========================================================================
 
   requirement def <'REQ-EMMUMTL-1'> LinearUmaSlotTenantBindingReq {

@@ -12,7 +12,7 @@
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/test
         :tao3k/kontinuum/kernel/tile-pipeline/msl-staging
         :tao3k/kontinuum/kernel/tile-pipeline/tile-algebra
-        :tao3k/kontinuum/runtime/evolution/metal-eval-bridge
+        :tao3k/kontinuum/runtime/evolution/device-eval-bridge
         :tao3k/kontinuum/server/compute-plane/kernel-staging)
 
 (export poo-msl-tile-staging-test)

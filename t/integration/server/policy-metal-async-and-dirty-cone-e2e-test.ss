@@ -27,10 +27,10 @@
         :clan/poo/object
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
         :tao3k/kontinuum/runtime/emmu/merkle-hybrid-graph
-        :tao3k/kontinuum/runtime/emmu/metal-async-ffn
+        :tao3k/kontinuum/runtime/emmu/device-async-ffn
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
         :tao3k/kontinuum/runtime/residency/policy-merkle-prefix
-        :tao3k/kontinuum/runtime/residency/policy-metal-async-bridge
+        :tao3k/kontinuum/runtime/residency/policy-device-async-bridge
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
         :tao3k/kontinuum/server/continuation-plane/oopp-effect-handlers
         :tao3k/kontinuum/server/delta-strata/rest

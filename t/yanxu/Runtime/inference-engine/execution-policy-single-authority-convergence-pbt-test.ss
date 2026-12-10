@@ -20,7 +20,7 @@
         :tao3k/kontinuum/runtime/inference-engine/model-objects
         :tao3k/kontinuum/runtime/inference-engine/plan-policy
         :tao3k/kontinuum/runtime/inference-engine/execution-engine
-        :tao3k/kontinuum/runtime/inference-engine/metal-evaluator
+        :tao3k/kontinuum/runtime/inference-engine/device-evaluator
         :tao3k/kontinuum/runtime/inference-engine/bpe-tokenizer
         :tao3k/kontinuum/runtime/inference-engine/execution-policy
         :tao3k/kontinuum/runtime/inference-engine/types

@@ -33,7 +33,7 @@
         :tao3k/kontinuum/runtime/residency-guard/adaptive-circuit-breaker
         :tao3k/kontinuum/runtime/residency-guard/dual-track-residency-plan
         :tao3k/kontinuum/runtime/residency-guard/single-active-track-switcher
-        "metal-shadow-anchor-bridge.ss")
+        "device-shadow-anchor-bridge.ss")
 
 (export DualTrackOrchestratorPolicy.
         classify-dual-track-dispatch

@@ -29,7 +29,7 @@
         :tao3k/kontinuum/models/mtl-graph/registry
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
-        :tao3k/kontinuum/runtime/decode/metal-wave-actuator
+        :tao3k/kontinuum/runtime/decode/device-wave-actuator
         (only-in "../../../../dev/check-actuator-boundary.ss"
                  assert-pure-scheme-control-plane-boundary!)
         :tao3k/kontinuum/runtime/decode/ffn-dead-neuron-pruner)

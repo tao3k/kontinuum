@@ -3,7 +3,7 @@
 --
 -- Lean 4 Mechanized Safety Proof for ADR-0107:
 --   Zero-Copy UMA Async Metal GPU Fused GLU/FFN || CPU EMMU Ping-Pong Overlap
---   (`Runtime.emmu +metal-async-ffn`).
+--   (`Runtime.emmu +device-async-ffn`).
 --
 -- Zero imports, zero sorry, zero custom axioms (`-DwarningAsError=true`).
 

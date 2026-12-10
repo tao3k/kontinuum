@@ -24,7 +24,7 @@
         :tao3k/kontinuum/compiler/abi/c-ast
         :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/std/algorithms/lossless-gemv-cegar-planner
-        :tao3k/kontinuum/runtime/decode/metal-gpu-capability)
+        :tao3k/kontinuum/runtime/decode/device-gpu-capability)
 
 (export lossless-gemv-cegar-test)
 

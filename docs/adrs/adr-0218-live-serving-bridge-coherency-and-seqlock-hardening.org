@@ -48,11 +48,11 @@ concurrency and state-coherency defects:
    every control-plane module `<= 800` LOC.
 
 * Formal Verification Trinity
-- *Lean 4*: =dev/proofs/lean/PostBandwidthLiveBridgeCoherencySafety.lean=
+- *Lean 4*: =dev/proofs/lean/PostBandwidthBridgeCoherencySafety.lean=
   (=lean -DwarningAsError=true=, 15 standalone zero-import theorems: 4 Red-Team + 11 Blue-Team).
-- *Quint*: =dev/proofs/quint/post_bandwidth_live_bridge_coherency_spec.qnt=
+- *Quint*: =dev/proofs/quint/post_bandwidth_bridge_coherency_spec.qnt=
   (=quint test= + Rust =100,000 x 60= =--invariant=invAll=, 0 violations).
-- *SysML v2*: =dev/sysml/compiler/structural-context/post-bandwidth-live-bridge-coherency.sysml=
+- *SysML v2*: =dev/sysml/compiler/structural-context/post-bandwidth-bridge-coherency.sysml=
   (=sysml -validate -strict=, 0 errors, =REQ-PBLBC-1..5=).
 
 * Consequences

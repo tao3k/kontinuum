@@ -77,7 +77,7 @@ and respect strict SLC headroom (=n_pinned * expert_bytes <= slc_budget < slc_to
 
 ** Verification & Evidence
 
-- Lean 4: [[file:../../dev/proofs/lean/EmmuVptMegawaveLiveSafety.lean][EmmuVptMegawaveLiveSafety.lean]] (=10= theorems, =-DwarningAsError=true=).
+- Lean 4: [[file:../../dev/proofs/lean/EmmuVptMegawaveSafety.lean][EmmuVptMegawaveSafety.lean]] (=10= theorems, =-DwarningAsError=true=).
 - CBMC =6.11.0=: [[file:../../dev/proofs/cbmc/emmu-vpt-megawave-live-c11/harness.c][harness.c]] (=BASE + 8/8= Red-Team mutants killed via native FunFlow OOM Guard).
-- SysML v2: [[file:../../dev/sysml/compiler/structural-context/emmu-vpt-megawave-live-protocols.sysml][emmu-vpt-megawave-live-protocols.sysml]] (=Audit() = true=, =12= witnesses).
+- SysML v2: [[file:../../dev/sysml/compiler/structural-context/emmu-vpt-megawave-protocols.sysml][emmu-vpt-megawave-protocols.sysml]] (=Audit() = true=, =12= witnesses).
 - Explicit DI, Tests & Benchmark: [[file:../../runtime/emmu/vpt-megawave-live.ss][vpt-megawave-live.ss]], [[file:../../t/integration/server/emmu-vpt-megawave-live-redteam-test.ss][emmu-vpt-megawave-live-redteam-test.ss]], [[file:../../benchmarks/emmu-vpt-megawave-live-bench.ss][emmu-vpt-megawave-live-bench.ss]].

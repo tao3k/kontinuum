@@ -61,11 +61,11 @@ and printed a banner status, but did not mount it onto Metal GPU, expose live
 ** 3. Formal Verification & Live Evidence Links
 
 - Lean 4 (`tao3k/lean-poo`, `-DwarningAsError=true`, 0 `sorry`/0 `axiom`):
-  [[file:../../dev/proofs/lean/LiveDecisionHeadServingSafety.lean]]
+  [[file:../../dev/proofs/lean/DecisionHeadServingSafety.lean]]
 - Quint (Apalache 12-step bounded check + Rust 500k-step simulator):
-  [[file:../../dev/proofs/quint/live_decision_head_serving_spec.qnt]]
+  [[file:../../dev/proofs/quint/decision_head_serving_spec.qnt]]
 - Strict SysML v2 (`sysml -validate -strict`):
-  [[file:../../dev/sysml/compiler/structural-context/live-decision-head-serving.sysml]]
+  [[file:../../dev/sysml/compiler/structural-context/decision-head-serving.sysml]]
 - Live HTTP/SSE + Metal Integration Test:
   [[file:../../t/integration/server/live-decision-head-http-e2e-test.ss]]
 

@@ -77,11 +77,11 @@ Auditing Wave-17's live interaction across `std/algorithms/proof-carrying-skill-
 ** 2. Formal Verification Anchors
 
 - *Lean 4* (`-DwarningAsError=true`, standalone zero-import, `0` sorry / axiom / digit IDs):
-  [[file:../../dev/proofs/lean/LiveCartridgeRevocationCoherencySafety.lean]]
+  [[file:../../dev/proofs/lean/CartridgeRevocationCoherencySafety.lean]]
 - *Quint* (`quint test` + Rust `100,000 x 60` `--invariant=invAll`, `0` violations):
-  [[file:../../dev/proofs/quint/live_cartridge_revocation_coherency_spec.qnt]]
+  [[file:../../dev/proofs/quint/cartridge_revocation_coherency_spec.qnt]]
 - *SysML v2* (`/opt/homebrew/bin/sysml -validate -strict`, `REQ-LCRC-1..5`):
-  [[file:../../dev/sysml/compiler/structural-context/live-cartridge-revocation-and-bitemporal-coherency.sysml]]
+  [[file:../../dev/sysml/compiler/structural-context/cartridge-revocation-and-bitemporal-coherency.sysml]]
 - *Hygienic `Std.Testing` PBT + Complexity + True-SMP Seqlock + PackStore Suite*:
   [[file:../../t/yanxu/Std/std-wave-twentyfive-cartridge-revocation-coherency-pbt-test.ss]]
 

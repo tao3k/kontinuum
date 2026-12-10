@@ -10,7 +10,9 @@
         (rename-in "./features/route-dispatch/interface.ss"
                    (Feature RouteDispatchFeature))
         (rename-in "./features/decision-stream/interface.ss"
-                   (Feature DecisionStreamFeature)))
+                   (Feature DecisionStreamFeature))
+        (rename-in "./features/escalation-stream/interface.ss"
+                   (Feature EscalationStreamFeature)))
 (export HttpPlane)
 
 (.def HttpPlane
@@ -23,4 +25,5 @@
                          library-roots: impl.library-roots))
   features: (.o causal-operator: CausalOperatorFeature
                 route-dispatch:  RouteDispatchFeature
-                decision-stream: DecisionStreamFeature))
+                decision-stream:   DecisionStreamFeature
+                escalation-stream: EscalationStreamFeature))

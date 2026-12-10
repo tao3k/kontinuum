@@ -16,7 +16,7 @@
 :SDD_KIND: decision
 :SDD_STATUS: accepted
 :SDD_VIEWPOINT: architecture
-:SDD_PARENT: [[id:kont-adr-0107][ADR-0107 Zero-Copy UMA Async Metal GPU Fused GLU/FFN || CPU EMMU Ping-Pong Dual-Engine Overlap (Runtime.emmu +metal-async-ffn)]]
+:SDD_PARENT: [[id:kont-adr-0107][ADR-0107 Zero-Copy UMA Async Metal GPU Fused GLU/FFN || CPU EMMU Ping-Pong Dual-Engine Overlap (Runtime.emmu +device-async-ffn)]]
 :SYSML_PACKAGE: KontinuumEmmuBatchedTree8qProtocols
 :END:
 

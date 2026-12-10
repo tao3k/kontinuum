@@ -31,7 +31,7 @@
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
         (only-in :tao3k/kontinuum/runtime/decode/geometric-wave-horizon
                  plan-optimal-prefill-chunks)
-        :tao3k/kontinuum/runtime/decode/metal-wave-actuator
+        :tao3k/kontinuum/runtime/decode/device-wave-actuator
         :tao3k/kontinuum/runtime/emmu-kv/shortlist)
 
 (export

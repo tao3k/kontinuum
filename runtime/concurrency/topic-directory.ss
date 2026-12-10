@@ -13,8 +13,8 @@
 
 (import :std/sync/atomic
         :std/sync/concurrent
-        :std/sync/mutex-guard
-        "./atomic.ss")
+        "./atomic.ss"
+        "./features/topic-directory/objects.ss")
 
 (export ;; Partitioned remote fact-retraction TopicDirectory (`REQ-ANIP-4`)
         (struct-out topic-directory)
@@ -57,40 +57,16 @@
 (def (%sct-size ct) => :fixnum (concurrent-table-size ct))
 
 ;; ============================================================================
-;; 1. Partitioned Remote Fact-Retraction Topic Directory (`REQ-ANIP-4`)
+;; 1. Lock-Free Partitioned Remote Fact-Retraction Topic Directory (`REQ-DELC-67`)
 ;; ============================================================================
-
-(def +TOPIC-STRIPES+ 64)
-
-(def (%topic-stripe-mu (stripes : :vector) key) => :mutex
-  (:- (vector-ref stripes (fxand (equal?-hash key) (fx- +TOPIC-STRIPES+ 1))) :mutex))
-
-;; Lock order strictly `meta-mu -> stripe-mu -> bk.mu` (zero ABA delete-vs-create
-;; or subscribe-vs-remove membership drift).
-;; `nodes-snap` holds an atomic-box of an immutable COW list of subscribed `node-id`
-;; strings so `topic-directory-targets` executes 100% wait-free with acquire ordering.
-(defstruct %topic-bucket
-  ((mu         : :mutex)
-   (counts     : :object)   ;; equal? hash-table: node-id (string) -> positive fixnum count
-   (nodes-snap : :object)   ;; atomic-box holding immutable COW list of subscribed node-ids
-   (closed?    :- :boolean))
-  final: #t)
-
-(def (%new-topic-bucket) => %topic-bucket
-  (make-%topic-bucket (make-mutex 'kont-topic-bkt) (make-hash-table) (make-atomic-box '()) #f))
-
-(def (%new-topic-bucket-with (node-id : :string) (delta : :fixnum)) => %topic-bucket
-  (let ((ht (make-hash-table)))
-    (hash-put! ht node-id delta)
-    (make-%topic-bucket (make-mutex 'kont-topic-bkt) ht (make-atomic-box (list node-id)) #f)))
+;; ZERO mutexes! Structural state is an immutable COW vector stored in `state-box`
+;; `(vector ver key-counts-alist node-keys-alist opaque-alist opaque-nodes-list)`
+;; updated via CAS, while `key-ct` mirrors version-monotone per-key atomic cells
+;; `(cons ver nodes-list)` so `topic-directory-targets` is 100% wait-free O(1).
 
 (defstruct topic-directory
-  ((key-ct           : :object)   ;; ConcurrentTable[fact-key -> %topic-bucket]
-   (stripes          : :vector)   ;; 64 striped mutexes for safe create/unlink
-   (meta-mu          : :mutex)    ;; outer lock guarding `node-keys`, `opaque-tbl` & key-ct parity
-   (node-keys        : :object)   ;; equal? hash-table: node-id -> (hash-table fact-key -> count)
-   (opaque-tbl       : :object)   ;; equal? hash-table: node-id -> positive opaque count
-   (opaque-snap      : :object)   ;; atomic-box holding immutable COW list of opaque node-ids
+  ((key-ct           : :object)   ;; ConcurrentTable[fact-key -> atomic-box[(ver . nodes-list)]]
+   (state-box        : :object)   ;; atomic-box holding immutable COW directory snapshot
    opaque-node-cnt
    stat-routed-frames
    stat-suppressed-frames
@@ -99,113 +75,95 @@
   id: tao3k/kontinuum#topic-directory)
 
 (def (new-topic-directory (min-buckets : :fixnum := 1024)) => topic-directory
-  (let ((st (make-vector +TOPIC-STRIPES+ #f)))
-    (let lp ((i 0 :- :fixnum))
-      (when (fx< i +TOPIC-STRIPES+)
-        (vector-set! st i (make-mutex 'kont-topic-stripe))
-        (lp (fx+ i 1))))
-    (make-topic-directory
-      (%make-str-ct min-buckets) st
-      (make-mutex 'kont-topic-meta)
-      (make-hash-table)
-      (make-hash-table)
-      (make-atomic-box '())
-      (make-fx-counter 0)
-      (make-fx-counter 0)
-      (make-fx-counter 0)
-      (make-fx-counter 0))))
+  (make-topic-directory
+    (%make-str-ct min-buckets)
+    (make-atomic-box (vector 0 '() '() '() '()))
+    (make-fx-counter 0)
+    (make-fx-counter 0)
+    (make-fx-counter 0)
+    (make-fx-counter 0)))
 
-(def (%topic-key-inc! ct (stripes : :vector) key (node-id : :string) (delta : :fixnum)) => :void
-  (let ((raw (%sct-ref ct key))
-        (done? #f))
-    (when (%topic-bucket? raw)
-      (using (bk (:- raw %topic-bucket) :- %topic-bucket)
-        (with-owned-mutex-wait bk.mu
-          (unless bk.closed?
-            (let ((prev (:- (or (hash-get bk.counts node-id) 0) :fixnum)))
-              (hash-put! bk.counts node-id (fx+ prev delta))
-              (when (fx= prev 0)
-                (atomic-box-set! bk.nodes-snap
-                                 (cons node-id (:- (atomic-box-ref bk.nodes-snap (memory-order acquire)) :list))
-                                 (memory-order release))))
-            (set! done? #t)))))
-    (unless done?
-      (let ((smu (%topic-stripe-mu stripes key)))
-        (with-owned-mutex-wait smu
-          (let ((cur (%sct-ref ct key)))
-            (if (%topic-bucket? cur)
-              (using (bk (:- cur %topic-bucket) :- %topic-bucket)
-                (let ((was-closed?
-                       (with-owned-mutex-wait bk.mu
-                         (if bk.closed?
-                           #t
-                           (let ((prev (:- (or (hash-get bk.counts node-id) 0) :fixnum)))
-                             (hash-put! bk.counts node-id (fx+ prev delta))
-                             (when (fx= prev 0)
-                               (atomic-box-set!
-                                 bk.nodes-snap
-                                 (cons node-id (:- (atomic-box-ref bk.nodes-snap (memory-order acquire)) :list))
-                                 (memory-order release)))
-                             #f)))))
-                  (when was-closed?
-                    (%sct-set! ct key (%new-topic-bucket-with node-id delta)))))
-              (%sct-set! ct key (%new-topic-bucket-with node-id delta))))))))
+(def (%topic-cell-get-or-create! ct key)
+  (or (%sct-ref ct key)
+      (concurrent-table-update!
+        ct key
+        (lambda (found? old)
+          (if found? old (make-atomic-box (cons 0 '())))))))
+
+;; Monotonic version-fenced CAS mirror into `key-ct` (prevents out-of-order stale overwrites).
+(def (%topic-mirror-changes! ct (ver : :fixnum) (changes : :list)) => :void
+  (for-each
+    (lambda (pr)
+      (let* ((k     (car pr))
+             (nodes (cdr pr))
+             (cell  (%topic-cell-get-or-create! ct k)))
+        (let lp ()
+          (let ((cur (atomic-box-ref cell (memory-order acquire))))
+            (when (fx> ver (:- (car cur) :fixnum))
+              (unless (eq? (atomic-box-compare-and-swap!
+                             cell cur (cons ver nodes) (memory-order acquire-release))
+                           cur)
+                (lp)))))))
+    changes)
   (void))
 
-(def (%topic-key-dec! ct (stripes : :vector) key (node-id : :string) (delta : :fixnum)) => :void
-  (let ((raw (%sct-ref ct key)))
-    (when (%topic-bucket? raw)
-      (let ((maybe-empty?
-             (using (bk (:- raw %topic-bucket) :- %topic-bucket)
-               (with-owned-mutex-wait bk.mu
-                 (let ((prev (hash-get bk.counts node-id)))
-                   (when (fixnum? prev)
-                     (let ((nxt (fx- (:- prev :fixnum) delta)))
-                       (if (fx> nxt 0)
-                         (hash-put! bk.counts node-id nxt)
-                         (begin
-                           (hash-remove! bk.counts node-id)
-                           (atomic-box-set! bk.nodes-snap (hash-keys bk.counts) (memory-order release)))))))
-                 (and (not bk.closed?) (fx= (hash-length bk.counts) 0))))))
-        (when maybe-empty?
-          (let ((smu (%topic-stripe-mu stripes key)))
-            (with-owned-mutex-wait smu
-              (when (eq? (%sct-ref ct key) raw)
-                (using (bk (:- raw %topic-bucket) :- %topic-bucket)
-                  (with-owned-mutex-wait bk.mu
-                    (when (and (not bk.closed?) (fx= (hash-length bk.counts) 0))
-                      (set! bk.closed? #t)
-                      (atomic-box-set! bk.nodes-snap '() (memory-order release))
-                      (%sct-delete! ct key)))))))))))
-  (void))
+(def (%topic-key-map-inc (kmap : :list) key (node-id : :string) (delta : :fixnum))
+  (let ((hit (assoc key kmap)))
+    (let-values (((next-cnts _added?)
+                  (cow-count-alist-inc (if hit (:- (cdr hit) :list) '()) node-id delta)))
+      (values (cow-assoc-set kmap key next-cnts) (cow-count-alist-keys next-cnts)))))
 
-;; Strict `meta-mu -> stripe-mu -> bk.mu` lock order guarantees atomic parity between
-;; `node-keys` and `key-ct` across concurrent `subscribe!`, `unsubscribe!`, and `remove-node!`.
+(def (%topic-key-map-dec (kmap : :list) key (node-id : :string) (delta : :fixnum))
+  (let ((hit (assoc key kmap)))
+    (if (not hit)
+      (values kmap '())
+      (let-values (((next-cnts _removed?)
+                    (cow-count-alist-dec (:- (cdr hit) :list) node-id delta)))
+        (if (null? next-cnts)
+          (values (cow-assoc-remove kmap key) '())
+          (values (cow-assoc-set kmap key next-cnts) (cow-count-alist-keys next-cnts)))))))
+
 (def (topic-directory-subscribe! (dir : topic-directory)
                                  (node-id : :string)
                                  (keys : :list)
                                  (opaque? : :boolean := #f))
   => :void
   (using (d dir :- topic-directory)
-    (with-owned-mutex-wait d.meta-mu
-      (if opaque?
-        (let ((prev (:- (or (hash-get d.opaque-tbl node-id) 0) :fixnum)))
-          (hash-put! d.opaque-tbl node-id (fx+ prev 1))
-          (when (fx= prev 0)
-            (atomic-box-set! d.opaque-snap
-                             (cons node-id (:- (atomic-box-ref d.opaque-snap (memory-order acquire)) :list))
-                             (memory-order release))
-            (fx-counter-add! d.opaque-node-cnt 1)))
-        (when (pair? keys)
-          (let ((nt (or (hash-get d.node-keys node-id)
-                        (let ((fresh (make-hash-table)))
-                          (hash-put! d.node-keys node-id fresh)
-                          fresh))))
-            (for-each
-              (lambda (k)
-                (%topic-key-inc! d.key-ct d.stripes k node-id 1)
-                (hash-put! nt k (fx+ (:- (or (hash-get nt k) 0) :fixnum) 1)))
-              keys))))))
+    (if opaque?
+      (let ((delta-cnt
+             (cas-update-atomic-box!
+               d.state-box
+               (lambda (st)
+                 (let* ((ver   (fx+ (:- (vector-ref st 0) :fixnum) 1))
+                        (kmap  (vector-ref st 1))
+                        (nmap  (vector-ref st 2))
+                        (omap  (:- (vector-ref st 3) :list)))
+                   (let-values (((next-omap newly?) (cow-count-alist-inc omap node-id 1)))
+                     (values (vector ver kmap nmap next-omap (cow-count-alist-keys next-omap))
+                             (if newly? 1 0))))))))
+        (when (fx> (:- delta-cnt :fixnum) 0)
+          (fx-counter-add! d.opaque-node-cnt 1)))
+      (when (pair? keys)
+        (let ((res
+               (cas-update-atomic-box!
+                 d.state-box
+                 (lambda (st)
+                   (let* ((ver    (fx+ (:- (vector-ref st 0) :fixnum) 1))
+                          (kmap0  (:- (vector-ref st 1) :list))
+                          (nmap0  (:- (vector-ref st 2) :list))
+                          (omap   (vector-ref st 3))
+                          (onodes (vector-ref st 4))
+                          (n-hit  (assoc node-id nmap0))
+                          (nt0    (if n-hit (:- (cdr n-hit) :list) '())))
+                     (let lp ((ks keys) (km kmap0) (nt nt0) (chg '()))
+                       (if (null? ks)
+                         (values (vector ver km (cow-assoc-set nmap0 node-id nt) omap onodes)
+                                 (cons ver chg))
+                         (let ((k (car ks)))
+                           (let-values (((km1 nodes1) (%topic-key-map-inc km k node-id 1))
+                                        ((nt1 _a)     (cow-count-alist-inc nt k 1)))
+                             (lp (cdr ks) km1 nt1 (cow-assoc-set chg k nodes1)))))))))))
+          (%topic-mirror-changes! d.key-ct (:- (car res) :fixnum) (:- (cdr res) :list))))))
   (void))
 
 (def (topic-directory-unsubscribe! (dir : topic-directory)
@@ -214,70 +172,97 @@
                                    (opaque? : :boolean := #f))
   => :void
   (using (d dir :- topic-directory)
-    (with-owned-mutex-wait d.meta-mu
-      (if opaque?
-        (let ((prev (hash-get d.opaque-tbl node-id)))
-          (when (fixnum? prev)
-            (let ((nxt (fx- (:- prev :fixnum) 1)))
-              (if (fx> nxt 0)
-                (hash-put! d.opaque-tbl node-id nxt)
-                (begin
-                  (hash-remove! d.opaque-tbl node-id)
-                  (atomic-box-set! d.opaque-snap (hash-keys d.opaque-tbl) (memory-order release))
-                  (fx-counter-add! d.opaque-node-cnt -1))))))
-        (when (pair? keys)
-          (let ((nt (hash-get d.node-keys node-id)))
-            (when nt
-              (for-each
-                (lambda (k)
-                  (let ((prev (hash-get nt k)))
-                    (when (and (fixnum? prev) (fx> (:- prev :fixnum) 0))
-                      (let ((nxt (fx- (:- prev :fixnum) 1)))
-                        (if (fx> nxt 0)
-                          (hash-put! nt k nxt)
-                          (hash-remove! nt k)))
-                      (%topic-key-dec! d.key-ct d.stripes k node-id 1))))
-                keys)
-              (when (fx= (hash-length nt) 0)
-                (hash-remove! d.node-keys node-id))))))))
+    (if opaque?
+      (let ((delta-cnt
+             (cas-update-atomic-box!
+               d.state-box
+               (lambda (st)
+                 (let* ((ver   (fx+ (:- (vector-ref st 0) :fixnum) 1))
+                        (kmap  (vector-ref st 1))
+                        (nmap  (vector-ref st 2))
+                        (omap  (:- (vector-ref st 3) :list)))
+                   (if (not (assoc node-id omap))
+                     (values st 0)
+                     (let-values (((next-omap removed?) (cow-count-alist-dec omap node-id 1)))
+                       (values (vector ver kmap nmap next-omap (cow-count-alist-keys next-omap))
+                               (if removed? -1 0)))))))))
+        (when (fx< (:- delta-cnt :fixnum) 0)
+          (fx-counter-add! d.opaque-node-cnt -1)))
+      (when (pair? keys)
+        (let ((res
+               (cas-update-atomic-box!
+                 d.state-box
+                 (lambda (st)
+                   (let* ((ver    (fx+ (:- (vector-ref st 0) :fixnum) 1))
+                          (kmap0  (:- (vector-ref st 1) :list))
+                          (nmap0  (:- (vector-ref st 2) :list))
+                          (omap   (vector-ref st 3))
+                          (onodes (vector-ref st 4))
+                          (n-hit  (assoc node-id nmap0)))
+                     (if (not n-hit)
+                       (values st #f)
+                       (let lp ((ks keys) (km kmap0) (nt (:- (cdr n-hit) :list)) (chg '()))
+                         (if (null? ks)
+                           (let ((nmap1 (if (null? nt)
+                                          (cow-assoc-remove nmap0 node-id)
+                                          (cow-assoc-set nmap0 node-id nt))))
+                             (values (vector ver km nmap1 omap onodes) (cons ver chg)))
+                           (let* ((k   (car ks))
+                                  (kh  (assoc k nt)))
+                             (if (and kh (fx> (:- (cdr kh) :fixnum) 0))
+                               (let-values (((km1 nodes1) (%topic-key-map-dec km k node-id 1))
+                                            ((nt1 _r)     (cow-count-alist-dec nt k 1)))
+                                 (lp (cdr ks) km1 nt1 (cow-assoc-set chg k nodes1)))
+                               (lp (cdr ks) km nt chg)))))))))))
+          (when (pair? res)
+            (%topic-mirror-changes! d.key-ct (:- (car res) :fixnum) (:- (cdr res) :list)))))))
   (void))
 
-;; Instant crash/disconnect cleanup (`mark-worker-down!`): zero stale remote frames!
+;; Instant crash/disconnect cleanup (`mark-worker-down!`): zero stale remote frames, ZERO mutexes!
 (def (topic-directory-remove-node! (dir : topic-directory) (node-id : :string)) => :fixnum
   (using (d dir :- topic-directory)
-    (:-
-      (with-owned-mutex-wait d.meta-mu
-        (let ((pairs '())
-              (had-opaque? #f))
-          (let ((nt (hash-get d.node-keys node-id)))
-            (when nt
-              (hash-for-each (lambda (k cnt) (set! pairs (cons (cons k (:- cnt :fixnum)) pairs))) nt)
-              (hash-remove! d.node-keys node-id)))
-          (when (hash-key? d.opaque-tbl node-id)
-            (hash-remove! d.opaque-tbl node-id)
-            (atomic-box-set! d.opaque-snap (hash-keys d.opaque-tbl) (memory-order release))
-            (fx-counter-add! d.opaque-node-cnt -1)
-            (set! had-opaque? #t))
-          (for-each
-            (lambda (pr) (%topic-key-dec! d.key-ct d.stripes (car pr) node-id (:- (cdr pr) :fixnum)))
-            pairs)
-          (fx+ (length pairs) (if had-opaque? 1 0))))
-      :fixnum)))
+    (let ((res
+           (cas-update-atomic-box!
+             d.state-box
+             (lambda (st)
+               (let* ((ver    (fx+ (:- (vector-ref st 0) :fixnum) 1))
+                      (kmap0  (:- (vector-ref st 1) :list))
+                      (nmap0  (:- (vector-ref st 2) :list))
+                      (omap0  (:- (vector-ref st 3) :list)))
+                 (let-values (((nmap1 removed-nt) (cow-count-alist-remove nmap0 node-id))
+                              ((omap1 removed-op) (cow-count-alist-remove omap0 node-id)))
+                   (if (and (not removed-nt) (not removed-op))
+                     (values st (vector 0 0 '() #f))
+                     (let ((pairs (if (list? removed-nt) (:- removed-nt :list) '())))
+                       (let lp ((ps pairs) (km kmap0) (chg '()))
+                         (if (null? ps)
+                           (values (vector ver km nmap1 omap1 (cow-count-alist-keys omap1))
+                                   (vector ver (fx+ (length pairs) (if removed-op 1 0)) chg (if removed-op #t #f)))
+                           (let* ((pr (car ps))
+                                  (k  (car pr))
+                                  (c  (:- (cdr pr) :fixnum)))
+                             (let-values (((km1 nodes1) (%topic-key-map-dec km k node-id c)))
+                               (lp (cdr ps) km1 (cow-assoc-set chg k nodes1))))))))))))))
+      (when (vector-ref res 3)
+        (fx-counter-add! d.opaque-node-cnt -1))
+      (when (pair? (vector-ref res 2))
+        (%topic-mirror-changes! d.key-ct (:- (vector-ref res 0) :fixnum) (:- (vector-ref res 2) :list)))
+      (:- (vector-ref res 1) :fixnum))))
 
 ;; Returns deduplicated list of `node-id` strings that MUST receive `lost-keys`.
-;; 100% WAIT-FREE read path via acquire-loaded atomic COW snapshots.
+;; 100% WAIT-FREE read path via acquire-loaded versioned atomic COW cells.
 (def (topic-directory-targets (dir : topic-directory) (lost-keys : :list)) => :list
   (if (null? lost-keys)
     '()
     (using (d dir :- topic-directory)
       (fx-counter-add! d.stat-lookups 1)
-      (let ((has-opaque? (fx> (fx-counter-ref d.opaque-node-cnt) 0)))
+      (let* ((st          (atomic-box-ref d.state-box (memory-order acquire)))
+             (onodes      (:- (vector-ref st 4) :list))
+             (has-opaque? (pair? onodes)))
         (if (and (not has-opaque?) (null? (cdr lost-keys)))
-          ;; Zero-alloc single-key wait-free fast path (no hash-table, no lock, no copy).
-          (let ((raw (%sct-ref d.key-ct (car lost-keys))))
-            (if (%topic-bucket? raw)
-              (:- (atomic-box-ref (%topic-bucket-nodes-snap (:- raw %topic-bucket)) (memory-order acquire))
-                  :list)
+          (let ((cell (%sct-ref d.key-ct (car lost-keys))))
+            (if cell
+              (:- (cdr (atomic-box-ref cell (memory-order acquire))) :list)
               '()))
           (let ((seen #f)
                 (out  '())
@@ -299,16 +284,13 @@
                     (set! seen ht))))))
             (for-each
               (lambda (k)
-                (let ((raw (%sct-ref d.key-ct k)))
-                  (when (%topic-bucket? raw)
+                (let ((cell (%sct-ref d.key-ct k)))
+                  (when cell
                     (for-each add-node!
-                      (:- (atomic-box-ref (%topic-bucket-nodes-snap (:- raw %topic-bucket))
-                                          (memory-order acquire))
-                          :list)))))
+                      (:- (cdr (atomic-box-ref cell (memory-order acquire))) :list)))))
               lost-keys)
             (when has-opaque?
-              (for-each add-node!
-                (:- (atomic-box-ref d.opaque-snap (memory-order acquire)) :list)))
+              (for-each add-node! onodes))
             (reverse out)))))))
 
 (def (topic-directory-record-dispatch! (dir : topic-directory)
@@ -323,16 +305,16 @@
 
 (def (topic-directory-has-topic? (dir : topic-directory) key) => :boolean
   (using (d dir :- topic-directory)
-    (let ((raw (%sct-ref d.key-ct key)))
-      (and (%topic-bucket? raw)
-           (not (%topic-bucket-closed? (:- raw %topic-bucket)))))))
+    (let ((cell (%sct-ref d.key-ct key)))
+      (and cell
+           (pair? (cdr (atomic-box-ref cell (memory-order acquire))))))))
 
 (def (topic-directory-stats (dir : topic-directory))
   (using (d dir :- topic-directory)
-    (let ((tracked (:- (with-owned-mutex-wait d.meta-mu (hash-length d.node-keys)) :fixnum)))
-      `((topic_keys_count . ,(%sct-size d.key-ct))
-        (opaque_nodes_count . ,(fx-counter-ref d.opaque-node-cnt))
-        (tracked_nodes_count . ,tracked)
+    (let ((st (atomic-box-ref d.state-box (memory-order acquire))))
+      `((topic_keys_count . ,(length (:- (vector-ref st 1) :list)))
+        (opaque_nodes_count . ,(length (:- (vector-ref st 4) :list)))
+        (tracked_nodes_count . ,(length (:- (vector-ref st 2) :list)))
         (lookups_total . ,(fx-counter-ref d.stat-lookups))
         (routed_frames_total . ,(fx-counter-ref d.stat-routed-frames))
         (suppressed_frames_total . ,(fx-counter-ref d.stat-suppressed-frames))))))
@@ -448,11 +430,9 @@
   id: tao3k/kontinuum#affinity-entry)
 
 (defstruct affinity-directory
-  ((prefix-ct    : :object)   ;; ConcurrentTable[prefix-or-sid -> affinity-entry]
-   (expert-ct    : :object)   ;; ConcurrentTable[node-id -> u32vector]
-   (evict-mu     : :mutex)    ;; write-side index only; reads are 100% wait-free!
-   (keys-by-node : :object)   ;; equal? hash-table: node-id -> (hash-table key -> #t)
-   (node-by-key  : :object)   ;; equal? hash-table: key -> node-id (O(1) scrub on delete/move)
+  ((prefix-ct   : :object)   ;; ConcurrentTable[prefix-or-sid -> affinity-entry]
+   (expert-ct   : :object)   ;; ConcurrentTable[node-id -> u32vector]
+   (rev-box     : :object)   ;; atomic-box[(node-by-key-alist . keys-by-node-alist)] (ZERO mutex!)
    stat-hits
    stat-misses)
   final: #t
@@ -462,23 +442,24 @@
   (make-affinity-directory
     (%make-str-ct min-buckets)
     (%make-str-ct 64)
-    (make-mutex 'kont-aff-evict)
-    (make-hash-table)
-    (make-hash-table)
+    (make-atomic-box (cons '() '()))
     (make-fx-counter 0)
     (make-fx-counter 0)))
 
-(def (%affinity-scrub-key-locked! (d : affinity-directory) (key : :string)) => :void
-  (using (ad d :- affinity-directory)
-    (let ((old-nid (hash-get ad.node-by-key key)))
-      (when old-nid
-        (hash-remove! ad.node-by-key key)
-        (let ((nt (hash-get ad.keys-by-node old-nid)))
-          (when nt
-            (hash-remove! nt key)
-            (when (fx= (hash-length nt) 0)
-              (hash-remove! ad.keys-by-node old-nid)))))))
-  (void))
+(def (%rev-scrub-key (nbk : :list) (kbn : :list) (key : :string))
+  (let ((hit (assoc key nbk)))
+    (if (not hit)
+      (values nbk kbn)
+      (let* ((old-nid (cdr hit))
+             (nbk1    (cow-assoc-remove nbk key))
+             (nhit    (assoc old-nid kbn)))
+        (if (not nhit)
+          (values nbk1 kbn)
+          (let ((ks1 (cow-assoc-remove (:- (cdr nhit) :list) key)))
+            (values nbk1
+                    (if (null? ks1)
+                      (cow-assoc-remove kbn old-nid)
+                      (cow-assoc-set kbn old-nid ks1)))))))))
 
 (def (affinity-put! (dir : affinity-directory)
                     (key : :string)
@@ -489,16 +470,21 @@
   => :void
   (using (d dir :- affinity-directory)
     (%sct-set! d.prefix-ct key (make-affinity-entry node-id epoch warm-blocks producer-digest))
-    (with-owned-mutex-wait d.evict-mu
-      (let ((prev-nid (hash-get d.node-by-key key)))
-        (unless (and prev-nid (equal? prev-nid node-id))
-          (%affinity-scrub-key-locked! d key)
-          (let ((nt (or (hash-get d.keys-by-node node-id)
-                        (let ((fresh (make-hash-table)))
-                          (hash-put! d.keys-by-node node-id fresh)
-                          fresh))))
-            (hash-put! nt key #t)
-            (hash-put! d.node-by-key key node-id))))))
+    (cas-update-atomic-box!
+      d.rev-box
+      (lambda (cur)
+        (let* ((nbk (:- (car cur) :list))
+               (kbn (:- (cdr cur) :list))
+               (hit (assoc key nbk)))
+          (if (and hit (equal? (cdr hit) node-id))
+            (values cur #f)
+            (let-values (((nbk1 kbn1) (%rev-scrub-key nbk kbn key)))
+              (let* ((nhit (assoc node-id kbn1))
+                     (ks0  (if nhit (:- (cdr nhit) :list) '()))
+                     (ks1  (cow-assoc-set ks0 key #t)))
+                (values (cons (cow-assoc-set nbk1 key node-id)
+                              (cow-assoc-set kbn1 node-id ks1))
+                        #t))))))))
   (void))
 
 ;; 100% wait-free single-acquire read! Rejects stale entries when `expected-epoch >= 0`.
@@ -516,25 +502,34 @@
 (def (affinity-delete! (dir : affinity-directory) (key : :string)) => :boolean
   (using (d dir :- affinity-directory)
     (let ((del? (%sct-delete! d.prefix-ct key)))
-      (with-owned-mutex-wait d.evict-mu
-        (%affinity-scrub-key-locked! d key))
+      (cas-update-atomic-box!
+        d.rev-box
+        (lambda (cur)
+          (let-values (((nbk1 kbn1) (%rev-scrub-key (:- (car cur) :list) (:- (cdr cur) :list) key)))
+            (values (cons nbk1 kbn1) #t))))
       del?)))
 
 (def (affinity-evict-node! (dir : affinity-directory) (node-id : :string)) => :fixnum
   (using (d dir :- affinity-directory)
     (%sct-delete! d.expert-ct node-id)
-    (let ((ks (:- (with-owned-mutex-wait d.evict-mu
-                    (let ((nt (hash-get d.keys-by-node node-id))
-                          (out '()))
-                      (when nt
-                        (hash-for-each
-                          (lambda (k _v)
-                            (set! out (cons k out))
-                            (when (equal? (hash-get d.node-by-key k) node-id)
-                              (hash-remove! d.node-by-key k)))
-                          nt)
-                        (hash-remove! d.keys-by-node node-id))
-                      out))
+    (let ((ks (:- (cas-update-atomic-box!
+                    d.rev-box
+                    (lambda (cur)
+                      (let* ((nbk  (:- (car cur) :list))
+                             (kbn  (:- (cdr cur) :list))
+                             (nhit (assoc node-id kbn)))
+                        (if (not nhit)
+                          (values cur '())
+                          (let ((out (map car (:- (cdr nhit) :list))))
+                            (let lp ((rs out) (nb nbk))
+                              (if (null? rs)
+                                (values (cons nb (cow-assoc-remove kbn node-id)) out)
+                                (let* ((k   (car rs))
+                                       (kh  (assoc k nb)))
+                                  (lp (cdr rs)
+                                      (if (and kh (equal? (cdr kh) node-id))
+                                        (cow-assoc-remove nb k)
+                                        nb))))))))))
                   :list))
           (n 0))
       (for-each
@@ -554,29 +549,22 @@
   (when dead-node-id
     (affinity-evict-node! dir dead-node-id))
   (using (d dir :- affinity-directory)
-    (let ((updates
-           (:- (with-owned-mutex-wait d.evict-mu
-                 (let ((acc '()))
-                   (hash-for-each
-                     (lambda (_nid nt)
-                       (hash-for-each (lambda (k _v) (set! acc (cons k acc))) nt))
-                     d.keys-by-node)
-                   acc))
-               :list)))
+    (let* ((cur     (atomic-box-ref d.rev-box (memory-order acquire)))
+           (updates (map car (:- (car cur) :list))))
       (for-each
         (lambda (k)
           (let ((raw (%sct-ref d.prefix-ct k)))
             (when (affinity-entry? raw)
               (concurrent-table-update! d.prefix-ct k
-                (lambda (found? cur)
-                  (if (and found? (affinity-entry? cur))
-                    (using (ae (:- cur affinity-entry) :- affinity-entry)
+                (lambda (found? ae-cur)
+                  (if (and found? (affinity-entry? ae-cur))
+                    (using (ae (:- ae-cur affinity-entry) :- affinity-entry)
                       (if (and (not (and dead-node-id (equal? ae.node-id dead-node-id)))
                                (fx> new-epoch ae.epoch))
                         (make-affinity-entry ae.node-id new-epoch
                                              ae.warm-blocks ae.producer-digest)
-                        cur))
-                    cur))))))
+                        ae-cur))
+                    ae-cur))))))
         updates)))
   (void))
 

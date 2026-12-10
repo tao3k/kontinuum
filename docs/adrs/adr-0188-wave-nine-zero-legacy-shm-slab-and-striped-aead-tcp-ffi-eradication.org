@@ -82,7 +82,7 @@ bindings backed by =3= legacy C sources (=1,734L=):
    =csrc/core/spsc_*.c=, and =(c-kont-{shm,oh,spsc,m5b}-= regressions.
 
 ** Formal & Live Verification
-- SysML v2: [[file:../../dev/sysml/compiler/structural-context/zero-legacy-shm-slab-and-aead-tcp-excision-protocols.sysml][zero-legacy-shm-slab-and-aead-tcp-excision-protocols.sysml]] (=Audit() = true=, =-strict=).
-- Quint: [[file:../../dev/proofs/quint/zero-legacy-shm-slab-and-aead-tcp-excision/zero_legacy_shm_slab_and_aead_tcp_excision.qnt][zero_legacy_shm_slab_and_aead_tcp_excision.qnt]] (=50,000 x 60=, =--backend=rust=, =invAll=).
-- Lean 4: [[file:../../dev/proofs/lean/ZeroLegacyShmSlabAndAeadTcpExcisionSafety.lean][ZeroLegacyShmSlabAndAeadTcpExcisionSafety.lean]] (=30/30= public theorems, =-DwarningAsError=true=).
+- SysML v2: [[file:../../dev/sysml/compiler/structural-context/shm-slab-and-aead-tcp-excision-protocols.sysml][shm-slab-and-aead-tcp-excision-protocols.sysml]] (=Audit() = true=, =-strict=).
+- Quint: [[file:../../dev/proofs/quint/shm-slab-and-aead-tcp-excision/shm_slab_and_aead_tcp_excision.qnt][shm_slab_and_aead_tcp_excision.qnt]] (=50,000 x 60=, =--backend=rust=, =invAll=).
+- Lean 4: [[file:../../dev/proofs/lean/ShmSlabAndAeadTcpExcisionSafety.lean][ShmSlabAndAeadTcpExcisionSafety.lean]] (=30/30= public theorems, =-DwarningAsError=true=).
 - Live M2 Pro True-SMP: clean =build-native-lib= (=EXCISED_DYLIB_SYMS=0=, =OTOOL_CRYPTO_SSL_HITS=0=), =build-smp-ffi=, =check-actuator-boundary.ss=, and all live =--no-cache= SHM/TCP/Overlap/EMMU/Residency-Mesh suites (=CACHED=0=, =UNDEF_FFI_WARNINGS=0=).

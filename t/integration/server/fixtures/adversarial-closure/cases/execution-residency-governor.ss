@@ -77,7 +77,7 @@
         (only-in :tao3k/kontinuum/runtime/decode/types
                  decode-telemetry-tokens-emitted
                  decode-telemetry-waves)
-        (only-in :tao3k/kontinuum/runtime/decode/metal-wave-actuator
+        (only-in :tao3k/kontinuum/runtime/decode/device-wave-actuator
                  gpu-prog-run-step!
                  gpu-prog-prewarm-dyadic-waves!)
         (only-in :tao3k/kontinuum/runtime/decode/continuation-batch

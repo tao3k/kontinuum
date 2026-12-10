@@ -632,8 +632,13 @@
 
 (def %active-floor-gov-box (make-atomic-box #f))
 (def %aux-track-binding-box (make-atomic-box #f))
+;; Scale-invariant neutral fallback governor derived from `SingleMachineFiveGigFloorPolicy.`
+;; (zero desktop-32GB magic constants).
 (def %fallback-session-floor-gov
-  (make-memory-floor-governor 32768 SingleMachineFiveGigFloorPolicy. live-avail-mib: 20480))
+  (let* ((pol   SingleMachineFiveGigFloorPolicy.)
+         (floor (:- (.@ pol memory-floor-mib) :fixnum))
+         (host  (fx* floor 2)))
+    (make-memory-floor-governor host pol live-avail-mib: floor)))
 
 (def (floor-governor-install-process-default! fg) => :boolean
   (cond

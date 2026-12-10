@@ -10,7 +10,7 @@
         :std/misc/ports
         (only-in :clan/poo/object .@ .call)
         :tao3k/kontinuum/runtime/residency/emmu-slab-demotion-governor
-        :tao3k/kontinuum/runtime/residency/policy-metal-async-bridge
+        :tao3k/kontinuum/runtime/residency/policy-device-async-bridge
         :tao3k/kontinuum/runtime/residency/cadence-orchestrator
         :tao3k/kontinuum/runtime/residency/quantized-delta-strata
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors

@@ -167,7 +167,12 @@
 ;; Hardware-derived base GPU wave caps (eliminates hardcoded 8/8/12000!).
 ;; Compares live `ewma-wave-us` against self-calibrated `baseline-wave-us` (so
 ;; normal 50-150ms LLM Metal waves run at full SIMD tile efficiency, while true
-;; thermal throttling / GPU contention > 2x baseline dynamically steps down gamma).
+;; REQ-DELC-68: Continuous, scale-invariant, Lipschitz-bounded hardware wave caps
+;; (ZERO 65536/24576/12288 step cliffs, ZERO 4.4x gamma drop at 24 GiB, ZERO 16-hole server cap!).
+;;   - `mem_holes(H) = clamp(2 + floor(H / 4096), 2, 64)`
+;;   - `holes(H, P)  = max(2, min(max(1, P), mem_holes(H)))`
+;;   - `base_gamma(H)= clamp(3 + floor(H / 1024), 3, 63)`
+;;   - Smooth thermal back-off preserves `3 <= gamma <= base_gamma(H) <= 63`.
 ;; Returns `(values base-holes base-gamma base-vsync-us)`.
 (def (adaptive-derive-hardware-wave-caps (total-ram-mib : :fixnum)
                                          (pcores : :fixnum)
@@ -175,27 +180,25 @@
                                          (ewma-wave-us : :fixnum := 0)
                                          (unified? : :boolean := #t)
                                          (baseline-wave-us : :fixnum := 0))
-  (let* ((pc     (fxmax 1 pcores))
+  (let* ((h      (fxmax 64 total-ram-mib))
+         (pc     (fxmax 1 pcores))
          ;; Interactive VSync frame budget: 70% of display frame period (60Hz -> 11666us,
          ;; 120Hz ProMotion -> 5833us), or 50000us on headless servers (`display-hz <= 0`).
          (vsync  (if (and unified? (fx> display-hz 0))
                    (fxmax 4000 (fxquotient (fx* 700000 1) display-hz))
                    50000))
-         ;; Active hole concurrency scales with P-core count & available memory class.
-         (mem-h  (cond ((fx>= total-ram-mib 65536) 16)
-                       ((fx>= total-ram-mib 24576) 8)
-                       ((fx>= total-ram-mib 12288) 6)
-                       (else 4)))
-         (holes  (fxmax 2 (fxmin 16 (fxmin pc mem-h))))
-         ;; Apple Silicon 8-row SIMD tile-aligned gamma: self-calibrated relative to
-         ;; observed healthy `baseline-wave-us` WITH a physical thermal-stall floor
-         ;; (`120ms`/`200ms`). On >= 24 GiB unified/discrete hosts unlock B=32 (`31`)!
-         (base-g (if (fx>= total-ram-mib 24576) 31 7))
+         ;; Continuous monotonic hole scaling (Lipschitz <= 1 per 4 GiB, range [2, 64]).
+         (mem-h  (fxmax 2 (fxmin 64 (fx+ 2 (fxquotient h 4096)))))
+         (holes  (fxmax 2 (fxmin pc mem-h)))
+         ;; Continuous monotonic gamma scaling (Lipschitz <= 1 per 1 GiB, range [3, 63]).
+         (base-g (fxmax 3 (fxmin 63 (fx+ 3 (fxquotient h 1024)))))
          (gamma  (cond
                    ((and (fx> baseline-wave-us 0)
-                         (fx> ewma-wave-us (fxmax 200000 (fx* baseline-wave-us 4)))) 3)
+                         (fx> ewma-wave-us (fxmax 200000 (fx* baseline-wave-us 4))))
+                    (fxmax 3 (fxquotient base-g 4)))
                    ((and (fx> baseline-wave-us 0)
-                         (fx> ewma-wave-us (fxmax 120000 (fx* baseline-wave-us 3)))) 7)
+                         (fx> ewma-wave-us (fxmax 120000 (fx* baseline-wave-us 3))))
+                    (fxmax 3 (fxquotient base-g 2)))
                    (else base-g))))
     (values holes gamma vsync)))
 

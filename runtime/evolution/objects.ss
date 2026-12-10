@@ -4,5 +4,5 @@
 
 ;;; Yuanxu `objects` role for `Runtime.evolution` (docks `Reasoning.evolution`
 ;;; onto Apple Metal 0-ULP execution via `metal-eval-bridge.ss`).
-(import "metal-eval-bridge.ss")
-(export (import: "metal-eval-bridge.ss"))
+(import "device-eval-bridge.ss")
+(export (import: "device-eval-bridge.ss"))

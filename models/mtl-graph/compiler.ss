@@ -25,7 +25,7 @@
         :tao3k/kontinuum/models/mtl-graph/contract
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
-        :tao3k/kontinuum/runtime/decode/metal-wave-actuator
+        :tao3k/kontinuum/runtime/decode/device-wave-actuator
         :tao3k/kontinuum/runtime/emmu-kv/shortlist)
 
 (export

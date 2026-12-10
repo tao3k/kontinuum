@@ -11,7 +11,7 @@
         :tao3k/kontinuum/runtime/residency/delta-strata-fingerprint
         :tao3k/kontinuum/runtime/residency/policy-merkle-prefix
         :tao3k/kontinuum/runtime/residency/policy-spec-tree-bridge
-        :tao3k/kontinuum/runtime/residency/policy-metal-async-bridge
+        :tao3k/kontinuum/runtime/residency/policy-device-async-bridge
         :tao3k/kontinuum/runtime/residency/policy-batched-tree-epistemic-bridge
         :tao3k/kontinuum/runtime/residency/gdn-cartridge-row-quant-codec
         :tao3k/kontinuum/runtime/residency/gdn-algebraic-cartridge

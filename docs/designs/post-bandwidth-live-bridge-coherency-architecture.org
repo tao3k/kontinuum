@@ -70,9 +70,9 @@ and lifecycle defects:
      `unregister-bridge-observer!`), and serialize monotonic `post-bandwidth-sync-dynamic-config!`.
 
 5. *Formal Verification Trinity & True-SMP `-:p4` PBT / O(1) Complexity Verification*:
-   - Lean 4: [[file:../../dev/proofs/lean/PostBandwidthLiveBridgeCoherencySafety.lean]] (15 zero-import theorems)
-   - Quint: [[file:../../dev/proofs/quint/post_bandwidth_live_bridge_coherency_spec.qnt]] (2 adversarial runs + Rust `100,000 x 60` `invAll`)
-   - SysML v2: [[file:../../dev/sysml/compiler/structural-context/post-bandwidth-live-bridge-coherency.sysml]] (`REQ-PBLBC-1..5`)
+   - Lean 4: [[file:../../dev/proofs/lean/PostBandwidthBridgeCoherencySafety.lean]] (15 zero-import theorems)
+   - Quint: [[file:../../dev/proofs/quint/post_bandwidth_bridge_coherency_spec.qnt]] (2 adversarial runs + Rust `100,000 x 60` `invAll`)
+   - SysML v2: [[file:../../dev/sysml/compiler/structural-context/post-bandwidth-bridge-coherency.sysml]] (`REQ-PBLBC-1..5`)
    - Test Suite: [[file:../../t/yanxu/Server/post-bandwidth-bridge-coherency-and-seqlock-pbt-test.ss]]
 
 ** 2. Quantitative Safety & Hygiene Budget

@@ -24,7 +24,7 @@
         :tao3k/kontinuum/kernel/tile-pipeline/unary-quant-amx-ast
         :tao3k/kontinuum/kernel/tile-pipeline/unary-quant-roofline-ast
         :tao3k/kontinuum/kernel/tile-pipeline/unary-quant-fast-ast
-        :tao3k/kontinuum/runtime/evolution/metal-eval-bridge
+        :tao3k/kontinuum/runtime/evolution/device-eval-bridge
         :tao3k/kontinuum/server/scheduler-plane/serve-types)
 
 (export register-kernel-spec-synthesizer!

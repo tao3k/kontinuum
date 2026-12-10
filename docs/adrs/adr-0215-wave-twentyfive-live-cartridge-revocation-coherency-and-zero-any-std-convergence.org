@@ -76,12 +76,12 @@ gaps (M41a–M41e):
    `build-smp-upstream` directly from `$lab/core/core-spec.ss`.
 
 * Formal Verification Trinity
-- *Lean 4*: =dev/proofs/lean/LiveCartridgeRevocationCoherencySafety.lean=
+- *Lean 4*: =dev/proofs/lean/CartridgeRevocationCoherencySafety.lean=
   (=lean -DwarningAsError=true=, 14 zero-import theorems including 3 Red-Team
   counterexamples + 11 Blue-Team closures, 0 warnings, 0 =sorry=/=axiom=/digit IDs).
-- *Quint*: =dev/proofs/quint/live_cartridge_revocation_coherency_spec.qnt=
+- *Quint*: =dev/proofs/quint/cartridge_revocation_coherency_spec.qnt=
   (=quint test= + Rust =100,000 x 60= =--invariant=invAll=, 0 violations).
-- *SysML v2*: =dev/sysml/compiler/structural-context/live-cartridge-revocation-and-bitemporal-coherency.sysml=
+- *SysML v2*: =dev/sysml/compiler/structural-context/cartridge-revocation-and-bitemporal-coherency.sysml=
   (=sysml -validate -strict=, 0 errors, =REQ-LCRC-1..5=).
 
 * Consequences

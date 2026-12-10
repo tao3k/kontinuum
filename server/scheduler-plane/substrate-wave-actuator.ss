@@ -13,7 +13,7 @@
 ;;;                 `LiveKbpBitPlaneRegime.`, `.mix` only) + Plane-2 lock-free
 ;;;                 symbol-keyed `clos-epoch-box-for` True-SMP fast paths;
 ;;;              4. Live Executable Quint Trace-Refinement Checker matching
-;;;                 `live_substrate_dfa_span_convergence.qnt` (`invMaster`).
+;;;                 `substrate_dfa_span_convergence.qnt` (`invMaster`).
 ;;;
 ;;; Strictly pure-Scheme typed records and `.mix` prototype inheritance.
 

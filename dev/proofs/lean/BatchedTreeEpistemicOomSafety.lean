@@ -13,7 +13,7 @@
     4. REQ-EMMU-62..63 Epistemic Shared-Only Bypass (`K = 0`), Hot-Set ExFold-2
        Cold-Tail Consolidation & Division-Free 8-Octant Adaptive Survival.
     5. Per-Micro-Batch Post-KV Dual-LoRA Residual Overlay & Raw-Content FNV-64
-       Snapshot Audit Cache Soundness (`runtime/residency/policy-metal-async-bridge.ss`,
+       Snapshot Audit Cache Soundness (`runtime/residency/policy-device-async-bridge.ss`,
        `server/delta-strata-incremental-witness.ss`).
 
   Verified with `/opt/homebrew/bin/lean -DwarningAsError=true` (core Lean 4, fully machine-checked).

@@ -16,14 +16,14 @@
         :tao3k/kontinuum/runtime/inference-engine/plan-policy
         :tao3k/kontinuum/runtime/inference-engine/model-objects
         :tao3k/kontinuum/runtime/inference-engine/model-formats
-        :tao3k/kontinuum/runtime/inference-engine/metal-evaluator
+        :tao3k/kontinuum/runtime/inference-engine/device-evaluator
         :tao3k/kontinuum/runtime/inference-engine/execution-engine
         :tao3k/kontinuum/runtime/inference-engine/bpe-tokenizer)
 
 (export (import: :tao3k/kontinuum/runtime/inference-engine/model-objects)
         (import: :tao3k/kontinuum/runtime/inference-engine/model-formats)
         (import: :tao3k/kontinuum/runtime/inference-engine/plan-policy)
-        (import: :tao3k/kontinuum/runtime/inference-engine/metal-evaluator)
+        (import: :tao3k/kontinuum/runtime/inference-engine/device-evaluator)
         (import: :tao3k/kontinuum/runtime/inference-engine/execution-engine)
         (import: :tao3k/kontinuum/runtime/inference-engine/bpe-tokenizer)
         ;; Pure-Scheme BPE Tokenizer & UTF-8 codec bindings (ADR-0204)

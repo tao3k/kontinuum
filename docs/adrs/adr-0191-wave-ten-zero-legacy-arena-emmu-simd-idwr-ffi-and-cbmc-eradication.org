@@ -31,6 +31,6 @@ We perform a total zero-legacy cutover (zero new C files, zero redundant =pure-=
 
 * Formal Verification Anchors
 
-- SysML v2: [[file:../../dev/sysml/compiler/structural-context/zero-legacy-arena-emmu-simd-idwr-excision-protocols.sysml][zero-legacy-arena-emmu-simd-idwr-excision-protocols.sysml]] (=sysml -validate -strict=, =Audit() = true=)
-- Quint: [[file:../../dev/proofs/quint/zero-legacy-arena-emmu-simd-idwr-excision/zero_legacy_arena_emmu_simd_idwr_excision.qnt][zero_legacy_arena_emmu_simd_idwr_excision.qnt]] (=50,000= traces x =60= steps, =--backend=rust=)
-- Lean 4: [[file:../../dev/proofs/lean/ZeroLegacyArenaEmmuSimdIdwrExcisionSafety.lean][ZeroLegacyArenaEmmuSimdIdwrExcisionSafety.lean]] (=30= public theorems, =-DwarningAsError=true=)
+- SysML v2: [[file:../../dev/sysml/compiler/structural-context/arena-emmu-simd-idwr-excision-protocols.sysml][arena-emmu-simd-idwr-excision-protocols.sysml]] (=sysml -validate -strict=, =Audit() = true=)
+- Quint: [[file:../../dev/proofs/quint/arena-emmu-simd-idwr-excision/arena_emmu_simd_idwr_excision.qnt][arena_emmu_simd_idwr_excision.qnt]] (=50,000= traces x =60= steps, =--backend=rust=)
+- Lean 4: [[file:../../dev/proofs/lean/ArenaEmmuSimdIdwrExcisionSafety.lean][ArenaEmmuSimdIdwrExcisionSafety.lean]] (=30= public theorems, =-DwarningAsError=true=)

@@ -131,11 +131,11 @@ via canonical `proto->json-hash`.
 ** 4. Verification & Evidence :verification:
 
 - *Lean 4 (`tao3k/lean-poo`, 15 theorems + `C3.linearize` `#guard`, 0 sorry)*:
-  [[file:../../dev/proofs/lean/LivePooJsonHotReloadSafety.lean][LivePooJsonHotReloadSafety.lean]]
+  [[file:../../dev/proofs/lean/JsonProfileHotReloadSafety.lean][JsonProfileHotReloadSafety.lean]]
 - *Quint Adversarial Spec (`6/6` tests + `500,000` steps `0` violations)*:
-  [[file:../../dev/proofs/quint/live_poo_json_hot_reload_spec.qnt][live_poo_json_hot_reload_spec.qnt]]
+  [[file:../../dev/proofs/quint/json_profile_hot_reload_spec.qnt][json_profile_hot_reload_spec.qnt]]
 - *SysML v2 Strict Package (`REQ-LPPE-1..4`, 0 errors)*:
-  [[file:../../dev/sysml/compiler/structural-context/live-poo-json-profile-evolution.sysml][live-poo-json-profile-evolution.sysml]]
+  [[file:../../dev/sysml/compiler/structural-context/json-profile-evolution.sysml][json-profile-evolution.sysml]]
 - *Pure Runtime Test (`gxtest`)*:
   [[file:../../t/yanxu/Runtime/runtime-dynamic-config-test.ss][runtime-dynamic-config-test.ss]]
 - *Live Apple M2 Pro Metal Proof (`OpenJEV-4B Q4_0`)*:

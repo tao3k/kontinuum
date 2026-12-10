@@ -499,7 +499,7 @@ stay within =staticSramBytes <= 16384= (16 KiB).
     - Phase 34 Delimited-Continuation Amplification (=SIGKILL= Self-Healing + Entropy-Gated Branch Pruning) & Full Yuanxu =Server= Domain/+Feature Modularization ([[file:../../init.ss][init.ss]], [[file:../../server/delimited-control/resilient-search.ss][resilient-search.ss]], [[file:../../t/yanxu/Server/idwr-delimited-resilient-search-test.ss][idwr-delimited-resilient-search-test.ss]], =REQ-IDWR-31=):
       - =init.ss= upgraded from coarse =:load-modules "." (server)= to explicit per-domain Yuanxu modules with composable =+feature= refinements (modeled on =poo-flow/modules/sandbox=):
         - =Server.delimited-control= (=+preemption +tool-park +epistemic-fork +crash-recovery +entropy-prune=, with formal =requires:= edges).
-        - =Server.idwr-mesh= (=+sparse-pager +metal-amx +darwin-governor +epoch-burst=).
+        - =Server.idwr-mesh= (=+sparse-pager +host-simd-fabric +host-os-governor +epoch-burst=).
         - =Server.actor-protocol=, =Server.scheduler-plane=, and =Server.kv-tiering-plane=.
       - Live Apple M2 Pro Benchmarks (=gxi -:p4=, =HARNESS-OK=, =nan=0=, Coordinator =203 MiB=, =delta = 0 MiB=, =0 MB= GPU):
         - Real OS =SIGKILL= (=kill -9 75453=) Worker Crash Self-Healing: one-shot delimited continuation captured suspended stack, respawned fresh Worker OS PID (=75606=, =recovery_ms=8.45 s= including full =OpenJev-4B= Metal GPU cold boot), retried seamlessly, and resumed =(k recovered)= (=resumed_toks=8=, =resumed_ok=1=).

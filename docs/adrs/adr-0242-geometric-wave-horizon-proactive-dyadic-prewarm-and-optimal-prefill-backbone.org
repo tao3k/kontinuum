@@ -75,7 +75,7 @@ C/FFI, zero =Any=, and zero legacy shims:
    =dyadic-prewarm-bump-policy-rev!=, =dyadic-prewarm-close!=) with lock-free
    warm fast-path, policy-revision fencing, exact-once close, fail-closed
    post-close gating, and strictly zero GPU compute waves. Wire
-   =gpu-prog-prewarm-dyadic-waves!= (=runtime/decode/metal-wave-actuator.ss=)
+   =gpu-prog-prewarm-dyadic-waves!= (=runtime/decode/device-wave-actuator.ss=)
    into =open-metal-graph-span-handle!= (=metal-graph-span-bridge.ss=) to
    pre-compile all canonical dyadic prefill/decode/tree tape templates and
    recurrent replay PSOs once at handle open.

@@ -334,10 +334,12 @@
                         (%str-sfx? "-live.ss" base))
                 (set! leaks (cons (string-append "REDUNDANT_LIVE_PROD_FILENAME: " rel) leaks)))))))
       '("server" "runtime"))
-    ;; 11. Portable plane sovereignty (`REQ-DELC-63/65`):
+    ;; 11. Portable plane sovereignty (`REQ-DELC-63/65/68`):
     ;;     - `server/http-plane/` MUST NOT import vendor/model-specific `models/qwen/` directly.
-    ;;     - `runtime/decode/features/` and `runtime/residency/features/` MUST NOT carry vendor filenames.
-    ;;     - `runtime/residency*` MUST NOT hardcode Apple M2 Pro `36864` MiB step cliffs.
+    ;;     - Portable `runtime/{decode,emmu,residency,inference-engine,evolution}` and
+    ;;       `server/idwr-mesh/features` MUST NOT carry vendor-locked filenames (outside `platforms/`).
+    ;;     - `runtime/residency*` MUST NOT hardcode `36864` or `24576` wave-cap step cliffs.
+    ;;     - `dev/proofs/`, `dev/sysml/`, `t/integration/server/fixtures/` MUST NOT carry `zero-legacy` filenames.
     (%for-each-ss (string-append srcdir "/server/http-plane") "server/http-plane"
       (lambda (full rel)
         (call-with-input-file full
@@ -354,12 +356,14 @@
         (%for-each-ss (string-append srcdir "/" sub) sub
           (lambda (_full rel)
             (let ((lc (string-downcase rel)))
-              (for-each
-                (lambda (vendor)
-                  (when (%sub-contains? lc vendor)
-                    (set! leaks (cons (string-append "VENDOR_LOCKED_FEATURE_FILENAME: " rel) leaks))))
-                '("metal" "cuda" "rocm" "vulkan" "ascend"))))))
-      '("runtime/decode/features" "runtime/residency/features"))
+              (unless (%sub-contains? lc "/platforms/")
+                (for-each
+                  (lambda (vendor)
+                    (when (%sub-contains? lc vendor)
+                      (set! leaks (cons (string-append "VENDOR_LOCKED_PORTABLE_FILENAME: " rel) leaks))))
+                  '("metal" "cuda" "rocm" "vulkan" "ascend" "darwin")))))))
+      '("runtime/decode" "runtime/emmu" "runtime/residency" "runtime/inference-engine" "runtime/evolution"
+        "server/idwr-mesh/features"))
     (for-each
       (lambda (sub)
         (%for-each-ss (string-append srcdir "/" sub) sub
@@ -370,10 +374,30 @@
                   (let ((ln (read-line p)))
                     (unless (eof-object? ln)
                       (let ((cl (%strip-comment ln)))
-                        (when (%sub-contains? cl "36864")
-                          (set! leaks (cons (string-append "HARDWARE_MAGIC_STEP_36864: " rel ":" (number->string line-no)) leaks))))
+                        (when (or (%sub-contains? cl "36864")
+                                  (and (%sub-contains? rel "adaptive-circuit-breaker.ss")
+                                       (%sub-contains? cl "24576")))
+                          (set! leaks (cons (string-append "HARDWARE_MAGIC_STEP_CLIFF: " rel ":" (number->string line-no)) leaks))))
                       (lp (+ line-no 1))))))))))
       '("runtime/residency" "runtime/residency-guard"))
+    (letrec ((scan-debt
+              (lambda (dir rel-prefix)
+                (when (and (file-exists? dir) (eq? (file-type dir) 'directory))
+                  (for-each
+                    (lambda (ent)
+                      (let* ((full (string-append dir "/" ent))
+                             (rel  (string-append rel-prefix "/" ent))
+                             (lc   (string-downcase ent)))
+                        (when (or (%sub-contains? lc "zero-legacy")
+                                  (%sub-contains? lc "zero_legacy")
+                                  (%sub-contains? lc "zerolegacy"))
+                          (set! leaks (cons (string-append "REDUNDANT_ZERO_LEGACY_FILENAME: " rel) leaks)))
+                        (when (eq? (file-type full) 'directory)
+                          (scan-debt full rel))))
+                    (directory-files dir))))))
+      (scan-debt (string-append srcdir "/dev/proofs") "dev/proofs")
+      (scan-debt (string-append srcdir "/dev/sysml") "dev/sysml")
+      (scan-debt (string-append srcdir "/t/integration/server/fixtures") "t/integration/server/fixtures"))
     (unless (null? leaks)
       (error "BUILD CONTRACT VIOLATION: Positive C-Actuator Allowlist breached!"
              (reverse leaks))))

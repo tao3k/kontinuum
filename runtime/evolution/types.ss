@@ -7,7 +7,7 @@
 (import (only-in :clan/poo/object .cc)
         (only-in :clan/poo/type define-type Type. Function. Record Bool String Symbol List)
         (only-in :clan/poo/number Integer)
-        (only-in "metal-eval-bridge.ss" evolution-engine?))
+        (only-in "device-eval-bridge.ss" evolution-engine?))
 
 (export EvolutionEngineType
         EvolutionHashType

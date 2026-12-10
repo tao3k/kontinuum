@@ -52,10 +52,10 @@ legacy compatibility shims):
 ** Verification
 
 - **Gate 1 (Formal)**:
-  - Lean 4: =dev/proofs/lean/ZeroLegacyPosixBranchStealAndSubEightHundredFfiSafety.lean=
+  - Lean 4: =dev/proofs/lean/PosixBranchStealAndSubEightHundredFfiSafety.lean=
     (standalone zero-import, =-DwarningAsError=true=, =0 sorry=, =0= ASCII digits in code).
   - Strict SysML v2 (55th session package):
-    =dev/sysml/compiler/structural-context/zero-legacy-posix-branch-steal-sub800-ffi-protocols.sysml=
+    =dev/sysml/compiler/structural-context/posix-branch-steal-sub800-ffi-protocols.sysml=
     (=KontinuumZeroLegacyPosixBranchStealSub800FfiProtocols::Audit() = true=, =0= errors).
 - **Gate 2 (Real Apple M2 Pro)**:
   - Clean =libkontinuum_substrate.dylib= rebuild (without the 4 deleted =.c= files) +

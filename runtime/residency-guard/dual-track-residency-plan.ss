@@ -95,7 +95,8 @@
                                         (effective-floor-mib : :fixnum := 5120))
   => floor-model-spec
   (let* ((full-mib   (fxmax 64 disk-or-mmap-mib))
-         (scratch    (fxmax 128 arena-and-ssm-mib))
+         (min-scr    (fxmin 128 (fxmax 32 (fxquotient (fxmax 64 effective-floor-mib) 64))))
+         (scratch    (fxmax min-scr arena-and-ssm-mib))
          (has-cold?  (and (fx> n-layers 0) (fx> rolling-cold-layers 0) (fx< rolling-cold-layers n-layers)))
          (cold-pct   (if has-cold?
                        (fxmax 10 (fxmin 70 (quotient (* rolling-cold-layers 100) n-layers)))
@@ -120,9 +121,11 @@
          (spine-pct (.@ DualTrackResidencyPlanner. default-aux-spine-pct))
          (spine-mib (fxmax 64 (quotient (* full-mib spine-pct) 100)))
          (slice-mib (fxmax 0 (fx- full-mib spine-mib)))
-         (gdn-mib   (fxmax 64 (fx+ (fx* (fxmax 4 gdn-slots) 12)
+         (gdn-mib   (fxmax 32 (fx+ (fx* (fxmax 4 gdn-slots) 12)
                                    (quotient (fxmax 512 max-seq) 64))))
-         (scratch   (fxmax (.@ DualTrackResidencyPlanner. min-aux-scratch-mib) gdn-mib)))
+         (min-scr   (fxmin (.@ DualTrackResidencyPlanner. min-aux-scratch-mib)
+                           (fxmax 32 (fxquotient full-mib 8))))
+         (scratch   (fxmax min-scr gdn-mib)))
     (make-floor-model-spec model-id 'aux-decision spine-mib slice-mib scratch full-mib)))
 
 ;; Construct a single-authority `MemoryFloorGovernor` directly from live OS host RAM telemetry.

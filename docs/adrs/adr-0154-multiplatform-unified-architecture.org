@@ -108,7 +108,7 @@ Fields: =name=, =backend-id=, =device-class=, =memory-topology=, =kernel-emitter
 
 ** REQ-MPLAT-3: Backend-Agnostic =WaveActuator.= POO Protocol & Zero-Metal Runtime Core
 - =runtime/decode/platform-profile.ss= defines =WaveActuator.= POO base prototype + backend-tagged ticket validation (=ticket-matches-actuator?=) + fail-closed =0-ULP= dispatch guard.
-- =runtime/decode/metal-wave-actuator.ss= isolates the Metal FFI binding (=:tao3k/kontinuum/csrc/ffi-mtl-graph=) behind =make-metal-wave-actuator=.
+- =runtime/decode/device-wave-actuator.ss= isolates the Metal FFI binding (=:tao3k/kontinuum/csrc/ffi-mtl-graph=) behind =make-metal-wave-actuator=.
 - =runtime/decode/continuation-batch.ss= exposes generic =make-continuation-forward-fn= accepting *any* =WaveActuator.= + =AcceleratorProfileContract= (inserting async DMA staging/fence when =dma-h2d-us > 0= and enforcing =zero-ulp-qualified?= fail-closed), keeping =make-metal-continuation-forward-fn= strictly as a thin compatibility wrapper.
 - =runtime/decode/engine.ss= exposes generic =make-actuator-decode-backend= accepting *any* =WaveActuator.= POO object, with =make-metal-graph-decode-backend= delegating directly to it.
 - =runtime/decode/roofline.ss= derives effective bandwidth, ridge batch, and async DMA overlap latency from =AcceleratorProfileContract= (no hardcoded M2 Pro =165.0 GB/s= assumption).

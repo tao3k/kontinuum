@@ -23,18 +23,18 @@
         ./fixtures/adversarial-closure/cases/residency-low-memory-substrate
         ./fixtures/adversarial-closure/cases/mixed-precision-moe-and-cross-plane-arbitrage
         ./fixtures/adversarial-closure/cases/hybrid-offload-bitplane-and-hadamard-subbit
-        ./fixtures/adversarial-closure/cases/live-hotpath-low-memory-closure
+        ./fixtures/adversarial-closure/cases/hotpath-low-memory-closure
         ./fixtures/adversarial-closure/cases/active-dram-fabric
         ./fixtures/adversarial-closure/cases/compositional-shadow-dram
         ./fixtures/adversarial-closure/cases/metal-shadow-anchor-convergence
         ./fixtures/adversarial-closure/cases/dual-track-serving-closure
         ./fixtures/adversarial-closure/cases/serving-convergence-closure
-        ./fixtures/adversarial-closure/cases/post-bandwidth-zero-legacy
-        ./fixtures/adversarial-closure/cases/wave-horizon-zero-legacy
-        ./fixtures/adversarial-closure/cases/dispatch-residency-zero-legacy
-        ./fixtures/adversarial-closure/cases/slice-residency-zero-legacy
-        ./fixtures/adversarial-closure/cases/vm-residency-zero-legacy
-        ./fixtures/adversarial-closure/cases/fabric-residency-zero-legacy
+        ./fixtures/adversarial-closure/cases/post-bandwidth-governance
+        ./fixtures/adversarial-closure/cases/wave-horizon-governor
+        ./fixtures/adversarial-closure/cases/dispatch-residency-governor
+        ./fixtures/adversarial-closure/cases/slice-residency-governor
+        ./fixtures/adversarial-closure/cases/vm-residency-governor
+        ./fixtures/adversarial-closure/cases/fabric-residency-governor
         ./fixtures/adversarial-closure/cases/mesh-residency-governor
         ./fixtures/adversarial-closure/cases/execution-residency-governor)
 
@@ -71,8 +71,8 @@
           mixed-precision-moe-and-cross-plane-arbitrage-test)
     (cons 'hybrid-offload-bitplane-and-hadamard-subbit-test
           hybrid-offload-bitplane-and-hadamard-subbit-test)
-    (cons 'live-hotpath-low-memory-closure-test
-          live-hotpath-low-memory-closure-test)
+    (cons 'hotpath-low-memory-closure-test
+          hotpath-low-memory-closure-test)
     (cons 'active-dram-fabric-test
           active-dram-fabric-test)
     (cons 'compositional-shadow-dram-test
@@ -83,18 +83,18 @@
           dual-track-serving-closure-test)
     (cons 'serving-convergence-closure-test
           serving-convergence-closure-test)
-    (cons 'post-bandwidth-zero-legacy-test
-          post-bandwidth-zero-legacy-test)
-    (cons 'wave-horizon-zero-legacy-test
-          wave-horizon-zero-legacy-test)
-    (cons 'dispatch-residency-zero-legacy-test
-          dispatch-residency-zero-legacy-test)
-    (cons 'slice-residency-zero-legacy-test
-          slice-residency-zero-legacy-test)
-    (cons 'vm-residency-zero-legacy-test
-          vm-residency-zero-legacy-test)
-    (cons 'fabric-residency-zero-legacy-test
-          fabric-residency-zero-legacy-test)
+    (cons 'post-bandwidth-governance-test
+          post-bandwidth-governance-test)
+    (cons 'wave-horizon-governor-test
+          wave-horizon-governor-test)
+    (cons 'dispatch-residency-governor-test
+          dispatch-residency-governor-test)
+    (cons 'slice-residency-governor-test
+          slice-residency-governor-test)
+    (cons 'vm-residency-governor-test
+          vm-residency-governor-test)
+    (cons 'fabric-residency-governor-test
+          fabric-residency-governor-test)
     (cons 'mesh-residency-governor-test
           mesh-residency-governor-test)
     (cons 'execution-residency-governor-test

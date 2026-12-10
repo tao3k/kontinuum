@@ -32,7 +32,7 @@ recurrent snapshotting:
    (=23, 15, 56, 44, 7=) and 10.6 ms warm re-encodes.
 2. *Triple Unshared Tape-Encoder Duplication*: =models/mtl-graph/dsl.ss=,
    =server/http-plane/metal-graph-span-bridge.ss=, and
-   =runtime/decode/metal-wave-actuator.ss= each constructed an independent
+   =runtime/decode/device-wave-actuator.ss= each constructed an independent
    =graph-tape-encoder= over the same =gpu-program=, tripling cold PSO and
    tape-cache misses across prefill, continuation append, and decode.
 3. *Half-Capacity Prefill Chunk Clamp*: =model-session-forward-hidden!=,

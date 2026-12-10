@@ -127,7 +127,7 @@
       +async-overlap
       +merkle-hybrid
       +spec-tree-verify
-      +metal-async-ffn
+      +device-async-ffn
       +batched-tree-emmu
       +vpt-megawave
       +tiered-pyramid-ring
@@ -256,8 +256,8 @@
       +http-sse)
     (idwr-mesh
       +sparse-pager
-      +metal-amx
-      +darwin-governor
+      +host-simd-fabric
+      +host-os-governor
       +epoch-burst
       +gguf-tokenizer)
     (actor-protocol)

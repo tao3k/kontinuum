@@ -25,7 +25,7 @@
                  exec-residency-live-decode-wave-admit? exec-residency-live-decode-gamma)
         "types.ss"
         "platform-profile.ss"
-        "metal-wave-actuator.ss"
+        "device-wave-actuator.ss"
         "causal-spec.ss"
         "continuation-batch.ss"
         "shadow-draft-mtp-driver.ss")

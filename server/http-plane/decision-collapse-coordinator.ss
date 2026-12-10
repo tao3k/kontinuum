@@ -27,6 +27,9 @@
         :tao3k/kontinuum/std/algorithms/proof-carrying-skill-cartridge
         :tao3k/kontinuum/reasoning/temporal-causality/decision-head
         :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/http-plane/features/decision-stream/types
+        :tao3k/kontinuum/server/http-plane/features/decision-stream/objects
+        :tao3k/kontinuum/server/http-plane/features/escalation-stream/objects
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
         :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge)
 
@@ -36,6 +39,7 @@
   decision-collapse-detach-bridge-observer!
   decision-collapse-build-escalation-wire
   decision-collapse-run-l2-escalation-locked!
+  decision-collapse-run-l2-escalation-sliced!
   decision-collapse-persist-l0-packstore!
   decision-collapse-hydrate-l0-packstore!
   decision-collapse-attach-cartridge-bank!
@@ -168,6 +172,84 @@
           (let ((full-text (apply string-append (reverse parts)))
                 (dt-ms     (* (- (now-s) t0) 1000.0)))
             (values full-text ptoks saved-toks n-gen dt-ms)))))))
+
+;; REQ-DELC-66: Off-lock sliced L2 autoregressive escalation.
+;; Acquires the caller's runtime lock ONLY for prefill and bounded compute slices
+;; (`<= 4` tokens), releasing the lock BEFORE every SSE socket write and yield.
+;; Returns `(values full-text prompt-toks saved-toks n-gen decode-ms)`.
+(def (decision-collapse-run-l2-escalation-sliced! (with-compute-lock-fn : :procedure)
+                                                  (live-sess-fn : :procedure)
+                                                  pcache
+                                                  (state-a : :t)
+                                                  (question : :string)
+                                                  (options : :list)
+                                                  (top-opt : :string)
+                                                  (top-prob : :flonum)
+                                                  (world-epoch : :fixnum)
+                                                  (policy-epoch : :fixnum)
+                                                  (enable-thinking? : :boolean)
+                                                  (max-toks : :fixnum)
+                                                  (custom-prompt #f)
+                                                  (writer #f)
+                                                  (req-id : :string := "")
+                                                  (model-name : :string := "")
+                                                  (is-chat? : :boolean := #t))
+  (let* ((t0     (now-s))
+         (wire   (decision-collapse-build-escalation-wire
+                   state-a question options top-opt top-prob custom-prompt))
+         (lim    (fxmax 1 (fxmin 512 max-toks)))
+         (out-u8 (make-u8vector 256 0))
+         (meta4  (make-u32vector 4 0))
+         (parts  '())
+         (n-gen  0))
+    (let-values (((m19-step! m19-flush! _m19-st)
+                  (make-sse-m19-deecho-filter (not enable-thinking?))))
+      (let-values (((ptoks saved-toks _steps _ch)
+                    (execute-off-lock-l2-escalation!
+                      with-compute-lock-fn
+                      (lambda ()
+                        (let ((sess (live-sess-fn)))
+                          (if (not sess)
+                            (values 0 0 0)
+                            (let-values (((pt sv)
+                                          (if (decision-head-prefix-cache? pcache)
+                                            (decision-head-prefix-cache-continue-chat!
+                                              pcache wire enable-thinking? world-epoch policy-epoch)
+                                            (values (model-session-begin-chat-ex! sess wire enable-thinking?) 0))))
+                              (values pt sv lim)))))
+                      (lambda (channel cur-step slice-lim)
+                        (let ((sess (live-sess-fn)))
+                          (if (not sess)
+                            (values #f #f 0)
+                            (let lp ((k 0) (cont? #t))
+                              (if (or (not cont?) (fx>= k slice-lim))
+                                (values cont? #f k)
+                                (let ((plen (model-session-next-piece! sess 0.0 (fx+ 200 (fx+ cur-step k)) out-u8 meta4)))
+                                  (if (and (fx>= plen 0) (fx= (u32vector-ref meta4 1) 0))
+                                    (let* ((raw-s (if (fx> plen 0) (utf8->string (subu8vector out-u8 0 plen)) ""))
+                                           (clean (m19-step! raw-s)))
+                                      (set! n-gen (fx+ n-gen 1))
+                                      (when (fx> (string-length clean) 0)
+                                        (set! parts (cons clean parts))
+                                        (decoupled-sse-enqueue-chunk! channel 'delta clean))
+                                      (lp (fx+ k 1) #t))
+                                    (lp k #f))))))))
+                      (lambda (chunk)
+                        (let ((kind (decoupled-sse-chunk-kind chunk))
+                              (pay  (decoupled-sse-chunk-payload chunk)))
+                          (cond
+                            ((and (eq? kind 'delta) (string? pay))
+                             (when writer
+                               (write-sse-chunk! writer req-id pay model-name 0 is-chat?)))
+                            ((eq? kind 'done)
+                             (let ((tail (m19-flush!)))
+                               (when (fx> (string-length tail) 0)
+                                 (set! parts (cons tail parts))
+                                 (when writer
+                                   (write-sse-chunk! writer req-id tail model-name 0 is-chat?)))))))))))
+        (let ((full-text (apply string-append (reverse parts)))
+              (dt-ms     (* (- (now-s) t0) 1000.0)))
+          (values full-text ptoks saved-toks n-gen dt-ms))))))
 
 ;; 4. Durable Cold-Start A/B PackStore Persist & Hydrate Wrappers (`REQ-UDEP-3`).
 (def (decision-collapse-persist-l0-packstore! (store-dir : :string)

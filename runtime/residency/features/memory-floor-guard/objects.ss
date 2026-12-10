@@ -25,6 +25,7 @@
   scale-invariant-working-set-cap-mib
   scale-invariant-watermarks-mib
   scale-invariant-aux-scratch-mib
+  scale-invariant-wave-caps
   select-memory-floor-policy-for-platform
   MemoryFloorGuardExports
   EnableMemoryFloorGuard)
@@ -71,6 +72,19 @@
                                  (fxquotient (fxmax 512 max-seq) 64)))))
     (fxmax min-scr gdn-mib)))
 
+;; Scale-invariant continuous hardware wave caps (`REQ-DELC-68`):
+;;   - `holes(H, P) = max(2, min(max(1, P), clamp(2 + floor(H / 4096), 2, 64)))`
+;;   - `gamma(H, ewma, base) = thermal-backoff(clamp(3 + floor(H / 1024), 3, 63))`
+;; Smooth, monotonic, Lipschitz-bounded (`<= 1` per GiB/4GiB), ZERO 24 GiB cliff.
+(def (scale-invariant-wave-caps (total-ram-mib : :fixnum)
+                                (pcores : :fixnum)
+                                (display-hz : :fixnum := 60)
+                                (ewma-wave-us : :fixnum := 0)
+                                (unified? : :boolean := #t)
+                                (baseline-wave-us : :fixnum := 0))
+  (adaptive-derive-hardware-wave-caps
+    total-ram-mib pcores display-hz ewma-wave-us unified? baseline-wave-us))
+
 (def (select-memory-floor-policy-for-platform (total-ram-mib : :fixnum)
                                               (unified? : :boolean := #t))
   (cond
@@ -89,6 +103,7 @@
       (working-set-cap-mib := scale-invariant-working-set-cap-mib)
       (watermarks-mib := scale-invariant-watermarks-mib)
       (aux-scratch-mib := scale-invariant-aux-scratch-mib)
+      (wave-caps := scale-invariant-wave-caps)
       (select-policy := select-memory-floor-policy-for-platform)
       (make-governor := make-memory-floor-governor)
       (make-host-probed-governor := make-host-probed-memory-floor-governor)

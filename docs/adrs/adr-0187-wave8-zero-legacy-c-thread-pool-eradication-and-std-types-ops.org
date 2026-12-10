@@ -59,9 +59,9 @@ across =std/algorithms/=, =runtime/=, and =server/=.
      and enforce zero =csrc/ffi*= imports across all of =std/=.
 
 ** Verification
-- *Lean 4*: =dev/proofs/lean/ZeroLegacyThreadPoolAndStdOpsSafety.lean= (28 theorems,
+- *Lean 4*: =dev/proofs/lean/ThreadPoolAndStdOpsSafety.lean= (28 theorems,
   =-DwarningAsError=true=, zero =sorry=, zero digit identifiers).
-- *SysML v2 (#60th)*: =dev/sysml/compiler/structural-context/zero-legacy-thread-pool-and-std-ops-protocols.sysml=
+- *SysML v2 (#60th)*: =dev/sysml/compiler/structural-context/thread-pool-and-std-ops-protocols.sysml=
   (=sysml -validate -strict=, =0 errors=, =Audit() = true=, 5 witnesses).
 - *Native Dylib & Boundary*: =EXCISED_DYLIB_SYMBOLS=0=, =OTOOL_CRYPTO_SSL_HITS=0=,
   =EXACT_CKONT_FFI_TOTAL=539=, =UNIQUE=539=, =DUPLICATES=0=, =PURE_PREFIX_FILES=0=.

@@ -14,8 +14,9 @@
         :std/interface
         :std/net/http/server
         :std/sync/atomic
-        :std/sync/mutex-guard
         (only-in :clan/poo/object .def .@)
+        :tao3k/kontinuum/server/http-plane/features/escalation-stream/types
+        :tao3k/kontinuum/server/http-plane/features/escalation-stream/objects
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops +fnv32-offset+ fnv32-string)
         :tao3k/kontinuum/std/cache/objects
         :tao3k/kontinuum/std/telemetry/objects
@@ -54,6 +55,8 @@
   serve-openai-span-turn-actor! try-serve-openai-span-fast-path! try-serve-openai-zero-gpu-under-pressure!
   default-http-mcone-hole-supervisor reset-default-http-mcone-hole-supervisor!
   compile-mcone-hole-dag-from-openai serve-openai-mcone-turn-actor!
+  default-http-fastweight-supervisor reset-default-http-fastweight-supervisor!
+  serve-openai-fastweight-turn-actor!
   default-http-wave-f-supervisor reset-default-http-wave-f-supervisor!
   serve-openai-wave-f-turn-actor! try-match-openai-symbolic-fastweight
   ensure-http-live-convergence-armed! default-http-live-convergence-supervisor
@@ -64,9 +67,10 @@
 ;; 1. Zero-Alloc `LiveSseSpanEmitter` Implementing `SpanEmitterIface`
 ;; ============================================================================
 
+;; REQ-DELC-66: Wait-free CAS-drained SSE span emitter (ZERO `write-mu` mutex!).
 (defstruct live-sse-span-emitter
   ((writer         : BufferedWriter)
-   (write-mu       : :mutex)          ;; RT-57b: serializes BufferedWriter & post-DONE fence
+   (span-drain     : lock-free-span-drain)
    (encoder        : :t)              ;; `LiveSseEncoderIface`
    (wire-ring      : still-wire-ring)
    (choice-idx     : :fixnum)
@@ -81,7 +85,12 @@
                                (fallback-fn : :procedure)
                                (watermark-delta : :fixnum := 0)) => :fixnum
   (using (em e :- live-sse-span-emitter)
-    (:- (with-owned-mutex-wait em.write-mu
+    (if (not (fx= (atomic-fxbox-ref em.done-b (memory-order acquire)) 0))
+      0
+      (lock-free-span-drain-submit!
+        em.span-drain
+        'delta
+        (lambda ()
           (if (not (fx= (atomic-fxbox-ref em.done-b (memory-order acquire)) 0))
             0
             (with-commit-barrier 'sse-wire-flush
@@ -112,8 +121,7 @@
                     (atomic-fxbox-fetch-add! em.frames-b 1 (memory-order relaxed))
                     (when (fx> watermark-delta 0)
                       (atomic-fxbox-fetch-add! em.flushed-toks-b watermark-delta (memory-order release))))
-                  nb)))))
-        :fixnum)))
+                  nb)))))))))
 
 (def (%live-sse-emit-delta! (self : live-sse-span-emitter)
                             (req-id : :string)
@@ -140,7 +148,12 @@
                            (model-name : :string)
                            tcalls meta usage) => :fixnum
   (using (e self :- live-sse-span-emitter)
-    (:- (with-owned-mutex-wait e.write-mu
+    (if (not (fx= (atomic-fxbox-ref e.done-b (memory-order acquire)) 0))
+      0
+      (lock-free-span-drain-submit!
+        e.span-drain
+        'tool
+        (lambda ()
           (if (not (fx= (atomic-fxbox-ref e.done-b (memory-order acquire)) 0))
             0
             (with-commit-barrier 'sse-wire-flush
@@ -148,8 +161,7 @@
                 (write-sse-tool-call-deltas! e.writer req-id model-name tcalls meta usage e.choice-idx)
                 (atomic-fxbox-fetch-add! e.frames-b 1 (memory-order relaxed))
                 (atomic-fxbox-fetch-add! e.flushed-toks-b 1 (memory-order release))
-                1))))
-        :fixnum)))
+                1))))))))
 
 (def (%live-sse-emit-final! (self : live-sse-span-emitter)
                             (req-id : :string)
@@ -168,7 +180,12 @@
                 (le.encode-meta-simple-into! sbuf 0 is-chat? req-id ts model-name e.choice-idx rstr)))
             (lambda () (encode-live-sse-meta-simple-u8 is-chat? req-id ts model-name e.choice-idx rstr))
             0))
-        (:- (with-owned-mutex-wait e.write-mu
+        (if (not (fx= (atomic-fxbox-ref e.done-b (memory-order acquire)) 0))
+          0
+          (lock-free-span-drain-submit!
+            e.span-drain
+            'final
+            (lambda ()
               (if (not (fx= (atomic-fxbox-ref e.done-b (memory-order acquire)) 0))
                 0
                 (with-commit-barrier 'sse-wire-flush
@@ -176,25 +193,25 @@
                     (write-sse-meta-chunk! e.writer req-id (if (symbol? reason) reason 'stop)
                                            meta model-name usage e.choice-idx is-chat?)
                     (atomic-fxbox-fetch-add! e.frames-b 1 (memory-order relaxed))
-                    1))))
-            :fixnum)))))
+                    1))))))))))
 
 (def (%live-sse-emit-done! (self : live-sse-span-emitter)) => :fixnum
   (using (e self :- live-sse-span-emitter)
-    (:- (with-owned-mutex-wait e.write-mu
-          (if (fx= (atomic-fxbox-swap! e.done-b 1 (memory-order acquire-release)) 0)
-            (with-commit-barrier 'sse-wire-flush
-              (lambda ()
-                (let* ((enc (:- e.encoder LiveSseEncoderIface))
-                       (db  (using (le enc :- LiveSseEncoderIface) (le.done-bytes)))
-                       (dn  (u8vector-length db)))
-                  (BufferedWriter-write e.writer db 0 dn)
-                  (BufferedWriter-flush e.writer)
-                  (atomic-fxbox-fetch-add! e.bytes-b dn (memory-order relaxed))
-                  (atomic-fxbox-fetch-add! e.frames-b 1 (memory-order relaxed))
-                  dn)))
-            0))
-        :fixnum)))
+    (lock-free-span-drain-finish!
+      e.span-drain
+      (lambda ()
+        (if (fx= (atomic-fxbox-swap! e.done-b 1 (memory-order acquire-release)) 0)
+          (with-commit-barrier 'sse-wire-flush
+            (lambda ()
+              (let* ((enc (:- e.encoder LiveSseEncoderIface))
+                     (db  (using (le enc :- LiveSseEncoderIface) (le.done-bytes)))
+                     (dn  (u8vector-length db)))
+                (BufferedWriter-write e.writer db 0 dn)
+                (BufferedWriter-flush e.writer)
+                (atomic-fxbox-fetch-add! e.bytes-b dn (memory-order relaxed))
+                (atomic-fxbox-fetch-add! e.frames-b 1 (memory-order relaxed))
+                dn)))
+          0)))))
 
 (implement SpanEmitterIface live-sse-span-emitter
   (emit-delta!      %live-sse-emit-delta!)
@@ -207,7 +224,7 @@
                                        (encoder default-live-sse-encoder)
                                        (wire-ring default-live-sse-wire-ring))
   (let ((raw (make-live-sse-span-emitter
-               writer (make-mutex 'live-sse-span-emitter) encoder wire-ring choice-idx
+               writer (create-lock-free-span-drain 4096) encoder wire-ring choice-idx
                (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
     (values (SpanEmitterIface raw) raw)))
@@ -448,39 +465,37 @@
 ;; 4. Supervised HTTP Span-First Actor Kernel Singleton & Fast-Path Entrypoint
 ;; ============================================================================
 
-;; RT-137: ARM64 acquire/release atomic-box double-checked supervisor singletons
-;; eliminating weak-memory torn-field publication across all 4 HTTP supervisors.
-(def (%ensure-atomic-sup! ab mu live? start-fn)
+;; REQ-DELC-66: Lock-free CAS atomic-box supervisor singletons (ZERO mutexes!).
+(def (%ensure-atomic-sup! ab live? start-fn stop-fn)
   (let ((cur (atomic-box-ref ab (memory-order acquire))))
     (if (live? cur)
       cur
-      (with-owned-mutex-wait mu
-        (let ((again (atomic-box-ref ab (memory-order acquire))))
-          (if (live? again)
-            again
-            (let ((fresh (start-fn)))
-              (atomic-box-set! ab fresh (memory-order release))
-              fresh)))))))
+      (let ((fresh (start-fn)))
+        (let ((prev (atomic-box-compare-and-swap! ab cur fresh (memory-order acquire-release))))
+          (if (eq? prev cur)
+            fresh
+            (begin
+              (stop-fn fresh)
+              (if (live? prev) prev (%ensure-atomic-sup! ab live? start-fn stop-fn)))))))))
 
-(def (%reset-atomic-sup! ab mu pred? stop-fn (pre-clear-locked-fn #f)) => :void
-  (let ((old (with-owned-mutex-wait mu
-               (when pre-clear-locked-fn (pre-clear-locked-fn))
-               (atomic-box-swap! ab #f (memory-order acquire-release)))))
+(def (%reset-atomic-sup! ab pred? stop-fn (pre-clear-fn #f)) => :void
+  (when pre-clear-fn (pre-clear-fn))
+  (let ((old (atomic-box-swap! ab #f (memory-order acquire-release))))
     (when (pred? old) (stop-fn old)))
   (void))
 
-(def %http-span-sup-mu (make-mutex 'http-span-kernel-supervisor))
-(def %http-span-sup    (make-atomic-box #f))
+(def %http-span-sup (make-atomic-box #f))
 
 (def (default-http-span-kernel-supervisor) => span-kernel-supervisor
   (:- (%ensure-atomic-sup!
-        %http-span-sup %http-span-sup-mu
+        %http-span-sup
         (lambda (x) (and (span-kernel-supervisor? x) (not (span-kernel-supervisor-closed? x))))
-        start-span-kernel-supervisor!)
+        start-span-kernel-supervisor!
+        stop-span-kernel-supervisor!)
       span-kernel-supervisor))
 
 (def (reset-default-http-span-kernel-supervisor!) => :void
-  (%reset-atomic-sup! %http-span-sup %http-span-sup-mu span-kernel-supervisor? stop-span-kernel-supervisor!))
+  (%reset-atomic-sup! %http-span-sup span-kernel-supervisor? stop-span-kernel-supervisor!))
 (def (serve-openai-span-turn-actor! (sup : span-kernel-supervisor) (treq : span-turn-request)) => span-turn-receipt
   (serve-span-turn-via-actor! sup treq))
 
@@ -669,18 +684,18 @@
 ;; 5. Supervised HTTP Space-Like M-Cone Hole-Filling Actor Entrypoint
 ;; ============================================================================
 
-(def %http-mcone-sup-mu (make-mutex 'http-mcone-hole-supervisor))
-(def %http-mcone-sup    (make-atomic-box #f))
+(def %http-mcone-sup (make-atomic-box #f))
 
 (def (default-http-mcone-hole-supervisor) => mcone-hole-supervisor
   (:- (%ensure-atomic-sup!
-        %http-mcone-sup %http-mcone-sup-mu
+        %http-mcone-sup
         (lambda (x) (and (mcone-hole-supervisor? x) (not (mcone-hole-supervisor-closed? x))))
-        start-mcone-hole-supervisor!)
+        start-mcone-hole-supervisor!
+        stop-mcone-hole-supervisor!)
       mcone-hole-supervisor))
 
 (def (reset-default-http-mcone-hole-supervisor!) => :void
-  (%reset-atomic-sup! %http-mcone-sup %http-mcone-sup-mu mcone-hole-supervisor? stop-mcone-hole-supervisor!))
+  (%reset-atomic-sup! %http-mcone-sup mcone-hole-supervisor? stop-mcone-hole-supervisor!))
 
 ;; Compiles an OpenAI request carrying a structured template (or explicit
 ;; `hole_template`) into a space-like `mcone-hole-dag` via CLOS-MOP!
@@ -713,45 +728,49 @@
 ;; 6. Supervised HTTP Progressive Bit-Plane & Online Symbolic Fast-Weights
 ;; ============================================================================
 
-(def %http-wave-f-sup-mu (make-mutex 'http-wave-f-supervisor))
-(def %http-wave-f-sup    (make-atomic-box #f))
+(def %http-fastweight-sup (make-atomic-box #f))
 
-(def (default-http-wave-f-supervisor) => wave-f-kernel-supervisor
+(def (default-http-fastweight-supervisor) => wave-f-kernel-supervisor
   (:- (%ensure-atomic-sup!
-        %http-wave-f-sup %http-wave-f-sup-mu
+        %http-fastweight-sup
         (lambda (x) (and (wave-f-kernel-supervisor? x) (not (wave-f-kernel-supervisor-closed? x))))
-        start-wave-f-kernel-supervisor!)
+        start-wave-f-kernel-supervisor!
+        stop-wave-f-kernel-supervisor!)
       wave-f-kernel-supervisor))
 
-(def (reset-default-http-wave-f-supervisor!) => :void
-  (%reset-atomic-sup! %http-wave-f-sup %http-wave-f-sup-mu wave-f-kernel-supervisor? stop-wave-f-kernel-supervisor!))
+(def (reset-default-http-fastweight-supervisor!) => :void
+  (%reset-atomic-sup! %http-fastweight-sup wave-f-kernel-supervisor? stop-wave-f-kernel-supervisor!))
 
-;; Zero-overhead Lane-A probe: only checks if the HTTP Wave F supervisor is already
-;; initialized, guaranteeing zero thread/actor overhead on cold requests.
+(def default-http-wave-f-supervisor default-http-fastweight-supervisor)
+(def reset-default-http-wave-f-supervisor! reset-default-http-fastweight-supervisor!)
+
+;; Zero-overhead Lane-A probe: only checks if the HTTP fastweight supervisor is
+;; already initialized, guaranteeing zero thread/actor overhead on cold requests.
 (def (try-match-openai-symbolic-fastweight (prompt-str : :string)
                                            (regime-sym : :symbol := 'any))
-  (let ((cur (atomic-box-ref %http-wave-f-sup (memory-order acquire))))
+  (let ((cur (atomic-box-ref %http-fastweight-sup (memory-order acquire))))
     (if (and (wave-f-kernel-supervisor? cur) (not (wave-f-kernel-supervisor-closed? cur)))
       (with-catch (lambda (_e) #f)
         (lambda ()
           (wave-f-supervisor-match-fastweight (:- cur wave-f-kernel-supervisor) prompt-str regime-sym)))
       #f)))
 
-(def (serve-openai-wave-f-turn-actor! (sup : wave-f-kernel-supervisor) (treq : wave-f-turn-request)) => wave-f-turn-receipt
+(def (serve-openai-fastweight-turn-actor! (sup : wave-f-kernel-supervisor) (treq : wave-f-turn-request)) => wave-f-turn-receipt
   (serve-wave-f-turn-via-actor! sup treq))
 
-;; 7. Supervised HTTP 5-Tier Live Convergence Coordinator & Async Lane-B Bridge
-(def %http-live-conv-sup-mu (make-mutex 'http-live-convergence-supervisor))
-(def %http-live-conv-sup    (make-atomic-box #f))
+(def serve-openai-wave-f-turn-actor! serve-openai-fastweight-turn-actor!)
+
+;; 7. Supervised HTTP 5-Tier Convergence Coordinator & Async Lane-B Bridge
+(def %http-live-conv-sup (make-atomic-box #f))
 
 (def (default-http-live-convergence-supervisor) => live-convergence-supervisor
   (:- (%ensure-atomic-sup!
-        %http-live-conv-sup %http-live-conv-sup-mu
+        %http-live-conv-sup
         (lambda (x) (and (live-convergence-supervisor? x) (not (live-convergence-supervisor-closed? x))))
         (lambda ()
           (let* ((br    (default-epistemic-bridge))
                  (sp    (default-http-span-kernel-supervisor))
-                 (wf    (default-http-wave-f-supervisor))
+                 (wf    (default-http-fastweight-supervisor))
                  (fresh (start-live-convergence-supervisor! br sp wf)))
             (register-epistemic-lane-b-observer!
               'http-live-convergence-lane-b
@@ -762,7 +781,8 @@
                          (reg-sym (:- (.@ reg regime-symbol) :symbol)))
                     (live-convergence-observe-completion-async!
                       fresh reg-sym prompt-str final-text cmask s-wep s-pep s-rep)))))
-            fresh)))
+            fresh))
+        stop-live-convergence-supervisor!)
       live-convergence-supervisor))
 
 ;; Lazily arms HTTP 5-tier convergence supervisor on first eligible request.
@@ -773,10 +793,10 @@
       (default-http-live-convergence-supervisor))
     #t))
 
-;; RT-137: Atomically unregister Lane-B observer & swap box inside lock BEFORE off-lock stop.
+;; REQ-DELC-66: Lock-free observer unregister + atomic swap BEFORE off-lock stop.
 (def (reset-default-http-live-convergence-supervisor!) => :void
   (%reset-atomic-sup!
-    %http-live-conv-sup %http-live-conv-sup-mu
+    %http-live-conv-sup
     live-convergence-supervisor? stop-live-convergence-supervisor!
     (lambda () (unregister-epistemic-lane-b-observer! 'http-live-convergence-lane-b))))
 (def (serve-openai-live-convergence-turn! (sup : live-convergence-supervisor)

@@ -8,7 +8,7 @@
         :tao3k/kontinuum/runtime/residency/features/execution-residency/platforms
         :tao3k/kontinuum/runtime/residency/features/execution-residency/governor
         :tao3k/kontinuum/runtime/decode/engine
-        :tao3k/kontinuum/runtime/decode/metal-wave-actuator
+        :tao3k/kontinuum/runtime/decode/device-wave-actuator
         :tao3k/kontinuum/runtime/decode/continuation-batch)
 
 (export DecodeExecutionResidencyExports
