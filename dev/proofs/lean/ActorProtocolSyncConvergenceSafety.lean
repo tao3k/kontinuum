@@ -564,7 +564,7 @@ def actorProtocolConvergedModules : List ModuleSyncAudit :=
   , ⟨"server/actor-protocol/idwr-actor-amb.ss", 0, 0⟩
   , ⟨"server/actor-protocol/idwr-nested-triplane.ss", 0, 0⟩
   , ⟨"server/actor-protocol/idwr-formal-oracles.ss", 0, 0⟩
-  , ⟨"server/actor-protocol/idwr-scheme-emmu-scope.ss", 0, 0⟩
+  , ⟨"runtime/emmu-kv/features/emmu-scope-runtime/scope.ss", 0, 0⟩
   , ⟨"server/actor-protocol/idwr-triplane-tx.ss", 0, 0⟩
   , ⟨"server/actor-protocol/idwr-markov-moe-mesh.ss", 0, 0⟩ ]
 

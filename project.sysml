@@ -525,6 +525,30 @@ package 'Kontinuum' {
         doc /* `runtime/emmu-kv/features/mesh-emmu-cache/` (`types.ss`, `cache.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(emmu-kv +mesh-emmu-cache)` (`UnifiedMeshEmmuCache.`, `MeshEmmuCacheIface`, `EmmuKvMeshEmmuCacheFeatureContract`) is the sole authoritative runtime owner for dual-plane EMMU arena management, split-Merkle session identity, O(1) virtual capability session forking, and tiered content-addressed PackStore recall/compaction with strict `RUNTIME_IMPORTS_SERVER = 0`. Callers import directly from the runtime feature with zero server forwarding shim. */
     }
 
+    requirement <'REQ-DECODE-ELASTIC-WAVEFRONT-MOE-SINGLE-AUTHORITY'> 'singleAuthorityDecodeElasticWavefrontMoeContract' : 'KontinuumInvariant' {
+        doc /* `runtime/decode/features/elastic-wavefront-moe/` (`types.ss`, `moe.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(decode +elastic-wavefront-moe)` (`EpistemicElasticWavefront.`, `ElasticWavefrontMoeIface`, `DecodeElasticWavefrontMoeFeatureContract`) is the sole authoritative runtime owner for epistemic elastic cumulative-mass Top-K wavefront MoE orchestration and cosine similarity drift checks with strict `RUNTIME_IMPORTS_SERVER = 0`. Callers import directly from the runtime feature with zero server forwarding shim. */
+    }
+
+    requirement <'REQ-DECODE-SPINE-MIGRATION-SINGLE-AUTHORITY'> 'singleAuthorityDecodeSpineMigrationContract' : 'KontinuumInvariant' {
+        doc /* `runtime/decode/features/spine-migration/` (`types.ss`, `migration.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(decode +spine-migration)` (`AscentSpineMigrator.`, `SpineMigrationIface`, `DecodeSpineMigrationFeatureContract`) is the sole authoritative runtime owner for stratified Datalog-driven hot-spine migration, disjoint eviction verification, and hysteresis-guarded atomic hot-reload with strict `RUNTIME_IMPORTS_SERVER = 0`. Callers import directly from the runtime feature with zero server forwarding shim. */
+    }
+
+    requirement <'REQ-EMMU-KV-MESH-EMMU-FEEDBACK-SINGLE-AUTHORITY'> 'singleAuthorityEmmuKvMeshEmmuFeedbackContract' : 'KontinuumInvariant' {
+        doc /* `runtime/emmu-kv/features/mesh-emmu-feedback/` (`types.ss`, `feedback.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(emmu-kv +mesh-emmu-feedback)` (`UnifiedMeshEmmuFeedback.`, `MeshEmmuFeedbackIface`, `EmmuKvMeshEmmuFeedbackFeatureContract`) is the sole authoritative runtime owner for closed-loop CEGAR feedback absorption, verifier counterexample DRed rollback, and columnar Super32 interval pruning with strict `RUNTIME_IMPORTS_SERVER = 0`. Callers import directly from the runtime feature with zero server forwarding shim. */
+    }
+
+    requirement <'REQ-EMMU-KV-PACKSTORE-INTEGRITY-GUARD-SINGLE-AUTHORITY'> 'singleAuthorityEmmuKvPackstoreIntegrityGuardContract' : 'KontinuumInvariant' {
+        doc /* `runtime/emmu-kv/features/packstore-integrity-guard/` (`types.ss`, `guard.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(emmu-kv +packstore-integrity-guard)` (`MeshPackstoreIntegrityGuard.`, `PackstoreIntegrityGuardIface`, `EmmuKvPackstoreIntegrityGuardFeatureContract`) is the sole authoritative runtime owner for canonical PackStore manifest sealing, fail-closed strict JSON parsing, cryptographic tamper rejection, and generation-lock verification with strict `RUNTIME_IMPORTS_SERVER = 0`. Callers import directly from the runtime feature with zero server forwarding shim. */
+    }
+
+    requirement <'REQ-EMMU-KV-EMMU-SCOPE-RUNTIME-SINGLE-AUTHORITY'> 'singleAuthorityEmmuKvEmmuScopeRuntimeContract' : 'KontinuumInvariant' {
+        doc /* `runtime/emmu-kv/features/emmu-scope-runtime/` (`types.ss`, `scope.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(emmu-kv +emmu-scope-runtime)` (`EmmuScopeRuntimeIface`, `EmmuKvEmmuScopeRuntimeFeatureContract`) is the sole authoritative runtime owner for pure-Scheme EMMU runtime lifecycle, CoW scope forking, MemTree recall, and PackStore persistence with strict `RUNTIME_IMPORTS_SERVER = 0`. Callers import directly from the runtime feature with zero server forwarding shim. */
+    }
+
+    requirement <'REQ-EMMU-KV-EPISTEMIC-MMU-SINGLE-AUTHORITY'> 'singleAuthorityEmmuKvEpistemicMmuContract' : 'KontinuumInvariant' {
+        doc /* `runtime/emmu-kv/features/epistemic-mmu/` (`types.ss`, `arena.ss`, `frame.ss`, `policy.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(emmu-kv +epistemic-mmu)` (`EpistemicMmuIface`, `EmmuKvEpistemicMmuFeatureContract`) is the sole authoritative runtime owner for unified hybrid EMMU state arenas, columnar Super32 interval pruner and interop frames, and composable POO model memory policies with strict `RUNTIME_IMPORTS_SERVER = 0`. Callers import directly from the runtime feature with zero server forwarding shim. */
+    }
+
     part 'placements' {
         part 'rootSelection' { doc /* init.ss + config.ss + build.ss + gerbil.pkg */ }
         part 'profiles' { doc /* profiles/inference/ (Mount: Profiles) */ }

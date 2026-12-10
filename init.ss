@@ -118,7 +118,9 @@
       +gguf-tokenizer
       +wavefront-runtime
       +spine-lda-wavefront
-      +core-schedulers)
+      +core-schedulers
+      +elastic-wavefront-moe
+      +spine-migration)
     (emmu-kv
       +kv-planner
       +strata-residency
@@ -131,7 +133,11 @@
       +spectral-basis
       +tensor-abi
       +pingpong-lfu
-      +mesh-emmu-cache)
+      +mesh-emmu-cache
+      +mesh-emmu-feedback
+      +packstore-integrity-guard
+      +emmu-scope-runtime
+      +epistemic-mmu)
     (recurrent-state)
     (inference-engine
       +execution-policy)

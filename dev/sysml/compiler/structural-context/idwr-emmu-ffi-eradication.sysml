@@ -7,7 +7,7 @@ package KontinuumIdwrEmmuFfiEradication {
          * Architectural Invariants Proven:
          *   1. ZERO EMMU / Scope / PackStore C FFI (`24 -> 0`): EMMU has zero
          *      native C ecosystem dependency and now runs 100% natively in
-         *      Gerbil/Gambit Scheme (`server/actor-protocol/idwr-scheme-emmu-scope.ss`)
+         *      Gerbil/Gambit Scheme (`runtime/emmu-kv/features/emmu-scope-runtime/scope.ss`)
          *      with `:std/crypto/digest` SHA-256 `h_spine`, CoW scope fork,
          *      tenant-isolated MemTree, and content-addressed PackStore.
          *   2. ZERO redundant `ref-*` / config-wire C FFI (`14 -> 0`), ZERO duplicate

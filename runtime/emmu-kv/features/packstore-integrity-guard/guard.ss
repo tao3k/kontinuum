@@ -2,28 +2,21 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Feature Namespace: Cross-Restart Manifest Cryptographic Tamper/Corruption
-;;; Guard & Tier-3 PackStore Integrity Verification
-;;; (`server/idwr-mesh/packstore-integrity-guard.ss`, `REQ-IDWR-85`,
-;;; 242-Mutant / 32nd Verified IDWR SysML v2 Milestone!).
-;;;   Pure Native EMMU Cache + 100% `:std/encoding/json`:
-;;;     - Deterministic FIPS 180-4 SHA-256 Split-Merkle manifest sealing via
-;;;       `c-kont-emmu-split-merkle` over canonical manifest metadata.
-;;;     - Fail-closed strict JSON parsing & schema/hex structural validation
-;;;       BEFORE mutating any paged session table or EMMU arena slot.
-;;;     - Cryptographic tamper detection (`409 manifest_tamper_detected`),
-;;;       JSON corruption rejection (`409 manifest_corrupt`), and live `.kpack`
-;;;       generational replay guard (`409 pack_generation_mismatch`) with ZERO
-;;;       partial state leakage and ZERO crashes.
+;;; Single-authority Cross-Restart PackStore Manifest Integrity Guard
+;;; (`runtime/emmu-kv/features/packstore-integrity-guard/guard.ss`).
 
-(export MeshPackstoreIntegrityGuard.
+(export (import: "types.ss")
+        make-packstore-integrity-guard-iface
+        MeshPackstoreIntegrityGuard.
         packstore-manifest-canonical-bytes
         packstore-manifest-seal-digest
         packstore-manifest-parse-strict
         packstore-manifest-verify-doc
         packstore-integrity-guard-contract-admitted?)
 
-(import :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
+(import :std/interface
+        "types.ss"
+        :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
         (only-in :clan/poo/object .def)
         :std/encoding/json
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode hex-decode)
@@ -211,7 +204,7 @@
                   (pack-generation . ,doc-gen)
                   (verified-clusters . ,tot-clusters)))))))))))
 
-;; C11 Formal Contract Admission Wrapper (`REQ-IDWR-85` — 242-Mutant / 32nd SysML v2!)
+;; C11 Formal Contract Admission Wrapper (`contract` — verified / SysML v2 contract)
 (def (packstore-integrity-guard-contract-admitted?
       emmu-native planes-disjoint manifest-sealed tamper-409 corrupt-409 gen-409
       partial-leaks crashes auto-reh-ok reh-clusters active-ram-after
@@ -224,3 +217,33 @@
                       self-heal-200 forged-seal-rej cross-leaks disk-reads native-json cli-ok
                       distinct-models reloads aux-ram peak-phys peak-mtl darwin-hr nan-inf)))
     (= (c-kont-idwr-packstore-integrity-guard-admitted v) 1)))
+
+(defstruct packstore-integrity-guard-adapter () final: #t)
+
+(defmethod {canonical-bytes packstore-integrity-guard-adapter}
+  (lambda (_self doc) (packstore-manifest-canonical-bytes doc)))
+
+(defmethod {seal-digest packstore-integrity-guard-adapter}
+  (lambda (_self doc) (packstore-manifest-seal-digest doc)))
+
+(defmethod {parse-strict packstore-integrity-guard-adapter}
+  (lambda (_self raw-str) (packstore-manifest-parse-strict raw-str)))
+
+(defmethod {verify-doc packstore-integrity-guard-adapter}
+  (lambda (_self doc pack-stats-alist) (packstore-manifest-verify-doc doc pack-stats-alist)))
+
+(defmethod {contract-admitted? packstore-integrity-guard-adapter}
+  (lambda (_self emmu-native planes-disjoint manifest-sealed tamper-409 corrupt-409 gen-409
+                 partial-leaks crashes auto-reh-ok reh-clusters active-ram-after
+                 post-recalls post-recall-sys post-ood-after post-early-exits
+                 self-heal-200 forged-seal-rej cross-leaks disk-reads native-json cli-ok
+                 distinct-models reloads aux-ram peak-phys peak-mtl darwin-hr nan-inf)
+    (packstore-integrity-guard-contract-admitted?
+      emmu-native planes-disjoint manifest-sealed tamper-409 corrupt-409 gen-409
+      partial-leaks crashes auto-reh-ok reh-clusters active-ram-after
+      post-recalls post-recall-sys post-ood-after post-early-exits
+      self-heal-200 forged-seal-rej cross-leaks disk-reads native-json cli-ok
+      distinct-models reloads aux-ram peak-phys peak-mtl darwin-hr nan-inf)))
+
+(def (make-packstore-integrity-guard-iface)
+  (PackstoreIntegrityGuardIface (make-packstore-integrity-guard-adapter)))

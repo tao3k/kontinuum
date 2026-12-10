@@ -24,8 +24,8 @@
         :tao3k/kontinuum/profiles/inference/qwen-moe
         :tao3k/kontinuum/server/actor-protocol/ensemble-peer-tx
         :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-coordinator
-        :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-policy
-        :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-frame
+        :tao3k/kontinuum/runtime/emmu-kv/features/epistemic-mmu/policy
+        :tao3k/kontinuum/runtime/emmu-kv/features/epistemic-mmu/frame
         :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline)
 
 (export epistemic-fabric-governor-core-spec-test

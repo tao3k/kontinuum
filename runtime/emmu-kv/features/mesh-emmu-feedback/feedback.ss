@@ -2,25 +2,13 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Feature Namespace: Closed-Loop CEGAR Feedback × EMMU Super32 NEON Interval
-;;; Pruning × Online V_24 Spectral Absorption & Verifier DRed Rollback
-;;; (`server/idwr-mesh/mesh-emmu-feedback.ss`, `REQ-IDWR-74`, 209-Mutant!).
-;;;   Pure Native Kontinuum EMMU Cache (`emmu_cache_native_only == 1`):
-;;;     1. Online V_24 Absorption (`verdict = "absorb"`): merges verified anchor
-;;;        heads (12) + newly CEGAR-escalated OOD wave heads (12) into a 24-head
-;;;        manifold, rebuilds V_24 strictly in RAM (0 disk GGUF reads), publishes
-;;;        Split-Merkle H_spine[32] + checkpoints into Tier-3 Single-mmap
-;;;        PackStore -> turns OOD Path C escalations into Path B Early-Exit!
-;;;     2. Verifier Counterexample Rollback (`verdict = "reject"`): executes
-;;;        E-core 2-phase DRed invalidation + Causal Firewall rollback + 0-syscall
-;;;        deterministic PackStore restore of the verified H_spine & V_24, while
-;;;        marking the speculative Super32 episodic block DRed-invalidated!
-;;;     3. Columnar Super32 ARM64 NEON Interval Pruner: builds outward-rounded
-;;;        FP16 [K_min, K_max] boxes over live session episodic blocks and proves
-;;;        bit-exact NEON vs Scalar pruning parity with strict tenant & DRed
-;;;        isolation and unconditional sink + local window retention.
+;;; Single-authority Closed-Loop CEGAR Feedback, Super32 Interval Pruning,
+;;; Spectral Absorption, and DRed Rollback Engine
+;;; (`runtime/emmu-kv/features/mesh-emmu-feedback/feedback.ss`).
 
-(export UnifiedMeshEmmuFeedback.
+(export (import: "types.ss")
+        make-mesh-emmu-feedback-iface
+        UnifiedMeshEmmuFeedback.
         open-mesh-emmu-feedback!
         close-mesh-emmu-feedback!
         emmu-feedback-absorb!
@@ -29,7 +17,9 @@
         emmu-feedback-telemetry-alist
         mesh-emmu-feedback-contract-admitted?)
 
-(import :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
+(import :std/interface
+        "types.ss"
+        :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
         (only-in :clan/poo/object .def .o .@)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode-prefix)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops ascii-string->u8 f32vector-copy)
@@ -373,3 +363,40 @@
                       s32-par s32-pruned s32-slk s32-iso
                       distinct-models reloads aux-ram peak-phys peak-mtl darwin-hr)))
     (= (c-kont-idwr-emmu-closed-loop-feedback-admitted v) 1)))
+
+(defstruct mesh-emmu-feedback-adapter () final: #t)
+
+(defmethod {open-feedback! mesh-emmu-feedback-adapter}
+  (lambda (_self) (open-mesh-emmu-feedback!)))
+
+(defmethod {close-feedback! mesh-emmu-feedback-adapter}
+  (lambda (_self fb) (close-mesh-emmu-feedback! fb)))
+
+(defmethod {absorb! mesh-emmu-feedback-adapter}
+  (lambda (_self ec fb session-id tenant-domain)
+    (emmu-feedback-absorb! ec fb session-id tenant-domain)))
+
+(defmethod {reject-rollback! mesh-emmu-feedback-adapter}
+  (lambda (_self ec fb session-id tenant-domain)
+    (emmu-feedback-reject-rollback! ec fb session-id tenant-domain)))
+
+(defmethod {super32-prune! mesh-emmu-feedback-adapter}
+  (lambda (_self ec fb session-id tenant-domain threshold)
+    (emmu-feedback-super32-prune! ec fb session-id tenant-domain threshold)))
+
+(defmethod {telemetry-alist mesh-emmu-feedback-adapter}
+  (lambda (_self fb) (emmu-feedback-telemetry-alist fb)))
+
+(defmethod {contract-admitted? mesh-emmu-feedback-adapter}
+  (lambda (_self native-only planes-disj absorbs ood-before ood-after dom-a-retain
+                 reject-rb dred-inv fw-rb rb-syscalls tenant-rej
+                 s32-par s32-pruned s32-slk s32-iso
+                 distinct-models reloads aux-ram peak-phys peak-mtl darwin-hr)
+    (mesh-emmu-feedback-contract-admitted?
+      native-only planes-disj absorbs ood-before ood-after dom-a-retain
+      reject-rb dred-inv fw-rb rb-syscalls tenant-rej
+      s32-par s32-pruned s32-slk s32-iso
+      distinct-models reloads aux-ram peak-phys peak-mtl darwin-hr)))
+
+(def (make-mesh-emmu-feedback-iface)
+  (MeshEmmuFeedbackIface (make-mesh-emmu-feedback-adapter)))

@@ -17,9 +17,9 @@
 
 (import :std/sync/atomic
         :tao3k/kontinuum/std/algorithms/content-packstore
-        :tao3k/kontinuum/server/actor-protocol/epistemic-mmu
-        :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-policy
-        :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-frame)
+        :tao3k/kontinuum/runtime/emmu-kv/features/epistemic-mmu/arena
+        :tao3k/kontinuum/runtime/emmu-kv/features/epistemic-mmu/policy
+        :tao3k/kontinuum/runtime/emmu-kv/features/epistemic-mmu/frame)
 
 (export (struct-out emmu-packstore)
         (struct-out emmu-pack-stats)

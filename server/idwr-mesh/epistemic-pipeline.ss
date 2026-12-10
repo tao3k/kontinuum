@@ -19,7 +19,7 @@
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire
         :tao3k/kontinuum/runtime/decode/features/spine-lda-wavefront/wavefront
-        :tao3k/kontinuum/server/idwr-mesh/ascent-spine-migration
+        :tao3k/kontinuum/runtime/decode/features/spine-migration/migration
         :tao3k/kontinuum/server/idwr-mesh/depth-width-wavefront
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath)
 

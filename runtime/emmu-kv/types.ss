@@ -103,6 +103,10 @@
         spectral-basis:              [Object optional: #t]
         tensor-abi:                  [Object optional: #t]
         pingpong-lfu:                [Object optional: #t]
-        mesh-emmu-cache:             [Object optional: #t])
+        mesh-emmu-cache:             [Object optional: #t]
+        mesh-emmu-feedback:          [Object optional: #t]
+        packstore-integrity-guard:   [Object optional: #t]
+        emmu-scope-runtime:          [Object optional: #t]
+        epistemic-mmu:               [Object optional: #t])
        identity: 'emmu-kv/scope
        sealed: #t))

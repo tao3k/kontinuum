@@ -53,5 +53,7 @@
               wavefront-runtime
               spine-lda-wavefront
               core-schedulers
+              elastic-wavefront-moe
+              spine-migration
               execution-residency
               device-slab))

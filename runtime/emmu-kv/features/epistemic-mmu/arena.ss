@@ -2,21 +2,22 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Epistemic MMU (EMMU) Runtime Plane (`server/actor-protocol/epistemic-mmu.ss`,
-;;; ADR-0081, REQ-EMMU-1..5, REQ-TRAP-1..5):
-;;;   De-KV-ified unified hybrid state manager (75% GDN recurrent state +
-;;;   25% QSA/GQA attention payload + Phase 4 0-FLOP Ascent symbolic tuples +
-;;;   SRFI-226 virtual continuation capabilities).
-;;;   Pure-Scheme implementation backed by `runtime/emmu-kv/epistemic-arena.ss`
-;;;   and `:tao3k/kontinuum/std/ops/hash-ops` (`0` FFI imports).
+;;; Single-authority Epistemic MMU (EMMU) Unified Hybrid State Arena
+;;; (`runtime/emmu-kv/features/epistemic-mmu/arena.ss`).
 
-(import :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
+(import :std/interface
+        "types.ss"
+        "frame.ss"
+        "policy.ss"
+        :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
         :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
         :tao3k/kontinuum/std/algorithms/content-packstore
         (only-in :tao3k/kontinuum/std/ops/hash-ops crc32c-4lane-digest64))
 
-(export (struct-out emmu-arena)
+(export (import: "types.ss")
+        make-epistemic-mmu-iface
+        (struct-out emmu-arena)
         (struct-out emmu-virt-cap)
         (struct-out emmu-read-snap)
         +emmu-phase-free+
@@ -91,7 +92,7 @@
   (let ((p (emmu-arena-ptr a)))
     (and p (= 1 (emmu-planes-disjoint-native p)))))
 
-;; External Weaver HTTP wire boundary (`kv_scope` per ADR-0015) maps cleanly to
+;; External Weaver HTTP wire boundary (`kv_scope` per design-record) maps cleanly to
 ;; a non-zero internal 32-bit `emmu_domain_tag` without leaking `kv` internally.
 (def (emmu-domain-from-kv-scope (kv-scope : :string)) => :fixnum
   (let* ((bytes (string->bytes kv-scope))
@@ -203,7 +204,7 @@
 (def (emmu-reset-quarantine! (a : emmu-arena)) => :boolean
   (= 1 (emmu-firewall-reset-native! (emmu-arena-ptr a))))
 
-;; --- Closed-Loop IDWR <-> EMMU Governor (REQ-EMMU-5 & REQ-TRAP-1) ---
+;; --- Closed-Loop IDWR <-> EMMU Governor (contract & contract) ---
 ;; Strictly unilaterally degradable: when `idwr-halt-fired?` is #f (IDWR off),
 ;; returns #f and leaves the exact deterministic Tier-1 state untouched.
 (def (emmu-apply-idwr-halt-escape! (a : emmu-arena) (slot-idx : :fixnum)
@@ -250,7 +251,7 @@
           (loop (cdr xs) slot price)
           (loop (cdr xs) best-slot best-price))))))
 
-;; --- EMMU Head-Stratified CoW GDN Plan & ARM64 NEON Ghost Scanner (REQ-EMMU-6..7) ---
+;; --- EMMU Head-Stratified CoW GDN Plan & ARM64 NEON Ghost Scanner (contract..7) ---
 
 (defstruct emmu-strat-summary
   ((n-heads : :fixnum)
@@ -310,7 +311,7 @@
       (error "emmu-ghost-scan-scalar failed" req-domain-tag max-hamming))
     (%decode-ghost-hit out5)))
 
-;; --- EMMU Tier-3 Zero-Copy mmap Epistemic Cartridge (REQ-EMMU-8..9) ---
+;; --- EMMU Tier-3 Zero-Copy mmap Epistemic Cartridge (contract..9) ---
 
 (defstruct emmu-cart-stats
   ((file-bytes     : :fixnum)
@@ -350,3 +351,52 @@
                path req-domain req-h-spine req-parent-h-spine parent-heads-f32
                out-heads-f32 n-heads head-elems out-conv1d-seam (f32vector-length out-conv1d-seam) out6))
          (%u64->cart-stats out6))))
+
+(defstruct epistemic-mmu-adapter () final: #t)
+
+(defmethod {arena-create epistemic-mmu-adapter}
+  (lambda (_self capacity) (emmu-arena-create capacity)))
+
+(defmethod {arena-close! epistemic-mmu-adapter}
+  (lambda (_self a) (emmu-arena-close! a)))
+
+(defmethod {arena-planes-disjoint? epistemic-mmu-adapter}
+  (lambda (_self a) (emmu-arena-planes-disjoint? a)))
+
+(defmethod {domain-from-kv-scope epistemic-mmu-adapter}
+  (lambda (_self kv-scope) (emmu-domain-from-kv-scope kv-scope)))
+
+(defmethod {split-merkle epistemic-mmu-adapter}
+  (lambda (_self domain-tag spine-bytes body-bytes prev-h-spine)
+    (emmu-split-merkle domain-tag spine-bytes body-bytes prev-h-spine)))
+
+(defmethod {shadow-price epistemic-mmu-adapter}
+  (lambda (_self prefill-flops-k verified-work-us bytes graph-decay-sum)
+    (emmu-shadow-price prefill-flops-k verified-work-us bytes graph-decay-sum)))
+
+(defmethod {crc32c epistemic-mmu-adapter}
+  (lambda (_self buf) (emmu-crc32c buf)))
+
+(defmethod {super32-create epistemic-mmu-adapter}
+  (lambda (_self capacity-blocks head-dim) (emmu-super32-create capacity-blocks head-dim)))
+
+(defmethod {super32-close! epistemic-mmu-adapter}
+  (lambda (_self s) (emmu-super32-close! s)))
+
+(defmethod {frame-valid? epistemic-mmu-adapter}
+  (lambda (_self f) (emmu-frame-valid? f)))
+
+(defmethod {frame->sexp epistemic-mmu-adapter}
+  (lambda (_self f) (emmu-frame->sexp f)))
+
+(defmethod {sexp->frame epistemic-mmu-adapter}
+  (lambda (_self sexp) (sexp->emmu-frame sexp)))
+
+(defmethod {resolve-policy-proto epistemic-mmu-adapter}
+  (lambda (_self prof) (emmu-resolve-policy-proto prof)))
+
+(defmethod {project-model-policy epistemic-mmu-adapter}
+  (lambda (_self prof policy-override) (emmu-project-model-policy prof policy-override)))
+
+(def (make-epistemic-mmu-iface)
+  (EpistemicMmuIface (make-epistemic-mmu-adapter)))

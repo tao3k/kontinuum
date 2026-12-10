@@ -2,21 +2,20 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Feature Namespace: Scheme-Foundation Epistemic Elastic Wavefront MoE Engine
-;;; (`server/idwr-mesh/elastic-wavefront-moe.ss`, `REQ-IDWR-59` -> `REQ-IDWR-106`).
-;;;   `csrc/core/idwr_elastic_wavefront_moe.c` (628L) has been excised completely!
-;;;   All elastic Top-K cumulative-mass pruning (`tau_milli`), expert union coalescing,
-;;;   and double-buffered async bank orchestration run natively on the Scheme foundation
-;;;   (`scheme-wavefront-runtime.ss`, zero AOT prerequisite), invoking C strictly as a
-;;;   thin hardware/OS Metal 3 AMX sidecar actuator.
+;;; Single-authority Epistemic Elastic Wavefront MoE Engine
+;;; (`runtime/decode/features/elastic-wavefront-moe/moe.ss`).
 
-(import (only-in :clan/poo/object .def .o .@)
+(import :std/interface
+        "types.ss"
+        (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/decode/features/expert-planner/planner
         :tao3k/kontinuum/runtime/decode/features/spine-lda-wavefront/wavefront
         :tao3k/kontinuum/runtime/decode/features/wavefront-runtime/runtime)
 
 (export
+  (import: "types.ss")
+  make-elastic-wavefront-moe-iface
   idwr-elastic-wavefront-admitted?
   EpistemicElasticWavefront.
   open-elastic-wavefront!
@@ -97,3 +96,29 @@
         (let ((va (f32vector-ref a i))
               (vb (f32vector-ref b i)))
           (lp (+ i 1) (+ dot (* va vb)) (+ na (* va va)) (+ nb (* vb vb))))))))
+
+(defstruct elastic-wavefront-moe-adapter () final: #t)
+
+(defmethod {open-wavefront! elastic-wavefront-moe-adapter}
+  (lambda (_self pager label layers wave max-k)
+    (open-elastic-wavefront! pager label layers wave max-k)))
+
+(defmethod {close-wavefront! elastic-wavefront-moe-adapter}
+  (lambda (_self ew)
+    (close-elastic-wavefront! ew)))
+
+(defmethod {run-wavefront! elastic-wavefront-moe-adapter}
+  (lambda (_self ew eids-u32 wts-f32 k-max k-min tau-milli release-pages? out-act-f32)
+    (run-elastic-wavefront! ew eids-u32 wts-f32 k-max k-min tau-milli release-pages? out-act-f32)))
+
+(defmethod {cosine-sim-milli elastic-wavefront-moe-adapter}
+  (lambda (_self a b)
+    (f32vector-cosine-sim-milli a b)))
+
+(defmethod {contract-admitted? elastic-wavefront-moe-adapter}
+  (lambda (_self anon-b copy-b peak-mtl-mb amort-x pruned-slots cos-milli layers max-ab nan-inf)
+    (idwr-elastic-wavefront-admitted?
+      anon-b copy-b peak-mtl-mb amort-x pruned-slots cos-milli layers max-ab nan-inf)))
+
+(def (make-elastic-wavefront-moe-iface)
+  (ElasticWavefrontMoeIface (make-elastic-wavefront-moe-adapter)))

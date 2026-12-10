@@ -12,7 +12,7 @@
 ;;;   - Provides zero-AST plain-text chunk fallback (`emmu-cst-from-plain-text`)
 ;;;     ensuring zero regression on unstructured workloads (REQ-TRAP-3).
 
-(import :tao3k/kontinuum/server/actor-protocol/epistemic-mmu)
+(import :tao3k/kontinuum/runtime/emmu-kv/features/epistemic-mmu/arena)
 
 (export (struct-out emmu-cst-node)
         (struct-out emmu-diff-plan)

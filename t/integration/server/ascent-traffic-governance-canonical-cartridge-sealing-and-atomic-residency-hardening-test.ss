@@ -22,7 +22,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/profile-bundle
         :tao3k/kontinuum/runtime/emmu-kv/idwr-router-ops
         :tao3k/kontinuum/server/scheduler-plane/pareto-kdt-governor
-        :tao3k/kontinuum/server/actor-protocol/idwr-scheme-emmu-scope
+        :tao3k/kontinuum/runtime/emmu-kv/features/emmu-scope-runtime/scope
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
         :tao3k/kontinuum/runtime/residency/stratum-lazy-exporter)

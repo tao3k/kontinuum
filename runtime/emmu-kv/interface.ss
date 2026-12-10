@@ -39,4 +39,8 @@
               spectral-basis
               tensor-abi
               pingpong-lfu
-              mesh-emmu-cache))
+              mesh-emmu-cache
+              mesh-emmu-feedback
+              packstore-integrity-guard
+              emmu-scope-runtime
+              epistemic-mmu))

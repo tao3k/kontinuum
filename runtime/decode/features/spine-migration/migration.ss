@@ -2,27 +2,19 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Feature Namespace: ASCENT-Driven Online Zero-Copy Hot-Spine Migration &
-;;; Hysteresis-Guarded Hot-Reload (`server/idwr-mesh/ascent-spine-migration.ss`,
-;;; `REQ-IDWR-61`).
-;;;
-;;; Connects three formally verified Kontinuum pillars into a live closed loop:
-;;;   1. `:tao3k/kontinuum/reasoning/temporal-causality/expert-trigger`
-;;;      (live `:gerbil-ascent` Semi-Naive Datalog with stratified negation &
-;;;       Lean 4 Theorem 16: `safe_evict ∩ (must_pin ∪ causal_active) == ∅`).
-;;;   2. ADR-0074 C11 Anti-Thrashing Hysteresis Cooldown (`kont_lazy_hysteresis_cooled`)
-;;;      & Tri-Domain QSBR Reclaim Guard (`kont_lazy_qsbr_reclaimable`).
-;;;   3. Zero-Copy Persistent Tier-0 Hot-Spine + `8L/CB` Superblock + Analytic L2-LDA
-;;;      (`kont_idwr_spine_lda_migrate_slot`: `0 B` MAP_ANON, `MADV_DONTNEED + munmap`
-;;;       on evicted experts -> flat `mtlAlloc` + perpetual peak performance across
-;;;       arbitrary domain/regime shifts!).
+;;; Single-authority Datalog-Driven Zero-Copy Hot-Spine Migration Engine
+;;; (`runtime/decode/features/spine-migration/migration.ss`).
 
-(import (only-in :clan/poo/object .def .o .@)
+(import :std/interface
+        "types.ss"
+        (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/reasoning/temporal-causality/expert-trigger
         :tao3k/kontinuum/runtime/decode/features/spine-lda-wavefront/wavefront)
 
-(export AscentSpineMigrator.
+(export (import: "types.ss")
+        make-spine-migration-iface
+        AscentSpineMigrator.
         make-ascent-spine-migrator
         ascent-spine-evaluate-and-migrate!
         idwr-ascent-spine-migration-admitted?)
@@ -70,7 +62,7 @@
 ;; Observe one wave's active/retracted regime experts across ALL layers in ONE
 ;; unified `:gerbil-ascent` Semi-Naive Datalog transaction (40x faster than per-layer
 ;; sessions AND supports cross-layer causal edges), verify Lean 4 Theorem 16
-;; disjointness globally, and execute ADR-0074 Hysteresis + Tri-Domain QSBR
+;; disjointness globally, and execute design-record Hysteresis + Tri-Domain QSBR
 ;; zero-copy Tier-0 Hot-Spine atomic hot-reload!
 (def (ascent-spine-evaluate-and-migrate! mig active-eids-per-layer retracted-eids-per-layer
                                          (floor-eids-per-layer #f)
@@ -135,7 +127,7 @@
       (for-each (lambda (s) (hash-put! prom-ht s #t)) proms)
       (for-each (lambda (s) (hash-put! evic-ht s #t)) evicts)
 
-      ;; Step 3: Execute ADR-0074 Hysteresis + Tri-Domain QSBR atomic zero-copy hot-reload
+      ;; Step 3: Execute design-record Hysteresis + Tri-Domain QSBR atomic zero-copy hot-reload
       (do ((L 0 (fx+ L 1))) ((fx= L n-layers))
         (let* ((cur-sp   (vector-ref cur-vec L))
                (act-eids (vector-ref active-eids-per-layer L))
@@ -186,3 +178,24 @@
   (= 1 (c-kont-idwr-ascent-spine-mig-admitted
          anon-bytes copy-bytes peak-mtl-mb lean-thm16-ok hyst-skips
          mig-applied post-spine-hit-pct post-superblock-cbs max-ab nan-inf)))
+
+(defstruct spine-migration-adapter () final: #t)
+
+(defmethod {make-migrator spine-migration-adapter}
+  (lambda (_self sw layers slots initial-spine-vec cooldown stability)
+    (make-ascent-spine-migrator sw layers slots initial-spine-vec cooldown stability)))
+
+(defmethod {evaluate-and-migrate! spine-migration-adapter}
+  (lambda (_self mig active-per-layer retracted-per-layer floor-per-layer pinned-per-layer emergency?)
+    (ascent-spine-evaluate-and-migrate!
+      mig active-per-layer retracted-per-layer floor-per-layer pinned-per-layer emergency?)))
+
+(defmethod {contract-admitted? spine-migration-adapter}
+  (lambda (_self anon-bytes copy-bytes peak-mtl-mb lean-thm-ok hyst-skips
+                 mig-applied post-spine-hit-pct post-superblock-cbs max-ab nan-inf)
+    (idwr-ascent-spine-migration-admitted?
+      anon-bytes copy-bytes peak-mtl-mb lean-thm-ok hyst-skips
+      mig-applied post-spine-hit-pct post-superblock-cbs max-ab nan-inf)))
+
+(def (make-spine-migration-iface)
+  (SpineMigrationIface (make-spine-migration-adapter)))

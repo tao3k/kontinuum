@@ -15,7 +15,7 @@
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire
-        :tao3k/kontinuum/server/actor-protocol/idwr-scheme-emmu-scope
+        :tao3k/kontinuum/runtime/emmu-kv/features/emmu-scope-runtime/scope
         :tao3k/kontinuum/profiles/inference/openjev-compact
         :tao3k/kontinuum/server/actor-protocol/cluster-request-cascade
         :tao3k/kontinuum/server/actor-protocol/triple-overlap-scheduler)
@@ -412,7 +412,7 @@
     (total-us         . ,(f64vector-ref st9 8))))
 
 ;; REQ-IDWR-110: Pure-Scheme EMMU Runtime, CoW Scope, MemTree & PackStore imported
-;; from `:tao3k/kontinuum/server/actor-protocol/idwr-scheme-emmu-scope` (0 C EMMU FFI!).
+;; from `:tao3k/kontinuum/runtime/emmu-kv/features/emmu-scope-runtime/scope` (0 C EMMU FFI!).
 
 (def (idwr-hier-level-admitted? (num-children : :fixnum) (depth : :fixnum)
                                 (tau-esc : :fixnum) (tau-beam : :fixnum)

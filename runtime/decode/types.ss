@@ -108,6 +108,8 @@
         gguf-tokenizer:            [Object optional: #t]
         wavefront-runtime:         [Object optional: #t]
         spine-lda-wavefront:       [Object optional: #t]
-        core-schedulers:           [Object optional: #t])
+        core-schedulers:           [Object optional: #t]
+        elastic-wavefront-moe:     [Object optional: #t]
+        spine-migration:           [Object optional: #t])
        identity: 'decode-engine/scope
        sealed: #t))

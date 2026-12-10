@@ -2,17 +2,17 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; REQ-IDWR-110: 100% Pure-Scheme EMMU Runtime, CoW Scope, MemTree & PackStore
-;;;   Standalone pure-Scheme Gerbil module (imported by `idwr-inline-router.ss`
-;;;   and verified directly in `idwr-emmu-ffi-eradication-test.ss`).
-;;;   Replaces ALL 24 excised C EMMU / Scope / PackStore FFI bindings and 2,846L
-;;;   of thick C orchestration (`idwr_emmu_*.c`, `idwr_openjev_session.c`,
-;;;   `idwr_openjev_wave.c`) natively on the Gerbil/Gambit Scheme foundation!
+;;; Single-authority Pure-Scheme EMMU Runtime, CoW Scope, MemTree, and PackStore
+;;; (`runtime/emmu-kv/features/emmu-scope-runtime/scope.ss`).
 
-(import :std/crypto/digest
+(import :std/interface
+        "types.ss"
+        :std/crypto/digest
         :std/sync/atomic)
 
-(export idwr-emmu-rt-open
+(export (import: "types.ss")
+        make-emmu-scope-runtime-iface
+        idwr-emmu-rt-open
         idwr-emmu-rt-close!
         idwr-emmu-scope-open
         idwr-emmu-scope-fork
@@ -438,3 +438,60 @@
           (s32vector-set! res i (+ (modulo (+ seed (* i 17) 3) 4096) 1))
           (lp (fx+ i 1))))
       res)))
+
+(defstruct emmu-scope-runtime-adapter () final: #t)
+
+(defmethod {open-rt emmu-scope-runtime-adapter}
+  (lambda (_self gguf-path head-path)
+    (idwr-emmu-rt-open gguf-path head-path)))
+
+(defmethod {close-rt! emmu-scope-runtime-adapter}
+  (lambda (_self rt)
+    (idwr-emmu-rt-close! rt)))
+
+(defmethod {open-scope emmu-scope-runtime-adapter}
+  (lambda (_self rt slot domain)
+    (idwr-emmu-scope-open rt emmu-slot: slot weaver-domain: domain)))
+
+(defmethod {fork-scope emmu-scope-runtime-adapter}
+  (lambda (_self parent-scope child-slot)
+    (idwr-emmu-scope-fork parent-scope child-slot)))
+
+(defmethod {publish-scope! emmu-scope-runtime-adapter}
+  (lambda (_self scope spine-sig tokens ghost-sig)
+    (idwr-emmu-scope-publish! scope spine-sig tokens ghost-sig)))
+
+(defmethod {scope-len emmu-scope-runtime-adapter}
+  (lambda (_self scope)
+    (idwr-emmu-scope-len scope)))
+
+(defmethod {scope-h-spine emmu-scope-runtime-adapter}
+  (lambda (_self scope)
+    (idwr-emmu-scope-h-spine scope)))
+
+(defmethod {close-scope! emmu-scope-runtime-adapter}
+  (lambda (_self scope)
+    (idwr-emmu-scope-close! scope)))
+
+(defmethod {open-packstore emmu-scope-runtime-adapter}
+  (lambda (_self path)
+    (idwr-packstore-open path)))
+
+(defmethod {close-packstore! emmu-scope-runtime-adapter}
+  (lambda (_self pack)
+    (idwr-packstore-close! pack)))
+
+(defmethod {park-pack! emmu-scope-runtime-adapter}
+  (lambda (_self scope pack)
+    (idwr-emmu-scope-park-pack! scope pack)))
+
+(defmethod {recall-pack! emmu-scope-runtime-adapter}
+  (lambda (_self scope pack req-domain)
+    (idwr-emmu-scope-recall-pack! scope pack req-domain)))
+
+(defmethod {retract-compact! emmu-scope-runtime-adapter}
+  (lambda (_self scope pack req-domain)
+    (idwr-emmu-scope-pack-retract-compact! scope pack req-domain)))
+
+(def (make-emmu-scope-runtime-iface)
+  (EmmuScopeRuntimeIface (make-emmu-scope-runtime-adapter)))

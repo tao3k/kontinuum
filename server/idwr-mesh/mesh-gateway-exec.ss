@@ -34,7 +34,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/spectral-basis/basis
         :tao3k/kontinuum/server/idwr-mesh/mesh-runtime
         :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-cache/cache
-        :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-feedback
+        :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-feedback/feedback
         :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-escape
         :tao3k/kontinuum/server/idwr-mesh/mesh-wormhole-attractor
         :tao3k/kontinuum/server/idwr-mesh/mesh-predictive-stress

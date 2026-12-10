@@ -2,13 +2,8 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Columnar Super32 Exact Interval Attention Pruner & Canonical 6-Field 3-Repo
-;;; Interop Frame Codec (`server/actor-protocol/epistemic-mmu-frame.ss`,
-;;; REQ-EMMU-10 & REQ-EMMU-11, ADR-0081):
-;;;   - Typed True-SMP wrappers for `kont_emmu_super32_*` NEON/Scalar pruner.
-;;;   - Canonical 6-field cross-repo frame contract shared across Kontinuum,
-;;;     Marlin Agent Core, and Weaver:
-;;;       (h-spine h-dirty role def-use-spans verified-work-us weaver-domain-tag)
+;;; Single-authority Columnar Super32 Exact Interval Pruner and Canonical
+;;; Interop Frame Codec (`runtime/emmu-kv/features/epistemic-mmu/frame.ss`).
 
 (import :tao3k/kontinuum/std/algorithms/interval-pruner)
 
@@ -24,7 +19,7 @@
         emmu-frame->sexp
         sexp->emmu-frame)
 
-;; --- Columnar Super32 Exact Interval Pruner (`REQ-EMMU-10`) ---
+;; --- Columnar Super32 Exact Interval Pruner (`contract`) ---
 
 (defstruct emmu-super32-slab
   ((ptr             : :t)
@@ -89,7 +84,7 @@
       (error "emmu-super32-prune-scalar failed" n-blocks req-domain))
     (values out-idx (%decode-s32-stats out5))))
 
-;; --- Canonical 6-Field 3-Repo Interop Frame (`REQ-EMMU-11`) ---
+;; --- Canonical 6-Field 3-Repo Interop Frame (`contract`) ---
 
 (defstruct emmu-interop-frame
   ((h-spine           : :u8vector)
@@ -149,5 +144,5 @@
               sp dr (field 'role) (field 'def-use-spans)
               (field 'verified-work-us) (field 'weaver-domain-tag))))
     (unless (emmu-frame-valid? f)
-      (error "sexp->emmu-frame: frame failed REQ-EMMU-11 contract validation"))
+      (error "sexp->emmu-frame: frame failed canonical interop contract validation"))
     f))

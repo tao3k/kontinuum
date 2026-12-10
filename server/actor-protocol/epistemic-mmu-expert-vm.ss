@@ -19,7 +19,7 @@
         :tao3k/kontinuum/std/algorithms/residency-vm
         (only-in :clan/poo/object .o .@ .call .has?)
         (only-in :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime host-hw-ram-mb host-process-rss-kb)
-        :tao3k/kontinuum/server/actor-protocol/epistemic-mmu)
+        :tao3k/kontinuum/runtime/emmu-kv/features/epistemic-mmu/arena)
 
 (export EmmuMemoryResidencyPolicy.
         (struct-out emmu-residency-plan)

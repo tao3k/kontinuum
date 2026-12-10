@@ -494,7 +494,7 @@
                           (not (%string-contains? ffi-txt "kont_backend.h"))
                           (not (%string-contains? ffi-txt "<fcntl.h>"))
                           (not (%string-contains? ffi-txt "<sys/file.h>"))))
-         (scm-emmu?  (file-exists? (string-append repo-root "/server/actor-protocol/idwr-scheme-emmu-scope.ss")))
+         (scm-emmu?  (file-exists? (string-append repo-root "/runtime/emmu-kv/features/emmu-scope-runtime/scope.ss")))
          (new-pc     (if (%string-contains? ffi-txt "emmu-ffi-eradication") 1 0)))
     (.o (:: @ EmmuFfiEradicationReport.)
         total-ffi-count:        tot-ffi

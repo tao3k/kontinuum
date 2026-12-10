@@ -17,9 +17,9 @@
 ;;;         from `effective-task-tok-s`, plus `escape-velocity-met?`).
 
 (import :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
-        :tao3k/kontinuum/server/actor-protocol/epistemic-mmu
-        :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-policy
-        :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-frame
+        :tao3k/kontinuum/runtime/emmu-kv/features/epistemic-mmu/arena
+        :tao3k/kontinuum/runtime/emmu-kv/features/epistemic-mmu/policy
+        :tao3k/kontinuum/runtime/emmu-kv/features/epistemic-mmu/frame
         :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-coordinator)
 
 (export +emmu-agent-protocol-version+

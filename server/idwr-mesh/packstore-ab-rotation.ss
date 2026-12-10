@@ -29,7 +29,7 @@
 (import (only-in :clan/poo/object .def)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/ascent-cluster-governance
-        :tao3k/kontinuum/server/idwr-mesh/packstore-integrity-guard)
+        :tao3k/kontinuum/runtime/emmu-kv/features/packstore-integrity-guard/guard)
 
 (def (%alist-ref a k)
   (let ((p (assoc k a))) (if p (cdr p) (error "packstore-ab-rotation missing key" k))))

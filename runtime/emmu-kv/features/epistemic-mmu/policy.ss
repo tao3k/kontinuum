@@ -2,20 +2,8 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Composable Gerbil-POO EMMU Policy Hierarchy (`REQ-EMMU-14`, ADR-0081, ADR-0013):
-;;;   Clean separation between model architecture profiles (`ModelProfile.`) and
-;;;   EMMU memory-plane optimization strategies via Gerbil-POO prototype
-;;;   inheritance (`@`, `.def`, `.o`, `.@`, `.call`, `.has?`):
-;;;     - `EmmuBasePolicy.`            — universal EMMU invariants shared by all models
-;;;     - `EmmuHybridGdnQsaPolicy.`    — 75% GDN + 25% QSA hybrid (`Qwen4-35B-A3B`, `OpenJev-4B`)
-;;;     - `EmmuSlidingGlobalKvPolicy.` — Sliding+Global K=V (`Gemma-4-26B-A4B`, `Gemma-4-31B`,
-;;;                                      91.67% Tier-3 KV elided before Super32 d=512!)
-;;;     - `EmmuMlaLatentPolicy.`       — MLA compressed latent (`DeepSeek-V3`)
-;;;     - `EmmuPureAttentionPolicy.`   — standard GQA/MHA (`Llama-4-MoE`, `Qwen2/3`)
-;;;
-;;;   Adding or tuning ANY model requires ONLY editing profile slots or declaring
-;;;   a 2-line POO child prototype (`(.def (Custom. @ EmmuSlidingGlobalKvPolicy.) ...)`),
-;;;   with ZERO model-name switch tables and ZERO lines of C!
+;;; Single-authority Composable Gerbil-POO EMMU Policy Hierarchy
+;;; (`runtime/emmu-kv/features/epistemic-mmu/policy.ss`).
 
 (import (only-in :clan/poo/object .def .o .@ .call .has?))
 

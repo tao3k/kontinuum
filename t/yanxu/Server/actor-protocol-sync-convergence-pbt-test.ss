@@ -39,7 +39,7 @@
         :tao3k/kontinuum/server/actor-protocol/idwr-ascent-mesh
         :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor
         :tao3k/kontinuum/server/actor-protocol/pd-slab-stage
-        :tao3k/kontinuum/server/actor-protocol/idwr-scheme-emmu-scope
+        :tao3k/kontinuum/runtime/emmu-kv/features/emmu-scope-runtime/scope
         :tao3k/kontinuum/server/actor-protocol/idwr-actor-amb)
 
 (def (%make-mock-repair-server-state)
