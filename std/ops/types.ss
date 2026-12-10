@@ -9,9 +9,12 @@
         (only-in :clan/poo/type define-type Type. Record Function. Symbol String Bytes Bool Unit List Pair Or)
         (only-in :clan/poo/number Integer Real)
         "../types/types.ss"
-        "../contracts/types.ss")
+        "../contracts/types.ss"
+        "transform-algebra.ss")
 
 (export F32VectorType
+        AlgebraicTransformChainType
+        TransformChainContract
         TensorDimSpecType
         TensorOpArgsType
         TensorOpResultType
@@ -22,6 +25,15 @@
   identity: 'std/f32vector
   .element?: f32vector?)
 
+(define-type (AlgebraicTransformChainType @ Type.)
+  identity: 'std/algebraic-transform-chain
+  .element?: algebraic-transform-chain?)
+
+(define-type TransformChainContract
+  (.cc (Record transforms: [AlgebraicTransformChainType]
+               transform-flops-per-elem: [NonNegativeInt])
+       identity: 'std/transform-chain-contract))
+
 (define-type TensorDimSpecType
   (Or PositiveInt (Pair PositiveInt PositiveInt)))
 
@@ -31,9 +43,10 @@
 (define-type TensorOpResultType
   (Or F32VectorType Real Unit))
 
-;; Open Record contract satisfied by every POO tensor operator prototype.
+;; Composable open Record contract satisfied by every POO tensor operator prototype.
 (define-type TensorOpRecord
   (.cc (.mix (Record op-name: [Symbol])
+             TransformChainContract
              EngineProtocolContract)
        identity: 'std/tensor-op-record))
 
@@ -42,6 +55,7 @@
   (.cc (Record prototypes:
                [(.cc (Record hash-ops: [AlgorithmContract]
                              tensor-ops: [EngineProtocolContract]
+                             transform-chain-mixin: [TransformChainContract]
                              tensor-op-proto: [TensorOpRecord]
                              dot-op: [TensorOpRecord]
                              axpy-op: [TensorOpRecord]
@@ -49,6 +63,7 @@
                              swiglu-op: [TensorOpRecord]
                              softmax-op: [TensorOpRecord]
                              matvec-op: [TensorOpRecord]
+                             fused-transform-op: [TensorOpRecord]
                              byte-codec-ops: [EngineProtocolContract]
                              utf8-codec-ops: [EngineProtocolContract]
                              hex-codec-ops: [EngineProtocolContract]
@@ -73,7 +88,7 @@
                              cursor-read-f32: [(.cc Function. inputs: [EngineProtocolContract Bytes NonNegativeInt] outputs: [Real])]
                              cursor-skip: [(.cc Function. inputs: [EngineProtocolContract Bytes NonNegativeInt NonNegativeInt Integer] outputs: [NonNegativeInt])]
                              parity-equal?: [(.cc Function. inputs: [EngineProtocolContract F32VectorType F32VectorType NonNegativeInt] outputs: [Bool])]
-                             tape-pack-dispatch!: [(.cc Function. inputs: [EngineProtocolContract Bytes NonNegativeInt NonNegativeInt NonNegativeInt NonNegativeInt NonNegativeInt NonNegativeInt NonNegativeInt NonNegativeInt NonNegativeInt NonNegativeInt (List (List Integer)) (List (Pair NonNegativeInt (Or Bytes Integer)))] outputs: [Unit])])
+                             tape-pack-dispatch!: [(.cc Function. inputs: [EngineProtocolContract Bytes NonNegativeInt NonNegativeInt NonNegativeInt NonNegativeInt NonNegativeInt NonNegativeInt NonNegativeInt NonNegativeInt NonNegativeInt (List (List Integer)) (List (Pair NonNegativeInt (Or Bytes Integer)))] outputs: [Unit])])
                      sealed: #t)])
        identity: 'std/ops-scope
        sealed: #t))

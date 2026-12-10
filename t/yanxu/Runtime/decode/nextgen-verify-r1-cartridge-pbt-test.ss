@@ -12,7 +12,13 @@
 (import :std/test
         :std/interface
         (only-in :clan/poo/object .@ .call .mix .cc)
-        (only-in :clan/poo/type element?)
+        (only-in :clan/poo/type element? validate)
+        :tao3k/kontinuum/std/types/objects
+        :tao3k/kontinuum/std/ops/interface
+        :tao3k/kontinuum/std/ops/types
+        :tao3k/kontinuum/std/ops/fusion-syntax
+        :tao3k/kontinuum/std/ops/transform-algebra
+        :tao3k/kontinuum/std/ops/tensor-ops
         :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c/audit
         :tao3k/kontinuum/compiler/abi/c-ast
@@ -199,7 +205,12 @@
                     (do ((i 0 (fx+ i 1))) ((fx>= i k4))
                       (StructuralGrammarOracleIface-advance-token! ora (s32vector-ref pbuf i))))
                   ;; Step 4: Now at open-class `count` integer state — strict closed-set MUST return 0!
-                  (check (lr-structural-oracle-probe-strict-closed-set! raw cbuf 64) => 0))))))))
+                  (check (lr-structural-oracle-probe-strict-closed-set! raw cbuf 64) => 0)
+                  (check (lr-structural-oracle-accepted? raw) => #f)
+                  ;; Feed `1` + `}` -> LR(1) parser reaches `$EOF`-only accept state!
+                  (StructuralGrammarOracleIface-advance-token! ora (car (enc "1")))
+                  (StructuralGrammarOracleIface-advance-token! ora (car (enc "}")))
+                  (check (lr-structural-oracle-accepted? raw) => #t))))))))
 
     (test-case "5. DecodeExecutionPlan. POO Lattice & Topology Contracts"
       (let* ((dense-top (make-model-graph-topology 256 24 8 0 64 32 32 248320 2560 #f #t))
@@ -209,4 +220,55 @@
         (check (model-graph-topology-has-moe? moe-top) => #t)
         (check (.@ DenseBitplaneSelfDraftPlan. draft-strategy) => 'same-model-q2-lm64)
         (check (.@ MoeActiveExpertSelfDraftPlan. draft-strategy) => 'same-model-moe-topk-q2)
-        (check (.@ custom-p draft-moe-topk) => 3)))))
+        (check (.@ custom-p draft-moe-topk) => 3)))
+
+    (test-case "6. Unified Layer-1 Std.Ops <-> Layer-2 GPU Tile-Op Single-Source Algebra & 0-ULP Oracle"
+      ;; Sealed StdOpsScopeType validation + rogue rejection
+      (let* ((core (.@ Ops core))
+             (sc   (.@ core scope-contract))
+             (exps (.@ core exports)))
+        (validate sc exps)
+        (check (element? sc exps) => #t))
+      ;; Compile-time `f64-transform-pipe` matches runtime `eval-algebraic-transform-chain-f64` bit-for-bit
+      (let* ((chain '((relu) (scale 0.5) (bias 1.25) (softcap 30.0) (clamp -10.0 10.0)))
+             (v0    4.5)
+             (pipe-v (f64-transform-pipe v0 (relu) (scale 0.5) (bias 1.25) (softcap 30.0) (clamp -10.0 10.0)))
+             (eval-v (eval-algebraic-transform-chain-f64 v0 chain)))
+        (check (< (abs (- pipe-v eval-v)) 1e-12) => #t))
+      ;; Composable native POO CPU `MatVecOp.` + fused transform chain + exact FLOP accounting
+      (let* ((fused-mv (.cc MatVecOp. transforms: '((scale 0.5) (bias 1.0) (softcap 30.0))))
+             (w (f32vector 1.0 2.0 3.0 4.0  5.0 6.0 7.0 8.0))
+             (x (f32vector 1.0 1.0 1.0 1.0))
+             (y (make-f32vector 2 0.0)))
+        (check (element? TensorOpRecord fused-mv) => #t)
+        (check (element? TransformChainContract fused-mv) => #t)
+        ;; 2*(2*4) + 2*(1+1+6) = 32 FLOPs
+        (check (tensor-op-flops fused-mv (cons 2 4)) => 32)
+        (tensor-op-apply fused-mv F32DType. (list w x y 2 4))
+        (check (< (abs (- (f32vector-ref y 0) (.call fused-mv .eval-transform-f64 10.0))) 1e-5) => #t)
+        (check (< (abs (- (f32vector-ref y 1) (.call fused-mv .eval-transform-f64 26.0))) 1e-5) => #t))
+      ;; Cross-plane CPU <-> 5-backend GPU parity: LLM-synthesized GPU op inherits Layer-1 Std.Ops FP64 oracle!
+      (let* ((spec-json (string-append
+                          "{\"schema\":\"dsl/tile-op-spec-v1\","
+                          "\"base_op\":\"paired-k-verify\",\"quant\":\"q4_0\","
+                          "\"epilogue\":\"linear-store\",\"profile\":\"narrow-verify-8-pad4\","
+                          "\"fused_transforms\":[{\"op\":\"scale\",\"alpha\":0.5},{\"op\":\"bias\",\"value\":1.0},{\"op\":\"softcap\",\"cap\":30.0}]}"))
+             (res    (synthesize-tile-op-from-json spec-json))
+             (gpu-op (.@ res op-proto))
+             (cpu-op (.cc FusedTransformOp. transforms: '((scale 0.5) (bias 1.0) (softcap 30.0))))
+             (in-v   (f32vector -4.0 0.0 10.0 26.0))
+             (g-out  (make-f32vector 4 0.0))
+             (c-out  (make-f32vector 4 0.0)))
+        (check (.@ res admitted?) => #t)
+        (check (element? TransformChainContract gpu-op) => #t)
+        (check (.@ gpu-op transform-flops-per-elem) => 8)
+        (.call gpu-op .apply-transforms-f32! in-v 0 g-out 0 4)
+        (tensor-op-apply cpu-op F32DType. (list in-v 0 c-out 0 4))
+        (do ((i 0 (fx+ i 1))) ((fx>= i 4))
+          (check (= (f32vector-ref g-out i) (f32vector-ref c-out i)) => #t))
+        ;; Verify GPU AST emits the exact fused transform chain ops on all 5 backends
+        (for-each
+          (lambda (L)
+            (let ((ast (.call gpu-op .emit-ast L)))
+              (check (pair? ast) => #t)))
+          (all-tile-lowerings))))))

@@ -8,7 +8,7 @@
 ;;; Designed for NATIVE POO `.mix` / `.cc` C3-MRO composition (ZERO nested
 ;;; wrapper indirection, ZERO MOP, ZERO `Any`):
 ;;;   (.mix Fp16HighThroughput. QuantQ4_0. SwiGluEpilogue.
-;;;         M2ProNarrowVerify8Profile. PairedKVerifyMatrixOp.)
+;;;         NarrowVerify8Pad4Schedule. PairedKVerifyMatrixOp.)
 ;;;
 ;;; Every mixin mixes its slots and methods directly onto `self` and conforms to
 ;;; its algebraic `:clan/poo/type` `Record` contract:
@@ -23,6 +23,12 @@
 (import (only-in :clan/poo/object .def .@ .call .mix .cc)
         (only-in :clan/poo/type define-type Record Symbol String Bool Or Exactly)
         :tao3k/kontinuum/std/contracts/types
+        (only-in :tao3k/kontinuum/std/ops/types
+                 AlgebraicTransformChainType TransformChainContract)
+        (only-in :tao3k/kontinuum/std/ops/transform-algebra
+                 TransformChainMixin.
+                 eval-algebraic-transform-chain-f64
+                 apply-algebraic-transform-chain-f32!)
         :tao3k/kontinuum/kernel/tile-pipeline/portable-tile-lowering
         :tao3k/kontinuum/kernel/tile-pipeline/tile-op-dsl
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/spec-quant-formats
@@ -78,11 +84,12 @@
        identity: 'kontinuum.kernel.tile-quantizer-mixin))
 
 (define-type TileEpilogueContract
-  (.cc (Record epilogue-id:    [Symbol]
-               op-kind:        [TileOperatorSymbol]
-               pso-prefix:     [String]
-               staged-weights: [PositiveInt]
-               bn:             [PositiveInt])
+  (.cc (.mix (Record epilogue-id:    [Symbol]
+                     op-kind:        [TileOperatorSymbol]
+                     pso-prefix:     [String]
+                     staged-weights: [PositiveInt]
+                     bn:             [PositiveInt])
+             TransformChainContract)
        identity: 'kontinuum.kernel.tile-epilogue-mixin))
 
 (define-type TileScheduleContract
@@ -198,7 +205,7 @@
 ;; 5. Orthogonal Epilogue Mixins (`EpilogueBase.` — Direct `self` Binding!)
 ;; ---------------------------------------------------------------------------
 
-(.def (EpilogueBase. self)
+(.def (EpilogueBase. self [TransformChainMixin.])
   epilogue-id:         'linear-store
   op-kind:             'linear
   pso-prefix:          "mg_qmm"
@@ -230,7 +237,7 @@
              (m8?  (fx= bm 8))
              (f16? (eq? (.@ self accum-prec) 'fp16-high-throughput))
              (src  (if f16? 'sA 'sC))
-             (xfs  (.@ self extra-transforms))
+             (xfs  (.@ self transforms))
              (wr-stmts
                (tile-ir-stmts L
                  (decl uint r (shr tid (u 4)))
@@ -286,7 +293,7 @@
              (cg   (if f16? 'sA 'sCg))
              (cu   (if f16? (if m8? '(+ sA (u 256)) '(+ sA (u 512))) 'sCu))
              (tlim (if m8? 64 128))
-             (xfs  (.@ self extra-transforms)))
+             (xfs  (.@ self transforms)))
         (tile-ir-stmts L
           (when-compile (not f16?)
             (decl (lptr-rw float) sCg (lcast float sBg))
@@ -351,7 +358,7 @@
              (f16?   (eq? (.@ self accum-prec) 'fp16-high-throughput))
              (src    (if f16? 'sA 'sC))
              (passes (if m8? '(0) '(0 8)))
-             (xfs    (.@ self extra-transforms)))
+             (xfs    (.@ self transforms)))
         (tile-ir-stmts L
           (when-compile (not f16?)
             (decl (lptr-rw float) sC (lcast float sB)))

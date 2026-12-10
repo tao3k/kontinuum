@@ -17,6 +17,7 @@
           kontinuum.cap.hash-ops
           kontinuum.cap.tensor-ops
           kontinuum.cap.unboxed-fusion-macros
+          kontinuum.cap.algebraic-transform-oracle
           kontinuum.cap.clos-multidispatch-ops
           kontinuum.cap.srfi-control-escape
           kontinuum.cap.byte-codec-ops
@@ -27,6 +28,7 @@
       exports:
       (.o prototypes: (.o hash-ops: impl.HashOps.
                           tensor-ops: impl.TensorOps.
+                          transform-chain-mixin: impl.TransformChainMixin.
                           tensor-op-proto: impl.TensorOpProto.
                           dot-op: impl.DotOp.
                           axpy-op: impl.AxpyOp.
@@ -34,6 +36,7 @@
                           swiglu-op: impl.SwiGluOp.
                           softmax-op: impl.SoftmaxOp.
                           matvec-op: impl.MatVecOp.
+                          fused-transform-op: impl.FusedTransformOp.
                           byte-codec-ops: impl.ByteCodecOps.
                           utf8-codec-ops: impl.Utf8CodecOps.
                           hex-codec-ops: impl.HexCodecOps.

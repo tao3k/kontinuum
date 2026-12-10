@@ -150,7 +150,7 @@
   final: #t)
 
 (def (create-cross-turn-cartridge-manager prog
-                                          slot-cap: (slot-cap : :fixnum := 4)
+                                          slot-cap: (slot-cap : :fixnum := 8)
                                           pool: (pool-opt #f)
                                           swa-slack-override: (swa-ov : :fixnum := -1))
   => cross-turn-cartridge-manager
@@ -303,12 +303,17 @@
           (if dup
             dup
             (begin
-              ;; Evict oldest checkpoint if bank is full
+              ;; Root-anchor-preserving eviction: when `slot-cap >= 3`, retain the
+              ;; earliest turn-1 root anchor `(car rev)` and evict the oldest
+              ;; intermediate turn `(cadr rev)` so mid-session rollback to Turn 1
+              ;; stays O(1) across arbitrarily long multi-turn chats.
               (when (fx>= (length m.checkpoints) m.slot-cap)
                 (let* ((rev    (reverse m.checkpoints))
-                       (oldest (car rev))
-                       (keep   (reverse (cdr rev)))
-                       (osid   (cartridge-checkpoint-slot-id oldest)))
+                       (evict  (if (fx>= (length rev) 3) (cadr rev) (car rev)))
+                       (keep   (reverse (if (fx>= (length rev) 3)
+                                          (cons (car rev) (cddr rev))
+                                          (cdr rev))))
+                       (osid   (cartridge-checkpoint-slot-id evict)))
                   (when (and m.pool (fx>= osid 0))
                     (gdn-pool-release-slot! m.pool osid))
                   (set! m.checkpoints keep)))

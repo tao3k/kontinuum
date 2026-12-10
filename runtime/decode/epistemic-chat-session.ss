@@ -88,7 +88,7 @@
   final: #t)
 
 (def (open-epistemic-chat-driver sess
-                                 slot-cap:        (slot-cap : :fixnum := 4)
+                                 slot-cap:        (slot-cap : :fixnum := 8)
                                  enable-pruner?:  (enable-pruner? : :boolean := #f)
                                  enable-moe-sp?:  (enable-moe-sp? : :boolean := #f)
                                  moe-active-k:    (moe-active-k : :fixnum := 5))
@@ -139,19 +139,21 @@
 (def (epistemic-chat-attach-json-schema! (drv : epistemic-chat-driver)
                                          (name : :symbol)
                                          (schema-json : :string)
-                                         (hard-r1? : :boolean := #t)) => :boolean
+                                         (hard-r1? : :boolean := #t)
+                                         (mode : :symbol := 'object)) => :boolean
   (using (d drv :- epistemic-chat-driver)
     (let-values (((ok? _why _ent)
-                  (compile-json-schema-r1-grammar! name schema-json mode: 'stream reg: d.grammar-reg)))
+                  (compile-json-schema-r1-grammar! name schema-json mode: mode reg: d.grammar-reg)))
       (and ok? (%attach-compiled-grammar! d name hard-r1?)))))
 
 (def (epistemic-chat-attach-json-template! (drv : epistemic-chat-driver)
                                            (name : :symbol)
                                            (template-json : :string)
-                                           (hard-r1? : :boolean := #t)) => :boolean
+                                           (hard-r1? : :boolean := #t)
+                                           (mode : :symbol := 'object)) => :boolean
   (using (d drv :- epistemic-chat-driver)
     (let-values (((ok? _why _ent)
-                  (compile-json-template-r1-grammar! name template-json mode: 'stream reg: d.grammar-reg)))
+                  (compile-json-template-r1-grammar! name template-json mode: mode reg: d.grammar-reg)))
       (and ok? (%attach-compiled-grammar! d name hard-r1?)))))
 
 (def (epistemic-chat-attach-antlr4! (drv : epistemic-chat-driver)
@@ -205,8 +207,6 @@
           (set! d.tape-ids (let lp ((i 0) (acc '()))
                              (if (fx>= i n) (reverse acc)
                                  (lp (fx+ i 1) (cons (s32vector-ref s32 i) acc)))))
-          ;; Capture turn-boundary checkpoint so mid-session edits/branches rewind in < 0.5 ms
-          (cross-turn-capture-checkpoint! d.cartridge seed-tok)
           (cross-turn-record-prefill-stats! d.cartridge plan)
           ;; Seed 8K Suffix Tree + Multi-Branch Trigram/Bigram pool with full context!
           (let ((ora (epistemic-wave-session-grammar-opt d.wave-sess)))
@@ -307,7 +307,7 @@
            (t0      (%now-ms)))
       (let lp ((emitted '()) (n-em 0) (nan-c 0))
         (if (or (fx>= n-em max-tokens)
-                (and graw (fx> n-em 0) (fx< (lr-structural-oracle-state graw) 0)))
+                (and graw (fx> n-em 0) (lr-structural-oracle-accepted? graw)))
           (let* ((ids   (reverse emitted))
                  (ms    (flmax 0.001 (fl- (%now-ms) t0)))
                  (txt   (model-session-decode-tokens->string d.sess ids)))

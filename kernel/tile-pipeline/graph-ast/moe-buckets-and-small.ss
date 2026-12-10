@@ -162,7 +162,7 @@
         (if (!= (ref top_w i) (f 0.0))
           ((decl uint e (call min (ref top_ids i) (- Ee (u 1))))
             (decl uint dst (post++ (ref cur e)))
-            (if (< dst (u 8192))
+            (if (< dst (u 16384))
               ((set! (ref (ptr-field Bkt pair_tok) dst) bi)
                 (set! (ref (ptr-field Bkt pair_slot) dst) ki)))))
         (++ ki)

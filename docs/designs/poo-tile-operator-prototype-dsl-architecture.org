@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 #+TITLE: POO Tile Operator Prototype Lattice, Hygienic defrules Tile-IR DSL & Safe LLM Op Synthesis Architecture
-#+SUBTITLE: REQ-TILEOP-1..6 — Single-Source-of-Truth GPU Operators, Composable Record Contracts & Zero-Legacy Decode Closure
+#+SUBTITLE: REQ-TILEOP-1..7 — Single-Source CPU/GPU Operator Algebra, Composable Record Contracts & Zero-Legacy Decode Closure
 #+AUTHOR: Kontinuum Core Architecture
 #+DATE: 2026-12-11
 #+STARTUP: overview
@@ -32,16 +32,17 @@ Hot-path token execution (=runtime/decode/graph-dispatch-encoder.ss=) NEVER invo
 POO slot lookups per token: prototypes lower once at compile/plan/specialization time
 into immutable PSO handles and flat 256-byte POD command tapes (=0.23 ms/tok= host tax).
 
-* 2. Formal Requirements (=REQ-TILEOP-1..6=)
+* 2. Formal Requirements (=REQ-TILEOP-1..7=)
 
 | Requirement | Specification | Enforcement / Verification |
 |-------------+---------------+----------------------------|
 | =REQ-TILEOP-1= | Hygienic =defrules= + single table-driven =tile-ir= macro DSL with compile-time arity & raw vendor-token rejection | =kernel/tile-pipeline/tile-op-dsl.ss= + compile-time =raise-syntax-error= |
 | =REQ-TILEOP-2= | Native POO =.def= / =.mix= / =.cc= orthogonal composition across Quantizer, Epilogue, ScheduleProfile, and Precision mixins | =kernel/tile-pipeline/tile-op-mixins.ss= + =tile-op-prototypes.ss= |
-| =REQ-TILEOP-3= | Algebraic =Record= contracts (=TileQuantizerContract=, =TileEpilogueContract=, =TileScheduleContract=, =TileOpContract=, =TileOpLimitsContract=, =TileOpResultContract=) with ZERO =Any= | =element?= / =validate= across entire active catalog & synthesized ops |
+| =REQ-TILEOP-3= | Algebraic =Record= contracts (=TransformChainContract=, =TileQuantizerContract=, =TileEpilogueContract=, =TileScheduleContract=, =TileOpContract=, =TileOpLimitsContract=, =TileOpResultContract=) with ZERO =Any= | =element?= / =validate= across entire active catalog, =Std.Ops=, & synthesized ops |
 | =REQ-TILEOP-4= | Single-Source-of-Truth unification: =paired-k-verify-tiles.ss= and =tile-dispatch-solver.ss= consume the exact same live POO operator catalogs | Zero duplicated static descriptor builders; 38 kernels validated via =c-tree-validate!= across all 5 GPU backends |
-| =REQ-TILEOP-5= | Safe 4-Gate External / LLM Fused-Op Synthesis Frontend (=dsl/tile-op-spec-v1=, =:std/encoding/json=, zero =eval=, closed algebraic epilogue combinators, SRAM/MMA spill gates, SpinLock FNV-1a CAS, R1 JSON Schema) | =kernel/tile-pipeline/tile-op-spec-frontend.ss= + positive & adversarial negative PBTs |
-| =REQ-TILEOP-6= | Zero-Legacy Decode Backbone Closure: =stride=68= Narrow-M Verify MMA, GPU Closed-Set =R1= Shortlist (=< 0.05 ms=), 1-CB Wave Commit, and Exact Token-Tape Multi-Turn Framing (=100% live-continue=) | =runtime/decode/{device-program,epistemic-chat-session}.ss= + real M2 Pro silicon benchmarks |
+| =REQ-TILEOP-5= | Safe 4-Gate External / LLM Fused-Op Synthesis Frontend (=dsl/tile-op-spec-v1=, =:std/encoding/json=, zero =eval=, Layer-1 =Std.Ops= algebraic epilogue validation, SRAM/MMA spill gates, SpinLock FNV-1a CAS, R1 JSON Schema) | =kernel/tile-pipeline/tile-op-spec-frontend.ss= + positive & adversarial negative PBTs |
+| =REQ-TILEOP-6= | Zero-Legacy Decode & Multi-Turn Closure: =stride=68= Narrow-M Verify MMA, full =16384=-slot MoE pair routing, GPU Closed-Set =R1= Shortlist + =$EOF=-only accept termination, 1-CB Wave Commit, root-anchor-preserving Cartridge Restore, and Exact Token-Tape Framing | =runtime/decode/{device-program,cross-turn-cartridge,epistemic-chat-session}.ss= + sequential M2 Pro silicon proof (=OpenJEV-4B= & =Gemma-4-26B-A4B=) |
+| =REQ-TILEOP-7= | Layer-1 =Std.Ops= <-> Layer-2 GPU Unified Operator Algebra: 100% hygienic =defrules= unboxed CPU kernel fusion (=std/ops/fusion-syntax.ss=), zero hand loops, zero =define-poo-engine= wrappers, and shared =TransformChainMixin.= 0-ULP FP64 CPU reference oracle inherited by all 5 GPU backends | =std/ops/{fusion-syntax,transform-algebra,tensor-ops,types}.ss= + cross-plane CPU<->GPU parity PBT |
 
 * 3. External / LLM Custom Fused Operator Specification (=dsl/tile-op-spec-v1=)
 
@@ -82,22 +83,29 @@ Every spec passes four static microsecond gates before admission:
 
 * 4. Module Layout (Pure Gerbil Scheme, <= 800L/file, Zero C/FFI, Zero Raw Mutex)
 
+- =std/ops/fusion-syntax.ss=: Pure hygienic =defrules= unboxed =f32vector= fusion combinators
+  and compile-time FP64 =f64-transform-pipe= (=241L=).
+- =std/ops/transform-algebra.ss=: Layer-1 Single Source of Truth closed-alphabet algebraic
+  transform vocabulary, canonical parser, FLOP accounting, 0-ULP FP64 CPU reference oracle,
+  and =TransformChainMixin.= shared by CPU and all 5 GPU backends (=203L=).
+- =std/ops/tensor-ops.ss=: Zero hand loops, zero =define-poo-engine= wrapper macros; native POO
+  =TensorOps.=, =TensorOpProto.=, =FusedTransformOp.=, and =fused-matvec-f32!= (=382L=).
 - =kernel/tile-pipeline/tile-op-dsl.ss=: Hygienic =defrules= kernel forms & single
   table-driven =tile-ir= macro compiler (=215L=).
-- =kernel/tile-pipeline/tile-op-mixins.ss=: Composable =Record= contracts, precision,
-  quantizer, epilogue (incl. =ClosedSetShortlistEpilogue.= & pure transform chain),
-  and pure hardware-agnostic algebraic schedule mixins (=452L=; device/host mapping
+- =kernel/tile-pipeline/tile-op-mixins.ss=: Composable =Record= contracts (composing
+  =TransformChainContract=), precision, quantizer, epilogue (inheriting =TransformChainMixin.=),
+  and pure hardware-agnostic algebraic schedule mixins (=463L=; device/host mapping
   stays strictly in =profiles/= and =runtime/decode/platforms/=).
 - =kernel/tile-pipeline/tile-op-prototypes.ss=: =TileOpBase.=, =PairedKVerifyMatrixOp.=,
   =PairedKMegaMatrixOp.=, =ZeroShiftHoistedGemvOp.=, =RecurrentGdnTileOp.=,
-  =AttentionSuperTileOp.=, and canonical Single-Source catalogs (=383L=).
+  =AttentionSuperTileOp.=, and canonical Single-Source catalogs (=382L=).
 - =kernel/tile-pipeline/tile-op-spec-frontend.ss=: 4-Gate safe =dsl/tile-op-spec-v1=
-  JSON/S-expr synthesis frontend, =+tile-op-spec-json-schema+=, and SpinLock CAS (=376L=).
+  JSON/S-expr synthesis frontend delegating transform validation to =Std.Ops= (=340L=).
 - =kernel/tile-pipeline/graph-ast/paired-k-verify-tiles.ss=: 27-line POO catalog facade.
 - =kernel/tile-schedule/tile-dispatch-solver.ss=: Consumes =tile-op-catalog-descriptors=
   directly from POO operator prototypes (legacy static builders deleted).
 - =runtime/decode/features/structural-grammar/engine.ss= & =tree-grammar-driver.ss=:
-  Prefix-aware =R1= closed-set oracle + GPU =mg_lmhead_shortlist= masking.
-- =runtime/decode/epistemic-chat-session.ss=: Model-agnostic Exact Token-Tape multi-turn
-  framing (=epistemic-chat-append-user-turn!=).
+  Prefix-aware =R1= closed-set oracle, =$EOF=-only accept detection, and GPU =mg_lmhead_shortlist= masking.
+- =runtime/decode/cross-turn-cartridge.ss= & =epistemic-chat-session.ss=: Root-anchor-preserving
+  checkpoint bank, Exact Token-Tape multi-turn framing, and single-object R1 JSON termination.
 - =t/yanxu/Runtime/decode/nextgen-verify-r1-cartridge-pbt-test.ss=: Uncached PBT suite.

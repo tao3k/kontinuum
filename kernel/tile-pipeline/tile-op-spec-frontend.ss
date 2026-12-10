@@ -24,6 +24,8 @@
         :std/list/walist
         :std/sync/spinlock
         :tao3k/kontinuum/std/contracts/types
+        (only-in :tao3k/kontinuum/std/ops/transform-algebra
+                 parse-algebraic-transform-chain)
         :tao3k/kontinuum/kernel/tile-pipeline/portable-tile-lowering
         :tao3k/kontinuum/kernel/tile-pipeline/tile-op-prototypes
         :tao3k/kontinuum/kernel/tile-schedule/tile-engine-contract)
@@ -167,11 +169,6 @@
                       (lp (fx+ i 1))
                       #f))))))))
 
-(def (%finite-real-in? v (lo : :flonum) (hi : :flonum)) => :boolean
-  (and (real? v)
-       (let ((f (exact->inexact v)))
-         (and (finite? f) (fl>= f lo) (fl<= f hi)))))
-
 (def (%resolve-base-op (sym : :symbol))
   (case sym
     ((paired-k-verify)           PairedKVerifyMatrixOp.)
@@ -181,48 +178,14 @@
     ((epistemic-super-attention) AttentionSuperTileOp.)
     (else #f)))
 
-(def (%parse-one-transform item)
-  (let ((op (cond
-              ((or (symbol? item) (string? item)) (%as-sym item))
-              ((%json-obj? item) (%as-sym (%spec-get item "op" 'op #f)))
-              (else #f))))
-    (case op
-      ((relu relu2 silu tanh) (values #t (list op)))
-      ((scale)
-       (let ((a (%spec-get item "alpha" 'alpha #f)))
-         (if (%finite-real-in? a -10000.0 10000.0)
-           (values #t (list 'scale (exact->inexact a)))
-           (values #f 'invalid-transform-scale-alpha))))
-      ((bias)
-       (let ((b (%spec-get item "value" 'value #f)))
-         (if (%finite-real-in? b -10000.0 10000.0)
-           (values #t (list 'bias (exact->inexact b)))
-           (values #f 'invalid-transform-bias-value))))
-      ((softcap)
-       (let ((c (%spec-get item "cap" 'cap #f)))
-         (if (%finite-real-in? c 0.001 10000.0)
-           (values #t (list 'softcap (exact->inexact c)))
-           (values #f 'invalid-transform-softcap))))
-      ((clamp)
-       (let ((lo (%spec-get item "lo" 'lo #f)) (hi (%spec-get item "hi" 'hi #f)))
-         (if (and (%finite-real-in? lo -10000.0 10000.0)
-                  (%finite-real-in? hi -10000.0 10000.0)
-                  (fl< (exact->inexact lo) (exact->inexact hi)))
-           (values #t (list 'clamp (exact->inexact lo) (exact->inexact hi)))
-           (values #f 'invalid-transform-clamp))))
-      (else (values #f 'unknown-epilogue-transform)))))
+;; Normalize `:std/list/walist` JSON objects to standard Scheme alists and
+;; delegate validation to Layer-1 `Std.Ops` (`parse-algebraic-transform-chain`).
+(def (%normalize-json-transform-item item)
+  (if (WAList? item) (json->alist item) item))
 
 (def (%parse-transform-chain raw (max-len : :fixnum))
-  (cond
-    ((or (not raw) (null? raw)) (values #t '()))
-    ((not (list? raw)) (values #f 'transforms-must-be-list))
-    ((fx> (length raw) max-len) (values #f 'too-many-fused-transforms))
-    (else
-     (let lp ((xs raw) (acc '()))
-       (if (null? xs)
-         (values #t (reverse acc))
-         (let-values (((ok? step) (%parse-one-transform (car xs))))
-           (if ok? (lp (cdr xs) (cons step acc)) (values #f step))))))))
+  (let ((norm (if (list? raw) (map %normalize-json-transform-item raw) raw)))
+    (parse-algebraic-transform-chain norm max-len)))
 
 (def (%allowed-int? v allowed) => :boolean
   (and (fixnum? v) (not (not (memv v allowed)))))
@@ -320,7 +283,7 @@
               (let* ((op0 (if pr-proto
                             (.mix pc-proto q-proto pr-proto ep-proto base-op)
                             (.mix pc-proto q-proto ep-proto base-op)))
-                     (op1 (if (pair? xfs) (.cc op0 extra-transforms: xfs) op0)))
+                     (op1 (if (pair? xfs) (.cc op0 transforms: xfs) op0)))
                 (let-values (((ov-ok? op) (%apply-overrides op1 (%spec-get spec "overrides" 'overrides #f))))
                   (if (not ov-ok?)
                     (%reject op)

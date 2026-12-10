@@ -40,6 +40,7 @@
   (struct-out lr-structural-oracle)
   make-lr-structural-oracle-iface
   lr-structural-oracle-state
+  lr-structural-oracle-accepted?
   lr-structural-oracle-digest
   lr-structural-oracle-stage
   lr-structural-oracle-fork
@@ -574,28 +575,32 @@
   (let ((cp (lr-structural-oracle-checkpoint o)))
     (if (lr-checkpoint? cp) (lr-checkpoint-state cp) -1)))
 
+;; True once the persistent LR(1) parser reached EOF or a strictly `$EOF`-only accepting state.
+(def (lr-structural-oracle-accepted? (o : lr-structural-oracle)) => :boolean
+  (let ((cp (lr-structural-oracle-checkpoint o)))
+    (or (not (lr-checkpoint? cp))
+        (let ((exp (grammar-snapshot-state-expectation (lr-structural-oracle-snapshot o) (lr-checkpoint-state cp))))
+          (and (lr-state-expectation? exp)
+               (let ((e (:- exp lr-state-expectation)))
+                 (and (lr-state-expectation-allows-eof? e)
+                      (null? (lr-state-expectation-literals e))
+                      (null? (lr-state-expectation-token-kinds e)))))))))
+
 (def (lr-structural-oracle-digest (o : lr-structural-oracle)) => :string
   (grammar-turn-snapshot-grammar-digest (lr-structural-oracle-snapshot o)))
-
 (def (lr-structural-oracle-stage (o : lr-structural-oracle)) => :symbol
   (grammar-turn-snapshot-promotion-stage (lr-structural-oracle-snapshot o)))
-
 (def (lr-structural-oracle-last-step-us (o : lr-structural-oracle)) => :fixnum
   (atomic-fxbox-ref (lr-structural-oracle-last-step-us-af o) (memory-order acquire)))
 
 (def (lr-structural-oracle-fork (o : lr-structural-oracle))
   (%lrs-rec! 9 1)
   (let ((child (make-lr-structural-oracle
-                 (lr-structural-oracle-snapshot o)
-                 (lr-structural-oracle-checkpoint o)
-                 (lr-structural-oracle-bpe-codec o)
-                 (lr-structural-oracle-asp-overlay-opt o)
-                 (lr-structural-oracle-scope-key o)
-                 (lr-structural-oracle-forced-cache o)
-                 (lr-structural-oracle-soft-cache o)
-                 (lr-structural-oracle-max-chain-steps o)
-                 (lr-structural-oracle-pending-text o)
-                 (make-atomic-fxbox 0))))
+                 (lr-structural-oracle-snapshot o) (lr-structural-oracle-checkpoint o)
+                 (lr-structural-oracle-bpe-codec o) (lr-structural-oracle-asp-overlay-opt o)
+                 (lr-structural-oracle-scope-key o) (lr-structural-oracle-forced-cache o)
+                 (lr-structural-oracle-soft-cache o) (lr-structural-oracle-max-chain-steps o)
+                 (lr-structural-oracle-pending-text o) (make-atomic-fxbox 0))))
     (values (StructuralGrammarOracleIface child) child)))
 
 (def (lr-structural-oracle-pass0-seeds (o : lr-structural-oracle) (max-seeds : :fixnum := 16)) => :s32vector

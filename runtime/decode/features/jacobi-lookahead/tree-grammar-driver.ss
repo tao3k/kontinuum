@@ -521,8 +521,10 @@
                       (s32vector-set! out-accepted i ft)
                       (when s.grammar-opt
                         (StructuralGrammarOracleIface-advance-token! s.grammar-opt ft))))
-                  (let* ((want-lm? (fx< r1-k room))
-                         (sync-n   (fx+ r1-k 1))
+                  (let* ((acc-done? (and s.grammar-raw-opt
+                                         (lr-structural-oracle-accepted? s.grammar-raw-opt)))
+                         (want-lm?  (and (fx< r1-k room) (not acc-done?)))
+                         (sync-n    (if want-lm? (fx+ r1-k 1) r1-k))
                          (n-cl     (if (and want-lm? s.grammar-raw-opt (fx>= s.r1-mask-buf-id 0))
                                      (lr-structural-oracle-probe-strict-closed-set!
                                        s.grammar-raw-opt s.r1-closed-s32 64)

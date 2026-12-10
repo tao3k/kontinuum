@@ -64,7 +64,7 @@
                (number->string (.@ op bank-pad)) "w"
                (number->string (.@ op warps)) "|"
                (symbol->string (.@ op accum-prec)) "|"
-               (call-with-output-string (lambda (p) (write (.@ op extra-transforms) p))))))
+               (call-with-output-string (lambda (p) (write (.@ op transforms) p))))))
     (%fnv1a-str sig)))
 
 (def (validate-tile-op op)
@@ -82,7 +82,6 @@
   batch-coverage-mode:    'multi-pass-tiled
   requires-half-staging?: #t
   uses-matrix-engine?:    #t
-  extra-transforms:       '()
   custom-tag:             #f
   ;; Auto-derived algebraic physics & canonical identity (recomputed on any `.mix`/`.cc`!)
   stride-k:        (fx+ (.@ self bk) (.@ self bank-pad))
@@ -105,7 +104,7 @@
                           (ct   (.@ self custom-tag)))
                      (cond
                        (ct (string-append base "_" ct))
-                       ((pair? (.@ self extra-transforms))
+                       ((pair? (.@ self transforms))
                         (string-append base "_c" (substring (.@ self content-key) 0 8)))
                        (else base)))
   .to-descriptor:

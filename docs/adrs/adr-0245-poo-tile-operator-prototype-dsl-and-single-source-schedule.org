@@ -85,16 +85,26 @@ contracts, ZERO =Any=, ZERO CLOS-MOP overhead on hot paths, ZERO C/FFI, ZERO raw
    - Accepts declarative JSON (=:std/encoding/json=) or S-expr specs (=dsl/tile-op-spec-v1=)
      with canonical =+tile-op-spec-json-schema+= directly attachable to =R1= hard grammar
      decoding (=compile-json-schema-r1-grammar!=).
-   - Enforces zero-=eval=, closed-alphabet transform validation, algebraic SRAM & live-MMA
-     zero-spill gates, =TileOpContract= & =TileOpResultContract= =Record= validation,
-     5-backend lowering verification, and SpinLock-guarded FNV-1a CAS caching.
-5. *Zero-Legacy Silicon Decode Backbone Closure*:
+   - =tile-op-spec-frontend.ss= delegates closed-alphabet transform validation directly to
+     Layer-1 =Std.Ops= (=std/ops/transform-algebra.ss=), while =EpilogueBase.= inherits
+     =TransformChainMixin.= so every GPU operator and LLM-synthesized fused op automatically
+     carries a 0-ULP FP64 CPU reference oracle (=.eval-transform-f64=, =.apply-transforms-f32!=).
+5. *Unified Layer-1 =Std.Ops= Algebraic Fusion DSL (=std/ops/{fusion-syntax,transform-algebra,tensor-ops,types}.ss=)*:
+   - Replaces legacy =syntax-case= kernel boilerplate, hand-written scalar index loops, and the
+     =define-poo-engine= wrapper macro in =std/ops/= with pure hygienic =defrules= unboxed
+     combinators (=define-f32-{fold,unary-fold,indexed-fold,map,map-fold,zip-map,pair,row-batch}-kernel=,
+     =f64-transform-pipe=) and native POO =.def= / =.cc= prototypes (=TensorOps.=, =TensorOpProto.=,
+     =FusedTransformOp.=, =fused-matvec-f32!=) validated under sealed =StdOpsScopeType= and
+     =TransformChainContract=.
+6. *Zero-Legacy Silicon Decode & Multi-Turn Closure*:
    - Zero-bank-conflict =BM=8/16, BN=64/32, BK=64, 256t, stride=68= verify tiles (removing
-     legacy =zshift_m8= and narrow-M FP32 lock), register-unrolled =8 x float4= GDN recurrence,
-     =Q4_0= pruned =W_down^T=, =0.23 ms/tok= host wrapper fast path, 1-CB wave commit
-     (=gpu-prog-commit-wave-1cb!=), prefix-aware GPU-native Closed-Set =R1= Shortlist masking
-     (=lr-structural-oracle-probe-strict-closed-set!= + =graph-tape-set-shortlist!=), and
-     model-agnostic Exact Token-Tape multi-turn framing (=epistemic-chat-append-user-turn!=).
+     legacy =zshift_m8= and narrow-M FP32 lock), full =16384=-slot =MgMoeBuckets= pair routing
+     for =B=2048, K=8= MoE super-waves (=moe-buckets-and-small.ss=), register-unrolled
+     =8 x float4= GDN recurrence, =Q4_0= pruned =W_down^T=, =0.23 ms/tok= host wrapper fast path,
+     1-CB wave commit (=gpu-prog-commit-wave-1cb!=), prefix-aware GPU-native Closed-Set =R1=
+     Shortlist masking + =$EOF=-only LR(1) single-object accept termination
+     (=lr-structural-oracle-accepted?=), root-anchor-preserving =CrossTurnCartridgeManager.=
+     eviction, and model-agnostic Exact Token-Tape multi-turn framing (=epistemic-chat-append-user-turn!=).
 
 ** 3. Consequences & Verification Invariants
 

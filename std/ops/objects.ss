@@ -5,6 +5,7 @@
 ;;; Core exports aggregator for `Std.Ops` (`std/ops/objects.ss`).
 
 (import "fusion-syntax.ss"
+        "transform-algebra.ss"
         "hash-ops.ss"
         "tensor-ops.ss"
         "byte-codec-ops.ss"
@@ -12,6 +13,7 @@
 
 (export
   (import: "fusion-syntax.ss")
+  (import: "transform-algebra.ss")
   HashOps.
   TensorOps.
   TensorOpProto.
@@ -21,6 +23,9 @@
   SwiGluOp.
   SoftmaxOp.
   MatVecOp.
+  FusedTransformOp.
+  fused-matvec-rows-f32!
+  fused-matvec-f32!
   tensor-op-flops tensor-op-flops$clos-generic
   tensor-op-apply tensor-op-apply$clos-generic
   ByteCodecOps.
