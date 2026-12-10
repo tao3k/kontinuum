@@ -20,7 +20,8 @@
         :tao3k/kontinuum/profiles/inference/headroom-overclock
         (only-in :tao3k/kontinuum/profiles/inference/objects
                  resolve-model-profile list-model-profiles)
-        "types.ss")
+        "types.ss"
+        "grammar-catalog.ss")
 
 (export
   (struct-out host-symbiotic-serving-desc)
@@ -39,6 +40,13 @@
   HeadroomConfigDomain.
   ConcurrencyConfigDomain.
   ModelCatalogConfigDomain.
+  (struct-out grammar-catalog-desc)
+  GrammarCatalogContract
+  grammar-catalog-proto->desc
+  GrammarCatalogJson
+  GrammarCatalogProfile.
+  validate-grammar-catalog-proto!
+  GrammarCatalogConfigDomain.
   DefaultConfigInterface.
   config-interface-domain-ids
   resolve-config-domain-entry)
@@ -364,12 +372,15 @@
   headroom:              HeadroomConfigDomain.
   concurrency:           ConcurrencyConfigDomain.
   models:                ModelCatalogConfigDomain.
+  grammars:              GrammarCatalogConfigDomain.
   ;; Declarative domain-level migrations (renamed domain -> target domain):
   serving-policy:        (make-config-domain-alias 'serving "Consolidated into canonical `serving` domain")
   model-catalog:         (make-config-domain-alias 'models "Consolidated into canonical `models` domain")
+  grammar-catalog:       (make-config-domain-alias 'grammars "Consolidated into canonical `grammars` domain")
   ;; Declarative retired domain tombstones:
   static-beam:           (make-config-domain-retired "Replaced by VSync-bounded `serving` domain" 'serving)
-  hardcoded-model-table: (make-config-domain-retired "Replaced by Profile-driven `models` domain" 'models))
+  hardcoded-model-table: (make-config-domain-retired "Replaced by Profile-driven `models` domain" 'models)
+  regex-dfa-grammar:     (make-config-domain-retired "Replaced by gerbil-parser `grammars` domain" 'grammars))
 
 (def (config-interface-domain-ids (iface DefaultConfigInterface.))
   (.all-slots iface))

@@ -87,6 +87,7 @@
         speculative-draft:       [Object optional: #t]
         epistemic-wave-governor: [Object optional: #t]
         unified-wave-compiler:   [Object optional: #t]
-        geometric-wave-horizon:  [Object optional: #t])
+        geometric-wave-horizon:  [Object optional: #t]
+        structural-grammar:      [Object optional: #t])
        identity: 'decode-engine/scope
        sealed: #t))

@@ -31,6 +31,13 @@
   active-serve-config-proto
   active-serve-config-desc
   active-serve-models-desc
+  active-serve-grammars-desc
+  active-grammar-max-lr-states
+  active-grammar-max-productions
+  active-grammar-max-compile-ms
+  active-grammar-min-seen-for-auto-synthesis
+  active-grammar-cached-lr-step-max-us
+  active-grammar-meta-synthesis-enabled?
   active-serve-default-model-id
   active-serve-model-profile-ids
   active-serve-default-max-tokens
@@ -52,9 +59,10 @@
 (def *active-serve-dynamic-config* (box #f))
 
 ;; Wait-free tear-free `:std/sync/atomic` single-snapshot boxes refreshed on generation flip.
-(def *active-serving-snapshot-ab* (make-atomic-box #f))
-(def *active-models-snapshot-ab*  (make-atomic-box #f))
-(def *active-serve-preset-ab*     (make-atomic-box #f))
+(def *active-serving-snapshot-ab*  (make-atomic-box #f))
+(def *active-models-snapshot-ab*   (make-atomic-box #f))
+(def *active-grammars-snapshot-ab* (make-atomic-box #f))
+(def *active-serve-preset-ab*      (make-atomic-box #f))
 (def *serve-config-ticks-af*      (make-atomic-fxbox 0))
 (def *serve-config-stride-af*     (make-atomic-fxbox 64))
 
@@ -85,10 +93,16 @@
                (bundle (make-serve-config-snapshot
                          rt (vector-ref snap 0) (vector-ref snap 1) (vector-ref snap 2))))
           (atomic-box-set! *active-models-snapshot-ab* bundle (memory-order release))))
+      (when (memq 'grammars dids)
+        (let* ((snap   (dynamic-config-active-snapshot rt 'grammars))
+               (bundle (make-serve-config-snapshot
+                         rt (vector-ref snap 0) (vector-ref snap 1) (vector-ref snap 2))))
+          (atomic-box-set! *active-grammars-snapshot-ab* bundle (memory-order release))))
       #t)
     (begin
       (atomic-box-set! *active-serving-snapshot-ab* #f (memory-order release))
       (atomic-box-set! *active-models-snapshot-ab* #f (memory-order release))
+      (atomic-box-set! *active-grammars-snapshot-ab* #f (memory-order release))
       #f)))
 
 (def (refresh-serve-dynamic-config-cache! (rt-override #f))
@@ -208,6 +222,9 @@
    ((eq? domain-id 'models)
     (let ((snap (atomic-box-ref *active-models-snapshot-ab* (memory-order acquire))))
       (and snap (serve-config-snapshot-proto snap))))
+   ((eq? domain-id 'grammars)
+    (let ((snap (atomic-box-ref *active-grammars-snapshot-ab* (memory-order acquire))))
+      (and snap (serve-config-snapshot-proto snap))))
    (else
     (let ((rt (unbox *active-serve-dynamic-config*)))
       (and rt (dynamic-config-active-proto rt domain-id))))))
@@ -220,6 +237,9 @@
    ((eq? domain-id 'models)
     (let ((snap (atomic-box-ref *active-models-snapshot-ab* (memory-order acquire))))
       (and snap (serve-config-snapshot-desc snap))))
+   ((eq? domain-id 'grammars)
+    (let ((snap (atomic-box-ref *active-grammars-snapshot-ab* (memory-order acquire))))
+      (and snap (serve-config-snapshot-desc snap))))
    (else
     (let ((rt (unbox *active-serve-dynamic-config*)))
       (and rt (dynamic-config-active-desc rt domain-id))))))
@@ -227,6 +247,52 @@
 (def (active-serve-models-desc)
   (let ((snap (atomic-box-ref *active-models-snapshot-ab* (memory-order acquire))))
     (and snap (serve-config-snapshot-desc snap))))
+
+(def (active-serve-grammars-desc)
+  (let ((snap (atomic-box-ref *active-grammars-snapshot-ab* (memory-order acquire))))
+    (and snap (serve-config-snapshot-desc snap))))
+
+(def (active-grammar-max-lr-states (fallback 4096))
+  (let* ((snap (atomic-box-ref *active-grammars-snapshot-ab* (memory-order acquire)))
+         (d    (and snap (serve-config-snapshot-desc snap))))
+    (if (grammar-catalog-desc? d)
+      (grammar-catalog-desc-max-lr-states d)
+      fallback)))
+
+(def (active-grammar-max-productions (fallback 1024))
+  (let* ((snap (atomic-box-ref *active-grammars-snapshot-ab* (memory-order acquire)))
+         (d    (and snap (serve-config-snapshot-desc snap))))
+    (if (grammar-catalog-desc? d)
+      (grammar-catalog-desc-max-productions d)
+      fallback)))
+
+(def (active-grammar-max-compile-ms (fallback 50))
+  (let* ((snap (atomic-box-ref *active-grammars-snapshot-ab* (memory-order acquire)))
+         (d    (and snap (serve-config-snapshot-desc snap))))
+    (if (grammar-catalog-desc? d)
+      (grammar-catalog-desc-max-compile-ms d)
+      fallback)))
+
+(def (active-grammar-min-seen-for-auto-synthesis (fallback 2))
+  (let* ((snap (atomic-box-ref *active-grammars-snapshot-ab* (memory-order acquire)))
+         (d    (and snap (serve-config-snapshot-desc snap))))
+    (if (grammar-catalog-desc? d)
+      (grammar-catalog-desc-min-seen-for-auto-synthesis d)
+      fallback)))
+
+(def (active-grammar-cached-lr-step-max-us (fallback 50))
+  (let* ((snap (atomic-box-ref *active-grammars-snapshot-ab* (memory-order acquire)))
+         (d    (and snap (serve-config-snapshot-desc snap))))
+    (if (grammar-catalog-desc? d)
+      (grammar-catalog-desc-cached-lr-step-max-us d)
+      fallback)))
+
+(def (active-grammar-meta-synthesis-enabled? (fallback #t))
+  (let* ((snap (atomic-box-ref *active-grammars-snapshot-ab* (memory-order acquire)))
+         (d    (and snap (serve-config-snapshot-desc snap))))
+    (if (grammar-catalog-desc? d)
+      (grammar-catalog-desc-allow-meta-grammar-synthesis d)
+      fallback)))
 
 (def (active-serve-default-model-id (fallback "qwen4-35b-a3b-moe"))
   (let* ((snap (atomic-box-ref *active-models-snapshot-ab* (memory-order acquire)))

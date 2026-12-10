@@ -33,6 +33,9 @@
           ModelCatalogContract: impl.ModelCatalogContract
           ModelCatalogProfile.: impl.ModelCatalogProfile.
           ModelCatalogConfigDomain.: impl.ModelCatalogConfigDomain.
+          GrammarCatalogContract: impl.GrammarCatalogContract
+          GrammarCatalogProfile.: impl.GrammarCatalogProfile.
+          GrammarCatalogConfigDomain.: impl.GrammarCatalogConfigDomain.
           DefaultConfigInterface.: impl.DefaultConfigInterface.
           config-interface-domain-ids: impl.config-interface-domain-ids
           resolve-config-domain-entry: impl.resolve-config-domain-entry

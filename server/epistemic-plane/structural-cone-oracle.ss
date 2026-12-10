@@ -23,6 +23,9 @@
         :tao3k/kontinuum/std/algorithms/suffix-automaton
         :tao3k/kontinuum/std/algorithms/ngram-engram
         :tao3k/kontinuum/runtime/residency/fabric-residency-governor
+        :tao3k/kontinuum/runtime/decode/features/structural-grammar/types
+        :tao3k/kontinuum/runtime/decode/features/structural-grammar/registry
+        :tao3k/kontinuum/runtime/decode/features/structural-grammar/engine
         "serving-regime-mop.ss"
         "tree-spec-drafter.ss")
 
@@ -37,6 +40,7 @@
   extract-and-register-subturn-cones!
   (struct-out reactive-fence-oracle)
   make-reactive-fence-oracle-iface
+  compile-request-lr-structural-oracle
   compile-request-structural-oracle
   default-r0-r1-oracle-telemetry-sink
   r0-r1-oracle-telemetry-snapshot
@@ -359,13 +363,66 @@
       (when (pair? r) (s32vector-set! v i (:- (car r) :fixnum)) (lp (cdr r) (fx+ i 1))))
     v))
 
+;; Thin leaf adapter bridging `(decode +structural-grammar)`'s runtime-owned
+;; `StructuralGrammarOracleIface` into the serving plane's `SpanOracleIface`.
+(defstruct runtime-grammar-span-adapter
+  ((runtime-oracle : :t))
+  final: #t)
+
+(def (%rgsa-probe-forced! (self : runtime-grammar-span-adapter) (cur : :fixnum)
+                          (out-s32 : :s32vector) (cap : :fixnum)) => :fixnum
+  (StructuralGrammarOracleIface-probe-forced-span!
+    (runtime-grammar-span-adapter-runtime-oracle self) cur out-s32 cap))
+
+(def (%rgsa-probe-closed! (self : runtime-grammar-span-adapter) (cur : :fixnum)
+                          (out-s32 : :s32vector) (cap : :fixnum)) => :fixnum
+  (StructuralGrammarOracleIface-probe-closed-set!
+    (runtime-grammar-span-adapter-runtime-oracle self) cur out-s32 cap))
+
+(def (%rgsa-advance! (self : runtime-grammar-span-adapter) (tok : :fixnum)) => :void
+  (StructuralGrammarOracleIface-advance-token!
+    (runtime-grammar-span-adapter-runtime-oracle self) tok))
+
+(def (%rgsa-reset! (self : runtime-grammar-span-adapter)) => :void
+  (StructuralGrammarOracleIface-reset-oracle!
+    (runtime-grammar-span-adapter-runtime-oracle self)))
+
+(implement SpanOracleIface runtime-grammar-span-adapter
+  (probe-forced-span! %rgsa-probe-forced!)
+  (probe-closed-set!  %rgsa-probe-closed!)
+  (advance-token!     %rgsa-advance!)
+  (reset-oracle!      %rgsa-reset!))
+
+;; Build a live turn-pinned `gerbil-parser` LR(1) `SpanOracleIface` by
+;; delegating as a thin leaf caller to `(decode +structural-grammar)`.
+(def (compile-request-lr-structural-oracle (grammar-id : :symbol)
+                                           (encode-text-fn : :procedure)
+                                           (decode-tokens-fn-opt #f)
+                                           (asp-overlay-opt #f)
+                                           (scope-key : :string := "default")
+                                           (policy-epoch : :fixnum := 0)
+                                           (reg : grammar-catalog-registry := default-grammar-catalog-registry))
+  (let ((snap (pin-turn-grammar-snapshot grammar-id policy-epoch reg)))
+    (if (not (grammar-turn-snapshot? snap))
+      #f
+      (let* ((dec-fn (if (procedure? decode-tokens-fn-opt)
+                       decode-tokens-fn-opt
+                       (lambda (_toks) "")))
+             (codec  (make-closure-bpe-codec-iface encode-text-fn dec-fn)))
+        (let-values (((rt-oif _raw) (make-lr-structural-oracle-iface
+                                      snap codec asp-overlay-opt scope-key)))
+          (SpanOracleIface (make-runtime-grammar-span-adapter rt-oif)))))))
+
 ;; Auto-compile a live zero-DRAM R1 `SpanOracleIface` from any OpenAI request `obj`:
 ;;   1. `response_format` `json_schema` (`required`/`properties`) -> `make-json-schema-forced-span-oracle-iface`
 ;;   2. `response_format` `json_object` -> deterministic `{` JSON opener forced span
 ;;   3. `tools` with forced single tool -> deterministic `{"name": "<fn>", "arguments": {` forced span
-;;   4. Coding/Markdown fence request -> `make-reactive-fence-oracle-iface`
+;;   4. Coding/Markdown fence request -> live turn-pinned `gerbil-parser` LR(1) oracle (`sexpr-code` shadow mode)
 ;; Returns `#f` ONLY for completely unconstrained prose with no encoder/schema.
-(def (compile-request-structural-oracle obj encode-text-fn-opt (has-code-fences? : :boolean := #f))
+(def (compile-request-structural-oracle obj encode-text-fn-opt
+                                        (has-code-fences? : :boolean := #f)
+                                        (decode-tokens-fn-opt #f)
+                                        (asp-overlay-opt #f))
   (if (not (procedure? encode-text-fn-opt))
     #f
     (let* ((rf     (and obj (%jget obj "response_format")))
@@ -406,9 +463,10 @@
                    oif)
                  #f))
              #f)))
-        ;; 4. Coding/Markdown turns -> passive/reactive structural monitor (zero noop!)
+        ;; 4. Coding/Markdown turns -> live turn-pinned `gerbil-parser` LR(1) shadow oracle!
         (has-code-fences?
-         (let-values (((oif _raw) (make-reactive-fence-oracle-iface -1 '#s32())))
+         (let ((oif (compile-request-lr-structural-oracle
+                      'sexpr-code encode-text-fn-opt decode-tokens-fn-opt asp-overlay-opt)))
            (%r01-rec! 5 1)
            oif))
         (else #f)))))
