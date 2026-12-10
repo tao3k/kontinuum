@@ -35,6 +35,9 @@
   active-serve-model-profile-ids
   active-serve-default-max-tokens
   active-serve-enable-thinking?
+  active-serve-thinking-mode
+  active-serve-think-min-budget
+  active-serve-think-stable-convergence-k
   active-serve-thinking-max-tokens
   active-serve-answer-max-tokens
   active-serve-fact-projection-mode
@@ -251,6 +254,27 @@
          (d    (and snap (serve-config-snapshot-desc snap))))
     (if (host-symbiotic-serving-desc? d)
       (host-symbiotic-serving-desc-enable-thinking d)
+      fallback)))
+
+(def (active-serve-thinking-mode (fallback 'exact-lossless))
+  (let* ((snap (atomic-box-ref *active-serving-snapshot-ab* (memory-order acquire)))
+         (d    (and snap (serve-config-snapshot-desc snap))))
+    (if (host-symbiotic-serving-desc? d)
+      (host-symbiotic-serving-desc-thinking-mode d)
+      fallback)))
+
+(def (active-serve-think-min-budget (fallback 32))
+  (let* ((snap (atomic-box-ref *active-serving-snapshot-ab* (memory-order acquire)))
+         (d    (and snap (serve-config-snapshot-desc snap))))
+    (if (host-symbiotic-serving-desc? d)
+      (host-symbiotic-serving-desc-think-min-budget d)
+      fallback)))
+
+(def (active-serve-think-stable-convergence-k (fallback 3))
+  (let* ((snap (atomic-box-ref *active-serving-snapshot-ab* (memory-order acquire)))
+         (d    (and snap (serve-config-snapshot-desc snap))))
+    (if (host-symbiotic-serving-desc? d)
+      (host-symbiotic-serving-desc-think-stable-convergence-k d)
       fallback)))
 
 (def (active-serve-thinking-max-tokens (fallback 256))

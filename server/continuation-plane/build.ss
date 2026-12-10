@@ -9,6 +9,7 @@
       '("effect-syntax"
         "effect-handlers"
         "serving-effects"
+        "think-continuation-trap"
         "hole-dag-effects"
         "bitplane-fastweight-effects"
         "oopp-effect-handlers"

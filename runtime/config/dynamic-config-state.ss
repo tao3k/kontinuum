@@ -187,20 +187,24 @@
     (hash-put! (dc-runtime-declared-evo-paths rt) domain-id path)))
 
 ;; Resolve logical domain id through `Profiles.Config` declarative aliases/tombstones.
+;; Active canonical domains mounted in `table` resolve in O(1) with zero POO reflection.
 (def (dc-resolve-rt-domain rt domain-id)
-  (let ((iface (dc-runtime-iface rt))
-        (table (dc-runtime-domain-table rt)))
-    (let-values (((kind canon obj notes) (resolve-config-domain-entry iface domain-id)))
-      (cond
-       ((eq? kind 'active)
-        (let ((ent (hash-get table canon)))
-          (unless ent (error "Runtime.config: active domain not mounted" canon))
-          (values canon ent notes)))
-       ((eq? kind 'retired)
-        (error "Runtime.config: domain is retired (tombstone)"
-               (list 'domain domain-id 'reason (.@ obj reason) 'replacement (.@ obj replacement))))
-       (else
-        (error "Runtime.config: unknown configuration domain" domain-id))))))
+  (let* ((table  (dc-runtime-domain-table rt))
+         (direct (hash-get table domain-id)))
+    (if direct
+      (values domain-id direct '())
+      (let ((iface (dc-runtime-iface rt)))
+        (let-values (((kind canon obj notes) (resolve-config-domain-entry iface domain-id)))
+          (cond
+           ((eq? kind 'active)
+            (let ((ent (hash-get table canon)))
+              (unless ent (error "Runtime.config: active domain not mounted" canon))
+              (values canon ent notes)))
+           ((eq? kind 'retired)
+            (error "Runtime.config: domain is retired (tombstone)"
+                   (list 'domain domain-id 'reason (.@ obj reason) 'replacement (.@ obj replacement))))
+           (else
+            (error "Runtime.config: unknown configuration domain" domain-id))))))))
 
 (def (dc-entry-watches ent)
   (atomic-box-ref (dc-domain-entry-watches-ab ent) (memory-order acquire)))
