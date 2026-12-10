@@ -64,7 +64,8 @@
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/concurrency/control
-        :tao3k/kontinuum/profiles/inference/json-proto-codec)
+        :tao3k/kontinuum/profiles/inference/json-proto-codec
+        :tao3k/kontinuum/server/idwr-mesh/plas-wavefront-actor)
 
 ;; Strong-Typed POO `Record` Contracts (`json-proto` roundtrip capable).
 (def PlasEpistemicConfig
@@ -482,270 +483,24 @@
         (lp (cdr c) (cdr q) (+ hits 1))))))
 
 ;; ============================================================================
-;; Pillar 3: 256-bit Expert Affinity Sketch + Spatial Coalescing + Gray-Code + UCT
+;; Pillar 3 + Native Wavefront Actor & Structured Nursery Epistemic Search
 ;; ============================================================================
-;; Represent each Actor's 256-bit Expert Affinity Sketch as `u32vector[8]` (exact 32 bytes,
-;; zero bignum boxing, 100% fixnum `fxbit-count` / `fxior` / `fxand` / `fxxor` in Gambit-C!).
+;; Re-exported from `:tao3k/kontinuum/server/idwr-mesh/plas-wavefront-actor`:
+;;   `make-expert-sketch`, `expert-sketch-set!`, `expert-sketch-popcnt`,
+;;   `expert-sketch-marginal-popcnt`, `expert-sketch-hamming`,
+;;   `plas-spatial-coalesce-waves`, `plas-gray-code-sequence-waves`,
+;;   `plas-hardware-aware-uct-select`, `plas-spawn-wavefront-actor!`,
+;;   `plas-actor-submit!`, `plas-actor-flush-waves!`, `plas-actor-stop!`.
 
-(def (make-expert-sketch)
-  (make-u32vector 8 0))
-
-(def (expert-sketch-set! (sk : :u32vector) (eid : :fixnum))
-  (let* ((e    (fxand eid 255))
-         (word (fxarithmetic-shift-right e 5))
-         (bit  (fxand e 31)))
-    (u32vector-set! sk word (fxior (u32vector-ref sk word) (fxarithmetic-shift 1 bit)))))
-
-(def (expert-sketch-popcnt (sk : :u32vector))
-  (let lp ((w 0) (acc 0))
-    (if (fx>= w 8)
-      acc
-      (lp (fx+ w 1) (fx+ acc (fxbit-count (u32vector-ref sk w)))))))
-
-;; Marginal new experts `popcnt(actor \ hot_set)` in 8 fixnum ops!
-(def (expert-sketch-marginal-popcnt (actor-sk : :u32vector) (hot-sk : :u32vector))
-  (let lp ((w 0) (acc 0))
-    (if (fx>= w 8)
-      acc
-      (let* ((fv (u32vector-ref actor-sk w))
-             (hv (u32vector-ref hot-sk w))
-             (nw (fxand fv (fxnot hv))))
-        (lp (fx+ w 1) (fx+ acc (fxbit-count nw)))))))
-
-;; Symmetric Hamming distance `popcnt(a XOR b)` across 256 experts!
-(def (expert-sketch-hamming (a : :u32vector) (b : :u32vector))
-  (let lp ((w 0) (acc 0))
-    (if (fx>= w 8)
-      acc
-      (lp (fx+ w 1)
-          (fx+ acc (fxbit-count (fxxor (u32vector-ref a w) (u32vector-ref b w))))))))
-
-(def (%sketch-union-into! (dst : :u32vector) (src : :u32vector))
-  (let lp ((w 0))
-    (when (fx< w 8)
-      (u32vector-set! dst w (fxior (u32vector-ref dst w) (u32vector-ref src w)))
-      (lp (fx+ w 1)))))
-
-;; Spatial Expert Coalescing: packs `N` ready Actors (`sketches-vec` of `u32vector[8]`)
-;; into `M = N / wave-size` compact `Super-Wave`s minimizing unique active experts!
-;; Returns `(values waves-idx-vec wave-sketches-vec naive-avg-unique coal-avg-unique red-pct plan-us)`.
-(def (plas-spatial-coalesce-waves (sketches-vec : :vector) (wave-size : :fixnum))
-  (let* ((t0      (time->seconds (current-time)))
-         (n       (vector-length sketches-vec))
-         (n-waves (quotient n wave-size))
-         ;; 1. Naive arrival/Radix-prefix order unique-expert average
-         (naive-sum
-          (let wlp ((w 0) (acc 0))
-            (if (fx>= w n-waves)
-              acc
-              (let ((u (make-expert-sketch))
-                    (base (fx* w wave-size)))
-                (let ilp ((i 0))
-                  (when (fx< i wave-size)
-                    (%sketch-union-into! u (vector-ref sketches-vec (fx+ base i)))
-                    (ilp (fx+ i 1))))
-                (wlp (fx+ w 1) (+ acc (expert-sketch-popcnt u)))))))
-         ;; 2. Greedy popcnt Affinity Coalescing
-         (used     (make-u8vector n 0))
-         (waves    (make-vector n-waves #f))
-         (wsks     (make-vector n-waves #f))
-         (coal-sum 0))
-    (let wlp ((w 0))
-      (when (fx< w n-waves)
-        ;; Pick first unused seed actor.
-        (let ((seed (let slp ((i 0)) (if (= (u8vector-ref used i) 0) i (slp (fx+ i 1)))))
-              (widx (make-u32vector wave-size 0))
-              (wsk  (make-expert-sketch)))
-          (u8vector-set! used seed 1)
-          (u32vector-set! widx 0 seed)
-          (%sketch-union-into! wsk (vector-ref sketches-vec seed))
-          (let klp ((slot 1))
-            (when (fx< slot wave-size)
-              (let ((best-i -1)
-                    (best-c 999999))
-                (let flp ((i 0))
-                  (when (fx< i n)
-                    (when (= (u8vector-ref used i) 0)
-                      (let ((c (expert-sketch-marginal-popcnt (vector-ref sketches-vec i) wsk)))
-                        (when (fx< c best-c)
-                          (set! best-c c)
-                          (set! best-i i))))
-                    (flp (fx+ i 1))))
-                (u8vector-set! used best-i 1)
-                (u32vector-set! widx slot best-i)
-                (%sketch-union-into! wsk (vector-ref sketches-vec best-i)))
-              (klp (fx+ slot 1))))
-          (vector-set! waves w widx)
-          (vector-set! wsks  w wsk)
-          (set! coal-sum (+ coal-sum (expert-sketch-popcnt wsk))))
-        (wlp (fx+ w 1))))
-    (let* ((plan-us   (* 1e6 (- (time->seconds (current-time)) t0)))
-           (naive-avg (/ (exact->inexact naive-sum) (exact->inexact n-waves)))
-           (coal-avg  (/ (exact->inexact coal-sum)  (exact->inexact n-waves)))
-           (red-pct   (if (> naive-sum 0)
-                        (inexact->exact (round (* 100.0 (/ (exact->inexact (- naive-sum coal-sum))
-                                                           (exact->inexact naive-sum)))))
-                        0)))
-      (values waves wsks naive-avg coal-avg red-pct plan-us))))
-
-;; Temporal Gray-Code Wave Sequencing: orders consecutive waves `W_0 -> W_1 -> ... -> W_{M-1}`
-;; to minimize inter-wave symmetric Hamming distance `sum_t popcnt(W_t XOR W_{t+1})`!
-;; Returns `(values order-u32 naive-hamming gray-hamming red-pct)`.
-(def (plas-gray-code-sequence-waves (wave-sketches : :vector))
-  (let* ((m (vector-length wave-sketches))
-         (naive-h
-          (let lp ((i 0) (acc 0))
-            (if (fx>= (fx+ i 1) m)
-              acc
-              (lp (fx+ i 1) (+ acc (expert-sketch-hamming (vector-ref wave-sketches i)
-                                                          (vector-ref wave-sketches (fx+ i 1))))))))
-         (used  (make-u8vector m 0))
-         (order (make-u32vector m 0))
-         (gray-h 0))
-    (u8vector-set! used 0 1)
-    (u32vector-set! order 0 0)
-    (let lp ((step 1) (cur 0))
-      (when (fx< step m)
-        (let ((best-j -1)
-              (best-d 999999)
-              (csk    (vector-ref wave-sketches cur)))
-          (let jlp ((j 0))
-            (when (fx< j m)
-              (when (= (u8vector-ref used j) 0)
-                (let ((d (expert-sketch-hamming csk (vector-ref wave-sketches j))))
-                  (when (fx< d best-d)
-                    (set! best-d d)
-                    (set! best-j j))))
-              (jlp (fx+ j 1))))
-          (u8vector-set! used best-j 1)
-          (u32vector-set! order step best-j)
-          (set! gray-h (+ gray-h best-d))
-          (lp (fx+ step 1) best-j))))
-    (let ((red-pct (if (> naive-h 0)
-                     (inexact->exact (round (* 100.0 (/ (exact->inexact (- naive-h gray-h))
-                                                        (exact->inexact naive-h)))))
-                     0)))
-      (values order naive-h gray-h red-pct))))
-
-;; Hardware-Aware Epistemic Search UCT:
-;;   `Priority(f | hot) = UCT(f) - lambda_bw * (popcnt(Sigma_f \ Sigma_hot) / K)`
-;; Selects top `budget` branches & counts zero-marginal-bandwidth Free-Rider promotions!
-;; `candidates` is a list of `(actor-id uct-score sketch-u32)`.
-(def (plas-hardware-aware-uct-select candidates (hot-sketch : :u32vector)
-                                     (k-experts : :fixnum) (lambda-bw : :flonum) (budget : :fixnum))
-  (let* ((scored
-          (map (lambda (c)
-                 (let* ((fid  (car c))
-                        (uct  (cadr c))
-                        (sk   (caddr c))
-                        (marg (expert-sketch-marginal-popcnt sk hot-sketch))
-                        (prio (- uct (* lambda-bw (/ (exact->inexact marg) (exact->inexact (max 1 k-experts))))))
-                        (free? (= marg 0)))
-                   (list fid prio uct marg free?)))
-               candidates))
-         (sorted (let lp ((rest scored) (acc '()))
-                   (if (null? rest)
-                     acc
-                     (let ((x (car rest)))
-                       (lp (cdr rest)
-                           (let ins ((xs acc))
-                             (if (or (null? xs) (> (cadr x) (cadr (car xs))))
-                               (cons x xs)
-                               (cons (car xs) (ins (cdr xs))))))))))
-         (picked (let lp ((rest sorted) (k 0) (acc '()))
-                   (if (or (null? rest) (fx>= k budget))
-                     (reverse acc)
-                     (lp (cdr rest) (fx+ k 1) (cons (car rest) acc)))))
-         (freeriders (let lp ((rest picked) (acc 0))
-                       (if (null? rest) acc (lp (cdr rest) (if (car (cddddr (car rest))) (+ acc 1) acc))))))
-    (values picked freeriders)))
-
-;; Native Runtime Integration: SRFI-226 Delimited Continuations + Gerbil Actors
 (def (plas-run-delimited-epistemic-search! (root : epistemic-gdn-branch) branch-specs (query-q : :f32vector))
-  (let* ((tag-search (make-prompt-token 'plas-epistemic-search))
-         (tag-prune  (make-prompt-token 'plas-epistemic-prune))
-         (pruned-cnt 0) (rollback-bytes 0))
-    (call-with-control-prompt tag-search
-      (lambda ()
-        (with-control-mark 'epistemic-handle (epistemic-gdn-branch-handle root)
-          (lambda ()
-            (let* ((marks (current-control-marks 'epistemic-handle))
-                   (_ (unless (and (pair? marks) (eq? (car marks) (epistemic-gdn-branch-handle root)))
-                        (error "plas-run-delimited-epistemic-search!: missing continuation mark")))
-                   (winner
-                    (shift-to-control-prompt tag-search
-                      (lambda (k-promote)
-                        (let* ((actors
-                                (map (lambda (spec)
-                                       (let ((cid (car spec)) (score (cadr spec)) (steps (caddr spec)))
-                                         (spawn
-                                           (lambda ()
-                                             (call-with-control-prompt tag-prune
-                                               (lambda ()
-                                                 (let ((child (epistemic-actor-fork! root cid)))
-                                                   (with-control-mark 'epistemic-handle (epistemic-gdn-branch-handle child)
-                                                     (lambda ()
-                                                       (for-each (lambda (st)
-                                                                   (epistemic-gdn-delta-step! child (car st) (cadr st) (caddr st) (cadddr st)))
-                                                                 steps)
-                                                       (if (<= score 0.0)
-                                                         (abort-to-control-prompt tag-prune (list 'pruned cid (epistemic-gdn-prune! child)))
-                                                         (list 'alive cid score child (epistemic-gdn-query child query-q)))))))
-                                               values)))))
-                                     branch-specs))
-                               (results (map thread-join! actors))
-                               (best #f))
-                          (for-each
-                            (lambda (r)
-                              (if (eq? (car r) 'pruned)
-                                (begin (set! pruned-cnt (+ pruned-cnt 1)) (set! rollback-bytes (+ rollback-bytes (caddr r))))
-                                (when (or (not best) (> (caddr r) (caddr best)))
-                                  (when best
-                                    (set! pruned-cnt (+ pruned-cnt 1))
-                                    (set! rollback-bytes (+ rollback-bytes (epistemic-gdn-prune! (cadddr best)))))
-                                  (set! best r))))
-                            results)
-                          (k-promote best))))))
-              (unless winner (error "plas-run-delimited-epistemic-search!: all branches pruned"))
-              (let ((new-gen (epistemic-gdn-trunk-promote! (cadddr winner))))
-                `((backend . ,(control-runtime-kind)) (winner-id . ,(cadr winner))
-                  (winner-score . ,(caddr winner)) (winner-query . ,(car (cddddr winner)))
-                  (promoted-gen . ,new-gen) (pruned-count . ,pruned-cnt)
-                  (rollback-bytes . ,rollback-bytes)))))))
-      values)))
-
-(def (plas-spawn-wavefront-actor!)
-  (spawn
-    (lambda ()
-      (let lp ((queue '()))
-        (let ((msg (thread-receive)))
-          (cond
-           ((and (pair? msg) (eq? (car msg) 'submit))
-            (let ((reply (car (cddddr msg))))
-              (when reply (thread-send reply (list 'acked (cadr msg))))
-              (lp (cons (list (cadr msg) (caddr msg) (cadddr msg)) queue))))
-           ((and (pair? msg) (eq? (car msg) 'flush))
-            (let* ((wsz (cadr msg)) (reply (caddr msg))
-                   (items (reverse queue)) (n (length items)) (skv (make-vector n #f)))
-              (let ilp ((rest items) (i 0))
-                (when (pair? rest) (vector-set! skv i (caddr (car rest))) (ilp (cdr rest) (fx+ i 1))))
-              (let-values (((waves wsks navg cavg sp-red pus) (plas-spatial-coalesce-waves skv wsz)))
-                (let-values (((gord nham gham gr-red) (plas-gray-code-sequence-waves wsks)))
-                  (thread-send reply
-                    `((n-actors . ,n) (waves . ,waves) (wave-sketches . ,wsks) (gray-order . ,gord)
-                      (naive-avg-uniq . ,navg) (coal-avg-uniq . ,cavg) (spatial-red . ,sp-red)
-                      (naive-hamming . ,nham) (gray-hamming . ,gham) (gray-red . ,gr-red) (plan-us . ,pus)))))
-              (lp '())))
-           ((and (pair? msg) (eq? (car msg) 'stop))
-            (when (cadr msg) (thread-send (cadr msg) 'stopped)) 'stopped)
-           (else (lp queue))))))))
-
-(def (plas-actor-submit! actor-th actor-id uct-score sketch-u32)
-  (thread-send actor-th (list 'submit actor-id uct-score sketch-u32 #f)))
-(def (plas-actor-flush-waves! actor-th wave-size)
-  (thread-send actor-th (list 'flush wave-size (current-thread))) (thread-receive))
-(def (plas-actor-stop! actor-th)
-  (thread-send actor-th (list 'stop (current-thread))) (thread-receive))
+  (plas-run-delimited-epistemic-search-with-ops!
+    root branch-specs query-q
+    epistemic-gdn-branch-handle
+    epistemic-actor-fork!
+    epistemic-gdn-delta-step!
+    epistemic-gdn-prune!
+    epistemic-gdn-query
+    epistemic-gdn-trunk-promote!))
 
 (def (plas-epistemic-metrics-record c-del fork-ns slc-mib wy-ppm mk-hit rx-hit mk-ppm sp-red gr-red fr-cnt)
   (validate PlasEpistemicMetrics

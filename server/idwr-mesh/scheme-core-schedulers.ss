@@ -19,7 +19,8 @@
 ;;;      bit-exact parity against `kont_plas_step_arrays`, lifting the benchmark
 ;;;      simulator out of production C `scheduler.c`.
 
-(import (only-in :clan/poo/object .o .ref .+)
+(import :std/sync/nursery
+        (only-in :clan/poo/object .o .ref .+)
         :tao3k/kontinuum/profiles/inference/json-proto-codec)
 
 (export HdsBeamPolicyContract
@@ -147,12 +148,13 @@
         (let* ((bw (length beam))
                (next-raw
                  (if (and par? (fx= bw 2))
-                   ;; Cooperative Gerbil fiber fan-out for concurrent beam-2 branches!
-                   (let* ((e0 (car beam))
-                          (e1 (cadr beam))
-                          (t0 (spawn %eval-beam-node (car e0) (cdr e0) score-fn tau-esc tau-beam))
-                          (t1 (spawn %eval-beam-node (car e1) (cdr e1) score-fn tau-esc tau-beam)))
-                     (append (thread-join! t0) (thread-join! t1)))
+                   ;; Structured `:std/sync/nursery` parallel-map for concurrent branch-2 fan-out!
+                   (let ((res (parallel-map
+                                (lambda (e)
+                                  (%eval-beam-node (car e) (cdr e) score-fn tau-esc tau-beam))
+                                beam
+                                workers: 2)))
+                     (apply append res))
                    (apply append
                           (map (lambda (e)
                                  (%eval-beam-node (car e) (cdr e) score-fn tau-esc tau-beam))

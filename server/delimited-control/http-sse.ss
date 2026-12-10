@@ -12,8 +12,11 @@
 ;;;     - `POST /v1/chat/completions` (SSE + commit barrier + disconnect abort + SIGKILL heal + `stream: false` + auto `"tools"`)
 ;;;     - `POST /v1/park`, `/v1/fork`, `/v1/hibernate`, `/v1/resume`, `/v1/agent/tool-loop`, `/v1/search`
 
-(import (only-in :clan/poo/object .def .o .@)
+(import :gerbil/runtime/thread
+        :std/actor
+        (only-in :clan/poo/object .def .o .@)
         :std/sync/atomic
+        :std/sync/completion
         :std/sync/mutex-guard
         :std/sync/threads
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
@@ -597,13 +600,16 @@
                                        local-address: "127.0.0.1"
                                        reuse-address: #t
                                        coalesce: #f)))
-         (run-a (.@ gw run-atomic)))
+         (run-a (.@ gw run-atomic))
+         (ready (make-completion 'kont-openai-sse-gw-ready)))
     (delimited-gateway-flag-set! (.@ gw srv-atomic) srv)
     (delimited-gateway-flag-set! run-a #t)
     (set-box! (.@ gw srv-box) srv)
     (set-box! (.@ gw run-box) #t)
-    (let ((th (spawn/name (list 'kont-openai-sse-gw port)
+    (let ((th (spawn-actor
                 (lambda ()
+                  (actor-local-state)
+                  (completion-try-post! ready #t)
                   (let lp ()
                     (when (delimited-gateway-flag-ref run-a)
                       (let ((conn (with-catch (lambda (_) #f) (lambda () (read srv)))))
@@ -617,15 +623,28 @@
                                   (http-send-json! conn "503 Service Unavailable"
                                     (hash ("error" "adaptive_actor_pool_backpressure")))
                                   (close-port conn))))))
-                        (when (delimited-gateway-flag-ref run-a) (lp)))))))))
+                        (when (delimited-gateway-flag-ref run-a) (lp))))))
+                '()
+                (list 'kont-openai-sse-gw port)
+                (make-detached-thread-group 'kont-openai-sse-gw))))
       (set-box! (.@ gw thread-box) th)
+      (completion-wait! ready)
       gw)))
 
+;; Strict 4-step Drain-Before-Stop shutdown:
+;;   1. Flip `run-atomic` -> `#f`;
+;;   2. Close TCP listener to unblock accept;
+;;   3. Join accept Actor thread so zero new connections enter dispatch;
+;;   4. Close & drain adaptive pool (`'closed` fail-closed), then stop config Actor.
 (def (stop-openai-sse-gateway! gw)
   (delimited-gateway-flag-set! (.@ gw run-atomic) #f)
   (set-box! (.@ gw run-box) #f)
   (let ((srv (or (delimited-gateway-flag-ref (.@ gw srv-atomic))
                  (unbox (.@ gw srv-box)))))
     (when srv (with-catch void (lambda () (close-port srv)))))
+  (let ((th (unbox (.@ gw thread-box))))
+    (when (thread? th)
+      (set-box! (.@ gw thread-box) #f)
+      (with-catch void (lambda () (thread-join! th 2.0)))))
   (stop-delimited-gateway-adaptive-pool! gw)
   (stop-delimited-gateway-config-actor! gw))

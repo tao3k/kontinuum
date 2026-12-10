@@ -13,7 +13,12 @@
 
 (export scheme-pingpong-lfu-bench!)
 
-(import :tao3k/kontinuum/runtime/emmu-kv/idwr-engine)
+(import :gerbil/runtime/thread
+        :std/actor
+        :std/actor/state
+        :std/sync/completion
+        :std/sync/threads
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine)
 
 (def +pingpong-slot-bytes+ (* 32 1024 1024))
 
@@ -149,36 +154,53 @@
                         (%sp-sim-compute-us! sim-us)
                         (lp (+ ly 1)))))
                (seq-ms (- (%sp-now-ms) t1a))
-               ;; 2. Stage 2: Double-Buffered Ping-Pong Gerbil Actor Overlap!
+               ;; 2. Stage 2: Double-Buffered Ping-Pong Native `:std/actor` Overlap!
                (t2a (%sp-now-ms))
+               (prod-ready (make-completion 'kont-pingpong-producer-ready))
                (prod-actor
-                 (spawn
+                 (spawn-actor
                    (lambda ()
+                     (actor-local-state)
+                     (completion-try-post! prod-ready #t)
                      (let plp ()
-                       (let ((msg (thread-receive)))
-                         (unless (eq? msg 'stop)
-                           (let ((reply-th (car msg))
-                                 (sidx     (cadr msg))
-                                 (ly       (caddr msg)))
-                             (let ((lo2 (make-u64vector 2 0)))
-                               (let jlp ((j 0) (off 0))
-                                 (when (< j ne)
-                                   (idwr-os-nocopy-xfer! exp-pg pair 0 ly (u32vector-ref eids j) sidx off lo2)
-                                   (jlp (+ j 1) (+ off (u64vector-ref lo2 0))))))
-                             (thread-send reply-th (cons 'done ly))
-                             (plp))))))))
-               (_ (begin
+                       (let ((msg (mailbox-take-deadline! #f)))
+                         (cond
+                          ((or (eq? msg mailbox-empty) (eq? msg 'stop))
+                           'stopped)
+                          ((pair? msg)
+                           (let ((done-comp (car msg))
+                                 (sidx      (cadr msg))
+                                 (ly        (caddr msg)))
+                             (with-catch
+                               (lambda (ex)
+                                 (completion-try-error! done-comp ex))
+                               (lambda ()
+                                 (let ((lo2 (make-u64vector 2 0)))
+                                   (let jlp ((j 0) (off 0))
+                                     (when (< j ne)
+                                       (idwr-os-nocopy-xfer! exp-pg pair 0 ly (u32vector-ref eids j) sidx off lo2)
+                                       (jlp (+ j 1) (+ off (u64vector-ref lo2 0))))))
+                                 (completion-try-post! done-comp (cons 'done ly))))
+                             (plp)))
+                          (else (plp))))))
+                   '()
+                   'kont-pingpong-producer
+                   (make-detached-thread-group 'kont-pingpong-producer)))
+               (_ (try
+                    (completion-wait! prod-ready)
                     (fill-layer! 0 0 #f #f)
                     (let olp ((ly 0))
                       (when (< ly nl)
-                        (let ((has-nxt (< (+ ly 1) nl)))
-                          (when has-nxt
-                            (thread-send prod-actor (list (current-thread) (bitwise-and (+ ly 1) 1) (+ ly 1))))
+                        (let* ((has-nxt (< (+ ly 1) nl))
+                               (comp    (and has-nxt (make-completion 'kont-pingpong-layer))))
+                          (when comp
+                            (thread-send-fast! prod-actor (list comp (bitwise-and (+ ly 1) 1) (+ ly 1))))
                           (%sp-sim-compute-us! sim-us)
-                          (when has-nxt (thread-receive)))
+                          (when comp (completion-wait! comp)))
                         (olp (+ ly 1))))
-                    (thread-send prod-actor 'stop)
-                    (thread-join! prod-actor)))
+                    (finally
+                      (with-catch void (lambda () (thread-send-fast! prod-actor 'stop)))
+                      (with-catch void (lambda () (thread-join! prod-actor 2.0))))))
                (overlap-ms (- (%sp-now-ms) t2a))
                ;; 3. Stage 3: Scheme Bounded LFU-Zipf L1 Warm Pass (`l1_used <= l1_cap`).
                (tot-hits 0)

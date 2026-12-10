@@ -20,7 +20,8 @@
 ;;;     and atomic high-watermark / telemetry counter helpers.
 ;;; 100% pure Gerbil/Gambit Scheme, ZERO C/FFI, ZERO raw mutex locking.
 
-(import :std/actor
+(import :gerbil/runtime/thread
+        :std/actor
         :std/encoding/json
         :std/sync/atomic
         :std/sync/completion
@@ -402,8 +403,9 @@
         (if (LocalActor? cur)
           cur
           (let* ((ready (make-completion 'delimited-gateway-config-actor-ready))
-                 (th    (spawn/name 'kontinuum-delimited-gateway-config-actor
+                 (th    (spawn-actor
                           (lambda ()
+                            (actor-local-state)
                             (completion-try-post! ready #t)
                             (let serve ()
                               (<- protocol: proto:/kontinuum-delimited-gateway-config
@@ -426,11 +428,25 @@
                                    (--> (%handle-config-route-direct! gw rl body auth-hdr))
                                    (serve))
                                   ('stop
-                                   (--> 'stopped)))))))
+                                   (--> 'stopped)))))
+                          '()
+                          'kontinuum-delimited-gateway-config-actor
+                          (make-detached-thread-group 'kontinuum-delimited-gateway-config-actor)))
                  (peer  (LocalActor th)))
             (completion-wait! ready)
-            (atomic-box-set! ab peer (memory-order release))
-            peer))))))
+            ;; Atomic CAS publication prevents concurrent double-start Actor leaks.
+            (let ((prev (atomic-box-compare-and-swap! ab #f peer (memory-order acquire-release))))
+              (if (eq? prev #f)
+                peer
+                (begin
+                  (with-catch void
+                    (lambda ()
+                      (actor-call peer 'stop proto:/kontinuum-delimited-gateway-config timeout: 2.0)))
+                  (with-catch void
+                    (lambda () (thread-join! th 2.0)))
+                  (if (LocalActor? prev)
+                    prev
+                    (atomic-box-ref ab (memory-order acquire))))))))))))
 
 (def (delimited-gateway-config-actor-call gw msg timeout: (timeo 10.0))
   (let* ((ab   (%gw-config-actor-box gw))
@@ -504,6 +520,10 @@
 (def (%gw-adaptive-pool-box gw)
   (and (object? gw) (.has? gw adaptive-pool-atomic) (.@ gw adaptive-pool-atomic)))
 
+;; Three-state `adaptive-pool-atomic`:
+;;   - `#f`: unstarted (lightweight unit-test gateway)
+;;   - active `adaptive-actor-supervisor`: dispatches via bounded pool
+;;   - `'closed`: stopped sentinel — rejects post-close dispatches fail-closed (`#f`)
 (def (start-delimited-gateway-adaptive-pool! gw)
   (let ((ab (%gw-adaptive-pool-box gw)))
     (if (not ab)
@@ -511,16 +531,22 @@
       (let ((cur (atomic-box-ref ab (memory-order acquire))))
         (if (and (adaptive-actor-supervisor? cur) (not (adaptive-actor-supervisor-closed? cur)))
           cur
-          (let ((pool (start-adaptive-actor-supervisor!)))
-            (atomic-box-set! ab pool (memory-order release))
-            pool))))))
+          (let* ((pool (start-adaptive-actor-supervisor!))
+                 (prev (atomic-box-compare-and-swap! ab cur pool (memory-order acquire-release))))
+            (if (eq? prev cur)
+              pool
+              (begin
+                (stop-adaptive-actor-supervisor! pool)
+                (if (and (adaptive-actor-supervisor? prev)
+                         (not (adaptive-actor-supervisor-closed? prev)))
+                  prev
+                  (atomic-box-ref ab (memory-order acquire)))))))))))
 
 (def (stop-delimited-gateway-adaptive-pool! gw)
   (let ((ab (%gw-adaptive-pool-box gw)))
     (when ab
-      (let ((cur (atomic-box-ref ab (memory-order acquire))))
+      (let ((cur (atomic-box-swap! ab 'closed (memory-order acquire-release))))
         (when (adaptive-actor-supervisor? cur)
-          (atomic-box-set! ab #f (memory-order release))
           (stop-adaptive-actor-supervisor! cur))))))
 
 (def (delimited-gateway-adaptive-pool-summary gw)
@@ -545,13 +571,24 @@
               ("restarts_total" (adaptive-actor-supervisor-restarts-total pool))
               ("shed_total" (adaptive-actor-supervisor-shed-total pool))))
       (hash ("active" #f)
+            ("closed" (eq? pool 'closed))
             ("protocol" proto:/kontinuum-adaptive-actor-pool)))))
 
 (def (delimited-gateway-dispatch-client-actor! gw thunk)
   (let* ((ab   (%gw-adaptive-pool-box gw))
          (pool (and ab (atomic-box-ref ab (memory-order acquire)))))
-    (if (and (adaptive-actor-supervisor? pool) (not (adaptive-actor-supervisor-closed? pool)))
-      (adaptive-actor-dispatch-cast! pool thunk)
-      (begin
-        (spawn/name 'kont-http-client-actor thunk)
-        #t))))
+    (cond
+     ((and (adaptive-actor-supervisor? pool) (not (adaptive-actor-supervisor-closed? pool)))
+      (adaptive-actor-dispatch-cast! pool thunk))
+     ((or (eq? pool 'closed) (adaptive-actor-supervisor? pool))
+      ;; Fail-closed after pool stop: zero post-close rogue HTTP client threads!
+      #f)
+     (else
+      (spawn-actor
+        (lambda ()
+          (actor-local-state)
+          (thunk))
+        '()
+        'kont-http-client-actor
+        (make-detached-thread-group 'kont-http-client-actor))
+      #t))))

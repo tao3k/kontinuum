@@ -24,6 +24,7 @@
         "ascent-spine-migration"
         "depth-width-wavefront"
         "scheme-model-bundle"
+        "plas-wavefront-actor"
         "plas-epistemic-wavefront"
         "plas-stream-decode"
         "plas-policy-evolution"

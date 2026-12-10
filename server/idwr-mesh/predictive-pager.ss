@@ -6,8 +6,8 @@
 ;;; (`F_RDADVISE` / `MADV_WILLNEED` Lookahead via Gerbil Actors + `MADV_FREE`/
 ;;; `MADV_DONTNEED` Eviction + XNU `mincore()`) & Bit-Plane Progressive Top-K
 ;;; Candidate Refinement (`server/idwr-mesh/predictive-pager.ss`, `REQ-IDWR-69` -> `REQ-IDWR-107`).
-;;;   Architecture: Gerbil/Gambit Scheme + native Actors (`spawn`/`thread-send`/
-;;;   `thread-receive`) drive 100% of distinct-expert selection, lookahead window
+;;;   Architecture: Gerbil/Gambit Scheme + native `:std/actor` (`spawn-actor` +
+;;;   `Completion` settlement) drive 100% of distinct-expert selection, lookahead window
 ;;;   scheduling, residency telemetry, and proactive cold-page eviction; C exists
 ;;;   strictly as a stateless atomic syscall sidecar (`csrc/core/idwr_os_sidecar.c`).
 
@@ -16,7 +16,11 @@
         bitplane-topk-refine!
         predictive-5d-contract-admitted?)
 
-(import (only-in :clan/poo/object .def .o .@)
+(import :gerbil/runtime/thread
+        :std/actor
+        :std/sync/completion
+        :std/sync/threads
+        (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/bitplane-pager)
 
@@ -40,10 +44,19 @@
     (vector-ref sp 2) (vector-ref sp 3) (vector-ref sp 6) op))
 
 (def (%spawn-prefetch-actor spans)
-  (spawn
-    (lambda ()
-      (for-each (lambda (sp) (%span-op sp +os-span-op-prefetch+)) spans)
-      'done)))
+  (let* ((comp (make-completion 'kont-predictive-prefetch-done))
+         (th   (spawn-actor
+                 (lambda ()
+                   (actor-local-state)
+                   (with-catch
+                     (lambda (ex) (completion-try-error! comp ex))
+                     (lambda ()
+                       (for-each (lambda (sp) (%span-op sp +os-span-op-prefetch+)) spans)
+                       (completion-try-post! comp 'done))))
+                 '()
+                 'kont-predictive-prefetch
+                 (make-detached-thread-group 'kont-predictive-prefetch))))
+    (cons th comp)))
 
 (def (predictive-pager-benchmark! pager eids-u32 total-layers wave-tokens k-max
                                   lookahead-layers: (lookahead-layers 2)
@@ -124,9 +137,10 @@
               (let ((nxt (+ L lookahead-layers)))
                 (when (and (< nxt total-layers) (not (vector-ref actors nxt)))
                   (vector-set! actors nxt (%spawn-prefetch-actor (vector-ref layer-spans nxt)))))
-              (let ((th (vector-ref actors L)))
-                (when th
-                  (thread-join! th)
+              (let ((ent (vector-ref actors L)))
+                (when ent
+                  (completion-wait! (cdr ent))
+                  (with-catch void (lambda () (thread-join! (car ent) 2.0)))
                   (vector-set! actors L #f)))
               (let ((sps (vector-ref layer-spans L)))
                 (for-each (lambda (sp)
@@ -175,9 +189,10 @@
         ;; RT-91: ALWAYS drain/join every spawned prefetch actor BEFORE unmapping any OS span!
         (let jlp ((L 0))
           (when (< L total-layers)
-            (let ((th (vector-ref actors L)))
-              (when th
-                (with-catch void (lambda () (thread-join! th)))
+            (let ((ent (vector-ref actors L)))
+              (when ent
+                (with-catch void (lambda () (completion-wait! (cdr ent))))
+                (with-catch void (lambda () (thread-join! (car ent) 2.0)))
                 (vector-set! actors L #f)))
             (jlp (+ L 1))))
         (let ulp ((L 0))
