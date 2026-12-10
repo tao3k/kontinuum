@@ -21,7 +21,6 @@
         :std/error
         :std/sync/atomic
         :std/sync/completion
-        :std/sync/mutex-guard
         :std/sync/threads
         :gerbil/runtime/util
         (only-in :clan/poo/object .@)
@@ -285,28 +284,35 @@
       indices))
   (void))
 
+;; Lock-free CAS sliding-window restart budget (`REQ-NADPLP-3`, zero mutexes).
 (def (%supervisor-handle-shard-fault! (sup :- adaptive-actor-supervisor)
                                       (shard-idx : :fixnum)
                                       _reason)
   => :symbol
-  (let ((decision
-         (with-owned-mutex-wait (&adaptive-actor-supervisor-restart-mu sup)
-           (if (or (adaptive-actor-supervisor-closed? sup)
-                   (adaptive-actor-supervisor-escalated? sup))
-             'escalated
-             (let* ((now-ms   (%now-ms))
-                    (cutoff   (fx- now-ms (&adaptive-actor-supervisor-restart-window-ms sup)))
-                    (hist-box (&adaptive-actor-supervisor-restart-hist-box sup))
-                    (active   (filter (lambda (ts) (fx>= ts cutoff)) (unbox hist-box))))
-               (if (fx< (length active) (&adaptive-actor-supervisor-max-restarts sup))
-                 (begin
-                   (set-box! hist-box (cons now-ms active))
-                   'restart)
-                 (begin
-                   (set-box! hist-box active)
-                   (struct-atomic-fx-set! adaptive-actor-supervisor sup escalated-slot 1 release)
-                   (telemetry-sink-record-slot! default-adaptive-actor-telemetry-sink 5 1)
-                   'escalated)))))))
+  (let* ((max-r  (&adaptive-actor-supervisor-max-restarts sup))
+         (win-ms (&adaptive-actor-supervisor-restart-window-ms sup))
+         (decision
+          (let cas-lp ()
+            (if (or (adaptive-actor-supervisor-closed? sup)
+                    (adaptive-actor-supervisor-escalated? sup))
+              'escalated
+              (let* ((now-ms (%now-ms))
+                     (cutoff (fx- now-ms win-ms))
+                     (cur    (:- (struct-atomic-ref adaptive-actor-supervisor sup restart-hist-slot acquire) :list))
+                     (active (filter (lambda (ts) (fx>= ts cutoff)) cur)))
+                (if (fx< (length active) max-r)
+                  (let ((prev (struct-atomic-cas! adaptive-actor-supervisor sup restart-hist-slot
+                                                  cur (cons now-ms active) acquire-release)))
+                    (if (eq? prev cur) 'restart (cas-lp)))
+                  (let ((prev (struct-atomic-cas! adaptive-actor-supervisor sup restart-hist-slot
+                                                  cur active acquire-release)))
+                    (if (eq? prev cur)
+                      (begin
+                        (when (fx= (:- (struct-atomic-cas! adaptive-actor-supervisor sup escalated-slot
+                                                           0 1 acquire-release) :fixnum) 0)
+                          (telemetry-sink-record-slot! default-adaptive-actor-telemetry-sink 5 1))
+                        'escalated)
+                      (cas-lp)))))))))
     (if (eq? decision 'restart)
       (let* ((strat (&adaptive-actor-supervisor-strategy sup))
              (nsh   (&adaptive-actor-supervisor-max-shards sup))
@@ -349,11 +355,7 @@
          (tg     (make-detached-thread-group 'adaptive-actor-supervisor))
          (sv     (make-vector nsh #f))
          (sup    (make-adaptive-actor-supervisor
-                   pol tg sv nsh
-                   plan 0 0 0 0 0 0 0
-                   (make-mutex 'adaptive-actor-restart-window)
-                   (box '())
-                   strat max-r win-ms)))
+                   pol tg sv nsh plan 0 0 0 0 0 0 0 '() strat max-r win-ms)))
     (do ((i 0 (fx+ i 1))) ((fx>= i nsh))
       (let ((sh (make-adaptive-actor-shard i #f 0 0 1 q 0 0 0 0 0 0 0 0 0 0)))
         (vector-set! sv i sh)
@@ -380,20 +382,14 @@
          (clamped-sh (fxmin (&adaptive-actor-supervisor-max-shards sup)
                             (adaptive-actor-plan-shard-count raw-plan)))
          (new-plan (make-adaptive-actor-plan
-                     (adaptive-actor-plan-gen raw-plan)
-                     (adaptive-actor-plan-pcores raw-plan)
-                     (adaptive-actor-plan-ecores raw-plan)
-                     (adaptive-actor-plan-avail-mib raw-plan)
-                     (adaptive-actor-plan-cache-kb raw-plan)
-                     (adaptive-actor-plan-pressure-level raw-plan)
-                     (adaptive-actor-plan-active-cores raw-plan)
-                     clamped-sh
+                     (adaptive-actor-plan-gen raw-plan) (adaptive-actor-plan-pcores raw-plan)
+                     (adaptive-actor-plan-ecores raw-plan) (adaptive-actor-plan-avail-mib raw-plan)
+                     (adaptive-actor-plan-cache-kb raw-plan) (adaptive-actor-plan-pressure-level raw-plan)
+                     (adaptive-actor-plan-active-cores raw-plan) clamped-sh
                      (adaptive-actor-plan-mailbox-capacity raw-plan)
                      (fx* clamped-sh (adaptive-actor-plan-mailbox-capacity raw-plan))
-                     (adaptive-actor-plan-reduction-quantum raw-plan)
-                     (adaptive-actor-plan-wave-size raw-plan)
-                     (adaptive-actor-plan-scheduler-tier raw-plan)
-                     (adaptive-actor-plan-overload-policy raw-plan)
+                     (adaptive-actor-plan-reduction-quantum raw-plan) (adaptive-actor-plan-wave-size raw-plan)
+                     (adaptive-actor-plan-scheduler-tier raw-plan) (adaptive-actor-plan-overload-policy raw-plan)
                      (adaptive-actor-plan-strategy raw-plan))))
     (struct-atomic-set! adaptive-actor-supervisor sup plan-slot new-plan release)
     (telemetry-sink-record-slot! default-adaptive-actor-telemetry-sink 10 1)
@@ -559,14 +555,11 @@
 
 (def (adaptive-actor-future-ready? (fut : adaptive-actor-future)) => :boolean
   (let ((c (&adaptive-actor-future-completion fut)))
-    (if c
-      (completion-ready? (:- c Completion))
-      #t)))
+    (if c (completion-ready? (:- c Completion)) #t)))
 
 (def (adaptive-actor-future-cancel! (fut : adaptive-actor-future)) => :void
   (let ((c (&adaptive-actor-future-completion fut)))
-    (when c
-      (completion-try-abandon! (:- c Completion))))
+    (when c (completion-try-abandon! (:- c Completion))))
   (void))
 
 (def (adaptive-actor-future-await! (fut : adaptive-actor-future))
@@ -577,37 +570,33 @@
         (lambda (ex)
           (let ((m (&adaptive-actor-future-msg fut)))
             (completion-try-abandon! (:- c Completion))
-            (when (actor-pool-msg? m)
-              (%msg-release-credit-once! m))
+            (when (actor-pool-msg? m) (%msg-release-credit-once! m))
             (make-actor-fault-reply
               (if (actor-pool-msg? m) (&adaptive-actor-shard-index (&actor-pool-msg-shard m)) -1)
               0 ex)))
-        (lambda ()
-          (%unwrap-ok-reply (completion-wait! (:- c Completion))))))))
+        (lambda () (%unwrap-ok-reply (completion-wait! (:- c Completion))))))))
 
 (def (adaptive-actor-dispatch-batch! (sup : adaptive-actor-supervisor)
                                      (thunks : :list)
                                      timeout: (timeo : :real := 30.0)
                                      context: (ctx-bindings : :list := '()))
   => :vector
-  (let* ((plan    (adaptive-actor-supervisor-plan sup))
+  (let* ((plan (adaptive-actor-supervisor-plan sup))
          (wave-sz (fxmax 1 (adaptive-actor-plan-wave-size plan)))
-         (vec     (list->vector thunks))
-         (n       (vector-length vec))
-         (out     (make-vector n #f)))
+         (vec (list->vector thunks))
+         (n (vector-length vec))
+         (out (make-vector n #f)))
     (let wave-lp ((start 0))
       (when (fx< start n)
-        (let* ((end  (fxmin n (fx+ start wave-sz)))
-               (cnt  (fx- end start))
+        (let* ((end (fxmin n (fx+ start wave-sz)))
+               (cnt (fx- end start))
                (futs (make-vector cnt #f)))
           (do ((i 0 (fx+ i 1))) ((fx>= i cnt))
             (vector-set! futs i
               (adaptive-actor-dispatch-call-async!
-                sup (vector-ref vec (fx+ start i))
-                timeout: timeo context: ctx-bindings)))
+                sup (vector-ref vec (fx+ start i)) timeout: timeo context: ctx-bindings)))
           (do ((i 0 (fx+ i 1))) ((fx>= i cnt))
-            (vector-set! out (fx+ start i)
-              (adaptive-actor-future-await! (vector-ref futs i))))
+            (vector-set! out (fx+ start i) (adaptive-actor-future-await! (vector-ref futs i))))
           (wave-lp end))))
     out))
 
@@ -624,11 +613,8 @@
         (if (LocalActor? peer)
           (begin
             (telemetry-sink-record-slot! default-adaptive-actor-telemetry-sink 2 1)
-            (-> peer m proto:/kontinuum-adaptive-actor-pool)
-            #t)
-          (begin
-            (%msg-release-credit-once! m)
-            #f))))))
+            (-> peer m proto:/kontinuum-adaptive-actor-pool) #t)
+          (begin (%msg-release-credit-once! m) #f))))))
 
 (def (adaptive-actor-trigger-shard-fault! (sup : adaptive-actor-supervisor)
                                           (shard-idx : :fixnum)
@@ -641,11 +627,11 @@
                                      (fn : :procedure)
                                      context: (ctx-bindings : :list := '()))
   => :vector
-  (let* ((plan    (adaptive-actor-supervisor-plan sup))
+  (let* ((plan (adaptive-actor-supervisor-plan sup))
          (wave-sz (fxmax 1 (adaptive-actor-plan-wave-size plan)))
-         (vec     (list->vector items))
-         (n       (vector-length vec))
-         (out     (make-vector n #f)))
+         (vec (list->vector items))
+         (n (vector-length vec))
+         (out (make-vector n #f)))
     (let wave-lp ((start 0))
       (when (fx< start n)
         (let ((end (fxmin n (fx+ start wave-sz))))
@@ -653,16 +639,10 @@
           (with-actor-nursery
             (lambda (nursery)
               (do ((i start (fx+ i 1))) ((fx>= i end))
-                (let ((idx i)
-                      (item (vector-ref vec i)))
-                  (nursery-spawn-actor/name
-                    nursery
-                    'adaptive-actor-wave-worker
+                (let ((idx i) (item (vector-ref vec i)))
+                  (nursery-spawn-actor/name nursery 'adaptive-actor-wave-worker
                     (lambda ()
-                      (let ((res (with-adaptive-actor-effects
-                                   sup
-                                   (lambda () (fn item))
-                                   context: ctx-bindings)))
-                        (vector-set! out idx res))))))))
+                      (vector-set! out idx
+                        (with-adaptive-actor-effects sup (lambda () (fn item)) context: ctx-bindings))))))))
           (wave-lp end))))
     out))

@@ -49,41 +49,35 @@
         :tao3k/kontinuum/server/actor-protocol/portable-checkpoint-actor
         :tao3k/kontinuum/server/actor-protocol/tree-repair-actor)
 
-(export proto:/kontinuum-engine
-        enrich-continuation-actor-context
-        pd-descriptor-exec-mode
-        pd-slab-stage-bind-pool!
-        pd-slab-stage-bind-release-hook!
-        pd-slab-stage-release-slabs!
-        pd-slab-stage-put!
-        pd-slab-stage-put-item!
-        pd-slab-stage-take!
-        pd-slab-stage-purge-peer!
-        pd-slab-stage-purge-stage!
-        pd-slab-stage-purge-stream!
-        pd-slab-stage-stats
-        engine-shm-audit-rejects
-        engine-actor-fast-health!
-        engine-actor-fast-cancel-race!
-        engine-actor-fast-fact-retract!
-        engine-actor-fast-watch-probe!
-        engine-actor-fast-expert-hint!
-        submit-actor-req-and-await!
-        start-engine-actor!
-        engine-actor-call
-        engine-actor-call-async
-        actor-fanout-branches!
-        engine-actor-fanout-serializations
-        engine-actor-breaker-denials)
+(export proto:/kontinuum-engine enrich-continuation-actor-context pd-descriptor-exec-mode
+        pd-slab-stage-bind-pool! pd-slab-stage-bind-release-hook! pd-slab-stage-release-slabs!
+        pd-slab-stage-put! pd-slab-stage-put-item! pd-slab-stage-take!
+        pd-slab-stage-purge-peer! pd-slab-stage-purge-stage! pd-slab-stage-purge-stream!
+        pd-slab-stage-stats engine-shm-audit-rejects
+        engine-actor-fast-health! engine-actor-fast-cancel-race! engine-actor-fast-fact-retract!
+        engine-actor-fast-watch-probe! engine-actor-fast-expert-hint!
+        submit-actor-req-and-await! start-engine-actor! engine-actor-call engine-actor-call-async
+        actor-fanout-branches! engine-actor-fanout-serializations engine-actor-breaker-denials)
 
-(def *ea-fanout-pressure-serializations* (make-atomic-fxbox 0))
-(def *ea-breaker-denials*                (make-atomic-fxbox 0))
+(defstruct %ea-telemetry
+  ((fanout-serializations :- :fixnum)
+   (breaker-denials       :- :fixnum))
+  final: #t)
+
+(def %ea-tel (make-%ea-telemetry 0 0))
+
+(defrules %ea-tel-inc! ()
+  ((_ slot)
+   (let lp ()
+     (let* ((cur  (:- (struct-atomic-ref %ea-telemetry %ea-tel slot relaxed) :fixnum))
+            (prev (:- (struct-atomic-cas! %ea-telemetry %ea-tel slot cur (fx+ cur 1) relaxed) :fixnum)))
+       (if (fx= prev cur) (fx+ cur 1) (lp))))))
 
 (def (engine-actor-fanout-serializations) => :fixnum
-  (atomic-fxbox-ref *ea-fanout-pressure-serializations* (memory-order acquire)))
+  (:- (struct-atomic-ref %ea-telemetry %ea-tel fanout-serializations acquire) :fixnum))
 
 (def (engine-actor-breaker-denials) => :fixnum
-  (atomic-fxbox-ref *ea-breaker-denials* (memory-order acquire)))
+  (:- (struct-atomic-ref %ea-telemetry %ea-tel breaker-denials acquire) :fixnum))
 
 (def proto:/kontinuum-engine "/tao3k/kontinuum/engine/v1")
 
@@ -520,7 +514,7 @@
                                        (let-values (((adm? madm? plvl) (fabric-residency-live-state)))
                                          (if (not (fabric-residency-pd-dispatch-admissible? mode adm? madm? plvl))
                                            (begin
-                                             (atomic-fxbox-fetch-add! *ea-breaker-denials* 1 (memory-order relaxed))
+                                             (%ea-tel-inc! breaker-denials)
                                              (fabric-residency-governor-record-actor-breaker-denial!)
                                              (--> (append `((status . rejected)
                                                             (reason . residency-breaker-open)
@@ -597,14 +591,14 @@
       peer)))
 
 (def (engine-actor-call (peer : Peer) msg timeout: (timeo : :real := 30.0))
-  (let ((res (actor-call peer msg proto:/kontinuum-engine timeout: timeo)))
+  (let ((res (native-actor-direct-call peer msg proto:/kontinuum-engine timeout: timeo)))
     (if (peer-disconnected-reply? res)
       (error "remote engine peer disconnected" (peer-disconnected-did res))
       res)))
 
 (def (engine-actor-call-async (peer : Peer) msg timeout: (timeo : :real := 30.0))
   => Completion
-  (actor-call-async peer msg proto:/kontinuum-engine timeout: timeo))
+  (native-actor-direct-call-async peer msg proto:/kontinuum-engine timeout: timeo))
 
 ;;; Native `:std/actor` structured branch fan-out with SRFI-226 `with-actor-context`
 ;;; propagation and `with-actor-nursery` zero-orphan supervision.
@@ -629,7 +623,7 @@
                   ;; 0 nursery actor spawns to prevent concurrent branch-actor storms!
                   (begin
                     (when (fx> n 1)
-                      (atomic-fxbox-fetch-add! *ea-fanout-pressure-serializations* 1 (memory-order relaxed))
+                      (%ea-tel-inc! fanout-serializations)
                       (fabric-residency-governor-record-actor-serialization!))
                     (let lp ((xs items) (i 0))
                       (when (pair? xs)

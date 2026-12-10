@@ -3,23 +3,24 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: server/actor-protocol
-;;; Feature:   NativeActorTransportStageProtocol
+;;; Feature:   NativeActorDataPlaneLifecycleProtocol
 ;;;
-;;; Zero-Condvar Lock-Free Inline-Atomic Treiber KV-Slab Staging & Disconnect Purge
-;;; (`server/actor-protocol/pd-slab-stage.ss`, companion to `engine-actor.ss`).
+;;; Zero-Mutex Zero-Condvar Lock-Free Inline-Atomic Treiber KV-Slab Staging &
+;;; Disconnect Purge (`server/actor-protocol/pd-slab-stage.ss`, companion to
+;;; `engine-actor.ss`).
 ;;;
-;;; Holds inbound raw KV-slab payloads keyed by `"<stage-id>:<stream-id>"` until
-;;; `pd-decode` consumes them via `pd-slab-stage-take!` (zero per-stream mutexes,
-;;; zero condition variables, zero `thread-sleep!`, native 4-state `:std/sync/completion`
-;;; `%completion-wait-deadline!` adaptive cross-core spin rendezvous), or purges 100%
-;;; of a disconnected peer's staged slabs on EOF / engine stop (zero buffer leaks).
-;;; Grounded in `dev/proofs/lean/NativeActorTransportStageProtocolSafety.lean`
-;;; and `dev/proofs/quint/native_actor_transport_stage_spec.qnt` (`REQ-NATSP-1`, `REQ-NATSP-2`).
+;;; Eliminates all 16 raw shard mutexes and 9 heap-boxed global atomic counters:
+;;;   - 16-shard 128B-isolated inline `struct-atomic-cas!` immutable alist
+;;;     directory paired with `ConcurrentTable` hot lookup (`REQ-NADPLP-2`).
+;;;   - Sealed `%pd-slab-entry` with single-CAS Treiber `slabs-slot` push-vs-steal
+;;;     and native 4-state `:std/sync/completion` `%completion-wait-deadline!`.
+;;;   - Single 128B-isolated inline `struct-atomic-*` `%pd-slab-telemetry` record.
+;;; Grounded in `dev/proofs/lean/NativeActorDataPlaneLifecycleProtocolSafety.lean`
+;;; and `dev/proofs/quint/native_actor_data_plane_lifecycle_spec.qnt` (`REQ-NADPLP-2`).
 
 (import :std/sync/atomic
         :std/sync/completion
         :std/sync/concurrent
-        :std/sync/mutex-guard
         :tao3k/kontinuum/server/actor-protocol/slab-buffer-pool)
 
 (export pd-slab-stage-bind-pool!
@@ -40,13 +41,7 @@
 (def (%stage-now-s) => :flonum
   (:- (exact->inexact (time->seconds (current-time))) :flonum))
 
-;; Sealed inline-atomic staging entry: ZERO per-stream mutex, ZERO condvar!
-;;   slabs-slot    : open proper list of `#(block-idx plen payload)` tuples OR
-;;                   `%slab-closed-sentinel` (single-CAS linearizable push-vs-steal).
-;;   count-slot    : inline SeqCst slab count incremented after `slabs-slot` CAS.
-;;   expected-slot : inline SeqCst consumer target count (Dekker paired with `count-slot`).
-;;   peer-did-slot : inline acquire/release peer DID populated once when non-empty.
-;;   ready-compl   : Gerbil-SMP 4-state lock-free `Completion` (32-iter SMP spin).
+;; Sealed inline-atomic staging entry: ZERO mutexes, ZERO condvars.
 (defstruct %pd-slab-entry
   ((key           : :string)
    (stage-id      : :string)
@@ -58,30 +53,54 @@
    (expected-slot :- :fixnum))
   final: #t)
 
+;; 128B cache-line-isolated lock-free shard bucket (immutable alist of `(key . entry)`).
+(defstruct %pd-slab-shard-bucket
+  ((head-slot : :t)
+   (pad-a :- :fixnum) (pad-b :- :fixnum) (pad-c :- :fixnum) (pad-d :- :fixnum)
+   (pad-e :- :fixnum) (pad-f :- :fixnum) (pad-g :- :fixnum) (pad-h :- :fixnum)
+   (pad-i :- :fixnum) (pad-j :- :fixnum) (pad-k :- :fixnum) (pad-l :- :fixnum)
+   (pad-m :- :fixnum) (pad-n :- :fixnum) (pad-o :- :fixnum))
+  final: #t)
+
+;; Inline-atomic global telemetry record (ZERO heap-boxed `atomic-fxbox`es).
+(defstruct %pd-slab-telemetry
+  ((live-count   :- :fixnum)
+   (live-bytes   :- :fixnum)
+   (recv-total   :- :fixnum)
+   (recv-bytes   :- :fixnum)
+   (purged-cnt   :- :fixnum)
+   (purged-bts   :- :fixnum)
+   (recycled     :- :fixnum)
+   (shm-staged   :- :fixnum)
+   (shm-released :- :fixnum)
+   (pad-a :- :fixnum) (pad-b :- :fixnum) (pad-c :- :fixnum) (pad-d :- :fixnum)
+   (pad-e :- :fixnum) (pad-f :- :fixnum) (pad-g :- :fixnum))
+  final: #t)
+
 (def +pd-slab-index-shards+ 16)
 (def %pd-slab-stage-ct      (make-concurrent-table 128 equal? equal?-hash))
 (def %pd-slab-stage-pools   (make-concurrent-table 64 equal? equal?-hash))
 (def %pd-slab-stage-hooks   (make-concurrent-table 64 equal? equal?-hash))
-(def %pd-slab-index-mus
+(def %pd-slab-shards
   (let ((v (make-vector +pd-slab-index-shards+ #f)))
     (do ((i 0 (fx+ i 1))) ((fx= i +pd-slab-index-shards+) v)
-      (vector-set! v i (make-mutex (list 'kont-pd-slab-index i))))))
-(def %pd-slab-index-tabs
-  (let ((v (make-vector +pd-slab-index-shards+ #f)))
-    (do ((i 0 (fx+ i 1))) ((fx= i +pd-slab-index-shards+) v)
-      (vector-set! v i (make-hash-table)))))
+      (vector-set! v i (make-%pd-slab-shard-bucket '() 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0)))))
+(def %pd-slab-tel (make-%pd-slab-telemetry 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0))
 
 (def (%pd-slab-shard-idx (k : :string)) => :fixnum
   (fxand (equal?-hash k) (fx- +pd-slab-index-shards+ 1)))
-(def *pd-slab-live-count*   (make-atomic-fxbox 0))
-(def *pd-slab-live-bytes*   (make-atomic-fxbox 0))
-(def *pd-slab-recv-total*   (make-atomic-fxbox 0))
-(def *pd-slab-recv-bytes*   (make-atomic-fxbox 0))
-(def *pd-slab-purged-cnt*   (make-atomic-fxbox 0))
-(def *pd-slab-purged-bts*   (make-atomic-fxbox 0))
-(def *pd-slab-recycled*     (make-atomic-fxbox 0))
-(def *pd-slab-shm-staged*   (make-atomic-fxbox 0))
-(def *pd-slab-shm-released* (make-atomic-fxbox 0))
+
+(defrules %tel-add! ()
+  ((_ slot delta order)
+   (let lp ()
+     (let* ((cur  (:- (struct-atomic-ref %pd-slab-telemetry %pd-slab-tel slot relaxed) :fixnum))
+            (nxt  (fx+ cur delta))
+            (prev (:- (struct-atomic-cas! %pd-slab-telemetry %pd-slab-tel slot cur nxt order) :fixnum)))
+       (if (fx= prev cur) nxt (lp))))))
+
+(defrules %tel-ref ()
+  ((_ slot)
+   (:- (struct-atomic-ref %pd-slab-telemetry %pd-slab-tel slot acquire) :fixnum)))
 
 (def (pd-slab-stage-bind-pool! (stage-id : :string) (pool :? slab-buffer-pool)) => :void
   (if pool
@@ -89,8 +108,6 @@
     (concurrent-table-delete! %pd-slab-stage-pools stage-id))
   (void))
 
-;; Zero-FFI release callback for non-u8vector staged handles (e.g. pinned off-heap
-;; POSIX `mmap`/SHM descriptors `#(shm-pinned slot epoch len digest)`).
 (def (pd-slab-stage-bind-release-hook! (stage-id : :string) hook) => :void
   (if (procedure? hook)
     (concurrent-table-set! %pd-slab-stage-hooks stage-id hook)
@@ -103,13 +120,13 @@
     (let ((pool (concurrent-table-ref %pd-slab-stage-pools stage-id #f)))
       (and (slab-buffer-pool? pool)
            (slab-pool-release! (:- pool slab-buffer-pool) (:- payload :u8vector))
-           (begin (atomic-fxbox-fetch-add! *pd-slab-recycled* 1 (memory-order relaxed)) #t))))
+           (begin (%tel-add! recycled 1 relaxed) #t))))
    (else
     (let ((hook (concurrent-table-ref %pd-slab-stage-hooks stage-id #f)))
       (and (procedure? hook)
            (begin
              (with-catch void (lambda () (hook payload)))
-             (atomic-fxbox-fetch-add! *pd-slab-shm-released* 1 (memory-order relaxed))
+             (%tel-add! shm-released 1 relaxed)
              #t))))))
 
 (def (pd-slab-stage-release-slabs! (stage-id : :string) (slabs : :list)) => :fixnum
@@ -136,10 +153,19 @@
 
 (def (%entry-count-inc! (e : %pd-slab-entry)) => :fixnum
   (let lp ()
-    (let* ((cur (:- (struct-atomic-ref %pd-slab-entry e count-slot sequentially-consistent) :fixnum))
-           (nxt (fx+ cur 1))
+    (let* ((cur  (:- (struct-atomic-ref %pd-slab-entry e count-slot sequentially-consistent) :fixnum))
+           (nxt  (fx+ cur 1))
            (prev (:- (struct-atomic-cas! %pd-slab-entry e count-slot cur nxt sequentially-consistent) :fixnum)))
       (if (fx= prev cur) nxt (lp)))))
+
+(def (%alist-remove-exact (xs : :list) (k : :string) (e : %pd-slab-entry))
+  (let lp ((ys xs) (acc '()) (found? #f))
+    (if (null? ys)
+      (values (if found? (reverse acc) xs) found?)
+      (let ((p (car ys)))
+        (if (and (not found?) (equal? (car p) k) (eq? (cdr p) e))
+          (lp (cdr ys) acc #t)
+          (lp (cdr ys) (cons p acc) found?))))))
 
 (def (%get-or-create-slab-entry! (stage-id : :string) (stream-id : :fixnum) (peer-did : :string))
   => %pd-slab-entry
@@ -147,34 +173,42 @@
          (cur (concurrent-table-ref %pd-slab-stage-ct k #f)))
     (if (%pd-slab-entry? cur)
       (:- cur %pd-slab-entry)
-      (let* ((sh  (%pd-slab-shard-idx k))
-             (mu  (vector-ref %pd-slab-index-mus sh))
-             (tab (vector-ref %pd-slab-index-tabs sh)))
-        (:- (with-owned-mutex-wait mu
-              (let ((cur2 (concurrent-table-ref %pd-slab-stage-ct k #f)))
-                (if (%pd-slab-entry? cur2)
-                  (:- cur2 %pd-slab-entry)
-                  (let ((e (make-%pd-slab-entry
-                             k stage-id stream-id
-                             (make-completion 'kont-pd-slab-ready)
-                             peer-did '() 0 0)))
-                    (hash-put! tab k e)
-                    (concurrent-table-set! %pd-slab-stage-ct k e)
-                    e))))
-            %pd-slab-entry)))))
+      (let ((bkt  (:- (vector-ref %pd-slab-shards (%pd-slab-shard-idx k)) %pd-slab-shard-bucket))
+            (cand (make-%pd-slab-entry
+                    k stage-id stream-id
+                    (make-completion 'kont-pd-slab-ready)
+                    peer-did '() 0 0)))
+        (let cas-lp ()
+          (let* ((head (:- (struct-atomic-ref %pd-slab-shard-bucket bkt head-slot acquire) :list))
+                 (hit  (assoc k head)))
+            (if hit
+              (let ((existing (:- (cdr hit) %pd-slab-entry)))
+                (concurrent-table-set! %pd-slab-stage-ct k existing)
+                existing)
+              (let* ((nxt  (cons (cons k cand) head))
+                     (prev (struct-atomic-cas! %pd-slab-shard-bucket bkt head-slot head nxt acquire-release)))
+                (if (eq? prev head)
+                  (begin
+                    (concurrent-table-set! %pd-slab-stage-ct k cand)
+                    cand)
+                  (cas-lp))))))))))
 
 (def (%drop-slab-entry-index! (k : :string) (e : %pd-slab-entry)) => :void
-  (let* ((sh  (%pd-slab-shard-idx k))
-         (mu  (vector-ref %pd-slab-index-mus sh))
-         (tab (vector-ref %pd-slab-index-tabs sh)))
-    (with-owned-mutex-wait mu
-      (when (eq? (hash-get tab k) e)
-        (hash-remove! tab k)
-        (concurrent-table-delete! %pd-slab-stage-ct k))))
+  (let ((bkt (:- (vector-ref %pd-slab-shards (%pd-slab-shard-idx k)) %pd-slab-shard-bucket)))
+    (let cas-lp ()
+      (let ((head (:- (struct-atomic-ref %pd-slab-shard-bucket bkt head-slot acquire) :list)))
+        (let-values (((nxt found?) (%alist-remove-exact head k e)))
+          (when found?
+            (let ((prev (struct-atomic-cas! %pd-slab-shard-bucket bkt head-slot head nxt acquire-release)))
+              (if (eq? prev head)
+                (let ((fresh (assoc k nxt)))
+                  (if fresh
+                    (concurrent-table-set! %pd-slab-stage-ct k (cdr fresh))
+                    (concurrent-table-delete! %pd-slab-stage-ct k)))
+                (cas-lp))))))))
   (void))
 
 ;; Single-winner linearizable Treiber stack steal/close (`slabs-slot -> %slab-closed-sentinel`).
-;; Derives `(sl cnt bts)` directly from the stolen list and wakes any parked `take!` via `ready-compl`.
 (def (%steal-slab-entry! (e : %pd-slab-entry))
   (let ((raw
          (let lp ()
@@ -196,10 +230,6 @@
                     (fx+ cnt 1)
                     (fx+ bts (:- (vector-ref tup 1) :fixnum)))))))))
 
-;; Stage either a pooled `:u8vector` or a pinned off-heap SHM handle (`byte-len`).
-;; Increments live counters once before the `slabs-slot` CAS loop and rolls back on
-;; `%slab-closed-sentinel` so global `live-count >= 0` holds at every interleaving and
-;; late arrivals on a closed/aborted stream immediately trigger release (`0` leaks).
 (def (pd-slab-stage-put-item! (stage-id : :string) (peer-did : :string)
                               (stream-id : :fixnum) (block-idx : :fixnum)
                               payload (plen : :fixnum)
@@ -208,24 +238,23 @@
   (let* ((entry (%get-or-create-slab-entry! stage-id stream-id peer-did))
          (node  (vector block-idx plen payload)))
     (%entry-set-peer-did-if-empty! entry peer-did)
-    (atomic-fxbox-fetch-add! *pd-slab-live-count* 1 (memory-order acquire-release))
-    (atomic-fxbox-fetch-add! *pd-slab-live-bytes* plen (memory-order acquire-release))
+    (%tel-add! live-count 1 acquire-release)
+    (%tel-add! live-bytes plen acquire-release)
     (let cas-lp ()
       (let ((cur (struct-atomic-ref %pd-slab-entry entry slabs-slot acquire)))
         (if (eq? cur %slab-closed-sentinel)
           (begin
-            (atomic-fxbox-fetch-add! *pd-slab-live-count* -1 (memory-order acquire-release))
-            (atomic-fxbox-fetch-add! *pd-slab-live-bytes* (fx- 0 plen) (memory-order acquire-release))
+            (%tel-add! live-count -1 acquire-release)
+            (%tel-add! live-bytes (fx- 0 plen) acquire-release)
             (%release-one-staged! stage-id payload)
             #f)
           (let* ((nxt  (cons node cur))
                  (prev (struct-atomic-cas! %pd-slab-entry entry slabs-slot cur nxt acquire-release)))
             (if (eq? prev cur)
               (begin
-                (atomic-fxbox-fetch-add! *pd-slab-recv-total* 1 (memory-order relaxed))
-                (atomic-fxbox-fetch-add! *pd-slab-recv-bytes* plen (memory-order relaxed))
-                (when shm?
-                  (atomic-fxbox-fetch-add! *pd-slab-shm-staged* 1 (memory-order relaxed)))
+                (%tel-add! recv-total 1 relaxed)
+                (%tel-add! recv-bytes plen relaxed)
+                (when shm? (%tel-add! shm-staged 1 relaxed))
                 (let ((new-cnt (%entry-count-inc! entry))
                       (exp (:- (struct-atomic-ref %pd-slab-entry entry expected-slot sequentially-consistent)
                                :fixnum)))
@@ -250,8 +279,8 @@
           (if (or (eq? slabs %slab-closed-sentinel) (fx>= cnt expected))
             (let-values (((sl s-cnt s-bts) (%steal-slab-entry! e)))
               (when (fx> s-cnt 0)
-                (atomic-fxbox-fetch-add! *pd-slab-live-count* (fx- 0 s-cnt) (memory-order acquire-release))
-                (atomic-fxbox-fetch-add! *pd-slab-live-bytes* (fx- 0 s-bts) (memory-order acquire-release)))
+                (%tel-add! live-count (fx- 0 s-cnt) acquire-release)
+                (%tel-add! live-bytes (fx- 0 s-bts) acquire-release))
               (%drop-slab-entry-index! e.key e)
               (values #t sl s-cnt s-bts))
             (values #f '() 0 0)))))))
@@ -276,8 +305,8 @@
                                       %slab-timeout-sentinel)))
       (let-values (((sl cnt bts) (%steal-slab-entry! entry)))
         (when (fx> cnt 0)
-          (atomic-fxbox-fetch-add! *pd-slab-live-count* (fx- 0 cnt) (memory-order acquire-release))
-          (atomic-fxbox-fetch-add! *pd-slab-live-bytes* (fx- 0 bts) (memory-order acquire-release)))
+          (%tel-add! live-count (fx- 0 cnt) acquire-release)
+          (%tel-add! live-bytes (fx- 0 bts) acquire-release))
         (%drop-slab-entry-index! (&%pd-slab-entry-key entry) entry)
         (values sl cnt bts)))))
 
@@ -286,21 +315,35 @@
          (let sh-lp ((sh 0) (all-v '()))
            (if (fx>= sh +pd-slab-index-shards+)
              all-v
-             (let* ((mu  (vector-ref %pd-slab-index-mus sh))
-                    (tab (vector-ref %pd-slab-index-tabs sh))
-                    (vs  (with-owned-mutex-wait mu
-                           (let ((acc '()))
-                             (hash-for-each
-                               (lambda (k v)
-                                 (let ((e (:- v %pd-slab-entry)))
-                                   (when (pred e) (set! acc (cons (cons k e) acc)))))
-                               tab)
-                             (for-each
-                               (lambda (kv)
-                                 (hash-remove! tab (car kv))
-                                 (concurrent-table-delete! %pd-slab-stage-ct (car kv)))
-                               acc)
-                             acc))))
+             (let* ((bkt (:- (vector-ref %pd-slab-shards sh) %pd-slab-shard-bucket))
+                    (vs
+                     (let cas-lp ()
+                       (let ((head (:- (struct-atomic-ref %pd-slab-shard-bucket bkt head-slot acquire) :list)))
+                         (if (null? head)
+                           '()
+                           (let part ((xs head) (keep '()) (drop '()))
+                             (if (null? xs)
+                               (if (null? drop)
+                                 '()
+                                 (let* ((keep-ord (reverse keep))
+                                        (prev (struct-atomic-cas! %pd-slab-shard-bucket bkt head-slot
+                                                                  head keep-ord acquire-release)))
+                                   (if (eq? prev head)
+                                     (begin
+                                       (for-each
+                                         (lambda (kv)
+                                           (let ((fresh (assoc (car kv) keep-ord)))
+                                             (if fresh
+                                               (concurrent-table-set! %pd-slab-stage-ct (car kv) (cdr fresh))
+                                               (concurrent-table-delete! %pd-slab-stage-ct (car kv)))))
+                                         drop)
+                                       drop)
+                                     (cas-lp))))
+                               (let* ((kv (car xs))
+                                      (e  (:- (cdr kv) %pd-slab-entry)))
+                                 (if (pred e)
+                                   (part (cdr xs) keep (cons kv drop))
+                                   (part (cdr xs) (cons kv keep) drop))))))))))
                (sh-lp (fx+ sh 1) (if (null? vs) all-v (append vs all-v)))))))
         (tot-c 0)
         (tot-b 0))
@@ -313,10 +356,10 @@
             (set! tot-b (fx+ tot-b bts)))))
       victims)
     (when (fx> tot-c 0)
-      (atomic-fxbox-fetch-add! *pd-slab-live-count* (fx- 0 tot-c) (memory-order acquire-release))
-      (atomic-fxbox-fetch-add! *pd-slab-live-bytes* (fx- 0 tot-b) (memory-order acquire-release))
-      (atomic-fxbox-fetch-add! *pd-slab-purged-cnt* tot-c (memory-order relaxed))
-      (atomic-fxbox-fetch-add! *pd-slab-purged-bts* tot-b (memory-order relaxed)))
+      (%tel-add! live-count (fx- 0 tot-c) acquire-release)
+      (%tel-add! live-bytes (fx- 0 tot-b) acquire-release)
+      (%tel-add! purged-cnt tot-c relaxed)
+      (%tel-add! purged-bts tot-b relaxed))
     tot-c))
 
 (def (pd-slab-stage-purge-peer! (peer-did : :string) stage-id: (stage-opt :? :string := #f)) => :fixnum
@@ -334,13 +377,13 @@
       (and (equal? e.stage-id stage-id) (fx= e.stream-id stream-id)))))
 
 (def (pd-slab-stage-stats) => :list
-  `((live-slabs . ,(atomic-fxbox-ref *pd-slab-live-count* (memory-order acquire)))
-    (live-bytes . ,(atomic-fxbox-ref *pd-slab-live-bytes* (memory-order acquire)))
+  `((live-slabs . ,(%tel-ref live-count))
+    (live-bytes . ,(%tel-ref live-bytes))
     (live-streams . ,(concurrent-table-size %pd-slab-stage-ct))
-    (received-total . ,(atomic-fxbox-ref *pd-slab-recv-total* (memory-order acquire)))
-    (received-bytes . ,(atomic-fxbox-ref *pd-slab-recv-bytes* (memory-order acquire)))
-    (purged-total . ,(atomic-fxbox-ref *pd-slab-purged-cnt* (memory-order acquire)))
-    (purged-bytes . ,(atomic-fxbox-ref *pd-slab-purged-bts* (memory-order acquire)))
-    (recycled-total . ,(atomic-fxbox-ref *pd-slab-recycled* (memory-order acquire)))
-    (shm-staged-total . ,(atomic-fxbox-ref *pd-slab-shm-staged* (memory-order acquire)))
-    (shm-released-total . ,(atomic-fxbox-ref *pd-slab-shm-released* (memory-order acquire)))))
+    (received-total . ,(%tel-ref recv-total))
+    (received-bytes . ,(%tel-ref recv-bytes))
+    (purged-total . ,(%tel-ref purged-cnt))
+    (purged-bytes . ,(%tel-ref purged-bts))
+    (recycled-total . ,(%tel-ref recycled))
+    (shm-staged-total . ,(%tel-ref shm-staged))
+    (shm-released-total . ,(%tel-ref shm-released))))

@@ -99,8 +99,7 @@
    (yields-total-slot   :- :fixnum) ;; inline atomic cumulative reduction yields
    (escalated-slot      :- :fixnum) ;; inline atomic (0=healthy, 1=escalated fail-closed)
    (closed-slot         :- :fixnum) ;; inline atomic (0=open, 1=closed)
-   (restart-mu          : :t)       ;; mutex guarded strictly via with-owned-mutex-wait
-   (restart-hist-box    : :t)       ;; box of recent fault timestamps in ms
+   (restart-hist-slot   : :t)       ;; inline atomic CAS immutable fault-timestamp list (ms)
    (strategy            : :symbol)
    (max-restarts        : :fixnum)
    (restart-window-ms   : :fixnum))

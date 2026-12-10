@@ -44,7 +44,9 @@
   make-direct-forward-target-record
   direct-forward-invoke-callback!
   direct-forward-target-stats
-  native-actor-direct-forward-reply!)
+  native-actor-direct-forward-reply!
+  native-actor-direct-call
+  native-actor-direct-call-async)
 
 ;; ============================================================================
 ;; 1. POO Policy Prototype & Hardware-Adaptive Worker Cardinality
@@ -467,3 +469,53 @@
       (thread-send-fast! (LocalActor-thread la) env)
       #t)
     #f))
+
+;; ============================================================================
+;; 4. Zero-Thread Static `DirectReplyPeer` + `Completion` Direct Actor Call
+;; ============================================================================
+
+(def %direct-call-timeout-sentinel '#(native-direct-call-timeout))
+
+(def (%direct-call-completion-cb (compl : Completion) _seqno msg) => :void
+  (completion-try-post! compl msg)
+  (void))
+
+;; Zero-thread async direct call (`REQ-NADPLP-4`): alive `LocalActor` receives
+;; an `Envelope` whose `source` is a static zero-closure `DirectReplyPeer` bound
+;; to a lock-free `Completion` via `thread-send-fast!` (0 caller-mailbox scan).
+;; Remote `Handle` peers fall through transparently to `actor-call-async`.
+(def (native-actor-direct-call-async (peer : Peer) msg (protocol : :string)
+                                     timeout: (timeo : :real := 30.0))
+  => Completion
+  (if (LocalActor? peer)
+    (let ((la (:- peer LocalActor)))
+      (unless (local-actor-alive? la)
+        (error "local actor terminated before direct call" protocol))
+      (let* ((seq   (%next-direct-forward-seqno!))
+             (compl (make-completion 'native-actor-direct-call))
+             (rp    (DirectReplyPeer %direct-call-completion-cb compl protocol seq))
+             (env   (Envelope source: rp
+                              dest: la
+                              message: msg
+                              protocol: protocol
+                              options: (Options expire: (%expiry-epoch-sec timeo)
+                                                continue: (ReplyOption seqno: seq)))))
+        (thread-send-fast! (LocalActor-thread la) env)
+        compl))
+    (actor-call-async peer msg protocol timeout: timeo)))
+
+(def (%direct-call-deadline-fl (timeo : :real)) => :flonum
+  (:- (+ (exact->inexact (time->seconds (current-time))) (exact->inexact timeo)) :flonum))
+
+;; Zero-thread synchronous direct call (`REQ-NADPLP-4`) bypassing caller-mailbox
+;; scanning via `%completion-wait-deadline!` (32-iter SMP spin-before-park).
+(def (native-actor-direct-call (peer : Peer) msg (protocol : :string)
+                               timeout: (timeo : :real := 30.0))
+  (if (LocalActor? peer)
+    (let* ((compl (native-actor-direct-call-async peer msg protocol timeout: timeo))
+           (res   (%completion-wait-deadline! compl (%direct-call-deadline-fl timeo) %direct-call-timeout-sentinel)))
+      (when (eq? res %direct-call-timeout-sentinel)
+        (completion-try-abandon! compl)
+        (error "native actor direct call timed out" protocol timeo))
+      res)
+    (actor-call peer msg protocol timeout: timeo)))
