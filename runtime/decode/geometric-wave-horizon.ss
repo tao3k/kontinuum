@@ -255,11 +255,11 @@
     (else (list r))))
 
 ;; Returns an exact token-conserving chunk schedule with every chunk in `[1..cap]`
-;; (default `64`, expandable up to `1024` for mega-wave prefill) and total cost
+;; (default `64`, expandable up to `2048` for super-wave prefill) and total cost
 ;; guaranteed <= naive greedy chunking for every prompt length.
 (def (plan-optimal-prefill-chunks (total-tokens : :fixnum)
                                   (max-chunk : :fixnum := +gwh-max-prefill-chunk+))
-  (let ((cap (gwh-clamp-fx max-chunk 1 1024)))
+  (let ((cap (gwh-clamp-fx max-chunk 1 2048)))
     (if (fx<= total-tokens 0)
       '()
       (if (fx>= cap +gwh-max-prefill-chunk+)

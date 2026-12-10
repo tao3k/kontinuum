@@ -99,6 +99,7 @@ symbol/link anti-drift checks:
 - [[file:designs/epistemic-mmu-graded-k-block-sparse.org][SRS & Design — Continuous Convergence-Modulated Graded-K Expert Budgeting & Same-Layer Activation-Energy Block-Sparse Down-Projection (1.40x-1.57x vs REQ-76..77 / 1.89x-2.72x vs Dense / Real Qwen4-35B-A3B Qualified)]] (=KontinuumEmmuGradedKBlockSparse=, =REQ-EMMU-78..79=)
 - [[file:designs/epistemic-mmu-active-shared-ctx-governor.org][SRS & Design — Convergence-Compacted Active-Token Shared Expert, Spine-Pure Disjoint Partitioning, Medium-Bucket Block-Sparse Execution & Zero-Penalty Context Ceiling Governor (1.21x-1.46x vs REQ-78..79 / 2.16x-3.71x vs Dense / 107.7K tok/s Peak Ring)]] (=KontinuumEmmuActiveSharedCtxGovernor=, =REQ-EMMU-80..81=)
 - [[file:designs/epistemic-mmu-conv-pyramid-gate-compact.org][SRS & Design — Closed-Loop Convergence-Novelty Pyramidal Compaction, Shared-Gate Adaptive Token Compaction, Warmup-Safe Router-Mass & Compact-Bucket Block-Sparse Execution (1.35x-1.50x vs REQ-80..81 / 2.81x-5.61x vs Dense / 175.4K tok/s Peak Ring)]] (=KontinuumEmmuConvPyramidGateCompact=, =REQ-EMMU-82..83=)
+- [[file:designs/poo-tile-operator-prototype-dsl-architecture.org][SRS & Design — Native POO Tile Operator Prototype Lattice, Composable Record Contracts, Hygienic defrules Tile-IR DSL & Safe 4-Gate LLM Op Synthesis Frontend]] (=ADR-0245=, =REQ-TILEOP-1..6=)
 
 ** Core RFCs (=docs/rfcs/=)
 
@@ -108,8 +109,9 @@ symbol/link anti-drift checks:
 
 ** Architecture Decision Records (=docs/adrs/=)
 
-All 217 ADRs (=adr-0002= through =adr-0217=, including deduplicated
-[[file:adrs/adr-0009-multi-os-hardware-backends.org][ADR-0009]]) reside under
+All 244 ADRs (=adr-0002= through =adr-0245=, including deduplicated
+[[file:adrs/adr-0009-multi-os-hardware-backends.org][ADR-0009]] and
+[[file:adrs/adr-0245-poo-tile-operator-prototype-dsl-and-single-source-schedule.org][ADR-0245]]) reside under
 =docs/adrs/= and satisfy =kontinuum.adr.v1= with globally unique =kont-adr-*=
 IDs and semantic =:SDD_PARENT:= edges.
 

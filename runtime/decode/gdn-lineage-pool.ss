@@ -47,7 +47,7 @@
 (def (%gdn-write-blit-copy! tape idx src-h dst-h (sz 0) (src-off 0) (dst-off 0))
   (pack-gpu-blit-copy-256b! tape idx src-h dst-h sz src-off dst-off))
 
-;; Slot descriptor vector (7 fields):
+;; Slot descriptor vector (9 fields):
 ;;   0: allocated?  (boolean)
 ;;   1: refcount    (fixnum >= 0)
 ;;   2: epoch       (fixnum)
@@ -55,6 +55,8 @@
 ;;   4: parent-id   (fixnum, -1 for root)
 ;;   5: next-in-tok (fixnum)
 ;;   6: bank-handles (list of `(live-h . snap-h)` pairs dedicated to this slot)
+;;   7: layer-kv-pos (u32vector copy of per-layer compacted KV watermarks)
+;;   8: oopp-compacted? (boolean)
 
 ;; Pool vector (5 fields):
 ;;   0: prog        (gpu-program)
@@ -92,7 +94,7 @@
                        (if (>= snap-h 0)
                          (cons (cons live-h snap-h) acc)
                          acc)))))))
-        (vector-set! svec s (vector #f 0 0 0 -1 -1 bank))))
+        (vector-set! svec s (vector #f 0 0 0 -1 -1 bank #f #f))))
     (vector prog cap svec ctrs (make-mutex 'kont-gdn-lineage-pool) cap '())))
 
 ;; Caller must hold `mu`. Drains all pending async blit tickets cleanly so the
@@ -245,13 +247,15 @@
                       (%gdn-submit-blit-pairs-async-locked! pool pairs)
                       (gpu-prog-blit-pairs! prog pairs))))
         (if (= brc 0)
-          (begin
+          (let-values (((p-snap lkv-snap comp?) (gpu-prog-snapshot-oopp-cursors prog)))
             (vector-set! sl 0 #t)
             (vector-set! sl 1 1)
             (vector-set! sl 2 epoch)
-            (vector-set! sl 3 (gpu-prog-pos prog))
+            (vector-set! sl 3 p-snap)
             (vector-set! sl 4 parent-id)
             (vector-set! sl 5 next-in-tok)
+            (vector-set! sl 7 lkv-snap)
+            (vector-set! sl 8 comp?)
             (s64vector-set! ctrs 0 (+ (s64vector-ref ctrs 0) 1))
             (s64vector-set! ctrs 6 (+ (s64vector-ref ctrs 6) 1))
             (when async?
@@ -361,7 +365,7 @@
                      (rep       (vector-ref sl 2))
                      (rtok      (vector-ref sl 5)))
                 (when (= brc 0)
-                  (gpu-prog-set-pos! prog rpos)
+                  (gpu-prog-restore-oopp-cursors! prog rpos (vector-ref sl 7) (vector-ref sl 8))
                   (s64vector-set! ctrs 1 (+ (s64vector-ref ctrs 1) 1)))
                 (values brc rpos rep rtok))))))))))
 
@@ -420,7 +424,7 @@
                      (rep       (vector-ref sl 2))
                      (rtok      (vector-ref sl 5)))
                 (when (= brc 0)
-                  (gpu-prog-set-pos! prog rpos)
+                  (gpu-prog-restore-oopp-cursors! prog rpos (vector-ref sl 7) (vector-ref sl 8))
                   (s64vector-set! ctrs 1 (+ (s64vector-ref ctrs 1) 1))
                   (s64vector-set! ctrs 9 (+ (s64vector-ref ctrs 9) 1)))
                 (values brc rpos rep rtok))))))))))

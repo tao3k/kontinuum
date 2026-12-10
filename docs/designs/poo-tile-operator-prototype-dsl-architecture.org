@@ -1,0 +1,103 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: POO Tile Operator Prototype Lattice, Hygienic defrules Tile-IR DSL & Safe LLM Op Synthesis Architecture
+#+SUBTITLE: REQ-TILEOP-1..6 — Single-Source-of-Truth GPU Operators, Composable Record Contracts & Zero-Legacy Decode Closure
+#+AUTHOR: Kontinuum Core Architecture
+#+DATE: 2026-12-11
+#+STARTUP: overview
+
+* 1. Architectural Principle: One Prototype, Two Planes, Zero Drift
+
+Every GPU operator in Kontinuum is a first-class =:clan/poo/object= prototype composed
+via native C3-MRO =.mix= / =.cc= inheritance and validated against open-subtyping
+=:clan/poo/type= =Record= contracts (ZERO =Any=, ZERO CLOS-MOP on execution paths,
+ZERO redundant prototype wrapper macros):
+
+#+begin_example
+  Native POO Mixins (.mix left-to-right MRO):
+    [PrecisionMixin.] x [QuantizerMixin.] x [ScheduleProfileMixin.] x [EpilogueMixin.] x [TileOpBase.]
+                                            |
+                +---------------------------+---------------------------+
+                |                                                       |
+     (.call op .to-descriptor)                               (.call op .emit-ast L)
+                |                                                       |
+                v                                                       v
+    tile-dispatch-solver.ss                                 TileLoweringBase. (5 Backends)
+    (Roofline / SRAM / Occupancy)                     Metal | CUDA | ROCm | Ascend | Vulkan
+#+end_example
+
+Hot-path token execution (=runtime/decode/graph-dispatch-encoder.ss=) NEVER invokes
+POO slot lookups per token: prototypes lower once at compile/plan/specialization time
+into immutable PSO handles and flat 256-byte POD command tapes (=0.23 ms/tok= host tax).
+
+* 2. Formal Requirements (=REQ-TILEOP-1..6=)
+
+| Requirement | Specification | Enforcement / Verification |
+|-------------+---------------+----------------------------|
+| =REQ-TILEOP-1= | Hygienic =defrules= + single table-driven =tile-ir= macro DSL with compile-time arity & raw vendor-token rejection | =kernel/tile-pipeline/tile-op-dsl.ss= + compile-time =raise-syntax-error= |
+| =REQ-TILEOP-2= | Native POO =.def= / =.mix= / =.cc= orthogonal composition across Quantizer, Epilogue, ScheduleProfile, and Precision mixins | =kernel/tile-pipeline/tile-op-mixins.ss= + =tile-op-prototypes.ss= |
+| =REQ-TILEOP-3= | Algebraic =Record= contracts (=TileQuantizerContract=, =TileEpilogueContract=, =TileScheduleContract=, =TileOpContract=, =TileOpLimitsContract=, =TileOpResultContract=) with ZERO =Any= | =element?= / =validate= across entire active catalog & synthesized ops |
+| =REQ-TILEOP-4= | Single-Source-of-Truth unification: =paired-k-verify-tiles.ss= and =tile-dispatch-solver.ss= consume the exact same live POO operator catalogs | Zero duplicated static descriptor builders; 38 kernels validated via =c-tree-validate!= across all 5 GPU backends |
+| =REQ-TILEOP-5= | Safe 4-Gate External / LLM Fused-Op Synthesis Frontend (=dsl/tile-op-spec-v1=, =:std/encoding/json=, zero =eval=, closed algebraic epilogue combinators, SRAM/MMA spill gates, SpinLock FNV-1a CAS, R1 JSON Schema) | =kernel/tile-pipeline/tile-op-spec-frontend.ss= + positive & adversarial negative PBTs |
+| =REQ-TILEOP-6= | Zero-Legacy Decode Backbone Closure: =stride=68= Narrow-M Verify MMA, GPU Closed-Set =R1= Shortlist (=< 0.05 ms=), 1-CB Wave Commit, and Exact Token-Tape Multi-Turn Framing (=100% live-continue=) | =runtime/decode/{device-program,epistemic-chat-session}.ss= + real M2 Pro silicon benchmarks |
+
+* 3. External / LLM Custom Fused Operator Specification (=dsl/tile-op-spec-v1=)
+
+External tooling, Dynamic Config, or an LLM constrained by =+tile-op-spec-json-schema+=
+(via =compile-json-schema-r1-grammar!=) authors declarative JSON specs without ever
+evaluating arbitrary code:
+
+#+begin_src json
+{
+  "schema": "dsl/tile-op-spec-v1",
+  "base_op": "paired-k-verify",
+  "quant": "q4_0",
+  "epilogue": "linear-store",
+  "profile": "narrow-verify-16-pad8",
+  "accum_prec": "fp16-high-throughput",
+  "fused_transforms": [
+    {"op": "scale", "alpha": 0.5},
+    {"op": "relu2"}
+  ],
+  "overrides": {
+    "bank_pad": 8,
+    "custom_tag": "fused_srelu2"
+  }
+}
+#+end_src
+
+Every spec passes four static microsecond gates before admission:
+1. *Gate 1 (Closed Alphabet & Identifier Hygiene)*: Validates schema version, base op,
+   quantizer compatibility, epilogue, schedule profile, finite numeric bounds, and
+   alphanumeric-only =custom_tag= (zero C/MSL injection).
+2. *Gate 2 (Algebraic SRAM Ceiling)*: Rejects any override whose derived
+   =(.@ op sram-bytes)= exceeds =(.@ limits max-sram-bytes)=.
+3. *Gate 3 (Register-File Zero-Spill Guard)*: Rejects any override whose derived
+   =(.@ op live-mmas)= exceeds =(.@ limits max-live-mmas)=.
+4. *Gate 4 (=TileOpContract= + 5-Backend Lowering & CAS)*: Verifies =Record= contract
+   conformance and lowers cleanly across Metal, CUDA, ROCm, Ascend CANN, and Vulkan
+   Compute before inserting into the FNV-1a content-addressed CAS table.
+
+* 4. Module Layout (Pure Gerbil Scheme, <= 800L/file, Zero C/FFI, Zero Raw Mutex)
+
+- =kernel/tile-pipeline/tile-op-dsl.ss=: Hygienic =defrules= kernel forms & single
+  table-driven =tile-ir= macro compiler (=215L=).
+- =kernel/tile-pipeline/tile-op-mixins.ss=: Composable =Record= contracts, precision,
+  quantizer, epilogue (incl. =ClosedSetShortlistEpilogue.= & pure transform chain),
+  and pure hardware-agnostic algebraic schedule mixins (=452L=; device/host mapping
+  stays strictly in =profiles/= and =runtime/decode/platforms/=).
+- =kernel/tile-pipeline/tile-op-prototypes.ss=: =TileOpBase.=, =PairedKVerifyMatrixOp.=,
+  =PairedKMegaMatrixOp.=, =ZeroShiftHoistedGemvOp.=, =RecurrentGdnTileOp.=,
+  =AttentionSuperTileOp.=, and canonical Single-Source catalogs (=383L=).
+- =kernel/tile-pipeline/tile-op-spec-frontend.ss=: 4-Gate safe =dsl/tile-op-spec-v1=
+  JSON/S-expr synthesis frontend, =+tile-op-spec-json-schema+=, and SpinLock CAS (=376L=).
+- =kernel/tile-pipeline/graph-ast/paired-k-verify-tiles.ss=: 27-line POO catalog facade.
+- =kernel/tile-schedule/tile-dispatch-solver.ss=: Consumes =tile-op-catalog-descriptors=
+  directly from POO operator prototypes (legacy static builders deleted).
+- =runtime/decode/features/structural-grammar/engine.ss= & =tree-grammar-driver.ss=:
+  Prefix-aware =R1= closed-set oracle + GPU =mg_lmhead_shortlist= masking.
+- =runtime/decode/epistemic-chat-session.ss=: Model-agnostic Exact Token-Tape multi-turn
+  framing (=epistemic-chat-append-user-turn!=).
+- =t/yanxu/Runtime/decode/nextgen-verify-r1-cartridge-pbt-test.ss=: Uncached PBT suite.

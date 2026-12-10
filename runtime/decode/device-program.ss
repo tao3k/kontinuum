@@ -95,6 +95,7 @@
   gpu-prog-recur-restore!
   gpu-prog-recur-replay!
   gpu-prog-recur-restore-and-replay!
+  gpu-prog-commit-wave-1cb!
   gpu-prog-buf-byte-size
   gpu-prog-blit-pairs!
   gpu-prog-shared-encoder-cell
@@ -107,6 +108,9 @@
   gpu-prog-oopp-attn-lidx
   gpu-prog-set-oopp-layer-meta!
   gpu-prog-advance-oopp-pos!
+  gpu-prog-snapshot-oopp-cursors
+  gpu-prog-restore-oopp-cursors!
+  gpu-prog-set-stage-slot!
   f32->u32-bits)
 
 ;; Pure-Scheme op-kind IDs
@@ -155,9 +159,9 @@
 (def (%platform-initial-batch-cap)
   (let* ((plat (active-execution-platform))
          (mb   (and plat (.@ plat max-batch)))
-         (envb (string->number (getenv "KONT_CHUNK_PREFILL" "1024")))
+         (envb (string->number (getenv "KONT_CHUNK_PREFILL" "2048")))
          (base (if (and (fixnum? mb) (> mb 0)) mb +default-lean-batch-cap+)))
-    (max base (if (and (fixnum? envb) (> envb 0)) (min 1024 envb) 1024))))
+    (max base (if (and (fixnum? envb) (> envb 0)) (min 2048 envb) 2048))))
 
 (def (%ensure-vec-cap! vec need (fill 0))
   (let ((len (vector-length vec)))
@@ -206,7 +210,9 @@
    shared-enc-cell
    ;; Platform-derived dynamic wave batch capacity & OOPP pyramidal compaction state
    batch-cap
-   oopp-state-buf layer-kv-pos oopp-compacted? oopp-layer-meta oopp-attn-lidx tmp-oopp-pos-u32)
+   oopp-state-buf layer-kv-pos oopp-compacted? oopp-layer-meta oopp-attn-lidx tmp-oopp-pos-u32
+   ;; N=2 async double-buffered staging banks (`slot 0` primary / `slot 1` alt) + max H cache
+   toks-buf-alt plan-buf-alt oopp-state-buf-alt stage-slot max-moe-h has-moe? last-plan-linear?)
   transparent: #t)
 
 (def (%put-u32! u off val) (u8-put-u32-le! u off val))
@@ -253,18 +259,25 @@
                 (make-u32vector 20 0)
                 (create-shared-encoder-cell 'gpu-program-shared-encoder)
                 init-b
-                -1 (make-u32vector 64 0) #f #f '#() (make-u32vector init-b 0)))
-           (toks-b (gpu-prog-alloc-raw-buf! p (* init-b 4) 0))
-           (plan-b (gpu-prog-alloc-raw-buf! p +emmu-kv-plan-bytes+ 0))
-           (bkt-b  (gpu-prog-alloc-raw-buf! p 131072 0))
-           (mtmp-b (gpu-prog-alloc-raw-buf! p +lean-moe-tmp-bytes+ 1))
-           (oopp-b (gpu-prog-alloc-raw-buf! p 131072 0)))
+                -1 (make-u32vector 64 0) #f #f '#() (make-u32vector init-b 0)
+                -1 -1 -1 0 0 #f #f))
+           (toks-b  (gpu-prog-alloc-raw-buf! p (* init-b 4) 0))
+           (toks-b1 (gpu-prog-alloc-raw-buf! p (* init-b 4) 0))
+           (plan-b  (gpu-prog-alloc-raw-buf! p +emmu-kv-plan-bytes+ 0))
+           (plan-b1 (gpu-prog-alloc-raw-buf! p +emmu-kv-plan-bytes+ 0))
+           (bkt-b   (gpu-prog-alloc-raw-buf! p 196608 0))
+           (mtmp-b  (gpu-prog-alloc-raw-buf! p +lean-moe-tmp-bytes+ 1))
+           (oopp-b  (gpu-prog-alloc-raw-buf! p 163840 0))
+           (oopp-b1 (gpu-prog-alloc-raw-buf! p 163840 0)))
       (set! (gpu-program-toks-buf p) toks-b)
+      (set! (gpu-program-toks-buf-alt p) toks-b1)
       (set! (gpu-program-plan-buf p) plan-b)
+      (set! (gpu-program-plan-buf-alt p) plan-b1)
       (set! (gpu-program-moe-buckets-buf p) bkt-b)
       (set! (gpu-program-moe-tmp-buf p) mtmp-b)
       (set! (gpu-program-moe-tmp-bytes p) +lean-moe-tmp-bytes+)
       (set! (gpu-program-oopp-state-buf p) oopp-b)
+      (set! (gpu-program-oopp-state-buf-alt p) oopp-b1)
       p)))
 
 (def (gpu-prog-shared-encoder-cell prog) (gpu-program-shared-enc-cell prog))
@@ -317,10 +330,14 @@
   (let ((cur (gpu-program-batch-cap prog)))
     (when (> need-batch cur)
       (let* ((nc (let lp ((c (max 16 cur))) (if (>= c need-batch) c (lp (* c 2)))))
-             (old-toks (gpu-program-toks-buf prog))
-             (new-toks (gpu-prog-alloc-raw-buf! prog (* nc 4) 0)))
+             (old-toks  (gpu-program-toks-buf prog))
+             (old-toks1 (gpu-program-toks-buf-alt prog))
+             (new-toks  (gpu-prog-alloc-raw-buf! prog (* nc 4) 0))
+             (new-toks1 (gpu-prog-alloc-raw-buf! prog (* nc 4) 0)))
         (set! (gpu-program-toks-buf prog) new-toks)
-        (when (>= old-toks 0) (gpu-prog-free-buf! prog old-toks))
+        (set! (gpu-program-toks-buf-alt prog) new-toks1)
+        (when (>= old-toks 0)  (gpu-prog-free-buf! prog old-toks))
+        (when (>= old-toks1 0) (gpu-prog-free-buf! prog old-toks1))
         (set! (gpu-program-recur-wave-toks prog) (%ensure-s32-cap (gpu-program-recur-wave-toks prog) nc))
         (set! (gpu-program-tmp-toks-u32 prog)    (%ensure-u32-cap (gpu-program-tmp-toks-u32 prog) nc))
         (set! (gpu-program-tmp-out-u32 prog)     (%ensure-u32-cap (gpu-program-tmp-out-u32 prog) nc))
@@ -513,9 +530,11 @@
 
 (def (gpu-prog-reset! prog)
   (set! (gpu-program-pos prog) 0)
+  (set! (gpu-program-stage-slot prog) 0)
   (let ((lkv (gpu-program-layer-kv-pos prog)))
     (do ((i 0 (+ i 1))) ((= i (u32vector-length lkv))) (u32vector-set! lkv i 0)))
   (set! (gpu-program-oopp-compacted? prog) #f)
+  (set! (gpu-program-last-plan-linear? prog) #f)
   (set! (gpu-program-recur-inputs-saved? prog) #f)
   (hash-clear! (gpu-program-recur-tape-cache prog))
   (let ((ple (gpu-program-ple prog)))
@@ -567,6 +586,8 @@
                    (snap (gpu-prog-alloc-raw-buf! prog sz st)))
               (set! entries (cons (vector bid snap (= k +mg-op-gdn-recurrence+)) entries))))
           (cond
+            ((= k +mg-op-router-topk+)
+             (set! (gpu-program-has-moe? prog) #t))
             ((= k +mg-op-gdn-recurrence+)
              (let* ((b0 (u32vector-ref op 1)) (b1 (u32vector-ref op 2))
                     (qkv-b (gpu-prog-alloc-raw-buf! prog (vector-ref bbytes b0) 1))
@@ -594,14 +615,24 @@
       (cond
         ((= np 0)
          (do ((i 0 (+ i 1))) ((= i len)) (u32vector-set! lkv i 0))
-         (set! (gpu-program-oopp-compacted? prog) #f))
+         (set! (gpu-program-oopp-compacted? prog) #f)
+  (set! (gpu-program-last-plan-linear? prog) #f))
         ((not (gpu-program-oopp-compacted? prog))
          (do ((i 0 (+ i 1))) ((= i len)) (u32vector-set! lkv i np)))
         (else
          (let ((delta (- np old)))
            (do ((i 0 (+ i 1))) ((= i len))
              (u32vector-set! lkv i (max 0 (+ (u32vector-ref lkv i) delta))))))))))
-(def (gpu-prog-oopp-state-buf prog) (gpu-program-oopp-state-buf prog))
+(def (%active-toks-buf prog)
+  (if (= (gpu-program-stage-slot prog) 1) (gpu-program-toks-buf-alt prog) (gpu-program-toks-buf prog)))
+(def (%active-plan-buf prog)
+  (if (= (gpu-program-stage-slot prog) 1) (gpu-program-plan-buf-alt prog) (gpu-program-plan-buf prog)))
+(def (%active-oopp-buf prog)
+  (if (= (gpu-program-stage-slot prog) 1) (gpu-program-oopp-state-buf-alt prog) (gpu-program-oopp-state-buf prog)))
+(def (gpu-prog-set-stage-slot! prog slot)
+  (set! (gpu-program-stage-slot prog) (bitwise-and slot 1))
+  (set! (gpu-program-last-plan-linear? prog) #f))
+(def (gpu-prog-oopp-state-buf prog) (%active-oopp-buf prog))
 (def (gpu-prog-layer-kv-pos prog) (gpu-program-layer-kv-pos prog))
 (def (gpu-prog-oopp-compacted? prog) (gpu-program-oopp-compacted? prog))
 (def (gpu-prog-set-oopp-compacted! prog flag) (set! (gpu-program-oopp-compacted? prog) (and flag #t)))
@@ -620,6 +651,21 @@
         (u32vector-set! lkv l (+ (u32vector-ref lkv l) bl))
         (when (< bl cb) (set! comp? #t))))
     (when comp? (set! (gpu-program-oopp-compacted? prog) #t))))
+(def (gpu-prog-snapshot-oopp-cursors prog)
+  (let* ((src (gpu-program-layer-kv-pos prog))
+         (len (u32vector-length src))
+         (cp  (make-u32vector len 0)))
+    (do ((i 0 (+ i 1))) ((= i len)) (u32vector-set! cp i (u32vector-ref src i)))
+    (values (gpu-program-pos prog) cp (gpu-program-oopp-compacted? prog))))
+(def (gpu-prog-restore-oopp-cursors! prog np lkv-snap compacted?)
+  (when (and (>= np 0) (< np (gpu-program-max-seq prog)))
+    (set! (gpu-program-pos prog) np)
+    (let ((dst (gpu-program-layer-kv-pos prog)))
+      (if (u32vector? lkv-snap)
+        (let ((n (min (u32vector-length dst) (u32vector-length lkv-snap))))
+          (do ((i 0 (+ i 1))) ((= i n)) (u32vector-set! dst i (u32vector-ref lkv-snap i))))
+        (do ((i 0 (+ i 1))) ((= i (u32vector-length dst))) (u32vector-set! dst i np)))
+      (set! (gpu-program-oopp-compacted? prog) (and compacted? #t)))))
 (def (gpu-prog-max-seq prog) (gpu-program-max-seq prog))
 (def (gpu-prog-vocab-size prog) (gpu-program-vocab-size prog))
 
@@ -642,8 +688,8 @@
 (def (gpu-prog-runtime-bufs prog)
   (%ensure-recur-scanned! prog)
   (vector
-    (gpu-program-toks-buf prog)
-    (gpu-program-plan-buf prog)
+    (%active-toks-buf prog)
+    (%active-plan-buf prog)
     (gpu-program-moe-buckets-buf prog)
     (gpu-program-moe-tmp-buf prog)
     (gpu-program-recur-gdn-qkv prog)
@@ -652,7 +698,20 @@
             (gpu-program-recur-ple-k prog)
             (gpu-program-recur-ple-v prog))
     (gpu-program-recur-entries prog)
-    (gpu-program-oopp-state-buf prog)))
+    (%active-oopp-buf prog)))
+
+(def (%prog-max-moe-h prog)
+  (let ((cached (gpu-program-max-moe-h prog)))
+    (if (> cached 0)
+      cached
+      (let* ((ops (%ensure-ops-vec! prog)) (n (vector-length ops)) (mh 0))
+        (do ((i 0 (+ i 1))) ((= i n))
+          (let* ((op (vector-ref ops i)) (k (u32vector-ref op 0)))
+            (when (or (= k +mg-op-router-topk+) (= k +mg-op-moe-down-acc+))
+              (set! mh (max mh (u32vector-ref op 25))))))
+        (let ((res (if (> mh 0) mh 4096)))
+          (set! (gpu-program-max-moe-h prog) res)
+          res)))))
 
 (def (gpu-prog-begin-wave! prog toks-s32 n save-rec plan-u8-opt)
   (cond
@@ -663,24 +722,36 @@
      (gpu-prog-ensure-batch-capacity! prog n)
      (%ensure-recur-scanned! prog)
      (set! (gpu-program-wave-t0-ms prog) (%now-ms))
-     ;; Ensure moe-tmp private scratch capacity & epoch-retire replaced buffer
-     (let ((need (* n 8 8192 4)))
+     ;; Ensure moe-tmp private scratch capacity using exact model hidden size `H`
+     (let* ((mh   (%prog-max-moe-h prog))
+            (need (* n 8 mh 4)))
        (when (> need (gpu-program-moe-tmp-bytes prog))
          (let ((old (gpu-program-moe-tmp-buf prog))
                (nb  (gpu-prog-alloc-raw-buf! prog need 1)))
            (set! (gpu-program-moe-tmp-buf prog) nb)
            (set! (gpu-program-moe-tmp-bytes prog) need)
            (when (>= old 0) (gpu-prog-free-buf! prog old)))))
-     ;; Stage EMMU-KV tree plan (or fresh linear wave header)
-     (if plan-u8-opt
-       (gpu-prog-write-u8! prog (gpu-program-plan-buf prog) 0 plan-u8-opt +emmu-kv-plan-bytes+)
-       (let ((pu (gpu-program-tmp-plan-u8 prog)))
-         (u8vector-fill! pu 0)
-         (%put-u32! pu 0 0)                     ;; is_tree = 0
-         (%put-u32! pu 4 (gpu-program-pos prog)) ;; spine_pos0
-         (%put-u32! pu 8 n)                     ;; n_nodes
-         (gpu-prog-write-u8! prog (gpu-program-plan-buf prog) 0 pu +emmu-kv-plan-bytes+)))
-     ;; Stage clamped token IDs
+     ;; Stage EMMU-KV tree plan (or fast 12B linear wave header on consecutive linear steps)
+     (let ((pbuf (%active-plan-buf prog)))
+       (if plan-u8-opt
+         (begin
+           (set! (gpu-program-last-plan-linear? prog) #f)
+           (gpu-prog-write-u8! prog pbuf 0 plan-u8-opt +emmu-kv-plan-bytes+))
+         (let ((pu (gpu-program-tmp-plan-u8 prog)))
+           (if (gpu-program-last-plan-linear? prog)
+             (begin
+               (%put-u32! pu 0 0)                     ;; is_tree = 0
+               (%put-u32! pu 4 (gpu-program-pos prog)) ;; spine_pos0
+               (%put-u32! pu 8 n)                     ;; n_nodes
+               (gpu-prog-write-u8! prog pbuf 0 pu 12))
+             (begin
+               (u8vector-fill! pu 0)
+               (%put-u32! pu 0 0)
+               (%put-u32! pu 4 (gpu-program-pos prog))
+               (%put-u32! pu 8 n)
+               (gpu-prog-write-u8! prog pbuf 0 pu +emmu-kv-plan-bytes+)
+               (set! (gpu-program-last-plan-linear? prog) #t))))))
+     ;; Stage clamped token IDs into active slot
      (let ((tu    (gpu-program-tmp-toks-u32 prog))
            (wtoks (gpu-program-recur-wave-toks prog))
            (V     (gpu-program-vocab-size prog)))
@@ -688,8 +759,8 @@
          (let ((tk (s32vector-ref toks-s32 b)))
            (u32vector-set! tu b (if (and (>= tk 0) (or (= V 0) (< tk V))) tk 0))
            (s32vector-set! wtoks b tk)))
-       (gpu-prog-write-u32! prog (gpu-program-toks-buf prog) 0 tu n))
-     ;; Stage logical RoPE positions into `MgOoppState.orig_pos` (offset 8192) when KV is compacted
+       (gpu-prog-write-u32! prog (%active-toks-buf prog) 0 tu n))
+     ;; Stage logical RoPE positions into `MgOoppState.orig_pos` (offset 16384) when KV is compacted
      (when (gpu-program-oopp-compacted? prog)
        (let* ((op   (gpu-program-tmp-oopp-pos-u32 prog))
               (p0   (gpu-program-pos prog))
@@ -706,7 +777,7 @@
              (if (and plan-u8-opt (not (= mode 0)))
                (+ bp (get32 plan-u8-opt (+ 512 (* b 4))))
                (+ p0 b))))
-         (gpu-prog-write-u32! prog (gpu-program-oopp-state-buf prog) 8192 op n)))
+         (gpu-prog-write-u32! prog (%active-oopp-buf prog) 16384 op n)))
      ;; Recurrent wave flags (`0=write`, `1=ro-linear`, `2=ro-tree` zero-blit!)
      (let* ((has-r?   (pair? (gpu-program-recur-entries prog)))
             (is-tree? (and plan-u8-opt (= (u8vector-ref plan-u8-opt 1024) 1)))
@@ -771,13 +842,16 @@
             (unless (flfinite? (f32vector-ref ov b)) (set! nan-f 1))
             (when out-next-s32
               (s32vector-set! out-next-s32 b (u32vector-ref ot b))))))
-      (let ((bkt (gpu-program-tmp-bkt-u32 prog)))
-        (gpu-prog-read-u32! prog (gpu-program-moe-buckets-buf prog) 0 bkt 17)
-        (when meta4-u32
+      (when meta4-u32
+        (let ((moe-e 0))
+          (when (gpu-program-has-moe? prog)
+            (let ((bkt (gpu-program-tmp-bkt-u32 prog)))
+              (gpu-prog-read-u32! prog (gpu-program-moe-buckets-buf prog) 0 bkt 17)
+              (set! moe-e (* (u32vector-ref bkt 16) 100))))
           (u32vector-set! meta4-u32 0 nan-f)
           (u32vector-set! meta4-u32 1 (max 1 (inexact->exact (round (* (max 0.001 dt-ms) 1000.0)))))
           (u32vector-set! meta4-u32 2 (gpu-program-pos prog))
-          (u32vector-set! meta4-u32 3 (* (u32vector-ref bkt 16) 100))))
+          (u32vector-set! meta4-u32 3 moe-e)))
       0)))
 
 (def (gpu-prog-compact-kv-plan! prog plan-u8 (lo-op 0) (hi-op -1))
@@ -790,7 +864,7 @@
                (nops (vector-length ops))
                (lo   (max 0 lo-op))
                (hi   (if (< hi-op 0) nops (min nops hi-op)))
-               (plan-b (gpu-program-plan-buf prog))
+               (plan-b (%active-plan-buf prog))
                (qkv-ops (let lp ((i lo) (acc '()))
                           (if (>= i hi) (reverse acc)
                             (let ((op (vector-ref ops i)))
@@ -893,7 +967,7 @@
      (let* ((ro-m  (gpu-program-wave-gdn-readonly? prog))
             (ro?   (and ro-m (not (equal? ro-m 0))))
             (pos0  (gpu-program-recur-snap-pos0 prog))
-            (plan-b (gpu-program-plan-buf prog))
+            (plan-b (%active-plan-buf prog))
             (cmp?  (and needs-compact? plan-u8-opt (>= (u8vector-length plan-u8-opt) +emmu-kv-plan-bytes+)))
             (cache (gpu-program-recur-tape-cache prog))
             (key   (list 'replay include-restore? ro? cmp? n-acc))
@@ -966,4 +1040,74 @@
 (def (gpu-prog-recur-replay! prog n-acc (plan-u8-opt #f) (needs-compact? #f))
   (%run-recur-replay-core! prog n-acc #f plan-u8-opt needs-compact?))
 (def (gpu-prog-recur-restore-and-replay! prog n-acc) (%run-recur-replay-core! prog n-acc #t #f #f))
+;; Single-CB fused tree/partial wave commit: combines `mg_kv_compact_tree` +
+;; recurrent restore blits + recurrent replay into ONE submitted tape & wait!
+(def (gpu-prog-commit-wave-1cb! prog n-acc include-restore? plan-u8-opt needs-compact? run-replay?)
+  (%ensure-recur-scanned! prog)
+  (let* ((do-cmp? (and needs-compact? plan-u8-opt (>= (u8vector-length plan-u8-opt) +emmu-kv-plan-bytes+)))
+         (do-rep? (and run-replay? (> n-acc 0) (pair? (gpu-program-recur-entries prog)))))
+    (cond
+      ((and (not do-cmp?) (not do-rep?)) 0)
+      ((not do-cmp?) (%run-recur-replay-core! prog n-acc include-restore? #f #f))
+      ((not do-rep?) (gpu-prog-compact-kv-plan! prog plan-u8-opt))
+      ((or (not (gpu-program-recur-inputs-saved? prog)) (> n-acc (gpu-program-recur-wave-B prog))) -4)
+      (else
+       (when include-restore? (%ple-restore-host! prog))
+       (let* ((ops     (%ensure-ops-vec! prog)) (nops (vector-length ops))
+              (ro-m    (gpu-program-wave-gdn-readonly? prog))
+              (ro?     (and ro-m (not (equal? ro-m 0))))
+              (pos0    (gpu-program-recur-snap-pos0 prog))
+              (plan-b  (%active-plan-buf prog))
+              (comp?   (gpu-program-oopp-compacted? prog))
+              (lkv     (gpu-program-layer-kv-pos prog))
+              (alidx   (gpu-program-oopp-attn-lidx prog))
+              (gdn-qkv (gpu-program-recur-gdn-qkv prog)) (gdn-ba (gpu-program-recur-gdn-ba prog))
+              (n-gdn   (vector-length gdn-qkv))
+              (rpairs  (if include-restore?
+                         (let lp ((xs (gpu-program-recur-entries prog)) (acc '()))
+                           (if (null? xs) (reverse acc)
+                             (let ((e (car xs))) (if (and ro? (vector-ref e 2)) (lp (cdr xs) acc) (lp (cdr xs) (cons e acc))))))
+                         '()))
+              (p-kv    (gpu-prog-resolve-pso! prog 1 "mg_kv_compact_tree" -1 0 0 0 0))
+              (p-cmp   (gpu-prog-resolve-pso! prog 1 "mg_compact_rows_by_plan" -1 0 0 0 0))
+              (p-conv  (gpu-prog-resolve-pso! prog 1 "mg_gdn_conv1d_silu_b" -1 0 0 0 0))
+              (p-l2    (gpu-prog-resolve-pso! prog 1 "mg_gdn_l2norm_qk_b" -1 0 0 0 0))
+              (p-rec   (gpu-prog-resolve-pso! prog 1 "mg_gdn_recurrence_b" -1 0 0 0 0))
+              (tape    (make-u8vector (* (+ (length rpairs) (* n-gdn 5) 48) +dev-disp-bytes+) 0))
+              (nd 0) (gi 0) (qkv-i 0)
+              (hw (lambda (w) (if (= w #xFFFFFFFF) +dev-buf-dummy+ (bitwise-ior +dev-buf-weight+ w)))))
+         (set! (gpu-program-last-plan-linear? prog) #f)
+         (gpu-prog-write-u8! prog plan-b 0 plan-u8-opt +emmu-kv-plan-bytes+)
+         (for-each (lambda (e) (%write-blit-copy! tape nd (vector-ref e 1) (vector-ref e 0)) (set! nd (+ nd 1))) rpairs)
+         (do ((i 0 (+ i 1))) ((= i nops))
+           (let* ((op (vector-ref ops i)) (k (u32vector-ref op 0)))
+             (cond
+               ((and (= k +mg-op-qkv-prep+) (>= p-kv 0))
+                (let* ((stride (* (u32vector-ref op 26) (u32vector-ref op 27)))
+                       (pov (if (and comp? (< qkv-i (vector-length alidx))) (u32vector-ref lkv (vector-ref alidx qkv-i)) #xFFFFFFFF)))
+                  (%write-compute-rec! tape nd +dev-disp-threads+ p-kv stride 1 1 256 1 1
+                    `((0 ,(u32vector-ref op 4)) (1 ,(u32vector-ref op 5)) (2 ,plan-b))
+                    `((3 ,stride) (4 ,(u32vector-ref op 29)) (5 ,pov)))
+                  (set! qkv-i (+ qkv-i 1)) (set! nd (+ nd 1))))
+               ((and (= k +mg-op-gdn-conv-silu+) (< gi n-gdn) (>= p-conv 0))
+                (let ((nch (u32vector-ref op 25)) (sf (quotient (u32vector-ref op 37) 4)))
+                  (when (>= p-cmp 0) (%write-compute-rec! tape nd +dev-disp-threads+ p-cmp sf 1 1 256 1 1 `((0 ,(vector-ref gdn-qkv gi)) (1 ,plan-b)) `((2 ,sf))) (set! nd (+ nd 1)))
+                  (%write-compute-rec! tape nd +dev-disp-threads+ p-conv nch 1 1 256 1 1 `((0 ,(vector-ref gdn-qkv gi)) (1 ,(u32vector-ref op 2)) (2 ,(hw (u32vector-ref op 9))) (6 ,plan-b)) `((3 ,nch) (4 ,sf) (5 ,n-acc) (7 0)))
+                  (set! nd (+ nd 1))))
+               ((and (= k +mg-op-gdn-l2norm-qk+) (< gi n-gdn) (>= p-l2 0))
+                (%write-compute-rec! tape nd +dev-disp-tg+ p-l2 (* 2 (u32vector-ref op 25)) n-acc 1 128 1 1 `((0 ,(vector-ref gdn-qkv gi)))
+                  `((1 ,(u32vector-ref op 25)) (2 ,(u32vector-ref op 26)) (3 ,(quotient (u32vector-ref op 37) 4)) (4 ,(u32vector-ref op 33))))
+                (set! nd (+ nd 1)))
+               ((and (= k +mg-op-gdn-recurrence+) (< gi n-gdn) (>= p-rec 0))
+                (let ((nv (u32vector-ref op 26)) (dk (u32vector-ref op 27)))
+                  (when (>= p-cmp 0) (let ((bf (* 2 nv))) (%write-compute-rec! tape nd +dev-disp-threads+ p-cmp bf 1 1 64 1 1 `((0 ,(vector-ref gdn-ba gi)) (1 ,plan-b)) `((2 ,bf))) (set! nd (+ nd 1))))
+                  (%write-compute-rec! tape nd +dev-disp-tg+ p-rec nv (if (= dk 128) 2 1) 1 (if (= dk 128) 512 128) 1 1
+                    `((0 ,(vector-ref gdn-qkv gi)) (1 ,(vector-ref gdn-ba gi)) (2 ,(hw (u32vector-ref op 9))) (3 ,(hw (u32vector-ref op 10)))
+                      (4 ,(hw (u32vector-ref op 11))) (5 ,(u32vector-ref op 3)) (6 ,(u32vector-ref op 4)) (13 ,plan-b))
+                    `((7 ,(u32vector-ref op 25)) (8 ,nv) (9 ,dk) (10 ,n-acc) (11 ,(u32vector-ref op 28)) (12 ,(u32vector-ref op 33))))
+                  (set! nd (+ nd 1)) (set! gi (+ gi 1)))))))
+         (let* ((tk (c-kont-gpu-dev-submit-tape (gpu-program-dev prog) tape nd))
+                (rc (if (>= tk 0) (c-kont-gpu-dev-wait-ticket (gpu-program-dev prog) tk) -3)))
+           (when (= rc 0) (set! (gpu-program-wave-gdn-readonly? prog) 0))
+           rc))))))
 (register-gpu-prog-staging-hooks! gpu-prog-load-library! gpu-prog-register-amx-pso!)

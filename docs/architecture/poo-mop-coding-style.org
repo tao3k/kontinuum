@@ -281,6 +281,25 @@ use a generation-checked O(1) CLOS dispatch cache (checking
                  Plane 3 (POO-Lowered Compiled Snapshot & C11 ABI)
 #+end_example
 
+** 5.5 Core Rule 5: GPU Tile Operator Prototypes — Native =.mix=/=.cc=, =Record= Contracts & Hygienic =defrules= Tile-IR (ADR-0245)
+
+GPU compute kernels (=kernel/tile-pipeline/=) follow the exact same POO-first discipline
+without introducing CLOS-MOP into kernel codegen or duplicating static descriptor tables
+in =kernel/tile-schedule/tile-dispatch-solver.ss=:
+
+1. Declare operator bases and orthogonal mixins (quantizer, epilogue, hardware schedule
+   profile, accumulator precision) directly with native =(.def ...)= and compose them
+   with native C3-MRO =(.mix ...)= and =(.cc ...)= (zero prototype wrapper macros).
+2. Validate every operator prototype and external synthesis result against composable
+   =:clan/poo/type= =Record= contracts (=TileOpContract=, =TileOpLimitsContract=,
+   =TileOpResultContract= — ZERO =Any=).
+3. Author portable 5-backend kernel bodies with the hygienic =defrules= + table-driven
+   =tile-ir= DSL (=kernel/tile-pipeline/tile-op-dsl.ss=), which expands at compile time
+   to =TileLoweringBase.= calls and statically rejects raw vendor GPU syntax tokens.
+4. Keep external/LLM declarative specs (=dsl/tile-op-spec-v1=, =:std/encoding/json= +
+   =gerbil-parser= =R1= JSON Schema) strictly at the 4-gate synthesis frontend
+   (=kernel/tile-pipeline/tile-op-spec-frontend.ss=) with zero =eval=.
+
 ** 6. Checklist Before Submitting Any POO/MOP Change
 
 1. [ ] Are prototypes declared natively with =(.def (Name @ Parent.) ...)=

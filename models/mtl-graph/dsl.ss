@@ -29,7 +29,8 @@
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
-        (only-in :tao3k/kontinuum/runtime/decode/oopp-wave-planner oopp-run-prefill-wave!)
+        (only-in :tao3k/kontinuum/runtime/decode/oopp-wave-planner
+                 oopp-run-prefill-wave! oopp-run-prefill-chunks-async!)
         (only-in :tao3k/kontinuum/runtime/decode/geometric-wave-horizon
                  plan-optimal-prefill-chunks)
         :tao3k/kontinuum/runtime/decode/device-wave-actuator
@@ -101,6 +102,7 @@
   model-session-next-input-tok
   model-session-last-prompt-ids
   model-session-decode-token->utf8!
+  model-session-decode-tokens->string
   model-session-hidden-size
   model-session-read-hidden-f32!
   model-session-encode-text
@@ -118,6 +120,7 @@
   model-session-ephemeral-tail-len
   model-session-turn-boundary-tokens
   model-session-continue-encoded-with-anchor!
+  model-session-prefill-delta!
   model-session-inject-tokens!
   model-session-attach-gdn-pool!
   model-session-gdn-pool
@@ -172,41 +175,24 @@
 ;; -------------------------------------------------------------------------
 ;; Tokenizer & Wire Format Utilities (100% Scheme-owned)
 ;; -------------------------------------------------------------------------
-;; Pure-Scheme streaming UTF-8 multi-byte prefix buffer flush (ADR-0188 Wave-9). Buffers incomplete trailing 2..4 byte
-;; UTF-8 sequences in `pend`/`plen[0]` across BPE/SentencePiece CJK tokens.
-(def (%mg-utf8-flush! (pend : :u8vector) (plen : :u32vector)
-                      (raw : :u8vector) (rlen : :fixnum)
-                      (is-eos : :fixnum) (out : :u8vector)) => :fixnum
-  (let* ((pl   (fxmin 7 (u32vector-ref plen 0)))
-         (tot  (fx+ pl rlen))
-         (cap  (u8vector-length out))
-         (tmp  (make-u8vector tot 0)))
+;; Pure-Scheme streaming UTF-8 multi-byte prefix buffer flush.
+(def (%mg-utf8-flush! (pend : :u8vector) (plen : :u32vector) (raw : :u8vector) (rlen : :fixnum) (is-eos : :fixnum) (out : :u8vector)) => :fixnum
+  (let* ((pl (fxmin 7 (u32vector-ref plen 0))) (tot (fx+ pl rlen)) (cap (u8vector-length out)) (tmp (make-u8vector tot 0)))
     (let c1 ((i 0)) (when (fx< i pl) (u8vector-set! tmp i (u8vector-ref pend i)) (c1 (fx+ i 1))))
     (let c2 ((i 0)) (when (fx< i rlen) (u8vector-set! tmp (fx+ pl i) (u8vector-ref raw i)) (c2 (fx+ i 1))))
-    (let* ((tail-incomplete
-             (if (or (not (fx= is-eos 0)) (fx= tot 0))
-               0
-               (utf8-trailing-incomplete-bytes tmp tot)))
-           (emit (fxmin cap (fx- tot tail-incomplete))))
+    (let* ((tail (if (or (not (fx= is-eos 0)) (fx= tot 0)) 0 (utf8-trailing-incomplete-bytes tmp tot)))
+           (emit (fxmin cap (fx- tot tail))))
       (let ce ((i 0)) (when (fx< i emit) (u8vector-set! out i (u8vector-ref tmp i)) (ce (fx+ i 1))))
-      (let cp ((i 0))
-        (when (fx< i tail-incomplete)
-          (u8vector-set! pend i (u8vector-ref tmp (fx+ (fx- tot tail-incomplete) i)))
-          (cp (fx+ i 1))))
-      (u32vector-set! plen 0 tail-incomplete)
+      (let cp ((i 0)) (when (fx< i tail) (u8vector-set! pend i (u8vector-ref tmp (fx+ (fx- tot tail) i))) (cp (fx+ i 1))))
+      (u32vector-set! plen 0 tail)
       emit)))
 
 (def (mg-tok-encode-list tok text)
-  (if (or (not (string? text)) (= (string-length text) 0))
-    '()
-    (let* ((cap (max 64 (+ (* 4 (string-length text)) 32)))
-           (buf (make-s32vector cap 0))
-           (n   (c-kont-tok-encode-into-s32 tok text buf cap)))
-      (if (<= n 0)
-        '()
-        (let lp ((i 0) (acc '()))
-          (if (>= i n) (reverse acc)
-            (lp (+ i 1) (cons (s32vector-ref buf i) acc))))))))
+  (if (or (not (string? text)) (= (string-length text) 0)) '()
+    (let* ((cap (max 64 (+ (* 4 (string-length text)) 32))) (buf (make-s32vector cap 0))
+           (n (c-kont-tok-encode-into-s32 tok text buf cap)))
+      (if (<= n 0) '()
+        (let lp ((i 0) (acc '())) (if (>= i n) (reverse acc) (lp (+ i 1) (cons (s32vector-ref buf i) acc))))))))
 
 (def (mg-parse-turns-wire turns-wire)
   ;; Parses `\x01<role>\x02<content>...` into list of `(role . content)` pairs.
@@ -335,10 +321,13 @@
               (hash-remove! +graph-mtp-hooks+ g)
               (when (and (> (vector-length mtp) 4) (vector-ref mtp 4))
                 ((vector-ref mtp 4) (%make-raw-piece-decoder tok clean-bytes-fn))))
-            ;; slots 14..15: cached tape-encoder for chunked prefill, lazy ranked-core box
+            ;; slots 14..16: cached tape-encoder, lazy ranked-core box, reusable step scratch
             (vector arch store g tok encode-turns-fn eos-ids clean-bytes-fn
                     0 #f #f (make-u8vector 8 0) (make-u32vector 1 0) '() mtp
-                    tenc (box #f))))))))
+                    tenc (box #f)
+                    (vector (make-u32vector 4 0) (make-s32vector 1 0)
+                            (make-s32vector 1 -1) (make-u32vector 4 0)
+                            (make-u8vector 256 0)))))))))
 
 (def (model-session-close! sess)
   (when (vector? sess)
@@ -404,6 +393,26 @@
         (let-values (((c-buf c-len) (if clean (clean raw-buf raw-len) (values raw-buf raw-len))))
           (%mg-utf8-flush! pend plen c-buf c-len 0 out-u8))))))
 
+;; Stateless token-list -> UTF-8 string decoder (does not touch session stream buffers).
+(def (model-session-decode-tokens->string sess toks)
+  (let* ((dec (%make-raw-piece-decoder (vector-ref sess 3) (vector-ref sess 6)))
+         (buf (make-u8vector 256 0)))
+    (let lp ((xs toks) (chunks '()) (tot 0))
+      (if (null? xs)
+        (let ((all (make-u8vector tot 0)))
+          (let cp ((cs (reverse chunks)) (off 0))
+            (when (pair? cs)
+              (let* ((c (car cs)) (n (u8vector-length c)))
+                (subu8vector-move! c 0 n all off)
+                (cp (cdr cs) (+ off n)))))
+          (with-catch (lambda (_) "") (lambda () (utf8->string all))))
+        (let ((n (dec (car xs) buf)))
+          (if (<= n 0)
+            (lp (cdr xs) chunks tot)
+            (let ((cp (make-u8vector n 0)))
+              (subu8vector-move! buf 0 n cp 0)
+              (lp (cdr xs) (cons cp chunks) (+ tot n)))))))))
+
 (def (model-session-begin-chat-with-encoded-tokens! sess ids-list)
   (model-session-reset! sess)
   (let* ((g        (vector-ref sess 2))
@@ -423,44 +432,40 @@
                (mtp  (and (> (vector-length sess) 13) (vector-ref sess 13)))
                (mtp-pf (and mtp (> (vector-length mtp) 5) (vector-ref mtp 5)))
                (tenc (and (> (vector-length sess) 14) (vector-ref sess 14)))
-               (chunk-env (or (string->number (getenv "KONT_CHUNK_PREFILL" "1024")) 1024))
-               (chunk-sz  (max 1 (min 1024 (if (> chunk-env 0) chunk-env 1))))
+               (chunk-env (or (string->number (getenv "KONT_CHUNK_PREFILL" "2048")) 2048))
+               (chunk-sz  (max 1 (min 2048 (if (> chunk-env 0) chunk-env 1))))
                (piece-fn  (and (vector-ref sess 3) (%make-raw-piece-decoder (vector-ref sess 3) (vector-ref sess 6))))
                (n-pf (- n 1)))
           (vector-set! sess 12 pids)
           (when mtp ((vector-ref mtp 2) pids))
           (let ((rc (if (<= n-pf 0)
                       0
-                      (let* ((nops   (gpu-prog-op-count g))
-                             (chunks (plan-optimal-prefill-chunks n-pf chunk-sz))
-                             (cin    (make-s32vector chunk-sz 0))
-                             (min2   (make-s32vector chunk-sz 0))
-                             (cout   (make-s32vector chunk-sz -1))
-                             (st4    (make-u32vector 4 0)))
-                        (let lp ((cs chunks) (c0 0))
-                          (if (null? cs)
-                            0
-                            (let* ((cb (car cs)) (last-chunk? (null? (cdr cs))))
-                              (do ((j 0 (+ j 1))) ((= j cb))
-                                (s32vector-set! cin j (s32vector-ref s32 (+ c0 j))))
-                              (let* ((orc (if mtp-pf 'flat
-                                            (oopp-run-prefill-wave! g tenc cin cb c0 n-pf piece-fn cout st4)))
-                                     (wrc (if (eq? orc 'flat)
-                                            (let* ((r0 (gpu-prog-begin-wave! g cin cb 0 #f))
-                                                   (tk (if (= r0 0) (graph-tape-submit-range! tenc 0 nops cb c0 0 0) -1))
-                                                   (r1 (if (>= tk 0) (gpu-prog-wait-ticket! g tk) -1)))
-                                              (if (= r1 0) (gpu-prog-end-wave! g cb 0 1 cout st4) -4))
-                                            orc)))
-                                (if (not (= wrc 0))
-                                  -4
-                                  (begin
-                                    (when mtp-pf
+                      (let ((chunks (plan-optimal-prefill-chunks n-pf chunk-sz)))
+                        (if (not mtp-pf)
+                          (oopp-run-prefill-chunks-async! g tenc s32 0 chunks n-pf piece-fn)
+                          (let* ((nops (gpu-prog-op-count g))
+                                 (cin  (make-s32vector chunk-sz 0))
+                                 (min2 (make-s32vector chunk-sz 0))
+                                 (cout (make-s32vector chunk-sz -1))
+                                 (st4  (make-u32vector 4 0)))
+                            (let lp ((cs chunks) (c0 0))
+                              (if (null? cs)
+                                0
+                                (let* ((cb (car cs)) (last-chunk? (null? (cdr cs))))
+                                  (do ((j 0 (+ j 1))) ((= j cb))
+                                    (s32vector-set! cin j (s32vector-ref s32 (+ c0 j))))
+                                  (let* ((r0 (gpu-prog-begin-wave! g cin cb 0 #f))
+                                         (tk (if (= r0 0) (graph-tape-submit-range! tenc 0 nops cb c0 0 0) -1))
+                                         (r1 (if (>= tk 0) (gpu-prog-wait-ticket! g tk) -1))
+                                         (wrc (if (= r1 0) (gpu-prog-end-wave! g cb 0 1 cout st4) -4)))
+                                    (if (not (= wrc 0))
+                                      -4
                                       (let ((mc (min cb (max 0 (- (- n 2) c0)))))
                                         (when (> mc 0)
                                           (do ((j 0 (+ j 1))) ((= j mc))
                                             (s32vector-set! min2 j (s32vector-ref s32 (+ c0 j 1)))))
-                                        (mtp-pf min2 mc c0 (if last-chunk? (- cb 1) -1))))
-                                    (lp (cdr cs) (+ c0 cb))))))))))))
+                                        (mtp-pf min2 mc c0 (if last-chunk? (- cb 1) -1))
+                                        (lp (cdr cs) (+ c0 cb))))))))))))))
             (if (= rc 0)
               (begin
                 (vector-set! sess 7 (s32vector-ref s32 (- n 1)))
@@ -523,52 +528,31 @@
            (turns  (mg-parse-turns-wire turns-wire)))
       (enc-fn tok turns))))
 
-;; M22: Pure backbone forward pass (`run-lmhead = 0`) over `tok-ids` (list or s32vector)
-;; starting at the current `gpu-prog-pos` WITHOUT running `+mg-op-lm-head-argmax+` and
-;; WITHOUT injecting any discarded sampled token. Leaves the exact post-RMSNorm hidden
-;; state of the final token in `b-h[last-row]` and returns `(values hbuf last-row hdim)`.
+;; M22: Pure backbone forward pass (`run-lmhead = 0`) over `tok-ids` leaving `b-h[last-row]` intact.
 (def (model-session-forward-hidden! sess tok-ids (chunk-sz 64))
-  (let* ((g     (vector-ref sess 2))
-         (tenc  (vector-ref sess 14))
-         (nops  (gpu-prog-op-count g))
-         (s32   (cond
-                  ((s32vector? tok-ids) tok-ids)
-                  ((list? tok-ids)
-                   (let* ((len (length tok-ids))
-                          (v   (make-s32vector len 0)))
-                     (let lp ((xs tok-ids) (i 0))
-                       (when (< i len)
-                         (s32vector-set! v i (car xs))
-                         (lp (cdr xs) (+ i 1))))
-                     v))
-                  (else (error "model-session-forward-hidden!: expected list or s32vector" tok-ids))))
-         (n     (s32vector-length s32)))
-    (if (<= n 0)
-      (values -1 0 0)
-      (let* ((chunk  (max 1 (min 64 chunk-sz)))
-             (chunks (plan-optimal-prefill-chunks n chunk))
-             (cin    (make-s32vector chunk 0))
-             (cout   (make-s32vector chunk -1))
-             (st4    (make-u32vector 4 0))
-             (last-cb 1))
+  (let* ((g (vector-ref sess 2)) (tenc (vector-ref sess 14)) (nops (gpu-prog-op-count g))
+         (s32 (cond ((s32vector? tok-ids) tok-ids)
+                    ((list? tok-ids)
+                     (let* ((len (length tok-ids)) (v (make-s32vector len 0)))
+                       (let lp ((xs tok-ids) (i 0)) (when (< i len) (s32vector-set! v i (car xs)) (lp (cdr xs) (+ i 1)))) v))
+                    (else (error "model-session-forward-hidden!: expected list or s32vector" tok-ids))))
+         (n (s32vector-length s32)))
+    (if (<= n 0) (values -1 0 0)
+      (let* ((chunk (max 1 (min 64 chunk-sz))) (chunks (plan-optimal-prefill-chunks n chunk))
+             (cin (make-s32vector chunk 0)) (cout (make-s32vector chunk -1)) (st4 (make-u32vector 4 0)) (last-cb 1))
         (let lp ((cs chunks) (c0 0))
           (when (pair? cs)
-            (let ((cb   (car cs))
-                  (pos0 (gpu-prog-pos g)))
+            (let ((cb (car cs)) (pos0 (gpu-prog-pos g)))
               (set! last-cb cb)
-              (do ((j 0 (+ j 1))) ((= j cb))
-                (s32vector-set! cin j (s32vector-ref s32 (+ c0 j))))
+              (do ((j 0 (+ j 1))) ((= j cb)) (s32vector-set! cin j (s32vector-ref s32 (+ c0 j))))
               (let* ((r0 (gpu-prog-begin-wave! g cin cb 0 #f))
                      (tk (if (= r0 0) (graph-tape-submit-range! tenc 0 nops cb pos0 0 0) -1))
                      (r1 (if (>= tk 0) (gpu-prog-wait-ticket! g tk) -1))
                      (r2 (if (= r1 0) (gpu-prog-end-wave! g cb 0 1 cout st4) -1)))
-                (unless (= r2 0)
-                  (error "model-session-forward-hidden!: GPU wave failed" r0 tk r1 r2)))
+                (unless (= r2 0) (error "model-session-forward-hidden!: GPU wave failed" r0 tk r1 r2)))
               (lp (cdr cs) (+ c0 cb)))))
-        (vector-set! sess 8 #t)
-        (vector-set! sess 9 #f)
-        (let-values (((hbuf hdim) (%session-lmhead-hidden-info sess)))
-          (values hbuf (- last-cb 1) hdim))))))
+        (vector-set! sess 8 #t) (vector-set! sess 9 #f)
+        (let-values (((hbuf hdim) (%session-lmhead-hidden-info sess))) (values hbuf (- last-cb 1) hdim))))))
 
 ;; M22: Zero-copy GPU-to-GPU UMA hidden-state handoff directly from backbone `b-h[row-idx]`
 ;; into `dst-buf` at `dst-byte-off` on the same `MTLDevice` (0 host f32vector round-trips!).
@@ -625,6 +609,34 @@
   (let-values (((eph _ct _bl) (model-session-turn-boundary-tokens sess enable-thinking?)))
     eph))
 
+;; OOPP async mega-wave delta prefill starting at current `gpu-prog-pos`.
+;; Prefills `s32-vec[start-off .. start-off + len)` (or a list of token IDs)
+;; up to `total-pf` using the N=2 async OOPP ticket ring without resetting state.
+(def (model-session-prefill-delta! sess tok-seq (total-pf-opt #f))
+  (let* ((g    (vector-ref sess 2))
+         (tenc (vector-ref sess 14))
+         (s32  (cond
+                 ((s32vector? tok-seq) tok-seq)
+                 ((list? tok-seq)
+                  (let* ((len (length tok-seq)) (v (make-s32vector len 0)))
+                    (let lp ((xs tok-seq) (i 0))
+                      (when (< i len) (s32vector-set! v i (car xs)) (lp (cdr xs) (+ i 1))))
+                    v))
+                 (else '#s32())))
+         (n    (s32vector-length s32)))
+    (if (<= n 0)
+      0
+      (let* ((chunk-env (or (string->number (getenv "KONT_CHUNK_PREFILL" "2048")) 2048))
+             (chunk-sz  (max 1 (min 2048 (if (> chunk-env 0) chunk-env 1))))
+             (chunks    (plan-optimal-prefill-chunks n chunk-sz))
+             (piece-fn  (and (vector-ref sess 3) (%make-raw-piece-decoder (vector-ref sess 3) (vector-ref sess 6))))
+             (tot-pf    (or total-pf-opt (+ (gpu-prog-pos g) n)))
+             (rc        (oopp-run-prefill-chunks-async! g tenc s32 0 chunks tot-pf piece-fn)))
+        (unless (= rc 0) (error "model-session-prefill-delta!: GPU wave failed" rc))
+        (vector-set! sess 8 #t)
+        (vector-set! sess 9 #f)
+        n))))
+
 (def (model-session-continue-encoded-with-anchor! sess pids start-pos anchor-len (snap-hook #f))
   (let* ((g (vector-ref sess 2))
          (n (if (list? pids) (length pids) 0)))
@@ -633,6 +645,7 @@
       (let* ((st  (if (and (> start-pos 0) (< start-pos n) (= (gpu-prog-pos g) start-pos))
                     start-pos 0))
              (anc (max st (min (- n 1) anchor-len)))
+             (tot (- n 1))
              (take-range
                (lambda (xs lo hi)
                  (let drop ((cur xs) (i 0))
@@ -645,11 +658,11 @@
           (let ((mtp (and (> (vector-length sess) 13) (vector-ref sess 13))))
             (when mtp ((vector-ref mtp 2) pids))))
         (when (> anc st)
-          (model-session-forward-hidden! sess (take-range pids st anc)))
+          (model-session-prefill-delta! sess (take-range pids st anc) tot))
         (when (and snap-hook (= (gpu-prog-pos g) anc))
           (snap-hook))
-        (when (> (- n 1) anc)
-          (model-session-forward-hidden! sess (take-range pids anc (- n 1))))
+        (when (> tot anc)
+          (model-session-prefill-delta! sess (take-range pids anc tot) tot))
         (vector-set! sess 12 pids)
         (vector-set! sess 7 (list-ref pids (- n 1)))
         (vector-set! sess 8 #t)
@@ -745,19 +758,12 @@
           (vector-set! sess 9 #f)
           ;; Enforce M14 ChatML role boundary (qwen35/qwen4 special token IDs)
           (let* ((im-s 248045) (im-e 248046) (th-s 248068) (th-e 248069)
-                 (nl   (mg-tok-encode-list tok "\n"))
-                 (nl2  (mg-tok-encode-list tok "\n\n"))
+                 (nl (mg-tok-encode-list tok "\n")) (nl2 (mg-tok-encode-list tok "\n\n"))
                  (role-ids
-                  (append
-                    (list th-e im-e) nl
-                    (list im-s) (mg-tok-encode-list tok "user\n")
-                    (mg-tok-encode-list tok update-text)
-                    (list im-e) nl
-                    (list im-s) (mg-tok-encode-list tok "assistant\n")
-                    (list th-s)
-                    (if open-think-after?
-                      nl
-                      (append nl2 (list th-e) nl2))))
+                  (append (list th-e im-e) nl (list im-s) (mg-tok-encode-list tok "user\n")
+                          (mg-tok-encode-list tok update-text) (list im-e) nl
+                          (list im-s) (mg-tok-encode-list tok "assistant\n") (list th-s)
+                          (if open-think-after? nl (append nl2 (list th-e) nl2))))
                  (ninj (model-session-inject-tokens! sess role-ids)))
             (values 0 ninj rpos rep)))))))
 
@@ -772,8 +778,12 @@
     (let* ((g (vector-ref sess 2)) (tok (vector-ref sess 3)) (eos-ids (vector-ref sess 5))
            (clean (vector-ref sess 6)) (in-tok (vector-ref sess 7))
            (pend (vector-ref sess 10)) (plen (vector-ref sess 11)) (tenc (vector-ref sess 14))
-           (st4 (make-u32vector 4 0))
-           (rc (gpu-prog-run-step! g tenc in-tok (exact->inexact temperature) rng-seed st4)))
+           (sc  (and (> (vector-length sess) 16) (vector-ref sess 16)))
+           (st4 (if sc (vector-ref sc 0) (make-u32vector 4 0)))
+           (rc  (gpu-prog-run-step! g tenc in-tok (exact->inexact temperature) rng-seed st4 #f
+                                    (and sc (vector-ref sc 1))
+                                    (and sc (vector-ref sc 2))
+                                    (and sc (vector-ref sc 3)))))
       (if (not (= rc 0))
         -2
         (let* ((next-tok (u32vector-ref st4 0)) (nan-inf (u32vector-ref st4 1))
@@ -783,7 +793,7 @@
           (u32vector-set! out-u32-4 2 nan-inf) (u32vector-set! out-u32-4 3 step-us)
           (if is-eos?
             (%mg-utf8-flush! pend plen (make-u8vector 0) 0 1 out-u8)
-            (let* ((raw-buf (make-u8vector 256 0))
+            (let* ((raw-buf (if sc (vector-ref sc 4) (make-u8vector 256 0)))
                    (raw-len (c-kont-tok-decode-piece-into-u8 tok next-tok raw-buf)))
               (let-values (((c-buf c-len) (if clean (clean raw-buf raw-len) (values raw-buf raw-len))))
                 (%mg-utf8-flush! pend plen c-buf c-len 0 out-u8))))))))))

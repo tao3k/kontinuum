@@ -1,0 +1,212 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Property-Based Test Suite for ADR-0245 Native POO Tile Operator Prototype
+;;; Lattice, Composable Record Contracts, Hygienic defrules Tile-IR DSL,
+;;; Safe 4-Gate LLM Op Synthesis Frontend, Self-Draft POO Plans & Prefix-Aware
+;;; GPU Closed-Set R1 Grammar Oracle (`nextgen-verify-r1-cartridge-pbt-test.ss`).
+;;;
+;;; Pure Scheme (zero GPU hardware required, zero `Any`, zero raw mutex).
+
+(import :std/test
+        :std/interface
+        (only-in :clan/poo/object .@ .call .mix .cc)
+        (only-in :clan/poo/type element?)
+        :tao3k/kontinuum/compiler/abi/c/tree
+        :tao3k/kontinuum/compiler/abi/c/audit
+        :tao3k/kontinuum/compiler/abi/c-ast
+        :tao3k/kontinuum/kernel/tile-pipeline/portable-tile-lowering
+        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-prototypes
+        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-spec-frontend
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/paired-k-verify-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/bitplane-self-draft-tiles
+        :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
+        :tao3k/kontinuum/runtime/decode/platform-profile
+        :tao3k/kontinuum/runtime/decode/self-draft-engine
+        :tao3k/kontinuum/runtime/decode/features/structural-grammar/types
+        :tao3k/kontinuum/runtime/decode/features/structural-grammar/registry
+        :tao3k/kontinuum/runtime/decode/features/structural-grammar/engine
+        :tao3k/kontinuum/runtime/decode/features/structural-grammar/grammar-frontends)
+
+(export nextgen-verify-r1-cartridge-pbt-test)
+
+;; Deterministic synthetic BPE codec over ASCII words/punctuation for exact R1 tests.
+(def (%make-test-bpe-codec)
+  (let* ((vocab (list "{" "}" ":" "," "\"" "status" "ok" "warn" "error" "count"
+                      " " "1" "2" "3" "a" "b" "c" "ok\"" "warn\"" "error\""
+                      "{\"status\":\"" "\",\"count\":"))
+         (s->id (make-hash-table))
+         (id->s (make-hash-table-eqv)))
+    (let lp ((xs vocab) (i 10))
+      (unless (null? xs)
+        (hash-put! s->id (car xs) i)
+        (hash-put! id->s i (car xs))
+        (lp (cdr xs) (fx+ i 1))))
+    (letrec ((enc
+               (lambda (txt)
+                 (let ((n (string-length txt)))
+                   (let lp ((pos 0) (acc '()))
+                     (if (fx>= pos n)
+                       (reverse acc)
+                       ;; Greedy longest-match token in vocab
+                       (let match ((end n))
+                         (if (fx<= end pos)
+                           (lp (fx+ pos 1) (cons (fx+ 1000 (char->integer (string-ref txt pos))) acc))
+                           (let ((hit (hash-get s->id (substring txt pos end))))
+                             (if hit
+                               (lp end (cons hit acc))
+                               (match (fx- end 1)))))))))))
+             (dec
+               (lambda (ids)
+                 (apply string-append
+                   (map (lambda (id)
+                          (or (hash-get id->s id)
+                              (if (fx>= id 1000) (string (integer->char (fx- id 1000))) "")))
+                        ids)))))
+      (values (make-closure-bpe-codec-iface enc dec) enc dec))))
+
+(def nextgen-verify-r1-cartridge-pbt-test
+  (test-suite "ADR-0245 Native POO Tile-Op Prototypes, 4-Gate LLM Synthesis & R1 Closed-Set"
+
+    (test-case "1. Native POO .mix/.cc Lattice, Record Contracts & 5-Backend AST"
+      (let ((all-ops (append +paired-k-verify-op-catalog+
+                             +paired-k-shortlist-op-catalog+
+                             +paired-k-mega-op-catalog+
+                             +zshift-hoisted-op-catalog+)))
+        (check (fx>= (length all-ops) 70) => #t)
+        (for-each
+          (lambda (op)
+            (check (element? TileOpContract op) => #t)
+            (let ((d (.call op .to-descriptor)))
+              (check (tile-kernel-descriptor-pso-name d) => (.@ op pso-name))
+              (check (tile-kernel-descriptor-sram-bytes d) => (.@ op sram-bytes))
+              (check (tile-kernel-descriptor-live-mma-accumulators d) => (.@ op live-mmas))))
+          all-ops))
+      ;; Pure algebraic schedule overrides dynamically recompute physics & lower across all 5 backends!
+      (let* ((p8-op (.mix Fp16HighThroughput. QuantQ4_0. NarrowVerify16Pad8Schedule. LinearStoreEpilogue. PairedKVerifyMatrixOp.))
+             (w4-op (.mix Fp16HighThroughput. QuantQ4_0. NarrowVerify8W4Schedule. LinearStoreEpilogue. PairedKVerifyMatrixOp.))
+             (p0-op (.mix Fp16HighThroughput. QuantQ4_0. NarrowVerify16Pad0Schedule. LinearStoreEpilogue. PairedKVerifyMatrixOp.)))
+        (check (element? TileOpContract p8-op) => #t)
+        (check (.@ p8-op stride-k) => 72)
+        (check (.@ p8-op sram-bytes) => 11520)
+        (check (.@ w4-op warps) => 4)
+        (check (.@ p0-op stride-k) => 64)
+        (for-each
+          (lambda (L)
+            (let ((ok-head? (lambda (k) (not (not (memq (car k) '(kernel cuda-global-kernel ascend-aicore-kernel vk-compute-kernel)))))))
+              (check (ok-head? (.call p8-op .emit-ast L)) => #t)
+              (check (ok-head? (.call w4-op .emit-ast L)) => #t)
+              (check (ok-head? (.call p0-op .emit-ast L)) => #t))
+            (check (length (emit-paired-k-verify-tiles-ast L)) => 36)
+            (check (length (emit-paired-k-shortlist-tiles-ast L)) => 2)
+            (check (length (emit-bitplane-self-draft-tiles-ast L)) => 3))
+          (all-tile-lowerings)))
+      ;; Full Metal 3 c-tree validation over all 38 verify + shortlist kernels
+      (let* ((ks (append (emit-paired-k-verify-tiles-ast MetalTileLowering.)
+                         (emit-paired-k-shortlist-tiles-ast MetalTileLowering.)))
+             (u  (sexpr->c-tree (cons 'msl-unit ks) #f)))
+        (c-tree-validate! u)
+        (check (fx> (string-length (c-tree->string u)) 10000) => #t)))
+
+    (test-case "2. Single-Source Dispatch Solver Selects Paired-K Verify POO Winners"
+      (let ((p (active-accelerator-profile)))
+        (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'linear 'q4_0 8 4096 2560 #t #f))
+               => "mg_qmm_pk_v8_f16_q4_0")
+        (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'linear 'q4_0 8 4096 2560 #t #t))
+               => "mg_qmm_pk_v8_f32_q4_0")
+        (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'linear 'q4_0 16 8192 2560 #t #f))
+               => "mg_qmm_pk_v16_f16_q4_0")
+        (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'gated-linear-unit 'q4_0 16 9216 2560 #t #f))
+               => "mg_glu_pk_v16_f16_q4_0")
+        (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'lm-head 'q6_k 16 262144 2816 #t #t))
+               => "mg_lmhead_pk_v16_f16_q6_k")))
+
+    (test-case "3. Safe 4-Gate External / LLM Fused-Op Synthesis Frontend & CAS"
+      (tile-op-cas-clear!)
+      (let* ((j1 "{\"schema\":\"dsl/tile-op-spec-v1\",\"base_op\":\"paired-k-verify\",\"quant\":\"q4_0\",\"epilogue\":\"linear-store\",\"profile\":\"narrow-verify-16-pad8\",\"fused_transforms\":[{\"op\":\"scale\",\"alpha\":0.5},{\"op\":\"relu2\"}]}")
+             (r1 (synthesize-tile-op-from-json j1))
+             (r2 (synthesize-tile-op-from-json j1))
+             (j2 "{\"schema\":\"dsl/tile-op-spec-v1\",\"base_op\":\"paired-k-verify\",\"quant\":\"q4_0\",\"epilogue\":\"closed-set-shortlist\",\"profile\":\"narrow-verify-8-pad4\",\"overrides\":{\"custom_tag\":\"r1_enum\"}}")
+             (r3 (synthesize-tile-op-from-json j2)))
+        (check (element? TileOpResultContract r1) => #t)
+        (check (.@ r1 admitted?) => #t)
+        (check (element? TileOpContract (.@ r1 op-proto)) => #t)
+        (check (.@ r1 sram-bytes) => 11520)
+        (check (.@ r2 content-key) => (.@ r1 content-key))
+        (let ((st (tile-op-cas-stats)))
+          (check (cdr (assq 'hits st)) => 1)
+          (check (cdr (assq 'misses st)) => 2))
+        (check (.@ r3 admitted?) => #t)
+        (check (.@ r3 pso-name) => "mg_lmhead_shortlist_r1_pk_v8_f16_q4_0_r1_enum"))
+      ;; Canonical LLM synthesis JSON Schema compiles cleanly into an R1 hard grammar!
+      (let ((reg (create-grammar-catalog-registry)))
+        (let-values (((ok? _why _ent)
+                      (compile-json-schema-r1-grammar! 'tile-op-spec-v1 +tile-op-spec-json-schema+ mode: 'object reg: reg)))
+          (check ok? => #t)))
+      ;; Fail-closed adversarial negative tests (zero eval, zero injection, SRAM & spill guards)
+      (check (.@ (synthesize-tile-op-from-json "{not-json") reason) => 'malformed-json)
+      (check (.@ (synthesize-tile-op-from-json "{\"schema\":\"bad\",\"base_op\":\"paired-k-verify\",\"quant\":\"q4_0\",\"epilogue\":\"linear-store\"}") reason)
+             => 'invalid-schema-version)
+      (check (.@ (synthesize-tile-op-from-json "{\"schema\":\"dsl/tile-op-spec-v1\",\"base_op\":\"paired-k-verify\",\"quant\":\"q4_0\",\"epilogue\":\"linear-store\",\"fused_transforms\":[{\"op\":\"eval_shell\"}]}") reason)
+             => 'unknown-epilogue-transform)
+      (check (.@ (synthesize-tile-op-from-json "{\"schema\":\"dsl/tile-op-spec-v1\",\"base_op\":\"paired-k-verify\",\"quant\":\"q4_0\",\"epilogue\":\"linear-store\",\"overrides\":{\"custom_tag\":\"bad;drop\"}}") reason)
+             => 'invalid-override-custom-tag)
+      (check (.@ (synthesize-tile-op-from-json "{\"schema\":\"dsl/tile-op-spec-v1\",\"base_op\":\"paired-k-verify\",\"quant\":\"q2_lm64\",\"epilogue\":\"linear-store\"}") reason)
+             => 'quantizer-incompatible-with-paired-k)
+      (let ((tight-sram (.cc DefaultTileOpLimits. max-sram-bytes: 4096))
+            (tight-mma  (.cc DefaultTileOpLimits. max-live-mmas: 0))
+            (ok-json    "{\"schema\":\"dsl/tile-op-spec-v1\",\"base_op\":\"paired-k-verify\",\"quant\":\"q4_0\",\"epilogue\":\"linear-store\",\"profile\":\"narrow-verify-8-pad4\"}"))
+        (check (.@ (synthesize-tile-op-from-json ok-json tight-sram) reason) => 'sram-budget-exceeded)
+        (check (.@ (synthesize-tile-op-from-json ok-json tight-mma)  reason) => 'register-mma-spill-exceeded)))
+
+    (test-case "4. Prefix-Aware GPU Closed-Set R1 JSON Enum Oracle (Zero Desync)"
+      (let-values (((codec enc _dec) (%make-test-bpe-codec)))
+        (let* ((reg (create-grammar-catalog-registry))
+               (schema "{\"type\":\"object\",\"required\":[\"status\",\"count\"],\"properties\":{\"status\":{\"enum\":[\"ok\",\"warn\",\"error\"]},\"count\":{\"type\":\"integer\"}}}")
+               (pbuf (make-s32vector 32 0))
+               (cbuf (make-s32vector 64 0)))
+          (let-values (((ok? _why _ent) (compile-json-schema-r1-grammar! 'enum-r1-test schema mode: 'object reg: reg)))
+            (check ok? => #t)
+            (let ((snap (pin-turn-grammar-snapshot 'enum-r1-test 1 reg)))
+              (let-values (((ora raw) (make-lr-structural-oracle-iface snap codec)))
+                ;; Step 1: Forced prefix emits `{"status":`
+                (let ((k1 (StructuralGrammarOracleIface-probe-forced-span! ora 0 pbuf 32)))
+                  (check (fx> k1 0) => #t)
+                  (do ((i 0 (fx+ i 1))) ((fx>= i k1))
+                    (StructuralGrammarOracleIface-advance-token! ora (s32vector-ref pbuf i))))
+                ;; Step 2: Shared LCP quote `"` across `"ok"|"warn"|"error"` is forced (if not already fused)!
+                (let ((k2 (StructuralGrammarOracleIface-probe-forced-span! ora 0 pbuf 32)))
+                  (do ((i 0 (fx+ i 1))) ((fx>= i k2))
+                    (StructuralGrammarOracleIface-advance-token! ora (s32vector-ref pbuf i))))
+                ;; Step 3: Strict closed-set probe MUST return real enum value tokens (`ok`, `warn`, `error`) — NOT `"`!
+                (let* ((ncl  (lr-structural-oracle-probe-strict-closed-set! raw cbuf 64))
+                       (cids (let lp ((i 0) (acc '()))
+                               (if (fx>= i ncl) acc (lp (fx+ i 1) (cons (s32vector-ref cbuf i) acc)))))
+                       (tok-q    (car (enc "\"")))
+                       (tok-warn (car (enc "warn"))))
+                  (check (fx>= ncl 3) => #t)
+                  (check (not (memv tok-q cids)) => #t)
+                  (check (not (not (memv tok-warn cids))) => #t)
+                  ;; Advance `warn`, then verify closing `"` (k3) and `,"count":` (k4) forced chains recover cleanly!
+                  (StructuralGrammarOracleIface-advance-token! ora tok-warn)
+                  (let ((k3 (StructuralGrammarOracleIface-probe-forced-span! ora 0 pbuf 32)))
+                    (check (fx> k3 0) => #t)
+                    (do ((i 0 (fx+ i 1))) ((fx>= i k3))
+                      (StructuralGrammarOracleIface-advance-token! ora (s32vector-ref pbuf i))))
+                  (let ((k4 (StructuralGrammarOracleIface-probe-forced-span! ora 0 pbuf 32)))
+                    (check (fx> k4 0) => #t)
+                    (do ((i 0 (fx+ i 1))) ((fx>= i k4))
+                      (StructuralGrammarOracleIface-advance-token! ora (s32vector-ref pbuf i))))
+                  ;; Step 4: Now at open-class `count` integer state — strict closed-set MUST return 0!
+                  (check (lr-structural-oracle-probe-strict-closed-set! raw cbuf 64) => 0))))))))
+
+    (test-case "5. DecodeExecutionPlan. POO Lattice & Topology Contracts"
+      (let* ((dense-top (make-model-graph-topology 256 24 8 0 64 32 32 248320 2560 #f #t))
+             (moe-top   (make-model-graph-topology 320 0 30 30 30 0 30 262144 2816 #t #f))
+             (custom-p  (.cc MoeActiveExpertSelfDraftPlan. draft-moe-topk: 3)))
+        (check (model-graph-topology-has-gdn? dense-top) => #t)
+        (check (model-graph-topology-has-moe? moe-top) => #t)
+        (check (.@ DenseBitplaneSelfDraftPlan. draft-strategy) => 'same-model-q2-lm64)
+        (check (.@ MoeActiveExpertSelfDraftPlan. draft-strategy) => 'same-model-moe-topk-q2)
+        (check (.@ custom-p draft-moe-topk) => 3)))))

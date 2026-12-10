@@ -36,7 +36,9 @@
   plan-oopp-wave
   stage-oopp-wave-state!
   oopp-submit-prefill-wave!
-  oopp-run-prefill-wave!)
+  oopp-run-prefill-wave!
+  oopp-split-tail-chunks
+  oopp-run-prefill-chunks-async!)
 
 ;; Bulk-wave POO specialization of `ConvergenceNoveltyPyramidPolicy.` permitting
 ;; 6.25% (`625 bps`, 2 intact Super32 blocks = 64 tokens per 1024 bulk wave)
@@ -252,7 +254,9 @@
     ;; without inflating deep plateau width to 384!)
     (let* ((base-pinned (+ n-sink n-tail))
            (bulk?       (<= (+ c0 cb) tail-lo))
-           (pin-cap     (if bulk? (if (> n-sink 0) 128 64) (max base-pinned (quotient cb 4))))
+           (pin-cap     (if bulk?
+                          (if (> n-sink 0) (max 128 (quotient cb 16)) (max 96 (quotient cb 16)))
+                          (max base-pinned (quotient cb 4))))
            (extra-blks  (quotient (max 0 (- pin-cap base-pinned)) 32))
            (n-blks      (quotient cb 32)))
       (when (and (> extra-blks 0) (> n-blks 0))
@@ -304,7 +308,7 @@
                                 (py-moe? 5)
                                 (else 3)))
              (def-ret     (cond ((and use-bulk? swa-live?) 1250)
-                                ((and use-bulk? (= n-sink 0)) (if py-moe? 625 938))
+                                ((and use-bulk? (= n-sink 0)) 937)
                                 (use-bulk? 1250)
                                 (else 2500)))
              (def-plat    (cond ((and use-bulk? swa-live?) 22)
@@ -320,7 +324,7 @@
              (mass-bps    (%env-int-clamp "KONT_OOPP_MASS_BPS" 8000 8000 10000))
              (max-streak  (%env-int-clamp "KONT_OOPP_MAX_STREAK" def-stk 1 3))
              (k-floor     (%env-int-clamp "KONT_OOPP_K_FLOOR" 4 4 8))
-             (align-q     (if (and use-bulk? (not py-moe?)) 32 64))
+             (align-q     (if use-bulk? 32 64))
              (plat-pct    (%env-int-clamp "KONT_OOPP_PLATEAU_PCT" def-plat 12 100))
              (plat-end    (max (+ warmup 1) (min nl (quotient (* nl plat-pct) 100))))
              (pmask       (let lp ((l warmup) (acc 0))
@@ -347,7 +351,7 @@
           (.@ skip-plan max-skip-streak))))))
 
 ;; ---------------------------------------------------------------------------
-;; 4. UMA `MgOoppState` Staging (`32 KiB`, slot 8)
+;; 4. UMA `MgOoppState` Staging (`64 KiB`, `B_max = 2048`, slot 8)
 ;; ---------------------------------------------------------------------------
 (def (stage-oopp-wave-state! prog (spine-u32 : :u32vector) (cb : :fixnum) (c0 : :fixnum))
   (let* ((sbuf (gpu-prog-oopp-state-buf prog))
@@ -359,10 +363,10 @@
       (u32vector-set! oidx b b)
       (u32vector-set! opos b (+ c0 b)))
     (gpu-prog-write-u32! prog sbuf 0     spine-u32 cb)
-    (gpu-prog-write-u32! prog sbuf 4096  oidx      cb)
-    (gpu-prog-write-u32! prog sbuf 8192  opos      cb)
-    (gpu-prog-write-f32! prog sbuf 16384 cscr      cb)
-    (gpu-prog-write-u32! prog sbuf 20480 cstk      cb)))
+    (gpu-prog-write-u32! prog sbuf 8192  oidx      cb)
+    (gpu-prog-write-u32! prog sbuf 16384 opos      cb)
+    (gpu-prog-write-f32! prog sbuf 32768 cscr      cb)
+    (gpu-prog-write-u32! prog sbuf 40960 cstk      cb)))
 
 ;; ---------------------------------------------------------------------------
 ;; 5. Single-CB OOPP Wave Encoder & Submitter
@@ -505,3 +509,94 @@
                           (when py?
                             (gpu-prog-advance-oopp-pos! prog cb (oopp-wave-plan-layer-tokens plan)))
                           0)))))))))))))
+
+;; Keep the active tail wave <= 1024 tokens so earlier bulk waves run at B=2048
+;; super-wave throughput while the final question-tail wave retains crisp 25% density.
+(def (oopp-split-tail-chunks chunks)
+  (if (null? chunks)
+    '()
+    (let lp ((xs chunks) (acc '()))
+      (if (null? (cdr xs))
+        (let ((last-c (car xs)))
+          (if (> last-c 1024)
+            (reverse (cons 1024 (cons (- last-c 1024) acc)))
+            (reverse (cons last-c acc))))
+        (lp (cdr xs) (cons (car xs) acc))))))
+
+;; Async Double-Buffered `N=2` Ticket Ring Prefill Executor:
+;; Overlaps Host wave `k+1` Spine mask synthesis, schedule planning, staging into
+;; the alternating bank (`slot = 0/1`), and Metal command tape encoding with GPU
+;; execution of wave `k` on the serial command queue. Keeps at most 2 command
+;; buffers in flight and guarantees zero staging-buffer races.
+(def (oopp-run-prefill-chunks-async! prog enc (s32-all : :s32vector)
+                                     (start-off : :fixnum) (chunks-in : :list)
+                                     (total-pf : :fixnum) decode-piece-fn)
+  (let ((chunks (if (oopp-prefill-enabled?) (oopp-split-tail-chunks chunks-in) chunks-in)))
+    (if (null? chunks)
+      0
+      (let* ((max-cb   (apply max chunks))
+           (nops     (gpu-prog-op-count prog))
+           (meta     (and (oopp-prefill-enabled?) (scan-gpu-prog-oopp-meta prog)))
+           (elig?    (and meta (oopp-graph-meta-eligible? meta)))
+           (tail-len (%env-int-clamp "KONT_OOPP_TAIL" 256 64 512))
+           (cin      (make-s32vector max-cb 0))
+           (cout     (make-s32vector max-cb -1))
+           (st4      (make-u32vector 4 0))
+           (drain!   (lambda (tk)
+                       (if (>= tk 0) (gpu-prog-wait-ticket! prog tk) 0))))
+      (gpu-prog-ensure-batch-capacity! prog max-cb)
+      (let lp ((cs chunks) (rel 0) (in-flight -1) (slot 0))
+        (if (null? cs)
+          (let ((dr (drain! in-flight)))
+            (gpu-prog-set-stage-slot! prog 0)
+            (gpu-prog-release-tickets! prog)
+            (if (= dr 0) 0 -4))
+          (let* ((cb  (car cs))
+                 (c0  (gpu-prog-pos prog))
+                 (use-oopp? (and elig? (>= cb 64))))
+            (do ((j 0 (+ j 1))) ((= j cb))
+              (s32vector-set! cin j (s32vector-ref s32-all (+ start-off rel j))))
+            (if use-oopp?
+              (let-values (((spine n-sink n-tail n-spine)
+                            (build-wave-protected-spine-mask! cin c0 cb total-pf decode-piece-fn)))
+                (let* ((bulk?   (<= (+ c0 cb) (max 0 (- total-pf tail-len))))
+                       (swa-lv? (and bulk? (> (+ c0 cb 1024) total-pf)))
+                       (plan    (plan-oopp-wave meta cb n-sink n-tail n-spine #f bulk? swa-lv?)))
+                  (if (eq? (oopp-wave-plan-mode plan) 'flat)
+                    (let ((dr (drain! in-flight)))
+                      (gpu-prog-set-stage-slot! prog 0)
+                      (if (not (= dr 0))
+                        -4
+                        (let* ((r0 (gpu-prog-begin-wave! prog cin cb 0 #f))
+                               (tk (if (= r0 0) (graph-tape-submit-range! enc 0 nops cb c0 0 0) -1))
+                               (r1 (if (>= tk 0) (gpu-prog-wait-ticket! prog tk) -1))
+                               (r2 (if (= r1 0) (gpu-prog-end-wave! prog cb 0 1 cout st4) -1)))
+                          (if (not (= r2 0)) -4 (lp (cdr cs) (+ rel cb) -1 0)))))
+                    (begin
+                      (gpu-prog-set-stage-slot! prog slot)
+                      (let ((r0 (gpu-prog-begin-wave! prog cin cb 0 #f)))
+                        (if (not (= r0 0))
+                          (begin (drain! in-flight) (gpu-prog-set-stage-slot! prog 0) -4)
+                          (begin
+                            (stage-oopp-wave-state! prog spine cb c0)
+                            (let* ((tk  (oopp-submit-prefill-wave! prog enc meta plan cb c0))
+                                   (py? (memq (oopp-wave-plan-mode plan) '(pyramid-moe pyramid-gdn-attn))))
+                              (if (< tk 0)
+                                (begin (drain! in-flight) (gpu-prog-set-stage-slot! prog 0) -4)
+                                (let ((dr (drain! in-flight)))
+                                  (if (not (= dr 0))
+                                    (begin (drain! tk) (gpu-prog-set-stage-slot! prog 0) -4)
+                                    (begin
+                                      (if py?
+                                        (gpu-prog-advance-oopp-pos! prog cb (oopp-wave-plan-layer-tokens plan))
+                                        (gpu-prog-set-pos! prog (+ c0 cb)))
+                                      (lp (cdr cs) (+ rel cb) tk (- 1 slot))))))))))))))
+              (let ((dr (drain! in-flight)))
+                (gpu-prog-set-stage-slot! prog 0)
+                (if (not (= dr 0))
+                  -4
+                  (let* ((r0 (gpu-prog-begin-wave! prog cin cb 0 #f))
+                         (tk (if (= r0 0) (graph-tape-submit-range! enc 0 nops cb c0 0 0) -1))
+                         (r1 (if (>= tk 0) (gpu-prog-wait-ticket! prog tk) -1))
+                         (r2 (if (= r1 0) (gpu-prog-end-wave! prog cb 0 1 cout st4) -1)))
+                    (if (not (= r2 0)) -4 (lp (cdr cs) (+ rel cb) -1 0)))))))))))))

@@ -23,6 +23,7 @@
   new-graph-tape-encoder graph-tape-set-policy! graph-tape-adapt-residency!
   graph-tape-invalidate-library! graph-tape-invalidate-tapes! graph-tape-cache-stats
   graph-tape-set-shortlist! graph-tape-clear-shortlist! graph-tape-set-ffn-pruner! graph-tape-clear-ffn-pruner!
+  graph-tape-set-op-rewriter! graph-tape-clear-op-rewriter!
   graph-tape-set-moe-rho-buf! graph-tape-clear-moe-rho-buf!
   graph-tape-set-moe-verify-count! graph-tape-clear-moe-verify-count! graph-tape-reset-wave-cursor!
   graph-tape-set-oopp-kv-hooks! graph-tape-begin-oopp-wave! graph-tape-emit-oopp-tg!
@@ -51,7 +52,7 @@
    last-E last-k last-tw-buf gdn-idx ws4
    shortlist-buf-id shortlist-len runtime-bufs-fn ffn-pruner
    moe-rho-buf-id moe-router-seen moe-verify-count moe-confine-buf-id moe-confine-seen
-   oopp-kv-pos-fn oopp-compacted-fn oopp-attn-lidx-fn last-glu-out-buf last-glu-n)
+   oopp-kv-pos-fn oopp-compacted-fn oopp-attn-lidx-fn last-glu-out-buf last-glu-n op-rewriter)
   transparent: #t
   id: tao3k/kontinuum#graph-tape-encoder)
 
@@ -69,7 +70,7 @@
       (make-hash-table) (create-tape-patch-collector) policy psnap
       lst tst p-anc (object-state-revision lst) (object-state-revision tst) p-rev
       0 0 0 0 256 8 #xFFFFFFFF 0 (make-u32vector 4 0) -1 0 runtime-bufs-fn #f -1 0 0 -1 0
-      #f #f #f -1 0)))
+      #f #f #f -1 0 #f)))
 
 (def (%sync-poo-caches! (enc : graph-tape-encoder))
   (let* ((lrev (object-state-revision (graph-tape-encoder-lib-state enc)))
@@ -110,14 +111,12 @@
       policy-rev: (object-revision (graph-tape-encoder-policy enc))
       cached-tapes: (hash-length (graph-tape-encoder-tape-cache enc)) cached-psos: (hash-length (graph-tape-encoder-pso-cache enc))))
 
-(def (graph-tape-set-shortlist! (enc : graph-tape-encoder) (buf-id : :fixnum) (v-short : :fixnum))
-  (set! (graph-tape-encoder-shortlist-buf-id enc) buf-id) (set! (graph-tape-encoder-shortlist-len enc) (fxmax 0 v-short)))
-(def (graph-tape-clear-shortlist! (enc : graph-tape-encoder))
-  (set! (graph-tape-encoder-shortlist-buf-id enc) -1) (set! (graph-tape-encoder-shortlist-len enc) 0))
-(def (graph-tape-set-ffn-pruner! (enc : graph-tape-encoder) pruner)
-  (set! (graph-tape-encoder-ffn-pruner enc) pruner) (graph-tape-invalidate-tapes! enc))
-(def (graph-tape-clear-ffn-pruner! (enc : graph-tape-encoder))
-  (when (graph-tape-encoder-ffn-pruner enc) (set! (graph-tape-encoder-ffn-pruner enc) #f) (graph-tape-invalidate-tapes! enc)))
+(def (graph-tape-set-shortlist! (enc : graph-tape-encoder) (buf-id : :fixnum) (v-short : :fixnum)) (set! (graph-tape-encoder-shortlist-buf-id enc) buf-id) (set! (graph-tape-encoder-shortlist-len enc) (fxmax 0 v-short)))
+(def (graph-tape-clear-shortlist! (enc : graph-tape-encoder)) (set! (graph-tape-encoder-shortlist-buf-id enc) -1) (set! (graph-tape-encoder-shortlist-len enc) 0))
+(def (graph-tape-set-ffn-pruner! (enc : graph-tape-encoder) pruner) (set! (graph-tape-encoder-ffn-pruner enc) pruner) (graph-tape-invalidate-tapes! enc))
+(def (graph-tape-clear-ffn-pruner! (enc : graph-tape-encoder)) (when (graph-tape-encoder-ffn-pruner enc) (set! (graph-tape-encoder-ffn-pruner enc) #f) (graph-tape-invalidate-tapes! enc)))
+(def (graph-tape-set-op-rewriter! (enc : graph-tape-encoder) tag fn) (set! (graph-tape-encoder-op-rewriter enc) (cons tag fn)))
+(def (graph-tape-clear-op-rewriter! (enc : graph-tape-encoder)) (set! (graph-tape-encoder-op-rewriter enc) #f))
 (def (graph-tape-set-moe-rho-buf! (enc : graph-tape-encoder) (buf-id : :fixnum))
   (unless (fx= (graph-tape-encoder-moe-rho-buf-id enc) buf-id)
     (set! (graph-tape-encoder-moe-rho-buf-id enc) buf-id) (graph-tape-invalidate-tapes! enc)))
@@ -292,7 +291,7 @@
          (cond
            (sp-p
             (%emit-btg! enc col sp-p (%ceil-div N (plan-rpt sp)) (plan-gy sp) (plan-tg sp)
-                        (if pk16? (append bufs `((7 ,(%rt-slot enc 8) 32768))) bufs)
+                        (if pk16? (append bufs `((7 ,(%rt-slot enc 8) 65536))) bufs)
                         (if pk16? `((3 ,N) (4 ,K) (5 ,eff-B) (6 ,add-y) (8 ,(if ffn-dn? *ffn-sparse-bps* 0)))
                           `((3 ,N) (4 ,K) (5 ,eff-B) (6 ,add-y)))
                         184 (plan-tm sp) mult))
@@ -318,15 +317,15 @@
               (sp   (and spec? (not (and (> B mv4-max) (eq? wb-mode 'amx))) (spec-glu-plan tt B sxh? N K)))
               (sp-p (and sp (%pso enc 1 (plan-name sp))))
               (pk16? (and sp-p (string-prefix? "mg_glu_pk_m64_f16_" (plan-name sp))))
-              (emit-e? (and pk16? (not (prefill-audit-exact?)) (fx> *ffn-sparse-bps* 0) (fx<= B 1024) (fx<= N 16320))))
+              (emit-e? (and pk16? (not (prefill-audit-exact?)) (fx> *ffn-sparse-bps* 0) (fx<= B 2048) (fx<= N 16320))))
          (when emit-e?
            (let ((zpid (%pso enc 1 "mg_oopp_zero_u32_b")) (nw (fx* (%ceil-div B 64) 256)))
-             (when zpid (%emit-tg! enc zpid (%ceil-div nw 256) 1 1 256 1 1 `((0 ,(%rt-slot enc 8) 32768)) `((1 ,nw)))))
+             (when zpid (%emit-tg! enc zpid (%ceil-div nw 256) 1 1 256 1 1 `((0 ,(%rt-slot enc 8) 65536)) `((1 ,nw)))))
            (set! (graph-tape-encoder-last-glu-out-buf enc) b1)
            (set! (graph-tape-encoder-last-glu-n enc) N))
          (cond
            (sp-p (%emit-btg! enc col sp-p (%ceil-div N (plan-rpt sp)) (plan-gy sp) (plan-tg sp)
-                             (if pk16? (append bufs `((8 ,(%rt-slot enc 8) 32768))) bufs)
+                             (if pk16? (append bufs `((8 ,(%rt-slot enc 8) 65536))) bufs)
                              (if pk16? `((4 ,N) (5 ,K) (6 ,B) (7 ,act) (9 ,(if emit-e? 1 0))) `((4 ,N) (5 ,K) (6 ,B) (7 ,act)))
                              184 (plan-tm sp)))
            ((and (= B 1) (memv tt '(2 8 12 13)))
@@ -345,7 +344,7 @@
                                 `((0 ,(%h-scratch b0)) (1 ,(%h-scratch b1)) (2 ,(%h-scratch b2))
                                   (3 ,(%h-weight w0)) (4 ,(%h-weight w1)) (5 ,(%h-weight w2))
                                   (6 ,(%h-scratch b3)) (7 ,(%h-scratch b4)) (10 ,(%rt-slot enc 1))
-                                  (11 ,(%rt-slot enc 8) 8192))
+                                  (11 ,(%rt-slot enc 8) 16384))
                                 `((8 ,u0 ,u1 ,u2 ,rot ,pos0 0 ,qfl ,f0 ,f1) (9 ,kv-cap)) 0 -1)))
          (tape-patch-record-pos! col (fx+ base 192))))
       ((7) ;; GQA_ATTN — Q-Tiled Epistemic Super32 AMX (B>=33) + Tree/Decode GQA (B<=32)
@@ -460,7 +459,7 @@
                           `((2 ,B) (3 ,eff-k) (4 ,E) (5 ,ff-e) (6 ,H) (8 ,eb-arg)) 176)
               (when (and all-amx? (fx> *moe-dn-mass-bps* 0))
                 (let ((zpid (%pso enc 1 "mg_oopp_zero_u32_b")))
-                  (when zpid (%emit-tg! enc zpid 64 1 1 256 1 1 `((0 ,(%rt-slot enc 8) 49152)) '((1 16384))))))
+                  (when zpid (%emit-tg! enc zpid 64 1 1 256 1 1 `((0 ,(%rt-slot enc 8) 98304)) '((1 16384))))))
               (do ((q (if all-amx? 1 0) (fx+ q 1))) ((fx= q max-q))
                 (let* ((fast-nm  (and (= q 0) spec? (spec-moe-gu-fast-name split? tt)))
                        (fast-pid (and fast-nm (%pso enc 1 fast-nm)))
@@ -479,11 +478,11 @@
                   (if (not split?)
                     (%emit-indir! enc pid bkt ioff tg 1 1
                                   (append `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,bkt) (3 ,(%h-scratch b2)))
-                                          (if f16-gu? `((8 ,(%rt-slot enc 8) 49152)) '()))
+                                          (if f16-gu? `((8 ,(%rt-slot enc 8) 98304)) '()))
                                   (append `((4 ,H) (5 ,ff-e) (6 ,eff-k) (7 ,act)) (if f16-gu? `((9 ,em-e)) '())))
                     (%emit-indir! enc pid bkt ioff tg 1 1
                                   (append `((0 ,(%h-weight w0)) (1 ,(%h-weight w1)) (2 ,(%h-scratch b0)) (3 ,bkt) (4 ,(%h-scratch b2)))
-                                          (if f16-gu? `((9 ,(%rt-slot enc 8) 49152)) '()))
+                                          (if f16-gu? `((9 ,(%rt-slot enc 8) 98304)) '()))
                                   (append `((5 ,H) (6 ,ff-e) (7 ,eff-k) (8 ,act)) (if f16-gu? `((10 ,em-e)) '())))))))))))
       ((10) ;; MOE_DOWN_ACC
        (let* ((H u0) (ff-e u1) (lk (graph-tape-encoder-last-k enc))
@@ -520,7 +519,7 @@
                        (mbps (if (and pk16-dn? all-amx?) *moe-dn-mass-bps* 0)))
                   (%emit-indir! enc pid bkt ioff tg 1 1
                                 (append `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,bkt) (3 ,mtmp))
-                                        (if pk16-dn? `((7 ,(%rt-slot enc 8) 49152)) '()))
+                                        (if pk16-dn? `((7 ,(%rt-slot enc 8) 98304)) '()))
                                 (append `((4 ,H) (5 ,ff-e) (6 ,eff-k)) (if pk16-dn? `((8 ,mbps)) '())))))
               (let* ((red-h? (and f16-dn? (%pso enc 1 "mg_moe_down_reduce_h")))
                      (br (%emit-th! enc (or red-h? (%pso enc 1 "mg_moe_down_reduce"))
@@ -698,38 +697,44 @@
       (graph-tape-reset-wave-cursor! enc)
       (cond ((fx> gdn-ro-mode 0) (when has-ple-snap? (%emit-snap-rec! enc #t)))
             (save-rec? (%emit-snap-rec! enc #f))))
-    (let ((ffn-pr (and (fx= B 1) (graph-tape-encoder-ffn-pruner enc))))
+    (let ((ffn-pr (and (fx= B 1) (graph-tape-encoder-ffn-pruner enc)))
+          (rw-fn  (let ((rw (graph-tape-encoder-op-rewriter enc))) (and rw (cdr rw))))
+          (emit-t (lambda (pso gx gy gz bx by bz bufs imms) (%emit-tg! enc pso gx gy gz bx by bz bufs imms))))
       (let lp ((i op-start))
         (when (fx< i op-end)
-          (let ((frec (and ffn-pr (fx< (fx+ i 1) op-end) (ffn-pruner-lookup-glu-op ffn-pr i))))
-            (if frec
-              (begin (tape-patch-collector-mark-non-dyadic! col)
-                (ffn-pruner-emit-layer-records! ffn-pr frec
-                  (lambda (pso gx gy gz bx by bz bufs imms) (%emit-tg! enc pso gx gy gz bx by bz bufs imms))
-                  (lambda (pso ibuf ioff bx by bz bufs imms) (%emit-indir! enc pso ibuf ioff bx by bz bufs imms)))
-                (lp (fx+ i 2)))
-              (let* ((op (%get-op enc i)) (k (u32vector-ref op 0))
-                     (eff-pos (cond
-                                ((and comp? lkv alidx (fx= k 6) (fx< qkv-i (vector-length alidx)))
-                                 (let ((p (u32vector-ref lkv (vector-ref alidx qkv-i)))) (set! qkv-i (fx+ qkv-i 1)) p))
-                                ((and comp? lkv alidx (fx= k 7) (fx< att-i (vector-length alidx)))
-                                 (let ((p (u32vector-ref lkv (vector-ref alidx att-i)))) (set! att-i (fx+ att-i 1)) p))
-                                (else pos0))))
-                (cond
-                  ((and save-rec? (fx= k 16) has-ple-snap?)
-                   (%emit-blit-batch! enc col (%h-scratch (u32vector-ref op 1)) (%rt-vec-slot enc 6 0) B (u32vector-ref op 37))
-                   (%emit-blit-batch! enc col (%h-scratch (u32vector-ref op 2)) (%rt-vec-slot enc 6 1) B (u32vector-ref op 38))
-                   (%emit-blit-batch! enc col (%h-scratch (u32vector-ref op 3)) (%rt-vec-slot enc 6 2) B (u32vector-ref op 39)))
-                  ((and save-rec? (fx= k 17) (fx< (graph-tape-encoder-gdn-idx enc) n-recur-gdn))
-                   (let ((gi (graph-tape-encoder-gdn-idx enc)))
-                     (%emit-blit-batch! enc col (%h-scratch (u32vector-ref op 1)) (%rt-vec-slot enc 4 gi) B (u32vector-ref op 37))
-                     (when (fx< (fx+ i 2) nops)
-                       (let ((op2 (%get-op enc (fx+ i 2))))
-                         (when (fx= (u32vector-ref op2 0) 19)
-                           (%emit-blit-batch! enc col (%h-scratch (u32vector-ref op2 2)) (%rt-vec-slot enc 5 gi) B (u32vector-ref op2 38)))))
-                     (set! (graph-tape-encoder-gdn-idx enc) (fx+ gi 1)))))
-                (%encode-one-op! enc ps col op B eff-pos run-lm? active-topk expert-budget gdn-ro-mode comp?)
-                (lp (fx+ i 1))))))))
+          (let* ((op   (%get-op enc i))
+                 (rw-n (if rw-fn (rw-fn i op B emit-t) 0))
+                 (frec (and (fx= rw-n 0) ffn-pr (fx< (fx+ i 1) op-end) (ffn-pruner-lookup-glu-op ffn-pr i))))
+            (cond
+              ((fx> rw-n 0) (lp (fx+ i rw-n)))
+              (frec
+               (tape-patch-collector-mark-non-dyadic! col)
+               (ffn-pruner-emit-layer-records! ffn-pr frec emit-t
+                 (lambda (pso ibuf ioff bx by bz bufs imms) (%emit-indir! enc pso ibuf ioff bx by bz bufs imms)))
+               (lp (fx+ i 2)))
+              (else
+               (let* ((k (u32vector-ref op 0))
+                      (eff-pos (cond
+                                 ((and comp? lkv alidx (fx= k 6) (fx< qkv-i (vector-length alidx)))
+                                  (let ((p (u32vector-ref lkv (vector-ref alidx qkv-i)))) (set! qkv-i (fx+ qkv-i 1)) p))
+                                 ((and comp? lkv alidx (fx= k 7) (fx< att-i (vector-length alidx)))
+                                  (let ((p (u32vector-ref lkv (vector-ref alidx att-i)))) (set! att-i (fx+ att-i 1)) p))
+                                 (else pos0))))
+                 (cond
+                   ((and save-rec? (fx= k 16) has-ple-snap?)
+                    (%emit-blit-batch! enc col (%h-scratch (u32vector-ref op 1)) (%rt-vec-slot enc 6 0) B (u32vector-ref op 37))
+                    (%emit-blit-batch! enc col (%h-scratch (u32vector-ref op 2)) (%rt-vec-slot enc 6 1) B (u32vector-ref op 38))
+                    (%emit-blit-batch! enc col (%h-scratch (u32vector-ref op 3)) (%rt-vec-slot enc 6 2) B (u32vector-ref op 39)))
+                   ((and save-rec? (fx= k 17) (fx< (graph-tape-encoder-gdn-idx enc) n-recur-gdn))
+                    (let ((gi (graph-tape-encoder-gdn-idx enc)))
+                      (%emit-blit-batch! enc col (%h-scratch (u32vector-ref op 1)) (%rt-vec-slot enc 4 gi) B (u32vector-ref op 37))
+                      (when (fx< (fx+ i 2) nops)
+                        (let ((op2 (%get-op enc (fx+ i 2))))
+                          (when (fx= (u32vector-ref op2 0) 19)
+                            (%emit-blit-batch! enc col (%h-scratch (u32vector-ref op2 2)) (%rt-vec-slot enc 5 gi) B (u32vector-ref op2 38)))))
+                      (set! (graph-tape-encoder-gdn-idx enc) (fx+ gi 1)))))
+                 (%encode-one-op! enc ps col op B eff-pos run-lm? active-topk expert-budget gdn-ro-mode comp?)
+                 (lp (fx+ i 1)))))))))
     (graph-tape-encoder-tape-len enc)))
 
 (def (graph-tape-compile-or-patch-range! (enc : graph-tape-encoder) (op-start : :fixnum) (op-end : :fixnum)
@@ -750,8 +755,9 @@
                (rh-b   (graph-tape-encoder-moe-rho-buf-id enc))
                (vc-tag (let ((vc (graph-tape-encoder-moe-verify-count enc)))
                          (if (and (fx> vc 0) (fx< vc B)) (cons vc (graph-tape-encoder-moe-confine-buf-id enc)) #f)))
-               (dkey   (list 'dyadic op-start op-end b-cls run-lm? akb sl-b sl-l save-r gdn-ro mtmp gdn0 fp-tag rh-b vc-tag (prefill-audit-exact?) comp?))
-               (ekey   (list 'exact  op-start op-end B     run-lm? akb sl-b sl-l save-r gdn-ro mtmp gdn0 fp-tag rh-b vc-tag (prefill-audit-exact?) comp?))
+               (rw-tag (let ((rw (graph-tape-encoder-op-rewriter enc))) (and rw (car rw))))
+               (dkey   (list 'dyadic op-start op-end b-cls run-lm? akb sl-b sl-l save-r gdn-ro mtmp gdn0 fp-tag rh-b vc-tag rw-tag (prefill-audit-exact?) comp?))
+               (ekey   (list 'exact  op-start op-end B     run-lm? akb sl-b sl-l save-r gdn-ro mtmp gdn0 fp-tag rh-b vc-tag rw-tag (prefill-audit-exact?) comp?))
                (ht     (graph-tape-encoder-tape-cache enc)) (hit (or (hash-get ht dkey) (hash-get ht ekey))))
           (if hit
             (begin

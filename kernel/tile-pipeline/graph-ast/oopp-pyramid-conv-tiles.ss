@@ -6,7 +6,7 @@
 ;;; Depth-Skip & Warmup-Safe Non-Spine Router-Mass Tiles
 ;;; (`kernel/tile-pipeline/graph-ast/oopp-pyramid-conv-tiles.ss`, REQ-EMMU-76/82/83).
 ;;;
-;;;   - `MgOoppState` (`32 KiB`, `B_max = 1024`): single UMA runtime state holding
+;;;   - `MgOoppState` (`64 KiB`, `B_max = 2048`): single UMA runtime state holding
 ;;;     `spine_mask`, `orig_idx`, `orig_pos`, `kept_local`, `conv_score`, `conv_streak`.
 ;;;   - `mg_conv_novelty_eval_b`: register-level relative residual update norm
 ;;;     `rho_l(t) = clamp(sqrt(||delta||^2 / (||x||^2 + eps)), 0, 1)`.
@@ -27,14 +27,14 @@
 
 (def (%emit-oopp-structs)
   '((struct MgOoppState
-      (uint spine_mask 1024)
-      (uint orig_idx 1024)
-      (uint orig_pos 1024)
-      (uint kept_local 1024)
-      (float conv_score 1024)
-      (uint conv_streak 1024)
-      (uint tmp_idx 1024)
-      (uint tmp_pos 1024))
+      (uint spine_mask 2048)
+      (uint orig_idx 2048)
+      (uint orig_pos 2048)
+      (uint kept_local 2048)
+      (float conv_score 2048)
+      (uint conv_streak 2048)
+      (uint tmp_idx 2048)
+      (uint tmp_pos 2048))
     (struct MgOoppRouterParams
       (uint eff_k)
       (float conv_tau)
@@ -75,7 +75,7 @@
                            (+ (+ (ref shd (u 4)) (ref shd (u 5))) (+ (ref shd (u 6)) (ref shd (u 7))))))
          (decl float rho (call min (f 1.0) (call max (f 0.0) (call sqrt (/ td (+ tx (f 1e-8)))))))
          (decl uint ot (ref (ptr-field oopp orig_idx) b))
-         (if (< ot (u 1024)) ((set! (ref (ptr-field oopp conv_score) ot) rho))))))))
+         (if (< ot (u 2048)) ((set! (ref (ptr-field oopp conv_score) ot) rho))))))))
 
 ;; ---------------------------------------------------------------------------
 ;; 2. Deterministic Ascending Radix-256 Pyramidal / FFN-Local Ranker (`REQ-EMMU-82`)
@@ -91,11 +91,11 @@
           (.call L .const-arg 'uint 'mode 3)
           (.call L .const-arg 'uint 'max_streak 4))
     `(,(.call L .local-arr 'uint   'hist    256)
-      ,(.call L .local-arr 'ushort 'tok_bin 1024)
+      ,(.call L .local-arr 'ushort 'tok_bin 2048)
       (set! (ref hist tid) (u 0))
       ,(.call L .local-sync)
       (if (!= tid (u 0)) ((return)))
-      (decl uint n (call min B_cur (u 1024)))
+      (decl uint n (call min B_cur (u 2048)))
       (decl uint tgt (call min B_next n))
       (if (== mode (u 0))
         ;; Contiguous 32-token Super32-aligned block scoring: preserves syntactic spans intact!

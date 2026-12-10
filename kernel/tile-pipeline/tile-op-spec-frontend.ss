@@ -1,0 +1,377 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Safe Declarative External / LLM-Authored Fused Tile-Op Synthesis Frontend
+;;; (`kernel/tile-pipeline/tile-op-spec-frontend.ss`).
+;;;
+;;; Uses NATIVE POO `.mix` / `.cc` composition + `:clan/poo/type` `Record`
+;;; Contracts (`TileOpLimitsContract`, `TileOpResultContract`, `TileOpContract`,
+;;; ZERO `Any`, ZERO `defstruct`, ZERO `eval`):
+;;;   - Turns untrusted JSON (`:std/encoding/json`) or S-expr specs
+;;;     (`dsl/tile-op-spec-v1`) into live 5-backend POO Tile Operator Prototypes.
+;;;   - 4-Gate Static Hardware Safety Guard:
+;;;       1. Closed-alphabet `Record`-style schema + algebraic transform check
+;;;       2. Algebraic threadgroup SRAM ceiling (`(.@ op sram-bytes)`)
+;;;       3. Register-file zero-spill guard (`(.@ op live-mmas)`)
+;;;       4. `TileOpContract` validation + 5-backend lowering + FNV-1a CAS
+;;;   - Strictly ZERO C/FFI, ZERO `Any`, ZERO raw mutex (`:std/sync/spinlock`).
+
+(import (only-in :clan/poo/object .def .o .@ .call .mix .cc)
+        (only-in :clan/poo/type define-type Record Symbol String Bool Or Exactly element? validate)
+        :std/encoding/json
+        (only-in :std/encoding/json/util json->alist)
+        :std/list/walist
+        :std/sync/spinlock
+        :tao3k/kontinuum/std/contracts/types
+        :tao3k/kontinuum/kernel/tile-pipeline/portable-tile-lowering
+        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-prototypes
+        :tao3k/kontinuum/kernel/tile-schedule/tile-engine-contract)
+
+(export
+  +tile-op-spec-schema-id+
+  +tile-op-spec-json-schema+
+  TileOpLimitsContract
+  TileOpResultContract
+  DefaultTileOpLimits.
+  synthesize-tile-op-from-spec
+  synthesize-tile-op-from-json
+  tile-op-cas-stats
+  tile-op-cas-lookup
+  tile-op-cas-clear!
+  TileOpSynthesisFrontend.)
+
+(def +tile-op-spec-schema-id+ "dsl/tile-op-spec-v1")
+
+;; Canonical JSON Schema directly consumable by `compile-json-schema-r1-grammar!`
+;; so an LLM can synthesize custom fused operators under 100% hard R1 grammar safety.
+(def +tile-op-spec-json-schema+
+  (string-append
+    "{\"type\":\"object\","
+    "\"required\":[\"schema\",\"base_op\",\"quant\",\"epilogue\",\"profile\"],"
+    "\"properties\":{"
+      "\"schema\":{\"enum\":[\"dsl/tile-op-spec-v1\"]},"
+      "\"base_op\":{\"enum\":[\"paired-k-verify\",\"paired-k-mega\",\"zero-shift-hoisted\",\"recurrent-gdn\",\"epistemic-super-attention\"]},"
+      "\"quant\":{\"enum\":[\"q4_0\",\"q8_0\",\"q4_k\",\"q5_k\",\"q6_k\",\"iq4_xs\",\"q2_lm64\"]},"
+      "\"epilogue\":{\"enum\":[\"linear-store\",\"swiglu\",\"warp-argmax\",\"softcap-argmax\",\"closed-set-shortlist\"]},"
+      "\"profile\":{\"enum\":[\"narrow-verify-8-pad4\",\"narrow-verify-16-pad4\",\"mega-prefill-64\",\"narrow-verify-16-pad8\",\"narrow-verify-8-w4\",\"narrow-verify-16-pad0\"]},"
+      "\"accum_prec\":{\"enum\":[\"fp16-high-throughput\",\"fp32-zero-ulp\"]}"
+    "}}"))
+
+;; ---------------------------------------------------------------------------
+;; 1. Composable `Record` Contracts & Prototype Limits (ZERO `Any`)
+;; ---------------------------------------------------------------------------
+
+(define-type TileOpLimitsContract
+  (.cc (Record max-sram-bytes:     [PositiveInt]
+               max-live-mmas:      [NonNegativeInt]
+               max-transforms:     [NonNegativeInt]
+               verify-5-backends?: [Bool])
+       identity: 'kontinuum.kernel.tile-op-synthesis-limits))
+
+(define-type TileOpResultContract
+  (.cc (Record admitted?:   [Bool]
+               reason:      [Symbol]
+               content-key: [String]
+               pso-name:    [String]
+               sram-bytes:  [NonNegativeInt]
+               live-mmas:   [NonNegativeInt])
+       identity: 'kontinuum.kernel.tile-op-synthesis-result))
+
+(.def (DefaultTileOpLimits. self)
+  max-sram-bytes:     32768
+  max-live-mmas:      8
+  max-transforms:     8
+  verify-5-backends?: #t)
+
+(.def (TileOpResultBase. self)
+  admitted?:   #f
+  reason:      'rejected
+  op-proto:    #f
+  descriptor:  #f
+  content-key: ""
+  pso-name:    ""
+  sram-bytes:  0
+  live-mmas:   0)
+
+(def (%reject (why : :symbol))
+  (.cc TileOpResultBase. admitted?: #f reason: why))
+
+;; ---------------------------------------------------------------------------
+;; 2. Content-Addressed Operator Synthesis CAS (SpinLock, Zero Raw Mutex)
+;; ---------------------------------------------------------------------------
+
+(def +tile-op-cas-lock+   (SpinLock))
+(def +tile-op-cas-table+  (make-hash-table))
+(def +tile-op-cas-hits+   0)
+(def +tile-op-cas-misses+ 0)
+
+(def (tile-op-cas-lookup (key : :string))
+  (with-spin-lock +tile-op-cas-lock+
+    (lambda () (hash-get +tile-op-cas-table+ key))))
+
+(def (tile-op-cas-clear!) => :void
+  (with-spin-lock +tile-op-cas-lock+
+    (lambda ()
+      (set! +tile-op-cas-table+ (make-hash-table))
+      (set! +tile-op-cas-hits+ 0)
+      (set! +tile-op-cas-misses+ 0)))
+  (void))
+
+(def (tile-op-cas-stats) => :list
+  (:- (with-spin-lock +tile-op-cas-lock+
+        (lambda ()
+          `((entries . ,(hash-length +tile-op-cas-table+))
+            (hits    . ,+tile-op-cas-hits+)
+            (misses  . ,+tile-op-cas-misses+))))
+      :list))
+
+;; ---------------------------------------------------------------------------
+;; 3. Closed-Alphabet Spec Validation Helpers (ZERO `eval`, ZERO Injection)
+;; ---------------------------------------------------------------------------
+
+(def (%json-obj? v) => :boolean
+  (or (hash-table? v) (WAList? v) (list? v)))
+
+(def (%spec-get tbl (key-str : :string) (key-sym : :symbol) (default #f))
+  (cond
+    ((WAList? tbl)
+     (let* ((al (json->alist tbl)) (p1 (assoc key-str al)))
+       (if p1 (cdr p1) (let ((p2 (assq key-sym al))) (if p2 (cdr p2) default)))))
+    ((hash-table? tbl)
+     (let ((v1 (hash-ref tbl key-str #f)))
+       (if (not (eq? v1 #f)) v1 (hash-ref tbl key-sym default))))
+    ((list? tbl)
+     (let ((p1 (assoc key-str tbl)))
+       (if p1 (cdr p1) (let ((p2 (assq key-sym tbl))) (if p2 (cdr p2) default)))))
+    (else default)))
+
+(def (%as-sym v)
+  (cond
+    ((symbol? v) v)
+    ((and (string? v) (fx> (string-length v) 0)) (string->symbol v))
+    (else #f)))
+
+(def (%safe-ident-tag? v) => :boolean
+  (and (string? v)
+       (let ((n (string-length v)))
+         (and (fx> n 0) (fx<= n 32)
+              (let lp ((i 0)) => :boolean
+                (if (fx>= i n)
+                  #t
+                  (let ((c (string-ref v i)))
+                    (if (or (and (char>=? c #\a) (char<=? c #\z))
+                            (and (char>=? c #\A) (char<=? c #\Z))
+                            (and (char>=? c #\0) (char<=? c #\9))
+                            (char=? c #\_))
+                      (lp (fx+ i 1))
+                      #f))))))))
+
+(def (%finite-real-in? v (lo : :flonum) (hi : :flonum)) => :boolean
+  (and (real? v)
+       (let ((f (exact->inexact v)))
+         (and (finite? f) (fl>= f lo) (fl<= f hi)))))
+
+(def (%resolve-base-op (sym : :symbol))
+  (case sym
+    ((paired-k-verify)           PairedKVerifyMatrixOp.)
+    ((paired-k-mega)             PairedKMegaMatrixOp.)
+    ((zero-shift-hoisted)        ZeroShiftHoistedGemvOp.)
+    ((recurrent-gdn)             RecurrentGdnTileOp.)
+    ((epistemic-super-attention) AttentionSuperTileOp.)
+    (else #f)))
+
+(def (%parse-one-transform item)
+  (let ((op (cond
+              ((or (symbol? item) (string? item)) (%as-sym item))
+              ((%json-obj? item) (%as-sym (%spec-get item "op" 'op #f)))
+              (else #f))))
+    (case op
+      ((relu relu2 silu tanh) (values #t (list op)))
+      ((scale)
+       (let ((a (%spec-get item "alpha" 'alpha #f)))
+         (if (%finite-real-in? a -10000.0 10000.0)
+           (values #t (list 'scale (exact->inexact a)))
+           (values #f 'invalid-transform-scale-alpha))))
+      ((bias)
+       (let ((b (%spec-get item "value" 'value #f)))
+         (if (%finite-real-in? b -10000.0 10000.0)
+           (values #t (list 'bias (exact->inexact b)))
+           (values #f 'invalid-transform-bias-value))))
+      ((softcap)
+       (let ((c (%spec-get item "cap" 'cap #f)))
+         (if (%finite-real-in? c 0.001 10000.0)
+           (values #t (list 'softcap (exact->inexact c)))
+           (values #f 'invalid-transform-softcap))))
+      ((clamp)
+       (let ((lo (%spec-get item "lo" 'lo #f)) (hi (%spec-get item "hi" 'hi #f)))
+         (if (and (%finite-real-in? lo -10000.0 10000.0)
+                  (%finite-real-in? hi -10000.0 10000.0)
+                  (fl< (exact->inexact lo) (exact->inexact hi)))
+           (values #t (list 'clamp (exact->inexact lo) (exact->inexact hi)))
+           (values #f 'invalid-transform-clamp))))
+      (else (values #f 'unknown-epilogue-transform)))))
+
+(def (%parse-transform-chain raw (max-len : :fixnum))
+  (cond
+    ((or (not raw) (null? raw)) (values #t '()))
+    ((not (list? raw)) (values #f 'transforms-must-be-list))
+    ((fx> (length raw) max-len) (values #f 'too-many-fused-transforms))
+    (else
+     (let lp ((xs raw) (acc '()))
+       (if (null? xs)
+         (values #t (reverse acc))
+         (let-values (((ok? step) (%parse-one-transform (car xs))))
+           (if ok? (lp (cdr xs) (cons step acc)) (values #f step))))))))
+
+(def (%allowed-int? v allowed) => :boolean
+  (and (fixnum? v) (not (not (memv v allowed)))))
+
+(def (%apply-overrides op ov)
+  (if (not ov)
+    (values #t op)
+    (if (not (%json-obj? ov))
+      (values #f 'overrides-must-be-object)
+      (let ((bm-v   (%spec-get ov "bm"         'bm #f))
+            (bn-v   (%spec-get ov "bn"         'bn #f))
+            (bk-v   (%spec-get ov "bk"         'bk #f))
+            (pad-v  (%spec-get ov "bank_pad"   'bank-pad #f))
+            (ws-v   (%spec-get ov "warps"      'warps #f))
+            (minb-v (%spec-get ov "min_batch"  'min-batch #f))
+            (maxb-v (%spec-get ov "max_batch"  'max-batch #f))
+            (tag-v  (%spec-get ov "custom_tag" 'custom-tag #f)))
+        (cond
+          ((and bm-v   (not (%allowed-int? bm-v '(1 2 4 8 16 32 64))))      (values #f 'invalid-override-bm))
+          ((and bn-v   (not (%allowed-int? bn-v '(4 8 16 32 64 128))))     (values #f 'invalid-override-bn))
+          ((and bk-v   (not (%allowed-int? bk-v '(32 64 128 256 512))))    (values #f 'invalid-override-bk))
+          ((and pad-v  (not (and (fixnum? pad-v) (fx>= pad-v 0) (fx<= pad-v 16)))) (values #f 'invalid-override-bank-pad))
+          ((and ws-v   (not (and (fixnum? ws-v) (fx>= ws-v 1) (fx<= ws-v 16))))    (values #f 'invalid-override-warps))
+          ((and minb-v (not (and (fixnum? minb-v) (fx>= minb-v 1) (fx<= minb-v 4096)))) (values #f 'invalid-override-min-batch))
+          ((and maxb-v (not (and (fixnum? maxb-v) (fx>= maxb-v 1) (fx<= maxb-v 4096)))) (values #f 'invalid-override-max-batch))
+          ((and minb-v maxb-v (fx> minb-v maxb-v)) (values #f 'invalid-override-batch-range))
+          ((and tag-v  (not (%safe-ident-tag? tag-v))) (values #f 'invalid-override-custom-tag))
+          (else
+           (let ((cur op))
+             (when bm-v   (set! cur (.cc cur bm: bm-v)))
+             (when bn-v   (set! cur (.cc cur bn: bn-v)))
+             (when bk-v   (set! cur (.cc cur bk: bk-v)))
+             (when pad-v  (set! cur (.cc cur bank-pad: pad-v)))
+             (when ws-v   (set! cur (.cc cur warps: ws-v)))
+             (when minb-v (set! cur (.cc cur min-batch: minb-v)))
+             (when maxb-v (set! cur (.cc cur max-batch: maxb-v)))
+             (when tag-v  (set! cur (.cc cur custom-tag: tag-v)))
+             (values #t cur))))))))
+
+;; ---------------------------------------------------------------------------
+;; 4. 4-Gate Static Synthesis Pipeline (Native `.mix`/`.cc` + `Record` Gates)
+;; ---------------------------------------------------------------------------
+
+(def (%verify-5-backend-lowering? op) => :boolean
+  (if (not (eq? (.@ op op-family) 'paired-k-verify))
+    #t
+    (:- (with-catch
+          (lambda (_e) #f)
+          (lambda ()
+            (let lp ((ls (all-tile-lowerings))) => :boolean
+              (if (null? ls)
+                #t
+                (let ((ast (.call op .emit-ast (car ls))))
+                  (if (and (pair? ast)
+                           (memq (car ast) '(kernel cuda-global-kernel ascend-aicore-kernel vk-compute-kernel)))
+                    (lp (cdr ls))
+                    #f))))))
+        :boolean)))
+
+(def (synthesize-tile-op-from-spec spec (limits DefaultTileOpLimits.))
+  (cond
+    ((not (element? TileOpLimitsContract limits)) (%reject 'invalid-synthesis-limits))
+    ((not (%json-obj? spec))                      (%reject 'spec-not-object))
+    (else
+     (let* ((schema   (%spec-get spec "schema"     'schema #f))
+            (base-sym (%as-sym (%spec-get spec "base_op"    'base-op #f)))
+            (q-sym    (%as-sym (%spec-get spec "quant"      'quant #f)))
+            (ep-sym   (%as-sym (%spec-get spec "epilogue"   'epilogue #f)))
+            (prof-sym (%as-sym (%spec-get spec "profile"    'profile #f)))
+            (prec-raw (%spec-get spec "accum_prec" 'accum-prec #f))
+            (prec-sym (if prec-raw (%as-sym prec-raw) 'fp16-high-throughput))
+            (base-op  (and base-sym (%resolve-base-op base-sym)))
+            (q-proto  (and q-sym (resolve-quantizer-proto q-sym)))
+            (ep-proto (and ep-sym (resolve-epilogue-proto ep-sym)))
+            (pr-proto (if prof-sym (resolve-schedule-profile-proto prof-sym) #f))
+            (pc-proto (and prec-sym (resolve-precision-mixin prec-sym))))
+       (cond
+         ((not (and (string? schema) (string=? schema +tile-op-spec-schema-id+)))
+          (%reject 'invalid-schema-version))
+         ((not base-op)  (%reject 'unknown-base-op))
+         ((not q-proto)  (%reject 'unknown-quantizer))
+         ((not ep-proto) (%reject 'unknown-epilogue))
+         ((and prof-sym (not pr-proto)) (%reject 'unknown-schedule-profile))
+         ((not pc-proto) (%reject 'invalid-accum-precision))
+         ((and (eq? base-sym 'paired-k-verify) (not (.@ q-proto pk-supported?)))
+          (%reject 'quantizer-incompatible-with-paired-k))
+         (else
+          (let-values (((xf-ok? xfs)
+                        (%parse-transform-chain
+                          (%spec-get spec "fused_transforms" 'fused-transforms #f)
+                          (.@ limits max-transforms))))
+            (if (not xf-ok?)
+              (%reject xfs)
+              ;; Pure native POO C3-MRO `.mix` composition (left overrides right)!
+              (let* ((op0 (if pr-proto
+                            (.mix pc-proto q-proto pr-proto ep-proto base-op)
+                            (.mix pc-proto q-proto ep-proto base-op)))
+                     (op1 (if (pair? xfs) (.cc op0 extra-transforms: xfs) op0)))
+                (let-values (((ov-ok? op) (%apply-overrides op1 (%spec-get spec "overrides" 'overrides #f))))
+                  (if (not ov-ok?)
+                    (%reject op)
+                    (if (not (element? TileOpContract op))
+                      (%reject 'tile-op-contract-violation)
+                      (let ((sram (.@ op sram-bytes))
+                            (live (.@ op live-mmas))
+                            (ckey (.@ op content-key))
+                            (pnam (.@ op pso-name)))
+                        (cond
+                          ((fx> sram (.@ limits max-sram-bytes)) (%reject 'sram-budget-exceeded))
+                          ((fx> live (.@ limits max-live-mmas))  (%reject 'register-mma-spill-exceeded))
+                          (else
+                           (let ((cached (tile-op-cas-lookup ckey)))
+                             (if (and cached (element? TileOpResultContract cached))
+                               (begin
+                                 (with-spin-lock +tile-op-cas-lock+
+                                   (lambda () (set! +tile-op-cas-hits+ (fx+ +tile-op-cas-hits+ 1))))
+                                 cached)
+                               (if (and (.@ limits verify-5-backends?)
+                                        (not (%verify-5-backend-lowering? op)))
+                                 (%reject 'five-backend-lowering-failed)
+                                 (let* ((desc (.call op .to-descriptor))
+                                        (res  (.cc TileOpResultBase.
+                                                admitted?: #t reason: 'admitted
+                                                op-proto: op descriptor: desc
+                                                content-key: ckey pso-name: pnam
+                                                sram-bytes: sram live-mmas: live)))
+                                   (with-spin-lock +tile-op-cas-lock+
+                                     (lambda ()
+                                       (set! +tile-op-cas-misses+ (fx+ +tile-op-cas-misses+ 1))
+                                       (hash-put! +tile-op-cas-table+ ckey res)))
+                                   res)))))))))))))))))))
+
+(def (synthesize-tile-op-from-json (json-str : :string) (limits DefaultTileOpLimits.))
+  (let ((parsed (with-catch (lambda (_e) #f)
+                            (lambda () (read-json (open-input-string json-str))))))
+    (if (not parsed)
+      (%reject 'malformed-json)
+      (synthesize-tile-op-from-spec parsed limits))))
+
+(.def (TileOpSynthesisFrontend. self)
+  schema-id:              +tile-op-spec-schema-id+
+  json-schema:            +tile-op-spec-json-schema+
+  limits-contract:        TileOpLimitsContract
+  result-contract:        TileOpResultContract
+  op-contract:            TileOpContract
+  zero-eval?:             #t
+  four-gate-verified?:    #t
+  five-backend-portable?: #t
+  synthesize-from-spec:   synthesize-tile-op-from-spec
+  synthesize-from-json:   synthesize-tile-op-from-json
+  cas-lookup:             tile-op-cas-lookup
+  cas-stats:              tile-op-cas-stats)

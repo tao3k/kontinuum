@@ -343,13 +343,17 @@
       (flush-graph-dispatch-spec-cache!)
       (for-each
         (lambda (b)
-          (check (plan-name (spec-qmm-plan 'q4_0 b #t 2560 9216)) => "mg_qmm_cbn_m8_q4_0")
-          (check (plan-name (spec-qmm-plan 'q4_0 b #t 9216 2560)) => "mg_qmm_cbn_m8_q4_0"))
+          (check (plan-name (spec-qmm-plan 'q4_0 b #t 2560 9216)) => "mg_qmm_pk_v8_f16_q4_0")
+          (check (plan-name (spec-qmm-plan 'q4_0 b #t 9216 2560)) => "mg_qmm_pk_v8_f16_q4_0"))
         '(5 6 7 8))
       (for-each
         (lambda (b)
           (check (plan-name (spec-qmm-plan 'q4_0 b #t 2560 9216)) => "mg_qmm_camx_m32_q4_0"))
-        '(17 23 32 33 44 56 64)))
+        '(17 23 32))
+      (for-each
+        (lambda (b)
+          (check (plan-name (spec-qmm-plan 'q4_0 b #t 2560 9216)) => "mg_qmm_pk_m64_f16_q4_0"))
+        '(33 44 56 64)))
 
     (test-case "4. Fused inline recurrent snapshot eliminates standalone snap CB on save-rec=1"
       ;; Verify encoder emits inline snapshot blits at op 0 when save-rec=1

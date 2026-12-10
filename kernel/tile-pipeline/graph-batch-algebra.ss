@@ -12,6 +12,7 @@
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/coal-amx-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/compact-amx-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/paired-k-amx-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/paired-k-verify-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/epistemic-super-attn-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/oopp-pyramid-conv-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/compact-moe-amx-tiles
@@ -25,6 +26,7 @@
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/silicon-ceiling-moe-gdn-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/ptq-tglut-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/ffn-bitplane-pruning-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/bitplane-self-draft-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/moe-router-mass-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/moe-lookahead-confinement-tiles)
 
@@ -40,6 +42,8 @@
           (emit-coal-amx-tiles-ast)
           (emit-compact-amx-tiles-ast)
           (emit-paired-k-amx-tiles-ast)
+          (emit-paired-k-verify-tiles-ast)
+          (emit-paired-k-shortlist-tiles-ast)
           (emit-epistemic-super-attn-tiles-ast)
           (emit-oopp-pyramid-conv-tiles-ast)
           (emit-compact-moe-amx-tiles-ast)
@@ -53,5 +57,6 @@
           (emit-silicon-ceiling-moe-gdn-tiles-ast)
           (emit-ptq-tglut-tiles-ast)
           (emit-ffn-bitplane-pruning-tiles-ast)
+          (emit-bitplane-self-draft-tiles-ast)
           (emit-moe-router-mass-tiles-ast)
           (emit-moe-lookahead-confinement-tiles-ast)))

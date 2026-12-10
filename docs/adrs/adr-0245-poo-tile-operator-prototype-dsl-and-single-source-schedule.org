@@ -1,0 +1,111 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0245: Native POO Tile Operator Prototype Lattice, Composable Record Contracts, Hygienic defrules Tile-IR DSL, Safe LLM Op Synthesis Frontend & Zero-Legacy Next-Gen Decode Closure
+#+PROPERTY: ARTIFACT_CLASS adr
+#+OPTIONS: toc:2
+
+* ADR-0245: POO Tile Operator Prototype Lattice, Hygienic Tile-IR DSL & Zero-Legacy Decode Closure :adr:architecture:kernel:decode:
+:PROPERTIES:
+:ID: kont-adr-0245-poo-tile-operator-prototype-dsl
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:SDD_STATUS: accepted
+:PARENT_ADR: [[id:kont-adr-0244-super-physical-ceiling-break][ADR-0244]]
+:DESIGN_SPEC: docs/designs/poo-tile-operator-prototype-dsl-architecture.org
+:END:
+
+** 1. Context: Eliminating the Split-Brain Operator/Scheduler Boundary & Legacy Decode Bottlenecks
+
+Prior to =ADR-0245=, GPU backend lowering (=TileLoweringBase.= across Metal, CUDA, ROCm,
+Ascend CANN, and Vulkan Compute) and the Roofline-Occupancy dispatch solver
+(=UnifiedTileEngine.=) were first-class POO prototypes, while GPU operators themselves
+remained split across two disconnected procedural worlds:
+
+1. *Procedural Quasiquote Codegen*: Each operator family (=paired-k-verify-tiles.ss=,
+   =zero-shift-hoisted-tiles.ss=, etc.) duplicated cooperative A/B staging, K-loop,
+   and accumulator logic across =Linear=, =SwiGLU=, and =LMHead= emitters filled with
+   quasiquote and =,(.call L ...)= boilerplate.
+2. *Parallel Static Descriptor Tables*: =kernel/tile-schedule/tile-dispatch-solver.ss=
+   manually mirrored every kernel's PSO name string, tile geometry =(BM, BN, BK, bank-pad, warps)=,
+   and batch bounds in separate static builders (=%build-paired-k-verify-family=,
+   =%build-paired-k-mma-family=, =%build-zshift-hoisted-family=). Hardware profiles could
+   only pick from pre-baked menus instead of overriding operator geometry or epilogues
+   via native POO composition.
+3. *No Safe External / LLM Custom Fused-Operator Path*: Online autotuners, Dynamic
+   Config, and LLM-driven fusion workflows had no zero-=eval= declarative specification
+   layer capable of composing verified fused epilogue chains and checking SRAM / register
+   spill statically before lowering.
+4. *Remaining Real-Silicon Decode Gaps*: Narrow-M verify waves still suffered from
+   legacy =B <= 32= FP32 locks, =mg_qmm_cbn_m8/m16= & =mg_qmm_zshift_q4_0_m8= regressions,
+   =3.50 ms/tok= CPU/FFI wrapper overhead, unmasked closed-set =R1= JSON enums, 3-CB
+   partial commits, and cross-turn BPE re-tokenization breaking ='live-continue= reuse.
+
+** 2. Decision (Zero-Legacy Single-Source POO Operator & Decode Architecture)
+
+Completely replace procedural narrow-M verify emitters, duplicated solver descriptor
+tables, and legacy decode paths with a unified, zero-legacy architecture obeying
+[[file:../architecture/poo-mop-coding-style.org][poo-mop-coding-style.org]] (native
+=:clan/poo/object= =.def= / =.mix= / =.cc=, composable =:clan/poo/type= =Record=
+contracts, ZERO =Any=, ZERO CLOS-MOP overhead on hot paths, ZERO C/FFI, ZERO raw mutex):
+
+1. *Hygienic =defrules= + Table-Driven Portable Tile-IR DSL (=kernel/tile-pipeline/tile-op-dsl.ss=)*:
+   - Provides declarative =defrules= kernel surface forms (=tile-kernel=,
+     =tile-kernel-{1d,2d}{,-tid}=) and ONE single data-driven compile-time lowering table
+     (=%lowering-op-specs=) for all 35 =TileLoweringBase.= operations — zero redundant
+     prototype wrapper macros, zero CLOS-MOP, compile-time arity checks, and compile-time
+     rejection of raw vendor GPU syntax tokens.
+   - Internal operator IR stays homoiconic Gerbil Scheme (=defrules= + =defsyntax=);
+     external text/JSON parsing (=:std/encoding/json= + =gerbil-parser= =R1= JSON Schema)
+     sits strictly at the external specification boundary.
+2. *Orthogonal Native POO Mixin Lattice & Composable =Record= Contracts (=kernel/tile-pipeline/tile-op-mixins.ss=)*:
+   - Declares algebraic =Record= contracts (=TileQuantizerContract=, =TileEpilogueContract=,
+     =TileScheduleContract=, =TileOpContract=) combined via native =.mix= open subtyping.
+   - Four orthogonal mixin axes composed directly via native POO C3-MRO =.mix= / =.cc=:
+     - *Quantizers*: =QuantQ4_0.=, =QuantQ8_0.=, =QuantQ4_K.=, =QuantQ5_K.=, =QuantQ6_K.=, =QuantIQ4_XS.=, =QuantQ2Lm64.=
+     - *Epilogues*: =LinearStoreEpilogue.=, =SwiGluEpilogue.=, =WarpArgmaxEpilogue.=, =SoftcapArgmaxEpilogue.=,
+       =ClosedSetShortlistEpilogue.=, plus pure 5-backend algebraic transform chains
+       (=relu=, =relu2=, =silu=, =tanh=, =scale=, =bias=, =softcap=, =clamp=).
+     - *Pure Algebraic Schedule Mixins (zero device-specific names in pipeline)*:
+       =NarrowVerify8Pad4Schedule.=, =NarrowVerify16Pad4Schedule.=, =MegaPrefill64Schedule.=,
+       =HoistedGemv{1,2,4}Schedule.=, =NarrowVerify16Pad8Schedule.=, =NarrowVerify8W4Schedule.=,
+       =NarrowVerify16Pad0Schedule.= (hardware/host selection belongs strictly in
+       =profiles/= and =runtime/decode/platforms/=).
+     - *Precision Mixins*: =Fp16HighThroughput.=, =Fp32ZeroUlp.=.
+3. *First-Class Single-Source Operator Prototypes (=kernel/tile-pipeline/tile-op-prototypes.ss=)*:
+   - =TileOpBase.=, =PairedKVerifyMatrixOp.=, =PairedKMegaMatrixOp.=, =ZeroShiftHoistedGemvOp.=,
+     =RecurrentGdnTileOp.=, and =AttentionSuperTileOp.= own *both* auto-derived physics
+     (=stride-k=, =tg-threads=, =sram-bytes=, =live-mmas=, =content-key=, =pso-name=,
+     =.to-descriptor=) *and* 5-backend Tile AST lowering (=.emit-ast=).
+   - =paired-k-verify-tiles.ss= shrinks from 361 lines of procedural emitters to a 27-line
+     catalog facade; =tile-dispatch-solver.ss= deletes 112 lines of duplicated static
+     descriptor builders and derives descriptors directly via =tile-op-catalog-descriptors=.
+4. *Safe 4-Gate External / LLM Fused-Op Synthesis Frontend (=kernel/tile-pipeline/tile-op-spec-frontend.ss=)*:
+   - Accepts declarative JSON (=:std/encoding/json=) or S-expr specs (=dsl/tile-op-spec-v1=)
+     with canonical =+tile-op-spec-json-schema+= directly attachable to =R1= hard grammar
+     decoding (=compile-json-schema-r1-grammar!=).
+   - Enforces zero-=eval=, closed-alphabet transform validation, algebraic SRAM & live-MMA
+     zero-spill gates, =TileOpContract= & =TileOpResultContract= =Record= validation,
+     5-backend lowering verification, and SpinLock-guarded FNV-1a CAS caching.
+5. *Zero-Legacy Silicon Decode Backbone Closure*:
+   - Zero-bank-conflict =BM=8/16, BN=64/32, BK=64, 256t, stride=68= verify tiles (removing
+     legacy =zshift_m8= and narrow-M FP32 lock), register-unrolled =8 x float4= GDN recurrence,
+     =Q4_0= pruned =W_down^T=, =0.23 ms/tok= host wrapper fast path, 1-CB wave commit
+     (=gpu-prog-commit-wave-1cb!=), prefix-aware GPU-native Closed-Set =R1= Shortlist masking
+     (=lr-structural-oracle-probe-strict-closed-set!= + =graph-tape-set-shortlist!=), and
+     model-agnostic Exact Token-Tape multi-turn framing (=epistemic-chat-append-user-turn!=).
+
+** 3. Consequences & Verification Invariants
+
+- *Zero Drift Guarantee*: Overriding any geometry slot (=bm=, =bn=, =bk=, =bank-pad=,
+  =warps=) via =.mix= or =.cc= synchronously updates =sram-bytes=, =live-mmas=,
+  =content-key=, =pso-name=, =.to-descriptor=, and lowered 5-backend GPU code.
+- *Boundary Enforcement*: =tile-op-mixins.ss=, =tile-op-prototypes.ss=, and
+  =tile-op-spec-frontend.ss= are registered under =dev/check-actuator-boundary.ss= Rule 6
+  (zero raw vendor tokens), and every module stays strictly =<= 800= lines.
+- *Empirical Verification*: Verified via uncached property-based tests
+  (=t/yanxu/Runtime/decode/nextgen-verify-r1-cartridge-pbt-test.ss=) covering 5-backend
+  lowering, =Record= contract enforcement, 4-gate LLM op synthesis + CAS hits, prefix-aware
+  =R1= closed-set masking, 1-CB commit, and sequential real-weight Apple M2 Pro benchmarks
+  (=OpenJEV-4B= and =Gemma-4-26B-A4B=).

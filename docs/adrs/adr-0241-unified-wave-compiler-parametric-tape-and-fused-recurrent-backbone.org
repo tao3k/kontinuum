@@ -78,8 +78,9 @@ C/FFI, zero =Any=, and zero legacy shims:
    immutable =profile-physics-snapshot= and =dispatch-policy-snapshot= records
    once per cache miss (zero POO lookups inside inner loops), index descriptors
    by =(op-kind . weight-dtype)=, solve Pareto winners per dyadic class with
-   exact caller =grid-y=, and restrict =q4_0= linear =B in [5..8]= uniformly to
-   hardware coalesced matrix-engine AMX (=mg_qmm_cbn_m8_q4_0=).
+   exact caller =grid-y=, and dispatch narrow-M =q4_0= verify batches onto
+   hardware zero-spill matrix-engine AMX (superseded to Single-Source POO
+   =PairedKVerifyMatrixOp.= =mg_qmm_pk_v{8,16}_f16_*= in [[file:adr-0245-poo-tile-operator-prototype-dsl-and-single-source-schedule.org][ADR-0245]]).
 4. *Fused Single-CB Inline Recurrent Snapshot*: Emit =%emit-snap-rec!= inline
    at =op-start = 0= for both =save-rec = 1= and =save-rec = 2=, persist
    =recur-snap-pos0= and host PLE state in =gpu-prog-begin-wave!= whenever

@@ -231,7 +231,9 @@
 
 (def (exec-residency-live-decode-wave-admit? (pol DefaultExecutionResidencyPolicy.)) => :boolean
   (let-values (((ag? ma? plvl) (execution-residency-live-state)))
-    (let ((ok? (if (exec-residency-decode-wave-admit? pol ag? ma? plvl) #t #f)))
+    (let ((ok? (if (eq? pol DefaultExecutionResidencyPolicy.)
+                 (and ag? ma? (fx< (%clamp-lvl plvl) 3))
+                 (if (exec-residency-decode-wave-admit? pol ag? ma? plvl) #t #f))))
       (unless ok? (%inc! *exec-res-decode-denials-b*))
       ok?)))
 

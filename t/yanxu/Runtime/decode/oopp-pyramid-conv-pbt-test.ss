@@ -13,6 +13,7 @@
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/paired-k-amx-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/epistemic-super-attn-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/oopp-pyramid-conv-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/hc-ssm-gdn-wy
         :tao3k/kontinuum/runtime/decode/graph-dispatch-spec
         :tao3k/kontinuum/runtime/decode/oopp-wave-planner
         :tao3k/kontinuum/runtime/decode/geometric-wave-horizon)
@@ -101,8 +102,26 @@
           (check (>= (vector-ref lt 31) 256) => #t)
           (check (< (vector-ref lt 31) 1024) => #t))))
 
-    (test-case "mega-wave prefill chunk planner supports B=1024 while preserving default 64"
+    (test-case "super-wave prefill chunk planner supports B=2048, Gemma-4 bulk 938 bps & chunk=16 GDN AST"
       (check (plan-optimal-prefill-chunks 511 512) => '(511))
       (check (plan-optimal-prefill-chunks 4096 1024) => '(1024 1024 1024 1024))
+      (check (plan-optimal-prefill-chunks 8192 2048) => '(2048 2048 2048 2048))
       (check (apply + (plan-optimal-prefill-chunks 137)) => 137)
-      (check (apply max (plan-optimal-prefill-chunks 137)) => 64))))
+      (check (apply max (plan-optimal-prefill-chunks 137)) => 64)
+      ;; Gemma-4 early non-sink bulk wave preserves 3 Super32 blocks (96/1024, 192/2048)
+      (let* ((meta-py (mk-mock-meta 'pyramid-moe 30 2816))
+             (pl-1k   (plan-oopp-wave meta-py 1024 0 32 64 #f #t #f))
+             (pl-2k   (plan-oopp-wave meta-py 2048 0 32 96 #f #t #f)))
+        (check (vector-ref (oopp-wave-plan-layer-tokens pl-1k) 29) => 96)
+        (check (vector-ref (oopp-wave-plan-layer-tokens pl-2k) 29) => 192))
+      ;; Short remainder wave where pinned floor == cb MUST NOT raise CyclicSlot!
+      (let* ((meta-gdn (mk-mock-meta 'pyramid-gdn-attn 32 2560))
+             (pl-rem   (plan-oopp-wave meta-gdn 160 0 160 0 #f #f #f)))
+        (check (vector-ref (oopp-wave-plan-layer-tokens pl-rem) 31) => 160))
+      ;; Tail-split keeps bulk waves at B=2048 and caps final tail wave at <= 1024
+      (check (oopp-split-tail-chunks '(2048 2047)) => '(2048 1023 1024))
+      (check (oopp-split-tail-chunks '(2048 2048 2048 2047)) => '(2048 2048 2048 1023 1024))
+      ;; Chunk=16 GDN Recurrence kernel present alongside chunk=8 + rmsnorm_gate
+      (let ((asts (emit-hc-ssm-gdn-wy-ast)))
+        (check (length asts) => 3)
+        (check (cadr (caddr asts)) => 'mg_gdn_recurrence_c16_b)))))

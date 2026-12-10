@@ -27,7 +27,7 @@
         (only-in :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
                  host-apply-tdp-qos-self!)
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
-        :tao3k/kontinuum/runtime/concurrency/micro-stream)
+        :tao3k/kontinuum/runtime/concurrency/ws-steal-pool)
 
 (export +dynamic-slab-vhist-cap+
         +dynamic-slab-draft-cap+

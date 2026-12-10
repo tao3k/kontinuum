@@ -30,7 +30,7 @@
       (tg-array uint keep 512)
       (tg-array uint act_e 512)
       (decl uint Ee (call min E (u 512)))
-      (decl uint total (call min (* B K) (u 8192)))
+      (decl uint total (call min (* B K) (u 16384)))
       (decl bool all_amx (!= (bit-and expert_budget_in (u 2147483648)) (u 0)))
       (decl uint eb_in (bit-and expert_budget_in (u 2147483647)))
       (decl

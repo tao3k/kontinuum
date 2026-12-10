@@ -292,7 +292,7 @@
                        (act    (list-ref p 10))
                        (add-y  (list-ref p 11))
                        (nb-h   (quotient h-dim 32))
-                       (dt-sz  (* n-ff nb-h 34))
+                       (dt-sz  (* n-ff nb-h 18))
                        (m2-sz  (* n-ff nb-h 8))
                        (dg-sz  (* n-ff nb-h 2))
                        ;; Storage kind 0: persistent cold-arena sidecars survive `gpu-prog-reset!`

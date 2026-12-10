@@ -268,7 +268,10 @@
                                 (set! leaks (cons (string-append "VENDOR_SYNTAX_IN_PORTABLE_IR: " rel " :: " vt) leaks))))
                             forb-v))
                         (lp)))))))))
-        '("kernel/tile-pipeline/graph-ast/batch-mv-wide.ss"
+        '("kernel/tile-pipeline/tile-op-mixins.ss"
+          "kernel/tile-pipeline/tile-op-prototypes.ss"
+          "kernel/tile-pipeline/tile-op-spec-frontend.ss"
+          "kernel/tile-pipeline/graph-ast/batch-mv-wide.ss"
           "kernel/tile-pipeline/graph-ast/spec-quant-formats.ss"
           "kernel/tile-pipeline/graph-ast/spec-quant-tiles.ss"
           "kernel/tile-pipeline/graph-ast/sxhalf-quant-formats.ss"
@@ -277,6 +280,7 @@
           "kernel/tile-pipeline/graph-ast/compact-amx-tiles.ss"
           "kernel/tile-pipeline/graph-ast/paired-k-dequant-helpers.ss"
           "kernel/tile-pipeline/graph-ast/paired-k-amx-tiles.ss"
+          "kernel/tile-pipeline/graph-ast/paired-k-verify-tiles.ss"
           "kernel/tile-pipeline/graph-ast/epistemic-super-attn-tiles.ss"
           "kernel/tile-pipeline/graph-ast/oopp-pyramid-conv-tiles.ss"
           "kernel/tile-pipeline/graph-ast/compact-moe-amx-tiles.ss"
@@ -286,6 +290,7 @@
           "kernel/tile-pipeline/graph-ast/exact-lloyd-lmhead-pruning-tiles.ss"
           "kernel/tile-pipeline/graph-ast/ptq-tglut-tiles.ss"
           "kernel/tile-pipeline/graph-ast/ffn-bitplane-pruning-tiles.ss"
+          "kernel/tile-pipeline/graph-ast/bitplane-self-draft-tiles.ss"
           "kernel/tile-pipeline/graph-ast/moe-router-mass-tiles.ss"
           "kernel/tile-pipeline/graph-ast/moe-lookahead-confinement-tiles.ss")))
     ;; 7. Production Scheme planes MUST NOT carry redundant `smp` filenames.

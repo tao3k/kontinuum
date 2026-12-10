@@ -21,6 +21,7 @@
 (import (only-in :clan/poo/object .def .@ .call)
         :std/sync/spinlock
         :tao3k/kontinuum/std/algorithms/smooth-roofline
+        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-prototypes
         "./tile-engine-contract.ss")
 
 (export
@@ -43,38 +44,8 @@
   (fxquotient (fx+ a (fx- b 1)) b))
 
 ;; -------------------------------------------------------------------------
-;; 1. Programmatic Algebraic Tile Family Catalog (ZERO Magic SRAM Numbers!)
+;; 1. Single-Source-of-Truth Algebraic Tile Catalog (POO Operator Prototypes)
 ;; -------------------------------------------------------------------------
-
-(def (%build-paired-k-mma-family op-kind pso-prefix dtypes tile-n staged-w (min-b 33))
-  (apply append
-    (map (lambda (dt)
-           (let ((qstr (if (eq? dt 'iq4_xs) "iq4xs" (symbol->string dt))))
-             (map (lambda (spec)
-                    (let ((tag  (car spec))
-                          (prec (cadr spec)))
-                      (make-algebraic-tile-descriptor
-                        'paired-k-zerospill-mma
-                        (if (eq? prec 'fp16-high-throughput)
-                          'paired-k-zerospill-mma-fp16
-                          'paired-k-zerospill-mma-fp32)
-                        'compact-sram-mma op-kind dt
-                        (string-append pso-prefix tag "_" qstr)
-                        64 tile-n 64 256
-                        stripe-n: tile-n
-                        bank-pad: 0
-                        staged-weights: staged-w
-                        warps-per-tg: 8
-                        accumulator-precision: prec
-                        operand-a-reuse: (if (fx= staged-w 2) 2 4)
-                        batch-coverage-mode: 'multi-pass-tiled
-                        min-batch: min-b
-                        max-batch: 4096
-                        requires-half-staging?: #t
-                        uses-matrix-engine?: #t)))
-                  '(("f16" fp16-high-throughput)
-                    ("f32" fp32-zero-ulp)))))
-         dtypes)))
 
 (def (%build-compact-mma-family op-kind pso-prefix dtypes tile-n staged-w)
   (apply append
@@ -166,29 +137,6 @@
              uses-matrix-engine?: #f)))
        dtypes))
 
-(def (%build-zshift-hoisted-family op-kind pso-prefix dtypes bm-bn-specs)
-  (let ((ranges (%assign-batch-ranges bm-bn-specs)))
-    (apply append
-      (map (lambda (dt)
-             (let ((qstr (symbol->string dt)))
-               (map (lambda (r)
-                      (let ((lo (car r)) (bm (cadr r)) (bn (caddr r)))
-                        (make-algebraic-tile-descriptor
-                          'compressed-weight-zero-shift-tiles
-                          'two-lane-coalesced-hoisted-nibble-gemv
-                          'zero-shift-hoisted-gemv op-kind dt
-                          (string-append pso-prefix qstr "_m" (number->string bm))
-                          bm bn 512 64
-                          bank-pad: 0 staged-weights: 1 warps-per-tg: 2
-                          accumulator-precision: 'fp32-zero-ulp
-                          operand-a-reuse: (if (fx= bm 1) 1 4)
-                          batch-coverage-mode: 'exact-single-pass
-                          min-batch: lo max-batch: bm
-                          requires-half-staging?: #f
-                          uses-matrix-engine?: #f)))
-                    ranges)))
-           dtypes))))
-
 (def (%build-ternary-lut-family op-kind pso-prefix tile-n)
   (map (lambda (r)
          (let ((lo (car r)) (bm (cadr r)))
@@ -209,24 +157,12 @@
 
 (def +unified-tile-descriptors+
   (append
-    ;; LINEAR projections: Zero-Shift Hoisted + Coalesced Narrow-BN MMA + Compact-SRAM MMA + Register GEMV + sX-half + Ternary LUT
-    (%build-zshift-hoisted-family 'linear "mg_qmm_zshift_" '(q4_0) '((1 . 4) (2 . 8) (4 . 8)))
-    (list
-      (make-algebraic-tile-descriptor
-        'compressed-weight-zero-shift-tiles 'coalesced-narrow-bn-bk128-mma
-        'coalesced-narrow-mma 'linear 'q4_0 "mg_qmm_cbn_m8_q4_0"
-        8 32 128 128 stripe-n: 32 bank-pad: 4 staged-weights: 1 warps-per-tg: 4
-        accumulator-precision: 'fp32-zero-ulp operand-a-reuse: 2
-        batch-coverage-mode: 'multi-pass-tiled min-batch: 5 max-batch: 16
-        requires-half-staging?: #t uses-matrix-engine?: #t)
-      (make-algebraic-tile-descriptor
-        'compressed-weight-zero-shift-tiles 'coalesced-narrow-bn-bk64-8t-mma
-        'coalesced-narrow-mma 'linear 'q4_0 "mg_qmm_cbn_m16_q4_0"
-        16 32 64 256 stripe-n: 32 bank-pad: 4 staged-weights: 1 warps-per-tg: 8
-        accumulator-precision: 'fp32-zero-ulp operand-a-reuse: 2
-        batch-coverage-mode: 'multi-pass-tiled min-batch: 9 max-batch: 16
-        requires-half-staging?: #t uses-matrix-engine?: #t))
-    (%build-paired-k-mma-family 'linear "mg_qmm_pk_m64_" '(q4_0 q8_0 q4_k q5_k q6_k) 64 1 33)
+    ;; Single-Source-of-Truth POO Operator Prototype Catalogs (Paired-K Verify, Mega-Wave, Zero-Shift)
+    (tile-op-catalog-descriptors +paired-k-verify-op-catalog+)
+    (tile-op-catalog-descriptors +paired-k-mega-op-catalog+)
+    (tile-op-catalog-descriptors +zshift-hoisted-op-catalog+)
+
+    ;; LINEAR projections: Compact-SRAM + Register GEMV + sX-half + Ternary LUT
     (%build-compact-mma-family  'linear "mg_qmm_camx_m" '(q4_0 q8_0 q5_k) 64 1)
     (%build-register-gemv-family 'linear "mg_qmm_narrow_" '(q8_0)          '((1 . 2) (2 . 2) (4 . 2)) 64 2)
     (%build-register-gemv-family 'linear "mg_qmm_spec_" '(q4_0 q8_0 q5_k) '((1 . 16) (2 . 16) (4 . 16) (8 . 8)))
@@ -240,23 +176,6 @@
     (%build-ternary-lut-family  'linear "mg_qmm_tglut_ptq1_m" 16)
 
     ;; Fused GATED_LINEAR_UNIT (SwiGLU / GeGLU)
-    (%build-zshift-hoisted-family 'gated-linear-unit "mg_glu_zshift_" '(q4_0) '((1 . 4) (2 . 4) (4 . 4)))
-    (list
-      (make-algebraic-tile-descriptor
-        'compressed-weight-zero-shift-tiles 'coalesced-narrow-bn-glu-mma
-        'coalesced-narrow-mma 'gated-linear-unit 'q4_0 "mg_glu_cbn_m8_q4_0"
-        8 32 64 128 stripe-n: 32 bank-pad: 4 staged-weights: 2 warps-per-tg: 4
-        accumulator-precision: 'fp32-zero-ulp operand-a-reuse: 1
-        batch-coverage-mode: 'multi-pass-tiled min-batch: 5 max-batch: 16
-        requires-half-staging?: #t uses-matrix-engine?: #t)
-      (make-algebraic-tile-descriptor
-        'compressed-weight-zero-shift-tiles 'coalesced-narrow-bn-glu-m16-mma
-        'coalesced-narrow-mma 'gated-linear-unit 'q4_0 "mg_glu_cbn_m16_q4_0"
-        16 32 64 256 stripe-n: 32 bank-pad: 4 staged-weights: 2 warps-per-tg: 8
-        accumulator-precision: 'fp32-zero-ulp operand-a-reuse: 1
-        batch-coverage-mode: 'multi-pass-tiled min-batch: 9 max-batch: 16
-        requires-half-staging?: #t uses-matrix-engine?: #t))
-    (%build-paired-k-mma-family 'gated-linear-unit "mg_glu_pk_m64_" '(q4_0 q8_0) 32 2 33)
     (%build-compact-mma-family  'gated-linear-unit "mg_glu_camx_m" '(q4_0 q8_0) 32 2)
     (%build-register-gemv-family 'gated-linear-unit "mg_glu_narrow_" '(q8_0)     '((1 . 2) (2 . 2) (4 . 2)) 64 2)
     (%build-register-gemv-family 'gated-linear-unit "mg_glu_spec_" '(q4_0 q8_0) '((1 . 8) (2 . 8) (4 . 8) (8 . 4)))
@@ -264,7 +183,6 @@
     (%build-ternary-lut-family  'gated-linear-unit "mg_glu_tglut_ptq1_m" 8)
 
     ;; Hyper-Connection DOWN (`Q8_0`) — 4-lane high-occupancy pure FP32 (B<=8), sX-half (B=9..16), compact MMA (B=9..64)
-    (%build-zshift-hoisted-family 'hyperconnection-down "mg_hc_down_zshift_" '(q8_0) '((1 . 2) (2 . 2) (4 . 2) (8 . 2)))
     (%build-register-gemv-family 'hyperconnection-down "mg_hc_down_spec_" '(q8_0) '((1 . 4) (4 . 4) (8 . 4)))
     (%build-sxhalf-simd-family   'hyperconnection-down "mg_hc_dn_sx_"     '(q8_0) 8 16 9)
     (list
@@ -277,7 +195,6 @@
         requires-half-staging?: #t uses-matrix-engine?: #t))
 
     ;; Hyper-Connection UP_MIX (`Q6_K`, register-resident `act` B<=2, zero-spill B<=8 pure FP32, compact MMA B>=9!)
-    (%build-zshift-hoisted-family 'hyperconnection-up "mg_hc_up_zshift_" '(q6_k) '((1 . 4) (2 . 4) (4 . 4) (8 . 2)))
     (%build-register-gemv-family 'hyperconnection-up "mg_hc_up_spec_" '(q6_k) '((1 . 8) (4 . 8) (8 . 4)))
     (%build-sxhalf-simd-family   'hyperconnection-up "mg_hc_up_sx_"   '(q6_k) 8 8 9)
     (list
@@ -301,44 +218,10 @@
         batch-coverage-mode: 'multi-pass-tiled min-batch: 9 max-batch: 4096
         requires-half-staging?: #t uses-matrix-engine?: #t))
 
-    ;; Terminal LM_HEAD (`Q4_0`, `Q6_K`) — zero-shift hoisted (B<=4), coalesced narrow-BN (B=5..16), compact MMA (B=17..64)
-    (%build-zshift-hoisted-family 'lm-head "mg_lmhead_zshift_" '(q4_0) '((1 . 8) (2 . 8) (4 . 8)))
-    (list
-      (make-algebraic-tile-descriptor
-        'compressed-weight-zero-shift-tiles 'coalesced-narrow-bn-lmhead-mma
-        'coalesced-narrow-mma 'lm-head 'q4_0 "mg_lmhead_cbn_m8_q4_0"
-        8 32 128 128 stripe-n: 32 bank-pad: 4 staged-weights: 1 warps-per-tg: 4
-        accumulator-precision: 'fp32-zero-ulp operand-a-reuse: 2
-        batch-coverage-mode: 'multi-pass-tiled min-batch: 5 max-batch: 16
-        requires-half-staging?: #t uses-matrix-engine?: #t)
-      (make-algebraic-tile-descriptor
-        'compressed-weight-zero-shift-tiles 'coalesced-narrow-bn-lmhead-mma
-        'coalesced-narrow-mma 'lm-head 'q4_0 "mg_lmhead_cbn_m16_q4_0"
-        16 32 64 256 stripe-n: 32 bank-pad: 4 staged-weights: 1 warps-per-tg: 8
-        accumulator-precision: 'fp32-zero-ulp operand-a-reuse: 2
-        batch-coverage-mode: 'multi-pass-tiled min-batch: 9 max-batch: 16
-        requires-half-staging?: #t uses-matrix-engine?: #t)
-      (make-algebraic-tile-descriptor
-        'compressed-weight-zero-shift-tiles 'coalesced-narrow-bn-lmhead-mma
-        'coalesced-narrow-mma 'lm-head 'q6_k "mg_lmhead_cbn_m8_q6_k"
-        8 32 64 128 stripe-n: 32 bank-pad: 4 staged-weights: 1 warps-per-tg: 4
-        accumulator-precision: 'fp32-zero-ulp operand-a-reuse: 2
-        batch-coverage-mode: 'multi-pass-tiled min-batch: 9 max-batch: 16
-        requires-half-staging?: #t uses-matrix-engine?: #t)
-      (make-algebraic-tile-descriptor
-        'compressed-weight-zero-shift-tiles 'coalesced-narrow-bn-lmhead-mma
-        'coalesced-narrow-mma 'lm-head 'q6_k "mg_lmhead_cbn_m16_q6_k"
-        16 32 64 256 stripe-n: 32 bank-pad: 4 staged-weights: 1 warps-per-tg: 8
-        accumulator-precision: 'fp32-zero-ulp operand-a-reuse: 2
-        batch-coverage-mode: 'multi-pass-tiled min-batch: 9 max-batch: 16
-        requires-half-staging?: #t uses-matrix-engine?: #t))
+    ;; Terminal LM_HEAD (`Q4_0`, `Q6_K`) — Paired-K Verify POO Prototypes (`B>=2`) + Zero-Shift/Spec (`B=1`)
     (%build-compact-mma-family   'lm-head "mg_lmhead_camx_m" '(q4_0 q6_k) 64 1)
     (%build-register-gemv-family 'lm-head "mg_lmhead_spec_"  '(q4_0) '((1 . 16) (4 . 16)))
     (%build-register-gemv-family 'lm-head "mg_lmhead_spec_"  '(q6_k) '((1 . 16) (2 . 16) (4 . 16) (8 . 8)))
-
-    ;; Next-Gen Zero-Spill Paired-Block `BK=64, BM=64, 256t` MoE Hot-Bucket Tiles
-    (%build-paired-k-mma-family 'moe-gate-up "mg_moe_gu_pk_" '(q4_0 iq4_xs) 32 2 17)
-    (%build-paired-k-mma-family 'moe-down    "mg_moe_dn_pk_" '(q4_0 q4_k)   64 1 17)
 
     ;; Adaptive Compact-SRAM MoE Hot-Bucket Tiles (sequential zero-spill `stripe-n=32`, `<= 8` live MMA tiles!)
     (list
@@ -475,21 +358,26 @@
          (kf       (exact->inexact (max 1 K)))
          (bf       (exact->inexact (max 1 B)))
          (bkf      (exact->inexact (max 32 bk)))
-         ;; Cache-line coalescing & zero-shift dequantization efficiency:
-         ;;   - Narrow `BK=32` wide `BN=64` MMA on sub-byte `Q4_0` reads `18B/row` across 64
-         ;;     disjoint 128B cache lines (`coal-pen > 1.0`), whereas `BK=64/128` `BN=32` or
-         ;;     2-lane `288B`/warp zero-shift hoisted GEMV saturates cache lines (`<= 1.0`).
+         ;; LPDDR5 128B cache-line coalescing & zero-shift dequantization physics:
+         ;;   - Sub-64B narrow-BK reads scatter across disjoint 128B DRAM bursts (`coal-pen > 1.0`).
+         ;;   - Contiguous `>= 128B/row` (`BK=256` Split-K AMX or `BK=512` 2-lane hoisted GEMV)
+         ;;     saturates full 128B DRAM bursts at 1.0x efficiency (`coal-pen <= 0.78`).
          (row-chunk (* bkf bpw))
          (coal-pen  (cond
-                      ((and mma? (fx>= bn 64) (< row-chunk 40.0))
-                       (+ 1.0 (* 0.65 (/ (- 40.0 row-chunk) 40.0))))
+                      ((and mma? (fx>= bn 64) (< row-chunk 32.0))
+                       (+ 1.0 (* 0.65 (/ (- 32.0 row-chunk) 32.0))))
                       ((eq? fam 'zero-shift-hoisted-gemv) 0.78)
                       (else 1.0)))
-         ;; Heavy K-quant (`q5_k`/`q6_k`) `sX-half` SIMD incurs 256t SRAM staging & bit-unpack
-         ;; overhead without matrix-engine reuse; sub-pair streaming eliminates `BM=4` GEMV spill!
+         ;; Heavy K-quant (`q5_k`/`q6_k`) `sX-half` SIMD & wide scalar register GEMV
+         ;; (`bm * rows_per_warp >= 16`, e.g. `spec_m4` holding 16 live FP32 accs/thread)
+         ;; incur register spill without hardware matrix-engine tiling.
+         (rpw       (fxmax 1 (fxquotient bn (max 1 (tile-kernel-descriptor-warps-per-tg desc)))))
          (spill-pen (cond
                       ((and (eq? fam 'bank-free-half-staging-simd)
                             (memq dt '(q5_k q6_k)))
+                       1.65)
+                      ((and (eq? fam 'register-specialized-gemv)
+                            (fx>= (fx* bm rpw) 16))
                        1.65)
                       (else 1.0)))
          ;; DRAM weight transfer time (us)
@@ -527,6 +415,7 @@
          (t-x          (/ (* x-bytes 1e-3) l2-gbps))
          ;; Cooperative SRAM staging & K-loop barrier amortization for SRAM-staged tiles:
          ;; inversely proportional to `BK` (`kf / (64 * bk)`) and linear in batch zero-padding ratio.
+         ;; Split-K `BK=256` tiles cut K-loop barriers 4x (`k-scale` already captures `1/bk`).
          (waste-r      (/ pad-m bf))
          (k-scale      (max 0.125 (/ kf (* 64.0 bkf))))
          (t-stage      (cond
@@ -547,7 +436,7 @@
          (tgs-core   (if (fx> sram 0) (max 1 (fxquotient core-sr sram)) min-tgs))
          (warps-core (fx* tgs-core warps))
          (min-warps  (fx* min-tgs 4))
-         (occ-pen    (if (fx< warps-core min-warps)
+         (occ-pen    (if (and (fx> sram 0) (fx< warps-core min-warps))
                        (/ (exact->inexact min-warps) (exact->inexact (fxmax 1 warps-core)))
                        1.0))
          ;; Dual-weight compact-SRAM occupancy calibration: penalizes wide-SRAM

@@ -1,0 +1,456 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Orthogonal POO Tile Operator Mixin Prototypes & Composable `Record` Contracts
+;;; (`kernel/tile-pipeline/tile-op-mixins.ss`).
+;;;
+;;; Designed for NATIVE POO `.mix` / `.cc` C3-MRO composition (ZERO nested
+;;; wrapper indirection, ZERO MOP, ZERO `Any`):
+;;;   (.mix Fp16HighThroughput. QuantQ4_0. SwiGluEpilogue.
+;;;         M2ProNarrowVerify8Profile. PairedKVerifyMatrixOp.)
+;;;
+;;; Every mixin mixes its slots and methods directly onto `self` and conforms to
+;;; its algebraic `:clan/poo/type` `Record` contract:
+;;;   1. `TileQuantizerContract` (`QuantQ4_0.`, `QuantQ8_0.`, `QuantQ4_K.`, ...)
+;;;   2. `TileEpilogueContract`  (`LinearStoreEpilogue.`, `SwiGluEpilogue.`,
+;;;                               `WarpArgmaxEpilogue.`, `ClosedSetShortlistEpilogue.`)
+;;;   3. `TileScheduleContract`  (`NarrowVerify8Pad4Schedule.`, `NarrowVerify16Pad8Schedule.`, ...)
+;;;   4. Precision Mixins        (`Fp16HighThroughput.`, `Fp32ZeroUlp.`)
+;;;
+;;; Strictly ZERO raw vendor GPU tokens, ZERO C/FFI, ZERO `Any`, ZERO raw mutex.
+
+(import (only-in :clan/poo/object .def .@ .call .mix .cc)
+        (only-in :clan/poo/type define-type Record Symbol String Bool Or Exactly)
+        :tao3k/kontinuum/std/contracts/types
+        :tao3k/kontinuum/kernel/tile-pipeline/portable-tile-lowering
+        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-dsl
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/spec-quant-formats
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/paired-k-dequant-helpers
+        :tao3k/kontinuum/kernel/tile-schedule/tile-engine-contract)
+
+(export
+  ;; Composable `Record` contracts (open subtyping via `.mix`)
+  TileQuantizerContract
+  TileEpilogueContract
+  TileScheduleContract
+  TileOpContract
+  ;; Precision mixins
+  PrecisionBase.
+  Fp16HighThroughput.
+  Fp32ZeroUlp.
+  resolve-precision-mixin
+  ;; Quantizer mixins
+  QuantizerBase.
+  QuantQ4_0. QuantQ8_0. QuantQ4_K. QuantQ5_K. QuantQ6_K. QuantIQ4_XS. QuantQ2Lm64.
+  +standard-quantizer-protos+
+  resolve-quantizer-proto
+  ;; Epilogue mixins & algebraic transform chain
+  emit-epilogue-transform-chain
+  EpilogueBase.
+  LinearStoreEpilogue.
+  SwiGluEpilogue.
+  WarpArgmaxEpilogue.
+  SoftcapArgmaxEpilogue.
+  ClosedSetShortlistEpilogue.
+  resolve-epilogue-proto
+  ;; Algebraic Hardware-Agnostic Schedule Mixins (zero device-specific names in pipeline!)
+  ScheduleProfileBase.
+  NarrowVerify8Pad4Schedule.
+  NarrowVerify16Pad4Schedule.
+  MegaPrefill64Schedule.
+  HoistedGemv1Schedule.
+  HoistedGemv2Schedule.
+  HoistedGemv4Schedule.
+  NarrowVerify16Pad8Schedule.
+  NarrowVerify8W4Schedule.
+  NarrowVerify16Pad0Schedule.
+  resolve-schedule-profile-proto)
+
+;; ---------------------------------------------------------------------------
+;; 1. Composable Algebraic `Record` Contracts (`:clan/poo/type`, ZERO `Any`)
+;; ---------------------------------------------------------------------------
+
+(define-type TileQuantizerContract
+  (.cc (Record dtype-sym:     [Symbol]
+               qname:         [String]
+               pk-supported?: [Bool])
+       identity: 'kontinuum.kernel.tile-quantizer-mixin))
+
+(define-type TileEpilogueContract
+  (.cc (Record epilogue-id:    [Symbol]
+               op-kind:        [TileOperatorSymbol]
+               pso-prefix:     [String]
+               staged-weights: [PositiveInt]
+               bn:             [PositiveInt])
+       identity: 'kontinuum.kernel.tile-epilogue-mixin))
+
+(define-type TileScheduleContract
+  (.cc (Record bm:        [PositiveInt]
+               bk:        [PositiveInt]
+               bank-pad:  [NonNegativeInt]
+               warps:     [PositiveInt]
+               min-batch: [PositiveInt]
+               max-batch: [PositiveInt])
+       identity: 'kontinuum.kernel.tile-schedule-mixin))
+
+(define-type TileOpContract
+  (.cc (.mix TileQuantizerContract
+             TileEpilogueContract
+             TileScheduleContract
+             (Record op-family:   [Symbol]
+                     accum-prec:  [AccumulatorPrecisionSymbol]
+                     stride-k:    [PositiveInt]
+                     tg-threads:  [PositiveInt]
+                     sram-bytes:  [NonNegativeInt]
+                     live-mmas:   [NonNegativeInt]
+                     content-key: [String]
+                     pso-name:    [String]))
+       identity: 'kontinuum.kernel.tile-op-prototype))
+
+;; ---------------------------------------------------------------------------
+;; 2. Accumulator Precision Mixins
+;; ---------------------------------------------------------------------------
+
+(.def (PrecisionBase. self)                        accum-prec: 'fp16-high-throughput)
+(.def (Fp16HighThroughput. self [PrecisionBase.])  accum-prec: 'fp16-high-throughput)
+(.def (Fp32ZeroUlp. self [PrecisionBase.])         accum-prec: 'fp32-zero-ulp)
+
+(def (resolve-precision-mixin (prec : :symbol))
+  (case prec
+    ((fp16-high-throughput) Fp16HighThroughput.)
+    ((fp32-zero-ulp)        Fp32ZeroUlp.)
+    (else #f)))
+
+;; ---------------------------------------------------------------------------
+;; 3. Orthogonal Quantizer Mixins (`QuantizerBase.`)
+;; ---------------------------------------------------------------------------
+
+(.def (QuantizerBase. self)
+  dtype-sym:     'q4_0
+  qname:         "q4_0"
+  pk-supported?: #t
+  .emit-pk-stage-w:
+    (lambda (L wptr row-expr n-expr nk64-expr kp-expr wq-expr dst-expr)
+      (emit-pk-load-w-row (.@ self qname) L wptr row-expr n-expr nk64-expr kp-expr wq-expr dst-expr)))
+
+(.def (QuantQ4_0.   self [QuantizerBase.]) dtype-sym: 'q4_0    qname: "q4_0")
+(.def (QuantQ8_0.   self [QuantizerBase.]) dtype-sym: 'q8_0    qname: "q8_0")
+(.def (QuantQ4_K.   self [QuantizerBase.]) dtype-sym: 'q4_k    qname: "q4_k")
+(.def (QuantQ5_K.   self [QuantizerBase.]) dtype-sym: 'q5_k    qname: "q5_k")
+(.def (QuantQ6_K.   self [QuantizerBase.]) dtype-sym: 'q6_k    qname: "q6_k")
+(.def (QuantIQ4_XS. self [QuantizerBase.]) dtype-sym: 'iq4_xs  qname: "iq4xs")
+(.def (QuantQ2Lm64. self [QuantizerBase.]) dtype-sym: 'q2_lm64 qname: "q2_lm64" pk-supported?: #f)
+
+(def +standard-quantizer-protos+
+  (list QuantQ4_0. QuantQ8_0. QuantQ4_K. QuantQ5_K. QuantQ6_K. QuantIQ4_XS. QuantQ2Lm64.))
+
+(def (resolve-quantizer-proto (dt : :symbol))
+  (case dt
+    ((q4_0)    QuantQ4_0.)
+    ((q8_0)    QuantQ8_0.)
+    ((q4_k)    QuantQ4_K.)
+    ((q5_k)    QuantQ5_K.)
+    ((q6_k)    QuantQ6_K.)
+    ((iq4_xs)  QuantIQ4_XS.)
+    ((q2_lm64) QuantQ2Lm64.)
+    (else #f)))
+
+;; ---------------------------------------------------------------------------
+;; 4. Composable Pure Algebraic Epilogue Transform Chain (5-Backend Portable)
+;; ---------------------------------------------------------------------------
+
+(def (%emit-one-scalar-transform L val-sym spec)
+  (let ((op (if (pair? spec) (car spec) spec)))
+    (case op
+      ((relu)    (tile-ir-stmts L (set! ,val-sym (call max ,val-sym (f 0.0)))))
+      ((relu2)   (tile-ir-stmts L (set! ,val-sym (call max ,val-sym (f 0.0)))
+                                  (set! ,val-sym (* ,val-sym ,val-sym))))
+      ((silu)    (tile-ir-stmts L (set! ,val-sym (/ ,val-sym (+ (f 1.0) (call exp (neg ,val-sym)))))))
+      ((tanh)    (tile-ir-stmts L (set! ,val-sym (call tanh ,val-sym))))
+      ((scale)   (let ((a (exact->inexact (cadr spec))))
+                   (tile-ir-stmts L (set! ,val-sym (* ,val-sym (f ,a))))))
+      ((bias)    (let ((b (exact->inexact (cadr spec))))
+                   (tile-ir-stmts L (set! ,val-sym (+ ,val-sym (f ,b))))))
+      ((softcap) (let ((c (exact->inexact (cadr spec))))
+                   (tile-ir-stmts L
+                     (set! ,val-sym (* (f ,c) (call tanh (call clamp (/ ,val-sym (f ,c)) (neg (f 20.0)) (f 20.0))))))))
+      ((clamp)   (let ((lo (exact->inexact (cadr spec))) (hi (exact->inexact (caddr spec))))
+                   (tile-ir-stmts L (set! ,val-sym (call clamp ,val-sym (f ,lo) (f ,hi))))))
+      (else '()))))
+
+(def (emit-epilogue-transform-chain L val-sym transforms)
+  (apply append (map (lambda (sp) (%emit-one-scalar-transform L val-sym sp)) transforms)))
+
+(def (%emit-vec4-transform-chain L vec-sym transforms)
+  (if (null? transforms)
+    '()
+    (apply append
+      (map (lambda (fld)
+             (let ((tmp (%sym "tf_" fld)))
+               (append
+                 (tile-ir-stmts L (decl float ,tmp (field ,vec-sym ,fld)))
+                 (emit-epilogue-transform-chain L tmp transforms)
+                 (tile-ir-stmts L (set! (field ,vec-sym ,fld) ,tmp)))))
+           '(x y z w)))))
+
+;; ---------------------------------------------------------------------------
+;; 5. Orthogonal Epilogue Mixins (`EpilogueBase.` — Direct `self` Binding!)
+;; ---------------------------------------------------------------------------
+
+(.def (EpilogueBase. self)
+  epilogue-id:         'linear-store
+  op-kind:             'linear
+  pso-prefix:          "mg_qmm"
+  staged-weights:      1
+  bn:                  64
+  n-dim-sym:           'N
+  k-dim-sym:           'K
+  softcap-default:     0.0
+  shortlist?:          #f
+  .epilogue-args:      (lambda (L) '())
+  .row-index-expr:     (lambda (L) '(+ n0 lr))
+  .emit-token-id-expr: (lambda (L pos-sym) pos-sym)
+  .emit-epilogue:      (lambda (L) '()))
+
+(.def (LinearStoreEpilogue. self [EpilogueBase.])
+  epilogue-id:    'linear-store
+  op-kind:        'linear
+  pso-prefix:     "mg_qmm"
+  staged-weights: 1
+  bn:             64
+  .epilogue-args:
+    (lambda (L)
+      (tile-args L
+        ((ro uchar W 0) (ro float X 1) (rw float Y 2)
+         (const uint N 3) (const uint K 4) (const uint B 5) (const uint add_y 6))))
+  .emit-epilogue:
+    (lambda (L)
+      (let* ((bm   (.@ self bm))
+             (m8?  (fx= bm 8))
+             (f16? (eq? (.@ self accum-prec) 'fp16-high-throughput))
+             (src  (if f16? 'sA 'sC))
+             (xfs  (.@ self extra-transforms))
+             (wr-stmts
+               (tile-ir-stmts L
+                 (decl uint r (shr tid (u 4)))
+                 (decl uint c (shl (bit-and tid (u 15)) (u 2)))
+                 (if (< r bm)
+                   ((decl uint nc (+ n0 c))
+                    (if (<= (+ nc (u 4)) N)
+                      ((if-compile f16?
+                         ((decl float4 v (call float4 (ld-local half4 (+ ,src (+ (* r (u 64)) c))))))
+                         ((decl float4 v (ld-local float4 (+ ,src (+ (* r (u 64)) c))))))
+                       (splice (%emit-vec4-transform-chain L 'v xfs))
+                       (decl (gptr-rw float) yp (+ Y (+ (* (call ulong (+ b0 r)) (call ulong N)) (call ulong nc))))
+                       (if (!= add_y (u 0))
+                         ((set! (deref-cast (gptr-rw float4) yp) (+ (deref-cast (gptr-ro float4) yp) v)))
+                         ((set! (deref-cast (gptr-rw float4) yp) v))))
+                      ((for (decl uint j (u 0)) (< j (u 4)) (++ j)
+                         (if (< (+ nc j) N)
+                           ((decl ulong idx (+ (* (call ulong (+ b0 r)) (call ulong N)) (call ulong (+ nc j))))
+                            (if-compile f16?
+                              ((decl float sv (f16->f32 (ref ,src (+ (+ (* r (u 64)) c) j)))))
+                              ((decl float sv (ref ,src (+ (+ (* r (u 64)) c) j)))))
+                            (splice (emit-epilogue-transform-chain L 'sv xfs))
+                            (set! (ref Y idx) (?: (!= add_y (u 0)) (+ (ref Y idx) sv) sv))))))))))))
+        (tile-ir-stmts L
+          (when-compile (not f16?)
+            (decl (lptr-rw float) sC (lcast float sB)))
+          (if-compile m8?
+            ((mma-store c0 ,src 64 sg_n (u 0)))
+            ((if (< sg_m bm)
+               ((mma-store c0 ,src 64 sg_n sg_m)
+                (mma-store c1 ,src 64 (+ sg_n (u 8)) sg_m)))))
+          (barrier)
+          (if-compile m8?
+            ((if (< tid (u 128)) ((splice wr-stmts))))
+            ((splice wr-stmts)))))))
+
+(.def (SwiGluEpilogue. self [EpilogueBase.])
+  epilogue-id:    'swiglu
+  op-kind:        'gated-linear-unit
+  pso-prefix:     "mg_glu"
+  staged-weights: 2
+  bn:             32
+  .epilogue-args:
+    (lambda (L)
+      (tile-args L
+        ((ro uchar Wg 0) (ro uchar Wu 1) (ro float X 2) (rw float Y 3)
+         (const uint N 4) (const uint K 5) (const uint B 6) (const uint act_kind 7))))
+  .emit-epilogue:
+    (lambda (L)
+      (let* ((bm   (.@ self bm))
+             (m8?  (fx= bm 8))
+             (f16? (eq? (.@ self accum-prec) 'fp16-high-throughput))
+             (cg   (if f16? 'sA 'sCg))
+             (cu   (if f16? (if m8? '(+ sA (u 256)) '(+ sA (u 512))) 'sCu))
+             (tlim (if m8? 64 128))
+             (xfs  (.@ self extra-transforms)))
+        (tile-ir-stmts L
+          (when-compile (not f16?)
+            (decl (lptr-rw float) sCg (lcast float sBg))
+            (decl (lptr-rw float) sCu (lcast float sBu)))
+          (if-compile m8?
+            ((if (== is_u_sg (u 0))
+               ((mma-store c0 ,cg 32 sg_n (u 0)))
+               ((mma-store c0 ,cu 32 sg_n (u 0)))))
+            ((if (< sg_m bm)
+               ((mma-store g0 ,cg 32 sg_n sg_m)
+                (mma-store u0 ,cu 32 sg_n sg_m)))))
+          (barrier)
+          (if (< tid (u ,tlim))
+            ((decl uint r (shr tid (u 3)))
+             (decl uint c (shl (bit-and tid (u 7)) (u 2)))
+             (if (< r bm)
+               ((decl uint nc (+ n0 c))
+                (decl uint so (+ (* r (u 32)) c))
+                (if-compile f16?
+                  ((decl float4 gv (call float4 (ld-local half4 (+ ,cg so))))
+                   (decl float4 uv (call float4 (ld-local half4 (+ ,cu so)))))
+                  ((decl float4 gv (ld-local float4 (+ ,cg so)))
+                   (decl float4 uv (ld-local float4 (+ ,cu so)))))
+                (decl float4 ov (call float4
+                                  (* (call mg_act (field gv x) act_kind) (field uv x))
+                                  (* (call mg_act (field gv y) act_kind) (field uv y))
+                                  (* (call mg_act (field gv z) act_kind) (field uv z))
+                                  (* (call mg_act (field gv w) act_kind) (field uv w))))
+                (splice (%emit-vec4-transform-chain L 'ov xfs))
+                (if (<= (+ nc (u 4)) N)
+                  ((set! (deref-cast (gptr-rw float4)
+                           (+ Y (+ (* (call ulong (+ b0 r)) (call ulong N)) (call ulong nc)))) ov))
+                  ((for (decl uint j (u 0)) (< j (u 4)) (++ j)
+                     (if (< (+ nc j) N)
+                       ((if-compile f16?
+                          ((decl float sv (* (call mg_act (f16->f32 (ref ,cg (+ so j))) act_kind)
+                                             (f16->f32 (ref ,cu (+ so j))))))
+                          ((decl float sv (* (call mg_act (ref ,cg (+ so j)) act_kind)
+                                             (ref ,cu (+ so j))))))
+                        (splice (emit-epilogue-transform-chain L 'sv xfs))
+                        (set! (ref Y (+ (* (call ulong (+ b0 r)) (call ulong N)) (call ulong (+ nc j)))) sv))))))))))))))
+
+(.def (WarpArgmaxEpilogue. self [EpilogueBase.])
+  epilogue-id:    'warp-argmax
+  op-kind:        'lm-head
+  pso-prefix:     "mg_lmhead"
+  staged-weights: 1
+  bn:             64
+  n-dim-sym:      'V
+  k-dim-sym:      'H
+  shortlist?:     #f
+  .epilogue-args:
+    (lambda (L)
+      (tile-args L
+        ((ro uchar W 0) (ro float X 1) (rw float blk_val 2) (rw uint blk_idx 3)
+         (const uint V 4) (const uint H 5) (const uint B 6)
+         (const float softcap 7) (const uint n_blks 8))))
+  .emit-epilogue:
+    (lambda (L)
+      (let* ((bm     (.@ self bm))
+             (m8?    (fx= bm 8))
+             (f16?   (eq? (.@ self accum-prec) 'fp16-high-throughput))
+             (src    (if f16? 'sA 'sC))
+             (passes (if m8? '(0) '(0 8)))
+             (xfs    (.@ self extra-transforms)))
+        (tile-ir-stmts L
+          (when-compile (not f16?)
+            (decl (lptr-rw float) sC (lcast float sB)))
+          (if-compile m8?
+            ((mma-store c0 ,src 64 sg_n (u 0)))
+            ((if (< sg_m bm)
+               ((mma-store c0 ,src 64 sg_n sg_m)
+                (mma-store c1 ,src 64 (+ sg_n (u 8)) sg_m)))))
+          (barrier)
+          (for-unroll (poff passes)
+            (if (< ,(if (fx= poff 0) 'sg `(+ sg (u ,poff))) bm)
+              ((decl uint r ,(if (fx= poff 0) 'sg `(+ sg (u ,poff))))
+               (decl uint ro (* r (u 64)))
+               (decl float lv (neg (f 1e+30)))
+               (decl uint  li (u 0))
+               (decl uint  i0 (+ n0 lane))
+               (if (< i0 V)
+                 ((if-compile f16?
+                    ((decl float v0 (f16->f32 (ref ,src (+ ro lane)))))
+                    ((decl float v0 (ref ,src (+ ro lane)))))
+                  (splice (emit-epilogue-transform-chain L 'v0 xfs))
+                  (if (> softcap (f 0.0))
+                    ((set! v0 (* softcap (call tanh (call clamp (/ v0 softcap) (neg (f 20.0)) (f 20.0)))))))
+                  (set! lv v0)
+                  (set! li ,(.call self .emit-token-id-expr L 'i0))))
+               (decl uint i1 (+ i0 (u 32)))
+               (if (< i1 V)
+                 ((if-compile f16?
+                    ((decl float v1 (f16->f32 (ref ,src (+ (+ ro lane) (u 32))))))
+                    ((decl float v1 (ref ,src (+ (+ ro lane) (u 32))))))
+                  (splice (emit-epilogue-transform-chain L 'v1 xfs))
+                  (if (> softcap (f 0.0))
+                    ((set! v1 (* softcap (call tanh (call clamp (/ v1 softcap) (neg (f 20.0)) (f 20.0)))))))
+                  (if (> v1 lv)
+                    ((set! lv v1)
+                     (set! li ,(.call self .emit-token-id-expr L 'i1))))))
+               (decl float gmax (warp-max lv))
+               (decl uint  cand (?: (== lv gmax) li (u 4294967295)))
+               (decl uint  win  (warp-min cand))
+               (if (== lane (u 0))
+                 ((decl ulong oi (+ (* (call ulong (+ b0 r)) (call ulong n_blks)) (call ulong (gid-x))))
+                  (set! (ref blk_val oi) gmax)
+                  (set! (ref blk_idx oi) win))))))))))
+
+(.def (SoftcapArgmaxEpilogue. self [WarpArgmaxEpilogue.])
+  epilogue-id:     'softcap-argmax
+  softcap-default: 30.0)
+
+(.def (ClosedSetShortlistEpilogue. self [WarpArgmaxEpilogue.])
+  epilogue-id: 'closed-set-shortlist
+  pso-prefix:  "mg_lmhead_shortlist_r1"
+  shortlist?:  #t
+  .epilogue-args:
+    (lambda (L)
+      (tile-args L
+        ((ro uchar W 0) (ro float X 1) (ro uint cand_ids 2)
+         (rw float blk_val 3) (rw uint blk_idx 4)
+         (const uint V 5) (const uint H 6) (const uint B 7)
+         (const float softcap 8) (const uint n_blks 9))))
+  .row-index-expr:     (lambda (L) '(?: (< (+ n0 lr) V) (ref cand_ids (+ n0 lr)) (u 0)))
+  .emit-token-id-expr: (lambda (L pos-sym) `(ref cand_ids ,pos-sym)))
+
+(def (resolve-epilogue-proto (id : :symbol))
+  (case id
+    ((linear-store)         LinearStoreEpilogue.)
+    ((swiglu)               SwiGluEpilogue.)
+    ((warp-argmax)          WarpArgmaxEpilogue.)
+    ((softcap-argmax)       SoftcapArgmaxEpilogue.)
+    ((closed-set-shortlist) ClosedSetShortlistEpilogue.)
+    (else #f)))
+
+;; ---------------------------------------------------------------------------
+;; 6. Pure Algebraic Hardware-Agnostic Schedule Mixins (`ScheduleProfileBase.`)
+;;    Device/host mapping belongs in `profiles/` & `runtime/decode/platforms/`,
+;;    never hardcoded inside the pure tile pipeline engine!
+;; ---------------------------------------------------------------------------
+
+(.def (ScheduleProfileBase. self)
+  profile-id: 'generic bm: 8 bk: 64 bank-pad: 4 warps: 8 min-batch: 2 max-batch: 8)
+
+(.def (NarrowVerify8Pad4Schedule.  self [ScheduleProfileBase.]) profile-id: 'narrow-verify-8-pad4  bm: 8        bk: 64  bank-pad: 4 warps: 8 min-batch: 2  max-batch: 8)
+(.def (NarrowVerify16Pad4Schedule. self [ScheduleProfileBase.]) profile-id: 'narrow-verify-16-pad4 bm: 16       bk: 64  bank-pad: 4 warps: 8 min-batch: 9  max-batch: 16)
+(.def (MegaPrefill64Schedule.      self [ScheduleProfileBase.]) profile-id: 'mega-prefill-64       bm: 64       bk: 64  bank-pad: 0 warps: 8 min-batch: 17 max-batch: 4096)
+(.def (HoistedGemv1Schedule.       self [ScheduleProfileBase.]) profile-id: 'hoisted-gemv-1        bm: 1  bn: 4 bk: 512 bank-pad: 0 warps: 2 min-batch: 1  max-batch: 1)
+(.def (HoistedGemv2Schedule.       self [ScheduleProfileBase.]) profile-id: 'hoisted-gemv-2        bm: 2  bn: 8 bk: 512 bank-pad: 0 warps: 2 min-batch: 2  max-batch: 2)
+(.def (HoistedGemv4Schedule.       self [ScheduleProfileBase.]) profile-id: 'hoisted-gemv-4        bm: 4  bn: 8 bk: 512 bank-pad: 0 warps: 4 min-batch: 3  max-batch: 4)
+(.def (NarrowVerify16Pad8Schedule. self [ScheduleProfileBase.]) profile-id: 'narrow-verify-16-pad8 bm: 16       bk: 64  bank-pad: 8 warps: 8 min-batch: 2  max-batch: 16)
+(.def (NarrowVerify8W4Schedule.    self [ScheduleProfileBase.]) profile-id: 'narrow-verify-8-w4    bm: 8        bk: 64  bank-pad: 4 warps: 4 min-batch: 2  max-batch: 8)
+(.def (NarrowVerify16Pad0Schedule. self [ScheduleProfileBase.]) profile-id: 'narrow-verify-16-pad0 bm: 16       bk: 64  bank-pad: 0 warps: 8 min-batch: 2  max-batch: 16)
+
+(def (resolve-schedule-profile-proto (id : :symbol))
+  (case id
+    ((narrow-verify-8-pad4)  NarrowVerify8Pad4Schedule.)
+    ((narrow-verify-16-pad4) NarrowVerify16Pad4Schedule.)
+    ((mega-prefill-64)       MegaPrefill64Schedule.)
+    ((hoisted-gemv-1)        HoistedGemv1Schedule.)
+    ((hoisted-gemv-2)        HoistedGemv2Schedule.)
+    ((hoisted-gemv-4)        HoistedGemv4Schedule.)
+    ((narrow-verify-16-pad8) NarrowVerify16Pad8Schedule.)
+    ((narrow-verify-8-w4)    NarrowVerify8W4Schedule.)
+    ((narrow-verify-16-pad0) NarrowVerify16Pad0Schedule.)
+    (else #f)))

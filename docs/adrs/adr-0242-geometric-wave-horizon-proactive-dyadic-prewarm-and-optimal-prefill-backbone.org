@@ -39,11 +39,11 @@ five structural inefficiencies remaining on the decode and prefill hot path:
    prefill chunking dispatched remainder lengths such as 43--44 tokens in a
    single double-pass matrix-engine wave (~172 ms), whereas splitting into
    =(32, 11..12)= executes in ~150 ms.
-4. *Wide-SRAM Dual-Weight GLU Occupancy Drop*: High-SRAM coalesced narrow GLU
-   tiles (=mg_glu_cbn_m8/m16_q4_0=, 9.8--10.9 KiB SRAM) reduced per-core
-   threadgroup occupancy compared with compact-SRAM FP32-accumulator GLU tiles
-   (=mg_glu_camx_m8/m16_q4_0=, 5.2--5.8 KiB SRAM, empirically 6.3--9.3% faster
-   with exact =0-ULP= parity).
+4. *Wide-SRAM Dual-Weight GLU Occupancy Drop*: High-SRAM narrow GLU tiles
+   reduced per-core threadgroup occupancy; resolved cleanly in
+   [[file:adr-0245-poo-tile-operator-prototype-dsl-and-single-source-schedule.org][ADR-0245]]
+   by Single-Source POO =PairedKVerifyMatrixOp.= (=SwiGluEpilogue.=, =BN=32, BK=64,
+   stride=68=, =256t=, =24= warps/core, zero register spill).
 
 ** 2. Decision
 

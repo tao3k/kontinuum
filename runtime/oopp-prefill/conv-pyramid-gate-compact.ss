@@ -57,16 +57,17 @@
                      batch-tokens layer-count warmup-layers target-retention-bps
                      sink-tokens local-tail-tokens spine-pinned align-quantum audit-exact?)
         (error "ConvergenceNoveltyPyramidPolicy: invalid pyramid schedule configuration"))
-      (let* ((bps (.@ pol bps-scale))
+      (let* ((nl  layer-count)
+             (bps (.@ pol bps-scale))
              (pinned-floor (+ sink-tokens local-tail-tokens spine-pinned))
              (ratio-floor (ceil-div (* batch-tokens (.@ pol min-retention-floor-bps)) bps))
              (prot-floor (min batch-tokens (max pinned-floor ratio-floor))))
-        (if (or audit-exact? (>= target-retention-bps bps) (<= layer-count warmup-layers))
-          (.o layer-count: layer-count
+        (if (or audit-exact? (>= target-retention-bps bps) (<= nl warmup-layers))
+          (.o layer-count: nl
               protected-floor: prot-floor
               terminal-tokens: batch-tokens
               compaction-steps: 0
-              layer-tokens: (make-list layer-count batch-tokens))
+              layer-tokens: (make-list nl batch-tokens))
           (let* ((raw-target (ceil-div (* batch-tokens target-retention-bps) bps))
                  (eff-target (min batch-tokens
                                   (max prot-floor
@@ -74,21 +75,21 @@
                                                         align-quantum batch-tokens))))
                  (total-prunable
                    (let loop ((l warmup-layers) (acc 0))
-                     (if (>= l layer-count)
+                     (if (>= l nl)
                        acc
                        (loop (+ l 1)
                              (if (not (= 0 (bitwise-and (arithmetic-shift prunable-mask (- l)) 1))) (+ acc 1) acc))))))
             (if (or (= total-prunable 0) (>= eff-target batch-tokens))
-              (.o layer-count: layer-count
+              (.o layer-count: nl
                   protected-floor: prot-floor
                   terminal-tokens: batch-tokens
                   compaction-steps: 0
-                  layer-tokens: (make-list layer-count batch-tokens))
+                  layer-tokens: (make-list nl batch-tokens))
               (let ((drop-total (- batch-tokens eff-target)))
                 (let loop ((l 0) (seen 0) (prev batch-tokens) (steps 0) (acc '()))
-                  (if (>= l layer-count)
+                  (if (>= l nl)
                     (let ((toks (reverse acc)))
-                      (.o layer-count: layer-count
+                      (.o layer-count: nl
                           protected-floor: prot-floor
                           terminal-tokens: prev
                           compaction-steps: steps

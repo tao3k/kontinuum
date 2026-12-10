@@ -44,6 +44,7 @@
   lr-structural-oracle-stage
   lr-structural-oracle-fork
   lr-structural-oracle-advance-lexeme!
+  lr-structural-oracle-probe-strict-closed-set!
   lr-structural-oracle-pass0-seeds
   lr-structural-oracle-last-step-us
   ;; 6-Guard unified incremental CST R0 reuse verifier
@@ -371,25 +372,74 @@
         (hash-put! (lr-structural-oracle-soft-cache o) sid vec)
         vec))))
 
+(def (%str-prefix? (pfx : :string) (s : :string)) => :boolean
+  (let ((pn (string-length pfx)) (sn (string-length s)))
+    (and (fx<= pn sn)
+         (let lp ((i 0)) => :boolean
+           (or (fx>= i pn) (and (char=? (string-ref pfx i) (string-ref s i)) (lp (fx+ i 1))))))))
+
+(def (%string-lcp-list (strs : :list)) => :string
+  (if (null? strs) ""
+      (let* ((f (:- (car strs) :string)) (n0 (string-length f)))
+        (let lp ((xs (cdr strs)) (best n0 :- :fixnum)) => :string
+          (if (or (null? xs) (fx<= best 0))
+            (substring f 0 (fxmax 0 best))
+            (let* ((cur (:- (car xs) :string)) (lim (fxmin best (string-length cur))))
+              (lp (cdr xs)
+                  (let scan ((i 0 :- :fixnum)) => :fixnum
+                    (if (and (fx< i lim) (char=? (string-ref f i) (string-ref cur i))) (scan (fx+ i 1)) i)))))))))
+
+(def (%lso-pending-matching-literals (o : lr-structural-oracle))
+  (let* ((sid   (lr-checkpoint-state (lr-structural-oracle-checkpoint o)))
+         (exp   (grammar-snapshot-state-expectation (lr-structural-oracle-snapshot o) sid))
+         (lits  (if (lr-state-expectation? exp) (lr-state-expectation-literals (:- exp lr-state-expectation)) '()))
+         (kinds (if (lr-state-expectation? exp) (lr-state-expectation-token-kinds (:- exp lr-state-expectation)) '()))
+         (cl?   (and (lr-state-expectation? exp) (null? kinds) (pair? lits)))
+         (pend  (lr-structural-oracle-pending-text o))
+         (plen  (string-length pend)))
+    (if (fx= plen 0)
+      (values lits cl?)
+      (let lp ((xs lits) (acc '()))
+        (if (null? xs) (values (reverse acc) cl?)
+            (let ((s (car xs)))
+              (lp (cdr xs) (if (and (string? s) (%str-prefix? pend s) (fx> (string-length s) plen))
+                             (cons (substring s plen (string-length s)) acc) acc))))))))
+
+(def (%lso-encode-closed-remainders (o : lr-structural-oracle) (rems : :list) (cap : :fixnum)) => :s32vector
+  (let* ((codec (lr-structural-oracle-bpe-codec o))
+         (enc1  (lambda (txt) (with-catch (lambda (_e) '()) (lambda () (BpeCodecIface-encode-text codec txt)))))
+         (push  (lambda (enc acc) (if (and (list? enc) (pair? enc) (fixnum? (car enc)) (fx>= (car enc) 0)) (cons (car enc) acc) acc)))
+         (toks  (let lp ((xs rems) (acc '()))
+                  (if (null? xs) acc
+                      (let ((s (car xs)))
+                        (if (and (string? s) (fx> (string-length s) 0))
+                          (let* ((len (string-length s))
+                                 (a1  (push (enc1 s) acc))
+                                 (a2  (if (and (fx>= len 2) (char=? (string-ref s (fx- len 1)) #\"))
+                                        (push (enc1 (substring s 0 (fx- len 1))) a1) a1)))
+                            (lp (cdr xs) a2))
+                          (lp (cdr xs) acc)))))))
+    (%list->s32vector (%dedup-fixnums (reverse toks) (fxmax 1 (fxmin 64 cap))))))
+
 (def (%lso-probe-forced! (self : lr-structural-oracle) (_cur : :fixnum)
                          (out-s32 : :s32vector) (cap : :fixnum)) => :fixnum
   (using (o self :- lr-structural-oracle)
     (let ((t0 (%now-us)))
       (if (or (not (eq? (grammar-turn-snapshot-promotion-stage o.snapshot) 'r1-hard-certified))
-              (not (lr-checkpoint? o.checkpoint))
-              (fx> (string-length o.pending-text) 0)
-              (fx<= cap 0))
+              (not (lr-checkpoint? o.checkpoint)) (fx<= cap 0))
         0
-        (let* ((sid  (lr-checkpoint-state o.checkpoint))
-               (vec  (%lso-compute-forced-vec o sid))
+        (let* ((v0  (if (fx= (string-length o.pending-text) 0)
+                      (%lso-compute-forced-vec o (lr-checkpoint-state o.checkpoint)) '#s32()))
+               (vec (if (fx> (s32vector-length v0) 0) v0
+                        (let-values (((rems cl?) (%lso-pending-matching-literals o)))
+                          (let ((lcp (if (and cl? (pair? rems)) (%string-lcp-list rems) "")))
+                            (if (fx> (string-length lcp) 0)
+                              (%list->s32vector (verify-bpe-roundtrip-forced-chain lcp o.bpe-codec)) '#s32())))))
                (take (fxmin (fxmin cap (s32vector-length out-s32)) (s32vector-length vec))))
-          (do ((i 0 (fx+ i 1))) ((fx>= i take))
-            (s32vector-set! out-s32 i (s32vector-ref vec i)))
+          (do ((i 0 (fx+ i 1))) ((fx>= i take)) (s32vector-set! out-s32 i (s32vector-ref vec i)))
           (let ((dt (fxmax 0 (fx- (%now-us) t0))))
-            (atomic-fxbox-set! o.last-step-us-af dt (memory-order release))
-            (%lrs-rec! 8 dt))
-          (when (fx> take 0)
-            (%lrs-rec! 0 take))
+            (atomic-fxbox-set! o.last-step-us-af dt (memory-order release)) (%lrs-rec! 8 dt))
+          (when (fx> take 0) (%lrs-rec! 0 take))
           take)))))
 
 (def (%lso-probe-closed! (self : lr-structural-oracle) (_cur : :fixnum)
@@ -399,17 +449,30 @@
       (%lrs-rec! 1 1)
       (if (or (not (lr-checkpoint? o.checkpoint)) (fx<= cap 0))
         0
-        (let* ((sid  (lr-checkpoint-state o.checkpoint))
-               (vec  (%lso-compute-soft-vec o sid))
+        (let* ((vec  (if (fx> (string-length o.pending-text) 0)
+                       (let-values (((rems _cl?) (%lso-pending-matching-literals o)))
+                         (%lso-encode-closed-remainders o rems cap))
+                       (%lso-compute-soft-vec o (lr-checkpoint-state o.checkpoint))))
                (take (fxmin (fxmin cap (s32vector-length out-s32)) (s32vector-length vec))))
-          (do ((i 0 (fx+ i 1))) ((fx>= i take))
-            (s32vector-set! out-s32 i (s32vector-ref vec i)))
+          (do ((i 0 (fx+ i 1))) ((fx>= i take)) (s32vector-set! out-s32 i (s32vector-ref vec i)))
           (let ((dt (fxmax 0 (fx- (%now-us) t0))))
-            (atomic-fxbox-set! o.last-step-us-af dt (memory-order release))
-            (%lrs-rec! 8 dt))
-          (when (fx> take 0)
-            (%lrs-rec! 2 take))
+            (atomic-fxbox-set! o.last-step-us-af dt (memory-order release)) (%lrs-rec! 8 dt))
+          (when (fx> take 0) (%lrs-rec! 2 take))
           take)))))
+
+(def (lr-structural-oracle-probe-strict-closed-set! (self : lr-structural-oracle)
+                                                    (out-s32 : :s32vector)
+                                                    (cap : :fixnum)) => :fixnum
+  (using (o self :- lr-structural-oracle)
+    (if (or (not (lr-checkpoint? o.checkpoint)) (fx<= cap 0))
+      0
+      (let-values (((rems cl?) (%lso-pending-matching-literals o)))
+        (if (or (not cl?) (null? rems))
+          0
+          (let* ((vec  (%lso-encode-closed-remainders o rems cap))
+                 (take (fxmin (fxmin cap (s32vector-length out-s32)) (s32vector-length vec))))
+            (do ((i 0 (fx+ i 1))) ((fx>= i take)) (s32vector-set! out-s32 i (s32vector-ref vec i)))
+            take))))))
 
 (def (lr-structural-oracle-advance-lexeme! (self : lr-structural-oracle) (text : :string)) => :boolean
   (using (o self :- lr-structural-oracle)

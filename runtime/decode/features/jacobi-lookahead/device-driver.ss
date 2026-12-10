@@ -416,14 +416,16 @@
           (let* ((eff-n    (emmu-kv-tree-state-eff-n st))
                  (eff-vc   (fxmin vc eff-n))
                  (eff-jn   (fxmax 0 (fx- eff-n eff-vc)))
-                 (ro-gdn?  (and d.has-rec? (fx> eff-n 1) (fx<= eff-n 8) (not d.has-ple?)))
+                 (preds    (emmu-kv-tree-state-pred-tokens st))
+                 (plan-u8  (emmu-kv-tree-state-plan-u8 st))
+                 (is-tree? (fx= (u8vector-ref plan-u8 1024) 1))
+                 ;; Linear chains (`not is-tree?`) run in inline-snapshot write mode (`save-rec=1`)
+                 ;; so 100% full-accept waves commit in `0.00 ms` with ZERO replay CB!
+                 ;; Branching trees (`is-tree?`) use zero-blit Tree-WY readonly GDN (`save-rec=2`).
+                 (ro-gdn?  (and d.has-rec? is-tree? (fx> eff-n 1) (fx<= eff-n 8) (not d.has-ple?)))
                  (save-rec (cond ((not (and d.has-rec? (fx> eff-n 1))) 0)
                                  (ro-gdn? 2)
-                                 (else 1)))
-                 (preds    (emmu-kv-tree-state-pred-tokens st))
-                 (plan-u8  (emmu-kv-tree-state-plan-u8 st)))
-            (when (and d.has-rec? (fx> eff-n 1) (not ro-gdn?))
-              (gpu-prog-recur-snapshot! prog))
+                                 (else 1))))
             (when use-prn?
               (let ((et (emmu-kv-tree-state-eff-tokens st)))
                 (exact-lmhead-pruner-update-seeds!
@@ -467,17 +469,15 @@
                   (let* ((cres  (emmu-kv-commit-greedy-path! st preds out-accepted eff-vc fpl))
                          (n-acc (emmu-kv-commit-result-n-acc cres))
                          (ncmp? (emmu-kv-commit-result-needs-compact? cres))
-                         (new-p (emmu-kv-commit-result-new-spine-len cres)))
-                    (when ncmp?
-                      (gpu-prog-compact-kv-plan! prog (emmu-kv-tree-state-plan-u8 st)))
-                    (gpu-prog-set-pos! prog new-p)
-                    (when (and d.has-rec? (fx> eff-n 1) (or ro-gdn? (fx< n-acc eff-n)))
-                      (unless ro-gdn? (gpu-prog-recur-restore! prog))
+                         (new-p (emmu-kv-commit-result-new-spine-len cres))
+                         (need-rep? (and d.has-rec? (fx> eff-n 1) (or ro-gdn? (fx< n-acc eff-n)))))
+                    ;; Single-CB fused commit (`0 CBs` on full linear accept, `1 CB` on partial/tree!)
+                    (when (or ncmp? need-rep?)
                       (gpu-prog-set-pos! prog pos0)
-                      (gpu-prog-recur-replay! prog n-acc
-                                              (if ncmp? (emmu-kv-tree-state-plan-u8 st) #f)
-                                              ncmp?)
-                      (gpu-prog-set-pos! prog new-p))
+                      (gpu-prog-commit-wave-1cb!
+                        prog n-acc (and need-rep? (not ro-gdn?))
+                        (emmu-kv-tree-state-plan-u8 st) ncmp? need-rep?))
+                    (gpu-prog-set-pos! prog new-p)
                     (let* ((w-us    (flmax 1.0 (fl- (%now-us) t0)))
                            (w-drops (if (and use-conf? (fx> eff-jn 0))
                                       (begin

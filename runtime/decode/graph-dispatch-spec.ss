@@ -82,7 +82,7 @@
          (b-cls (cond ((fx<= B 0) B)
                       ((fx<= B +uwc-max-hardware-batch+) (dyadic-batch-class B))
                       (else +uwc-max-hardware-batch+)))
-         (req0? (or (prefill-audit-exact?) (fx<= B 32)))
+         (req0? (prefill-audit-exact?))
          (key   (list (.@ prof name) (object-revision prof) op-kind dt b-cls N K (if sxhalf? #t #f) req0?))
          (base  (shape-plan-memo-get-or-solve!
                   %graph-dispatch-spec-memo
@@ -150,13 +150,13 @@
 (def (spec-moe-gu-camx-name (split? : :boolean) dtype-or-id
                             (B : :fixnum := 16) (N : :fixnum := 1024) (K : :fixnum := 1024) (profile #f))
   (let ((dt    (ggml-wire-dtype->symbol dtype-or-id))
-        (req0? (or (prefill-audit-exact?) (fx<= B 32))))
+        (req0? (prefill-audit-exact?)))
     (and (or (and (not split?) (eq? dt 'q4_0)) (and split? (eq? dt 'iq4_xs)))
          (solve-moe-hot-tile-name (or profile (active-accelerator-profile)) 'moe-gate-up dt B N K #t req0?))))
 
 (def (spec-moe-dn-camx-name dtype-or-id
                             (B : :fixnum := 16) (N : :fixnum := 1024) (K : :fixnum := 1024) (profile #f))
-  (let ((req0? (or (prefill-audit-exact?) (fx<= B 32))))
+  (let ((req0? (prefill-audit-exact?)))
     (solve-moe-hot-tile-name (or profile (active-accelerator-profile))
                              'moe-down (ggml-wire-dtype->symbol dtype-or-id) B N K #t req0?)))
 
