@@ -91,6 +91,9 @@
         (only-in :tao3k/kontinuum/runtime/config/dynamic-config
                  dynamic-config-runtime?
                  dynamic-config-active-gen)
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/event-latch/objects
+                 create-event-latch
+                 event-latch-wait-predicate!)
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-codec)
 
 (declare (block) (standard-bindings) (extended-bindings))
@@ -436,16 +439,12 @@
 (def (mesh-gateway-wait-drain! ctrl (max-wait-ms 200)) => :boolean
   (if (fx= (mesh-gateway-active-conns ctrl) 0)
     #t
-    (let ((deadline (+ (time->seconds (current-time)) (/ max-wait-ms 1000.0))))
-      (if (let lp ()
-            (cond
-             ((fx= (mesh-gateway-active-conns ctrl) 0) #t)
-             ((>= (time->seconds (current-time)) deadline) #f)
-             (else
-              (thread-sleep! 0.002)
-              (lp))))
-        #t
-        #f))))
+    (let ((latch (create-event-latch 'mesh-gateway-drain)))
+      (event-latch-wait-predicate!
+        latch
+        (lambda () (fx= (mesh-gateway-active-conns ctrl) 0))
+        (/ (exact->inexact (fxmax 1 max-wait-ms)) 1000.0)
+        0.002))))
 
 ;; ============================================================================
 ;; Exception-Safe GPU/EMMU Mutex Acquisition via Native `:std/sync/mutex-guard`

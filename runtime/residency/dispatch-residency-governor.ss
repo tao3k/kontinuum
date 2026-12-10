@@ -86,7 +86,7 @@
 ;;   4. pressure-contracted  (warn pressure == 1: half spec/fanout/prefetch/batch ceilings)
 ;;   5. adaptive-roofline    (healthy headroom: full hardware-paced dispatch)
 (.def (DispatchResidencyBase. self)
-  policy-family:      'dispatch-residency-zero-legacy
+  policy-family:      'dispatch-residency-adaptive
   min-shield-ttl-ms:  +drg-min-shield-ttl-ms+
   ttl-cap-normal-ms:  +drg-ttl-cap-normal-ms+
   ttl-cap-warn-ms:    +drg-ttl-cap-warn-ms+
@@ -95,7 +95,7 @@
   tape-cache-max:     +drg-default-tape-cache-max+)
 
 (.def (DispatchResidencyPolicy. self [DispatchResidencyBase.])
-  policy-name: 'dispatch-residency-zero-legacy-c4
+  policy-name: 'dispatch-residency-adaptive-c4
   mode-precedence:
   '(zero-gpu-bypass
     fail-closed-deny

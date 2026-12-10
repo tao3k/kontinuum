@@ -57,9 +57,11 @@
         sched-select-tile
         sched-set-dispatch-width
         compose-schedules
-        ;; Independent Ascent legality verifier, joint solver & lowering
+        ;; Independent Ascent legality verifier, joint solver & portable device lowering
         verify-schedule-legality
         solve-joint-schedule
+        device-exec-plan?
+        lower-schedule-to-device-plan
         lower-schedule-to-metal-plan)
 
 ;;; -------------------------------------------------------------------------
@@ -740,6 +742,14 @@
   (let ((tbl (make-table)))
     (for-each (lambda ((op :- sched-op)) (table-set! tbl op.region-id #t)) ops)
     (:- (table-length tbl) :fixnum)))
+
+(def (device-exec-plan? x) => :boolean
+  (metal-exec-plan? x))
+
+(def (lower-schedule-to-device-plan (prog : sched-program)
+                                    (decision : joint-schedule-decision))
+  => metal-exec-plan
+  (lower-schedule-to-metal-plan prog decision))
 
 (def (lower-schedule-to-metal-plan (prog : sched-program)
                                    (decision : joint-schedule-decision))

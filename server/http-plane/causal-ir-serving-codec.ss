@@ -372,7 +372,7 @@
           (set! distill-st
             (causal-world-distill-rule!
               w (cir-sym (json-get dr "id") 'distilled)
-              ps (cir-sym (json-get dr "recommend") 'read-only-circuit-breaker)
+              ps (cir-sym (json-get dr "recommend") 'no-op-safe-hold)
               (eq? (json-get dr "overrides_floor") #t)
               (eq? (json-get dr "contradicts_axioms") #t))))))
     (values lifter-report distill-st lattice-steps res-spoofs)))

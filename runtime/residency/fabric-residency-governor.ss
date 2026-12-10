@@ -358,7 +358,7 @@
 
 (.def (FabricResidencyGovernorProto. self [])
   feature-name:        'fabric-residency-governor
-  implementation-name: 'zero-legacy-fabric-residency-governor
+  implementation-name: 'direct-fabric-residency-governor
   policy:              DefaultFabricResidencyPolicy.
   rb-pin-suppressions-b:   #f
   rb-replay-denials-b:     #f

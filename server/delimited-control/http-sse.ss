@@ -25,6 +25,8 @@
         :tao3k/kontinuum/server/idwr-mesh/desktop-session
         :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
         :tao3k/kontinuum/server/http-plane/route-contract
+        :tao3k/kontinuum/server/http-plane/features/route-dispatch/types
+        :tao3k/kontinuum/server/http-plane/features/route-dispatch/objects
         :tao3k/kontinuum/server/delimited-control/control-plane
         :tao3k/kontinuum/server/delimited-control/resilient-search
         :tao3k/kontinuum/server/delimited-control/checkpoint
@@ -558,16 +560,24 @@
                ((rc-http-request-line-match? rl "POST" "/v1/sessions/rewind")
                 (handle-http-session-rewind! gw conn bd %with-serialized-big-admission!))
                ((rc-http-request-line-match? rl "POST" "/v1/chat/completions")
-                (let ((parsed (http-parse-json-strict bd)))
-                  (cond
-                   ((not parsed)
-                    (http-send-json! conn "400 Bad Request" (hash ("error" "invalid-json-body"))))
-                   ((hash-key? parsed "tools")
-                    (if (list? (hash-get parsed "tools"))
-                      (handle-http-tool-loop! gw conn bd %with-serialized-big-admission!)
-                      (http-send-json! conn "400 Bad Request" (hash ("error" "invalid-tools")))))
-                   (else
-                    (%handle-sse-chat! gw conn bd)))))
+                (let ((parsed (if (fx> (string-length bd) +DEFAULT-MAX-HTTP-BODY-BYTES+)
+                                #f
+                                (http-parse-json-strict bd))))
+                  (unified-dispatch-canonical-chat!
+                    "POST" "/v1/chat/completions" bd parsed
+                    (lambda (valid-obj)
+                      (if (hash-key? valid-obj "tools")
+                        (handle-http-tool-loop! gw conn bd %with-serialized-big-admission!)
+                        (%handle-sse-chat! gw conn bd)))
+                    (lambda (verdict)
+                      (let ((st-line (case (route-ingress-verdict-http-status verdict)
+                                       ((413) "413 Payload Too Large")
+                                       ((503) "503 Service Unavailable")
+                                       ((404) "404 Not Found")
+                                       (else  "400 Bad Request"))))
+                        (http-send-json! conn st-line
+                          (hash ("error" (route-ingress-verdict-error-code verdict))
+                                ("message" (route-ingress-verdict-reason verdict)))))))))
                ((rc-http-request-line-match? rl "POST" "/v1/agent/tool-loop")
                 (handle-http-tool-loop! gw conn bd %with-serialized-big-admission!))
                ((rc-http-request-line-match? rl "POST" "/v1/search")

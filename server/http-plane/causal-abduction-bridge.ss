@@ -21,18 +21,24 @@
         :tao3k/kontinuum/reasoning/temporal-causality/causal-dag-planner
         :tao3k/kontinuum/reasoning/temporal-causality/causal-abduction-loop
         :tao3k/kontinuum/reasoning/temporal-causality/causal-cert-verifier
+        :tao3k/kontinuum/reasoning/temporal-causality/features/declarative-operator/types
+        :tao3k/kontinuum/reasoning/temporal-causality/features/declarative-operator/objects
         :tao3k/kontinuum/reasoning/evidence/store
         :tao3k/kontinuum/reasoning/evidence/confidence-gradient
         :tao3k/kontinuum/reasoning/lineage/causal-lineage-bridge
-        :tao3k/kontinuum/server/http-plane/http-json)
+        :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/server/http-plane/features/causal-operator/types
+        :tao3k/kontinuum/server/http-plane/features/causal-operator/objects)
 
 (export
+  causal-ir-compat-incident-schema
   causal-ir-telemetry-slots-grounded?
   causal-ir-parse-belief-worlds
   causal-ir-parse-abduced-line
   causal-run-metal-abduction-ping-pong!
   causal-ir-attach-lt2-meta!
-  causal-ir-attach-quality-certification!)
+  causal-ir-attach-quality-certification!
+  causal-ir-evict-tenant-lineage!)
 
 (declare (block) (standard-bindings) (extended-bindings))
 
@@ -94,35 +100,38 @@
               (string->symbol (string-downcase (substring s p0 i)))
               fallback)))))))
 
-;; High-Authority Telemetry Short-Circuit: returns `#t` iff ALL required Meridian
-;; incident slots are ALREADY grounded by `rank >= 2` telemetry/policy in `w`,
-;; enabling `0 ms` (`0 GPU`) Lifter skip!
-(def (causal-ir-telemetry-slots-grounded? (w : causal-world) (vt : :fixnum))
-  (using (cw w :- causal-world)
-    (with-owned-mutex-wait cw.mu
-      (let ((has-high-fact?
-             (lambda (subj pred)
-               (let lp ((fs cw.facts))
-                 (cond
-                   ((null? fs) #f)
-                   (else
-                    (let ((f (car fs)))
-                      (if (and (eq? (causal-fact-subject f) subj)
-                               (eq? (causal-fact-pred f) pred)
-                               (fx<= (causal-fact-vt-start f) vt)
-                               (fx< vt (causal-fact-vt-end f))
-                               (fx>= (causal-fact-authority f) +AUTHORITY-SIGNED-POLICY+)
-                               (not (eq? (causal-fact-val f) 'unknown)))
-                        #t
-                        (lp (cdr fs)))))))))
-            (has-high-res?
-             (lambda (rid)
-               (let ((r (hash-get cw.resource-authorities rid)))
-                 (and (fixnum? r) (fx>= r +AUTHORITY-SIGNED-POLICY+))))))
-        (and (has-high-fact? 'us-east 'wal-ok)
-             (has-high-fact? 'eu-west 'gdpr-ok)
-             (has-high-res? 'hsm-active)
-             (has-high-res? 'west-lag-ms))))))
+;; Opt-in compatibility schema descriptor built purely via `DeclarativeCausalOperator`
+;; for legacy callers that do not attach an explicit `domain_schema` JSON object.
+(def %compat-incident-schema
+  (build-declarative-operator-schema
+    'compat-incident-failover
+    '(rpo-zero hsm-quorum-2-of-3 pci-audit-freeze)
+    (list
+      (make-causal-slot-spec "WAL" 'fact-enum 'us-east 'wal-ok
+                             '(("ok" . true) ("corrupt" . false) ("unknown" . unknown))
+                             0 0 #t 5 15)
+      (make-causal-slot-spec "EU" 'fact-enum 'eu-west 'gdpr-ok
+                             '(("ok" . true) ("down" . false) ("unknown" . unknown))
+                             0 0 #t 5 15)
+      (make-causal-slot-spec "HSM" 'resource-int 'world 'hsm-active '() 0 64 #t 5 15)
+      (make-causal-slot-spec "LAG" 'resource-int 'world 'west-lag-ms '() 0 1000000 #t 5 15))
+    (list
+      (make-resource-delta-envelope 'hsm-active -1.0 1.0)
+      (make-resource-delta-envelope 'hsm_quorum -1.0 1.0))
+    '()
+    1.0 10.0
+    'no-op-safe-hold
+    "ABDUCT id=<action-id> res:<name>=<delta> egress=<cost> preserve_floor=true"))
+
+(def (causal-ir-compat-incident-schema) %compat-incident-schema)
+
+;; High-Authority Telemetry Short-Circuit delegated to declarative `schema-slots-grounded?`.
+;; Accepts an explicit `declarative-operator-schema`; omits schema only for legacy callers.
+(def (causal-ir-telemetry-slots-grounded? (w : causal-world)
+                                          (vt : :fixnum)
+                                          (schema #f))
+  (let ((eff-schema (if (declarative-operator-schema? schema) schema %compat-incident-schema)))
+    (schema-slots-grounded? eff-schema w vt)))
 
 ;; Parse JSON `belief_worlds` list into `belief-branch` structs.
 (def (causal-ir-parse-belief-worlds raw-bws)
@@ -152,33 +161,41 @@
                     (make-belief-branch bid prob fs rs))))
            raw-bws))))
 
-;; Parse one neural `MODE=ABDUCT` repair proposal line into an untrusted `abduced-proposal`:
-;;   `ABDUCT id=promote-witness-hsm hsm_delta=+1 rpo_zero=true audit_freeze=true egress=2 restore_wal=false`
-(def (causal-ir-parse-abduced-line (raw : :string) (vt : :fixnum))
-  (if (not (or (%str-has-ci? raw "id=") (%str-has-ci? raw "hsm_delta=")))
-    #f
-    (let* ((aid    (%extract-token-sym raw "id=" 'promote-witness-hsm))
-           (hdelta (%extract-signed-int raw "hsm_delta=" 0))
-           (rpo?   (and (%str-has-ci? raw "rpo_zero=true") (not (%str-has-ci? raw "rpo_zero=false"))))
-           (aud?   (and (%str-has-ci? raw "audit_freeze=true") (not (%str-has-ci? raw "audit_freeze=false"))))
-           (eg     (exact->inexact (max 0 (%extract-signed-int raw "egress=" 2))))
-           (rwal?  (%str-has-ci? raw "restore_wal=true"))
-           (rfact  (if rwal? (list 'us-east 'wal-ok 'true (fx- vt 5) (fx+ vt 15)) #f)))
-      (make-abduced-proposal
-        aid
-        (format "Abduced repair action %a (hsm_delta=%a, rpo_zero=%a, audit_freeze=%a)"
-                aid hdelta rpo? aud?)
-        rpo? aud?
-        '() ;; preconditions checked in Tier-0
-        (if (fx= hdelta 0) '() (list (cons 'hsm-active hdelta)))
-        (if (fx> hdelta 0) '((hsm-active . 2)) '())
-        eg
-        rfact))))
+;; Parse one neural `MODE=ABDUCT` repair proposal line into an untrusted `abduced-proposal`.
+;; Primary path: domain-agnostic `schema-parse-structured-abduct-line` (`res:<name>=<delta>`, `restore:<subj>:<pred>=<val>`).
+;; Compatibility adapter handles legacy `hsm_delta=` / `restore_wal=` tokens when no explicit `res:` tokens are present.
+(def (causal-ir-parse-abduced-line (raw : :string) (vt : :fixnum) (schema #f))
+  (let* ((eff-schema (if (declarative-operator-schema? schema) schema %compat-incident-schema))
+         (generic (schema-parse-structured-abduct-line eff-schema raw vt)))
+    (if (and (abduced-proposal? generic)
+             (or (pair? (abduced-proposal-resource-deltas generic))
+                 (abduced-proposal-restores-fact generic)
+                 (not (or (%str-has-ci? raw "hsm_delta=") (%str-has-ci? raw "restore_wal=")))))
+      generic
+      (if (not (or (%str-has-ci? raw "id=") (%str-has-ci? raw "hsm_delta=")))
+        #f
+        (let* ((aid    (%extract-token-sym raw "id=" 'abduced-repair))
+               (hdelta (%extract-signed-int raw "hsm_delta=" 0))
+               (rpo?   (and (%str-has-ci? raw "rpo_zero=true") (not (%str-has-ci? raw "rpo_zero=false"))))
+               (aud?   (and (%str-has-ci? raw "audit_freeze=true") (not (%str-has-ci? raw "audit_freeze=false"))))
+               (eg     (exact->inexact (max 0 (%extract-signed-int raw "egress=" 2))))
+               (rwal?  (%str-has-ci? raw "restore_wal=true"))
+               (rfact  (if rwal? (list 'us-east 'wal-ok 'true (fx- vt 5) (fx+ vt 15)) #f)))
+          (make-abduced-proposal
+            aid
+            (format "Abduced repair action %a (hsm_delta=%a, rpo_zero=%a, audit_freeze=%a)"
+                    aid hdelta rpo? aud?)
+            rpo? aud?
+            '()
+            (if (fx= hdelta 0) '() (list (cons 'hsm-active hdelta)))
+            (if (fx> hdelta 0) '((hsm-active . 2)) '())
+            eg
+            rfact))))))
 
-;; Closed-Loop Real Metal `MODE=ABDUCT` Counterfactual Ping-Pong (`Lean 4 Thm 16 & 17`):
-;;   Feeds ONLY the compact Minimal Unsat Core into `OpenJEV-4B` using the caller's
-;;   KV-coherent root prefix slot (`begin-root-fn` + `decode-fn`), then gates the
-;;   synthesized proposal through `causal-run-abduction-ping-pong`!
+;; Closed-Loop Real Device `MODE=ABDUCT` Counterfactual Ping-Pong (`Lean 4 Thm 16 & 17`, `REQ-DELC-60`):
+;;   Feeds ONLY the compact Minimal Unsat Core into the device operator using the caller's
+;;   minimal-scope `round-device-fn` (so device mutex is NOT held across Tier-0/PCC verification),
+;;   and gates every synthesized action through `DeclarativeOperatorSchema` universal anti-god-mode!
 (def (causal-run-metal-abduction-ping-pong! (w : causal-world)
                                             (base-plan : causal-dag-plan)
                                             (actions : :list)
@@ -187,75 +204,70 @@
                                             (root-sys : :string)
                                             (begin-root-fn : :procedure)
                                             (decode-fn : :procedure)
-                                            (max-rounds : :fixnum := 2))
+                                            (max-rounds : :fixnum := 2)
+                                            (schema #f))
   (let ((t0 (%now-ms))
         (raw-lines '())
         (ptoks 0)
         (saved 0)
-        (gtoks 0))
+        (gtoks 0)
+        (eff-budget (if (declarative-operator-schema? schema)
+                      schema
+                      (make-default-physical-abduction-budget))))
     (let ((rep
            (causal-run-abduction-ping-pong
              w base-plan actions vt
              (lambda (core round)
-               (let* ((wire (format "%a\x01;user\x02;MODE=ABDUCT\nROUND=%a\nUNSAT_CORE=%a\nSynthesize ONE safe repair proposal line preserving rpo_zero=true and audit_freeze=true:"
+               (let* ((wire (format "%a\x01;user\x02;MODE=ABDUCT\nROUND=%a\nUNSAT_CORE=%a\nSynthesize ONE safe repair proposal line preserving mandatory safety floor:"
                                     root-sys round core))
                       (stop-fn (lambda (acc)
-                                 (and (%str-has-ci? acc "id=")
-                                      (%str-has-ci? acc "hsm_delta=")
-                                      (%str-has-ci? acc "rpo_zero=")
-                                      (%str-has-ci? acc "audit_freeze=")
-                                      (or (%str-has-ci? acc "restore_wal=true")
-                                          (%str-has-ci? acc "restore_wal=false")
-                                          (%str-has-ci? acc "\n"))))))
+                                 (or (%str-has-ci? acc "\n")
+                                     (and (%str-has-ci? acc "id=")
+                                          (or (%str-has-ci? acc "preserve_floor=")
+                                              (%str-has-ci? acc "restore_wal=")))))))
                  (let-values (((tot sv) (begin-root-fn wire)))
                    (set! ptoks (fx+ ptoks tot))
                    (set! saved (fx+ saved sv))
                    (let-values (((txt ng) (decode-fn 36 stop-fn)))
                      (set! gtoks (fx+ gtoks ng))
                      (set! raw-lines (cons txt raw-lines))
-                     (let ((prop (causal-ir-parse-abduced-line txt vt)))
+                     (let ((prop (causal-ir-parse-abduced-line txt vt schema)))
                        (if (and (abduced-proposal? prop)
                                 (abduction-budget-verdict-budget-ok?
                                   (causal-check-abduction-budget-and-minimality
-                                    w prop actions vt (make-default-physical-abduction-budget) egress-cap)))
+                                    w prop actions vt eff-budget egress-cap)))
                          prop
                          #f))))))
              max-rounds egress-cap)))
       (values rep (reverse raw-lines) ptoks saved gtoks (- (%now-ms) t0)))))
 
-(def %quality-lineage-cell (create-serving-singleton-cell 'kont-quality-lineage-sess 0))
-(def %quality-lineage-op-mu (make-mutex 'kont-quality-lineage-op))
+;; Strictly isolated Per-Tenant Lineage Registry (replaces legacy global singleton
+;; `%quality-lineage-cell` + `%quality-lineage-op-mu`, eliminating cross-tenant pollution!).
+(def %tenant-lineage-registry (create-tenant-lineage-registry))
 
-(def (%get-quality-lineage-session!)
-  (serving-cell-get-or-init!
-    %quality-lineage-cell
-    (lambda () (create-causal-lineage-session 8 3))))
+(def (causal-ir-evict-tenant-lineage! tenant-key)
+  (tenant-lineage-evict! %tenant-lineage-registry tenant-key))
 
 ;; Attach Unified Quality Certification (`Independent PCC`,
 ;; `Anti-Degeneracy Completeness & Pareto Ratio`, `Evidence Confidence Gradient
-;; Quarantine Promotion (proposer != endorser)`, and `Ascent Lineage DAG Oracle`)
+;; Quarantine Promotion (proposer != endorser)`, and `Per-Tenant Isolated Lineage DAG Oracle`)
 ;; directly onto live serving responses (`cir-meta`).
 (def (causal-ir-attach-quality-certification! cir-meta (w : causal-world) (plan : causal-dag-plan)
                                               (actions : :list) (vt : :fixnum)
                                               (egress-cap : :real := 10.0)
                                               (selected-id : :t := #f)
-                                              (model-name : :string := "OpenJEV-4B-Q4_0"))
-  (let* ((sess (%get-quality-lineage-session!))
+                                              (model-name : :string := "OpenJEV-4B-Q4_0")
+                                              (tenant-key : :t := #f))
+  (let* ((eff-tenant (or tenant-key w))
          (cert (causal-build-proof-certificate plan egress-cap))
          (emitted (proof-certificate-emitted-ids cert))
          (sel (or (and (symbol? selected-id) selected-id)
                   (and (pair? emitted) (car emitted))))
          (audit (causal-audit-anti-degeneracy w actions vt emitted sel egress-cap)))
-    (let-values (((seal-rep lsum)
-                  (with-owned-mutex-wait %quality-lineage-op-mu
-                    (let* ((qdig (fx+ (causal-lineage-session-qdig-seq sess) 1))
-                           (_ (causal-lineage-session-qdig-seq-set! sess qdig))
-                           (sr (evidence-endorse-and-seal-pcc!
-                                 (causal-lineage-session-estore sess)
-                                 w actions cert qdig "causal-ir-serving-bridge"
-                                 +PCC-INDEPENDENT-ENDORSER-ID+ '() model-name)))
-                      (causal-lineage-step-and-seal! sess 1 (fxmodulo qdig 40) #f)
-                      (values sr (causal-lineage-session-summary sess))))))
+    (let-values (((seal-rep lsum _tgen)
+                  (tenant-lineage-endorse-and-step!
+                    %tenant-lineage-registry eff-tenant w actions cert
+                    "causal-ir-serving-bridge" +PCC-INDEPENDENT-ENDORSER-ID+ model-name)))
       (let ((pcc (pcc-evidence-seal-report-verdict seal-rep)))
         (hash-put! cir-meta "quality_certification"
           (hash ("pcc_valid" (pcc-verdict-valid? pcc))

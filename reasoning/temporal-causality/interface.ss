@@ -6,7 +6,9 @@
 (import (only-in :clan/poo/object .def .o)
         :tao3k/kontinuum/compiler/abi/interface-macro
         "types.ss"
-        (prefix-in "objects.ss" impl.))
+        (prefix-in "objects.ss" impl.)
+        (rename-in "./features/declarative-operator/interface.ss"
+                   (Feature DeclarativeOperatorFeature)))
 (export TemporalCausality)
 
 (.def TemporalCausality
@@ -29,4 +31,4 @@
         event-invalidates-since?
         fact-store-commit-write!
         fact-store-reset!))
-  features: (.o))
+  features: (.o declarative-operator: DeclarativeOperatorFeature))

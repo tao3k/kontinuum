@@ -15,6 +15,7 @@
 
 (import :std/crypto/digest
         :std/crypto/hmac
+        :std/sync/atomic
         :std/vector/u8vector)
 
 (export
@@ -30,6 +31,7 @@
   tp-probe-host-caps!
   tp-select-driver
   tp-driver-name
+  set-host-platform-resolver!
   host-platform-name)
 
 (def +mkv-max-blocks+        4096)
@@ -181,11 +183,24 @@
     ((5) "mtls-bit31")
     (else "reject-no-aead")))
 
+;; Pluggable multi-platform host identity resolver (`REQ-DELC-61`):
+;; Eliminates hardcoded Darwin/Apple-Silicon compile-time lock-in; runtime
+;; platforms (Metal/CUDA/ROCm/Vulkan/Ascend/CPU-SIMD) install their POO resolver
+;; via `set-host-platform-resolver!`, falling back to portable `(system-type)`.
+(def %host-platform-resolver-b (make-atomic-box #f))
+
+(def (set-host-platform-resolver! fn)
+  (atomic-box-set! %host-platform-resolver-b (and (procedure? fn) fn) 'release)
+  (void))
+
 (def (host-platform-name) => :string
-  (cond-expand
-    (darwin
-     (let ((arch (symbol->string (car (system-type)))))
-       (if (or (string=? arch "arm64") (string=? arch "aarch64"))
-         "apple-silicon-macos"
-         "posix-generic")))
-    (else "posix-generic")))
+  (let ((fn (atomic-box-ref %host-platform-resolver-b 'acquire)))
+    (if (procedure? fn)
+      (let ((res (fn)))
+        (if (and (string? res) (fx> (string-length (:- res :string)) 0))
+          (:- res :string)
+          "posix-generic"))
+      (let* ((st   (system-type))
+             (arch (symbol->string (car st)))
+             (os   (symbol->string (caddr st))))
+        (string-append arch "-" os)))))

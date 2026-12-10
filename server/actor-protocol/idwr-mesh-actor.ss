@@ -115,21 +115,38 @@
          (hdl-b (box #f))
          (drain-compatible!
           (lambda (first-item sid0 dom0)
-            (when (and (> cwait 0.0) (fx> max-m 1))
-              (thread-sleep! cwait))
-            (let lp ((batch (list first-item)) (cnt 1))
-              (if (fx>= cnt max-m)
-                (reverse batch)
-                ;; Native Gerbil-SMP selective non-blocking mailbox extraction:
-                ;; leaves incompatible scopes/tenants/control messages untouched in FIFO order!
-                (<- protocol: proto:/kontinuum-idwr-mesh
-                    (['decide (and sid (? (lambda (s) (equal? s sid0))))
-                              (and dom (? (lambda (d) (and (fixnum? d) (fx= d dom0)))))
-                              . rest]
-                     (lp (cons (vector (cons* sid dom rest) @envelope) batch)
-                         (fx+ cnt 1)))
-                    (else
-                     (reverse batch)))))))
+            (let ((deadline (if (and (> cwait 0.0) (fx> max-m 1))
+                              (+ (exact->inexact (time->seconds (current-time)))
+                                 (exact->inexact cwait))
+                              0.0)))
+              (let lp ((batch (list first-item)) (cnt 1))
+                (if (fx>= cnt max-m)
+                  (reverse batch)
+                  ;; Native Gerbil-SMP deadline-bounded selective mailbox extraction:
+                  ;; flushes IMMEDIATELY at 0ms once `max-m` fills, and blocks on
+                  ;; native actor mailbox `timeout:` (zero `thread-sleep!`) until deadline!
+                  (let ((rem (if (> deadline 0.0)
+                               (- deadline (exact->inexact (time->seconds (current-time))))
+                               0.0)))
+                    (if (> rem 0.0)
+                      (with-catch
+                        (lambda (_timeout-ex) (reverse batch))
+                        (lambda ()
+                          (<- protocol: proto:/kontinuum-idwr-mesh
+                              timeout: rem
+                              (['decide (and sid (? (lambda (s) (equal? s sid0))))
+                                        (and dom (? (lambda (d) (and (fixnum? d) (fx= d dom0)))))
+                                        . rest]
+                               (lp (cons (vector (cons* sid dom rest) @envelope) batch)
+                                   (fx+ cnt 1))))))
+                      (<- protocol: proto:/kontinuum-idwr-mesh
+                          (['decide (and sid (? (lambda (s) (equal? s sid0))))
+                                    (and dom (? (lambda (d) (and (fixnum? d) (fx= d dom0)))))
+                                    . rest]
+                           (lp (cons (vector (cons* sid dom rest) @envelope) batch)
+                               (fx+ cnt 1)))
+                          (else
+                           (reverse batch))))))))))
          (drain-orphans!
           (lambda ()
             (let lp ()

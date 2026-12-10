@@ -25,6 +25,9 @@
                  jacobi-lookahead-planner
                  jacobi-lookahead-planner?
                  jacobi-plan-disjoint-wave!)
+        (only-in :tao3k/kontinuum/runtime/residency/features/execution-residency/platforms
+                 active-execution-platform)
+        (only-in :clan/poo/object .@)
         "serving-regime-mop.ss")
 
 (export
@@ -189,8 +192,10 @@
                        (cap : :fixnum)) => :fixnum
   (using (d self :- suffix-automaton-span-drafter)
     (set! d.last-neural? #f)
-    (let ((lim (fxmin (fxmin cap 64)
-                      (fxmin (s32vector-length out-toks) (s32vector-length out-pars)))))
+    (let* ((plat-cap (let ((p (active-execution-platform)))
+                       (if p (fxmax 64 (:- (.@ p max-batch) :fixnum)) 256)))
+           (lim (fxmin (fxmin cap plat-cap)
+                       (fxmin (s32vector-length out-toks) (s32vector-length out-pars)))))
       (if (fx<= lim 1)
         (begin
           (when (fx>= lim 1)

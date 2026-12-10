@@ -15,6 +15,7 @@
 (import (only-in :std/crypto/digest sha256)
         (only-in :std/sync/mutex-guard with-owned-mutex-wait)
         :std/sync/atomic
+        :std/sync/completion
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode hex-decode-fixed u8-ct-equal?)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-put-u64-le!)
         (only-in :std/os/signal SIGHUP kill)
@@ -393,11 +394,14 @@
 (def (raise-emmu-sighup-self!)
   (when (fx= (atomic-fxbox-ref %acpr-sighup-installed-b) 0)
     (install-emmu-sighup-handler!))
-  (let ((before (poll-emmu-sighup-count)))
+  (let ((before (poll-emmu-sighup-count))
+        (wait-c (make-completion 'acpr-sighup-wait))
+        (sentinel '#(acpr-timeout)))
     (kill (getpid) SIGHUP)
     (let wait ((i 0))
       (when (and (= (poll-emmu-sighup-count) before) (< i 100))
-        (thread-sleep! 0.001)
+        (%completion-wait-deadline!
+          wait-c (+ (exact->inexact (time->seconds (current-time))) 0.001) sentinel)
         (wait (+ i 1))))
     #t))
 

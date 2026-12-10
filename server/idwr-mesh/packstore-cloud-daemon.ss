@@ -25,6 +25,9 @@
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/event-latch/objects
+                 create-event-latch
+                 event-latch-wait-predicate!)
         :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-cache
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle)
@@ -48,20 +51,22 @@
 ;; Interruptible wait loop: wakes within <= 50ms on OS SIGTERM/SIGINT, dispatches
 ;; `on-sighup-fn` on SIGHUP hot-reload, or returns on deadline expiry (`max-seconds > 0`).
 (def (cloud-daemon-wait-until-signal! gw max-seconds: (p-max 0) on-sighup-fn: (p-sighup #f))
-  (let ((deadline (if (and (number? p-max) (> p-max 0))
-                    (+ (time->seconds (current-time)) p-max)
-                    #f)))
-    (let lp ()
-      (when p-sighup
-        (with-exception-catcher (lambda (_e) #f) (lambda () (p-sighup))))
-      (let ((sig (c-kont-idwr-signal-stop-requested)))
-        (cond
-         ((> sig 0) sig)
-         ((not (unbox (.@ gw running-box))) 0)
-         ((and deadline (>= (time->seconds (current-time)) deadline)) 0)
-         (else
-          (thread-sleep! 0.05)
-          (lp)))))))
+  (let ((latch (create-event-latch 'cloud-daemon-signal))
+        (max-s (and (number? p-max) (> p-max 0) (exact->inexact p-max)))
+        (res-sig 0))
+    (event-latch-wait-predicate!
+      latch
+      (lambda ()
+        (when p-sighup
+          (with-exception-catcher (lambda (_e) #f) (lambda () (p-sighup))))
+        (let ((sig (c-kont-idwr-signal-stop-requested)))
+          (cond
+            ((> sig 0) (set! res-sig sig) #t)
+            ((not (unbox (.@ gw running-box))) (set! res-sig 0) #t)
+            (else #f))))
+      max-s
+      0.05)
+    res-sig))
 
 ;; Liveness probe (`GET /healthz`): ALWAYS returns `200 OK` while process is
 ;; alive (even during graceful drain!) so orchestrators never SIGKILL mid-drain.

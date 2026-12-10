@@ -34,6 +34,8 @@
                  %has-prefix?)
         :tao3k/kontinuum/runtime/residency/serving-manifest-proto
         :tao3k/kontinuum/server/http-plane/route-contract
+        :tao3k/kontinuum/server/http-plane/features/route-dispatch/types
+        :tao3k/kontinuum/server/http-plane/features/route-dispatch/objects
         :tao3k/kontinuum/server/delta-strata/dag-sealing
         :tao3k/kontinuum/server/delta-strata/epistemic-microkernel
         :tao3k/kontinuum/server/delta-strata/async-microkernel-wave
@@ -517,7 +519,20 @@
                    (%bump! gw 'idwr)
                    (%invoke-and-maybe-sanitize-sse gw gw.idwr-dispatcher method path body san-sse?))))))
           (else
-           (%bump! gw 'idwr)
-           (%invoke-and-maybe-sanitize-sse gw gw.idwr-dispatcher method path body san-sse?)))))
+           (if (and (string=? method "POST") (canonical-client-route? path))
+             (let* ((j (if (fx> (string-length body) +DEFAULT-MAX-HTTP-BODY-BYTES+) #f (tl-parse-json body)))
+                    (v (unified-validate-canonical-chat-ingress method path body j)))
+               (if (not (route-ingress-verdict-admitted? v))
+                 (begin
+                   (%bump! gw 'idwr)
+                   (%srv-json #f (route-ingress-verdict-http-status v)
+                              (hash ("error" (route-ingress-verdict-error-code v))
+                                    ("message" (route-ingress-verdict-reason v)))))
+                 (begin
+                   (%bump! gw 'idwr)
+                   (%invoke-and-maybe-sanitize-sse gw gw.idwr-dispatcher method path body san-sse?))))
+             (begin
+               (%bump! gw 'idwr)
+               (%invoke-and-maybe-sanitize-sse gw gw.idwr-dispatcher method path body san-sse?)))))))
 
    (else #f)))

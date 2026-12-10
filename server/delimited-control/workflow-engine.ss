@@ -17,6 +17,9 @@
 
 (import :std/control
         (only-in :clan/poo/object .@)
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/event-latch/objects
+                 create-event-latch
+                 event-latch-wait-timeout!)
         :tao3k/kontinuum/server/delimited-control/resilient-search
         :tao3k/kontinuum/server/delimited-control/session-timeline
         :tao3k/kontinuum/server/delimited-control/proof-ledger
@@ -39,7 +42,7 @@
                                  stderr-redirection: #f))))
       (with-catch void (lambda () (process-status p)))
       (with-catch void (lambda () (close-port p)))
-      (thread-sleep! 0.08))))
+      (event-latch-wait-timeout! (create-event-latch 'workflow-sigkill-settle) 0.08))))
 
 (def (%resilient-workflow-call! eng thunk)
   ;; Runs `thunk` under the active `with-resilient-continuation-supervisor`.

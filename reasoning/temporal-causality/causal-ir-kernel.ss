@@ -44,9 +44,11 @@
   causal-world-assert-fact!
   causal-world-retract-interval!
   causal-world-query-fact
+  causal-world-query-fact-with-authority
   causal-world-query-kleene
   causal-world-set-resource!
   causal-world-get-resource
+  causal-world-resource-authority
   causal-world-add-derivation-rule!
   causal-world-dred-recompute!
   causal-world-derived-at?
@@ -308,10 +310,10 @@
     (with-owned-mutex-wait cw.mu
       (%query-fact-locked cw subject pred vt))))
 
-(def (%query-fact-locked (cw : causal-world) (subject : :symbol) (pred : :symbol) (vt : :fixnum))
+(def (%query-fact-with-authority-locked (cw : causal-world) (subject : :symbol) (pred : :symbol) (vt : :fixnum))
   (let lp ((fs cw.facts) (best-rank -1) (best-kt -1) (best-val 'unknown))
     (if (null? fs)
-      best-val
+      (values best-val best-rank)
       (let ((f (car fs)))
         (if (and (eq? (causal-fact-subject f) subject)
                  (eq? (causal-fact-pred f) pred)
@@ -323,6 +325,18 @@
               (lp (cdr fs) r k (causal-fact-val f))
               (lp (cdr fs) best-rank best-kt best-val)))
           (lp (cdr fs) best-rank best-kt best-val))))))
+
+(def (%query-fact-locked (cw : causal-world) (subject : :symbol) (pred : :symbol) (vt : :fixnum))
+  (let-values (((val _rank) (%query-fact-with-authority-locked cw subject pred vt)))
+    val))
+
+(def (causal-world-query-fact-with-authority (w : causal-world)
+                                             (subject : :symbol)
+                                             (pred : :symbol)
+                                             (vt : :fixnum))
+  (using (cw w :- causal-world)
+    (with-owned-mutex-wait cw.mu
+      (%query-fact-with-authority-locked cw subject pred vt))))
 
 (def (causal-world-query-kleene (w : causal-world) (subject : :symbol) (pred : :symbol) (vt : :fixnum)) => :symbol
   (let ((v (causal-world-query-fact w subject pred vt)))
@@ -376,6 +390,13 @@
     (with-owned-mutex-wait cw.mu
       (let ((v (hash-get cw.resources res-id)))
         (if v v default-val)))))
+
+(def (causal-world-resource-authority (w : causal-world) (res-id : :symbol)) => :fixnum
+  (using (cw w :- causal-world)
+    (:- (with-owned-mutex-wait cw.mu
+          (let ((r (hash-get cw.resource-authorities res-id)))
+            (if (fixnum? r) r -1)))
+        :fixnum)))
 
 ;; ============================================================================
 ;; 2. Well-Founded DRed Least Fixed Point (Cycle-Immune Per Valid-Time Slice!)

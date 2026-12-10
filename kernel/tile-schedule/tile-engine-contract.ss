@@ -219,7 +219,7 @@
        operand-a-reuse: (a-reuse 1)
        batch-coverage-mode: (cov-mode 'multi-pass-tiled)
        min-batch: (min-b 1)
-       max-batch: (max-b 64)
+       max-batch: (max-b 4096)
        requires-half-staging?: (req-half? #f)
        uses-matrix-engine?: (mma? #f))
   (let* ((sram (compute-tile-sram-bytes family tile-m stripe-n tile-k bank-pad staged-weights 2))

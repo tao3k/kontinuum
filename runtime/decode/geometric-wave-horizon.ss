@@ -437,7 +437,7 @@
          prewarm-zero-gpu-waves?:        [Bool]
          optimal-prefill-dp-dominates?:  [Bool]
          compact-sram-glu-exact?:        [Bool]
-         zero-legacy-shims?:             [Bool]
+         direct-actuator-lowering?:      [Bool]
          runtime-imports-server:         [(Exactly 0)])
        identity: 'decode/geometric-wave-horizon-contract
        sealed: #t))
@@ -455,7 +455,7 @@
     (prewarm-zero-gpu-waves? . #t)
     (optimal-prefill-dp-dominates? . #t)
     (compact-sram-glu-exact? . #t)
-    (zero-legacy-shims? . #t)
+    (direct-actuator-lowering? . #t)
     (runtime-imports-server . 0)))
 
 (.def GeometricWaveHorizonCoordinator.
@@ -474,5 +474,5 @@
   prewarm-zero-gpu-waves?:        #t
   optimal-prefill-dp-dominates?:  #t
   compact-sram-glu-exact?:        #t
-  zero-legacy-shims?:             #t
+  direct-actuator-lowering?:      #t
   runtime-imports-server:         0)

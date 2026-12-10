@@ -14,6 +14,7 @@
 (import (only-in :std/vector/u8vector u8vector-u32-ref u8vector-u64-ref little)
         (only-in :std/sync/mutex-guard with-owned-mutex-wait)
         :std/sync/atomic
+        :std/sync/completion
         (only-in :std/os/signal SIGTERM SIGINT kill)
         (only-in :std/os/signal-handler add-signal-handler! remove-signal-handler!)
         (only-in :std/os/pid getpid)
@@ -269,11 +270,14 @@
       (begin
         (install-emmu-signal-handlers!)
         (let ((before (%oqd-poll-signal-count))
-              (signo  (if (= code 1) SIGTERM SIGINT)))
+              (signo  (if (= code 1) SIGTERM SIGINT))
+              (wait-c (make-completion 'oqd-signal-wait))
+              (sentinel '#(oqd-timeout)))
           (kill (getpid) signo)
           (let wait ((i 0))
             (when (and (= (%oqd-poll-signal-count) before) (< i 100))
-              (thread-sleep! 0.001)
+              (%completion-wait-deadline!
+                wait-c (+ (exact->inexact (time->seconds (current-time))) 0.001) sentinel)
               (wait (+ i 1))))
           #t)))))
 

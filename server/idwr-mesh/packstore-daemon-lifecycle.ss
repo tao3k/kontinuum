@@ -28,6 +28,9 @@
 (import (only-in :clan/poo/object .def .o .@ .ref)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/event-latch/objects
+                 create-event-latch
+                 event-latch-wait-predicate!)
         :tao3k/kontinuum/server/idwr-mesh/packstore-restart-recovery)
 
 (.def (MeshPackstoreDaemonLifecycle. self)
@@ -152,21 +155,31 @@
 (def (gateway-lifecycle-wait-drain! lc timeout-sec: (p-timeout 30.0))
   (let ((deadline (+ (time->seconds (current-time)) (max 0.1 p-timeout))))
     (let lp ()
-      (let-values (((_dr rem drained-tot rej-503)
-                    (mesh-drain-snapshot
-                      (.@ lc mtx)
-                      (.@ lc draining-box)
-                      (.@ lc inflight-box)
-                      (.@ lc drained-total-box)
-                      (.@ lc drain-503-box))))
-        (if (or (<= rem 0) (>= (time->seconds (current-time)) deadline))
+      (let ((drain-latch (create-event-latch 'packstore-daemon-drain)))
+        (event-latch-wait-predicate!
+          drain-latch
+          (lambda ()
+            (let-values (((_dr rem _dt _r503)
+                          (mesh-drain-snapshot
+                            (.@ lc mtx)
+                            (.@ lc draining-box)
+                            (.@ lc inflight-box)
+                            (.@ lc drained-total-box)
+                            (.@ lc drain-503-box))))
+              (<= rem 0)))
+          (max 0.0 (- deadline (time->seconds (current-time))))
+          0.02)
+        (let-values (((_dr rem drained-tot rej-503)
+                      (mesh-drain-snapshot
+                        (.@ lc mtx)
+                        (.@ lc draining-box)
+                        (.@ lc inflight-box)
+                        (.@ lc drained-total-box)
+                        (.@ lc drain-503-box))))
           `((drained            . ,(= rem 0))
             (inflight-remaining . ,rem)
             (inflight-drained   . ,drained-tot)
-            (drain-503-rejects  . ,rej-503))
-          (begin
-            (thread-sleep! 0.02)
-            (lp)))))))
+            (drain-503-rejects  . ,rej-503)))))))
 
 (def (gateway-lifecycle-begin-drain-and-wait! gw timeout-sec: (p-timeout 30.0))
   (let ((lc (.@ gw lifecycle)))
@@ -174,12 +187,13 @@
     (gateway-lifecycle-wait-drain! lc timeout-sec: p-timeout)))
 
 (def (%sleep-interruptible! running-box total-sec)
-  (let ((deadline (+ (time->seconds (current-time)) total-sec)))
-    (let lp ()
-      (when (and (unbox running-box) (< (time->seconds (current-time)) deadline))
-        (let ((rem (- deadline (time->seconds (current-time)))))
-          (thread-sleep! (min 0.05 (max 0.005 rem)))
-          (lp))))))
+  (let ((latch (create-event-latch 'packstore-periodic-wait)))
+    (event-latch-wait-predicate!
+      latch
+      (lambda () (not (unbox running-box)))
+      (max 0.0 (exact->inexact total-sec))
+      0.05)
+    (void)))
 
 (def (start-periodic-checkpoint-scheduler! gw interval-sec
                                            manifest-path: (p-mpath #f)

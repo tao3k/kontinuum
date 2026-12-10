@@ -21,6 +21,9 @@
 
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/event-latch/objects
+                 create-event-latch
+                 event-latch-wait-timeout!)
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/packstore-restart-recovery
         :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle
@@ -287,7 +290,7 @@
                           (lambda (g) (cloud-daemon-maybe-auto-compact! g ac-thresh))
                           #f)))
         (start-mesh-gateway-http! gw)
-        (thread-sleep! 0.1)
+        (event-latch-wait-timeout! (create-event-latch 'idwr-mesh-serve-ready) 0.1)
         (displayln "IDWR-MESH-SERVE-READY | port=" (.@ cfg port)
                    " | cache_engine=emmu-cache | co_resident_gb=42.66 | module=server/idwr-mesh")
         (force-output)

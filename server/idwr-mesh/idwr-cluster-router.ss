@@ -17,6 +17,9 @@
 (export main)
 
 (import :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/event-latch/objects
+                 create-event-latch
+                 event-latch-wait-predicate!)
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-epp)
 
@@ -87,19 +90,20 @@
                        ("port"         . ,port)
                        ("backends"     . ,backends)))))
       (force-output)
-      (let wait-lp ()
-        (if (= (c-kont-idwr-signal-stop-requested) 0)
-          (begin (thread-sleep! 0.05) (wait-lp))
-          (begin
-            (cluster-router-stop! router)
-            (let ((st (cluster-router-stats-alist router)))
-              (displayln (http-json-encode
-                           (list->hash-table
-                             `(("event"           . "cluster_router_stopped")
-                               ("requests"        . ,(cdr (assoc 'requests st)))
-                               ("affinity_hits"   . ,(cdr (assoc 'affinity-hits st)))
-                               ("spectral_routes" . ,(cdr (assoc 'spectral-routes st)))
-                               ("sse_streams"     . ,(cdr (assoc 'sse-streams st)))
-                               ("failovers"       . ,(cdr (assoc 'failovers st)))))))
-              (force-output)
-              (exit 0))))))))
+      (event-latch-wait-predicate!
+        (create-event-latch 'idwr-cluster-router-stop)
+        (lambda () (not (= (c-kont-idwr-signal-stop-requested) 0)))
+        #f
+        0.05)
+      (cluster-router-stop! router)
+      (let ((st (cluster-router-stats-alist router)))
+        (displayln (http-json-encode
+                     (list->hash-table
+                       `(("event"           . "cluster_router_stopped")
+                         ("requests"        . ,(cdr (assoc 'requests st)))
+                         ("affinity_hits"   . ,(cdr (assoc 'affinity-hits st)))
+                         ("spectral_routes" . ,(cdr (assoc 'spectral-routes st)))
+                         ("sse_streams"     . ,(cdr (assoc 'sse-streams st)))
+                         ("failovers"       . ,(cdr (assoc 'failovers st)))))))
+        (force-output)
+        (exit 0)))))

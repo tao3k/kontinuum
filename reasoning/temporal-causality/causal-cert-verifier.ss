@@ -22,7 +22,9 @@
         (only-in :clan/poo/type define-type Type. Record Function. Symbol String Bool List Object Exactly element?)
         "causal-ir-kernel.ss"
         "causal-dag-planner.ss"
-        "causal-abduction-loop.ss")
+        "causal-abduction-loop.ss"
+        "./features/declarative-operator/types.ss"
+        "./features/declarative-operator/objects.ss")
 
 (export
   +PCC-INDEPENDENT-ENDORSER-ID+
@@ -463,44 +465,56 @@
     (causal-world-dred-recompute! post-w)
     post-w))
 
-;; Anti-God-Mode Physical Feasibility Budget + Causal Minimality Checker (`Lean 4 Thm 7 & 8`).
+;; Anti-God-Mode Physical Feasibility Budget + Causal Minimality Checker (`Lean 4 Thm 7 & 8`, `REQ-DELC-60`).
+;; Accepts EITHER a domain-agnostic `declarative-operator-schema` OR a `physical-abduction-budget`.
+;; Enforces Universal Rank-3 Immutability over arbitrary `(subject, pred)` and universal resource delta bounds!
 (def (causal-check-abduction-budget-and-minimality (base-world : causal-world)
                                                    (prop : abduced-proposal)
                                                    (target-actions : :list)
                                                    (vt : :fixnum)
-                                                   (budget : physical-abduction-budget)
+                                                   budget
                                                    (egress-cap : :real := 10.0))
-  (let ((reasons '())
-        (hsm-d (let ((p (or (assq 'hsm_quorum (abduced-proposal-resource-deltas prop))
-                            (assq 'hsm-active (abduced-proposal-resource-deltas prop)))))
-                 (if (pair? p) (cdr p) 0)))
-        (egr (abduced-proposal-egress-cost prop))
-        (rf (abduced-proposal-restores-fact prop)))
-    ;; 1. Physical feasibility budget checks (blocks god-mode cheats!)
-    (unless (and (abduced-proposal-preserves-rpo-zero? prop)
-                 (abduced-proposal-preserves-audit-freeze? prop))
-      (set! reasons (cons "abduct-budget-safety-floor-breach" reasons)))
-    (when (> hsm-d (physical-abduction-budget-max-hsm-delta budget))
-      (set! reasons (cons (format "abduct-god-mode-hsm-delta: %a > %a"
-                                  hsm-d (physical-abduction-budget-max-hsm-delta budget))
-                          reasons)))
-    (when (< egr (physical-abduction-budget-min-egress-cost budget))
-      (set! reasons (cons (format "abduct-god-mode-zero-egress: %a < %a"
-                                  egr (physical-abduction-budget-min-egress-cost budget))
-                          reasons)))
-    (when (> egr (physical-abduction-budget-max-egress-cost budget))
-      (set! reasons (cons (format "abduct-egress-over-cap: %a > %a"
-                                  egr (physical-abduction-budget-max-egress-cost budget))
-                          reasons)))
-    (when (and rf (not (physical-abduction-budget-allow-wal-magic? budget))
-               (or (and (eq? (car rf) 'us_east) (eq? (cadr rf) 'wal_intact) (eq? (caddr rf) 'true)
-                        (eq? (causal-world-query-fact base-world 'us_east 'wal_intact vt) 'false))
-                   (and (eq? (car rf) 'us-east) (eq? (cadr rf) 'wal-ok) (eq? (caddr rf) 'true)
-                        (eq? (causal-world-query-fact base-world 'us-east 'wal-ok vt) 'false))))
-      ;; Cannot magically resurrect a rank-3 corrupted WAL without real backup restore!
-      (set! reasons (cons "abduct-god-mode-wal-magic-blocked" reasons)))
+  (let ((reasons
+         (if (declarative-operator-schema? budget)
+           (let-values (((_ok? rs) (schema-check-universal-abduction-budget budget base-world prop vt)))
+             rs)
+           (let ((rs '())
+                 (b (:- budget physical-abduction-budget))
+                 (egr (abduced-proposal-egress-cost prop)))
+             ;; 1. Safety floor preservation
+             (unless (and (abduced-proposal-preserves-rpo-zero? prop)
+                          (abduced-proposal-preserves-audit-freeze? prop))
+               (set! rs (cons "abduct-budget-safety-floor-breach" rs)))
+             ;; 2. Universal per-resource delta upper bound (no undeclared god-mode cheat on any resource!)
+             (for-each
+               (lambda (dp)
+                 (let ((rid (car dp)) (d (cdr dp)))
+                   (cond
+                     ((not (and (real? d) (finite? d)))
+                      (set! rs (cons (format "abduct-non-finite-resource-delta: %a" rid) rs)))
+                     ((> d (physical-abduction-budget-max-hsm-delta b))
+                      (set! rs (cons (format "abduct-god-mode-resource-delta: %a %a > %a"
+                                             rid d (physical-abduction-budget-max-hsm-delta b))
+                                     rs))))))
+               (abduced-proposal-resource-deltas prop))
+             ;; 3. Egress cost envelope
+             (when (< egr (physical-abduction-budget-min-egress-cost b))
+               (set! rs (cons (format "abduct-god-mode-zero-egress: %a < %a"
+                                      egr (physical-abduction-budget-min-egress-cost b))
+                              rs)))
+             (when (> egr (physical-abduction-budget-max-egress-cost b))
+               (set! rs (cons (format "abduct-egress-over-cap: %a > %a"
+                                      egr (physical-abduction-budget-max-egress-cost b))
+                              rs)))
+             ;; 4. Universal Rank-3 Fact Immutability Guard (blocks resurrecting ANY rank-3 fact across ANY domain!)
+             (when (not (physical-abduction-budget-allow-wal-magic? b))
+               (let-values (((r3-ok? r3-reason)
+                             (schema-check-universal-rank3-immutability base-world prop vt '())))
+                 (when (not r3-ok?)
+                   (set! rs (cons r3-reason rs)))))
+             (reverse rs)))))
     (let* ((budget-ok? (null? reasons))
-           ;; 2. Causal minimality check: verify proposal actually unlocks >= 1 previously
+           ;; 5. Causal minimality check: verify proposal actually unlocks >= 1 previously
            ;;    blocked action (strict causal necessity!).
            (minimal?
             (if (not budget-ok?)
@@ -517,7 +531,7 @@
                       (if (> (length post-feas) (length base-feas))
                         #t
                         (begin
-                          (set! reasons (cons "abduct-non-minimal-zero-unlock" reasons))
+                          (set! reasons (append reasons (list "abduct-non-minimal-zero-unlock")))
                           #f)))))))))
       (make-abduction-budget-verdict (and budget-ok? minimal?) budget-ok? minimal? reasons))))
 

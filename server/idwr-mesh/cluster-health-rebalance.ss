@@ -44,7 +44,10 @@
         :tao3k/kontinuum/server/idwr-mesh/controlplane-protocol-base
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
         :tao3k/kontinuum/server/idwr-mesh/state-handoff-protocol
-        :tao3k/kontinuum/server/idwr-mesh/cluster-membership-drain)
+        :tao3k/kontinuum/server/idwr-mesh/cluster-membership-drain
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/event-latch/objects
+                 create-event-latch
+                 event-latch-wait-predicate!))
 
 (def RebalanceStrategyType
   (Union (Exactly "skew-aware-least-loaded")
@@ -333,10 +336,12 @@
                      (let* ((proto (unbox (.@ hr proto-box)))
                             (ms    (max 200 (.ref proto 'watch-interval-ms)))
                             (steps (max 1 (quotient ms 200))))
-                       (let slp ((k 0))
-                         (when (and (< k steps) (unbox (.@ r running-box)))
-                           (thread-sleep! 0.2)
-                           (slp (+ k 1))))
+                       (let ((watch-latch (create-event-latch 'cluster-health-watch)))
+                         (event-latch-wait-predicate!
+                           watch-latch
+                           (lambda () (not (unbox (.@ r running-box))))
+                           (/ (exact->inexact ms) 1000.0)
+                           0.05))
                        (when (unbox (.@ r running-box))
                          (with-exception-catcher (lambda (_e) #f)
                            (lambda () (%run-single-health-sweep! r)))

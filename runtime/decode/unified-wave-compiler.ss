@@ -525,7 +525,7 @@
          fused-inline-recur-snapshot?:  [Bool]
          single-shared-encoder?:        [Bool]
          hoisted-profile-physics?:      [Bool]
-         zero-legacy-shims?:            [Bool]
+         direct-actuator-lowering?:     [Bool]
          runtime-imports-server:        [(Exactly 0)])
        identity: 'decode/unified-wave-compiler-contract
        sealed: #t))
@@ -542,7 +542,7 @@
     (fused-inline-recur-snapshot? . #t)
     (single-shared-encoder? . #t)
     (hoisted-profile-physics? . #t)
-    (zero-legacy-shims? . #t)
+    (direct-actuator-lowering? . #t)
     (runtime-imports-server . 0)))
 
 (.def UnifiedWaveCompilerCoordinator.
@@ -560,5 +560,5 @@
   fused-inline-recur-snapshot?:  #t
   single-shared-encoder?:        #t
   hoisted-profile-physics?:      #t
-  zero-legacy-shims?:            #t
+  direct-actuator-lowering?:     #t
   runtime-imports-server:        0)

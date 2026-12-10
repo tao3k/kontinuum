@@ -100,7 +100,7 @@
       (let ((gov (make-dispatch-residency-governor)))
         (check (dispatch-residency-governor? gov) => #t)
         (check (dispatch-residency-governor? #f) => #f)
-        (check (.@ (.@ gov policy) policy-name) => 'dispatch-residency-zero-legacy-c4)
+        (check (.@ (.@ gov policy) policy-name) => 'dispatch-residency-adaptive-c4)
         ;; Zero-GPU bypass always dominates even under breaker OPEN & critical pressure.
         (check (.call gov classify-mode #t #f 3) => 'zero-gpu-bypass)
         (check (.call gov classify-mode #f #f 0) => 'fail-closed-deny)

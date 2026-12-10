@@ -39,4 +39,5 @@
         oneshot-cell-claim!
         oneshot-cell-promote!
         call-with-control-barrier))
-  features: '(actor-coordination))
+  features: '(actor-coordination
+              event-latch))

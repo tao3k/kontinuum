@@ -61,7 +61,7 @@
 ;;   4. conservative-no-spec-wave (pressure degraded: w_r = 0, contracted prefill, 0 speculative amplification)
 ;;   5. full-adaptive-spec-wave   (healthy headroom: AMX-lattice hardware-paced speculative/prefill wave)
 (.def (WaveHorizonBase. self)
-  policy-family: 'wave-horizon-zero-legacy
+  policy-family: 'wave-horizon-adaptive
   default-vsync-cap-us: +wh-default-vsync-cap-us+
   base-verify-us:       +wh-base-verify-us+
   per-node-us:          +wh-per-node-us+
@@ -70,7 +70,7 @@
   ssm-mib-per-row:      +wh-ssm-mib-per-row+)
 
 (.def (WaveHorizonPolicy. self [WaveHorizonBase.])
-  policy-name: 'wave-horizon-zero-legacy-c4
+  policy-name: 'wave-horizon-adaptive-c4
   mode-precedence:
   '(zero-gpu-causal-bypass
     shadow-zero-copy-reclaim

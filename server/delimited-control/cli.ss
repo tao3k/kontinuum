@@ -25,6 +25,9 @@
 ;;;     /status | /quit          - Live Darwin telemetry / clean Worker OS exit
 
 (import (only-in :clan/poo/object .@)
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/event-latch/objects
+                 create-event-latch
+                 event-latch-wait-since!)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker
         :tao3k/kontinuum/server/idwr-mesh/desktop-session
@@ -574,7 +577,7 @@
         (start-openai-sse-gateway! gw)
         (displayln "KONTINUUM_OPENAI_SSE_READY http://127.0.0.1:" hport " (0 MB GPU Coordinator)")
         (force-output)
-        (let wait () (thread-sleep! 1.0) (wait))
+        (event-latch-wait-since! (create-event-latch 'delimited-cli-serve) 0 #f)
         (finally
           (stop-openai-sse-gateway! gw)
           (session-close! sess)

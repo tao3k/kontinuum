@@ -39,6 +39,8 @@
         :tao3k/kontinuum/server/idwr-mesh/packstore-tenant-auth-policy
         :tao3k/kontinuum/server/idwr-mesh/plas-serving-router
         :tao3k/kontinuum/server/idwr-mesh/standard-serving-protocol
+        :tao3k/kontinuum/server/http-plane/features/route-dispatch/types
+        :tao3k/kontinuum/server/http-plane/features/route-dispatch/objects
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-codec
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-state
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway-exec)
@@ -407,7 +409,15 @@
                                     (http-format-mesh-telemetry-json (mesh-gateway-telemetry-alist gw))
                                     extra-headers: (standard-deprecation-headers rl)))
                                  ((http-rl-match? rl "POST" "/v1/chat/completions")
-                                  (mesh-gateway-handle-chat-route! gw conn rl obj bearer req-dom eff-quota))
+                                  (unified-dispatch-canonical-chat!
+                                    "POST" "/v1/chat/completions" body obj
+                                    (lambda (_valid)
+                                      (mesh-gateway-handle-chat-route! gw conn rl obj bearer req-dom eff-quota))
+                                    (lambda (verdict)
+                                      (http-write-json-response conn
+                                        (%status-line-for-code (route-ingress-verdict-http-status verdict))
+                                        (hash ("error" (route-ingress-verdict-error-code verdict))
+                                              ("message" (route-ingress-verdict-reason verdict)))))))
                                  (else
                                   (let ((emmu-r (mesh-gateway-handle-emmu-route! gw rl obj req-dom)))
                                     (if emmu-r

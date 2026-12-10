@@ -151,24 +151,25 @@
            (dred-ep0 (epistemic-backbone-dred-epoch sp.backbone))
            (trace-r  (make-mcone-trace-recorder-empty))
            (done-b   (make-atomic-fxbox 0))
-           (stat-mu  (make-mutex 'mcone-turn-stats))
+           ;; Zero hot-path `stat-mu` mutexes (`REQ-DELC-61`): all per-turn counters
+           ;; & first-abort latch use wait-free `:std/sync/atomic`!
            (hole-txt (make-vector n-holes ""))
            (hole-tok (make-s32vector n-holes 0))
            (hole-ok  (make-vector n-holes #f))
            (hole-st  (make-vector n-holes 'pending))
-           (abort-reason-b (box #f))
+           (abort-reason-b   (make-atomic-box #f))
            (coalescer-info-b (box (vector 0 0 0)))
-           (skel-toks (mcone-hole-dag-skeleton-tokens dag))
-           (base-wb   (max 0 rq.base-wave-bytes))
-           (hole-toks-sum 0)
-           (bitplane-cert 0)
-           (dred-inv-holes 0)
-           (stale-rej 0)
-           (contract-fails 0)
-           (actor-forks 0)
-           (dram-read 0)
-           (dram-saved (* skel-toks base-wb))
-           (sse-frames 0)
+           (skel-toks        (mcone-hole-dag-skeleton-tokens dag))
+           (base-wb          (max 0 rq.base-wave-bytes))
+           (hole-toks-sum-b  (make-atomic-fxbox 0))
+           (bitplane-cert-b  (make-atomic-fxbox 0))
+           (dred-inv-holes-b (make-atomic-fxbox 0))
+           (stale-rej-b      (make-atomic-fxbox 0))
+           (contract-fails-b (make-atomic-fxbox 0))
+           (actor-forks-b    (make-atomic-fxbox 0))
+           (dram-read-b      (make-atomic-fxbox 0))
+           (dram-saved-b     (make-atomic-fxbox (* skel-toks base-wb)))
+           (sse-frames-b     (make-atomic-fxbox 0))
            (final-status 'ok)
            (final-reason 'stop)
            (out-parts-rev '())
@@ -183,16 +184,14 @@
                  (using (em emitter :- SpanEmitterIface)
                    (em.emit-final! rq.req-id rq.model-name rq.is-chat? fin-reason #f #f)
                    (em.emit-done!))
-                 (with-owned-mutex-wait stat-mu
-                   (set! sse-frames (fx+ sse-frames 1))))))
+                 (atomic-fxbox-fetch-add! sse-frames-b 1 (memory-order relaxed)))))
            (emit-text!
              (lambda ((txt : :string))
                (when (fx> (string-length txt) 0)
                  (using (em emitter :- SpanEmitterIface)
                    (em.emit-delta! rq.req-id rq.model-name rq.is-chat? txt))
-                 (with-owned-mutex-wait stat-mu
-                   (set! sse-frames (fx+ sse-frames 1))
-                   (set! out-parts-rev (cons txt out-parts-rev)))))))
+                 (atomic-fxbox-fetch-add! sse-frames-b 1 (memory-order relaxed))
+                 (set! out-parts-rev (cons txt out-parts-rev))))))
       (atomic-fxbox-fetch-add! sp.active-turns-b 1 (memory-order acquire-release))
       (record-mcone-trace-event! trace-r 'start-turn n-holes dred-ep0 ni?)
       (with-cleanup-fast
@@ -289,11 +288,10 @@
                                               (rvec   (:- (vector-ref wout 0) :vector))
                                               (dbytes (max 0 (:- (vector-ref wout 1) :integer)))
                                               (out-rv (make-vector bn #f)))
-                                         (with-owned-mutex-wait stat-mu
-                                           (set! dram-read (+ dram-read dbytes))
-                                           (when (fx> bn 1)
-                                             ;; Coalescing M holes saves (M - 1) full weight reads!
-                                             (set! dram-saved (+ dram-saved (* (fx- bn 1) base-wb)))))
+                                         (atomic-fxbox-fetch-add! dram-read-b dbytes (memory-order relaxed))
+                                         (when (fx> bn 1)
+                                           ;; Coalescing M holes saves (M - 1) full weight reads!
+                                           (atomic-fxbox-fetch-add! dram-saved-b (* (fx- bn 1) base-wb) (memory-order relaxed)))
                                          (let unpack ((i 0 :- :fixnum))
                                            (when (fx< i bn)
                                              (let* ((sl  (:- (vector-ref slots-vec i) mcone-parked-slot))
@@ -314,8 +312,7 @@
                                                         (bp?  (using (bp bp-orcl :- BitPlaneIntervalOracleIface)
                                                                 (bp.certify-msb-argmax? m1 m2 eb))))
                                                    (when bp?
-                                                     (with-owned-mutex-wait stat-mu
-                                                       (set! bitplane-cert (fx+ bitplane-cert 1))))
+                                                     (atomic-fxbox-fetch-add! bitplane-cert-b 1 (memory-order relaxed)))
                                                    (vector-set! out-rv i
                                                      (make-mcone-wave-hole-result hid 'ok acc ntok ecb dex? bp?)))))
                                              (unpack (fx+ i 1))))
@@ -382,8 +379,7 @@
                                                (vector-set! hole-st cr.hole-id 'committed)
                                                (unless used-gpu?
                                                  (record-mcone-trace-event! trace-r 'resolve-det cr.hole-id cr.token-count #t))
-                                               (with-owned-mutex-wait stat-mu
-                                                 (set! hole-toks-sum (fx+ hole-toks-sum cr.token-count)))
+                                               (atomic-fxbox-fetch-add! hole-toks-sum-b cr.token-count (memory-order relaxed))
                                                #t)))
                                          ;; 5. await-mcone-wave ('one-shot parked linear CAS continuation!)
                                          (lambda ((pr :- mcone-wave-park-effect) (ek :- effect-continuation))
@@ -395,31 +391,27 @@
                                                (invalidate-effect-k! ek)
                                                (let ((rstat (resume-effect-k! ek wres)))
                                                  (when (eq? rstat 'invalidated)
-                                                   (with-owned-mutex-wait stat-mu
-                                                     (set! stale-rej (fx+ stale-rej 1)))))
+                                                   (atomic-fxbox-fetch-add! stale-rej-b 1 (memory-order relaxed))))
                                                (abort-effect-k! ek)
                                                (vector-set! hole-st hid 'invalidated)
-                                               (with-owned-mutex-wait stat-mu
-                                                 (set! dred-inv-holes (fx+ dred-inv-holes 1)))
+                                               (atomic-fxbox-fetch-add! dred-inv-holes-b 1 (memory-order relaxed))
                                                wres)
                                               ((not (eq? (mcone-wave-hole-result-status wres) 'ok))
                                                (abort-effect-k! ek) (vector-set! hole-st hid 'aborted)
                                                (let ((st-sym (mcone-wave-hole-result-status wres)))
-                                                 (with-owned-mutex-wait stat-mu
-                                                   (unless (unbox abort-reason-b) (set-box! abort-reason-b st-sym)))
+                                                 (atomic-box-compare-and-swap! abort-reason-b #f st-sym (memory-order acquire-release))
                                                  (mcone-coalescer-abort-all! coalescer st-sym)
                                                  wres))
                                               (else
                                                (let ((rstat (resume-effect-k! ek wres)))
                                                  (if (mcone-wave-hole-result? rstat) rstat
                                                    (begin (abort-effect-k! ek) (vector-set! hole-st hid 'invalidated)
-                                                     (with-owned-mutex-wait stat-mu
-                                                       (set! stale-rej (fx+ stale-rej 1)) (set! dred-inv-holes (fx+ dred-inv-holes 1)))
+                                                     (atomic-fxbox-fetch-add! stale-rej-b 1 (memory-order relaxed))
+                                                     (atomic-fxbox-fetch-add! dred-inv-holes-b 1 (memory-order relaxed))
                                                      (make-mcone-wave-hole-result hid 'dred-invalidated 0 -1 0 #f #f))))))))
                                          ;; 6. speculate-hole-branch ('multi-shot COW `clone-effect-k!`)
                                          (lambda ((sr :- hole-branch-speculate-effect) k dup)
-                                           (with-owned-mutex-wait stat-mu
-                                             (set! actor-forks (fx+ actor-forks 1)))
+                                           (atomic-fxbox-fetch-add! actor-forks-b 1 (memory-order relaxed))
                                            (when (effect-continuation? dup)
                                              (abort-effect-k! dup))
                                            (let ((win-b (make-atomic-fxbox -1))
@@ -437,11 +429,9 @@
                                          ;; 7. abort-hole-dag ('abort-only, zero capture, fail-closed!)
                                          (lambda ((ar :- hole-dag-abort-effect))
                                            (vector-set! hole-st hid 'aborted)
-                                           (with-owned-mutex-wait stat-mu
-                                             (when (eq? ar.reason 'contract_unsat)
-                                               (set! contract-fails (fx+ contract-fails 1)))
-                                             (unless (unbox abort-reason-b)
-                                               (set-box! abort-reason-b ar.reason)))
+                                           (when (eq? ar.reason 'contract_unsat)
+                                             (atomic-fxbox-fetch-add! contract-fails-b 1 (memory-order relaxed)))
+                                           (atomic-box-compare-and-swap! abort-reason-b #f ar.reason (memory-order acquire-release))
                                            (mcone-coalescer-abort-all! coalescer ar.reason)
                                            ar.reason)
                                          ;; Hole Actor Continuation Body
@@ -528,7 +518,7 @@
                                                    (unless (perform-commit-hole-span!
                                                              (make-hole-commit-span-effect hid final-txt tok-cnt dred-ep0))
                                                      (vector-set! hole-st hid 'invalidated)
-                                                     (with-owned-mutex-wait stat-mu (set! dred-inv-holes (fx+ dred-inv-holes 1))))))))))))))))))))
+                                                     (atomic-fxbox-fetch-add! dred-inv-holes-b 1 (memory-order relaxed)))))))))))))))))))
                 ;; Supervised `:std/actor` zero-orphan nursery spawning all M hole actors concurrently!
                 (with-actor-nursery
                   (lambda (an)
@@ -541,8 +531,7 @@
                               (unwind-protect
                                 (with-catch
                                   (lambda (_e)
-                                    (with-owned-mutex-wait stat-mu
-                                      (unless (unbox abort-reason-b) (set-box! abort-reason-b 'worker_error)))
+                                    (atomic-box-compare-and-swap! abort-reason-b #f 'worker_error (memory-order acquire-release))
                                     (mcone-coalescer-abort-all! coalescer 'worker_error))
                                   (lambda () (run-hole-worker! hs)))
                                 (begin
@@ -559,7 +548,7 @@
                        (ep-ok?  (fx= (epistemic-backbone-dred-epoch sp.backbone) dred-ep0))
                        (live?   (and (not (mcone-hole-supervisor-closed? sup))
                                      (epistemic-backbone-all-engines-safe? sp.backbone)))
-                       (ab-r    (unbox abort-reason-b)))
+                       (ab-r    (atomic-box-ref abort-reason-b (memory-order acquire))))
                   (cond
                    ((and all-ok? ep-ok? live?)
                     ;; Exact Causal-Order Topological Stream into `SpanEmitterIface` (`0 B/op` SSE)!
@@ -573,9 +562,10 @@
                     (set! final-status 'ok)
                     (set! final-reason 'stop)
                     (emit-done-once! 'stop 'merge-close))
-                   ((or (fx> dred-inv-holes 0) (and all-ok? (not ep-ok?)))
+                   ((or (fx> (atomic-fxbox-ref dred-inv-holes-b (memory-order acquire)) 0)
+                        (and all-ok? (not ep-ok?)))
                     (when (and all-ok? (not ep-ok?))
-                      (set! dred-inv-holes (fx+ dred-inv-holes 1)))
+                      (atomic-fxbox-fetch-add! dred-inv-holes-b 1 (memory-order relaxed)))
                     (set! final-status 'dred-invalidated)
                     (set! final-reason 'dred_invalidated)
                     (emit-done-once! 'dred_invalidated 'merge-close))
@@ -590,14 +580,27 @@
                        (c-batch (cdr (assq 'batches-fired cstats)))
                        (max-b   (cdr (assq 'max-batch-size cstats)))
                        (c-stale (cdr (assq 'stale-rejected cstats))))
-                  (set! stale-rej (fxmax stale-rej c-stale))
+                  (let max-lp ()
+                    (let ((cur (atomic-fxbox-ref stale-rej-b (memory-order acquire))))
+                      (when (fx> c-stale cur)
+                        (unless (fx= (atomic-fxbox-compare-and-swap! stale-rej-b cur c-stale (memory-order acquire-release)) cur)
+                          (max-lp)))))
                   (set-box! coalescer-info-b (vector g-waves c-batch max-b)))))))))
       ;; Build final receipt + run Live Executable Quint Trace-Refinement Check!
-      (let* ((cinfo   (let ((v (unbox coalescer-info-b))) (if (vector? v) v (vector 0 0 0))))
-             (g-waves (:- (vector-ref cinfo 0) :fixnum))
-             (c-batch (:- (vector-ref cinfo 1) :fixnum))
-             (max-b   (:- (vector-ref cinfo 2) :fixnum))
-             (tot-tok (fx+ skel-toks hole-toks-sum))
+      (let* ((cinfo          (let ((v (unbox coalescer-info-b))) (if (vector? v) v (vector 0 0 0))))
+             (g-waves        (:- (vector-ref cinfo 0) :fixnum))
+             (c-batch        (:- (vector-ref cinfo 1) :fixnum))
+             (max-b          (:- (vector-ref cinfo 2) :fixnum))
+             (hole-toks-sum  (atomic-fxbox-ref hole-toks-sum-b (memory-order acquire)))
+             (bitplane-cert  (atomic-fxbox-ref bitplane-cert-b (memory-order acquire)))
+             (dred-inv-holes (atomic-fxbox-ref dred-inv-holes-b (memory-order acquire)))
+             (stale-rej      (atomic-fxbox-ref stale-rej-b (memory-order acquire)))
+             (contract-fails (atomic-fxbox-ref contract-fails-b (memory-order acquire)))
+             (actor-forks    (atomic-fxbox-ref actor-forks-b (memory-order acquire)))
+             (dram-read      (atomic-fxbox-ref dram-read-b (memory-order acquire)))
+             (dram-saved     (atomic-fxbox-ref dram-saved-b (memory-order acquire)))
+             (sse-frames     (atomic-fxbox-ref sse-frames-b (memory-order acquire)))
+             (tot-tok        (fx+ skel-toks hole-toks-sum))
              (evts    (mcone-trace-recorder-events trace-r))
              (act-ch  (atomic-fxbox-ref sp.active-holes-b (memory-order acquire)))
              (l-cons? (lease-ledger-conserved-fast? sp.lease-ledger))

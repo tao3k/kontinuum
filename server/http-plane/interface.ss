@@ -4,7 +4,11 @@
 
 (import (only-in :clan/poo/object .def .o)
         "types.ss"
-        (prefix-in "objects.ss" impl.))
+        (prefix-in "objects.ss" impl.)
+        (rename-in "./features/causal-operator/interface.ss"
+                   (Feature CausalOperatorFeature))
+        (rename-in "./features/route-dispatch/interface.ss"
+                   (Feature RouteDispatchFeature)))
 (export HttpPlane)
 
 (.def HttpPlane
@@ -15,4 +19,5 @@
             exports: (.o name: impl.module-name
                          runtime-plane: impl.module-runtime-plane
                          library-roots: impl.library-roots))
-  features: (.o))
+  features: (.o causal-operator: CausalOperatorFeature
+                route-dispatch:  RouteDispatchFeature))

@@ -16,7 +16,9 @@
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
         :tao3k/kontinuum/reasoning/temporal-causality/causal-ir-kernel
-        :tao3k/kontinuum/reasoning/temporal-causality/decision-head)
+        :tao3k/kontinuum/reasoning/temporal-causality/decision-head
+        :tao3k/kontinuum/server/http-plane/features/causal-operator/types
+        :tao3k/kontinuum/server/http-plane/features/causal-operator/objects)
 
 (export
   +cir-default-safety-floor+
@@ -35,6 +37,7 @@
   cir-metal-cache-root-saved
   cir-metal-cache-record-root-hit!
   cir-metal-cache-residual-pcache
+  cir-metal-cache-star-root-pool
   cir-metal-cache-owner-sess
   cir-metal-cache-lifecycle
   cir-metal-cache-active?
@@ -72,7 +75,7 @@
 ;; coherency with exact-once atomic lifecycle and wait-free hit counters.
 (defstruct cir-metal-cache
   (root-slot root-toks root-hits-box root-saved-box
-   residual-pcache lifecycle-box slot-released-box owner-sess)
+   residual-pcache star-root-pool lifecycle-box slot-released-box owner-sess)
   final: #t)
 
 (def (cir-metal-cache-root-hits (mc : cir-metal-cache)) => :fixnum
@@ -99,6 +102,7 @@
     (make-atomic-fxbox 0)
     (make-atomic-fxbox 0)
     (and sess (decision-head-prefix-cache-new sess))
+    (create-star-root-prefix-pool)
     (make-atomic-fxbox +cir-lifecycle-active+)
     (make-atomic-fxbox 0)
     sess))
@@ -210,7 +214,13 @@
               (with-catch void
                 (lambda ()
                   (let ((pool (model-session-gdn-pool eff-sess)))
-                    (gdn-pool-release-slot! pool sid))))))
+                    (gdn-pool-release-slot! pool sid)))))
+            (when (star-root-prefix-pool? (cir-metal-cache-star-root-pool mc))
+              (with-catch void
+                (lambda ()
+                  (star-root-pool-release-all!
+                    (cir-metal-cache-star-root-pool mc)
+                    (and eff-sess (model-session-gdn-pool eff-sess)))))))
           (when (procedure? on-release-hook)
             (with-catch void (lambda () (on-release-hook mc))))
           (atomic-fxbox-fetch-add! %cir-shutdown-cleanups-box 1 'relaxed)

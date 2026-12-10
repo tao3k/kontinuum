@@ -83,7 +83,7 @@
       (let ((gov (make-wave-horizon-governor)))
         (check (wave-horizon-governor? gov) => #t)
         (check (wave-horizon-governor? #f) => #f)
-        (check (.@ (.@ gov policy) policy-name) => 'wave-horizon-zero-legacy-c4)
+        (check (.@ (.@ gov policy) policy-name) => 'wave-horizon-adaptive-c4)
         ;; Tier-0 causal bypass is strictly immune even under breaker OPEN (pressure=3, gpu-admit=#f).
         (check (.call gov classify-mode #t #f #f 3) => 'zero-gpu-causal-bypass)
         (check (.call gov classify-mode #t #f #t 3) => 'zero-gpu-causal-bypass)

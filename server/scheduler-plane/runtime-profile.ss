@@ -13,8 +13,10 @@
 ;;;   for `continuation-vm-spec.ss`, `serve-types.ss`, and `metrics-routes.ss`.
 
 (import :std/sync/atomic
-        (only-in :clan/poo/object .def)
+        (only-in :clan/poo/object .def .@)
         (only-in :clan/poo/mop .defmethod)
+        (only-in :tao3k/kontinuum/runtime/residency/features/execution-residency/platforms
+                 active-execution-platform)
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
@@ -43,6 +45,8 @@
         active-ssm-ring-max-rows
         active-spine-ssm-reserved-slots
         active-kernel-dispatch-rule
+        register-backend-hw-template!
+        register-platform-kernel-rules!
         set-server-gpu-batch-cap!
         server-gpu-batch-cap
         server-runtime-profile-hotswap-count
@@ -182,24 +186,53 @@
     (vector-ref %ssm-state-code->sym-vec m)
     'f32))
 
-;;; Declarative O(1) platform hardware template table backed by `profiles/platforms/`.
-(def %backend-hw-template-table
+;;; Declarative O(1) extensible platform hardware template registry (`REQ-DELC-61`).
+;;; Backends (Metal, CUDA, ROCm, Vulkan, Ascend, CPU-SIMD) register dynamically via
+;;; `register-backend-hw-template!` and `"auto"` resolves from `(active-execution-platform)`.
+(def %backend-hw-template-table-b
   (let ((ht (make-hash-table)))
-    (hash-put! ht "metal" (cons 'apple-metal-live +ref-hw-apple8-m2pro-32gb+))
-    (hash-put! ht "cuda"  (cons 'cuda-live        +ref-hw-cuda-sm89-24gb+))
-    ht))
+    (hash-put! ht "metal"  (cons 'apple-metal-live  +ref-hw-apple8-m2pro-32gb+))
+    (hash-put! ht "cuda"   (cons 'cuda-live         +ref-hw-cuda-sm89-24gb+))
+    (hash-put! ht "rocm"   (cons 'rocm-live         +ref-hw-portable-cpu-32gb+))
+    (hash-put! ht "vulkan" (cons 'vulkan-live       +ref-hw-portable-cpu-32gb+))
+    (hash-put! ht "ascend" (cons 'ascend-live       +ref-hw-portable-cpu-32gb+))
+    (hash-put! ht "cpu"    (cons 'portable-cpu-live +ref-hw-portable-cpu-32gb+))
+    (make-atomic-box ht)))
 
-(def %platform-kernel-rules-table
+(def %platform-kernel-rules-table-b
   (let ((ht (make-hash-table-eq)))
     (hash-put! ht 'apple8-m2pro +apple8-m2pro-q2t-rules+)
     (hash-put! ht 'apple9-m3m4  +apple8-m2pro-q2t-rules+)
     (hash-put! ht 'cuda-sm89    +cuda-sm89-q2t-rules+)
     (hash-put! ht 'cuda-sm90    +cuda-sm90-h100-rules+)
-    ht))
+    (make-atomic-box ht)))
+
+(def (register-backend-hw-template! (bname : :string) (live-id : :symbol) (desc : hardware-profile-desc))
+  (let* ((cur (atomic-box-ref %backend-hw-template-table-b 'acquire))
+         (nxt (make-hash-table)))
+    (hash-for-each (lambda (k v) (hash-put! nxt k v)) cur)
+    (hash-put! nxt bname (cons live-id desc))
+    (atomic-box-set! %backend-hw-template-table-b nxt 'release)
+    (void)))
+
+(def (register-platform-kernel-rules! (target-id : :symbol) (rules : :list))
+  (let* ((cur (atomic-box-ref %platform-kernel-rules-table-b 'acquire))
+         (nxt (make-hash-table-eq)))
+    (hash-for-each (lambda (k v) (hash-put! nxt k v)) cur)
+    (hash-put! nxt target-id rules)
+    (atomic-box-set! %platform-kernel-rules-table-b nxt 'release)
+    (void)))
 
 (def (resolve-platform-kernel-rules (target-id : :symbol)) => :list
-  (or (hash-get %platform-kernel-rules-table target-id)
+  (or (hash-get (atomic-box-ref %platform-kernel-rules-table-b 'acquire) target-id)
       +portable-cpu-rules+))
+
+(def (%resolve-active-backend-name (bname : :string)) => :string
+  (if (or (string=? bname "") (string=? bname "auto"))
+    (let* ((plat (active-execution-platform))
+           (pid  (and plat (.@ plat platform-id))))
+      (if (symbol? pid) (symbol->string pid) "cpu"))
+    bname))
 
 (def (backend-name->hw-desc (bname : :string) (ssm-cap : :fixnum) (ssm-sb : :fixnum))
   => hardware-profile-desc
@@ -208,7 +241,8 @@
                          4096))
          (disk-mib     (fxmax 0 (env-int "KONTINUUM_KV_DISK_MAX_MB" 1024)))
          (ring-mib     (fxmax 64 (env-int "KONTINUUM_SSM_RING_MAX_MB" 512)))
-         (entry        (or (hash-get %backend-hw-template-table bname)
+         (eff-bname    (%resolve-active-backend-name bname))
+         (entry        (or (hash-get (atomic-box-ref %backend-hw-template-table-b 'acquire) eff-bname)
                            (cons 'portable-cpu-live +ref-hw-portable-cpu-32gb+)))
          (live-id      (car entry))
          (base         (cdr entry)))
