@@ -96,22 +96,26 @@
             (admit-fn s r)
             (values #t #f)))))))
 
-;; Unwind-safe idle / micro-coalescing condvar wait under native
-;; `:std/sync/mutex-guard` (`%cv-wait-relock!`). Guarantees `sleeping?` is
-;; always cleared on exit or exception.
-(def (%wait-ingress-condvar! (s : server-state) deadline-opt) => :void
-  (with-unwind-protect
-    (lambda ()
-      (server-ingress-set-sleeping! s #t)
-      (when (and (not (server-ingress-pending? s))
-                 (not (has-scheduler-exclusive? s))
-                 (not (has-scheduler-wave-quantum? s)))
-        (if deadline-opt
-          (%cv-wait-relock! s.q-mutex s.q-cv deadline-opt)
-          (%cv-wait-relock! s.q-mutex s.q-cv))))
-    (lambda ()
-      (server-ingress-set-sleeping! s #f)))
-  (void))
+;; Unwind-safe outside-lock idle / micro-coalescing wait on the 3-state
+;; lock-free `Completion` ingress gate (`server-ingress-wait!`). Zero condvars
+;; and zero `s.q-mutex` held while sleeping.
+(def (%ingress-idle-ready? (s : server-state)) => :boolean
+  (or (server-ingress-pending? s)
+      (pair? s.pending-reqs)
+      (has-scheduler-exclusive? s)
+      (has-scheduler-wave-quantum? s)
+      (fx> (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0)
+      (fx> (atomic-fxbox-ref s.sweep-needed? (memory-order acquire)) 0)
+      (and (server-shutting-down?)
+           (not (has-active-vm-programs? s)))))
+
+(def (%ingress-coalesce-ready? (s : server-state)) => :boolean
+  (or (server-ingress-pending? s)
+      (has-scheduler-exclusive? s)
+      (has-scheduler-wave-quantum? s)
+      (fx> (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0)
+      (fx> (atomic-fxbox-ref s.sweep-needed? (memory-order acquire)) 0)
+      (server-shutting-down?)))
 
 ;; Drains exclusive maintenance tasks and cooperative Continuation-VM quanta
 ;; strictly OUTSIDE `s.q-mutex` (zero unlock-inside-lock gymnastics).
@@ -249,50 +253,65 @@
               (cur-active active)
               (need-outside-drain? #f))
           (scheduler-fastpath-record-mutex! #f)
-          ;; Queue critical section: native owned-mutex wait, micro-coalescing, and unwind-safe waiter sweep.
-          (with-owned-mutex-wait s.q-mutex
-            (drain-server-ingress! s)
-            (when (and (null? cur-active)
-                       (null? s.pending-reqs)
-                       (not (has-scheduler-exclusive? s))
-                       (not (has-scheduler-wave-quantum? s))
-                       (fx= (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0)
-                       (fx= (atomic-fxbox-ref s.sweep-needed? (memory-order acquire)) 0)
-                       (or (not (server-shutting-down?))
-                           (has-active-vm-programs? s)))
+          ;; Phase 1: Drain ingress and check whether idle sleep is needed (outside `s.q-mutex`!).
+          (let ((need-idle-wait? #f))
+            (with-owned-mutex-wait s.q-mutex
+              (drain-server-ingress! s)
+              (when (and (null? cur-active)
+                         (null? s.pending-reqs)
+                         (not (has-scheduler-exclusive? s))
+                         (not (has-scheduler-wave-quantum? s))
+                         (fx= (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0)
+                         (fx= (atomic-fxbox-ref s.sweep-needed? (memory-order acquire)) 0)
+                         (or (not (server-shutting-down?))
+                             (has-active-vm-programs? s)))
+                (set! need-idle-wait? #t)))
+            (when need-idle-wait?
               (set! cur-coal #f)
-              (%wait-ingress-condvar!
+              (server-ingress-wait!
                 s
                 (if (or (server-shutting-down?) (fx> (online-tuner-preempted-count) 0))
                   0.05
-                  #f))
+                  #f)
+                (lambda () (%ingress-idle-ready? s)))
               (set! cur-t0 (now-s))
-              (set! cur-ms (inexact->exact (floor (* cur-t0 1000.0))))
-              (drain-server-ingress! s))
-            ;; Bounded pure-condvar idle-wakeup micro-coalescing (<= 8 ms, zero thread-sleep!)
-            (when (and (not cur-coal)
-                       (null? cur-active)
-                       (pair? s.pending-reqs)
-                       ssm-decoupled?
-                       (not (has-scheduler-exclusive? s))
-                       (not (has-scheduler-wave-quantum? s))
-                       (fx= (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0)
-                       (fx= (atomic-fxbox-ref s.sweep-needed? (memory-order acquire)) 0))
+              (set! cur-ms (inexact->exact (floor (* cur-t0 1000.0))))))
+          ;; Phase 2: Bounded outside-lock micro-coalescing (<= 8 ms, zero condvar, zero thread-sleep!)
+          (let ((do-coalesce? #f))
+            (with-owned-mutex-wait s.q-mutex
+              (drain-server-ingress! s)
+              (when (and (not cur-coal)
+                         (null? cur-active)
+                         (pair? s.pending-reqs)
+                         ssm-decoupled?
+                         (not (has-scheduler-exclusive? s))
+                         (not (has-scheduler-wave-quantum? s))
+                         (fx= (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0)
+                         (fx= (atomic-fxbox-ref s.sweep-needed? (memory-order acquire)) 0))
+                (set! do-coalesce? #t)))
+            (when do-coalesce?
               (set! cur-coal #t)
               (let* ((target (compute-idle-coalesce-target (memory-governor-budget-mb) s.max-batch))
                      (deadline (+ (now-s) 0.008)))
                 (let clp ()
-                  (drain-server-ingress! s)
-                  (let ((rem (compute-idle-coalesce-wait-s
-                               #t 0 (length s.pending-reqs) target
-                               (server-shutting-down?) (- deadline (now-s)))))
-                    (when (and (> rem 0.0)
-                               (not (has-scheduler-exclusive? s))
-                               (not (has-scheduler-wave-quantum? s))
-                               (fx= (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0)
-                               (fx= (atomic-fxbox-ref s.sweep-needed? (memory-order acquire)) 0))
-                      (%wait-ingress-condvar! s rem)
-                      (clp))))))
+                  (let ((pend-n
+                         (:- (with-owned-mutex-wait s.q-mutex
+                               (drain-server-ingress! s)
+                               (length s.pending-reqs))
+                             :fixnum)))
+                    (let ((rem (compute-idle-coalesce-wait-s
+                                 #t 0 pend-n target
+                                 (server-shutting-down?) (- deadline (now-s)))))
+                      (when (and (> rem 0.0)
+                                 (not (has-scheduler-exclusive? s))
+                                 (not (has-scheduler-wave-quantum? s))
+                                 (fx= (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0)
+                                 (fx= (atomic-fxbox-ref s.sweep-needed? (memory-order acquire)) 0))
+                        (server-ingress-wait! s rem (lambda () (%ingress-coalesce-ready? s)))
+                        (clp))))))))
+          ;; Phase 3: Queue critical section: unwind-safe waiter sweep & O(N) pending admission.
+          (with-owned-mutex-wait s.q-mutex
+            (drain-server-ingress! s)
             (let* ((force-clear? (fx> (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0))
                    (sweep-req?   (fx> (atomic-fxbox-ref s.sweep-needed? (memory-order acquire)) 0))
                    (pending-rel s.pending-session-releases)

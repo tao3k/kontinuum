@@ -629,7 +629,7 @@
                  (make-live-fact-store)
                  (create-graph-kv-store)
                  #f
-                 (make-mutex 'kont-q) (make-condition-variable 'kont-q) '()
+                 (make-mutex 'kont-q) #f '()
                  (make-atomic-fxbox 0) (make-atomic-fxbox 1)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)

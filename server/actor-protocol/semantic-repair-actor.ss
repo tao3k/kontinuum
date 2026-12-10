@@ -82,10 +82,8 @@
 
 (def (vm-unregister-active! (st : server-state))
   => :void
-  (using (s st :- server-state)
-    (fx-counter-add! (%sched-aux-queues-active-vm (%get-sched-aux st)) -1)
-    (with-owned-mutex-wait s.q-mutex
-      (%cv-broadcast! s.q-cv)))
+  (fx-counter-add! (%sched-aux-queues-active-vm (%get-sched-aux st)) -1)
+  (server-ingress-notify! st)
   (void))
 
 (def (has-active-vm-programs? (st : server-state))
@@ -154,8 +152,7 @@
       (lfq-enqueue! (%sched-aux-queues-excl-q ax) (cons thunk compl))
       (fx-counter-add! (%sched-aux-queues-excl-cnt ax) 1)
       (atomic-fxbox-set! s.sweep-needed? 1 (memory-order release))
-      (with-owned-mutex-wait s.q-mutex
-        (%cv-signal! s.q-cv))
+      (server-ingress-notify! st)
       (let ((res (completion-wait! compl)))
         (if (eq? (car res) 'ok)
           (cdr res)
@@ -167,8 +164,7 @@
           (ax    (%get-sched-aux st)))
       (lfq-enqueue! (%sched-aux-queues-wave-q ax) (cons thunk compl))
       (fx-counter-add! (%sched-aux-queues-wave-cnt ax) 1)
-      (with-owned-mutex-wait s.q-mutex
-        (%cv-signal! s.q-cv))
+      (server-ingress-notify! st)
       (let ((res (completion-wait! compl)))
         (if (eq? (car res) 'ok)
           (cdr res)

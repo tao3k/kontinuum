@@ -362,7 +362,7 @@
         (with-owned-mutex-wait s.q-mutex
           (set! s.pending-session-releases (append s.pending-session-releases sids))
           (set! s.pending-release-waiters (cons done s.pending-release-waiters))
-          (atomic-fxbox-set! s.sweep-needed? 1 (memory-order release))
-          (%cv-broadcast! s.q-cv))
+          (atomic-fxbox-set! s.sweep-needed? 1 (memory-order release)))
+        (server-ingress-notify! s)
         (completion-wait! done)
         (void)))))

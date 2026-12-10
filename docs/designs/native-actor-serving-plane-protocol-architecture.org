@@ -1,0 +1,114 @@
+#+TITLE: Native Gerbil-SMP Zero-Condvar Serving-Plane Actor Convergence Protocol
+#+STARTUP: overview
+
+- Namespace: Docs.Designs.Server.ServingPlane
+- Feature: NativeActorServingPlaneProtocol
+
+* 1. Architectural Diagnosis & Motivation
+
+After converging `server/actor-protocol/` and `runtime/concurrency/` to zero
+condition variables, an audit of every remaining `make-condition-variable`,
+`%cv-wait-relock*`, `condition-variable-signal!`, and
+`condition-variable-broadcast!` call across all nine serving planes of `server/`
+revealed only three residual condition-variable families, all tied to the same
+request/egress/scheduler signaling boundary:
+
+1. *Per-Request & Multi-Choice Fanout Egress (`r.ev-cv`, `g.mux-cv`)* in
+   `server/scheduler-plane/serve-egress-mailbox.ss`,
+   `server/speculative-plane/spec-prefix-admission.ss`, and
+   `server/epistemic-plane/multi-choice.ss`: allocated five heap `AtomicFxBox`
+   objects per stream and locked `r.ev-mutex` / `g.mux-mu` on every sleep and
+   wakeup broadcast.
+2. *Scheduler Ingress Queue (`s.q-cv`)* in
+   `server/scheduler-plane/serve-ingress-lifecycle.ss`,
+   `server/scheduler-plane/scheduler-ingress-admit.ss`,
+   `server/scheduler-plane/serve-types.ss`,
+   `server/actor-protocol/semantic-repair-actor.ss`,
+   `server/kv-tiering-plane/kv-tiering.ss`,
+   `server/epistemic-plane/multi-choice.ss`,
+   `server/http-plane/kontinuum-serve.ss`, and
+   `server/http-plane/metrics-routes.ss`: held `s.q-mutex` across idle and
+   micro-coalescing condvar waits and forced concurrent HTTP, prefetch, fact,
+   and VM-quantum signalers to acquire `s.q-mutex` just to wake the scheduler.
+3. *Speculative Egress & Parallel Tree Workers* in
+   `server/speculative-plane/spec-egress-broker.ss` and
+   `server/speculative-plane/spec-tree-actors.ss`: spawned generic `spawn/name`
+   threads with boxed `AtomicFxBox` frontier counters and per-branch
+   `actor-call-async` closures instead of native `spawn-actor` eager-`ActorState`
+   threads and zero-thread static `DirectReplyPeer` fan-out/gather.
+
+* 2. Native Gerbil-SMP Convergence Design (`REQ-NASPP-1..6`)
+
+** 2.1 Lock-Free Multi-Waiter Broadcast Egress Completion Gate (`serve-egress-mailbox.ss`)
+
+- Replaces all five heap `AtomicFxBox` fields on `%ev-stream` with 128-byte
+  cache-line-isolated inline MOP atomic slots (`struct-atomic-*` with 16-slot
+  cache-line separation between producer/close words and consumer/wake words).
+- Replaces `r.ev-cv` / `g.mux-cv` / `%cv-wait-relock!` with a lock-free
+  multi-waiter broadcast `Completion` epoch slot (`wake-comp-slot`):
+  - Waiters increment `waiters` (`seq_cst`), install or share the current epoch
+    `Completion` via `seq_cst` CAS (`#f -> comp`), re-check `lfq-try-dequeue!`
+    and `closed-b == 2`, and wait on native `%completion-wait-deadline!`.
+  - Producers and the Dekker 2-phase closer observe `waiters > 0` (`seq_cst`),
+    atomically `struct-atomic-exchange!` `wake-comp-slot` to `#f`, and call
+    `(completion-try-post! prev #t)` to broadcast all waiters on that epoch with
+    zero mutex acquisition.
+  - Zero mutexes are acquired on push, pop, sleep, or wake; `r.ev-mutex` /
+    `g.mux-mu` is touched only once during lazy `%ev-stream` attachment.
+
+** 2.2 Lock-Free Three-State Scheduler Ingress Wake Gate (`serve-ingress-lifecycle.ss`, `scheduler-ingress-admit.ss`)
+
+- Replaces `s.q-cv` and boxed `AtomicFxBox` counters on `%server-ingress` with
+  128-byte isolated inline MOP atomic slots and a lock-free 3-state
+  `wake-comp-slot` (`#f = IDLE | %ingress-wake-pending = WAKE_PENDING | Completion = SLEEPING`).
+- `server-ingress-notify!` performs a read-only `seq_cst` check for
+  `WAKE_PENDING` under busy load (zero RMW cache-line bounce, zero mutex), or
+  atomically exchanges `wake-comp-slot` with `%ingress-wake-pending` and posts
+  any parked `Completion` via `(completion-try-post! prev #t)`.
+- `server-ingress-wait!` executes strictly *outside* `s.q-mutex`: clears
+  `WAKE_PENDING -> #f` (returning immediately if already signaled), arms a
+  native `Completion` via `seq_cst` CAS `#f -> comp`, re-checks all pending
+  ingress/exclusive/quantum/sweep/shutdown predicates, and parks via
+  `%completion-wait-deadline!` with unwind-safe `CAS(comp -> #f)` cleanup.
+- `serve-record-defs.ss` widens `mux-cv`, `ev-cv`, and `q-cv` from `:- :condvar`
+  to `:- :object` so all 25+ positional constructor fixtures remain 100%
+  ABI-compatible while all production constructors pass `#f`, driving
+  `SERVER_CONDVAR_CALLS = 0` across all nine planes of `server/`.
+
+** 2.3 Native `spawn-actor` Egress Broker & Zero-Thread `DirectReplyPeer` Spec-Tree Gather
+
+- `spec-egress-broker.ss` and `spec-tree-actors.ss` use native `spawn-actor`
+  with eager `(actor-local-state)` and hardware-adaptive default worker count
+  (`min(8, max(2, ##current-vm-processor-count))`).
+- `spec-tree-frontier` converts `next-idx` and `committed` to 128-byte isolated
+  inline MOP atomic slots.
+- `build-spec-tree-parallel!` dispatches sibling branches to `LocalActor`
+  workers via `thread-send-fast!` with a static `DirectReplyPeer` callback
+  (`%spec-tree-branch-reply-cb`) settling a single shared 128-byte isolated
+  gather target (`%spec-tree-gather-target`) guarded by an exact-once branch
+  bitmask CAS and one `Completion`.
+
+* 3. Strict Verification Division (Zero Duplicated Proof Obligations)
+
+- *Gate 1 (Lean 4 on `tao3k/lean-poo` `v4.34.0`)*:
+  [[file:../../dev/proofs/lean/NativeActorServingPlaneProtocolSafety.lean][NativeActorServingPlaneProtocolSafety.lean]]
+  proves unbounded 4-tier C3 precedence, `RecordDescription` cold-slot budget
+  framing (`serverCondvarBudget = 0`, `rawMutexBudget = 0`,
+  `cacheLinePadSlots >= 16`), arbitrary-length hot-slot `Patch.frame` &
+  `Obligation.stable`, `SharedCellRefinement` & `ComponentPublication`
+  permanence, unbounded multi-waiter egress broadcast & Dekker close
+  conservation, unbounded 3-state scheduler ingress wake-gate soundness with
+  outside-lock sleep, and unbounded `DirectReplyPeer` spec-tree exact-once
+  gather & topological causality.
+- *Gate 2 (Quint)*:
+  [[file:../../dev/proofs/quint/native_actor_serving_plane_spec.qnt][native_actor_serving_plane_spec.qnt]]
+  explores bounded fine-grained multi-Actor micro-step interleavings across
+  concurrent egress producers/closer/multi-waiters, concurrent scheduler
+  ingress signalers + outside-lock scheduler sleep, and duplicate
+  `DirectReplyPeer` spec-tree reply storms (`4/4` adversarial tests +
+  `2,000 x 50` random simulation traces, `0` violations).
+- *Gate 3 (SysML v2)*:
+  [[file:../../dev/sysml/compiler/structural-context/native-actor-serving-plane-protocol.sysml][native-actor-serving-plane-protocol.sysml]]
+  (`REQ-NASPP-1..6`).
+- *Gate 4 (Pure-Scheme Execution, Zero-Warning Verification & 12-Core SMP Stress)*:
+  [[file:../../t/yanxu/Server/native-actor-serving-plane-protocol-pbt-test.ss][native-actor-serving-plane-protocol-pbt-test.ss]].

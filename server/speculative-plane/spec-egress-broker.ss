@@ -11,7 +11,9 @@
 ;;; zero custom condvars, zero custom SMP broker abstraction).
 ;;; Strictly ZERO `Any` / `:t`, ZERO FFI.
 
-(import :std/sync/atomic
+(import :gerbil/runtime/thread
+        :std/actor/state
+        :std/sync/atomic
         :std/sync/channel
         :std/sync/completion
         :std/sync/concurrent
@@ -187,8 +189,9 @@
            (done-comp (make-completion 'kont-post-egress-done))
            (handle (make-%post-egress-handle ch done-comp)))
       (set! s.post-chan handle)
-      (spawn/name 'kont-post-egress
+      (spawn-actor
         (lambda ()
+          (actor-local-state)
           (unwind-protect
             (let ((scratch (make-u8vector 256 0)))
               (let loop ()
@@ -209,7 +212,10 @@
                             (atomic-fxbox-fetch-add! *post-coalesced* cnt (memory-order relaxed)))
                           (unless (eof-object? mn)
                             (loop))))))))))
-            (completion-post! done-comp #t))))))
+            (completion-post! done-comp #t)))
+        '()
+        'kont-post-egress
+        #f)))
   (void))
 
 ;; Non-blocking enqueue into Gerbil's native `:std/sync/channel`; returns `#f`

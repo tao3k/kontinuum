@@ -128,7 +128,7 @@
    (aborted?            :  AtomicFxBox)
    ;; Multiplexed parent mailbox: `(cons choice-index ev)` from all N choices.
    (mux-mu              :- :mutex)
-   (mux-cv              :- :condvar)
+   (mux-cv              :- :object)
    (mux-queue           :- :list))
   final: #t)
 
@@ -237,7 +237,7 @@
    (fact-inv-count   :- :fixnum)
    ;; Thread-safe event mailbox from scheduler -> HTTP handler actor:
    (ev-mutex         :- :mutex)
-   (ev-cv            :- :condvar)
+   (ev-cv            :- :object)
    (ev-queue         :- :list)
    (ev-closed?       :- :boolean)
    ;; Physical 4-tuple KV isolation scope:
@@ -276,7 +276,7 @@
    (post-chan        :- :object)
    ;; Pending request submission queue:
    (q-mutex          :- :mutex)
-   (q-cv             :- :condvar)
+   (q-cv             :- :object)
    (pending-reqs     :- :list)
    (clear-sessions?  :  AtomicFxBox)
    (req-seq          :  AtomicFxBox)

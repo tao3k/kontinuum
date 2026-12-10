@@ -139,8 +139,8 @@
                           (lambda ((sib :- gen-req))
                             (set! s.pending-reqs (append s.pending-reqs (list sib)))
                             (atomic-fxbox-fetch-add! s.queued-reqs 1 (memory-order relaxed)))
-                          g.siblings)
-                        (%cv-signal! s.q-cv))
+                          g.siblings))
+                      (server-ingress-notify! s)
                       #t))))))))))))
 
 ;; Check all active requests for multi-choice leaders ready to fan out.
@@ -570,7 +570,7 @@
                      n-choices plen req-id siblings #f 0
                      (if can-share? (fx- n-choices 1) 0)
                      (not can-share?) #f (make-atomic-fxbox 0)
-                     (make-mutex 'mc-mux) (make-condition-variable 'mc-mux) '())))
+                     (make-mutex 'mc-mux) #f '())))
           (using (lr leader :- gen-req)
             (set! lr.choice-index 0)
             (set! lr.fanout fg)

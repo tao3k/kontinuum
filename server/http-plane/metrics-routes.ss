@@ -473,6 +473,5 @@
         items)
       (when (pair? applied)
         (clear-lineage-pool!)
-        (with-owned-mutex-wait s.q-mutex
-          (condition-variable-signal! s.q-cv)))
+        (server-ingress-notify! st))
       (reverse applied))))

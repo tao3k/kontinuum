@@ -3,15 +3,19 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: Server.SchedulerPlane
-;;; Feature:   ServeIngressLifecycle
+;;; Feature:   NativeActorServingPlaneProtocol
 ;;;
-;;; Native `:std/sync/atomic` & `:std/sync/mutex-guard` server ingress
-;;; lifecycle, bounded FIFO ingress registry (eliminating unbounded global
-;;; `eq-concurrent-table` leaks and custom `runtime/concurrency/atomic`
-;;; counter wrappers), and fail-closed shutdown admission gate.
-;;; Pure-Scheme, ZERO raw `mutex-lock!`, ZERO custom SMP wrappers, ZERO `Any`/`:t`.
+;;; Zero-condvar server ingress lifecycle, bounded FIFO ingress registry,
+;;; fail-closed shutdown admission gate, and 100% lock-free 3-state
+;;; `Completion`-slot wakeup (`IDLE | WAKE_PENDING | SLEEPING(comp)`) built
+;;; directly on Gerbil-SMP's native `:std/sync/atomic` inline MOP slots
+;;; (`struct-atomic-*`, 128-byte cache-line isolated) and 4-state
+;;; `:std/sync/completion` (`%completion-wait-deadline!`).
+;;; Pure-Scheme, ZERO raw `mutex-lock!`, ZERO condition variables, ZERO `Any`/`:t`.
 
 (import :std/sync/atomic
+        :std/sync/completion
+        :std/sync/concurrent
         :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/concurrency/micro-stream
         :tao3k/kontinuum/server/scheduler-plane/serve-record-defs)
@@ -22,6 +26,8 @@
         server-ingress-pending?
         server-ingress-sleeping?
         server-ingress-set-sleeping!
+        server-ingress-notify!
+        server-ingress-wait!
         server-ingress-stats
         server-ingress-detach!
         server-ingress-configure-max-entries!
@@ -33,13 +39,24 @@
 
 (def +serve-ingress-default-max-entries+ 64)
 
+(def %ingress-wake-pending    '#(kont-ingress-wake-pending))
+(def %ingress-timeout-sentinel '#(kont-ingress-timeout))
+
+;; 128-byte cache-line isolation separates producer/signaler counters from
+;; the scheduler's 3-state `wake-comp-slot` and `sleeping?` indicator.
 (defstruct %server-ingress
-  ((merger       : two-queue-merger)
-   (sleeping?    : AtomicFxBox)
-   (wake-sent    : AtomicFxBox)
-   (wake-skipped : AtomicFxBox)
-   (rejected-sd  : AtomicFxBox))
-  final: #t)
+  ((merger        : two-queue-merger)
+   (wake-sent     :- :fixnum)
+   (wake-skipped  :- :fixnum)
+   (rejected-sd   :- :fixnum)
+   (_p01 : :fixnum) (_p02 : :fixnum) (_p03 : :fixnum) (_p04 : :fixnum)
+   (_p05 : :fixnum) (_p06 : :fixnum) (_p07 : :fixnum) (_p08 : :fixnum)
+   (_p09 : :fixnum) (_p10 : :fixnum) (_p11 : :fixnum) (_p12 : :fixnum)
+   (_p13 : :fixnum) (_p14 : :fixnum) (_p15 : :fixnum) (_p16 : :fixnum)
+   (sleeping?     :- :fixnum)
+   (wake-comp-slot :- :object))
+  final: #t
+  id: tao3k/kontinuum#serve-ingress-state)
 
 (def %server-shutting-down   (make-atomic-fxbox 0))
 (def %server-shutdown-epoch  (make-atomic-fxbox 0))
@@ -48,11 +65,35 @@
 (def %ingress-max-entries    (make-atomic-fxbox +serve-ingress-default-max-entries+))
 
 ;; Bounded FIFO registry mapping `server-state` (eq? identity) -> `%server-ingress`.
-;; Uses amortized-O(1) head/tail FIFO queue under native `:std/sync/mutex-guard`.
+;; Hot-path reads (`%lookup-server-ingress`, `%get-server-ingress`) hit a wait-free
+;; `eq?` `ConcurrentTable` (`%ingress-reg-ct`) with ZERO global mutex contention;
+;; `%ingress-reg-mu` is acquired ONLY on cold first-insert, eviction, or detach.
+(def %ingress-reg-ct   (new-eq-concurrent-table 64))
 (def %ingress-reg-mu   (make-mutex 'serve-ingress-registry))
 (def %ingress-reg-tbl  (make-table test: eq?))
 (def %ingress-fifo-hd  '())
 (def %ingress-fifo-tl  '())
+
+(def (%ig-inc-wake-sent! (ig : %server-ingress)) => :void
+  (let lp ()
+    (let* ((cur  (:- (struct-atomic-ref %server-ingress ig wake-sent relaxed) :fixnum))
+           (prev (:- (struct-atomic-cas! %server-ingress ig wake-sent cur (fx+ cur 1) relaxed) :fixnum)))
+      (unless (fx= prev cur) (lp))))
+  (void))
+
+(def (%ig-inc-wake-skipped! (ig : %server-ingress)) => :void
+  (let lp ()
+    (let* ((cur  (:- (struct-atomic-ref %server-ingress ig wake-skipped relaxed) :fixnum))
+           (prev (:- (struct-atomic-cas! %server-ingress ig wake-skipped cur (fx+ cur 1) relaxed) :fixnum)))
+      (unless (fx= prev cur) (lp))))
+  (void))
+
+(def (%ig-inc-rejected-sd! (ig : %server-ingress)) => :void
+  (let lp ()
+    (let* ((cur  (:- (struct-atomic-ref %server-ingress ig rejected-sd relaxed) :fixnum))
+           (prev (:- (struct-atomic-cas! %server-ingress ig rejected-sd cur (fx+ cur 1) relaxed) :fixnum)))
+      (unless (fx= prev cur) (lp))))
+  (void))
 
 (def (%fifo-push! key) => :void
   (set! %ingress-fifo-tl (cons key %ingress-fifo-tl))
@@ -77,31 +118,102 @@
       (let ((oldest (%fifo-pop-live!)))
         (when oldest
           (table-set! %ingress-reg-tbl oldest)
+          (concurrent-table-delete! %ingress-reg-ct oldest)
           (atomic-fxbox-fetch-add! %ingress-evicted-total 1 (memory-order relaxed))
           (lp)))))
   (void))
 
 (def (%lookup-server-ingress (st : server-state))
-  (with-owned-mutex-wait %ingress-reg-mu
-    (table-ref %ingress-reg-tbl st #f)))
+  (eq-ct-ref %ingress-reg-ct st))
 
 (def (%get-server-ingress (st : server-state)) => %server-ingress
-  (:- (with-owned-mutex-wait %ingress-reg-mu
-        (let ((existing (table-ref %ingress-reg-tbl st #f)))
-          (if (%server-ingress? existing)
-            existing
-            (let* ((cap (fxmax 1 (atomic-fxbox-ref %ingress-max-entries (memory-order acquire))))
-                   (fresh (make-%server-ingress (new-two-queue-merger)
-                                                (make-atomic-fxbox 0)
-                                                (make-atomic-fxbox 0)
-                                                (make-atomic-fxbox 0)
-                                                (make-atomic-fxbox 0))))
-              (when (fx>= (table-length %ingress-reg-tbl) cap)
-                (%evict-to-limit-locked! (fx- cap 1)))
-              (table-set! %ingress-reg-tbl st fresh)
-              (%fifo-push! st)
-              fresh))))
-      %server-ingress))
+  (let ((fast (eq-ct-ref %ingress-reg-ct st)))
+    (if (%server-ingress? fast)
+      (:- fast %server-ingress)
+      (:- (with-owned-mutex-wait %ingress-reg-mu
+            (let ((existing (table-ref %ingress-reg-tbl st #f)))
+              (if (%server-ingress? existing)
+                (begin
+                  (concurrent-table-set! %ingress-reg-ct st existing)
+                  existing)
+                (let* ((cap (fxmax 1 (atomic-fxbox-ref %ingress-max-entries (memory-order acquire))))
+                       (fresh (make-%server-ingress (new-two-queue-merger)
+                                                    0 0 0
+                                                    0 0 0 0 0 0 0 0
+                                                    0 0 0 0 0 0 0 0
+                                                    0 #f)))
+                  (when (fx>= (table-length %ingress-reg-tbl) cap)
+                    (%evict-to-limit-locked! (fx- cap 1)))
+                  (table-set! %ingress-reg-tbl st fresh)
+                  (concurrent-table-set! %ingress-reg-ct st fresh)
+                  (%fifo-push! st)
+                  fresh))))
+          %server-ingress))))
+
+;; 100% lock-free 3-state wake notification (`IDLE | WAKE_PENDING | SLEEPING(comp)`):
+;; - Under busy load where `WAKE_PENDING` is already latched, a single read-only
+;;   `seq_cst` load skips atomic RMW completely (zero cache-line write bounce).
+;; - Otherwise exchanges `wake-comp-slot` to `WAKE_PENDING` (`seq_cst`) and posts
+;;   any parked `Completion` directly via `(completion-try-post! prev #t)`.
+(def (%ingress-notify-raw! (ig : %server-ingress)) => :void
+  (let ((cur (struct-atomic-ref %server-ingress ig wake-comp-slot sequentially-consistent)))
+    (if (eq? cur %ingress-wake-pending)
+      (%ig-inc-wake-skipped! ig)
+      (let ((prev (struct-atomic-swap! %server-ingress ig wake-comp-slot
+                                       %ingress-wake-pending sequentially-consistent)))
+        (if (Completion? prev)
+          (begin
+            (%ig-inc-wake-sent! ig)
+            (completion-try-post! (:- prev Completion) #t))
+          (%ig-inc-wake-skipped! ig)))))
+  (void))
+
+(def (server-ingress-notify! (st : server-state)) => :void
+  (%ingress-notify-raw! (%get-server-ingress st))
+  (void))
+
+;; Single-consumer outside-lock wait on the 3-state `Completion` gate.
+;; Guarantees `s.q-mutex` is NEVER held while sleeping, `sleeping?` is always
+;; cleared on exit or exception, and NO concurrent signaler wake can be lost.
+;; Returns `#t` if woken/ready, `#f` if timed out.
+(def (server-ingress-wait! (st : server-state) deadline-opt (ready?-thunk : :procedure)) => :boolean
+  (using (ig (%get-server-ingress st) :- %server-ingress)
+    ;; Fast check: if WAKE_PENDING was already latched, consume it and return immediately.
+    (if (eq? (struct-atomic-cas! %server-ingress ig wake-comp-slot
+                                 %ingress-wake-pending #f sequentially-consistent)
+             %ingress-wake-pending)
+      #t
+      (let ((comp (make-completion 'kont-ingress-wake)))
+        (struct-atomic-set! %server-ingress ig sleeping? 1 sequentially-consistent)
+        (let ((res
+               (with-unwind-protect
+                 (lambda ()
+                   (let ((prev (struct-atomic-cas! %server-ingress ig wake-comp-slot
+                                                   #f comp sequentially-consistent)))
+                     (cond
+                      ((eq? prev %ingress-wake-pending)
+                       (struct-atomic-cas! %server-ingress ig wake-comp-slot
+                                           %ingress-wake-pending #f sequentially-consistent)
+                       #t)
+                      ((not (eq? prev #f))
+                       ;; Unexpected pre-armed slot: do not park.
+                       #t)
+                      ((ready?-thunk)
+                       (struct-atomic-cas! %server-ingress ig wake-comp-slot
+                                           comp #f sequentially-consistent)
+                       #t)
+                      (else
+                       (let ((dl (if (flonum? deadline-opt)
+                                   (##fl+ (##current-time-point) (:- deadline-opt :flonum))
+                                   #f)))
+                         (not (eq? (%completion-wait-deadline! comp dl %ingress-timeout-sentinel)
+                                   %ingress-timeout-sentinel)))))))
+                 (lambda ()
+                   ;; Cancel our `comp` only if still installed; preserve any concurrent `WAKE_PENDING`!
+                   (struct-atomic-cas! %server-ingress ig wake-comp-slot
+                                       comp #f sequentially-consistent)
+                   (struct-atomic-set! %server-ingress ig sleeping? 0 sequentially-consistent)))))
+          (and res #t))))))
 
 (def (server-ingress-configure-max-entries! (max-entries : :fixnum)) => :fixnum
   (let ((clamped (fxmax 1 max-entries)))
@@ -120,6 +232,7 @@
          (if (table-ref %ingress-reg-tbl st #f)
            (begin
              (table-set! %ingress-reg-tbl st)
+             (concurrent-table-delete! %ingress-reg-ct st)
              #t)
            #f))
        #t))
@@ -132,25 +245,22 @@
   (void))
 
 (def (request-server-shutdown! (st : server-state)) => :void
-  (using (s st :- server-state)
-    (when (fx= (atomic-fxbox-compare-and-swap! %server-shutting-down 0 1
-                                               (memory-order sequentially-consistent))
-               0)
-      (atomic-fxbox-fetch-add! %server-shutdown-epoch 1 (memory-order relaxed))
-      (with-owned-mutex-wait s.q-mutex
-        (%cv-broadcast! s.q-cv))))
+  (when (fx= (atomic-fxbox-compare-and-swap! %server-shutting-down 0 1
+                                             (memory-order sequentially-consistent))
+             0)
+    (atomic-fxbox-fetch-add! %server-shutdown-epoch 1 (memory-order relaxed))
+    (server-ingress-notify! st))
   (void))
 
 (def (server-ingress-set-sleeping! (st : server-state) (sleeping? : :boolean)) => :void
   (using (ig (%get-server-ingress st) :- %server-ingress)
-    (atomic-fxbox-set! ig.sleeping? (if sleeping? 1 0) (memory-order sequentially-consistent)))
+    (struct-atomic-set! %server-ingress ig sleeping? (if sleeping? 1 0) sequentially-consistent))
   (void))
 
 (def (server-ingress-sleeping? (st : server-state)) => :boolean
   (let ((raw (%lookup-server-ingress st)))
     (and (%server-ingress? raw)
-         (fx= (atomic-fxbox-ref (%server-ingress-sleeping? (:- raw %server-ingress))
-                                (memory-order sequentially-consistent))
+         (fx= (:- (struct-atomic-ref %server-ingress (:- raw %server-ingress) sleeping? sequentially-consistent) :fixnum)
               1))))
 
 (def (server-ingress-pending? (st : server-state)) => :boolean
@@ -183,9 +293,9 @@
       '()
       (using (ig (:- raw %server-ingress) :- %server-ingress)
         (append (two-queue-stats ig.merger)
-                `((wake_signals . ,(atomic-fxbox-ref ig.wake-sent (memory-order acquire)))
-                  (wake_skipped_active . ,(atomic-fxbox-ref ig.wake-skipped (memory-order acquire)))
-                  (rejected_shutdown . ,(atomic-fxbox-ref ig.rejected-sd (memory-order acquire)))))))))
+                `((wake_signals . ,(:- (struct-atomic-ref %server-ingress ig wake-sent acquire) :fixnum))
+                  (wake_skipped_active . ,(:- (struct-atomic-ref %server-ingress ig wake-skipped acquire) :fixnum))
+                  (rejected_shutdown . ,(:- (struct-atomic-ref %server-ingress ig rejected-sd acquire) :fixnum))))))))
 
 (def (server-ingress-telemetry-snapshot) => :list
   `((shutting-down . ,(server-shutting-down?))
@@ -197,22 +307,18 @@
 
 ;; Fail-closed shutdown gate: rejects late enqueues once shutdown is active
 ;; without mutating the ingress queue or inflating `s.queued-reqs`.
+;; Zero `s.q-mutex` acquisition on BOTH busy fast-path AND sleeping wakeup!
 (def (enqueue-request! (st : server-state) (req : gen-req) (lane : :symbol := 'peer))
   => :void
   (using (s st :- server-state)
     (using (ig (%get-server-ingress st) :- %server-ingress)
       (if (server-shutting-down?)
         (begin
-          (atomic-fxbox-fetch-add! ig.rejected-sd 1 (memory-order relaxed))
+          (%ig-inc-rejected-sd! ig)
           (atomic-fxbox-fetch-add! %ingress-rejected-sd 1 (memory-order relaxed))
           (void))
         (begin
           (two-queue-enqueue! ig.merger lane req)
           (atomic-fxbox-fetch-add! s.queued-reqs 1 (memory-order sequentially-consistent))
-          (if (fx= (atomic-fxbox-ref ig.sleeping? (memory-order sequentially-consistent)) 1)
-            (begin
-              (atomic-fxbox-fetch-add! ig.wake-sent 1 (memory-order relaxed))
-              (with-owned-mutex-wait s.q-mutex
-                (%cv-signal! s.q-cv)))
-            (atomic-fxbox-fetch-add! ig.wake-skipped 1 (memory-order relaxed)))
+          (%ingress-notify-raw! ig)
           (void))))))

@@ -2,21 +2,27 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Stage XVIII-3 (ADR-0070): True-SMP Trinity (Gerbil `:std/actor` Parallel
-;;; Sibling Branch Builders x SRFI-230 Wait-Free Atomic Tree Frontier CAS x
-;;; SRFI-226 Delimited Algebraic Effect Verification) Depth-Parallel Zero-Clone
-;;; Hybrid-SSM + GQA Speculative Tree Orchestrator (`server/speculative-plane/spec-tree-actors.ss`).
+;;; Namespace: Server.SpeculativePlane
+;;; Feature:   NativeActorServingPlaneProtocol
+;;;
+;;; Native Gerbil-SMP `:std/actor` Parallel Sibling Branch Builders x 128-Byte
+;;; Cache-Line-Isolated Inline MOP Atomics (`struct-atomic-*`) x Zero-Thread
+;;; Static `DirectReplyPeer` Gather x SRFI-226 Delimited Algebraic Effect
+;;; Verification (`server/speculative-plane/spec-tree-actors.ss`).
 ;;;
 ;;; Formal grounding:
-;;;   - Lean 4: `dev/proofs/lean/TreeSpecHybridSsmSafety.lean` (5/5 theorems)
-;;;   - Quint Apalache: `dev/proofs/quint/tree-spec-hybrid-ssm/` (NoError + 5 mutants)
+;;;   - Lean 4: `dev/proofs/lean/NativeActorServingPlaneProtocolSafety.lean`
+;;;   - Quint:  `dev/proofs/quint/native_actor_serving_plane_spec.qnt`
 ;;;
-;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
+;;; Typed AOT hot-path module: ZERO `Any`/`:t`, ZERO `(thread-sleep!`, ZERO condvars.
 
-(import
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :std/sync/atomic
-        :std/sync/completion
+(import :gerbil/runtime/thread
         :std/actor
+        :std/actor/state
+        :std/actor/interaction
+        :std/sync/atomic
+        :std/sync/completion
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/server/continuation-plane/effect-handlers)
 
@@ -27,12 +33,14 @@
         spec-tree-frontier-depths
         spec-tree-frontier-ancestor-mask
         spec-tree-frontier-level-buckets
+        spec-tree-frontier-node-count
         spec-tree-atomic-append!
         spec-tree-finalize!
         spec-tree-extract-winning-path
         spec-tree-verify-frontier!
         spec-tree-telemetry
         proto:/kontinuum-spec-tree
+        spec-tree-default-worker-count
         spawn-spec-tree-actor-pool!
         stop-spec-tree-actor-pool!
         build-spec-tree-parallel!)
@@ -44,18 +52,41 @@
 (def *st-actor-branches-built*    (make-atomic-fxbox 0))
 (def *st-bonus-tokens-vs-linear*  (make-atomic-fxbox 0))
 (def *st-cas-frontier-retries*    (make-atomic-fxbox 0))
+(def *st-direct-reply-gathers*    (make-atomic-fxbox 0))
+(def *st-direct-reply-dup-drops*  (make-atomic-fxbox 0))
 
-;; Wait-free SRFI-230 Speculative Tree Frontier (ZERO mutexes across SMP branch actors!).
+;; Hardware-adaptive default worker count (never hardcoded to a fixed core count).
+(def (spec-tree-default-worker-count) => :fixnum
+  (let ((procs (:- (##current-vm-processor-count) :fixnum)))
+    (fxmin 8 (fxmax 2 procs))))
+
+;; Wait-free 128-byte cache-line-isolated inline MOP Speculative Tree Frontier
+;; (ZERO mutexes, ZERO boxed AtomicFxBox indirection across SMP branch actors!).
 (defstruct spec-tree-frontier
-  ((max-nodes     : :fixnum)
-   (next-idx      : :object)   ;; SRFI-230 atomic-fxbox cursor (starts at 1 after root 0)
-   (committed     : :object)   ;; SRFI-230 atomic-fxbox count of fully initialized nodes
-   (parents       : :vector)   ;; vector[max-nodes] of fixnum (-1 for root, 0..i-1 for child)
-   (tokens        : :vector)   ;; vector[max-nodes] of fixnum
-   (depths        : :vector)   ;; vector[max-nodes] of fixnum
-   (ancestor-mask : :vector)   ;; vector[max-nodes] of exact integer bitmask
-   (level-buckets : :vector))  ;; vector[max-depth+1] of list of node indices
-  final: #t)
+  ((max-nodes     :  :fixnum)
+   (next-idx      :- :fixnum)   ;; inline atomic cursor (starts at 1 after root 0)
+   (_p01 : :fixnum) (_p02 : :fixnum) (_p03 : :fixnum) (_p04 : :fixnum)
+   (_p05 : :fixnum) (_p06 : :fixnum) (_p07 : :fixnum) (_p08 : :fixnum)
+   (_p09 : :fixnum) (_p10 : :fixnum) (_p11 : :fixnum) (_p12 : :fixnum)
+   (_p13 : :fixnum) (_p14 : :fixnum) (_p15 : :fixnum) (_p16 : :fixnum)
+   (committed     :- :fixnum)   ;; inline atomic count of fully initialized nodes
+   (parents       :  :vector)   ;; vector[max-nodes] of fixnum (-1 for root, 0..i-1 for child)
+   (tokens        :  :vector)   ;; vector[max-nodes] of fixnum
+   (depths        :  :vector)   ;; vector[max-nodes] of fixnum
+   (ancestor-mask :  :vector)   ;; vector[max-nodes] of exact integer bitmask
+   (level-buckets :  :vector))  ;; vector[max-depth+1] of list of node indices
+  final: #t
+  id: tao3k/kontinuum#spec-tree-frontier)
+
+(def (spec-tree-frontier-node-count (f : spec-tree-frontier)) => :fixnum
+  (:- (struct-atomic-ref spec-tree-frontier f next-idx acquire) :fixnum))
+
+(def (%frontier-inc-committed! (f : spec-tree-frontier)) => :void
+  (let lp ()
+    (let* ((cur  (:- (struct-atomic-ref spec-tree-frontier f committed acquire) :fixnum))
+           (prev (:- (struct-atomic-cas! spec-tree-frontier f committed cur (fx+ cur 1) acquire-release) :fixnum)))
+      (unless (fx= prev cur) (lp))))
+  (void))
 
 (def (create-spec-tree-frontier (root-tok : :fixnum) (max-nodes : :fixnum := 16)) => spec-tree-frontier
   (let* ((cap (fxmin +spec-tree-max-nodes+ (fxmax 1 max-nodes)))
@@ -68,35 +99,37 @@
     (vector-set! ts 0 root-tok)
     (vector-set! ds 0 0)
     (vector-set! am 0 1)
-    (make-spec-tree-frontier cap (make-atomic-fxbox 1) (make-atomic-fxbox 1) ps ts ds am lb)))
+    (make-spec-tree-frontier cap 1
+                             0 0 0 0 0 0 0 0
+                             0 0 0 0 0 0 0 0
+                             1 ps ts ds am lb)))
 
-;; Wait-free SRFI-230 CAS slot reservation enforcing topological causality `0 <= parent < idx`.
+;; Wait-free inline MOP CAS slot reservation enforcing topological causality `0 <= parent < idx`.
 ;; Multiple SMP Gerbil Actors append sibling branches concurrently with ZERO mutexes!
 (def (spec-tree-atomic-append! (f : spec-tree-frontier) (parent-idx : :fixnum) (tok : :fixnum)) => :fixnum
-  (let ((cap  (spec-tree-frontier-max-nodes f))
-        (nbox (spec-tree-frontier-next-idx f))
-        (ds   (spec-tree-frontier-depths f)))
+  (let ((cap (spec-tree-frontier-max-nodes f))
+        (ds  (spec-tree-frontier-depths f)))
     (if (fx< parent-idx 0)
       -1
       (let lp ()
-        (let ((cur (atomic-fxbox-ref nbox (memory-order acquire))))
+        (let ((cur (:- (struct-atomic-ref spec-tree-frontier f next-idx acquire) :fixnum)))
           (cond
            ((or (fx>= cur cap) (fx>= parent-idx cur)) -1)
            ((fx>= (:- (vector-ref ds parent-idx) :fixnum) +spec-tree-max-depth+) -1)
-           ((fx= (atomic-fxbox-compare-and-swap! nbox cur (fx+ cur 1) (memory-order acquire-release)) cur)
+           ((fx= (:- (struct-atomic-cas! spec-tree-frontier f next-idx cur (fx+ cur 1) acquire-release) :fixnum) cur)
             (let ((new-d (fx+ (:- (vector-ref ds parent-idx) :fixnum) 1)))
               (vector-set! (spec-tree-frontier-parents f) cur parent-idx)
               (vector-set! (spec-tree-frontier-tokens f)  cur tok)
               (vector-set! ds cur new-d)
-              (atomic-fxbox-fetch-add! (spec-tree-frontier-committed f) 1 (memory-order release))
+              (%frontier-inc-committed! f)
               cur))
            (else
             (atomic-fxbox-fetch-add! *st-cas-frontier-retries* 1 (memory-order relaxed))
             (lp))))))))
 
-;; Finalize topological ancestor masks & depth-parallel level buckets (Lean Thms 1 & 2).
+;; Finalize topological ancestor masks & depth-parallel level buckets.
 (def (spec-tree-finalize! (f : spec-tree-frontier)) => :fixnum
-  (let* ((n  (atomic-fxbox-ref (spec-tree-frontier-next-idx f) (memory-order acquire)))
+  (let* ((n  (spec-tree-frontier-node-count f))
          (ps (spec-tree-frontier-parents f))
          (ds (spec-tree-frontier-depths f))
          (am (spec-tree-frontier-ancestor-mask f))
@@ -127,9 +160,9 @@
     (atomic-fxbox-fetch-add! *st-trees-built* 1 (memory-order relaxed))
     max-d))
 
-;; Exact winning-path extraction & strict dominance telemetry vs linear branch 0 (Lean Thm 5).
+;; Exact winning-path extraction & strict dominance telemetry vs linear branch 0.
 (def (spec-tree-extract-winning-path (f : spec-tree-frontier) (target-next : :vector))
-  (let* ((n  (atomic-fxbox-ref (spec-tree-frontier-next-idx f) (memory-order acquire)))
+  (let* ((n  (spec-tree-frontier-node-count f))
          (ps (spec-tree-frontier-parents f))
          (ts (spec-tree-frontier-tokens f))
          ;; 1. Linear branch-0 baseline (always first child)
@@ -168,20 +201,84 @@
   (hash ("trees_built" (atomic-fxbox-ref *st-trees-built* (memory-order acquire)))
         ("actor_branches_built" (atomic-fxbox-ref *st-actor-branches-built* (memory-order acquire)))
         ("bonus_tokens_over_linear" (atomic-fxbox-ref *st-bonus-tokens-vs-linear* (memory-order acquire)))
-        ("cas_frontier_retries" (atomic-fxbox-ref *st-cas-frontier-retries* (memory-order acquire)))))
+        ("cas_frontier_retries" (atomic-fxbox-ref *st-cas-frontier-retries* (memory-order acquire)))
+        ("direct_reply_gathers" (atomic-fxbox-ref *st-direct-reply-gathers* (memory-order acquire)))
+        ("direct_reply_dup_drops" (atomic-fxbox-ref *st-direct-reply-dup-drops* (memory-order acquire)))))
 
-;;; ── Supervised Gerbil `:std/actor` Parallel Sibling Branch Builders ──────
+;;; ── Native Gerbil-SMP `:std/actor` Parallel Sibling Branch Builders ──────
 
 (def proto:/kontinuum-spec-tree "/tao3k/kontinuum/spec-tree/v1")
 
-(def (spawn-spec-tree-actor-pool! (n-workers : :fixnum := 4))
-  (let ((pool (make-vector n-workers)))
+(def (%spec-tree-expiry-epoch-s (timeo : :real)) => :integer
+  (inexact->exact (ceiling (+ (time->seconds (current-time)) (exact->inexact timeo)))))
+
+;; 128-byte cache-line-isolated zero-thread `DirectReplyPeer` gather target.
+;; Uses exact-once fixnum bitmask CAS (`settled-mask`, `branch-count <= 58`) or
+;; per-branch AtomicFxBox vector (`overflow-flags`) + ONE shared `Completion`.
+(defstruct %spec-tree-gather-target
+  ((branch-count   :  :fixnum)
+   (settled-mask   :- :fixnum)
+   (overflow-flags :- :object)
+   (_p01 : :fixnum) (_p02 : :fixnum) (_p03 : :fixnum) (_p04 : :fixnum)
+   (_p05 : :fixnum) (_p06 : :fixnum) (_p07 : :fixnum) (_p08 : :fixnum)
+   (_p09 : :fixnum) (_p10 : :fixnum) (_p11 : :fixnum) (_p12 : :fixnum)
+   (_p13 : :fixnum) (_p14 : :fixnum) (_p15 : :fixnum) (_p16 : :fixnum)
+   (remaining      :- :fixnum)
+   (done-comp      :  Completion))
+  final: #t
+  id: tao3k/kontinuum#spec-tree-gather-target)
+
+(def (%spec-tree-try-claim-branch! (t : %spec-tree-gather-target) (idx : :fixnum)) => :boolean
+  (using (gt t :- %spec-tree-gather-target)
+    (cond
+     ((or (fx< idx 0) (fx>= idx gt.branch-count)) #f)
+     ((not gt.overflow-flags)
+      (let ((bit (fxarithmetic-shift-left 1 idx)))
+        (let lp ()
+          (let ((cur (:- (struct-atomic-ref %spec-tree-gather-target gt settled-mask acquire) :fixnum)))
+            (if (not (fx= (fxand cur bit) 0))
+              #f
+              (let ((prev (:- (struct-atomic-cas! %spec-tree-gather-target gt settled-mask
+                                                  cur (fxior cur bit) acquire-release) :fixnum)))
+                (if (fx= prev cur) #t (lp))))))))
+     (else
+      (let ((flag (:- (vector-ref (:- gt.overflow-flags :vector) idx) AtomicFxBox)))
+        (fx= (atomic-fxbox-compare-and-swap! flag 0 1 (memory-order sequentially-consistent)) 0))))))
+
+(def (%spec-tree-dec-remaining! (t : %spec-tree-gather-target)) => :fixnum
+  (let lp ()
+    (let* ((cur  (:- (struct-atomic-ref %spec-tree-gather-target t remaining sequentially-consistent) :fixnum))
+           (next (fx- cur 1))
+           (prev (:- (struct-atomic-cas! %spec-tree-gather-target t remaining cur next sequentially-consistent) :fixnum)))
+      (if (fx= prev cur) next (lp)))))
+
+;; Static zero-allocation `DirectReplyPeer` callback invoked directly inside
+;; the replying `LocalActor` worker's `send-reply!` (ZERO caller threads,
+;; ZERO per-branch closures, ZERO caller mailbox wakeups until last branch!).
+(def (%spec-tree-branch-reply-cb target (seqno : :fixnum) _msg)
+  (let ((gt (:- target %spec-tree-gather-target)))
+    (if (%spec-tree-try-claim-branch! gt seqno)
+      (when (fx= (%spec-tree-dec-remaining! gt) 0)
+        (completion-try-post! (%spec-tree-gather-target-done-comp gt) #t))
+      (atomic-fxbox-fetch-add! *st-direct-reply-dup-drops* 1 (memory-order relaxed))))
+  (void))
+
+(def (%spec-tree-local-actor-alive? (pr : LocalActor)) => :boolean
+  (let ((st (thread-state (LocalActor-thread pr))))
+    (not (or (thread-state-normally-terminated? st)
+             (thread-state-abnormally-terminated? st)))))
+
+(def (spawn-spec-tree-actor-pool! (n-workers : :fixnum := (spec-tree-default-worker-count)))
+  (let* ((nw (fxmax 1 n-workers))
+         (pool (make-vector nw)))
     (let lp ((i 0))
-      (when (fx< i n-workers)
+      (when (fx< i nw)
         (let* ((ready (make-completion 'spec-tree-worker-ready))
+               (aname (string->symbol (string-append "kont-spec-tree-worker-" (number->string i))))
                (th
-                (spawn/name (string->symbol (string-append "kont-spec-tree-worker-" (number->string i)))
+                (spawn-actor
                   (lambda ()
+                    (actor-local-state)
                     (completion-try-post! ready #t)
                     (let wlp ()
                       (<- protocol: proto:/kontinuum-spec-tree
@@ -199,7 +296,10 @@
                                    (blp nid (cdr xs) (fx+ added 1))))))
                            (wlp))
                           ('stop
-                           (--> 'stopped))))))))
+                           (--> 'stopped)))))
+                  '()
+                  aname
+                  #f)))
           (completion-wait! ready)
           (vector-set! pool i (LocalActor th)))
         (lp (fx+ i 1))))
@@ -214,35 +314,72 @@
         (lp (fx+ i 1))))))
 
 ;; Fan out `K` sibling speculative branches in parallel across the True-SMP Actor Pool
-;; into ONE lock-free SRFI-230 frontier, then finalize & emit SRFI-226 algebraic effect!
+;; into ONE 128B-isolated inline-atomic frontier using zero-thread static `DirectReplyPeer`
+;; callbacks + `thread-send-fast!`, then finalize & emit SRFI-226 algebraic effect!
 (def (build-spec-tree-parallel! (pool : :vector) (root-tok : :fixnum)
                                 (branches : :list) (max-nodes : :fixnum := 16))
-  (let* ((f (create-spec-tree-frontier root-tok max-nodes))
+  (let* ((f  (create-spec-tree-frontier root-tok max-nodes))
          (nw (vector-length pool))
-         (comps
-          (let lp ((bs branches) (i 0) (acc '()))
-            (if (null? bs)
-              (reverse acc)
-              (let ((peer (:- (vector-ref pool (fxremainder i nw)) Peer)))
-                (lp (cdr bs) (fx+ i 1)
-                    (cons (actor-call-async peer ['append-branch f 0 (car bs)]
-                                            proto:/kontinuum-spec-tree timeout: 5.0)
-                          acc)))))))
-    (for-each completion-wait! comps)
+         (k  (length branches)))
+    (when (fx> k 0)
+      (let* ((done-comp (make-completion 'spec-tree-gather-done))
+             (ovf (if (fx> k 58)
+                    (let ((v (make-vector k)))
+                      (let ilp ((j 0))
+                        (when (fx< j k)
+                          (vector-set! v j (make-atomic-fxbox 0))
+                          (ilp (fx+ j 1))))
+                      v)
+                    #f))
+             (target (make-%spec-tree-gather-target k 0 ovf
+                                                    0 0 0 0 0 0 0 0
+                                                    0 0 0 0 0 0 0 0
+                                                    k done-comp))
+             (exp-s  (%spec-tree-expiry-epoch-s 5.0))
+             (fallback-comps '()))
+        (let lp ((bs branches) (i 0))
+          (when (pair? bs)
+            (let ((peer (vector-ref pool (fxremainder i nw))))
+              (cond
+               ((LocalActor? peer)
+                (let ((la (:- peer LocalActor)))
+                  (if (%spec-tree-local-actor-alive? la)
+                    (let* ((rp  (DirectReplyPeer %spec-tree-branch-reply-cb target proto:/kontinuum-spec-tree i))
+                           (env (Envelope source: rp
+                                          dest: la
+                                          message: ['append-branch f 0 (car bs)]
+                                          protocol: proto:/kontinuum-spec-tree
+                                          options: (Options expire: exp-s
+                                                            continue: (ReplyOption seqno: i)))))
+                      (thread-send-fast! (LocalActor-thread la) env))
+                    (%spec-tree-branch-reply-cb target i 0))))
+               (else
+                ;; Remote Peer fallback: settle the same exact-once gather slot on completion.
+                (let ((c (actor-call-async (:- peer Peer) ['append-branch f 0 (car bs)]
+                                           proto:/kontinuum-spec-tree timeout: 5.0)))
+                  (set! fallback-comps (cons (cons i c) fallback-comps)))))
+              (lp (cdr bs) (fx+ i 1)))))
+        (for-each
+          (lambda (ic)
+            (completion-wait! (cdr ic))
+            (%spec-tree-branch-reply-cb target (car ic) 0))
+          fallback-comps)
+        (completion-wait! done-comp)
+        (atomic-fxbox-fetch-add! *st-direct-reply-gathers* 1 (memory-order relaxed))))
     (let ((max-d (spec-tree-finalize! f)))
       (try-perform! 'spec-tree-ready
-                    (cons (atomic-fxbox-ref (spec-tree-frontier-next-idx f) (memory-order acquire)) max-d)
+                    (cons (spec-tree-frontier-node-count f) max-d)
                     (lambda () #f))
       (values f max-d))))
 
-;; Stage XIX-1B: Execute live C11/Metal Zero-Clone Depth-Parallel Parent-Indexed
-;; Spec-Tree Verification directly from an SRFI-230 `spec-tree-frontier`.
+;; Execute live C11/Metal Zero-Clone Depth-Parallel Parent-Indexed
+;; Spec-Tree Verification directly from an inline-atomic `spec-tree-frontier`.
 ;; Returns `(values n-accepted win-node lin-branch0-acc)` and records live telemetry.
 (def (spec-tree-verify-frontier! eng bc seq (cur-pos : :fixnum)
                                  (f : spec-tree-frontier)
                                  (det : :fixnum)
                                  out-acc-s32)
-  (let* ((n (atomic-fxbox-ref (spec-tree-frontier-next-idx f) (memory-order acquire)))
+  (let* ((n (spec-tree-frontier-node-count f))
          (ts (spec-tree-frontier-tokens f))
          (ps (spec-tree-frontier-parents f))
          (tok-s32 (make-s32vector n 0))

@@ -352,7 +352,7 @@
                   (now-s) 0.0 tok-ms 0.0 0.0 0.0 0.0 0.0 0 0.0 0.0 0.0 0
                   #f #f 'keep 0 0 0 '() 0 '() 0 '() #t #f 0.0 0.0 0.0 0.0 0.0 0 0 0
                   '() 0 (make-atomic-fxbox 0) (make-mutex 'req-finv) '() 0
-                  (make-mutex 'req-ev) (make-condition-variable 'req-ev) '() #f
+                  (make-mutex 'req-ev) #f '() #f
                   gov ""
                   0 #f #f
                   (and (string? parent-sid) (fx> (string-length parent-sid) 0) parent-sid))))

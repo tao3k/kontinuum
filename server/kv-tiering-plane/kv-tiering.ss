@@ -68,9 +68,7 @@
       (atomic-fxbox-fetch-add! *kv-pending-hints* 1 (memory-order sequentially-consistent))
       (atomic-fxbox-fetch-add! *kv-pf-hint-count* 1 (memory-order relaxed))
       (when (server-ingress-sleeping? st)
-        (using (s st :- server-state)
-          (with-owned-mutex-wait s.q-mutex
-            (condition-variable-signal! s.q-cv))))))
+        (server-ingress-notify! st))))
   (void))
 
 (def (reset-kv-tiering-stats!)

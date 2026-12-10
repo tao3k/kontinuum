@@ -3,19 +3,24 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: Server.SchedulerPlane
-;;; Feature:   ServeEgressMailbox
+;;; Feature:   NativeActorServingPlaneProtocol
 ;;;
-;;; Native `:std/sync/atomic` & `:std/sync/mutex-guard` lock-free egress
-;;; mailbox for per-request and multi-choice fan-out streams:
-;;; - Multi-waiter sequentially-consistent atomic waiter counter with
-;;;   `with-unwind-protect` decrement (eliminates binary sleep-flag lost wakes).
-;;; - Three-state atomic close gate (0=open, 1=closing, 2=closed) with
-;;;   exact-once 0->1 CAS and post-close push rejection.
-;;; - Per-request exact-once 0->1 CAS resource-reclaim ownership fence
-;;;   co-located on the lazy stream record (zero global table leak).
-;;; Pure-Scheme, ZERO raw `mutex-lock!`, ZERO custom SMP wrappers, ZERO `Any`/`:t`.
+;;; Zero-condvar, lock-free multi-waiter broadcast egress mailbox for
+;;; per-request and multi-choice fan-out streams built directly on Gerbil-SMP's
+;;; native `:std/sync/atomic` inline MOP `struct-atomic-*` slots (128-byte
+;;; cache-line isolated) and 4-state lock-free `:std/sync/completion`
+;;; (`%completion-wait-deadline!`):
+;;; - Multi-waiter sequentially-consistent inline atomic waiter counter with
+;;;   `with-unwind-protect` decrement and shared epoch `Completion` broadcast
+;;;   (zero mutex acquisitions on push, pop, sleep, or wake; zero condvars).
+;;; - Three-state inline atomic close gate (0=open, 1=closing, 2=closed) with
+;;;   exact-once 0->1 CAS, Dekker `active-pushes` drain, and post-close reject.
+;;; - Per-request exact-once 0->1 inline atomic CAS resource-reclaim ownership
+;;;   fence co-located on `%ev-stream` (zero global table leak).
+;;; Pure-Scheme, ZERO raw `mutex-lock!`, ZERO condition variables, ZERO `Any`/`:t`.
 
 (import :std/sync/atomic
+        :std/sync/completion
         :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/concurrency/micro-stream
         :tao3k/kontinuum/server/scheduler-plane/serve-record-defs)
@@ -35,18 +40,28 @@
         req-reclaimed?
         req-egress-telemetry-snapshot)
 
-;; Three-state atomic close word:
+(def %egress-timeout-sentinel '#(kont-egress-timeout))
+
+;; Three-state inline atomic close word:
 ;;   0 = open
-;;   1 = closing (exact-once terminal 'done won CAS and is being enqueued)
+;;   1 = closing (exact-once terminal 'done won CAS and is draining active-pushes)
 ;;   2 = closed  (terminal 'done published into LFQueue; consumers may drain to #f)
+;; 128-byte cache-line isolation (16 pad slots) separates producer/close hot
+;; words from consumer/waiter/wake-comp hot words on Apple Silicon M-series.
 (defstruct %ev-stream
   (q
-   (closed-b            : AtomicFxBox)
-   (waiters             : AtomicFxBox)
-   (reclaim-claimed     : AtomicFxBox)
-   (dropped-after-close : AtomicFxBox)
-   (active-pushes       : AtomicFxBox))
-  final: #t)
+   (closed-b            :- :fixnum)
+   (active-pushes       :- :fixnum)
+   (dropped-after-close :- :fixnum)
+   (reclaim-claimed     :- :fixnum)
+   (_p01 : :fixnum) (_p02 : :fixnum) (_p03 : :fixnum) (_p04 : :fixnum)
+   (_p05 : :fixnum) (_p06 : :fixnum) (_p07 : :fixnum) (_p08 : :fixnum)
+   (_p09 : :fixnum) (_p10 : :fixnum) (_p11 : :fixnum) (_p12 : :fixnum)
+   (_p13 : :fixnum) (_p14 : :fixnum) (_p15 : :fixnum) (_p16 : :fixnum)
+   (waiters             :- :fixnum)
+   (wake-comp-slot      :- :object))
+  final: #t
+  id: tao3k/kontinuum#serve-ev-stream)
 
 (def %egress-enqueued      (make-atomic-fxbox 0))
 (def %egress-wake-sent     (make-atomic-fxbox 0))
@@ -58,11 +73,30 @@
 
 (def (%new-ev-stream) => %ev-stream
   (make-%ev-stream (new-lf-queue)
-                   (make-atomic-fxbox 0)
-                   (make-atomic-fxbox 0)
-                   (make-atomic-fxbox 0)
-                   (make-atomic-fxbox 0)
-                   (make-atomic-fxbox 0)))
+                   0 0 0 0
+                   0 0 0 0 0 0 0 0
+                   0 0 0 0 0 0 0 0
+                   0 #f))
+
+;; Inline MOP atomic fixnum fetch-add helpers (`seq_cst` for Dekker sync, `relaxed` for counters).
+(def (%ev-add-active-pushes! (st : %ev-stream) (delta : :fixnum)) => :fixnum
+  (let lp ()
+    (let* ((cur  (:- (struct-atomic-ref %ev-stream st active-pushes sequentially-consistent) :fixnum))
+           (prev (:- (struct-atomic-cas! %ev-stream st active-pushes cur (fx+ cur delta) sequentially-consistent) :fixnum)))
+      (if (fx= prev cur) cur (lp)))))
+
+(def (%ev-add-waiters! (st : %ev-stream) (delta : :fixnum)) => :fixnum
+  (let lp ()
+    (let* ((cur  (:- (struct-atomic-ref %ev-stream st waiters sequentially-consistent) :fixnum))
+           (prev (:- (struct-atomic-cas! %ev-stream st waiters cur (fx+ cur delta) sequentially-consistent) :fixnum)))
+      (if (fx= prev cur) cur (lp)))))
+
+(def (%ev-inc-dropped! (st : %ev-stream)) => :void
+  (let lp ()
+    (let* ((cur  (:- (struct-atomic-ref %ev-stream st dropped-after-close relaxed) :fixnum))
+           (prev (:- (struct-atomic-cas! %ev-stream st dropped-after-close cur (fx+ cur 1) relaxed) :fixnum)))
+      (unless (fx= prev cur) (lp))))
+  (void))
 
 (def (%ensure-req-ev-stream! (r : gen-req)) => %ev-stream
   (let ((q r.ev-queue))
@@ -90,28 +124,48 @@
                   fresh))))
           %ev-stream))))
 
-(def (%ev-stream-notify-waiters! (st : %ev-stream) (mu : :mutex) (cv : :condvar)) => :void
-  (if (fx> (atomic-fxbox-ref st.waiters (memory-order sequentially-consistent)) 0)
-    (begin
-      (atomic-fxbox-fetch-add! %egress-wake-sent 1 (memory-order relaxed))
-      (with-owned-mutex-wait mu
-        (%cv-broadcast! cv)))
+;; Zero-mutex, zero-condvar multi-waiter epoch broadcast via native 4-state `Completion`.
+;; Dekker `seq_cst` ordering with waiter registration guarantees every parked waiter
+;; observes either the enqueued item / `closed-b == 2` or a posted `Completion`.
+(def (%ev-stream-notify-waiters! (st : %ev-stream)) => :void
+  (if (fx> (:- (struct-atomic-ref %ev-stream st waiters sequentially-consistent) :fixnum) 0)
+    (let ((prev (struct-atomic-swap! %ev-stream st wake-comp-slot #f sequentially-consistent)))
+      (when (Completion? prev)
+        (atomic-fxbox-fetch-add! %egress-wake-sent 1 (memory-order relaxed))
+        (completion-try-post! (:- prev Completion) #t)))
     (atomic-fxbox-fetch-add! %egress-wake-skip 1 (memory-order relaxed)))
   (void))
 
-;; RT-133: Linearizable Dekker 2-phase close protocol via `active-pushes`.
+;; Lock-free multi-waiter epoch join/install: piggybacks onto any already-armed
+;; `Completion` for the current epoch so a single producer broadcast wakes ALL waiters.
+(def (%ev-stream-arm-or-join-comp! (st : %ev-stream)) => Completion
+  (let ((cur (struct-atomic-ref %ev-stream st wake-comp-slot sequentially-consistent)))
+    (if (Completion? cur)
+      (:- cur Completion)
+      (let* ((cand (make-completion 'kont-egress-wake))
+             (prev (struct-atomic-cas! %ev-stream st wake-comp-slot #f cand sequentially-consistent)))
+        (if (Completion? prev)
+          (:- prev Completion)
+          cand)))))
+
+(def (%ev-wait-comp! (comp : Completion) (timeout-s :? :flonum)) => :boolean
+  (let ((dl (if (flonum? timeout-s)
+              (##fl+ (##current-time-point) (:- timeout-s :flonum))
+              #f)))
+    (not (eq? (%completion-wait-deadline! comp dl %egress-timeout-sentinel)
+              %egress-timeout-sentinel))))
+
+;; Linearizable Dekker 2-phase close protocol via inline `active-pushes`.
 ;; Guarantees ZERO non-terminal ghost items enqueued after terminal `'done`
 ;; and unwind-safe `closing (1) -> closed (2)` completion so consumers never deadlock.
 ;; Returns #t if enqueued, #f if rejected because the stream is already closing/closed.
-(def (%ev-stream-push! (st : %ev-stream) (mu : :mutex) (cv : :condvar)
-                       item (close? : :boolean))
-  => :boolean
+(def (%ev-stream-push! (st : %ev-stream) item (close? : :boolean)) => :boolean
   (if close?
-    (if (fx= (atomic-fxbox-compare-and-swap! st.closed-b 0 1 (memory-order sequentially-consistent)) 0)
+    (if (fx= (:- (struct-atomic-cas! %ev-stream st closed-b 0 1 sequentially-consistent) :fixnum) 0)
       (unwind-protect
         (begin
           (let drain-lp ()
-            (when (fx> (atomic-fxbox-ref st.active-pushes (memory-order sequentially-consistent)) 0)
+            (when (fx> (:- (struct-atomic-ref %ev-stream st active-pushes sequentially-consistent) :fixnum) 0)
               (thread-yield!)
               (drain-lp)))
           (lfq-enqueue! st.q item)
@@ -119,26 +173,26 @@
           (atomic-fxbox-fetch-add! %egress-closed-total 1 (memory-order relaxed))
           #t)
         (begin
-          (atomic-fxbox-set! st.closed-b 2 (memory-order sequentially-consistent))
-          (%ev-stream-notify-waiters! st mu cv)))
+          (struct-atomic-set! %ev-stream st closed-b 2 sequentially-consistent)
+          (%ev-stream-notify-waiters! st)))
       (begin
-        (atomic-fxbox-fetch-add! st.dropped-after-close 1 (memory-order relaxed))
+        (%ev-inc-dropped! st)
         (atomic-fxbox-fetch-add! %egress-dropped-late 1 (memory-order relaxed))
         #f))
     (begin
-      (atomic-fxbox-fetch-add! st.active-pushes 1 (memory-order sequentially-consistent))
+      (%ev-add-active-pushes! st 1)
       (unwind-protect
-        (if (fx> (atomic-fxbox-ref st.closed-b (memory-order sequentially-consistent)) 0)
+        (if (fx> (:- (struct-atomic-ref %ev-stream st closed-b sequentially-consistent) :fixnum) 0)
           (begin
-            (atomic-fxbox-fetch-add! st.dropped-after-close 1 (memory-order relaxed))
+            (%ev-inc-dropped! st)
             (atomic-fxbox-fetch-add! %egress-dropped-late 1 (memory-order relaxed))
             #f)
           (begin
             (lfq-enqueue! st.q item)
             (atomic-fxbox-fetch-add! %egress-enqueued 1 (memory-order sequentially-consistent))
-            (%ev-stream-notify-waiters! st mu cv)
+            (%ev-stream-notify-waiters! st)
             #t))
-        (atomic-fxbox-fetch-add! st.active-pushes -1 (memory-order sequentially-consistent))))))
+        (%ev-add-active-pushes! st -1)))))
 
 (def (req-egress-stats) => :list
   `((events_enqueued . ,(atomic-fxbox-ref %egress-enqueued (memory-order acquire)))
@@ -160,31 +214,26 @@
   (using (r req :- gen-req)
     (let ((q r.ev-queue))
       (if (and (pair? q) (%ev-stream? (car q)))
-        (fx> (atomic-fxbox-ref (%ev-stream-closed-b (:- (car q) %ev-stream))
-                               (memory-order acquire))
-             0)
+        (fx> (:- (struct-atomic-ref %ev-stream (:- (car q) %ev-stream) closed-b acquire) :fixnum) 0)
         r.ev-closed?))))
 
 (def (req-egress-waiter-count (req : gen-req)) => :fixnum
   (using (r req :- gen-req)
     (let ((q r.ev-queue))
       (if (and (pair? q) (%ev-stream? (car q)))
-        (atomic-fxbox-ref (%ev-stream-waiters (:- (car q) %ev-stream))
-                          (memory-order acquire))
+        (:- (struct-atomic-ref %ev-stream (:- (car q) %ev-stream) waiters acquire) :fixnum)
         0))))
 
 (def (req-egress-dropped-after-close (req : gen-req)) => :fixnum
   (using (r req :- gen-req)
     (let ((q r.ev-queue))
       (if (and (pair? q) (%ev-stream? (car q)))
-        (atomic-fxbox-ref (%ev-stream-dropped-after-close (:- (car q) %ev-stream))
-                          (memory-order acquire))
+        (:- (struct-atomic-ref %ev-stream (:- (car q) %ev-stream) dropped-after-close acquire) :fixnum)
         0))))
 
 (def (fanout-push-event! (fg : fanout-group) (choice-idx : :fixnum) (ev : :pair)) => :void
   (using (g fg :- fanout-group)
-    (%ev-stream-push! (%ensure-fanout-ev-stream! g) g.mux-mu g.mux-cv
-                      (cons choice-idx ev) #f)
+    (%ev-stream-push! (%ensure-fanout-ev-stream! g) (cons choice-idx ev) #f)
     (void)))
 
 (def (fanout-pop-event-timeout! (fg : fanout-group) (timeout-s : :flonum)) => :pair
@@ -193,20 +242,27 @@
       (let-values (((ok? item) (lfq-try-dequeue! st.q)))
         (if ok?
           (:- item :pair)
-          (:- (with-owned-mutex-wait g.mux-mu
-                (atomic-fxbox-fetch-add! st.waiters 1 (memory-order sequentially-consistent))
-                (with-unwind-protect
+          (let ((dl (##fl+ (##current-time-point) timeout-s)))
+            (%ev-add-waiters! st 1)
+            (:- (with-unwind-protect
                   (lambda ()
-                    (let-values (((ok2? it2) (lfq-try-dequeue! st.q)))
-                      (if ok2?
-                        it2
-                        (begin
-                          (%cv-wait-relock! g.mux-mu g.mux-cv timeout-s)
-                          (let-values (((ok3? it3) (lfq-try-dequeue! st.q)))
-                            (if ok3? it3 (cons -1 (cons 'timeout #f))))))))
+                    (let loop ()
+                      (let ((comp (%ev-stream-arm-or-join-comp! st)))
+                        (let-values (((ok2? it2) (lfq-try-dequeue! st.q)))
+                          (if ok2?
+                            it2
+                            (let ((rem (##fl- dl (##current-time-point))))
+                              (if (##fl<= rem 0.0)
+                                (cons -1 (cons 'timeout #f))
+                                (let ((woke? (%ev-wait-comp! comp rem)))
+                                  (let-values (((ok3? it3) (lfq-try-dequeue! st.q)))
+                                    (cond
+                                     (ok3? it3)
+                                     ((not woke?) (cons -1 (cons 'timeout #f)))
+                                     (else (loop))))))))))))
                   (lambda ()
-                    (atomic-fxbox-fetch-add! st.waiters -1 (memory-order sequentially-consistent)))))
-              :pair))))))
+                    (%ev-add-waiters! st -1)))
+                :pair)))))))
 
 (def (req-push-event! (req : gen-req) (ev : :pair)) => :void
   (using (r req :- gen-req)
@@ -215,7 +271,7 @@
         (fanout-push-event! fg r.choice-index ev)
         (let* ((done? (eq? (car ev) 'done))
                (st (%ensure-req-ev-stream! r)))
-          (when (%ev-stream-push! st r.ev-mutex r.ev-cv ev done?)
+          (when (%ev-stream-push! st ev done?)
             (when done?
               (set! r.ev-closed? #t)))
           (void))))))
@@ -227,35 +283,29 @@
 (def (req-pop-event! (req : gen-req)) => (Maybe :pair)
   (using (r req :- gen-req)
     (using (st (%ensure-req-ev-stream! r) :- %ev-stream)
-      (let loop () => (Maybe :pair)
-        (let-values (((ok? ev) (lfq-try-dequeue! st.q)))
-          (cond
-           (ok? (:- ev :pair))
-           ((fx= (atomic-fxbox-ref st.closed-b (memory-order sequentially-consistent)) 2)
-            (%ev-closed-drain st))
-           (else
-            (let ((res
-                   (with-owned-mutex-wait r.ev-mutex
-                     (atomic-fxbox-fetch-add! st.waiters 1 (memory-order sequentially-consistent))
-                     (with-unwind-protect
-                       (lambda ()
+      (let-values (((ok? ev) (lfq-try-dequeue! st.q)))
+        (cond
+         (ok? (:- ev :pair))
+         ((fx= (:- (struct-atomic-ref %ev-stream st closed-b sequentially-consistent) :fixnum) 2)
+          (%ev-closed-drain st))
+         (else
+          (%ev-add-waiters! st 1)
+          (let ((res
+                 (with-unwind-protect
+                   (lambda ()
+                     (let loop ()
+                       (let ((comp (%ev-stream-arm-or-join-comp! st)))
                          (let-values (((ok2? ev2) (lfq-try-dequeue! st.q)))
                            (cond
-                            (ok2? (cons 'item ev2))
-                            ((fx= (atomic-fxbox-ref st.closed-b (memory-order sequentially-consistent)) 2)
-                             (cons 'closed (%ev-closed-drain st)))
+                            (ok2? ev2)
+                            ((fx= (:- (struct-atomic-ref %ev-stream st closed-b sequentially-consistent) :fixnum) 2)
+                             (%ev-closed-drain st))
                             (else
-                             (%cv-wait-relock! r.ev-mutex r.ev-cv)
-                             'retry))))
-                       (lambda ()
-                         (atomic-fxbox-fetch-add! st.waiters -1 (memory-order sequentially-consistent)))))))
-              (cond
-               ((eq? res 'retry) (loop))
-               ((and (pair? res) (eq? (car res) 'item)) (:- (cdr res) :pair))
-               ((and (pair? res) (eq? (car res) 'closed))
-                (let ((tail (cdr res)))
-                  (if (pair? tail) (:- tail :pair) #f)))
-               (else #f))))))))))
+                             (%ev-wait-comp! comp #f)
+                             (loop)))))))
+                   (lambda ()
+                     (%ev-add-waiters! st -1)))))
+            (if (pair? res) (:- res :pair) #f))))))))
 
 (def (req-pop-event-timeout! (req : gen-req) (timeout-s : :flonum)) => (Maybe :pair)
   (using (r req :- gen-req)
@@ -263,30 +313,36 @@
       (let-values (((ok? ev) (lfq-try-dequeue! st.q)))
         (cond
          (ok? (:- ev :pair))
-         ((fx= (atomic-fxbox-ref st.closed-b (memory-order sequentially-consistent)) 2)
+         ((fx= (:- (struct-atomic-ref %ev-stream st closed-b sequentially-consistent) :fixnum) 2)
           (%ev-closed-drain st))
          (else
-          (let ((res
-                 (with-owned-mutex-wait r.ev-mutex
-                   (atomic-fxbox-fetch-add! st.waiters 1 (memory-order sequentially-consistent))
+          (let ((dl (##fl+ (##current-time-point) timeout-s)))
+            (%ev-add-waiters! st 1)
+            (let ((res
                    (with-unwind-protect
                      (lambda ()
-                       (let-values (((ok2? ev2) (lfq-try-dequeue! st.q)))
-                         (cond
-                          (ok2? ev2)
-                          ((fx= (atomic-fxbox-ref st.closed-b (memory-order sequentially-consistent)) 2)
-                           (%ev-closed-drain st))
-                          (else
-                           (%cv-wait-relock! r.ev-mutex r.ev-cv timeout-s)
-                           (let-values (((ok3? ev3) (lfq-try-dequeue! st.q)))
+                       (let loop ()
+                         (let ((comp (%ev-stream-arm-or-join-comp! st)))
+                           (let-values (((ok2? ev2) (lfq-try-dequeue! st.q)))
                              (cond
-                              (ok3? ev3)
-                              ((fx= (atomic-fxbox-ref st.closed-b (memory-order sequentially-consistent)) 2)
+                              (ok2? ev2)
+                              ((fx= (:- (struct-atomic-ref %ev-stream st closed-b sequentially-consistent) :fixnum) 2)
                                (%ev-closed-drain st))
-                              (else (cons 'timeout #f))))))))
+                              (else
+                               (let ((rem (##fl- dl (##current-time-point))))
+                                 (if (##fl<= rem 0.0)
+                                   (cons 'timeout #f)
+                                   (let ((woke? (%ev-wait-comp! comp rem)))
+                                     (let-values (((ok3? ev3) (lfq-try-dequeue! st.q)))
+                                       (cond
+                                        (ok3? ev3)
+                                        ((fx= (:- (struct-atomic-ref %ev-stream st closed-b sequentially-consistent) :fixnum) 2)
+                                         (%ev-closed-drain st))
+                                        ((not woke?) (cons 'timeout #f))
+                                        (else (loop)))))))))))))
                      (lambda ()
-                       (atomic-fxbox-fetch-add! st.waiters -1 (memory-order sequentially-consistent)))))))
-            (if (pair? res) (:- res :pair) #f))))))))
+                       (%ev-add-waiters! st -1)))))
+              (if (pair? res) (:- res :pair) #f)))))))))
 
 (def (req-cancel! (req : gen-req))
   => :void
@@ -299,14 +355,12 @@
   (using (r req :- gen-req)
     (fx> (atomic-fxbox-ref r.cancelled? (memory-order acquire)) 0)))
 
-;; Exact-once atomic CAS ownership claim for `reclaim-req-resources!`.
+;; Exact-once inline atomic CAS ownership claim for `reclaim-req-resources!`.
 ;; Returns #t for the single winning actor and #f for all duplicate/concurrent callers.
 (def (req-try-claim-reclaim! (req : gen-req)) => :boolean
   (using (r req :- gen-req)
     (using (st (%ensure-req-ev-stream! r) :- %ev-stream)
-      (if (fx= (atomic-fxbox-compare-and-swap! st.reclaim-claimed 0 1
-                                               (memory-order sequentially-consistent))
-               0)
+      (if (fx= (:- (struct-atomic-cas! %ev-stream st reclaim-claimed 0 1 sequentially-consistent) :fixnum) 0)
         (begin
           (atomic-fxbox-fetch-add! %egress-reclaim-wins 1 (memory-order relaxed))
           #t)
@@ -319,6 +373,4 @@
     (let ((q r.ev-queue))
       (and (pair? q)
            (%ev-stream? (car q))
-           (fx= (atomic-fxbox-ref (%ev-stream-reclaim-claimed (:- (car q) %ev-stream))
-                                  (memory-order acquire))
-                1)))))
+           (fx> (:- (struct-atomic-ref %ev-stream (:- (car q) %ev-stream) reclaim-claimed acquire) :fixnum) 0)))))
