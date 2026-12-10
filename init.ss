@@ -94,7 +94,8 @@
     (batch-coalescer)
     (decode
       +speculative-draft
-      +epistemic-wave-governor)
+      +epistemic-wave-governor
+      +unified-wave-compiler)
     (emmu-kv
       +kv-planner
       +strata-residency

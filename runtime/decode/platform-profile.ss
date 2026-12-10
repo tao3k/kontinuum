@@ -376,6 +376,7 @@
   .recur-restore!:   (lambda () 0)
   .recur-replay!:    (lambda (_na . _rest) 0)
   .recur-restore-and-replay!: #f
+  inline-recur-snap?: #f
   .step!:            (lambda (_tok _temp _seed _meta4) -1))
 
 ;; Helper for constructing any backend adapter (CUDA/Ascend/ROCm/Vulkan/CPU/mock)

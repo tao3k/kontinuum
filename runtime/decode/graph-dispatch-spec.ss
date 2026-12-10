@@ -11,15 +11,18 @@
 ;;; tensor geometry. ZERO hardcoded hardware thresholds, ZERO model-specific
 ;;; dimensions, ZERO FFI, ZERO vendor syntax.
 
-(import :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
+(import (only-in :clan/poo/object .@ object-revision)
+        :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         "platform-profile.ss"
-        "epistemic-wave-governor.ss")
+        "epistemic-wave-governor.ss"
+        "unified-wave-compiler.ss")
 
 (export
   plan-name
   plan-rpt
   plan-gy
   plan-tg
+  plan-tm
   spec-gemv-b1-name
   spec-qmm-plan
   spec-glu-plan
@@ -40,13 +43,15 @@
 (def (plan-rpt  p) (cadr p))
 (def (plan-gy   p) (caddr p))
 (def (plan-tg   p) (cadddr p))
+(def (plan-tm   p) (car (cddddr p)))
 
 (def (%plan->tuple sol)
   (and sol
        (list (tile-dispatch-plan-pso-name sol)
              (tile-dispatch-plan-rows-per-tg sol)
              (tile-dispatch-plan-grid-y sol)
-             (tile-dispatch-plan-tg-threads sol))))
+             (tile-dispatch-plan-tg-threads sol)
+             (tile-dispatch-plan-tile-m sol))))
 
 (def %graph-dispatch-spec-memo (create-shape-plan-memo 'graph-dispatch-spec-memo))
 
@@ -58,15 +63,23 @@
   (shape-plan-memo-stats %graph-dispatch-spec-memo))
 
 (def (%solve-wire-op op-kind dtype-or-id B N K sxhalf? profile)
-  (let* ((prof (or profile (active-accelerator-profile)))
-         (dt   (ggml-wire-dtype->symbol dtype-or-id))
-         (key  (list prof op-kind dt B N K (if sxhalf? #t #f))))
-    (shape-plan-memo-get-or-solve!
-      %graph-dispatch-spec-memo
-      key
-      (lambda ()
-        (%plan->tuple
-          (solve-tile-dispatch-plan prof op-kind dt B N K sxhalf? #t))))))
+  (let* ((prof  (or profile (active-accelerator-profile)))
+         (dt    (ggml-wire-dtype->symbol dtype-or-id))
+         (b-cls (if (and (fx>= B 1) (fx<= B +uwc-max-hardware-batch+))
+                  (dyadic-batch-class B) B))
+         (key   (list (.@ prof name) (object-revision prof) op-kind dt b-cls N K (if sxhalf? #t #f)))
+         (base  (shape-plan-memo-get-or-solve!
+                  %graph-dispatch-spec-memo
+                  key
+                  (lambda ()
+                    (%plan->tuple
+                      (solve-tile-dispatch-plan prof op-kind dt b-cls N K sxhalf? #t))))))
+    (and base
+         (let* ((tm (plan-tm base))
+                (gy (uwc-ceil-div B tm)))
+           (if (fx= gy (plan-gy base))
+             base
+             (list (plan-name base) (plan-rpt base) gy (plan-tg base) tm))))))
 
 (def (spec-qmm-plan dtype-or-id (eff-B : :fixnum) (sxhalf? #t)
                     (N : :fixnum := 1024) (K : :fixnum := 1024) (profile #f))

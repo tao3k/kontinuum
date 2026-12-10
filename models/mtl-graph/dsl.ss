@@ -419,8 +419,8 @@
                (mtp  (and (> (vector-length sess) 13) (vector-ref sess 13)))
                (mtp-pf (and mtp (> (vector-length mtp) 5) (vector-ref mtp 5)))
                (tenc (and (> (vector-length sess) 14) (vector-ref sess 14)))
-               (chunk-env (or (string->number (getenv "KONT_CHUNK_PREFILL" "32")) 32))
-               (chunk-sz  (max 1 (min 32 (if (> chunk-env 0) chunk-env 1))))
+               (chunk-env (or (string->number (getenv "KONT_CHUNK_PREFILL" "64")) 64))
+               (chunk-sz  (max 1 (min 64 (if (> chunk-env 0) chunk-env 1))))
                (n-pf (- n 1)))
           (vector-set! sess 12 pids)
           ;; Reset MTP & seed EMMU-KV lineage shortlist BEFORE warming its Prompt KV!
@@ -510,7 +510,7 @@
 ;; starting at the current `gpu-prog-pos` WITHOUT running `+mg-op-lm-head-argmax+` and
 ;; WITHOUT injecting any discarded sampled token. Leaves the exact post-RMSNorm hidden
 ;; state of the final token in `b-h[last-row]` and returns `(values hbuf last-row hdim)`.
-(def (model-session-forward-hidden! sess tok-ids (chunk-sz 32))
+(def (model-session-forward-hidden! sess tok-ids (chunk-sz 64))
   (let* ((g     (vector-ref sess 2))
          (tenc  (vector-ref sess 14))
          (nops  (gpu-prog-op-count g))
@@ -528,7 +528,7 @@
          (n     (s32vector-length s32)))
     (if (<= n 0)
       (values -1 0 0)
-      (let* ((chunk (max 1 (min 32 chunk-sz)))
+      (let* ((chunk (max 1 (min 64 chunk-sz)))
              (cin   (make-s32vector chunk 0))
              (cout  (make-s32vector chunk -1))
              (st4   (make-u32vector 4 0))
@@ -672,7 +672,7 @@
            (n-pf  (- n 1))
            (nops  (gpu-prog-op-count g))
            (pos0  (gpu-prog-pos g))
-           (chunk 8)
+           (chunk 64)
            (s32   (make-s32vector n 0)))
       (let lp ((xs seq) (i 0))
         (when (< i n)

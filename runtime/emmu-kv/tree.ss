@@ -265,7 +265,8 @@
                                        (prefer-snap? #t)
                                        (force-linear? #f)
                                        (recur-restore-replay-fn #f)
-                                       (has-ple? #f))
+                                       (has-ple? #f)
+                                       (inline-snap? #f))
   (if (or (fx<= n-nodes 1) (> temp 1e-4))
     (let-values (((nxt nanf) (step-fn (s32vector-ref toks-s32 0) temp seed)))
       (if (or (fx< nxt 0) (fx> nanf 0))
@@ -287,7 +288,7 @@
         (let* ((eff-n    (emmu-kv-tree-state-eff-n st))
                (branch?  (not (emmu-kv-tree-state-is-chain? st)))
                (ro-gdn?  (and has-rec? (fx<= eff-n 8) (or branch? (not has-ple?) (not prefer-snap?)))))
-          (when (and has-rec? (not ro-gdn?)) (recur-snap-fn))
+          (when (and has-rec? (not ro-gdn?) (not inline-snap?)) (recur-snap-fn))
           (let* ((preds (emmu-kv-tree-state-pred-tokens st))
                  (rc    (forward-plan-fn (emmu-kv-tree-state-eff-tokens st)
                                          eff-n 1 akb

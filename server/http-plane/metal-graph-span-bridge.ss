@@ -340,7 +340,7 @@
 (def (%mg-continue! (mh : metal-graph-span-handle) (pids : :list) (pfx-len : :fixnum)
                     (anc-pos : :fixnum) snap-fn waves-box)
   (let ((dpf (fxmax 0 (fx- (length pids) pfx-len 1))))
-    (set-box! waves-box (if (fx<= dpf 0) 0 (fxquotient (fx+ dpf 7) 8)))
+    (set-box! waves-box (if (fx<= dpf 0) 0 (fxquotient (fx+ dpf 63) 64)))
     (let-values (((tot sv) (model-session-continue-encoded-with-anchor!
                              (metal-graph-span-handle-sess mh) pids pfx-len anc-pos snap-fn)))
       (cons (:- tot :fixnum) (:- sv :fixnum)))))
@@ -558,9 +558,9 @@
                                       (dlen     (length delta)) (pf-cnt (fxmax 0 (fx- dlen 1)))
                                       (pf-delta (%mg-list-take delta pf-cnt))
                                       (last-tok (:- (list-ref delta pf-cnt) :fixnum))
-                                      (wbox     (box (if (fx<= pf-cnt 0) 0 (fxquotient (fx+ pf-cnt 31) 32))))
+                                      (wbox     (box (if (fx<= pf-cnt 0) 0 (fxquotient (fx+ pf-cnt 63) 64))))
                                       (rok?     (residency-wave-guard-execute!
-                                                  (lambda () (when (fx> pf-cnt 0) (model-session-forward-hidden! mh.sess pf-delta 32)) #t)
+                                                  (lambda () (when (fx> pf-cnt 0) (model-session-forward-hidden! mh.sess pf-delta 64)) #t)
                                                   (lambda (_d) (%mg-trec! 7 1) #f) mh.fg-opt mh.track-id #f wbox))
                                       (beg-ms   (* (- (time->seconds (current-time)) t0) 1000.0)))
                                  (if (not rok?)

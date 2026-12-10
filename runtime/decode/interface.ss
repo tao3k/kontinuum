@@ -29,4 +29,5 @@
         estimate-decode-roofline
         run-decode-lossless-parity-check))
   features: '(speculative-draft
-              epistemic-wave-governor))
+              epistemic-wave-governor
+              unified-wave-compiler))

@@ -85,6 +85,7 @@
         estimate-decode-roofline:     [(.cc Function. inputs: [MoeModelHwSpecType Integer Real Real] optional: [Real Integer] outputs: [RooflineEstimateType])]
         run-decode-lossless-parity-check: [(.cc Function. inputs: [String] optional: [Integer] outputs: [DecodeTelemetryType])]
         speculative-draft:       [Object optional: #t]
-        epistemic-wave-governor: [Object optional: #t])
+        epistemic-wave-governor: [Object optional: #t]
+        unified-wave-compiler:   [Object optional: #t])
        identity: 'decode-engine/scope
        sealed: #t))

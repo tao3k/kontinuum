@@ -28,7 +28,7 @@
   gpu-prog-run-step!
   gpu-prog-sync-forced-span!)
 
-(def (make-metal-tape-encoder prog (policy DispatchPolicy.))
+(def (%make-fresh-metal-tape-encoder prog policy)
   (new-graph-tape-encoder
     (gpu-prog-op-count prog)
     (lambda (idx out) (gpu-prog-read-op prog idx out))
@@ -37,6 +37,14 @@
     (lambda (ws4) (gpu-prog-wave-state! prog ws4))
     policy
     (lambda () (gpu-prog-runtime-bufs prog))))
+
+;; Single-authority shared encoder per `gpu-program` for canonical `DispatchPolicy.`
+;; (dedicated isolated encoder only when a caller supplies a custom policy override).
+(def (make-metal-tape-encoder prog (policy DispatchPolicy.))
+  (if (eq? policy DispatchPolicy.)
+    (or (gpu-prog-shared-tape-encoder! prog (lambda () (%make-fresh-metal-tape-encoder prog policy)))
+        (%make-fresh-metal-tape-encoder prog policy))
+    (%make-fresh-metal-tape-encoder prog policy)))
 
 (def (metal-process-major-page-faults)
   (let ((buf (make-u64vector 12 0)))
@@ -53,12 +61,13 @@
 ;; Pure-Scheme single-token step (`temp = 0.0`: 0-ULP greedy via blind tape or
 ;; optional adaptive Pillar 1 `ExactBitplaneLmHeadPruner.`; `temp > 0.0`: exact
 ;; Gumbel-Max over logits read from UMA buffer).
-(def (gpu-prog-run-step! prog tenc tok temp seed meta4 (pruner #f))
+(def (gpu-prog-run-step! prog tenc tok temp seed meta4 (pruner #f)
+                         (tok1-opt #f) (out1-opt #f) (st4-opt #f))
   (let* ((nops (gpu-prog-op-count prog))
          (p0   (gpu-prog-pos prog))
-         (tok1 (make-s32vector 1 tok))
-         (out1 (make-s32vector 1 -1))
-         (st4  (make-u32vector 4 0))
+         (tok1 (if tok1-opt (begin (s32vector-set! tok1-opt 0 tok) tok1-opt) (make-s32vector 1 tok)))
+         (out1 (if out1-opt (begin (s32vector-set! out1-opt 0 -1) out1-opt) (make-s32vector 1 -1)))
+         (st4  (or st4-opt (make-u32vector 4 0)))
          (t-fl (exact->inexact temp))
          (use-p? (and pruner (fl<= t-fl 0.0)
                       (< (graph-tape-encoder-shortlist-buf-id tenc) 0)))
@@ -140,11 +149,15 @@
         (prn-on?    (box #f))
         (prn-seeded?(box #f))
         (prn-streak (box 0))
-        (prn-ran?   (box #f)))
+        (prn-ran?   (box #f))
+        (step-tok1  (make-s32vector 1 0))
+        (step-out1  (make-s32vector 1 -1))
+        (step-st4   (make-u32vector 4 0)))
     (make-custom-wave-actuator
       profile
       (.o
         tape-encoder:      tenc
+        inline-recur-snap?: #t
         .enable-exact-lmhead-pruner!:
           (lambda ()
             (let ((p (or (unbox prn-box) (exact-lmhead-pruner-create prog))))
@@ -236,7 +249,7 @@
                              (let* ((prn (and (unbox prn-on?) (unbox prn-seeded?) (unbox prn-box)
                                               (< (graph-tape-encoder-shortlist-buf-id tenc) 0)
                                               (unbox prn-box)))
-                                    (rc  (gpu-prog-run-step! prog tenc tok temp seed meta4 prn)))
+                                    (rc  (gpu-prog-run-step! prog tenc tok temp seed meta4 prn step-tok1 step-out1 step-st4)))
                                (when (and prn (= rc 0))
                                  (%check-pruner-health! prn prn-on? prn-streak))
                                (let ((p (and (unbox prn-on?) (unbox prn-box))))
