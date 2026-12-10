@@ -12,7 +12,8 @@
 (import (only-in :clan/poo/object .o object?)
         "types.ss"
         "registry.ss"
-        "engine.ss")
+        "engine.ss"
+        "grammar-frontends.ss")
 
 (export DecodeStructuralGrammarExports
         EnableDecodeStructuralGrammar)
@@ -47,7 +48,14 @@
       (compute-flush-plan := compute-canonical-flush-plan)
       (verify-flush-order := verify-canonical-flush-order)
       (registry-telemetry := grammar-catalog-telemetry-snapshot)
-      (engine-telemetry := lr-structural-telemetry-snapshot)))
+      (engine-telemetry := lr-structural-telemetry-snapshot)
+      (parser-frontends := GerbilParserR1R0Frontends.)
+      (compile-antlr4! := compile-antlr4-r1-grammar!)
+      (compile-iso-bnf! := compile-iso-bnf-r1-grammar!)
+      (compile-json-schema! := compile-json-schema-r1-grammar!)
+      (compile-json-template! := compile-json-template-r1-grammar!)
+      (derive-r0-receipt := derive-incremental-r0-cst-receipt)
+      (derive-r0-spans := derive-incremental-r0-cst-spans)))
 
 (def (EnableDecodeStructuralGrammar (inherited :~ object?))
   (.o (:: self inherited)

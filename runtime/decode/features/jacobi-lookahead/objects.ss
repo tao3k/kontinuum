@@ -12,6 +12,7 @@
         "types.ss"
         "engine.ss"
         "device-driver.ss"
+        "suffix-tree-drafter.ss"
         "tree-grammar-driver.ss")
 
 (export DecodeJacobiLookaheadExports
@@ -65,9 +66,13 @@
       (create-epistemic-session := create-epistemic-wave-session)
       (pb-seed-tokens! := pb-session-seed-tokens!)
       (pb-attach-grammar! := pb-session-attach-grammar!)
+      (pb-try-r0-cst-reuse! := pb-session-try-r0-cst-reuse!)
       (pb-step! := pb-session-step!)
       (pb-flush! := pb-session-flush!)
-      (pb-stats := pb-session-stats)))
+      (pb-stats := pb-session-stats)
+      (suffix-window-drafter := SuffixWindowTreeDrafter.)
+      (create-suffix-drafter := create-suffix-window-drafter)
+      (build-fused-r1-tree! := build-fused-r1-suffix-tree!)))
 
 (def (EnableDecodeJacobiLookahead (inherited :~ object?))
   (.o (:: self inherited)

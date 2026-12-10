@@ -422,8 +422,8 @@
                (mtp  (and (> (vector-length sess) 13) (vector-ref sess 13)))
                (mtp-pf (and mtp (> (vector-length mtp) 5) (vector-ref mtp 5)))
                (tenc (and (> (vector-length sess) 14) (vector-ref sess 14)))
-               (chunk-env (or (string->number (getenv "KONT_CHUNK_PREFILL" "64")) 64))
-               (chunk-sz  (max 1 (min 64 (if (> chunk-env 0) chunk-env 1))))
+               (chunk-env (or (string->number (getenv "KONT_CHUNK_PREFILL" "256")) 256))
+               (chunk-sz  (max 1 (min 256 (if (> chunk-env 0) chunk-env 1))))
                (n-pf (- n 1)))
           (vector-set! sess 12 pids)
           ;; Reset MTP & seed EMMU-KV lineage shortlist BEFORE warming its Prompt KV!
@@ -466,9 +466,15 @@
                 n)
               -4)))))))
 
+(def (%mg-replace-space-spm s)
+  (let* ((u (string->utf8 s)) (n (u8vector-length u)))
+    (let lp ((i 0) (acc '()))
+      (if (>= i n) (utf8->string (list->u8vector (reverse acc)))
+        (let ((b (u8vector-ref u i)))
+          (lp (+ i 1) (if (= b 32) (cons #x81 (cons #x96 (cons #xE2 acc))) (cons b acc))))))))
 (def (model-session-encode-text sess text)
   (let ((tok (vector-ref sess 3)))
-    (if (and tok (string? text)) (mg-tok-encode-list tok text) '())))
+    (if (and tok (string? text)) (mg-tok-encode-list tok (if (vector-ref sess 6) (%mg-replace-space-spm text) text)) '())))
 
 (def (model-session-begin-chat! sess turns-wire)
   (let* ((tok      (vector-ref sess 3))

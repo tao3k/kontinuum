@@ -197,13 +197,17 @@
               #t)))))))
 
 ;; Walk the exact greedy verified path from root `0` in pure Scheme.
+;; Supports optional `forced-prefix-len` (`R1` hard-certified zero-DRAM prefix
+;; `slots [1 .. forced-prefix-len]` unconditionally committed before greedy
+;; speculative tree verification begins at `cur = forced-prefix-len`).
 ;; Proves & enforces Lean Theorem 6 (`acc_nodes[i] >= i`), packs compaction plan
 ;; into `plan-u8`, writes accepted tokens into `out-accepted-s32`, and returns
 ;; an `emmu-kv-commit-result`.
 (def (emmu-kv-commit-greedy-path! (st : emmu-kv-tree-state)
                                   pred-s32
                                   out-accepted-s32
-                                  (commit-limit-opt #f))
+                                  (commit-limit-opt #f)
+                                  (forced-prefix-len : :fixnum := 0))
   => emmu-kv-commit-result
   (let* ((eff-n    (emmu-kv-tree-state-eff-n st))
          (c-lim    (if (and (fixnum? commit-limit-opt) (fx> commit-limit-opt 0))
@@ -212,8 +216,19 @@
          (eff-toks (emmu-kv-tree-state-eff-tokens st))
          (eff-pars (emmu-kv-tree-state-eff-parents st))
          (acc      (emmu-kv-tree-state-acc-nodes st))
-         (pos0     (emmu-kv-tree-state-spine-len st)))
-    (let lp ((cur 0) (n-acc 0) (non-contig? #f))
+         (pos0     (emmu-kv-tree-state-spine-len st))
+         ;; Validate forced prefix chain (`parent[i] == i - 1` for `i = 1 .. fpl`).
+         (fpl      (let chk ((i 1 :- :fixnum) (lim (fxmax 0 (fxmin forced-prefix-len (fx- c-lim 1)))))
+                     (if (fx> i lim)
+                       lim
+                       (if (fx= (s32vector-ref eff-pars i) (fx- i 1))
+                         (chk (fx+ i 1) lim)
+                         (fx- i 1))))))
+    ;; Unconditionally commit `R1` forced prefix tokens `eff-toks[1 .. fpl]` (`acc[i] = i`).
+    (do ((i 0 (fx+ i 1))) ((fx>= i fpl))
+      (u32vector-set! acc i i)
+      (s32vector-set! out-accepted-s32 i (s32vector-ref eff-toks (fx+ i 1))))
+    (let lp ((cur fpl) (n-acc fpl) (non-contig? #f))
       (let* ((pred-tok (s32vector-ref pred-s32 cur))
              (next-acc (fx+ n-acc 1))
              (nc?      (or non-contig? (not (fx= cur n-acc)))))

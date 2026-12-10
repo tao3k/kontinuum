@@ -180,7 +180,7 @@
     (make-jacobi-metal-driver
       prog tenc planner kv-tree pruner-opt has-moe? has-rec? has-ple?
       cbuf (make-u32vector 1 0) (make-u32vector 4 0)
-      (make-s32vector 16 0) (make-s32vector 16 -1) (make-s32vector 16 0)
+      (make-s32vector 32 0) (make-s32vector 32 -1) (make-s32vector 32 0)
       (make-s32vector 8 -1) 0 -1
       baseline-us 0 0 0 0 #f)))
 
@@ -366,39 +366,50 @@
                               (v-n : :fixnum)
                               (out-accepted : :s32vector)
                               (akb : :fixnum := 0)
-                              (max-cap-override : :fixnum := 0))
+                              (max-cap-override : :fixnum := 0)
+                              (forced-prefix-len : :fixnum := 0))
   (using (d drv :- jacobi-metal-driver)
     (let* ((prog     d.prog)
            (tenc     d.tenc)
            (nops     (gpu-prog-op-count prog))
+           ;; Zero-Blit GDN Tree-WY stays strictly `<= 8`; pure-attention AMX
+           ;; sweet-spot verification trees scale cleanly up to `32` slots!
+           (hw-lim   (if d.has-rec? 8 32))
            (hw-cap   (if (fx> max-cap-override 0)
-                       (jacobi-hardware-zero-blit-cap d.has-rec? max-cap-override)
-                       (jacobi-hardware-zero-blit-cap d.has-rec? 16)))
+                       (fxmax 1 (fxmin hw-lim max-cap-override))
+                       hw-lim))
            (pos0     (gpu-prog-pos prog))
            (max-seq  (gpu-prog-max-seq prog))
            (seq-cap  (fxmax 1 (fxmin hw-cap (fx- max-seq pos0))))
            (v-clamped (fxmax 1 (fxmin v-n seq-cap)))
+           (fpl      (fxmax 0 (fxmin forced-prefix-len (fx- v-clamped 1))))
            (t-s32    d.toks-scratch)
            (p-s32    d.pars-scratch))
       (do ((i 0 (fx+ i 1))) ((fx>= i v-clamped))
         (s32vector-set! t-s32 i (s32vector-ref v-toks i))
         (s32vector-set! p-s32 i (s32vector-ref v-pars i)))
-      (let* (;; When `V` already carries a multi-token high-confidence chain (`v-clamped >= 4`),
-             ;; avoid bloating batch width with extra speculative `J` slots that add compute.
-             (plan-cap (if (fx>= v-clamped 4) v-clamped seq-cap))
-             (plan   (jacobi-plan-disjoint-wave! d.planner t-s32 p-s32 v-clamped plan-cap d.has-rec?))
-             (vc     (jacobi-wave-plan-verify-count plan))
-             (jn     (jacobi-wave-plan-lookahead-count plan))
-             (tot    (jacobi-wave-plan-total-slots plan))
-             (st     d.kv-tree)
-             (t0     (%now-us))
+      ;; Pure-attention wide verification trees (`v-clamped > 16`) or fused
+      ;; `R1`+Tree waves (`fpl > 0`) bypass `J` lookahead bloat (`jn = 0`) and
+      ;; stage directly onto `emmu-kv-stage-tree!` (`max-nodes = 64`).
+      (let* ((direct-v? (or (fx> v-clamped 16) (fx> fpl 0)))
+             (plan      (if direct-v?
+                          #f
+                          (let ((plan-cap (if (fx>= v-clamped 4) v-clamped (fxmin 16 seq-cap))))
+                            (jacobi-plan-disjoint-wave! d.planner t-s32 p-s32 v-clamped plan-cap d.has-rec?))))
+             (vc        (if direct-v? v-clamped (jacobi-wave-plan-verify-count plan)))
+             (jn        (if direct-v? 0 (jacobi-wave-plan-lookahead-count plan)))
+             (tot       (if direct-v? v-clamped (jacobi-wave-plan-total-slots plan)))
+             (stage-t   (if direct-v? t-s32 (jacobi-wave-plan-slot-tokens plan)))
+             (stage-p   (if direct-v? p-s32 (jacobi-wave-plan-slot-parents plan)))
+             (st        d.kv-tree)
+             (t0        (%now-us))
              (use-conf? (and d.has-moe? (fx> jn 0) (fx>= d.confine-buf-id 0)))
              ;; Silicon ROI gate: `ExactBitplaneLmHeadPruner.` beats full LM-head at `B <= 2`
              ;; (`-1.23 ms` on Gemma-4-26B), while unseeded lookahead `B >= 3` can overflow.
              (use-prn? (and d.pruner-opt (fx>= tot 1) (fx<= tot 2)
                             (fx< (graph-tape-encoder-shortlist-buf-id tenc) 0))))
-        (if (not (emmu-kv-stage-tree! st pos0 (jacobi-wave-plan-slot-tokens plan)
-                                      (jacobi-wave-plan-slot-parents plan)
+        (gpu-prog-ensure-batch-capacity! prog tot)
+        (if (not (emmu-kv-stage-tree! st pos0 stage-t stage-p
                                       tot #f (and d.has-rec? d.has-ple?)
                                       (if d.has-rec? 8 #f)))
           (values 0 1 0 0)
@@ -451,8 +462,9 @@
                     (gpu-prog-set-pos! prog pos0)
                     (when (and d.has-rec? (fx> eff-n 1) (not ro-gdn?)) (gpu-prog-recur-restore! prog))
                     (values 0 1 0 0))
-                  ;; Strict Zero-Contamination Commit: walk ONLY `V = [0, eff-vc)`!
-                  (let* ((cres  (emmu-kv-commit-greedy-path! st preds out-accepted eff-vc))
+                  ;; Strict Zero-Contamination Commit: walk ONLY `V = [0, eff-vc)`,
+                  ;; unconditionally committing `R1` forced prefix `[1 .. fpl]`!
+                  (let* ((cres  (emmu-kv-commit-greedy-path! st preds out-accepted eff-vc fpl))
                          (n-acc (emmu-kv-commit-result-n-acc cres))
                          (ncmp? (emmu-kv-commit-result-needs-compact? cres))
                          (new-p (emmu-kv-commit-result-new-spine-len cres)))

@@ -519,9 +519,10 @@
                              (set! rcount (fx+ rcount 1))))
                          (if has-ple?
                            '("mg_compact_rows_by_plan" "mg_ple_gate_and_conv_b"
-                             "mg_gdn_conv1d_silu_b" "mg_gdn_l2norm_qk_b" "mg_gdn_recurrence_b")
+                             "mg_gdn_conv1d_silu_b" "mg_gdn_l2norm_qk_b"
+                             "mg_gdn_recurrence_b" "mg_gdn_rmsnorm_gate_b")
                            '("mg_compact_rows_by_plan" "mg_gdn_conv1d_silu_b"
-                             "mg_gdn_l2norm_qk_b" "mg_gdn_recurrence_b")))))
+                             "mg_gdn_l2norm_qk_b" "mg_gdn_recurrence_b" "mg_gdn_rmsnorm_gate_b")))))
                    (lambda ()
                      (set! (gpu-program-wave-save-recur-in? prog) old-save)
                      (set! (gpu-program-wave-gdn-readonly? prog) old-ro)))

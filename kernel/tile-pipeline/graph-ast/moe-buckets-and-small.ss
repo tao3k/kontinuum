@@ -30,7 +30,7 @@
       (tg-array uint keep 512)
       (tg-array uint act_e 512)
       (decl uint Ee (call min E (u 512)))
-      (decl uint total (call min (* B K) (u 512)))
+      (decl uint total (call min (* B K) (u 2048)))
       (decl
         uint
         expert_budget
@@ -131,11 +131,11 @@
       (for (decl uint ai (int 0)) (< ai n_act_e) (++ ai)
         (decl uint e (ref act_e ai))
         (decl uint c (ref cnt e))
-        (if (< U (u 512))
+        (if (< U (u 1024))
           ((++ n_distinct)
             (set! (ref cur e) off)
             (decl uint rem c)
-            (while (and (> rem (u 0)) (< U (u 512)))
+            (while (and (> rem (u 0)) (< U (u 1024)))
               (decl uint take (?: (<= rem ,csmall-cutoff) rem (call min rem ,amx-bm)))
               (set! (ref (ptr-field Bkt unique_exp) U) e)
               (set! (ref (ptr-field Bkt exp_off) U) off)
@@ -155,7 +155,7 @@
         (if (!= (ref top_w i) (f 0.0))
           ((decl uint e (call min (ref top_ids i) (- Ee (u 1))))
             (decl uint dst (post++ (ref cur e)))
-            (if (< dst (u 512))
+            (if (< dst (u 2048))
               ((set! (ref (ptr-field Bkt pair_tok) dst) bi)
                 (set! (ref (ptr-field Bkt pair_slot) dst) ki)))))
         (++ ki)

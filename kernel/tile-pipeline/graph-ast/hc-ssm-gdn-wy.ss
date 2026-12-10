@@ -1,15 +1,55 @@
 ;;; -*- Gerbil -*-
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
-;;; Pure c-ast S-exprs: FP32 AMX Chunkwise Parallel WY GDN (C=8, 12x speedup, 0-ULP exact).
+;;; Pure c-ast S-exprs: Register-Resident Dual-Split-Column 512-Thread FP32 AMX
+;;; Chunkwise Parallel WY GDN (`grid = (nv, 2)`, `tgs = 512`, `16` simdgroups =
+;;; `2` row-halves x `8` col-stripes of `8` = `64` cols/TG, ONLY `8`
+;;; `simdgroup_float8x8` tiles/sg = `16` FP32 regs/lane -> `max_tgs = 640 >= 512`,
+;;; zero register spill, `14.8 KB` TG mem, loads `S` ONCE per wave and stores ONCE
+;;; at wave end -> `12x-48x` less `S` DRAM traffic across `B = 64..256` prefill
+;;; while preserving 0-ULP exactness; followed by `mg_gdn_rmsnorm_gate_b`).
 
 (export
-  emit-hc-ssm-gdn-wy-ast
-)
+  emit-hc-ssm-gdn-wy-ast)
 
 (def (emit-hc-ssm-gdn-wy-ast)
-  '(
-    (kernel mg_gdn_recurrence_b (((device const float *) qkv_gate (buffer 0))
+  (let* ((ks '(0 1 2 3 4 5 6 7))
+         (ms-sym (lambda (k) (string->symbol (string-append "ms_" (number->string k)))))
+         (decl-and-load-s
+           (apply append
+             (map (lambda (k)
+                    (let ((s (ms-sym k)) (r0 (* k 8)))
+                      `((decl simdgroup_float8x8 ,s)
+                        (call-stmt simdgroup_load ,s S (int 128) (call ulong2 col_sg (+ row_base (u ,r0))) false))))
+                  ks)))
+         (matmul-k-s
+           (apply append
+             (map (lambda (k)
+                    (let ((s (ms-sym k)) (k0 (* k 8)))
+                      `((call-stmt simdgroup_load mk (addr (ref2 K_ch (int 0) (int 0))) (int 128) (call ulong2 (+ row_base (u ,k0)) (int 0)) false)
+                        (call-stmt simdgroup_multiply_accumulate mp mk ,s mp))))
+                  ks)))
+         (matmul-q-s
+           (apply append
+             (map (lambda (k)
+                    (let ((s (ms-sym k)) (k0 (* k 8)))
+                      `((call-stmt simdgroup_load mk (addr (ref2 Q_ch (int 0) (int 0))) (int 128) (call ulong2 (+ row_base (u ,k0)) (int 0)) false)
+                        (call-stmt simdgroup_multiply_accumulate mp mk ,s mp))))
+                  ks)))
+         (update-s-in-regs
+           (apply append
+             (map (lambda (k)
+                    (let ((s (ms-sym k)) (r0 (* k 8)))
+                      `((call-stmt simdgroup_load mkt (addr (ref2 K_ch (int 0) (int 0))) (int 128) (call ulong2 (+ row_base (u ,r0)) (int 0)) true)
+                        (call-stmt simdgroup_multiply ms_tmp m_scale ,s)
+                        (call-stmt simdgroup_multiply_accumulate ,s mkt md ms_tmp))))
+                  ks)))
+         (store-s-once
+           (map (lambda (k)
+                  (let ((s (ms-sym k)) (r0 (* k 8)))
+                    `(call-stmt simdgroup_store ,s S (int 128) (call ulong2 col_sg (+ row_base (u ,r0))) false)))
+                ks)))
+    `((kernel mg_gdn_recurrence_b (((device const float *) qkv_gate (buffer 0))
   ((device const float *) ba (buffer 1))
   ((device const float *) ssm_a (buffer 2))
   ((device const float *) dt_bias (buffer 3))
@@ -23,10 +63,12 @@
   ((constant uint &) gate_act (buffer 11))
   ((constant float &) eps (buffer 12))
   ((device const MgEmmuKvPlan *) tm (buffer 13))
-  (uint hv threadgroup_position_in_grid)
+  (uint2 tgp threadgroup_position_in_grid)
   (uint tid thread_index_in_threadgroup)
-  (uint tgs threads_per_threadgroup)
+  (uint2 tgs2 threads_per_threadgroup)
   (uint lane thread_index_in_simdgroup))
+      (decl uint hv (field tgp x))
+      (decl uint tgs (field tgs2 x))
       (if (>= hv nv) ((return)))
       (decl uint hk (% hv nk))
       (decl uint qkv_stride (* (+ (* (u 2) nk) (* (u 2) nv)) dk))
@@ -40,20 +82,26 @@
       (if (and (== tgs (u 512)) (== dk (u 128)))
         ((tg-array2 float K_ch 8 128)
           (tg-array2 float Q_ch 8 128)
-          (tg-array2 float P0_sh 8 128)
-          (tg-array2 float Y0_sh 8 128)
-          (tg-array2 float U_sh 16 64)
+          (tg-array2 float P0_sh 8 64)
+          (tg-array2 float Y0_sh 8 64)
+          (tg-array2 float Tmp_sh 8 64)
+          (tg-array float U_sh 64)
           (tg-array2 float A_kk 8 8)
           (tg-array2 float A_qk 8 8)
           (tg-array float log_G 8)
           (tg-array float beta_ch 8)
-          (tg-array2 float sh_sq 8 4)
-          (decl uint g (shr tid (u 7)))
-          (decl uint j (bit-and tid (u 127)))
+          (decl uint col_half (* (field tgp y) (u 64)))
+          (decl uint g (shr tid (u 6)))
+          (decl uint j64 (bit-and tid (u 63)))
+          (decl uint j (+ col_half j64))
           (decl uint sg (shr tid (u 5)))
-          (decl uint sg_j (shr j (u 5)))
-          (decl uint col_sg (* sg (u 8)))
-          (decl float nw (ref ssm_norm j))
+          (decl uint sg_c (bit-and sg (u 7)))
+          (decl uint sg_h (shr sg (u 3)))
+          (decl uint col_loc (* sg_c (u 8)))
+          (decl uint col_sg (+ col_half col_loc))
+          (decl uint row_base (* sg_h (u 64)))
+          ;; Load `64x8` tile slice of `S` ONCE into ONLY 8 `simdgroup_float8x8` regs!
+          ,@decl-and-load-s
           (for (decl uint b0 (u 0)) (< b0 B) (+= b0 (u 8))
             (decl uint c (call min (u 8) (- B b0)))
             (for (decl uint idx tid) (< idx (* (u 8) (u 128))) (+= idx (u 512))
@@ -81,31 +129,17 @@
             (tg-barrier)
             (if (< sg c)
               ((decl uint t sg)
-                (decl float qt0 (ref2 Q_ch t (+ (* lane (u 4)) (u 0))))
-                (decl float qt1 (ref2 Q_ch t (+ (* lane (u 4)) (u 1))))
-                (decl float qt2 (ref2 Q_ch t (+ (* lane (u 4)) (u 2))))
-                (decl float qt3 (ref2 Q_ch t (+ (* lane (u 4)) (u 3))))
-                (decl float kt0 (ref2 K_ch t (+ (* lane (u 4)) (u 0))))
-                (decl float kt1 (ref2 K_ch t (+ (* lane (u 4)) (u 1))))
-                (decl float kt2 (ref2 K_ch t (+ (* lane (u 4)) (u 2))))
-                (decl float kt3 (ref2 K_ch t (+ (* lane (u 4)) (u 3))))
                 (decl float lgt (ref log_G t))
                 (for (decl uint u (u 0)) (<= u t) (++ u)
-                  (decl float ku0 (ref2 K_ch u (+ (* lane (u 4)) (u 0))))
-                  (decl float ku1 (ref2 K_ch u (+ (* lane (u 4)) (u 1))))
-                  (decl float ku2 (ref2 K_ch u (+ (* lane (u 4)) (u 2))))
-                  (decl float ku3 (ref2 K_ch u (+ (* lane (u 4)) (u 3))))
-                  (decl
-                    float
-                    dq
-                    (call simd_sum (+ (+ (+ (* qt0 ku0) (* qt1 ku1)) (* qt2 ku2)) (* qt3 ku3))))
-                  (decl
-                    float
-                    dk_v
-                    (?:
-                      (< u t)
-                      (call simd_sum (+ (+ (+ (* kt0 ku0) (* kt1 ku1)) (* kt2 ku2)) (* kt3 ku3)))
-                      (f 0.0)))
+                  (decl float dq (f 0.0))
+                  (decl float dk_v (f 0.0))
+                  (for (decl uint p (u 0)) (< p (u 4)) (++ p)
+                    (decl uint ci (+ (* lane (u 4)) p))
+                    (decl float ku (ref2 K_ch u ci))
+                    (+= dq (* (ref2 Q_ch t ci) ku))
+                    (if (< u t) ((+= dk_v (* (ref2 K_ch t ci) ku)))))
+                  (set! dq (call simd_sum dq))
+                  (set! dk_v (?: (< u t) (call simd_sum dk_v) (f 0.0)))
                   (if (== lane (u 0))
                     ((decl bool is_anc (or (not tree_m) (!= (bit-and (shr (ref (ptr-field tm ancestor_mask) t) u) (ul 1)) (ul 0))))
                      (if is_anc
@@ -114,126 +148,60 @@
                         (set! (ref2 A_kk t u) (?: (< u t) (* ratio dk_v) (f 0.0))))
                        ((set! (ref2 A_qk t u) (f 0.0))
                         (set! (ref2 A_kk t u) (f 0.0)))))))))
+            ;; Zero-DRAM register-resident split-K `P0 = K_ch @ S`, `Y0 = Q_ch @ S` across 16 simdgroups!
             (scope
               (decl simdgroup_float8x8 mp (call-t make_filled_simdgroup_matrix (float 8 8) (f 0.0)))
-              (decl simdgroup_float8x8 my (call-t make_filled_simdgroup_matrix (float 8 8) (f 0.0)))
-              (for (decl uint k0 (u 0)) (< k0 (u 128)) (+= k0 (u 8))
-                (decl simdgroup_float8x8 ms)
-                (decl simdgroup_float8x8 mk)
-                (decl simdgroup_float8x8 mq)
-                (call-stmt simdgroup_load ms S (int 128) (call ulong2 col_sg k0) false)
-                (call-stmt
-                  simdgroup_load
-                  mk
-                  (addr (ref2 K_ch (int 0) (int 0)))
-                  (int 128)
-                  (call ulong2 k0 (int 0))
-                  false)
-                (call-stmt
-                  simdgroup_load
-                  mq
-                  (addr (ref2 Q_ch (int 0) (int 0)))
-                  (int 128)
-                  (call ulong2 k0 (int 0))
-                  false)
-                (call-stmt simdgroup_multiply_accumulate mp mk ms mp)
-                (call-stmt simdgroup_multiply_accumulate my mq ms my))
-              (call-stmt
-                simdgroup_store
-                mp
-                (addr (ref2 P0_sh (int 0) (int 0)))
-                (int 128)
-                (call ulong2 col_sg (int 0))
-                false)
-              (call-stmt
-                simdgroup_store
-                my
-                (addr (ref2 Y0_sh (int 0) (int 0)))
-                (int 128)
-                (call ulong2 col_sg (int 0))
-                false))
+              (decl simdgroup_float8x8 mk)
+              ,@matmul-k-s
+              (if (== sg_h (u 0))
+                ((call-stmt simdgroup_store mp (addr (ref2 P0_sh (int 0) (int 0))) (int 64) (call ulong2 col_loc (int 0)) false))
+                ((call-stmt simdgroup_store mp (addr (ref2 Tmp_sh (int 0) (int 0))) (int 64) (call ulong2 col_loc (int 0)) false)))
+              (tg-barrier)
+              (+= (ref2 P0_sh g j64) (ref2 Tmp_sh g j64))
+              (tg-barrier)
+              (set! mp (call-t make_filled_simdgroup_matrix (float 8 8) (f 0.0)))
+              ,@matmul-q-s
+              (if (== sg_h (u 0))
+                ((call-stmt simdgroup_store mp (addr (ref2 Y0_sh (int 0) (int 0))) (int 64) (call ulong2 col_loc (int 0)) false))
+                ((call-stmt simdgroup_store mp (addr (ref2 Tmp_sh (int 0) (int 0))) (int 64) (call ulong2 col_loc (int 0)) false)))
+              (tg-barrier)
+              (+= (ref2 Y0_sh g j64) (ref2 Tmp_sh g j64)))
             (tg-barrier)
             (if (== g (u 0))
-              ((array-decl float d_loc 8)
-                (decl float lg_end (ref log_G (- c (u 1))))
+              ((decl float lg_end (ref log_G (- c (u 1))))
                 (for (decl uint t (u 0)) (< t c) (++ t)
                   (decl float gt (call exp (ref log_G t)))
-                  (decl float pred (* gt (ref2 P0_sh t j)))
+                  (decl float pred (* gt (ref2 P0_sh t j64)))
                   (for (decl uint u (u 0)) (< u t) (++ u)
-                    (set! pred (fma (ref2 A_kk t u) (ref d_loc u) pred)))
-                  (decl
-                    float
-                    v_tj
-                    (ref qkv_gate (+ (+ (* (+ b0 t) qkv_stride) (* (+ (* (u 2) nk) hv) (u 128))) j)))
+                    (set! pred (fma (ref2 A_kk t u) (ref2 P0_sh u j64) pred)))
+                  (decl float v_tj (ref qkv_gate (+ (+ (* (+ b0 t) qkv_stride) (* (+ (* (u 2) nk) hv) (u 128))) j)))
                   (decl float dt (* (ref beta_ch t) (- v_tj pred)))
-                  (set! (ref d_loc t) dt)
-                  (set! (ref2 P0_sh t j) (* dt (call exp (- lg_end (ref log_G t)))))
-                  (decl float yt (* gt (ref2 Y0_sh t j)))
+                  (set! (ref2 P0_sh t j64) dt)
+                  (decl float yt (* gt (ref2 Y0_sh t j64)))
                   (for (decl uint u (u 0)) (<= u t) (++ u)
-                    (set! yt (fma (ref2 A_qk t u) (ref d_loc u) yt)))
-                  (set! (ref2 Y0_sh t j) yt)
-                  (decl float s4 (call simd_sum (* yt yt)))
-                  (if (== lane (u 0)) ((set! (ref2 sh_sq t sg_j) s4))))
+                    (set! yt (fma (ref2 A_qk t u) (ref2 P0_sh u j64) yt)))
+                  (set! (ref2 Y0_sh t j64) yt))
+                (for (decl uint t (u 0)) (< t c) (++ t)
+                  (set! (ref2 P0_sh t j64) (* (ref2 P0_sh t j64) (call exp (- lg_end (ref log_G t))))))
                 (for (decl uint t c) (< t (u 8)) (++ t)
-                  (set! (ref2 P0_sh t j) (f 0.0)))))
+                  (set! (ref2 P0_sh t j64) (f 0.0)))
+                (set! (ref U_sh j64) (?: (== (% j64 (u 9)) (u 0)) (call exp lg_end) (f 0.0)))))
             (tg-barrier)
-            (decl uint t0 (* g (u 2)))
-            (if (< t0 c)
-              ((for (decl uint m (u 0)) (and (< m (u 2)) (< (+ t0 m) c)) (++ m)
-  (decl uint t (+ t0 m))
-  (decl
-    float
-    tot
-    (+ (+ (ref2 sh_sq t (int 0)) (ref2 sh_sq t (int 1))) (+ (ref2 sh_sq t (int 2)) (ref2 sh_sq t (int 3)))))
-  (decl float inv (call rsqrt (+ (/ tot (f 128.0)) eps)))
-  (decl float z_j (ref qkv_gate (+ (+ (* (+ b0 t) qkv_stride) (* (+ (+ (* (u 2) nk) nv) hv) (u 128))) j)))
-  (decl float gg (?: (== act_k (u 0)) (call mg_sig z_j) (call mg_silu z_j)))
-  (set! (ref y_out (+ (* (+ (* (+ b0 t) nv) hv) (u 128)) j)) (* (* (* (ref2 Y0_sh t j) inv) nw) gg)))
-                ))
+            ;; All 512 threads emit raw `Y0_sh[g][j64]` in 1 coalesced step (`g = 0..c-1`, normalized by `mg_gdn_rmsnorm_gate_b`)!
+            (if (< g c)
+              ((set! (ref y_out (+ (* (+ (* (+ b0 g) nv) hv) (u 128)) j)) (ref2 Y0_sh g j64))))
+            ;; Zero-DRAM register-resident `S = g_end * S + K_ch^T @ P0_sh` (8 tiles/sg, 0 reductions!)
             (if write_s
-              ((decl float g_end (call exp (ref log_G (- c (u 1)))))
-              (decl simdgroup_float8x8 md)
-              (call-stmt
-                simdgroup_load
-                md
-                (addr (ref2 P0_sh (int 0) (int 0)))
-                (int 128)
-                (call ulong2 col_sg (int 0))
-                false)
-              (decl uint dr0 (* (shr lane (u 3)) (u 2)))
-              (decl uint dj (bit-and lane (u 7)))
-              (for (decl uint r0 (u 0)) (< r0 (u 128)) (+= r0 (u 8))
-                (decl simdgroup_float8x8 mkt)
-                (decl simdgroup_float8x8 mu (call-t make_filled_simdgroup_matrix (float 8 8) (f 0.0)))
-                (call-stmt
-                  simdgroup_load
-                  mkt
-                  (addr (ref2 K_ch (int 0) (int 0)))
-                  (int 128)
-                  (call ulong2 r0 (int 0))
-                  true)
-                (call-stmt simdgroup_multiply_accumulate mu mkt md mu)
-                (call-stmt
-                  simdgroup_store
-                  mu
-                  (addr (ref2 U_sh sg (int 0)))
-                  (int 8)
-                  (call ulong2 (int 0) (int 0))
-                  false)
-                (sg-barrier)
-                (decl uint rr0 (+ r0 dr0))
-                (decl uint rr1 (+ (+ r0 dr0) (u 1)))
-                (set!
-                  (ref S (+ (+ (* rr0 (u 128)) col_sg) dj))
-                  (fma (ref S (+ (+ (* rr0 (u 128)) col_sg) dj)) g_end (ref2 U_sh sg (+ (* dr0 (u 8)) dj))))
-                (set!
-                  (ref S (+ (+ (* rr1 (u 128)) col_sg) dj))
-                  (fma
-                    (ref S (+ (+ (* rr1 (u 128)) col_sg) dj))
-                    g_end
-                    (ref2 U_sh sg (+ (* (+ dr0 (u 1)) (u 8)) dj))))
-                (sg-barrier))))
+              ((decl simdgroup_float8x8 m_scale)
+               (decl simdgroup_float8x8 md)
+               (decl simdgroup_float8x8 mkt)
+               (decl simdgroup_float8x8 ms_tmp)
+               (call-stmt simdgroup_load m_scale (addr (ref U_sh (int 0))) (int 8) (call ulong2 (int 0) (int 0)) false)
+               (call-stmt simdgroup_load md (addr (ref2 P0_sh (int 0) (int 0))) (int 64) (call ulong2 col_loc (int 0)) false)
+               ,@update-s-in-regs))
             (tg-barrier))
+          ;; Write updated `S` back to DRAM ONCE at end of wave!
+          (if write_s (,@store-s-once))
           (return)))
       (tg-array float q_sh 128)
       (tg-array float k_sh 128)
@@ -270,6 +238,31 @@
         (decl float inv (call rsqrt (+ (/ (ref sh_sq (int 0)) (call float dk)) eps)))
         (decl float gg (?: (== act_k (u 0)) (call mg_sig z_j) (call mg_silu z_j)))
         (set! (ref y_out (+ (* (+ (* b nv) hv) dk) j)) (* (* (* yj inv) nw) gg))
-        (tg-barrier))))
-)
-
+        (tg-barrier)))
+    ;; Companion in-place RMSNorm + gate pass for split-column `mg_gdn_recurrence_b` (`dk = 128`).
+    (kernel mg_gdn_rmsnorm_gate_b (((device const float *) qkv_gate (buffer 0))
+  ((device const float *) ssm_norm (buffer 1))
+  ((device float *) y_out (buffer 2))
+  ((constant uint &) nk (buffer 3))
+  ((constant uint &) nv (buffer 4))
+  ((constant uint &) gate_act (buffer 5))
+  ((constant float &) eps (buffer 6))
+  (uint2 tgp threadgroup_position_in_grid)
+  (uint j thread_index_in_threadgroup)
+  (uint lane thread_index_in_simdgroup))
+      (decl uint hv (field tgp x))
+      (decl uint b (field tgp y))
+      (if (or (>= hv nv) (>= j (u 128))) ((return)))
+      (tg-array float sh_sq 4)
+      (decl uint y_idx (+ (* (+ (* b nv) hv) (u 128)) j))
+      (decl float yt (ref y_out y_idx))
+      (decl float s4 (call simd_sum (* yt yt)))
+      (if (== lane (u 0)) ((set! (ref sh_sq (shr j (u 5))) s4)))
+      (tg-barrier)
+      (decl float tot (+ (+ (ref sh_sq (int 0)) (ref sh_sq (int 1)))
+                         (+ (ref sh_sq (int 2)) (ref sh_sq (int 3)))))
+      (decl float inv (call rsqrt (+ (/ tot (f 128.0)) eps)))
+      (decl uint qkv_stride (* (+ (* (u 2) nk) (* (u 2) nv)) (u 128)))
+      (decl float z_j (ref qkv_gate (+ (+ (* b qkv_stride) (* (+ (+ (* (u 2) nk) nv) hv) (u 128))) j)))
+      (decl float gg (?: (== (bit-and gate_act (u 1)) (u 0)) (call mg_sig z_j) (call mg_silu z_j)))
+      (set! (ref y_out y_idx) (* (* (* yt inv) (ref ssm_norm j)) gg))))))

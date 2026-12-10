@@ -146,8 +146,10 @@
 
 (def (%platform-initial-batch-cap)
   (let* ((plat (active-execution-platform))
-         (mb   (and plat (.@ plat max-batch))))
-    (if (and (fixnum? mb) (> mb 0)) mb +default-lean-batch-cap+)))
+         (mb   (and plat (.@ plat max-batch)))
+         (envb (string->number (getenv "KONT_CHUNK_PREFILL" "256")))
+         (base (if (and (fixnum? mb) (> mb 0)) mb +default-lean-batch-cap+)))
+    (max base (if (and (fixnum? envb) (> envb 0)) (min 256 envb) 256))))
 
 (def (%ensure-vec-cap! vec need (fill 0))
   (let ((len (vector-length vec)))
@@ -244,7 +246,7 @@
                 init-b))
            (toks-b (gpu-prog-alloc-raw-buf! p (* init-b 4) 0))
            (plan-b (gpu-prog-alloc-raw-buf! p +emmu-kv-plan-bytes+ 0))
-           (bkt-b  (gpu-prog-alloc-raw-buf! p 16384 0))
+           (bkt-b  (gpu-prog-alloc-raw-buf! p 65536 0))
            (mtmp-b (gpu-prog-alloc-raw-buf! p +lean-moe-tmp-bytes+ 1)))
       (set! (gpu-program-toks-buf p) toks-b)
       (set! (gpu-program-plan-buf p) plan-b)
@@ -866,7 +868,7 @@
                              (when (and cmp? (>= p-cmp 0))
                                (let ((ba-f (* 2 nv)))
                                  (%write-compute-rec! tape nd +dev-disp-threads+ p-cmp ba-f 1 1 64 1 1 `((0 ,(vector-ref gdn-ba gi)) (1 ,plan-b)) `((2 ,ba-f))) (set! nd (+ nd 1))))
-                             (%write-compute-rec! tape nd +dev-disp-tg+ p-rec nv 1 1 (if (= dk 128) 512 128) 1 1
+                             (%write-compute-rec! tape nd +dev-disp-tg+ p-rec nv (if (= dk 128) 2 1) 1 (if (= dk 128) 512 128) 1 1
                                `((0 ,(vector-ref gdn-qkv gi)) (1 ,(vector-ref gdn-ba gi)) (2 ,(hw (u32vector-ref op 9))) (3 ,(hw (u32vector-ref op 10)))
                                  (4 ,(hw (u32vector-ref op 11))) (5 ,(u32vector-ref op 3)) (6 ,(u32vector-ref op 4)) (13 ,plan-b))
                                `((7 ,(u32vector-ref op 25)) (8 ,nv) (9 ,dk) (10 ,n-acc) (11 ,(u32vector-ref op 28)) (12 ,(u32vector-ref op 33))))

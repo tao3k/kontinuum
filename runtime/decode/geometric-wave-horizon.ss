@@ -254,21 +254,24 @@
      (list 32 (fx- r 32)))
     (else (list r))))
 
-;; Returns an exact token-conserving chunk schedule with every chunk in [1..64]
-;; and total cost guaranteed <= naive greedy chunking for every prompt length.
+;; Returns an exact token-conserving chunk schedule with every chunk in `[1..cap]`
+;; (default `64`, expandable up to `256` for high-AMX prefill) and total cost
+;; guaranteed <= naive greedy chunking for every prompt length.
 (def (plan-optimal-prefill-chunks (total-tokens : :fixnum)
                                   (max-chunk : :fixnum := +gwh-max-prefill-chunk+))
-  (let ((cap (gwh-clamp-fx max-chunk 1 +gwh-max-prefill-chunk+)))
+  (let ((cap (gwh-clamp-fx max-chunk 1 256)))
     (if (fx<= total-tokens 0)
       '()
-      (if (fx= cap +gwh-max-prefill-chunk+)
-        (let* ((full (fxquotient total-tokens +gwh-max-prefill-chunk+))
-               (rem  (fxremainder total-tokens +gwh-max-prefill-chunk+))
-               (tail (optimal-prefill-remainder-chunks rem)))
+      (if (fx>= cap +gwh-max-prefill-chunk+)
+        (let* ((full (fxquotient total-tokens cap))
+               (rem  (fxremainder total-tokens cap))
+               (tail (if (fx> rem +gwh-max-prefill-chunk+)
+                       (list rem)
+                       (optimal-prefill-remainder-chunks rem))))
           (let loop ((i 0) (acc tail))
             (if (fx>= i full)
               acc
-              (loop (fx+ i 1) (cons +gwh-max-prefill-chunk+ acc)))))
+              (loop (fx+ i 1) (cons cap acc)))))
         (let loop ((rem total-tokens) (acc '()))
           (if (fx<= rem 0)
             (reverse acc)

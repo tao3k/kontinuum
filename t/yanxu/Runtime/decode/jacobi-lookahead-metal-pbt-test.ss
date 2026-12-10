@@ -79,7 +79,7 @@
   (test-suite "ADR-0243 Campaign 4: Jacobi Lookahead Metal Driver & Gap G4 MoE Confinement"
     (test-case "1. POO AlgorithmContract & DecodeJacobiLookaheadExports completeness"
       (check (element? AlgorithmContract JacobiMetalDriver.) => #t)
-      (check (.@ JacobiMetalDriver. feature-name) => 'decode-disjoint-parallel-jacobi-lookahead-metal)
+      (check (.@ JacobiMetalDriver. feature-name) => 'decode-disjoint-parallel-jacobi-lookahead-device)
       (check (.@ JacobiMetalDriver. zero-ulp-exact?) => #t)
       (check (.@ DecodeJacobiLookaheadExports jacobi-metal-driver) => JacobiMetalDriver.)
       (check (procedure? (.@ DecodeJacobiLookaheadExports create-metal-driver)) => #t)

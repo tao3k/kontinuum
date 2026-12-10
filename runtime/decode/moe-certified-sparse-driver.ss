@@ -50,6 +50,8 @@
   moe-sparse-driver-set-active-k!
   moe-sparse-driver-set-strict-0ulp!
   moe-sparse-driver-set-max-cum-rho!
+  moe-sparse-driver-set-refresh-policy!
+  moe-sparse-flush-dirty-kv!
   moe-sparse-driver-reset-stats!
   moe-sparse-exec-step!
   moe-sparse-verify-batch!
@@ -58,9 +60,9 @@
 
 (def +moe-sparse-max-batch+            64)
 (def +moe-sparse-default-k+            5)
-(def +moe-sparse-default-pert-coeff+   0.25)
-(def +moe-sparse-default-min-margin+   2.2)
-(def +moe-sparse-default-margin-slack+ 7.0)
+(def +moe-sparse-default-pert-coeff+   0.30)
+(def +moe-sparse-default-min-margin+   2.6)
+(def +moe-sparse-default-margin-slack+ 7.5)
 
 (def (%now-ms) (* (time->seconds (current-time)) 1000.0))
 
@@ -169,7 +171,16 @@
    (roi-bypass?       : :boolean)
    (roi-cooldown      : :fixnum)
    (max-cum-rho       : :flonum)
-   (cum-rho-total     : :flonum))
+   (cum-rho-total     : :flonum)
+   (dirty-toks        : :s32vector)
+   (dirty-count       : :fixnum)
+   (dirty-sparse-hits : :fixnum)
+   (dirty-start-pos   : :fixnum)
+   (dirty-rho-sum     : :flonum)
+   (refresh-window    : :fixnum)
+   (refresh-max-rho   : :flonum)
+   (kv-refreshes      : :fixnum)
+   (kv-refresh-ms-sum : :flonum))
   transparent: #t
   final: #t)
 
@@ -202,7 +213,8 @@
               (make-s32vector 1 -1)
               (make-u32vector 4 0)
               (make-f32vector +moe-sparse-max-batch+ 0.0)
-              0 0 0 0 0.0 0.0 0.0 0.0 0 0.0 0 0 0 0 #f 0 0.0 0.0)))))))
+              0 0 0 0 0.0 0.0 0.0 0.0 0 0.0 0 0 0 0 #f 0 0.0 0.0
+              (make-s32vector 32 0) 0 0 -1 0.0 16 128.0 0 0.0)))))))
 
 (def (moe-sparse-driver-set-active-k! (drv : moe-certified-sparse-driver) (k : :fixnum)) => :void
   (let ((fk (moe-certified-sparse-driver-full-top-k drv)))
@@ -215,6 +227,81 @@
 
 (def (moe-sparse-driver-set-max-cum-rho! (drv : moe-certified-sparse-driver) (max-rho : :flonum)) => :void
   (set! (moe-certified-sparse-driver-max-cum-rho drv) (flmax 0.0 max-rho))
+  (void))
+
+(def (moe-sparse-driver-set-refresh-policy! (drv : moe-certified-sparse-driver)
+                                            (max-window : :fixnum)
+                                            (max-rho : :flonum := 128.0)) => :void
+  (set! (moe-certified-sparse-driver-refresh-window drv) (fxmax 0 (fxmin 32 max-window)))
+  (set! (moe-certified-sparse-driver-refresh-max-rho drv) (flmax 0.0 max-rho))
+  (void))
+
+;; Flush ONLY genuinely dirty sparse-KV slots `[dirty-start-pos .. dirty-start-pos + dirty-count)`
+;; via ONE AMX batched `run_lmhead = 0` full-`top-K` exact KV overwrite!
+;; Returns number of tokens refreshed (`0` when clean or recurrent).
+(def (moe-sparse-flush-dirty-kv! (drv : moe-certified-sparse-driver)) => :fixnum
+  (let ((cnt  (moe-certified-sparse-driver-dirty-count drv))
+        (hits (moe-certified-sparse-driver-dirty-sparse-hits drv))
+        (p0   (moe-certified-sparse-driver-dirty-start-pos drv))
+        (rec? (moe-certified-sparse-driver-has-recurrent? drv)))
+    (cond
+      ((or rec? (fx<= cnt 0) (fx<= hits 0) (fx< p0 0))
+       (set! (moe-certified-sparse-driver-dirty-count drv) 0)
+       (set! (moe-certified-sparse-driver-dirty-sparse-hits drv) 0)
+       (set! (moe-certified-sparse-driver-dirty-start-pos drv) -1)
+       (set! (moe-certified-sparse-driver-dirty-rho-sum drv) 0.0)
+       0)
+      (else
+       (let* ((prog (moe-certified-sparse-driver-prog drv))
+              (tenc (moe-certified-sparse-driver-tenc drv))
+              (nops (gpu-prog-op-count prog))
+              (toks (moe-certified-sparse-driver-dirty-toks drv))
+              (st4  (moe-certified-sparse-driver-st4 drv))
+              (t0   (%now-ms)))
+         (gpu-prog-ensure-batch-capacity! prog cnt)
+         (gpu-prog-set-pos! prog p0)
+         (let* ((r0  (gpu-prog-begin-wave! prog toks cnt 0 #f))
+                (tk0 (if (fx= r0 0) (graph-tape-submit-range! tenc 0 nops cnt p0 0 0) -1))
+                (r1  (if (fx>= tk0 0) (gpu-prog-wait-ticket! prog tk0) -1))
+                (r2  (if (fx= r1 0) (gpu-prog-end-wave! prog cnt 0 1 #f st4) -1))
+                (dt  (flmax 0.05 (fl- (%now-ms) t0))))
+           (set! (moe-certified-sparse-driver-dirty-count drv) 0)
+           (set! (moe-certified-sparse-driver-dirty-sparse-hits drv) 0)
+           (set! (moe-certified-sparse-driver-dirty-start-pos drv) -1)
+           (set! (moe-certified-sparse-driver-dirty-rho-sum drv) 0.0)
+           (set! (moe-certified-sparse-driver-cum-rho-total drv) 0.0)
+           (when (fx= r2 0)
+             (set! (moe-certified-sparse-driver-kv-refreshes drv)
+                   (fx+ (moe-certified-sparse-driver-kv-refreshes drv) 1))
+             (set! (moe-certified-sparse-driver-kv-refresh-ms-sum drv)
+                   (fl+ (moe-certified-sparse-driver-kv-refresh-ms-sum drv) dt)))
+           (if (fx= r2 0) cnt -1)))))))
+
+(def (%record-dirty-slot! (drv : moe-certified-sparse-driver)
+                          (p0 : :fixnum) (tok : :fixnum)
+                          (rho : :flonum) (is-sparse? : :boolean)) => :void
+  (let ((cnt  (moe-certified-sparse-driver-dirty-count drv))
+        (hits (moe-certified-sparse-driver-dirty-sparse-hits drv)))
+    (when (or is-sparse? (fx> hits 0))
+      (when (fx= cnt 0)
+        (set! (moe-certified-sparse-driver-dirty-start-pos drv) p0))
+      (when (fx< cnt 32)
+        (s32vector-set! (moe-certified-sparse-driver-dirty-toks drv) cnt tok)
+        (set! (moe-certified-sparse-driver-dirty-count drv) (fx+ cnt 1)))
+      (when is-sparse?
+        (set! (moe-certified-sparse-driver-dirty-sparse-hits drv) (fx+ hits 1))
+        (set! (moe-certified-sparse-driver-dirty-rho-sum drv)
+              (fl+ (moe-certified-sparse-driver-dirty-rho-sum drv) rho)))
+      (let ((ncnt (moe-certified-sparse-driver-dirty-count drv))
+            (rw   (moe-certified-sparse-driver-refresh-window drv))
+            (rmr  (moe-certified-sparse-driver-refresh-max-rho drv)))
+        (when (and (moe-certified-sparse-driver-strict-0ulp? drv)
+                   (not (moe-certified-sparse-driver-has-recurrent? drv))
+                   (fx> (moe-certified-sparse-driver-dirty-sparse-hits drv) 0)
+                   (or (fx>= ncnt 32)
+                       (and (fx> rw 0) (fx>= ncnt rw))
+                       (and (fl> rmr 0.0) (fl>= (moe-certified-sparse-driver-dirty-rho-sum drv) rmr))))
+          (moe-sparse-flush-dirty-kv! drv)))))
   (void))
 
 (def (moe-sparse-driver-reset-stats! (drv : moe-certified-sparse-driver)) => :void
@@ -234,6 +321,12 @@
   (set! (moe-certified-sparse-driver-roi-bypass? drv) #f)
   (set! (moe-certified-sparse-driver-roi-cooldown drv) 0)
   (set! (moe-certified-sparse-driver-cum-rho-total drv) 0.0)
+  (set! (moe-certified-sparse-driver-dirty-count drv) 0)
+  (set! (moe-certified-sparse-driver-dirty-sparse-hits drv) 0)
+  (set! (moe-certified-sparse-driver-dirty-start-pos drv) -1)
+  (set! (moe-certified-sparse-driver-dirty-rho-sum drv) 0.0)
+  (set! (moe-certified-sparse-driver-kv-refreshes drv) 0)
+  (set! (moe-certified-sparse-driver-kv-refresh-ms-sum drv) 0.0)
   (void))
 
 (def (%read-rho-f32! (drv : moe-certified-sparse-driver) (B : :fixnum))
@@ -281,6 +374,9 @@
             (fx> cd 0)
             drift-capped?)
       (begin
+        ;; Flush any pending dirty sparse KV slots once before clean exact steps!
+        (when (and strict (not rec?) (fx> (moe-certified-sparse-driver-dirty-sparse-hits drv) 0))
+          (moe-sparse-flush-dirty-kv! drv))
         (when (fx> cd 0)
           (set! (moe-certified-sparse-driver-roi-cooldown drv) (fx- cd 1)))
         (let* ((rc0 (gpu-prog-begin-wave! prog tok1 1 0 #f))
@@ -334,6 +430,7 @@
                         (fx+ (moe-certified-sparse-driver-certified-hits drv) 1)))
                 (set! (moe-certified-sparse-driver-cum-rho-total drv)
                       (fl+ (moe-certified-sparse-driver-cum-rho-total drv) rho))
+                (%record-dirty-slot! drv p0 tok rho #t)
                 (u32vector-set! meta4 0 sp-tok)
                 (u32vector-set! meta4 1 (u32vector-ref st4 0))
                 (u32vector-set! meta4 2 (u32vector-ref st4 1))
@@ -371,13 +468,15 @@
                             (set! (moe-certified-sparse-driver-pert-coeff drv) (fl* 1.25 ratio)))
                           (when (fl> (fl* 1.25 mrg) mm)
                             (set! (moe-certified-sparse-driver-min-raw-margin drv) (fl* 1.25 mrg)))))
-                      ;; Online ROI guard (PSO-warm samples only): cool down if sparse + reverify
-                      ;; exceeds full top-K baseline by > 2%.
+                      ;; Online ROI guard (PSO-warm samples only): include exact-KV refresh
+                      ;; time so cooldown triggers immediately if net > 1.02x full top-K.
+                      (%record-dirty-slot! drv p0 tok 0.0 #f)
                       (let ((ss (moe-certified-sparse-driver-sparse-ms-samples drv))
                             (rs (moe-certified-sparse-driver-reverify-ms-samples drv)))
                         (when (and (fx>= ss 12) (fx>= rs 2)
-                                   (fl> (fl+ (moe-certified-sparse-driver-sparse-ms-sum drv)
-                                             (moe-certified-sparse-driver-reverify-ms-sum drv))
+                                   (fl> (fl+ (fl+ (moe-certified-sparse-driver-sparse-ms-sum drv)
+                                                  (moe-certified-sparse-driver-reverify-ms-sum drv))
+                                             (moe-certified-sparse-driver-kv-refresh-ms-sum drv))
                                         (fl* (exact->inexact ss)
                                              (fl* (fl/ (moe-certified-sparse-driver-reverify-ms-sum drv)
                                                        (exact->inexact rs))
@@ -473,7 +572,10 @@
       (batch-reverifies    . ,(moe-certified-sparse-driver-batch-reverifies drv))
       (roi-cooldown        . ,(moe-certified-sparse-driver-roi-cooldown drv))
       (cum-rho-total       . ,(moe-certified-sparse-driver-cum-rho-total drv))
-      (max-cum-rho         . ,(moe-certified-sparse-driver-max-cum-rho drv)))))
+      (max-cum-rho         . ,(moe-certified-sparse-driver-max-cum-rho drv))
+      (dirty-count         . ,(moe-certified-sparse-driver-dirty-count drv))
+      (kv-refreshes        . ,(moe-certified-sparse-driver-kv-refreshes drv))
+      (kv-refresh-ms-sum   . ,(moe-certified-sparse-driver-kv-refresh-ms-sum drv)))))
 
 (.def (MoECertifiedSparseDriver. self [AlgorithmEngineBase.])
   feature-name:        'moe-router-mass-certified-sparse

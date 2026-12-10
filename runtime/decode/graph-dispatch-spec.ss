@@ -65,8 +65,9 @@
 (def (%solve-wire-op op-kind dtype-or-id B N K sxhalf? profile)
   (let* ((prof  (or profile (active-accelerator-profile)))
          (dt    (ggml-wire-dtype->symbol dtype-or-id))
-         (b-cls (if (and (fx>= B 1) (fx<= B +uwc-max-hardware-batch+))
-                  (dyadic-batch-class B) B))
+         (b-cls (cond ((fx<= B 0) B)
+                      ((fx<= B +uwc-max-hardware-batch+) (dyadic-batch-class B))
+                      (else +uwc-max-hardware-batch+)))
          (key   (list (.@ prof name) (object-revision prof) op-kind dt b-cls N K (if sxhalf? #t #f)))
          (base  (shape-plan-memo-get-or-solve!
                   %graph-dispatch-spec-memo

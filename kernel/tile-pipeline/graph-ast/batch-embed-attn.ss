@@ -102,9 +102,10 @@
        (decl uint eff_end
          (?: cb_mode (+ (+ cb_p cb_d) (u 1))
              (?: (!= is_tree (u 0)) (+ (+ pos0 cb_d) (u 1)) (+ (field p t_end) b))))
+       (decl uint swa_w (?: (> (field p t_start) (u 0)) (field p t_start) (field p kv_cap)))
        (decl uint t_start
-         (?: (and (> (field p kv_cap) (u 0)) (> eff_end (field p kv_cap)))
-             (- eff_end (field p kv_cap)) (u 0)))
+         (?: (and (> swa_w (u 0)) (> eff_end swa_w))
+             (- eff_end swa_w) (u 0)))
        (decl uint t_lim
          (?: cb_mode (+ (+ cb_p cb_d) (u 1))
              (?: (!= is_tree (u 0)) (+ pos0 (ptr-field tm n_nodes)) (+ (field p t_end) b))))
@@ -584,12 +585,13 @@
         (?: cb_mode
             (+ (+ cb_p cb_d) (u 1))
             (?: (!= is_tree (u 0)) (+ (+ pos0 cb_d) (u 1)) (+ (field p t_end) b))))
+      (decl uint swa_w (?: (> (field p t_start) (u 0)) (field p t_start) (field p kv_cap)))
       (decl
         uint
         t_start
         (?:
-          (and (> (field p kv_cap) (u 0)) (> eff_end (field p kv_cap)))
-          (- eff_end (field p kv_cap))
+          (and (> swa_w (u 0)) (> eff_end swa_w))
+          (- eff_end swa_w)
           (u 0)))
       (decl uint t_lim
         (?: cb_mode

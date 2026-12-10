@@ -392,7 +392,7 @@
               (base (%emit-btg! enc col (or vp (%pso enc 1 "mg_gqa_attn_b")) u0 B (if vp 256 128)
                                 `((0 ,(%h-scratch b0)) (1 ,(%h-scratch b1))
                                   (2 ,(%h-scratch b2)) (3 ,(%h-scratch b3)) (5 ,(%rt-slot enc 1)))
-                                `((4 ,u0 ,u1 ,u2 0 ,(+ pos0 1) ,u3 ,u4 ,f0)) 0 -1)))
+                                `((4 ,u0 ,u1 ,u2 ,u5 ,(+ pos0 1) ,u3 ,u4 ,f0)) 0 -1)))
          (tape-patch-record-pos-plus-one! col (fx+ base 192))))
       ((8) ;; ROUTER_TOPK
        (let* ((H u0) (E u1) (K u2) (flags u3)
@@ -597,16 +597,17 @@
               (ga (cond ((and (= gdn-ro-mode 2) ro-ok?) (bitwise-ior u3 6))
                         ((and (= gdn-ro-mode 1) ro-ok?) (bitwise-ior u3 2))
                         (else u3)))
-              (tg (if (= dk (dispatch-policy-snapshot-gdn-wide-tg-dk ps)) 512 128))
+              (wide? (= dk (dispatch-policy-snapshot-gdn-wide-tg-dk ps)))
               (b1-pid (and (= B 1) (= gdn-ro-mode 0) (= dk 128) (%pso enc 1 "mg_gdn_recurrence_b1")))
-              (bufs `((0 ,(%h-scratch b0)) (1 ,(%h-scratch b1))
-                      (2 ,(%h-weight w0)) (3 ,(%h-weight w1)) (4 ,(%h-weight w2))
-                      (5 ,(%h-scratch b2)) (6 ,(%h-scratch b3)))))
-         (if b1-pid
-           (%emit-tg! enc b1-pid nv 1 1 512 1 1 bufs `((7 ,nk) (8 ,nv) (9 ,dk) (10 ,ga) (11 ,f0)))
-           (%emit-btg! enc col (%pso enc 1 "mg_gdn_recurrence_b") nv 1 tg
-                       (append bufs `((13 ,(%rt-slot enc 1))))
-                       `((7 ,nk) (8 ,nv) (9 ,dk) (10 ,B) (11 ,ga) (12 ,f0)) 188))))
+              (bufs `((0 ,(%h-scratch b0)) (1 ,(%h-scratch b1)) (2 ,(%h-weight w0)) (3 ,(%h-weight w1))
+                      (4 ,(%h-weight w2)) (5 ,(%h-scratch b2)) (6 ,(%h-scratch b3)))))
+         (if b1-pid (%emit-tg! enc b1-pid nv 1 1 512 1 1 bufs `((7 ,nk) (8 ,nv) (9 ,dk) (10 ,ga) (11 ,f0)))
+           (begin
+             (%emit-btg! enc col (%pso enc 1 "mg_gdn_recurrence_b") nv (if wide? 2 1) (if wide? 512 128)
+                         (append bufs `((13 ,(%rt-slot enc 1)))) `((7 ,nk) (8 ,nv) (9 ,dk) (10 ,B) (11 ,ga) (12 ,f0)) 188)
+             (when wide?
+               (%emit-btg! enc col (%pso enc 1 "mg_gdn_rmsnorm_gate_b") nv B 128
+                           `((0 ,(%h-scratch b0)) (1 ,(%h-weight w2)) (2 ,(%h-scratch b3))) `((3 ,nk) (4 ,nv) (5 ,ga) (6 ,f0)) 0 -1))))))
       ((20) ;; LM_HEAD_ARGMAX
        (when run-lm?
          (let* ((V u0) (H u1) (tt (if (%has-w? w0) t0 14))
