@@ -27,7 +27,8 @@
         ./fixtures/adversarial-closure/cases/active-dram-fabric
         ./fixtures/adversarial-closure/cases/compositional-shadow-dram
         ./fixtures/adversarial-closure/cases/metal-shadow-anchor-convergence
-        ./fixtures/adversarial-closure/cases/dual-track-serving-closure)
+        ./fixtures/adversarial-closure/cases/dual-track-serving-closure
+        ./fixtures/adversarial-closure/cases/serving-convergence-closure)
 
 (export adversarial-closure-suite-test)
 
@@ -71,7 +72,9 @@
     (cons 'metal-shadow-anchor-convergence-test
           metal-shadow-anchor-convergence-test)
     (cons 'dual-track-serving-closure-test
-          dual-track-serving-closure-test)))
+          dual-track-serving-closure-test)
+    (cons 'serving-convergence-closure-test
+          serving-convergence-closure-test)))
 
 (def (%field-ref fields key)
   (let ((entry (assq key fields)))

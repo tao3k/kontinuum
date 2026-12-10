@@ -134,4 +134,11 @@
       (lean-proof "dev/proofs/lean/DualTrackServingClosureSafety.lean")
       (quint-spec "dev/proofs/quint/dual_track_serving_closure_spec.qnt")
       (case-file "t/integration/server/fixtures/adversarial-closure/cases/dual-track-serving-closure.ss")
-      (suite-export dual-track-serving-closure-test))))
+      (suite-export dual-track-serving-closure-test))
+    (fixture "serving-convergence-closure"
+      (requirement "REQ-DELC-46")
+      (domain "residency/serving-convergence-coordinator, decode/gdn-lineage-pool, http-plane/causal-ir-serving-state, http-plane/decision-head-eval, http-plane/turn-span-compiler, scheduler-plane/serve-egress-mailbox, idwr-mesh/full-rt-span-bridge")
+      (lean-proof "dev/proofs/lean/ServingConvergenceClosureSafety.lean")
+      (quint-spec "dev/proofs/quint/serving_convergence_closure_spec.qnt")
+      (case-file "t/integration/server/fixtures/adversarial-closure/cases/serving-convergence-closure.ss")
+      (suite-export serving-convergence-closure-test))))

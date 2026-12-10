@@ -433,27 +433,39 @@
 ;; 4. Supervised HTTP Span-First Actor Kernel Singleton & Fast-Path Entrypoint
 ;; ============================================================================
 
+;; RT-137: ARM64 acquire/release atomic-box double-checked supervisor singletons
+;; eliminating weak-memory torn-field publication across all 4 HTTP supervisors.
+(def (%ensure-atomic-sup! ab mu live? start-fn)
+  (let ((cur (atomic-box-ref ab (memory-order acquire))))
+    (if (live? cur)
+      cur
+      (with-owned-mutex-wait mu
+        (let ((again (atomic-box-ref ab (memory-order acquire))))
+          (if (live? again)
+            again
+            (let ((fresh (start-fn)))
+              (atomic-box-set! ab fresh (memory-order release))
+              fresh)))))))
+
+(def (%reset-atomic-sup! ab mu pred? stop-fn (pre-clear-locked-fn #f)) => :void
+  (let ((old (with-owned-mutex-wait mu
+               (when pre-clear-locked-fn (pre-clear-locked-fn))
+               (atomic-box-swap! ab #f (memory-order acquire-release)))))
+    (when (pred? old) (stop-fn old)))
+  (void))
+
 (def %http-span-sup-mu (make-mutex 'http-span-kernel-supervisor))
-(def %http-span-sup    (box #f))
+(def %http-span-sup    (make-atomic-box #f))
 
 (def (default-http-span-kernel-supervisor) => span-kernel-supervisor
-  (let ((cur (unbox %http-span-sup)))
-    (if (and (span-kernel-supervisor? cur) (not (span-kernel-supervisor-closed? cur)))
-      (:- cur span-kernel-supervisor)
-      (:- (with-owned-mutex-wait %http-span-sup-mu
-            (let ((again (unbox %http-span-sup)))
-              (if (and (span-kernel-supervisor? again) (not (span-kernel-supervisor-closed? again)))
-                again
-                (let ((fresh (start-span-kernel-supervisor!)))
-                  (set-box! %http-span-sup fresh)
-                  fresh))))
-          span-kernel-supervisor))))
+  (:- (%ensure-atomic-sup!
+        %http-span-sup %http-span-sup-mu
+        (lambda (x) (and (span-kernel-supervisor? x) (not (span-kernel-supervisor-closed? x))))
+        start-span-kernel-supervisor!)
+      span-kernel-supervisor))
 
 (def (reset-default-http-span-kernel-supervisor!) => :void
-  (let ((old (with-owned-mutex-wait %http-span-sup-mu
-               (let ((cur (unbox %http-span-sup))) (set-box! %http-span-sup #f) cur))))
-    (when (span-kernel-supervisor? old) (stop-span-kernel-supervisor! old)))
-  (void))
+  (%reset-atomic-sup! %http-span-sup %http-span-sup-mu span-kernel-supervisor? stop-span-kernel-supervisor!))
 (def (serve-openai-span-turn-actor! (sup : span-kernel-supervisor) (treq : span-turn-request)) => span-turn-receipt
   (serve-span-turn-via-actor! sup treq))
 
@@ -635,26 +647,17 @@
 ;; ============================================================================
 
 (def %http-mcone-sup-mu (make-mutex 'http-mcone-hole-supervisor))
-(def %http-mcone-sup    (box #f))
+(def %http-mcone-sup    (make-atomic-box #f))
 
 (def (default-http-mcone-hole-supervisor) => mcone-hole-supervisor
-  (let ((cur (unbox %http-mcone-sup)))
-    (if (and (mcone-hole-supervisor? cur) (not (mcone-hole-supervisor-closed? cur)))
-      (:- cur mcone-hole-supervisor)
-      (:- (with-owned-mutex-wait %http-mcone-sup-mu
-            (let ((again (unbox %http-mcone-sup)))
-              (if (and (mcone-hole-supervisor? again) (not (mcone-hole-supervisor-closed? again)))
-                again
-                (let ((fresh (start-mcone-hole-supervisor!)))
-                  (set-box! %http-mcone-sup fresh)
-                  fresh))))
-          mcone-hole-supervisor))))
+  (:- (%ensure-atomic-sup!
+        %http-mcone-sup %http-mcone-sup-mu
+        (lambda (x) (and (mcone-hole-supervisor? x) (not (mcone-hole-supervisor-closed? x))))
+        start-mcone-hole-supervisor!)
+      mcone-hole-supervisor))
 
 (def (reset-default-http-mcone-hole-supervisor!) => :void
-  (let ((old (with-owned-mutex-wait %http-mcone-sup-mu
-               (let ((cur (unbox %http-mcone-sup))) (set-box! %http-mcone-sup #f) cur))))
-    (when (mcone-hole-supervisor? old) (stop-mcone-hole-supervisor! old)))
-  (void))
+  (%reset-atomic-sup! %http-mcone-sup %http-mcone-sup-mu mcone-hole-supervisor? stop-mcone-hole-supervisor!))
 
 ;; Compiles an OpenAI request carrying a structured template (or explicit
 ;; `hole_template`) into a space-like `mcone-hole-dag` via CLOS-MOP!
@@ -688,33 +691,23 @@
 ;; ============================================================================
 
 (def %http-wave-f-sup-mu (make-mutex 'http-wave-f-supervisor))
-(def %http-wave-f-sup    (box #f))
+(def %http-wave-f-sup    (make-atomic-box #f))
 
 (def (default-http-wave-f-supervisor) => wave-f-kernel-supervisor
-  (let ((cur (unbox %http-wave-f-sup)))
-    (if (and (wave-f-kernel-supervisor? cur) (not (wave-f-kernel-supervisor-closed? cur)))
-      (:- cur wave-f-kernel-supervisor)
-      (:- (with-owned-mutex-wait %http-wave-f-sup-mu
-            (let ((again (unbox %http-wave-f-sup)))
-              (if (and (wave-f-kernel-supervisor? again)
-                       (not (wave-f-kernel-supervisor-closed? again)))
-                again
-                (let ((fresh (start-wave-f-kernel-supervisor!)))
-                  (set-box! %http-wave-f-sup fresh)
-                  fresh))))
-          wave-f-kernel-supervisor))))
+  (:- (%ensure-atomic-sup!
+        %http-wave-f-sup %http-wave-f-sup-mu
+        (lambda (x) (and (wave-f-kernel-supervisor? x) (not (wave-f-kernel-supervisor-closed? x))))
+        start-wave-f-kernel-supervisor!)
+      wave-f-kernel-supervisor))
 
 (def (reset-default-http-wave-f-supervisor!) => :void
-  (let ((old (with-owned-mutex-wait %http-wave-f-sup-mu
-               (let ((cur (unbox %http-wave-f-sup))) (set-box! %http-wave-f-sup #f) cur))))
-    (when (wave-f-kernel-supervisor? old) (stop-wave-f-kernel-supervisor! old)))
-  (void))
+  (%reset-atomic-sup! %http-wave-f-sup %http-wave-f-sup-mu wave-f-kernel-supervisor? stop-wave-f-kernel-supervisor!))
 
 ;; Zero-overhead Lane-A probe: only checks if the HTTP Wave F supervisor is already
 ;; initialized, guaranteeing zero thread/actor overhead on cold requests.
 (def (try-match-openai-symbolic-fastweight (prompt-str : :string)
                                            (regime-sym : :symbol := 'any))
-  (let ((cur (unbox %http-wave-f-sup)))
+  (let ((cur (atomic-box-ref %http-wave-f-sup (memory-order acquire))))
     (if (and (wave-f-kernel-supervisor? cur) (not (wave-f-kernel-supervisor-closed? cur)))
       (with-catch (lambda (_e) #f)
         (lambda ()
@@ -731,51 +724,45 @@
 ;; ============================================================================
 
 (def %http-live-conv-sup-mu (make-mutex 'http-live-convergence-supervisor))
-(def %http-live-conv-sup    (box #f))
+(def %http-live-conv-sup    (make-atomic-box #f))
 
 (def (default-http-live-convergence-supervisor) => live-convergence-supervisor
-  (let ((cur (unbox %http-live-conv-sup)))
-    (if (and (live-convergence-supervisor? cur)
-             (not (live-convergence-supervisor-closed? cur)))
-      (:- cur live-convergence-supervisor)
-      (:- (with-owned-mutex-wait %http-live-conv-sup-mu
-            (let ((again (unbox %http-live-conv-sup)))
-              (if (and (live-convergence-supervisor? again)
-                       (not (live-convergence-supervisor-closed? again)))
-                again
-                (let* ((br    (default-post-bandwidth-live-bridge))
-                       (sp    (default-http-span-kernel-supervisor))
-                       (wf    (default-http-wave-f-supervisor))
-                       (fresh (start-live-convergence-supervisor! br sp wf)))
-                  (register-epistemic-lane-b-observer!
-                    'http-live-convergence-lane-b
-                    (lambda (prompt-str final-text cmask s-wep s-pep s-rep obj)
-                      (let-values (((summary _cm _sh _fh _hh _ih _cc)
-                                    (decompose-openai-messages-cones obj prompt-str #f 0.0 1)))
-                        (let* ((reg     (classify-serving-regime-fast DefaultSpanServingEngine. summary))
-                               (reg-sym (:- (.@ reg regime-symbol) :symbol)))
-                          (live-convergence-observe-completion-async!
-                            fresh reg-sym prompt-str final-text cmask s-wep s-pep s-rep)))))
-                  (set-box! %http-live-conv-sup fresh)
-                  fresh))))
-          live-convergence-supervisor))))
+  (:- (%ensure-atomic-sup!
+        %http-live-conv-sup %http-live-conv-sup-mu
+        (lambda (x) (and (live-convergence-supervisor? x) (not (live-convergence-supervisor-closed? x))))
+        (lambda ()
+          (let* ((br    (default-post-bandwidth-live-bridge))
+                 (sp    (default-http-span-kernel-supervisor))
+                 (wf    (default-http-wave-f-supervisor))
+                 (fresh (start-live-convergence-supervisor! br sp wf)))
+            (register-epistemic-lane-b-observer!
+              'http-live-convergence-lane-b
+              (lambda (prompt-str final-text cmask s-wep s-pep s-rep obj)
+                (let-values (((summary _cm _sh _fh _hh _ih _cc)
+                              (decompose-openai-messages-cones obj prompt-str #f 0.0 1)))
+                  (let* ((reg     (classify-serving-regime-fast DefaultSpanServingEngine. summary))
+                         (reg-sym (:- (.@ reg regime-symbol) :symbol)))
+                    (live-convergence-observe-completion-async!
+                      fresh reg-sym prompt-str final-text cmask s-wep s-pep s-rep)))))
+            fresh)))
+      live-convergence-supervisor))
 
 ;; Lock-free O(1) check that lazily arms the HTTP 5-tier convergence supervisor
 ;; (including sharded Lane-B auto-distillation & DRED fast-weight sync) on first
 ;; eligible deterministic non-cold request.
 (def (ensure-http-live-convergence-armed!) => :boolean
-  (let ((cur (unbox %http-live-conv-sup)))
+  (let ((cur (atomic-box-ref %http-live-conv-sup (memory-order acquire))))
     (unless (and (live-convergence-supervisor? cur)
                  (not (live-convergence-supervisor-closed? cur)))
       (default-http-live-convergence-supervisor))
     #t))
 
+;; RT-137: Atomically unregister Lane-B observer & swap box inside lock BEFORE off-lock stop.
 (def (reset-default-http-live-convergence-supervisor!) => :void
-  (unregister-epistemic-lane-b-observer! 'http-live-convergence-lane-b)
-  (let ((old (with-owned-mutex-wait %http-live-conv-sup-mu
-               (let ((cur (unbox %http-live-conv-sup))) (set-box! %http-live-conv-sup #f) cur))))
-    (when (live-convergence-supervisor? old) (stop-live-convergence-supervisor! old)))
-  (void))
+  (%reset-atomic-sup!
+    %http-live-conv-sup %http-live-conv-sup-mu
+    live-convergence-supervisor? stop-live-convergence-supervisor!
+    (lambda () (unregister-epistemic-lane-b-observer! 'http-live-convergence-lane-b))))
 (def (serve-openai-live-convergence-turn! (sup : live-convergence-supervisor)
                                           (treq : live-convergence-turn-request)) => live-convergence-turn-receipt
   (serve-live-convergence-turn! sup treq))

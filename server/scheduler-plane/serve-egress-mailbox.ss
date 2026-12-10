@@ -44,7 +44,8 @@
    (closed-b            : AtomicFxBox)
    (waiters             : AtomicFxBox)
    (reclaim-claimed     : AtomicFxBox)
-   (dropped-after-close : AtomicFxBox))
+   (dropped-after-close : AtomicFxBox)
+   (active-pushes       : AtomicFxBox))
   final: #t)
 
 (def %egress-enqueued      (make-atomic-fxbox 0))
@@ -57,6 +58,7 @@
 
 (def (%new-ev-stream) => %ev-stream
   (make-%ev-stream (new-lf-queue)
+                   (make-atomic-fxbox 0)
                    (make-atomic-fxbox 0)
                    (make-atomic-fxbox 0)
                    (make-atomic-fxbox 0)
@@ -97,33 +99,46 @@
     (atomic-fxbox-fetch-add! %egress-wake-skip 1 (memory-order relaxed)))
   (void))
 
+;; RT-133: Linearizable Dekker 2-phase close protocol via `active-pushes`.
+;; Guarantees ZERO non-terminal ghost items enqueued after terminal `'done`
+;; and unwind-safe `closing (1) -> closed (2)` completion so consumers never deadlock.
 ;; Returns #t if enqueued, #f if rejected because the stream is already closing/closed.
 (def (%ev-stream-push! (st : %ev-stream) (mu : :mutex) (cv : :condvar)
                        item (close? : :boolean))
   => :boolean
   (if close?
     (if (fx= (atomic-fxbox-compare-and-swap! st.closed-b 0 1 (memory-order sequentially-consistent)) 0)
-      (begin
-        (lfq-enqueue! st.q item)
-        (atomic-fxbox-set! st.closed-b 2 (memory-order sequentially-consistent))
-        (atomic-fxbox-fetch-add! %egress-enqueued 1 (memory-order sequentially-consistent))
-        (atomic-fxbox-fetch-add! %egress-closed-total 1 (memory-order relaxed))
-        (%ev-stream-notify-waiters! st mu cv)
-        #t)
+      (unwind-protect
+        (begin
+          (let drain-lp ()
+            (when (fx> (atomic-fxbox-ref st.active-pushes (memory-order sequentially-consistent)) 0)
+              (thread-yield!)
+              (drain-lp)))
+          (lfq-enqueue! st.q item)
+          (atomic-fxbox-fetch-add! %egress-enqueued 1 (memory-order sequentially-consistent))
+          (atomic-fxbox-fetch-add! %egress-closed-total 1 (memory-order relaxed))
+          #t)
+        (begin
+          (atomic-fxbox-set! st.closed-b 2 (memory-order sequentially-consistent))
+          (%ev-stream-notify-waiters! st mu cv)))
       (begin
         (atomic-fxbox-fetch-add! st.dropped-after-close 1 (memory-order relaxed))
         (atomic-fxbox-fetch-add! %egress-dropped-late 1 (memory-order relaxed))
         #f))
-    (if (fx> (atomic-fxbox-ref st.closed-b (memory-order sequentially-consistent)) 0)
-      (begin
-        (atomic-fxbox-fetch-add! st.dropped-after-close 1 (memory-order relaxed))
-        (atomic-fxbox-fetch-add! %egress-dropped-late 1 (memory-order relaxed))
-        #f)
-      (begin
-        (lfq-enqueue! st.q item)
-        (atomic-fxbox-fetch-add! %egress-enqueued 1 (memory-order sequentially-consistent))
-        (%ev-stream-notify-waiters! st mu cv)
-        #t))))
+    (begin
+      (atomic-fxbox-fetch-add! st.active-pushes 1 (memory-order sequentially-consistent))
+      (unwind-protect
+        (if (fx> (atomic-fxbox-ref st.closed-b (memory-order sequentially-consistent)) 0)
+          (begin
+            (atomic-fxbox-fetch-add! st.dropped-after-close 1 (memory-order relaxed))
+            (atomic-fxbox-fetch-add! %egress-dropped-late 1 (memory-order relaxed))
+            #f)
+          (begin
+            (lfq-enqueue! st.q item)
+            (atomic-fxbox-fetch-add! %egress-enqueued 1 (memory-order sequentially-consistent))
+            (%ev-stream-notify-waiters! st mu cv)
+            #t))
+        (atomic-fxbox-fetch-add! st.active-pushes -1 (memory-order sequentially-consistent))))))
 
 (def (req-egress-stats) => :list
   `((events_enqueued . ,(atomic-fxbox-ref %egress-enqueued (memory-order acquire)))
@@ -266,7 +281,8 @@
                            (let-values (((ok3? ev3) (lfq-try-dequeue! st.q)))
                              (cond
                               (ok3? ev3)
-                              ((fx= (atomic-fxbox-ref st.closed-b (memory-order sequentially-consistent)) 2) #f)
+                              ((fx= (atomic-fxbox-ref st.closed-b (memory-order sequentially-consistent)) 2)
+                               (%ev-closed-drain st))
                               (else (cons 'timeout #f))))))))
                      (lambda ()
                        (atomic-fxbox-fetch-add! st.waiters -1 (memory-order sequentially-consistent)))))))

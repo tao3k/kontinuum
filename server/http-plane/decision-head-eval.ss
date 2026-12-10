@@ -26,6 +26,8 @@
                  memory-governor-record-reject!
                  memory-governor-budget-mb
                  memory-governor-pressure-level)
+        (only-in :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
+                 residency-wave-guard-execute!)
         :tao3k/kontinuum/runtime/config/cli-bridge
         :tao3k/kontinuum/std/algorithms/epistemic-decision-collapse
         :tao3k/kontinuum/reasoning/temporal-causality/decision-head
@@ -52,6 +54,7 @@
 (def +dh-vsync-max-slice-us+ 1500)
 (def +dh-vsync-chat-check-stride+ 4)
 (def +dh-max-chat-tokens+ 4096)
+(def +dh-max-options+ 64)
 
 ;; RT-32b: Fail-closed finite `max_tokens` sanitizer preventing `+inf.0`/`+nan.0`
 ;; conversion crashes and unbounded mutex-hold DoS.
@@ -61,9 +64,10 @@
       (if (fixnum? n) (fxmax 1 (fxmin +dh-max-chat-tokens+ n)) +dh-max-chat-tokens+))
     default-toks))
 
-;; RT-32a: Run `thunk` inside `memory-governor` admission + optional RAII
+;; RT-32a & RT-136: Run `thunk` inside `memory-governor` admission +
+;; `ResidencyWaveGuard` concave circuit-breaker gating + optional RAII
 ;; `MemoryFloorGovernor` `'model` wave-borrow. Calls `(on-deny)` if memory budget
-;; is saturated or the bound model slot is hibernated.
+;; is saturated, the host circuit breaker is OPEN, or the bound track is hibernated.
 (def (%with-dh-gpu-admission! (on-deny : :procedure) (thunk : :procedure))
   (if (not (memory-governor-admit-allowed?))
     (begin
@@ -71,15 +75,22 @@
       (on-deny))
     (let* ((bind (decision-head-runtime-floor-governor-binding))
            (fg   (and (pair? bind) (memory-floor-gov? (car bind)) (car bind)))
-           (mid  (and fg (symbol? (cdr bind)) (cdr bind)))
-           (ok?  (if fg (floor-governor-acquire-wave-borrow! fg 'model mid) #t)))
-      (if (not ok?)
-        (begin
+           (mid  (if (and fg (symbol? (cdr bind))) (cdr bind) 'aux-decision)))
+      (residency-wave-guard-execute!
+        (lambda ()
+          (let ((ok? (if fg (floor-governor-acquire-wave-borrow! fg 'model mid) #t)))
+            (if (not ok?)
+              (begin
+                (memory-governor-record-reject!)
+                (on-deny))
+              (unwind-protect
+                (thunk)
+                (when fg (floor-governor-release-wave-borrow! fg 'model mid))))))
+        (lambda (_deny)
           (memory-governor-record-reject!)
           (on-deny))
-        (unwind-protect
-          (thunk)
-          (when fg (floor-governor-release-wave-borrow! fg 'model mid)))))))
+        #f
+        mid))))
 
 ;; Pure 120Hz VSync chat micro-quantum clamp into `[800, 1500] us`.
 (def (decision-head-clamp-vsync-chat-slice-us (raw-us : :fixnum)) => :fixnum
@@ -129,6 +140,8 @@
          "decision_request.question must be a string")
         ((not (%all-nonempty-strings? options))
          "decision_request.options must be a non-empty list of non-empty strings")
+        ((fx> (length options) +dh-max-options+)
+         "decision_request.options exceeds maximum allowed cardinality (64)")
         ((and min-conf (not (%valid-prob-threshold? min-conf)))
          "decision_request.min_confidence must be a finite number in [0.0, 1.0]")
         ((and seal-thr (not (%valid-prob-threshold? seal-thr)))
@@ -336,7 +349,7 @@
                                                     dc ckey2 cone-msk eval-wep eval-pol
                                                     best-idx win-p win-opt logits #f seal-thr)))
                                    (emt-raw  (json-get dreq "escalation_max_tokens"))
-                                   (e-max    (if (and (integer? emt-raw) (fx> emt-raw 0)) emt-raw +DCC-DEFAULT-ESCALATION-MAX-TOKENS+))
+                                   (e-max    (decision-head-sanitize-max-tokens emt-raw +DCC-DEFAULT-ESCALATION-MAX-TOKENS+))
                                    (e-prompt (json-get dreq "escalation_prompt"))
                                    (ethk-raw (json-get dreq "enable_thinking"))
                                    (e-thk?   (if (boolean? ethk-raw) ethk-raw (active-serve-enable-thinking? #t))))
@@ -396,6 +409,8 @@
               msgs)))
 
 ;; Closed-guarded, 120Hz VSync-paced autoregressive chat generation under owned mutex.
+;; RT-136: Zero-GPU `fast_audit_cnl` emission and final non-streaming HTTP JSON
+;; writes execute strictly OFF `rt.mu` so slow client TCP sockets never stall the runtime.
 (def (decision-head-generate-chat! (rt : live-decision-head-runtime)
                                    (req-id : :string)
                                    (model-name : :string)
@@ -403,114 +418,127 @@
                                    (stream? : :boolean)
                                    (resp : ResponseHandler)
                                    obj)
-  (with-owned-mutex-wait (live-decision-head-runtime-mu rt)
-    (cond
-      ((live-decision-head-runtime-closed? rt)
-       (write-openai-error! resp Service-Unavailable
-         "DecisionHead runtime is shut down"
-         "server_error"
-         "decision_head_shut_down"))
-      ((or (live-decision-head-runtime-hibernated? rt)
-           (not (live-decision-head-runtime-sess rt)))
-       (decision-head-runtime-record-rejection! rt)
-       (write-openai-error! resp Service-Unavailable
-         "Aux DecisionHead track is hibernated under single-machine memory floor; failing closed"
-         "server_error"
-         "aux_track_hibernated"))
-      (else
-       (let* ((_sync (decision-head-runtime-sync-policy-epoch! rt))
-             (sess (live-decision-head-runtime-sess rt))
-             (msgs (json-get obj "messages"))
-             (et-raw (json-get obj "enable_thinking"))
-             (enable-thinking? (if (boolean? et-raw) et-raw (active-serve-enable-thinking? #t)))
-             (mt-raw (or (json-get obj "max_completion_tokens") (json-get obj "max_tokens")))
-             (max-toks (decision-head-sanitize-max-tokens mt-raw 48))
-             (sid-raw (json-get obj "session_id"))
-             (pcache  (and (string? sid-raw) (hash-get (live-decision-head-runtime-session-caches rt) sid-raw)))
-             (dc      (live-decision-head-runtime-collapse-slab rt))
-             (ep-chat? (and (not pcache) (eq? (json-get obj "epistemic_chat") #t) (list? msgs))))
-        (def (emit-reply! writer text ptoks n-gen proj zero-gpu?)
-          (let* ((frame (and (delc-turn-projection? proj) (delc-turn-projection-frame proj)))
-                 (led   (and (certified-temporal-frame? frame) (certified-temporal-frame-ledger frame)))
-                 (kont  (hash ("decision_head_session" (or sid-raw "")) ("enable_thinking" enable-thinking?)
-                              ("m19_deecho_active" #t) ("zero_gpu_short_circuit" zero-gpu?)
-                              ("delc_graph_kv" (and (delc-turn-projection? proj) (delc-projection-telemetry-hash proj)))
-                              ("epistemic_backbone" (and (delc-turn-projection? proj) (epistemic-backbone-observe-and-telemetry! rt proj)))
-                              ("temporal_frame" (and (certified-temporal-frame? frame) (certified-temporal-frame-telemetry-hash frame)))
-                              ("epistemic_ledger" (and (context-ledger-state? led) (context-ledger-telemetry-hash led)))))
-                 (usage (hash ("prompt_tokens" ptoks) ("completion_tokens" n-gen) ("total_tokens" (fx+ ptoks n-gen)))))
-            (if writer
-              (begin (write-sse-meta-chunk! writer req-id 'stop kont model-name usage 0 is-chat?) (write-sse-done! writer))
-              (let ((choice (if is-chat?
-                              (hash ("index" 0) ("message" (hash ("role" "assistant") ("content" text))) ("finish_reason" "stop"))
-                              (hash ("index" 0) ("text" text) ("finish_reason" "stop")))))
-                (write-json-response! resp OK
-                  (hash ("id" req-id) ("object" (if is-chat? "chat.completion" "text_completion"))
-                        ("created" (now-epoch-s)) ("model" model-name) ("choices" (list choice))
-                        ("usage" usage) ("kontinuum" kont)))))))
-        (let* ((proj (and ep-chat?
-                          (delc-session-execute-chat-request!
-                            rt (live-decision-head-runtime-head rt) sess msgs obj)))
-               (cnl  (and (eq? (json-get obj "fast_audit_cnl") #t) (delc-turn-projection? proj)
-                          (delc-turn-projection-zero-gpu-cnl proj))))
-          (if (string? cnl)
-            (let ((writer (and stream? (begin-sse-stream! resp))))
-              (when writer (write-sse-chunk! writer req-id cnl model-name 0 is-chat?))
-              (emit-reply! writer cnl 0 0 proj #t))
-            (%with-dh-gpu-admission!
+  (let ((deferred-io
+         (with-owned-mutex-wait (live-decision-head-runtime-mu rt)
+           (cond
+             ((live-decision-head-runtime-closed? rt)
               (lambda ()
-                (decision-head-runtime-record-rejection! rt)
                 (write-openai-error! resp Service-Unavailable
-                  "Unified memory budget critically saturated or aux model hibernated; failing closed"
+                  "DecisionHead runtime is shut down"
                   "server_error"
-                  "memory_budget_exceeded"
-                  #f
-                  `(("budget_mb" . ,(memory-governor-budget-mb))
-                    ("pressure_level" . ,(memory-governor-pressure-level)))))
+                  "decision_head_shut_down")))
+             ((or (live-decision-head-runtime-hibernated? rt)
+                  (not (live-decision-head-runtime-sess rt)))
+              (decision-head-runtime-record-rejection! rt)
               (lambda ()
-                (let ((ptoks
-                       (cond
-                         (pcache
-                          (let ((wire (if (list? msgs) (%messages->wire msgs) (string-append "\x01;user\x02;" (or (json-get obj "prompt") "Hello")))))
-                            (let-values (((tot _sv) (decision-head-prefix-cache-continue-chat! pcache wire enable-thinking? (epistemic-decision-collapse-world-epoch dc) (epistemic-decision-collapse-policy-epoch dc))))
-                              tot)))
-                         ((delc-turn-projection? proj)
-                          (model-session-begin-chat-ex! sess (%messages->wire (delc-turn-projection-frontier-msgs proj)) enable-thinking?))
-                         (else
-                          (let ((wire (if (list? msgs) (%messages->wire msgs) (string-append "\x01;user\x02;" (or (json-get obj "prompt") "Hello")))))
-                            (model-session-begin-chat-ex! sess wire enable-thinking?))))))
-                  (let ((out-u8 (make-u8vector 256 0)) (meta4 (make-u32vector 4 0))
-                        (writer (and stream? (begin-sse-stream! resp))) (parts '()) (n-gen 0)
-                        (slice-t0 (now-s))
-                        (vguard (default-vsync-pre-wave-guard)))
-                    (let-values (((deecho-step! deecho-flush! _deecho-st) (make-sse-m19-deecho-filter (not enable-thinking?))))
-                      (let lp ((step 0))
-                        (when (and (fx< step max-toks)
-                                   (not (live-decision-head-runtime-closed? rt))
-                                   (not (live-decision-head-runtime-hibernated? rt))
-                                   (memory-governor-admit-allowed?))
-                          (when (and (fx> step 0) (fx= (fxmodulo step +dh-vsync-chat-check-stride+) 0))
-                            (let* ((now-t    (now-s))
-                                   (elap-us  (fxmax 1 (inexact->exact (flround (fl* (fl- now-t slice-t0) 1000000.0)))))
-                                   (clamped  (decision-head-clamp-vsync-chat-slice-us elap-us))
-                                   (last-us  (live-decision-head-runtime-last-chat-slice-us rt))
-                                   (verdict  (and (vsync-pre-wave-guard? vguard)
-                                                  (vsync-pre-wave-admit! vguard clamped last-us #f)))
-                                   (yielded? (or (fx> elap-us +dh-vsync-max-slice-us+)
-                                                 (and verdict (not (eq? verdict 'admit))))))
-                              (decision-head-runtime-record-chat-slice! rt clamped yielded?)
-                              (set! slice-t0 now-t)
-                              (when yielded? (thread-yield!))))
-                          (let ((plen (model-session-next-piece! sess 0.0 (fx+ 100 step) out-u8 meta4)))
-                            (when (and (fx>= plen 0) (fx= (u32vector-ref meta4 1) 0))
-                              (let ((clean (deecho-step! (if (fx> plen 0) (utf8->string (subu8vector out-u8 0 plen)) ""))))
-                                (set! n-gen (fx+ n-gen 1))
-                                (when (fx> (string-length clean) 0)
-                                  (set! parts (cons clean parts))
-                                  (when writer (write-sse-chunk! writer req-id clean model-name 0 is-chat?))))
-                              (lp (fx+ step 1))))))
-                      (let ((tail (deecho-flush!)))
-                        (when (fx> (string-length tail) 0)
-                          (set! parts (cons tail parts))
-                          (when writer (write-sse-chunk! writer req-id tail model-name 0 is-chat?))))
-                      (emit-reply! writer (apply string-append (reverse parts)) ptoks n-gen proj #f)))))))))))))
+                (write-openai-error! resp Service-Unavailable
+                  "Aux DecisionHead track is hibernated under single-machine memory floor; failing closed"
+                  "server_error"
+                  "aux_track_hibernated")))
+             (else
+              (let* ((_sync (decision-head-runtime-sync-policy-epoch! rt))
+                    (sess (live-decision-head-runtime-sess rt))
+                    (msgs (json-get obj "messages"))
+                    (et-raw (json-get obj "enable_thinking"))
+                    (enable-thinking? (if (boolean? et-raw) et-raw (active-serve-enable-thinking? #t)))
+                    (mt-raw (or (json-get obj "max_completion_tokens") (json-get obj "max_tokens")))
+                    (max-toks (decision-head-sanitize-max-tokens mt-raw 48))
+                    (sid-raw (json-get obj "session_id"))
+                    (pcache  (and (string? sid-raw) (hash-get (live-decision-head-runtime-session-caches rt) sid-raw)))
+                    (dc      (live-decision-head-runtime-collapse-slab rt))
+                    (ep-chat? (and (not pcache) (eq? (json-get obj "epistemic_chat") #t) (list? msgs))))
+               (def (build-reply-io writer text ptoks n-gen proj zero-gpu?)
+                 (let* ((frame (and (delc-turn-projection? proj) (delc-turn-projection-frame proj)))
+                        (led   (and (certified-temporal-frame? frame) (certified-temporal-frame-ledger frame)))
+                        (kont  (hash ("decision_head_session" (or sid-raw "")) ("enable_thinking" enable-thinking?)
+                                     ("m19_deecho_active" #t) ("zero_gpu_short_circuit" zero-gpu?)
+                                     ("delc_graph_kv" (and (delc-turn-projection? proj) (delc-projection-telemetry-hash proj)))
+                                     ("epistemic_backbone" (and (delc-turn-projection? proj) (epistemic-backbone-observe-and-telemetry! rt proj)))
+                                     ("temporal_frame" (and (certified-temporal-frame? frame) (certified-temporal-frame-telemetry-hash frame)))
+                                     ("epistemic_ledger" (and (context-ledger-state? led) (context-ledger-telemetry-hash led)))))
+                        (usage (hash ("prompt_tokens" ptoks) ("completion_tokens" n-gen) ("total_tokens" (fx+ ptoks n-gen)))))
+                   (lambda ((ext-writer #f))
+                     (let ((w (or ext-writer writer)))
+                       (if w
+                         (begin (write-sse-meta-chunk! w req-id 'stop kont model-name usage 0 is-chat?) (write-sse-done! w))
+                         (let ((choice (if is-chat?
+                                         (hash ("index" 0) ("message" (hash ("role" "assistant") ("content" text))) ("finish_reason" "stop"))
+                                         (hash ("index" 0) ("text" text) ("finish_reason" "stop")))))
+                           (write-json-response! resp OK
+                             (hash ("id" req-id) ("object" (if is-chat? "chat.completion" "text_completion"))
+                                   ("created" (now-epoch-s)) ("model" model-name) ("choices" (list choice))
+                                   ("usage" usage) ("kontinuum" kont)))))))))
+               (let* ((proj (and ep-chat?
+                                 (delc-session-execute-chat-request!
+                                   rt (live-decision-head-runtime-head rt) sess msgs obj)))
+                      (cnl  (and (eq? (json-get obj "fast_audit_cnl") #t) (delc-turn-projection? proj)
+                                 (delc-turn-projection-zero-gpu-cnl proj))))
+                 (if (string? cnl)
+                   (let ((emit-tail! (build-reply-io #f cnl 0 0 proj #t)))
+                     (lambda ()
+                       (if stream?
+                         (let ((writer (begin-sse-stream! resp)))
+                           (write-sse-chunk! writer req-id cnl model-name 0 is-chat?)
+                           (emit-tail! writer))
+                         (emit-tail! #f))))
+                   (%with-dh-gpu-admission!
+                     (lambda ()
+                       (decision-head-runtime-record-rejection! rt)
+                       (let ((bmb (memory-governor-budget-mb))
+                             (plv (memory-governor-pressure-level)))
+                         (lambda ()
+                           (write-openai-error! resp Service-Unavailable
+                             "Unified memory budget critically saturated or aux model hibernated; failing closed"
+                             "server_error"
+                             "memory_budget_exceeded"
+                             #f
+                             `(("budget_mb" . ,bmb)
+                               ("pressure_level" . ,plv))))))
+                     (lambda ()
+                       (let ((ptoks
+                              (cond
+                                (pcache
+                                 (let ((wire (if (list? msgs) (%messages->wire msgs) (string-append "\x01;user\x02;" (or (json-get obj "prompt") "Hello")))))
+                                   (let-values (((tot _sv) (decision-head-prefix-cache-continue-chat! pcache wire enable-thinking? (epistemic-decision-collapse-world-epoch dc) (epistemic-decision-collapse-policy-epoch dc))))
+                                     tot)))
+                                ((delc-turn-projection? proj)
+                                 (model-session-begin-chat-ex! sess (%messages->wire (delc-turn-projection-frontier-msgs proj)) enable-thinking?))
+                                (else
+                                 (let ((wire (if (list? msgs) (%messages->wire msgs) (string-append "\x01;user\x02;" (or (json-get obj "prompt") "Hello")))))
+                                   (model-session-begin-chat-ex! sess wire enable-thinking?))))))
+                         (let ((out-u8 (make-u8vector 256 0)) (meta4 (make-u32vector 4 0))
+                               (writer (and stream? (begin-sse-stream! resp))) (parts '()) (n-gen 0)
+                               (slice-t0 (now-s))
+                               (vguard (default-vsync-pre-wave-guard)))
+                           (let-values (((deecho-step! deecho-flush! _deecho-st) (make-sse-m19-deecho-filter (not enable-thinking?))))
+                             (let lp ((step 0))
+                               (when (and (fx< step max-toks)
+                                          (not (live-decision-head-runtime-closed? rt))
+                                          (not (live-decision-head-runtime-hibernated? rt))
+                                          (memory-governor-admit-allowed?))
+                                 (when (and (fx> step 0) (fx= (fxmodulo step +dh-vsync-chat-check-stride+) 0))
+                                   (let* ((now-t    (now-s))
+                                          (elap-us  (fxmax 1 (inexact->exact (flround (fl* (fl- now-t slice-t0) 1000000.0)))))
+                                          (clamped  (decision-head-clamp-vsync-chat-slice-us elap-us))
+                                          (last-us  (live-decision-head-runtime-last-chat-slice-us rt))
+                                          (verdict  (and (vsync-pre-wave-guard? vguard)
+                                                         (vsync-pre-wave-admit! vguard clamped last-us #f)))
+                                          (yielded? (or (fx> elap-us +dh-vsync-max-slice-us+)
+                                                        (and verdict (not (eq? verdict 'admit))))))
+                                     (decision-head-runtime-record-chat-slice! rt clamped yielded?)
+                                     (set! slice-t0 now-t)
+                                     (when yielded? (thread-yield!))))
+                                 (let ((plen (model-session-next-piece! sess 0.0 (fx+ 100 step) out-u8 meta4)))
+                                   (when (and (fx>= plen 0) (fx= (u32vector-ref meta4 1) 0))
+                                     (let ((clean (deecho-step! (if (fx> plen 0) (utf8->string (subu8vector out-u8 0 plen)) ""))))
+                                       (set! n-gen (fx+ n-gen 1))
+                                       (when (fx> (string-length clean) 0)
+                                         (set! parts (cons clean parts))
+                                         (when writer (write-sse-chunk! writer req-id clean model-name 0 is-chat?))))
+                                     (lp (fx+ step 1))))))
+                             (let ((tail (deecho-flush!)))
+                               (when (fx> (string-length tail) 0)
+                                 (set! parts (cons tail parts))
+                                 (when writer (write-sse-chunk! writer req-id tail model-name 0 is-chat?))))
+                             (build-reply-io writer (apply string-append (reverse parts)) ptoks n-gen proj #f))))))))))))))
+    (when (procedure? deferred-io) (deferred-io))))

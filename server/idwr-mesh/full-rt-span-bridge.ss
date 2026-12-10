@@ -13,6 +13,7 @@
 (import :std/interface
         :std/sync/atomic
         :std/sync/mutex-guard
+        (only-in :clan/poo/object .call)
         :tao3k/kontinuum/std/algorithms/suffix-automaton
         :tao3k/kontinuum/models/mtl-graph/registry
         :tao3k/kontinuum/models/mtl-graph/dsl
@@ -21,6 +22,7 @@
         :tao3k/kontinuum/runtime/decode/metal-wave-actuator
         :tao3k/kontinuum/runtime/decode/engine
         :tao3k/kontinuum/runtime/residency-guard/adaptive-circuit-breaker
+        :tao3k/kontinuum/runtime/residency/serving-convergence-coordinator
         :tao3k/kontinuum/server/epistemic-plane/serving-regime-mop
         :tao3k/kontinuum/server/continuation-plane/serving-effects
         :tao3k/kontinuum/server/actor-protocol/span-serving-actor
@@ -66,7 +68,8 @@
    (prefix-evict-ack  : :fixnum)
    prefix-evict-req-b
    (evict-hook-id     : :symbol)
-   evict-cb-opt)
+   evict-cb-box
+   conv-coord)
   final: #t)
 
 (def (make-full-rt-worker-state)
@@ -76,7 +79,8 @@
                                 (atomic-fxbox-fetch-add! %full-rt-hook-seq-b 1 (memory-order relaxed)))))))
     (make-full-rt-worker-ctx
       #f 0 #f #f (make-mutex 'full-rt-worker-ctx)
-      '() 0 -1 0 '() -1 0 '() -1 -1 0 0 0 0 (make-atomic-fxbox 0) hid #f)))
+      '() 0 -1 0 '() -1 0 '() -1 -1 0 0 0 0 (make-atomic-fxbox 0) hid
+      (make-atomic-box #f) (make-serving-convergence-coordinator))))
 
 (def (full-rt-worker-active? st)
   (and (full-rt-worker-ctx? st) (not (not (full-rt-worker-ctx-rt st)))))
@@ -131,15 +135,19 @@
   (let ((req (:- (atomic-fxbox-ref (full-rt-worker-ctx-prefix-evict-req-b st) (memory-order acquire)) :fixnum)))
     (when (not (fx= req (full-rt-worker-ctx-prefix-evict-ack st)))
       (set! (full-rt-worker-ctx-prefix-evict-ack st) req)
+      (.call (full-rt-worker-ctx-conv-coord st) .ack-evict! req)
       (full-rt-worker-release-prefix-locked! st #t)))
   (void))
 
-;; Deadlock-free physical prefix-cache eviction callable synchronously from
-;; circuit-breaker `on-trip` hooks (defers via SRFI-230 atomic latch if same thread holds `mu`).
-(def (full-rt-worker-evict-prefix-cache! (st : full-rt-worker-ctx)) => :boolean
+;; RT-135: ABBA-free physical prefix-cache eviction.
+;; When `nonblocking?` is `#t` (used by circuit-breaker `on-trip` hooks running
+;; inside `cb.mu`), performs pure lock-free atomic latch + 0-byte Shadow-DRAM
+;; preservation WITHOUT ever acquiring `w.mu` (eliminating `cb.mu -> w.mu` cycle).
+(def (full-rt-worker-evict-prefix-cache! (st : full-rt-worker-ctx) (nonblocking? : :boolean := #f)) => :boolean
   (using (w st :- full-rt-worker-ctx)
+    (.call w.conv-coord .latch-breaker-evict!)
     (atomic-fxbox-fetch-add! w.prefix-evict-req-b 1 (memory-order acquire-release))
-    (if (eq? (mutex-state w.mu) (current-thread))
+    (if (or nonblocking? (eq? (mutex-state w.mu) (current-thread)))
       #t
       (:- (with-owned-mutex-wait w.mu
             (let ((had? (or (fx>= w.prefix-slot-id 0) (fx>= w.mt-slot-id 0) (fx> w.live-kv-len 0))))
@@ -151,37 +159,48 @@
   (using (w st :- full-rt-worker-ctx)
     (:- (with-owned-mutex-wait w.mu
           (full-rt-worker-drain-evict-locked! w)
-          `((cached?      . ,(or (fx>= w.prefix-slot-id 0) (fx>= w.mt-slot-id 0) (fx> w.live-kv-len 0)))
-            (live-kv-len  . ,w.live-kv-len)
-            (slot-id      . ,w.prefix-slot-id)
-            (mt-slot-id   . ,w.mt-slot-id)
-            (hits         . ,w.prefix-hits)
-            (tokens-saved . ,w.prefix-saved)
-            (evictions    . ,w.prefix-evictions)))
+          (let ((ctel (.call w.conv-coord .telemetry-snapshot)))
+            `((cached?      . ,(or (fx>= w.prefix-slot-id 0) (fx>= w.mt-slot-id 0) (fx> w.live-kv-len 0)))
+              (live-kv-len  . ,w.live-kv-len)
+              (slot-id      . ,w.prefix-slot-id)
+              (mt-slot-id   . ,w.mt-slot-id)
+              (hits         . ,w.prefix-hits)
+              (tokens-saved . ,w.prefix-saved)
+              (evictions    . ,w.prefix-evictions)
+              (shadow-anchor-present? . ,(cdr (assq 'shadow-anchor-present? ctel)))
+              (shadow-demotions       . ,(cdr (assq 'shadow-demotions ctel)))
+              (shadow-resumes         . ,(cdr (assq 'shadow-resumes ctel)))
+              (demote-copy-bytes      . ,(cdr (assq 'demote-copy-bytes ctel))))))
         :list)))
 
+;; RT-135: Atomic-box CAS breaker-hook registration. The hook invokes
+;; `(full-rt-worker-evict-prefix-cache! w #t)` (pure lock-free latch), so
+;; `cb.mu` never waits on `w.mu` and ABBA deadlock is impossible.
 (def (%frt-sync-breaker-hook-locked! (w : full-rt-worker-ctx)) => :void
-  (let ((cur-cb (or (residency-wave-guard-circuit-breaker)
-                    (residency-wave-guard-ensure-host-circuit-breaker! 60))))
+  (let* ((cur-cb (or (residency-wave-guard-circuit-breaker)
+                     (residency-wave-guard-ensure-host-circuit-breaker! 60)))
+         (cbox   (full-rt-worker-ctx-evict-cb-box w))
+         (prev   (atomic-box-ref cbox (memory-order acquire))))
     (when (and (residency-circuit-breaker? cur-cb)
-               (not (eq? cur-cb (full-rt-worker-ctx-evict-cb-opt w))))
-      (when (residency-circuit-breaker? (full-rt-worker-ctx-evict-cb-opt w))
-        (circuit-breaker-unregister-evict-hook!
-          (:- (full-rt-worker-ctx-evict-cb-opt w) residency-breaker)
-          (full-rt-worker-ctx-evict-hook-id w)))
-      (set! (full-rt-worker-ctx-evict-cb-opt w) cur-cb)
-      (circuit-breaker-register-evict-hook!
-        (:- cur-cb residency-breaker) (full-rt-worker-ctx-evict-hook-id w)
-        (lambda () (full-rt-worker-evict-prefix-cache! w)))))
+               (not (eq? cur-cb prev)))
+      (when (eq? (atomic-box-compare-and-swap! cbox prev cur-cb (memory-order acquire-release)) prev)
+        (when (residency-circuit-breaker? prev)
+          (circuit-breaker-unregister-evict-hook!
+            (:- prev residency-breaker)
+            (full-rt-worker-ctx-evict-hook-id w)))
+        (circuit-breaker-register-evict-hook!
+          (:- cur-cb residency-breaker) (full-rt-worker-ctx-evict-hook-id w)
+          (lambda () (full-rt-worker-evict-prefix-cache! w #t))))))
   (void))
 
 (def (full-rt-worker-close! st)
   (when (full-rt-worker-ctx? st)
     (using (w st :- full-rt-worker-ctx)
-      (when (residency-circuit-breaker? w.evict-cb-opt)
-        (circuit-breaker-unregister-evict-hook!
-          (:- w.evict-cb-opt residency-breaker) w.evict-hook-id)
-        (set! w.evict-cb-opt #f))
+      (let ((prev-cb (atomic-box-swap! w.evict-cb-box #f (memory-order acquire-release))))
+        (when (residency-circuit-breaker? prev-cb)
+          (circuit-breaker-unregister-evict-hook!
+            (:- prev-cb residency-breaker) w.evict-hook-id)))
+      (.call w.conv-coord .clear-shadow-anchor!)
       (with-owned-mutex-wait w.mu
         (full-rt-worker-release-prefix-locked! w #f)
         (set! w.live-kv-rev '())
@@ -260,8 +279,9 @@
                          (with-catch void (lambda () (gdn-pool-release-slot! pool old-mt))))
                        (set! (full-rt-worker-ctx-mt-slot-id w) (:- nsid :fixnum))
                        (set! (full-rt-worker-ctx-mt-slot-epoch w) nep)
-                       (set! (full-rt-worker-ctx-mt-pf-toks w)
-                             (reverse (%frt-take-rev pids new-anc))))))))
+                       (let ((atoks (reverse (%frt-take-rev pids new-anc))))
+                         (set! (full-rt-worker-ctx-mt-pf-toks w) atoks)
+                         (.call (full-rt-worker-ctx-conv-coord w) .record-live-anchor! atoks 0)))))))
              (res
               (residency-wave-guard-execute!
                 (lambda ()
@@ -360,8 +380,9 @@
                       (with-catch void (lambda () (gdn-pool-release-slot! pool old-ex))))
                     (set! (full-rt-worker-ctx-prefix-slot-id w) (:- sid :fixnum))
                     (set! (full-rt-worker-ctx-prefix-slot-epoch w) nep)
-                    (set! (full-rt-worker-ctx-prefix-pf-toks w)
-                          (reverse (%frt-take-rev opids (fx- olen 1))))))))))
+                    (let ((ptoks (reverse (%frt-take-rev opids (fx- olen 1)))))
+                      (set! (full-rt-worker-ctx-prefix-pf-toks w) ptoks)
+                      (.call (full-rt-worker-ctx-conv-coord w) .record-live-anchor! ptoks 0))))))))
         (full-rt-worker-drain-evict-locked! w)
         (values ntok sv)))))
 
@@ -448,12 +469,23 @@
    (wave-bytes : :integer))
   final: #t)
 
+(def (%idwr-ensure-toks-cap! (a : idwr-metal-wave-actuator) (need : :fixnum)) => :void
+  (using (act a :- idwr-metal-wave-actuator)
+    (when (fx> need (s32vector-length act.toks-in))
+      (let ((cap (fxmax 64 need)))
+        (set! act.toks-in (make-s32vector cap 0))
+        (set! act.toks-out (make-s32vector cap -1)))))
+  (void))
+
 (def (%idwr-act-wave! (self : idwr-metal-wave-actuator)
                       sync-s32 sync-n draft-s32 draft-n _mcde-ok?)
   (using (a self :- idwr-metal-wave-actuator)
     (let* ((w      a.w)
-           (sn     (fxmax 0 (:- sync-n :fixnum)))
-           (dn     (fxmax 0 (:- draft-n :fixnum)))
+           (sn-lim (if (s32vector? sync-s32) (s32vector-length (:- sync-s32 :s32vector)) 0))
+           (dn-lim (if (s32vector? draft-s32) (s32vector-length (:- draft-s32 :s32vector)) 0))
+           (sn     (fxmax 0 (fxmin (:- sync-n :fixnum) sn-lim)))
+           (dn     (fxmax 0 (fxmin (:- draft-n :fixnum) dn-lim)))
+           (_grow  (%idwr-ensure-toks-cap! self (fxmax sn (fx+ 1 dn))))
            (budget (residency-wave-guard-snapshot-budget #f (fxmax 1 dn) #f #f 'primary-gen)))
       (if (not (residency-wave-budget-admit-gpu-wave? budget))
         (vector 0 -1 0 #f 0)

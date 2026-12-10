@@ -35,6 +35,7 @@
   cir-metal-cache-root-saved
   cir-metal-cache-record-root-hit!
   cir-metal-cache-residual-pcache
+  cir-metal-cache-owner-sess
   cir-metal-cache-lifecycle
   cir-metal-cache-active?
   cir-metal-cache-release-once!
@@ -71,7 +72,7 @@
 ;; coherency with exact-once atomic lifecycle and wait-free hit counters.
 (defstruct cir-metal-cache
   (root-slot root-toks root-hits-box root-saved-box
-   residual-pcache lifecycle-box slot-released-box)
+   residual-pcache lifecycle-box slot-released-box owner-sess)
   final: #t)
 
 (def (cir-metal-cache-root-hits (mc : cir-metal-cache)) => :fixnum
@@ -99,7 +100,8 @@
     (make-atomic-fxbox 0)
     (and sess (decision-head-prefix-cache-new sess))
     (make-atomic-fxbox +cir-lifecycle-active+)
-    (make-atomic-fxbox 0)))
+    (make-atomic-fxbox 0)
+    sess))
 
 ;; Per-runtime registry entry bundling world, Metal cache, generation, and lifecycle.
 (defstruct cir-runtime-entry
@@ -160,26 +162,32 @@
   (set! %cir-fifo-back (cons rt %cir-fifo-back)))
 
 (def (%fifo-pop-live-locked! skip-rt)
-  (let lp ()
-    (when (null? %cir-fifo-front)
-      (unless (null? %cir-fifo-back)
-        (set! %cir-fifo-front (reverse %cir-fifo-back))
-        (set! %cir-fifo-back '())))
-    (if (null? %cir-fifo-front)
-      #f
-      (let ((cand (car %cir-fifo-front)))
-        (set! %cir-fifo-front (cdr %cir-fifo-front))
-        (cond
-          ((eq? cand skip-rt)
-           (if (and (null? %cir-fifo-front) (null? %cir-fifo-back))
-             #f
-             (begin
-               (%fifo-push-locked! cand)
-               (lp))))
-          ((hash-key? %cir-entries cand)
-           cand)
-          (else
-           (lp)))))))
+  (let ((max-steps (fx+ (length %cir-fifo-front) (length %cir-fifo-back))))
+    (let lp ((rem max-steps))
+      (if (fx<= rem 0)
+        #f
+        (begin
+          (when (null? %cir-fifo-front)
+            (unless (null? %cir-fifo-back)
+              (set! %cir-fifo-front (reverse %cir-fifo-back))
+              (set! %cir-fifo-back '())))
+          (if (null? %cir-fifo-front)
+            #f
+            (let ((cand (car %cir-fifo-front)))
+              (set! %cir-fifo-front (cdr %cir-fifo-front))
+              (cond
+                ((eq? cand skip-rt)
+                 (if (or (fx<= rem 1) (and (null? %cir-fifo-front) (null? %cir-fifo-back)))
+                   (begin
+                     (%fifo-push-locked! cand)
+                     #f)
+                   (begin
+                     (%fifo-push-locked! cand)
+                     (lp (fx- rem 1)))))
+                ((hash-key? %cir-entries cand)
+                 cand)
+                (else
+                 (lp (fx- rem 1)))))))))))
 
 ;; Exact-once release of a `cir-metal-cache`'s residual prefix cache and GDN root slot.
 ;; Fault-isolated via `with-catch`; returns `#t` strictly for the sole CAS winner.
@@ -194,13 +202,14 @@
           (when (decision-head-prefix-cache? (cir-metal-cache-residual-pcache mc))
             (with-catch void
               (lambda () (decision-head-prefix-cache-release! (cir-metal-cache-residual-pcache mc)))))
-          (let ((sid (cir-metal-cache-root-slot mc)))
+          (let ((sid (cir-metal-cache-root-slot mc))
+                (eff-sess (or sess (cir-metal-cache-owner-sess mc))))
             (set! (cir-metal-cache-root-slot mc) -1)
             (set! (cir-metal-cache-root-toks mc) '())
-            (when (and sess (fx>= sid 0))
+            (when (and eff-sess (fx>= sid 0))
               (with-catch void
                 (lambda ()
-                  (let ((pool (model-session-gdn-pool sess)))
+                  (let ((pool (model-session-gdn-pool eff-sess)))
                     (gdn-pool-release-slot! pool sid))))))
           (when (procedure? on-release-hook)
             (with-catch void (lambda () (on-release-hook mc))))
@@ -235,7 +244,7 @@
       (when (cir-runtime-entry? entry)
         (let ((mc (cir-runtime-entry-metal-cache entry)))
           (when (cir-metal-cache? mc)
-            (cir-metal-cache-release-once! mc #f)))
+            (cir-metal-cache-release-once! mc (cir-metal-cache-owner-sess mc))))
         (atomic-fxbox-set! (cir-runtime-entry-lifecycle-box entry) +cir-lifecycle-closed+ 'release)))
     evicted))
 
@@ -304,16 +313,21 @@
     nw))
 
 (def (causal-ir-metal-cache-for-runtime rt sess)
-  (let-values (((mc evicted)
+  (let-values (((mc evicted replaced-mc)
                 (with-owned-mutex-wait %cir-registry-mu
                   (let ((entry (hash-get %cir-entries rt)))
                     (if (cir-runtime-entry? entry)
-                      (let ((cur (cir-runtime-entry-metal-cache entry)))
-                        (if (and (cir-metal-cache? cur) (cir-metal-cache-active? cur))
-                          (values cur '())
+                      (let* ((cur (cir-runtime-entry-metal-cache entry))
+                             (sess-match?
+                               (and (cir-metal-cache? cur)
+                                    (cir-metal-cache-active? cur)
+                                    (or (not sess)
+                                        (eq? (cir-metal-cache-owner-sess cur) sess)))))
+                        (if sess-match?
+                          (values cur '() #f)
                           (let ((nmc (%make-fresh-metal-cache sess)))
                             (set! (cir-runtime-entry-metal-cache entry) nmc)
-                            (values nmc '()))))
+                            (values nmc '() (and (cir-metal-cache? cur) cur)))))
                       (let* ((ev   (%evict-overflow-locked! rt))
                              (nw   (create-causal-world +cir-default-safety-floor+))
                              (nmc  (%make-fresh-metal-cache sess))
@@ -324,7 +338,9 @@
                                      (make-atomic-fxbox +cir-lifecycle-active+))))
                         (hash-put! %cir-entries rt nent)
                         (%fifo-push-locked! rt)
-                        (values nmc ev)))))))
+                        (values nmc ev #f)))))))
+    (when (cir-metal-cache? replaced-mc)
+      (cir-metal-cache-release-once! replaced-mc (cir-metal-cache-owner-sess replaced-mc)))
     (%finalize-evicted! evicted)
     mc))
 

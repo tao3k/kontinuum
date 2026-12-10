@@ -29,6 +29,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
     private import KontinuumDelcMetalShadowAnchorConvergence::*;
     private import KontinuumDelcIdwrMeshServingSync::*;
     private import KontinuumDelcDualTrackServingClosure::*;
+    private import KontinuumDelcServingConvergenceClosure::*;
 
     calc def Audit {
         attribute epistemicCoreOk : Boolean =
@@ -71,6 +72,8 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             KontinuumDelcIdwrMeshServingSync::Audit();
         attribute dualTrackServingClosureOk : Boolean =
             KontinuumDelcDualTrackServingClosure::Audit();
+        attribute servingConvergenceClosureOk : Boolean =
+            KontinuumDelcServingConvergenceClosure::Audit();
 
         return passed : Boolean =
             epistemicCoreOk and
@@ -92,6 +95,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             httpPlaneServingSyncOk and
             metalShadowAnchorConvergenceOk and
             idwrMeshServingSyncOk and
-            dualTrackServingClosureOk;
+            dualTrackServingClosureOk and
+            servingConvergenceClosureOk;
     }
 }

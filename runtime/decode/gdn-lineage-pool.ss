@@ -97,14 +97,17 @@
 
 ;; Caller must hold `mu`. Drains all pending async blit tickets cleanly so the
 ;; 16-slot hardware ticket ring (`KONT_DEV_MAX_TICKETS`) never overflows.
+;; RT-134: Detaches `pool[6]` BEFORE waiting so an exception on ticket `k` never
+;; leaves already-waited tickets stranded for duplicate waits.
 (def (%gdn-drain-tickets-locked! pool)
   (let ((prog (vector-ref pool 0))
         (ctrs (vector-ref pool 3))
         (tks  (vector-ref pool 6)))
     (when (pair? tks)
-      (for-each (lambda (tk) (gpu-prog-wait-ticket! prog tk)) (reverse tks))
       (vector-set! pool 6 '())
-      (s64vector-set! ctrs 11 (+ (s64vector-ref ctrs 11) 1)))
+      (unwind-protect
+        (for-each (lambda (tk) (gpu-prog-wait-ticket! prog tk)) (reverse tks))
+        (s64vector-set! ctrs 11 (+ (s64vector-ref ctrs 11) 1))))
     0))
 
 (defrule (%with-pool-lock mu thunk)
@@ -184,44 +187,55 @@
                     (+ draining 1)
                     draining)))))))))
 
+(def (%gdn-draining-pinned-locked pool)
+  (let ((cap  (vector-ref pool 1))
+        (svec (vector-ref pool 2))
+        (lim  (vector-ref pool 5)))
+    (let lp ((s lim) (draining 0))
+      (if (>= s cap)
+        draining
+        (let ((sl (vector-ref svec s)))
+          (lp (+ s 1)
+              (if (and (vector-ref sl 0) (> (vector-ref sl 1) 0))
+                (+ draining 1)
+                draining)))))))
+
 (def (gdn-pool-draining-pinned-count pool)
+  (%with-pool-lock (vector-ref pool 4)
+    (lambda () (%gdn-draining-pinned-locked pool))))
+
+;; RT-134: Snapshot slot metadata under `mu` for tear-free True-SMP inspection.
+(def (gdn-pool-slot-info pool slot-id)
   (let ((cap  (vector-ref pool 1))
         (svec (vector-ref pool 2))
         (mu   (vector-ref pool 4)))
-    (%with-pool-lock mu
-      (lambda ()
-        (let ((lim (vector-ref pool 5)))
-          (let lp ((s lim) (draining 0))
-            (if (>= s cap)
-              draining
-              (let ((sl (vector-ref svec s)))
-                (lp (+ s 1)
-                    (if (and (vector-ref sl 0) (> (vector-ref sl 1) 0))
-                      (+ draining 1)
-                      draining))))))))))
-
-(def (gdn-pool-slot-info pool slot-id)
-  (let ((cap  (vector-ref pool 1))
-        (svec (vector-ref pool 2)))
     (if (or (< slot-id 0) (>= slot-id cap))
       #f
-      (let ((sl (vector-ref svec slot-id)))
-        (list (cons 'slot-id slot-id)
-              (cons 'allocated? (vector-ref sl 0))
-              (cons 'refcount (vector-ref sl 1))
-              (cons 'epoch (vector-ref sl 2))
-              (cons 'pos (vector-ref sl 3))
-              (cons 'parent-id (vector-ref sl 4))
-              (cons 'next-in-tok (vector-ref sl 5))
-              (cons 'layer-bufs (length (vector-ref sl 6))))))))
+      (%with-pool-lock mu
+        (lambda ()
+          (let ((sl (vector-ref svec slot-id)))
+            (list (cons 'slot-id slot-id)
+                  (cons 'allocated? (vector-ref sl 0))
+                  (cons 'refcount (vector-ref sl 1))
+                  (cons 'epoch (vector-ref sl 2))
+                  (cons 'pos (vector-ref sl 3))
+                  (cons 'parent-id (vector-ref sl 4))
+                  (cons 'next-in-tok (vector-ref sl 5))
+                  (cons 'layer-bufs (length (vector-ref sl 6))))))))))
 
 ;; Caller holds `mu`. Performs sync or async snapshot into `slot-id`.
+;; RT-134: Enforces `slot-id < soft-slot-limit` so explicit snapshots can never
+;; re-allocate a slot inside the shrinking draining zone `[soft-limit, cap)`.
 (def (%gdn-snapshot-slot-locked! pool slot-id parent-id epoch next-in-tok async?)
   (let* ((prog (vector-ref pool 0))
          (svec (vector-ref pool 2))
          (ctrs (vector-ref pool 3))
+         (lim  (vector-ref pool 5))
          (sl   (vector-ref svec slot-id)))
     (cond
+     ((>= slot-id lim)
+      (s64vector-set! ctrs 2 (+ (s64vector-ref ctrs 2) 1))
+      -5)
      ((and (vector-ref sl 0) (> (vector-ref sl 1) 0))
       (s64vector-set! ctrs 2 (+ (s64vector-ref ctrs 2) 1))
       -1)
@@ -303,11 +317,14 @@
               (let ((nr (- rc 1)))
                 (vector-set! sl 1 nr)
                 (when (<= nr 0)
-                  ;; RT-3 hardening: drain in-flight async Metal blits before recycling slot!
-                  (when (pair? (vector-ref pool 6))
-                    (%gdn-drain-tickets-locked! pool))
-                  (vector-set! sl 0 #f)
-                  (s64vector-set! ctrs 6 (max 0 (- (s64vector-ref ctrs 6) 1))))))
+                  ;; RT-3 & RT-134 hardening: unwind-safe ticket drain + guaranteed
+                  ;; slot deallocation so a failed blit wait never leaves a zombie slot.
+                  (unwind-protect
+                    (when (pair? (vector-ref pool 6))
+                      (%gdn-drain-tickets-locked! pool))
+                    (begin
+                      (vector-set! sl 0 #f)
+                      (s64vector-set! ctrs 6 (max 0 (- (s64vector-ref ctrs 6) 1))))))))
             ok?))))))
 
 ;; Restore Metal GDN recurrent buffers + GQA attention position from `slot-id`.
@@ -336,6 +353,8 @@
               (s64vector-set! ctrs 3 (+ (s64vector-ref ctrs 3) 1))
               (values -3 (vector-ref sl 3) (vector-ref sl 2) (vector-ref sl 5)))
              (else
+              (when (pair? (vector-ref pool 6))
+                (%gdn-drain-tickets-locked! pool))
               (let* ((rev-pairs (map (lambda (p) (cons (cdr p) (car p))) (vector-ref sl 6)))
                      (brc       (gpu-prog-blit-pairs! prog rev-pairs))
                      (rpos      (vector-ref sl 3))
@@ -406,21 +425,24 @@
                   (s64vector-set! ctrs 9 (+ (s64vector-ref ctrs 9) 1)))
                 (values brc rpos rep rtok))))))))))
 
+;; RT-134: Tear-free locked snapshot of pool telemetry counters & draining count.
 (def (gdn-pool-stats pool)
-  (let ((ctrs (vector-ref pool 3)))
-    (list (cons 'slot-cap (vector-ref pool 1))
-          (cons 'soft-slot-limit (vector-ref pool 5))
-          (cons 'draining-pinned (gdn-pool-draining-pinned-count pool))
-          (cons 'active-slots (s64vector-ref ctrs 6))
-          (cons 'snapshots (s64vector-ref ctrs 0))
-          (cons 'restores (s64vector-ref ctrs 1))
-          (cons 'async-snapshots (s64vector-ref ctrs 8))
-          (cons 'async-restores (s64vector-ref ctrs 9))
-          (cons 'async-blits (s64vector-ref ctrs 10))
-          (cons 'ticket-drains (s64vector-ref ctrs 11))
-          (cons 'pending-tickets (length (vector-ref pool 6)))
-          (cons 'overwrite-blocked (s64vector-ref ctrs 2))
-          (cons 'floor-blocked (s64vector-ref ctrs 3))
-          (cons 'live-slot-overwrites (s64vector-ref ctrs 4))
-          (cons 'floor-violations (s64vector-ref ctrs 5))
-          (cons 'epoch-mismatches (s64vector-ref ctrs 7)))))
+  (%with-pool-lock (vector-ref pool 4)
+    (lambda ()
+      (let ((ctrs (vector-ref pool 3)))
+        (list (cons 'slot-cap (vector-ref pool 1))
+              (cons 'soft-slot-limit (vector-ref pool 5))
+              (cons 'draining-pinned (%gdn-draining-pinned-locked pool))
+              (cons 'active-slots (s64vector-ref ctrs 6))
+              (cons 'snapshots (s64vector-ref ctrs 0))
+              (cons 'restores (s64vector-ref ctrs 1))
+              (cons 'async-snapshots (s64vector-ref ctrs 8))
+              (cons 'async-restores (s64vector-ref ctrs 9))
+              (cons 'async-blits (s64vector-ref ctrs 10))
+              (cons 'ticket-drains (s64vector-ref ctrs 11))
+              (cons 'pending-tickets (length (vector-ref pool 6)))
+              (cons 'overwrite-blocked (s64vector-ref ctrs 2))
+              (cons 'floor-blocked (s64vector-ref ctrs 3))
+              (cons 'live-slot-overwrites (s64vector-ref ctrs 4))
+              (cons 'floor-violations (s64vector-ref ctrs 5))
+              (cons 'epoch-mismatches (s64vector-ref ctrs 7)))))))
