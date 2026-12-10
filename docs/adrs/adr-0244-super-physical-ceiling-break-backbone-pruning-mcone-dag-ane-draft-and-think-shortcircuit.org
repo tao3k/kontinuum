@@ -1,0 +1,115 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0244: Super-Physical Ceiling Break Architecture — Backbone Bit-Plane FFN Pruning, Structural Parallel M-Cone DAG, Idle-ANE/E-Core Online Shadow Drafting & Think-Trap Convergence (Campaigns 5-8)
+#+PROPERTY: ARTIFACT_CLASS adr
+#+OPTIONS: toc:2
+
+* ADR-0244: Super-Physical Ceiling Break Architecture (Campaigns 5-8) :adr:architecture:decode:redblue:
+:PROPERTIES:
+:ID: kont-adr-0244-super-physical-ceiling-break
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:SDD_STATUS: proposed
+:PARENT_ADR: [[id:kont-adr-0243-post-bandwidth-prose-moe-superlinear-tqs][ADR-0243]]
+:DESIGN_SPEC: docs/designs/super-physical-ceiling-break-red-blue-architecture.org
+:LEAN_PROOF: dev/proofs/lean/SuperPhysicalCeilingBreakRedBlueSafety.lean
+:QUINT_SPEC: dev/proofs/quint/super_physical_ceiling_break_red_blue_spec.qnt
+:SYSML_MODEL: dev/sysml/compiler/structural-context/super-physical-ceiling-break-red-blue.sysml
+:END:
+
+** 1. Context: Four Remaining Physical Ceilings Beyond ADR-0243
+
+=ADR-0243= (Ceiling #81) formally closes =LM_HEAD= bit-plane pruning,
+softcap-raw multi-cut CEGAR, router-mass certified MoE adaptive-K, unified
+5-layer POO =Dynamic Config= (=gerbil-parser= + =ASP x Marlin=), and
+zero-extra-expert-DRAM Jacobi lookahead. Yet pushing beyond =200--300 tok/s=
+toward =400--1,000+ tok/s= effective useful throughput exposes *four deeper
+physical ceilings* untouched by =ADR-0243=:
+
+1. *Untouched 60%--70% Backbone FFN Weight DRAM*:
+   Campaign 1 prunes only =LM_HEAD= (=14%--24%= of wave time), while every
+   Transformer/MoE layer still streams 100% of =W_gate=, =W_up=, and =W_down=
+   for the =65%--85%= of SwiGLU / GeGLU intermediate neurons whose gate
+   activation satisfies =W_gate . x << 0= (=silu/gelu ~= 0=).
+2. *Sequential =O(N)= Autoregressive Causality Wall*:
+   Even when a structured output (multi-field JSON, multi-hunk AST patch,
+   multi-section Org report, parallel unit tests) consists of =H = 4..8=
+   structurally independent regions, standard decoding still emits them
+   serially (=H x T= sequential waves) instead of exploiting single-wave
+   =B = H= batched =M-Cone= execution (=OpenJEV-4B= =B=8 = 42 ms -> 190 tok/s=
+   before any speculation or early-exit).
+3. *Pure-Novel-Prose =k_wave = 1= Wall on Non-MTP Dense Models*:
+   On 100% cold novel prose with zero grammar/R0 repetition, non-MTP models
+   (=Gemma-4=, =OpenJEV-4B=) lack a sub-ms semantic drafter, while Apple
+   Silicon's 16-core ANE and 4 E-cores sit nearly 100% idle during Metal GPU
+   waves.
+4. *Redundant =<think>= Bandwidth Black Hole*:
+   Reasoning models routinely spend =60%--85%= of total tokens inside invisible
+   =<think>= blocks re-verifying or guessing repository facts already known to
+   =ASP x Marlin=, depressing Useful-Answer TQS by =3x--5x= even when raw
+   decode exceeds =200 tok/s=.
+
+** 2. Decision (Formal-First Red-Blue Hardening of Campaigns 5--8)
+
+Extend Kontinuum's Post-Bandwidth Conservation Law multiplicatively through
+four formally verified, zero-legacy super-physical campaigns governed by
+aggressive Red-Team counterexamples (Lean 4), bounded concurrent adversarial
+games (Quint + 8/8 mutation traps), and strict SysML v2 executable contracts:
+
+1. *Campaign 5 — Certified SwiGLU/GeGLU Backbone Bit-Plane Dead-Neuron Pruning
+   + Neuron-Striped =W_down^T= SRAM Accumulator*:
+   Extend half-radius centered =Q4_0= MSB-2 pruning (=ADR-0243= Campaign 1)
+   from =LM_HEAD= into backbone =W_gate=: read only =W_gate= MSB-2 (=0.5x=),
+   bound worst-case contribution of strongly negative neurons
+   (=g_ub <= -tau_safe=, where =tau_safe >= 2.0= for SiLU and =>= 1.0= for
+   super-exponentially decaying GeGLU) WITHOUT touching =W_up= or =W_down=
+   using precomputed scalar row norms (=||W_up[j]||_2=, =||W_down[:,j]||_2=,
+   =~18 KiB/layer=), skip =W_gate_lsb[j] + W_up[j] + W_down^T[j]= contiguously
+   via cold-arena neuron-striped =W_down^T= accumulating in =<= 14 KiB= Metal
+   threadgroup SRAM (fixed-order FP32 reduction, =0-ULP= batch-invariant!), and
+   certify exact argmax via cumulative Lipschitz margin
+   (=margin > 2 * delta_FFN=) with surgical full-FFN re-verify on uncertified
+   rows. Cuts up to =58%--68%= of FFN DRAM even on 100% incompressible prose.
+2. *Campaign 6 — Structural-DAG Parallel =M-Cone= Hole-Stratum Decoding*:
+   Drive Kontinuum's single-wave =M-Cone= (=is_tree = 2=) directly from
+   =gerbil-parser= / =ASP= dependency DAGs: execute mutually independent holes
+   (=not Reach(h_i, h_j) && not Reach(h_j, h_i)=) concurrently in topological
+   strata (=H <= 8= on GDN Zero-Blit, =<= 16= on pure-attention), enforce
+   explicit =SpecParallelizable= policy separation from strict sequential
+   0-ULP mode, and insert a single batched canonical-order GDN/KV reconcile
+   prefill between non-terminal strata so downstream strata observe exact
+   merged recurrent/attention state.
+3. *Campaign 7 — Native =blk.40= MTP + Idle-ANE/E-Core Online-Distilled Shadow
+   Draft Head Over =L2LatentMicroPropagator=*:
+   Connect native =blk.40= MTP (on =Qwen4= / MTP models) and a =<= 32 MiB=
+   1-layer low-rank residual EAGLE-style shadow draft head (on non-MTP models,
+   extending =std/algorithms/latent-micro-propagator.ss=) trained
+   asynchronously on idle E-cores/ANE during low-bandwidth/idle windows
+   (=bgBandwidthPct <= 5%=). Enforce unconditional =0-ULP= isolation (100%
+   GPU-verified), wait-free double-buffered =atomic-box= publication gated by
+   NaN-free + holdout acceptance improvement, and spine-first MoE union
+   budgeting (=U <= U_BUDGET=).
+4. *Campaign 8 — SRFI-226 =<think>= Continuation-Trap Fact Injection &
+   Dual-Barrier Convergence Short-Circuit*:
+   Keep strict lossless =0-ULP= default (=thinking-mode = exact-lossless=);
+   under explicit =Dynamic Config= opt-in (=certified-shortcircuit=), intercept
+   fact-guessing inside =<think>= via SRFI-226 traps injecting 6-Guard
+   =ASP x Marlin= certified facts at =0-DRAM= (=taintClean && aspGenClean &&
+   bitemporalClean && authorized=), and force =</think>= via =R1-Hard= ONLY
+   when ALL three barriers hold (=minThinkBudgetReached && answerPrefixStableK
+   >= K_CONVERGE && noUnresolvedFactTraps=).
+
+** 3. Formal Verification Anchors (Strict Unbounded vs. Bounded vs. Structural Split)
+
+- *Red-Blue Architecture & 8-Gap Discovery Matrix (=G13..G20=)*:
+  [[file:../designs/super-physical-ceiling-break-red-blue-architecture.org][super-physical-ceiling-break-red-blue-architecture.org]]
+- *Lean 4 (16 Unbounded Universal Theorems & Red Counterexamples, 0 sorry/axiom)*:
+  [[file:../../dev/proofs/lean/SuperPhysicalCeilingBreakRedBlueSafety.lean][SuperPhysicalCeilingBreakRedBlueSafety.lean]]
+- *Quint (Bounded Concurrent Adversarial Game: 12 Invariants, 8 Tests, 8/8 Mutants Caught)*:
+  [[file:../../dev/proofs/quint/super_physical_ceiling_break_red_blue_spec.qnt][super_physical_ceiling_break_red_blue_spec.qnt]]
+- *SysML v2 Structural & Executable Contract (=REQ-SPCB-1..8=, =Audit() = true=)*:
+  [[file:../../dev/sysml/compiler/structural-context/super-physical-ceiling-break-red-blue.sysml][super-physical-ceiling-break-red-blue.sysml]]
+- *Master Red-Blue Audit Index*:
+  [[file:../architecture/red-blue-ceiling-break-and-paradigm-audit.org][red-blue-ceiling-break-and-paradigm-audit.org]] (Ceiling #82)

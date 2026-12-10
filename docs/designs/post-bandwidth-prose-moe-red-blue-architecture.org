@@ -1,0 +1,250 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Design & Aggressive Red-Blue Formal Audit: Post-Bandwidth Pure-Prose & MoE Super-Linear TQS (Campaigns 1-4)
+#+PROPERTY: ARTIFACT_CLASS design
+#+OPTIONS: toc:3
+
+* Design & Aggressive Red-Blue Formal Audit: Breaking the <50 TQS Pure-Prose & MoE Ceiling (Campaigns 1-4) :design:architecture:redblue:sdd:
+:PROPERTIES:
+:ID: kont-design-post-bandwidth-prose-moe-red-blue
+:ARTIFACT_KIND: design
+:PROPERTY_SCHEMA: kontinuum.sdd.design.v1
+:SDD_STATUS: proposed
+:PARENT_ADR: [[id:kont-adr-0243-post-bandwidth-prose-moe-superlinear-tqs][ADR-0243]]
+:LEAN_PROOF: dev/proofs/lean/PostBandwidthProseMoeRedBlueSafety.lean
+:QUINT_SPEC: dev/proofs/quint/post_bandwidth_prose_moe_red_blue_spec.qnt
+:SYSML_MODEL: dev/sysml/compiler/structural-context/post-bandwidth-prose-moe-parser-red-blue.sysml
+:END:
+
+** 1. Radical Reflection: Breaking Five Hidden Legacy Shackles
+
+Empirical profiling on real Apple Silicon Metal (=OpenJEV-4B Q4_0= and
+=Gemma-4-26B-A4B Q4_0=) proved that while coding/refactor turns already break
+=100--149 tok/s= (=425 tok/s= effective multi-turn TQS), pure novel prose and
+sparse MoE single-stream serving collapsed below =50 tok/s= because all four
+multiplicative accelerators in the Post-Bandwidth Conservation Law degenerated
+to =1.0=:
+
+#+BEGIN_SRC text
+TQS_eff = k_wave / ( (1 - NSR) * (d_eff / L) * t_wave(LM, MoE, B) + t_scheme )
+#+END_SRC
+
+| Legacy Shackle Exposed | Measured Real-Silicon Evidence | Hidden Bandwidth Assumption | Campaign Breaking It |
+|---|---|---|---|
+| *S1. Unpruned =Q4_0= =LM_HEAD=* | =Gemma-4= =5.11 ms= (23.6% of =21.65 ms=); =OpenJEV-4B= =2.30--9.52 ms= (14%) | "Every token must multiply all 248K--262K vocab rows" | *Campaign 1* |
+| *S2. Softcap-Blind Fixed-Cut CEGAR* | =Gemma-4= =L=28/30= has =79.2%= top-1 agree yet =cert-exits = 0/20= (=0%=) | "Compare post-softcap logits against linear Lipschitz bound" | *Campaign 2A* |
+| *S3. Blind =top-8= MoE & Unbounded Union* | =Gemma-4= =akb=3/4= gets =91.7%/95.8%= pure-prose agree, yet =VERIFY_B=6= explodes to =94.7 ms= (=4.37x=) | "All 8 experts per token must load regardless of router mass or union bloat" | *Campaign 2B* |
+| *S4. Passive R1, Shallow Regex DFA & Feed-Only R0* | 5-turn dialogue recorded =r1_forced_tokens = 0= and =NSR = 0%=; =dfa-compiler.ss= hardcodes =depth=2= and ignores =gerbil-parser= | "Only static =response_format= regexes get R1; rely on neural weights for syntax/structure" | *Campaign 3 (=gerbil-parser= + =Dynamic Config=)* |
+| *S5. Serial Same-Backbone Drafting* | =Gemma-4= =akb=1 + 8K SL= still takes =11.78 ms/tok= -> serial =4x11.8 + 46 = 93 ms= (=48 tok/s=) | "Pure prose speculation requires serial =B=1= draft steps before verify" | *Campaign 4* |
+
+*** Core Architectural Principle: Two Distinct Roads & Clean 3-Layer Authority Split
+
+Modern LLMs learn streaming languages and structured contexts statistically inside
+billions of weights, yet every statistical step still pays multi-gigabyte DRAM
+sweeps. Kontinuum explicitly separates *two distinct roads* and enforces a *zero-duplication
+3-layer authority split* across the =tao3k= ecosystem:
+- *Road 1 (Statistical Semantics — Kontinuum Neural Compression, Campaigns 1, 2, 4)*:
+  decides open-world meaning, reasoning, and pure novel prose where grammar
+  forcing is =0%=, compressing weight DRAM via centered =Q4_0= Pruner,
+  Softcap-Raw Multi-Cut CEGAR, Router-Mass Certified MoE Adaptive-K, and
+  Zero-Extra-Expert-DRAM Jacobi Lookahead / native MTP.
+- *Road 2A (Repository Semantic & Causal Authority — =ASP= + =Marlin=, Unified via 5-Layer POO =Dynamic Config=)*:
+  =agent-semantic-protocols= (=ASP= language providers for Rust, TypeScript,
+  Python, Julia, Gerbil Scheme, C, Org, Markdown) owns source ASTs, scoped
+  symbol/field tables, type resolutions, and AST patch verification;
+  =marlin-agent-core= (=Marlin=) owns authoritative Org Context, bi-temporal
+  causality (=validTime x knowledgeTime=), dirty-cone blast radius, and taint
+  provenance. Kontinuum MUST NOT re-implement language semantic analyzers OR
+  invent a second control plane: grammar authoring from built-in packs
+  (=base-profile=), operator/=Marlin/ASP= (=domain-json= / =user-scheme=), and
+  LLM self-synthesis (=evolution=) all share ONE =GrammarCatalogConfigDomain.=
+  pipeline, while per-turn =ASP/Marlin= scoped symbols and bi-temporal cuts
+  ride as the immutable top-layer =user-case= POO turn overlay (zero
+  rollback-ring thrash, zero hot-path IPC!).
+- *Road 2B (In-Process Sub-50us Streaming Prefix Automaton — =gerbil-parser=)*:
+  Where a grammar is *authored* is completely location-independent via =Dynamic
+  Config=, but where the forward automaton *executes* MUST be in-process inside
+  Kontinuum: native external compilers parse complete files post-hoc, whereas
+  =gerbil-parser= runs forwards on incomplete half-written BPE prefixes with
+  =O(1)= persistent =lr-checkpoint= fork across 8--16 speculative tree branches
+  in =<= 50 us= (overlapped inside the GPU Metal wave) and handles open-world
+  business formats lacking any ASP language provider.
+
+*** Honest Workload DRAM-Leverage Ledger (Anti-Hype Boundary)
+
+| Mechanism | Strict Schema / Tool / Custom DSL | Free-Form Code (C / Scheme / Python) | 100% Pure Novel Prose |
+|---|---|---|---|
+| *=R1-Hard= (=|O_LR(s)| = 1= 0-DRAM)* | *35%--70% DRAM skipped* (=1.5x--3.3x=) | *~5%--12%* (delimiters only; do NOT overclaim) | *0%* |
+| *=R0= Causal Subtree Reuse (=ASP x Marlin= / CST)* | *50%--90%* cross-turn reuse | *50%--85%* multi-turn edit/rewrite DRAM skipped (=2x--6x=) | *0%--10%* |
+| *=R1-Soft= Tree + =Q4_0= Pruner Seeds* | *=k_wave= 2x--4x* | *Bare LR weak (~1.2x); =ASP= scoped symbols -> =2x--5x=* | *0%* |
+| *Zero Syntax/Schema Retry Waste* | *10%--30% agent turn DRAM saved* | *Eliminates broken patch/bracket retry turns* | N/A |
+
+** 2. Aggressive Red-Team vs. Blue-Team Adversarial Matrix (15 Attack Vectors)
+
+Rather than implementing heuristically and discovering subtle 0-ULP or
+throughput regressions post-hoc, we attack every campaign aggressively with
+formal Red-Team counterexamples (Lean 4) and concurrent adversarial injections
+(Quint):
+
+| ID | Campaign | Red-Team Attack Vector | Formal Vulnerability Proven (Lean 4) | Blue-Team Verified Defense | Concurrent Race & Mutation Gate (Quint) |
+|---|---|---|---|---|---|
+| *RB-1A* | C1 (=Q4_0= Pruner) | *Uncentered MSB-2 Floor Packing* | =rb1_uncentered_msb2_doubles_residual_radius=: floor =4*top2 - 8= doubles max residual (=3d= vs =1.5d=), inflating Cauchy-Schwarz bound =2x= and Pass-2 survivors =4x--8x= | Centered midpoint =4*top2 - 6.5= (={-6.5, -2.5, +1.5, +5.5}=), =bt1_centered_q40_msb2_exact_residual_bound= & =bt1_cauchy_schwarz_zero_false_prune= | =invNoArgmaxCorruption= across all Pass-1/Pass-2 sweeps |
+| *RB-1B* | C1 (=Q4_0= Pruner) | *Survivor Ring Overflow + Stale Seed / Softcap-Mismatch =gamma=* | =rb1b_overflow_truncation_drops_true_argmax=: truncating =surv_cnt > max_surv= silently drops argmax on high-entropy prose | Fail-closed full-vocab fallback (=bt1b_overflow_fallback_preserves_0ulp=), Pillar-C/Lookahead seed feedback, and per-pass =softcap=-tagged =gamma= isolation | =redInjectPrunerOverflow=, =redInjectSoftcapProbeMismatch=, =prunerOverflowFallbackTest= |
+| *RB-2A* | C2A (MoE CEGAR) | *Softcap Saturation Trap (=c * tanh(z/c)=)* | =rb2a_softcap_contraction_crushes_certifiable_margin=: contractive cap crushes raw margin =12.0= below threshold, trapping exit rate at =0%= | Strict monotonicity (=bt2a_strict_monotone_cap_preserves_argmax=): probe with =softcap = 0.0= to read uncrushed raw margin (=bt2a_raw_margin_dominates_capped_margin=), zero =atanh= overflow, multi-cut =L in {24,26,28}= | =invCegarProbeAlwaysUncapped=, =cegarSoftcapUncappedAndMultiCutTest= |
+| *RB-2B* | C2B (MoE Sparse) | *Uncertified Expert Drop + Coupon-Collector Union Explosion* | =rb2b_uncertified_expert_drop_flips_argmax=: uncertified =top-3/4= drop flips argmax on =4.2%--8.3%= of prose; blind union =U >= B * K= makes batching slower than =B=1= | Exact Router-Mass Tail Bound (=bt2b_router_mass_certified_expert_skip_preserves_argmax=), surgical full-=top-K= re-verify ONLY for uncertified rows, and Affinity-Union Dominance (=bt2b_moe_coupon_collector_dominance_threshold=) | =redInjectMoeCouponStorm=, =invNoUncertifiedExpertDropInStrict0Ulp=, =moeExpertBudgetAndSurgicalReverifyTest= |
+| *RB-3A* | C3 (R0/R1) | *Uncontracted R1 Over-Forcing* | =rb3a_uncontracted_r1_forcing_breaks_0ulp=: forcing tokens when =|O(C)| > 1= breaks 0-ULP parity on unconstrained code/chat | Strict split: *R1-Hard* (=|O(C)| = 1= contracted 0-DRAM, =bt3a_contracted_singleton_r1_zero_dram_exact=) vs *R1-Soft* (unconstrained streaming AST/fence/symbol root tree, 0 ms draft, 100% GPU verified) | =redInjectUncontractedR1Force=, =invNoUncontractedR1ForcedEmit= |
+| *RB-3B* | C3 (R0/R1) | *Stale R0 Cone Emission & Lazy-Sync / CEGAR-Tail Ordering Race* | =bt3b_r0_clean_cone_epoch_soundness= & =bt3c_canonical_flush_order_preserves_pos_bijection=: out-of-order flush corrupts KV/GDN positions | 4-guard R0 direct emit (=specComplete && clean && worldMatch && policyMatch=) + *Canonical Flush Order*: =cegarPendingTail -> r1LazySync -> bifurcationWave= | =redInjectDirtyConeAndFlushRace=, =invCanonicalFlushOrderPreserved=, =canonicalFlushOrderAndTripTest= |
+| *RB-4A* | C4 (Prose Tree) | *Serial Self-Draft Impossibility & Incompressible Prose Slowdown* | =rb4a_serial_self_draft_impossibility_when_slow=: when =K*t_d + t_v >= (K+1)*t_{B=1}=, serial drafting NEVER beats =B=1= even at 100% acceptance | Zero-Extra-Pass Parallel Jacobi Lookahead Tree (=bt4a_zero_extra_pass_tree_beats_b1_iff_above_breakeven=) + Online Break-Even ROI Gate shrinking =|J| -> 0= on incompressible entropy + pluggable sub-ms MTP/EAGLE slot | =redInjectIncompressibleProseStorm=, =invRoiGateBoundsProseRegret=, =lookaheadRoiShrinkAndCanaryTest= |
+| *RB-4B* | C4 (Prose Tree) | *Lookahead KV/GDN Contamination, GDN >8 Spill & MoE Expert Theft* | =bt4b_disjoint_lookahead_tree_zero_commit_contamination= & =bt2b_zero_extra_dram_lookahead_expert_reuse=: leaking =J= into KV/GDN or adding =J= experts destroys parity and explodes MoE bandwidth | Strict =non_committable= tagging on =J=, Zero-Blit GDN conservation =|V| + |J| <= 8= (=<= 16= pure-attn), and *Zero-Extra-DRAM MoE Reuse* (confine =J= strictly to =V='s loaded expert union!) | =redInjectLookaheadContaminationAndGdnOverflow=, =invZeroLookaheadContamination=, =invZeroLookaheadExtraMoeExperts=, =lookaheadZeroContaminationAndMoeReuseTest= |
+| *RB-5A* | C3 (=gerbil-parser= DSL) | *LLM-Synthesized Grammar Compile DoS / LR State Explosion* | =rb5a_unbounded_lr_compilation_starves_hot_path=: ambiguous/left-recursive DSL blowup exceeds VSync slice budget and OOMs/stalls hot decode | Bounded background Actor compilation sandbox (=MAX_PRODUCTIONS=, =MAX_LR_STATES=, =MAX_COMPILE_MS=), strictly off GPU hot path, fail-closed reject with zero =Dynamic Config= mutation | =redInjectGrammarCompileDos=, =invGrammarCompileBounded=, =grammarCompileDosAndTwoHitGateTest= |
+| *RB-5B* | C3 (=gerbil-parser= DSL) | *Hallucinated Over-Narrow Grammar Corrupting 0-ULP (Goodhart Trap)* | =rb5b_hallucinated_narrow_grammar_in_r1_hard_corrupts_0ulp=: directly installing an unverified LLM grammar in =R1-Hard= silently corrupts model output | *2-Stage Promotion Firewall*: newly synthesized grammars enter *Stage 1 (=R1-Soft= shadow)* — =bt5b_r1_soft_shadow_mode_preserves_0ulp_for_arbitrary_grammar= proves ANY grammar preserves 100% 0-ULP; *Stage 2 (=R1-Hard=)* requires =SpecComplete= corpus verification or signed contract | =redInjectHallucinatedR1HardPromotion=, =invNoUnverifiedR1HardPromotion=, =r1SoftShadowPromotionAndBpeRoundtripTest= |
+| *RB-5C* | C3 (=gerbil-parser= BPE) | *BPE Subword vs. Lexer Token Boundary Mismatch* | =bt5c_lr_forced_chain_and_bpe_roundtrip_zero_dram_exact=: forcing multi-lexer literals whose BPE split diverges from raw text breaks exact decode | Context-quotient lexical projection (=lr-checkpoint-lexical-mode= cached per =(grammar_digest, lr_state)=) + mandatory BPE roundtrip check (=decode(encode(S)) == S=) on every =R1-Hard= forced chain | =redInjectBpeBoundaryMismatch=, =invBpeRoundtripForR1Hard=, =r1SoftShadowPromotionAndBpeRoundtripTest= |
+| *RB-5D* | C3 (=Dynamic Config= ROI) | *One-Shot Ephemeral Grammar Synthesis Negative DRAM Leverage* | =bt5d_amortized_dsl_synthesis_positive_dram_leverage=: synthesizing a DSL for a single short request burns more DRAM than it saves | *2-Hit Frequency / Amortized-DRAM ROI Gate*: auto-synthesis triggers ONLY when =seenCount >= 2= or =E[DRAM_saved] > DRAM_synth + T_compile= (or explicit operator =Dynamic Config= bundle registration) | =redInjectOneShotGrammarSynthBait=, =invNoOneShotGrammarSynthWaste=, =grammarCompileDosAndTwoHitGateTest= |
+| *RB-5E* | C3 (=Dynamic Config= Epoch) | *Mid-Turn Grammar Hot-Reload State-ID Skew & Stale CST R0* | =bt5e_five_guard_cst_r0_and_turn_pinned_grammar_soundness=: swapping =lr-runtime= mid-turn invalidates active =lr-checkpoint= state IDs | *Turn-Pinned Immutable =(grammar_digest, parser-machine)= Snapshot* (wait-free =atomic-box= =acquire= at turn start) + *5-Guard Incremental CST R0* (adds =grammarDigestMatch=) | =redInjectMidTurnGrammarHotReload=, =invTurnGrammarPinnedAndFiveGuardR0=, =midTurnGrammarHotReloadPinningAndFiveGuardR0Test= |
+| *RB-6A* | C3 (=ASP x Marlin= Bridge) | *Bare LR Identifier Blindness & Stale/Tainted =ASP/Marlin= Projection* | =rb6a_stale_asp_or_bitemporal_retraction_blocks_r0_direct_emit=: bare LR cannot narrow 80K+ code identifiers, while stale =aspGen= or late =knowledgeTime= retraction / taint corrupts R0 bypass | *Thin =AspMarlinStructuralProjection= Interface*: =ASP= scoped symbol/field frontiers feed =R1-Soft= + =Q4_0= Pruner Pass-0 (=bt6a_asp_symbol_frontier_in_r1_soft_preserves_0ulp_and_pruner_soundness=, 100% 0-ULP even if stale!); R0 direct emit enforces *6-Guard Unified =MarlinCausalBypass=* (=aspGenClean && bitemporalClean && taintClean && from0Ulp=) | =redInjectStaleOrTaintedAspMarlinPacket=, =invAspMarlinSixGuardAndZeroStaleBypass=, =aspMarlinBridgeStaleAndSymbolFrontierTest= |
+| *RB-6B* | C3 (Hot-Path Latency) | *Synchronous =ASP= IPC or Per-Step 262K Vocab Mask Scan Regressing TQS* | =bt6b_async_overlap_and_cached_lr_zero_hotpath_tax=: synchronous IPC or scanning =V=262K= per step adds =3--50 ms=, eating GPU DRAM savings | *Zero-IPC-on-Hot-Path & CPU-GPU Async Overlap*: preload immutable =ASP/Marlin= snapshot at turn boundary (=hotPathIpcCount == 0=), cache =(grammar_digest, lr_state)= projections (=vocabScanCount == 0=, =<= 50 us=), overlap CPU step inside Metal wave (=max(gpuUs, cpuUs) == gpuUs=) | =redInjectHotPathIpcOrVocabScan=, =invZeroHotPathIpcAndVocabScan=, =hotPathZeroIpcAndAsyncOverlapTest= |
+
+** 3. Twelve Non-Obvious Architectural Gaps Uncovered by Formalization
+
+Aggressive formalization and adversarial self-interrogation exposed *twelve*
+critical design gaps *before* a single line of production code was touched:
+
+1. *Gap G1 — Half-Radius Centered =Q4_0= MSB-2 Packing*:
+   Standard 2-bit floor quantization of =Q4_0= nibbles (={-8,-4,0,+4}=) leaves
+   maximum error =3d=. Shifting reconstruction to exact bucket midpoints
+   (={-6.5,-2.5,+1.5,+5.5}=) halves residual radius to =1.5d= (=4x= smaller
+   squared residual energy -> =4x--8x= fewer Pass-2 survivors at zero extra
+   memory bits).
+2. *Gap G2 — Pre-Softcap Raw Probe Unlocks =Gemma-4= CEGAR Without =atanh=*:
+   Instead of numerically unstable =atanh(y/30)= inversion (which explodes to
+   =inf= as =|y| -> 30=), strict monotonicity of =30 * tanh(z/30)= means passing
+   =softcap = 0.0= to the Pillar C probe kernel yields exact uncrushed raw
+   margins and exact 0-ULP argmax simultaneously.
+3. *Gap G3 — Cross-Pass Pruner =gamma= Isolation Under Capped vs. Uncapped Passes*:
+   Because Pillar C probes run with =softcap = 0.0= while final waves run with
+   =softcap = 30.0=, the =Q4_0= Pruner MUST tag and recompute its Pass-0 seed
+   lower bound =gamma= strictly per pass under that pass's active =softcap=
+   flag; sharing a cached =gamma= across capped and uncapped passes causes false
+   pruning.
+4. *Gap G4 — Zero-Extra-Expert-DRAM Lookahead Coupling on MoE Models*:
+   If Jacobi Lookahead tokens =J= route to new experts outside verification
+   sub-tree =V='s active expert union, =J= triggers MoE Coupon-Collector
+   explosion and slows down the wave. Confining =J= strictly to reuse =V='s
+   already-loaded expert union makes parallel Jacobi lookahead on =Gemma-4= and
+   =Qwen4= cost *=0 B= extra MoE expert DRAM* (=bt2b_zero_extra_dram_lookahead_expert_reuse=)!
+5. *Gap G5 — Canonical Cross-Campaign Flush Ordering (=CEGAR Tail -> R1 Lazy Sync -> Wave=)*:
+   When both Campaign 2 (=cegarPendingTail > 0=) and Campaign 3
+   (=r1LazySyncPending > 0=) are active in the same turn, flushing R1 lazy sync
+   before CEGAR parked tail rows writes KV/GDN out of causal order. The runtime
+   MUST enforce the canonical order: (1) flush parked CEGAR tail rows at
+   =pending_pos0 .. pending_pos0 + pn - 1=, (2) flush R1 lazy-sync tokens at
+   =pos .. pos + sn - 1=, (3) execute the new bifurcation wave.
+6. *Gap G6 — R1-Hard vs. R1-Soft Separation Eliminates Empty-Oracle Legacy*:
+   Conflating contracted grammar forcing (=|O(C)| = 1=, safe for 0-DRAM emit)
+   with unconstrained coding structure (=|O(C)| > 1=) caused earlier code to
+   fall back to an inert =(-1, '#s32())= oracle. Separating R1-Hard (0-DRAM)
+   from R1-Soft (0-ms structural continuation tree verified by GPU) achieves
+   both 100% 0-ULP safety and real multi-token acceleration on every coding
+   turn.
+7. *Gap G7 — Honest Physical Envelope for 100% Incompressible Pure Prose*:
+   Lean Theorem =bt4c_four_factor_post_bandwidth_superlinear_scaling= proves
+   the exact multiplicative law for breaking =100--300+ tok/s= across real
+   workloads:
+   - *Structured / Coding / JSON / Tool / Multi-Turn*: all 4 factors multiply
+     (R0/R1 =NSR= + =Q4_0= Pruner + Softcap-Raw CEGAR + Tree/M-Cone =k=4..16=),
+     driving =150--425+ tok/s=.
+   - *Pure Novel Prose on MoE (=Gemma-4= / =Qwen4=)*: =Q4_0= Pruner (=5.1 ->
+     0.8 ms=) + Softcap-Raw Multi-Cut CEGAR + Router-Mass Certified Adaptive-K
+     (=top-3/4= with surgical fallback) + Zero-Extra-Expert-DRAM Lookahead /
+     native =blk.40= MTP (=Qwen4=) break past =100--200+ tok/s=.
+   - *Pure Novel Prose on Dense Non-MTP (=OpenJEV-4B=)*: =Q4_0= Pruner (=2.3 ->
+     0.5 ms=) + CEGAR + Disjoint Jacobi Lookahead Tree (=<= 8= Zero-Blit GDN)
+     lifts prose steadily while the ROI gate guarantees =0%= regression on
+     worst-case maximally incompressible random prose (where only an external
+     sub-ms MTP/EAGLE draft head can further multiply =k_wave=).
+8. *Gap G8 — =gerbil-parser= Persistent LR(1) Multi-Token Forced Chains & Cross-Campaign Pruner Seeding*:
+   Hand-rolled regular Byte-DFAs (=dfa-compiler.ss=, =depth=2=) cannot track
+   arbitrary nesting depth in real code/DSLs. Leveraging =gerbil-parser='s
+   persistent =lr-checkpoint= (=O(1)= fork across tree branches) and indexed
+   =lr-action-row= unlocks multi-token =|O_LR(s)| = 1= *R1-Hard* chains across
+   arbitrary CFG depth, *0 ms* syntax-exact *R1-Soft* tree candidates, AND
+   direct Pass-0 seeding of Campaign 1's =Q4_0= Pruner!
+9. *Gap G9 — =GrammarCatalogConfigDomain.= + Meta-Grammar Self-Synthesis & 2-Stage Promotion Firewall*:
+   Mounting =grammars:= as the fifth first-class POO =Dynamic Config= domain
+   lets the LLM synthesize a =gerbil-parser= DSL grammar once (under
+   =gerbil-parser='s own meta-grammar R1-Hard constraint!) for any unseen
+   real-world business format and persist it across all future turns
+   (=bt5d_amortized_dsl_synthesis_positive_dram_leverage=). Critically, the
+   *2-Stage Promotion Firewall* ensures every new grammar starts in =R1-Soft=
+   shadow mode (=bt5b_r1_soft_shadow_mode_preserves_0ulp_for_arbitrary_grammar=,
+   100% 0-ULP safe even if the grammar is buggy!) and promotes to =R1-Hard=
+   ONLY after =SpecComplete= roundtrip qualification or explicit contract signing.
+10. *Gap G10 — Context-Quotient BPE Roundtrip Alignment, Turn-Pinned Snapshots & 5-Guard Incremental CST R0*:
+    Bridging lexical tokens to BPE subwords via =lr-checkpoint-lexical-mode= +
+    exact =decode(encode(S)) == S= verification eliminates sub-token boundary
+    bugs; pinning =(grammar_digest, parser-machine)= immutably at turn start
+    prevents hot-reload state-ID skew; and upgrading R0 from raw string hashing
+    to =gerbil-parser= =incremental/session.ss= CST subtree splicing under
+    *5-Guard R0* (=specComplete && cleanCstSubtree && worldEpochMatch &&
+    policyEpochMatch && grammarDigestMatch=) turns multi-turn edits into
+    exact structural zero-DRAM reuse.
+11. *Gap G11 — Single 5-Layer POO =Dynamic Config= Unifies =ASP x Marlin=, Operator & LLM-Synthesized Grammars*:
+    Adversarial self-interrogation proved both that bare LR(1) grammar tables
+    only force ~5%--12% of tokens in free-form C/Scheme/Python code (blind to
+    80K+ identifiers after =e.=) AND that once =Dynamic Config= exposes
+    =GrammarCatalogConfigDomain.= (=grammars:=), authoring location is
+    completely unified: built-in packs (=base-profile=), operator/=Marlin/ASP=
+    registrations (=domain-json= / =user-scheme=), and LLM self-synthesis
+    (=evolution=) use the exact same pipeline, while per-turn =ASP= scoped
+    symbols and =Marlin= bi-temporal cuts attach as the immutable top-layer
+    =user-case= POO turn overlay (zero duplicate language analyzers, zero
+    second control plane!). =ASP= scoped symbol frontiers collapse 262K vocab
+    to 3--12 exact candidates for *R1-Soft* and *Campaign 1 =Q4_0= Pruner*
+    (=bt6a_asp_symbol_frontier_in_r1_soft_preserves_0ulp_and_pruner_soundness=,
+    100% 0-ULP and monotonically tighter =gamma= even when stale!), while
+    *6-Guard Unified R0* aligns with =MarlinCausalBypass= fail-closed on late
+    =knowledgeTime= retractions, stale =aspGen=, or taint.
+12. *Gap G12 — Zero-Hot-Path-IPC, Zero-262K-Vocab-Scan & CPU-GPU Async Overlap (=<= 50 us=)*:
+    At 200--300+ tok/s (3.3--5 ms/tok), synchronous =ASP= IPC or per-step full
+    262K vocab scanning inside the decode loop would destroy all GPU DRAM
+    savings. Kontinuum strictly enforces: (a) turn-boundary preloaded immutable
+    =ASP/Marlin= snapshots (=0= synchronous IPC calls in the decode loop),
+    (b) cached =(grammar_digest, lr_state)= lexical-mode tables (=0= full-vocab
+    scans, =<= 50 us=), and (c) CPU-GPU asynchronous overlap hiding the parser
+    step completely inside the active Metal wave (=max(gpuUs, cpuUs) == gpuUs=).
+
+** 4. Implementation Blueprint & Zero-Legacy Acceptance Criteria
+
+Once all Lean 4 theorems (=30= theorems, =0= warnings/sorry/axioms), Quint
+adversarial games (=18= invariants, =11/11= tests, =9/9= mutation confirmations),
+and SysML v2 structural/executable audits (=REQ-PBPM-1..10=, =Audit() = true=)
+pass, execution proceeds in four atomic, zero-legacy implementation waves:
+
+1. *Wave C1*: Extend =runtime/decode/exact-lmhead-pruner.ss= + Metal kernel
+   generator to centered MSB-2 =Q4_0= (=B = 1..64=, fail-closed overflow
+   fallback, per-pass =softcap= isolation, LR-expected Pass-0 seed hook) and
+   enable by default in =server/http-plane/metal-graph-span-bridge.ss= &
+   =cegar-early-exit-driver.ss=.
+2. *Wave C2*: Upgrade =cegar-early-exit-driver.ss= to pre-softcap raw probing
+   (=softcap = 0.0=) + multi-cut =L in {24, 26, 28}=; wire Router-Mass
+   Certified Adaptive-K (=akb=) + Affinity-Union =expert-budget= + surgical
+   full-=top-K= re-verify in =graph-dispatch-encoder.ss= &
+   =metal-mcone-wave-driver.ss=.
+3. *Wave C3*: Mount =GrammarCatalogConfigDomain.= (=grammars:=) in
+   =profiles/config/objects.ss= & =runtime/config/= (hot-reloadable,
+   SHA-256 =bundle_digest= CAS, bounded background Actor compiler sandbox,
+   2-Stage =R1-Soft -> SpecComplete R1-Hard= promotion firewall, LLM
+   meta-grammar synthesis with 2-hit ROI gate); define the thin immutable
+   =AspMarlinStructuralProjection= interface (zero duplicate language analyzers,
+   preloaded at turn boundary with =0= hot-path IPC, unifying =ASP= scoped symbol
+   frontiers into =R1-Soft= / =Q4_0= Pruner and =Marlin= bi-temporal cuts into
+   *6-Guard R0*); replace inert =(-1, '#s32())= in =structural-cone-oracle.ss=
+   with =gerbil-parser= =lr-checkpoint= / cached =lr-action-row= (=< 50 us=,
+   CPU-GPU overlapped, =0= 262K vocab scans) driving multi-token BPE-roundtrip
+   *R1-Hard* and *R1-Soft*.
+4. *Wave C4*: Embed disjoint =non_committable= Parallel Jacobi Lookahead Tree
+   inside =tree-spec-drafter.ss= & =runtime/emmu-kv/tree.ss= (=|V| + |J| <= 8=
+   GDN Zero-Blit, =<= 16= pure-attention, Zero-Extra-Expert-DRAM MoE reuse,
+   online break-even ROI gate).
