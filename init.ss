@@ -102,7 +102,11 @@
       +jacobi-lookahead
       +epistemic-orchestrator
       +epistemic-bridge
-      +mcone-stratum)
+      +mcone-stratum
+      +serving-regime-mop
+      +structural-cone-spec
+      +mcone-hole-mop
+      +bitplane-fastweight)
     (emmu-kv
       +kv-planner
       +strata-residency

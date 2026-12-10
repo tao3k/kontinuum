@@ -424,10 +424,11 @@
   (test-suite "Wave B+C Entropy-Driven Span-First Actor-Effect Continuation Serving Kernel"
 
     (test-case "1. Static hygiene, module line caps, CLOS-MOP & `:std/interface` closure"
-      (let* ((new-files '("server/epistemic-plane/serving-regime-mop.ss"
+      (let* ((new-files '("runtime/decode/features/serving-regime-mop/types.ss"
+                          "runtime/decode/features/serving-regime-mop/engine.ss"
+                          "server/epistemic-plane/serving-regime-mop.ss"
                           "server/continuation-plane/serving-effects.ss"
-                          "server/actor-protocol/span-serving-actor.ss"
-                          "server/http-plane/turn-span-compiler.ss"))
+                          "server/actor-protocol/span-serving-actor.ss"))
              (mod-files (append new-files
                                 '("server/continuation-plane/effect-handlers.ss"
                                   "server/http-plane/kontinuum-serve.ss"
@@ -445,13 +446,13 @@
                       "fx-counter")
                     0)
                => #t)
-        ;; `server/epistemic-plane/serving-regime-mop.ss` closes `server/`'s
-        ;; CLOS-MOP + `:std/interface` gap (`>= 5` `.defgeneric`, `>= 4` interfaces,
-        ;; and `.mix` only with ZERO `.cc`).
-        (let ((mop-txt (read-file-string "server/epistemic-plane/serving-regime-mop.ss")))
-          (check (fx>= (%count-code-occurrences mop-txt "(.defgeneric ") 5) => #t)
-          (check (fx>= (%count-code-occurrences mop-txt "(interface ") 4) => #t)
-          (check (fx= (%count-code-occurrences mop-txt "(.cc ") 0) => #t))))
+        ;; `(decode +serving-regime-mop)` holds canonical CLOS-MOP + `:std/interface`
+        ;; closure (`>= 5` `.defgeneric`, `>= 4` interfaces, and `.mix` only with ZERO `.cc`).
+        (let ((types-txt (read-file-string "runtime/decode/features/serving-regime-mop/types.ss"))
+              (eng-txt   (read-file-string "runtime/decode/features/serving-regime-mop/engine.ss")))
+          (check (fx>= (%count-code-occurrences eng-txt "(.defgeneric ") 5) => #t)
+          (check (fx>= (%count-code-occurrences types-txt "(interface ") 4) => #t)
+          (check (fx= (%count-code-occurrences eng-txt "(.cc ") 0) => #t))))
 
     (test-case "2. Compile-time algebraic effects lattice certification (zero-capture tail/abort)"
       (let* ((tail-m +tail-span-effects-manifest+)

@@ -429,6 +429,22 @@ package 'Kontinuum' {
         doc /* `runtime/evolution/features/probationary-distiller/` (`types.ss`, `distiller.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(evolution +probationary-distiller)` (`ProbationaryDistillerEngine.`, `ProbationaryDistillerIface`, `ProbationaryDistillerFeatureContract`) is the sole authoritative runtime owner for bounded consensus upward distillation, exact-once quiescent shutdown fencing, single coherent invalidation cone purging, and semantic config parameter projection with strict `RUNTIME_IMPORTS_SERVER = 0`. `server/epistemic-plane/probationary-distiller.ss` remains a thin leaf adapter. */
     }
 
+    requirement <'REQ-DECODE-SERVING-REGIME-MOP-SINGLE-AUTHORITY'> 'singleAuthorityDecodeServingRegimeMopContract' : 'KontinuumInvariant' {
+        doc /* `runtime/decode/features/serving-regime-mop/` (`types.ss`, `engine.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(decode +serving-regime-mop)` (`DefaultSpanServingEngine.`, `SpanServingAdmissionPolicyBase.`, `SpanOracleIface`, `SpanDrafterIface`, `WaveActuatorIface`, `SpanEmitterIface`, `ServingRegimeEngineIface`, `DecodeServingRegimeMopFeatureContract`) is the sole authoritative runtime owner for open CLOS-MOP serving regimes, lock-free atomic CLOS epoch fast-path classification and wave admission, unboxed `:std/interface` span hot-path vtables, and 128B `still` telemetry (`ServingRegimeTelemetryCollector.`) with strict `RUNTIME_IMPORTS_SERVER = 0`. `server/epistemic-plane/serving-regime-mop.ss` remains a pure thin leaf adapter. */
+    }
+
+    requirement <'REQ-DECODE-STRUCTURAL-CONE-SPEC-SINGLE-AUTHORITY'> 'singleAuthorityDecodeStructuralConeSpecContract' : 'KontinuumInvariant' {
+        doc /* `runtime/decode/features/structural-cone-spec/` (`types.ss`, `drafter.ss`, `oracle.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(decode +structural-cone-spec)` (`TreeSpanDrafterIface`, `TreeWaveActuatorIface`, `StructuralConeOracleIface`, `DecodeStructuralConeSpecFeatureContract`) is the sole authoritative runtime owner for multi-branch deduplicated speculative tree drafting, Jacobi disjoint lookahead coupling, sub-turn causal cone reuse banking, and auto-compiled structural / turn-pinned LR(1) span oracles with strict `RUNTIME_IMPORTS_SERVER = 0`. `server/epistemic-plane/{tree-spec-drafter,structural-cone-oracle}.ss` remain pure thin leaf adapters. */
+    }
+
+    requirement <'REQ-DECODE-MCONE-HOLE-MOP-SINGLE-AUTHORITY'> 'singleAuthorityDecodeMconeHoleMopContract' : 'KontinuumInvariant' {
+        doc /* `runtime/decode/features/mcone-hole-mop/` (`types.ss`, `engine.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(decode +mcone-hole-mop)` (`MConeHoleEngine.`, `MConeBatchAdmissionPolicy.`, `HoleDecomposerIface`, `BatchedWaveActuatorIface`, `BitPlaneIntervalOracleIface`, `MconeHoleRegimeIface`, `DecodeMconeHoleMopFeatureContract`) is the sole authoritative runtime owner for space-like Curry-Howard hole decomposition, 0-ULP non-interference certification, progressive bit-plane interval argmax certification, lock-free atomic CLOS contract verification, and executable refinement trace verification with strict `RUNTIME_IMPORTS_SERVER = 0`. `server/epistemic-plane/mcone-hole-mop.ss` remains a pure thin leaf adapter. */
+    }
+
+    requirement <'REQ-DECODE-BITPLANE-FASTWEIGHT-SINGLE-AUTHORITY'> 'singleAuthorityDecodeBitplaneFastweightContract' : 'KontinuumInvariant' {
+        doc /* `runtime/decode/features/bitplane-fastweight/` (`types.ss`, `mop.ss`, `store.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(decode +bitplane-fastweight)` (`BitPlaneFastWeightEngine.`, `ProgressiveBitPlaneIface`, `MoEIntervalPrunerIface`, `SymbolicFastWeightStoreIface`, `BitplaneFastweightRegimeIface`, `DecodeBitplaneFastweightFeatureContract`) is the sole authoritative runtime owner for progressive MSB-to-lazy-LSB zero-ULP decoding, MoE top-k expert interval pruning, local interval depth early-exit, homoiconic symbolic fast-weight compilation/unification/two-sample anti-unification, and SEV+MCDE certified lock-free fast-weight storage with strict `RUNTIME_IMPORTS_SERVER = 0`. `server/epistemic-plane/{bitplane-fastweight-mop,symbolic-fastweight-store}.ss` remain pure thin leaf adapters. */
+    }
+
     part 'placements' {
         part 'rootSelection' { doc /* init.ss + config.ss + build.ss + gerbil.pkg */ }
         part 'profiles' { doc /* profiles/inference/ (Mount: Profiles) */ }

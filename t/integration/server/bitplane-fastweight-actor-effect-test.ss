@@ -150,7 +150,7 @@
 ;; Declarative `Std.Testing` algorithm spec for PBT + live Quint refinement + O-const + Microbench
 (define-algorithm-spec WaveFBitPlaneFastWeightSpec. [AlgorithmVerificationSpec.]
   (engine: BitPlaneFastWeightEngine.)
-  (feature: 'wave-f-bitplane-fastweight-actor-effect-kernel)
+  (feature: 'bitplane-fastweight-actor-effect-kernel)
 
   (properties
     (property "wave-f-actor-effect-satisfies-live-quint-refinement-and-zero-ulp" (spec)
@@ -262,13 +262,14 @@
 
     (test-case "1. Static Architectural Hygiene (<=800L, 0 Any, 0 ObjectContract., 0 .cc, 0 C/FFI, 0 ADR)"
       (let ((new-files
-             '("server/epistemic-plane/bitplane-fastweight-mop.ss"
+             '("runtime/decode/features/bitplane-fastweight/mop.ss"
+               "runtime/decode/features/bitplane-fastweight/store.ss"
+               "server/epistemic-plane/bitplane-fastweight-mop.ss"
                "server/epistemic-plane/symbolic-fastweight-store.ss"
                "server/continuation-plane/bitplane-fastweight-effects.ss"
                "server/actor-protocol/bitplane-fastweight-actor.ss"))
             (wired-files
-             '("server/http-plane/turn-span-compiler.ss"
-               "server/http-plane/metrics-routes.ss")))
+             '("server/http-plane/metrics-routes.ss")))
         (for-each
           (lambda (f)
             (let ((lines (%read-file-lines f)))
@@ -522,10 +523,10 @@
               (check (fastweight-match-result? m) => #t)
               (check (fastweight-match-result-instantiated-text (:- m fastweight-match-result))
                      => "ok:route_v1"))
-            ;; Unified 128B `still`-slab Prometheus exposition includes all 3 Wave F collectors
+            ;; Unified 128B `still`-slab Prometheus exposition includes all 3 bitplane/fastweight collectors
             (let* ((lines (build-std-telemetry-prometheus-metrics))
                    (joined (apply string-append (map (lambda (s) (string-append s "\n")) lines))))
-              (check (%str-contains? joined "wave_f_mop_") => #t)
+              (check (%str-contains? joined "bitplane_mop_") => #t)
               (check (%str-contains? joined "wave_f_fx_") => #t)
               (check (%str-contains? joined "wave_f_actor_") => #t)))
           (reset-default-http-wave-f-supervisor!))))

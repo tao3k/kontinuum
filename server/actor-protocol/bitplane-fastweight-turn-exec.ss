@@ -242,13 +242,13 @@
       (atomic-fxbox-fetch-add! dram-read-b (msb-plane-probe-msb-bytes probe) (memory-order relaxed))
       (if (eq? prec 'msb-only)
         (begin
-          (telemetry-sink-record-slot! default-wave-f-mop-telemetry-sink 0 1)
+          (telemetry-sink-record-slot! default-bitplane-mop-telemetry-sink 0 1)
           (atomic-fxbox-fetch-add! msb-skips-b 1 (memory-order relaxed))
           (atomic-fxbox-fetch-add! dram-saved-b (msb-plane-probe-lsb-bytes probe) (memory-order relaxed))
           (lsb-coalescer-retire-slot! coalescer)
           (vector-set! slot-outs idx (msb-plane-probe-partial-text probe)))
         (begin
-          (telemetry-sink-record-slot! default-wave-f-mop-telemetry-sink 1 1)
+          (telemetry-sink-record-slot! default-bitplane-mop-telemetry-sink 1 1)
           (let ((lres (perform-lazy-load-lsb-plane! req.req-id idx probe cur-ep)))
             (if (eq? (lsb-upgrade-result-status lres) 'ok)
               (begin
@@ -258,7 +258,7 @@
                 (vector-set! slot-outs idx (lsb-upgrade-result-final-text lres)))
               (atomic-fxbox-set! aborted-b 1 (memory-order release)))))))))
 
-(def (%finalize-wave-f-receipt! (trace-rec : wave-f-trace-recorder)
+(def (%finalize-wave-f-receipt! (trace-rec : bitplane-trace-recorder)
                                 (total-l : :fixnum) (min-rec : :fixnum)
                                 (ev-kind : :symbol) (req-id : :string) (status : :symbol)
                                 (abort-reason : :symbol) (out-txt : :string) (ntoks : :fixnum)
@@ -267,12 +267,12 @@
                                 (d-saved : :fixnum) (fw-hit? : :boolean) (fw-rid : :string)
                                 (distilled? : :boolean) (stale-rejs : :fixnum)
                                 (done? : :boolean) (lc? : :boolean)) => wave-f-turn-receipt
-  (record-wave-f-trace-event!
+  (record-bitplane-trace-event!
     trace-rec
-    (make-wave-f-trace-event
+    (make-bitplane-trace-event
       ev-kind 0 0 lsb-upgs 0 moe-pr exit-l min-rec 0 gpu-waves 0 0 0 0
       (if done? 1 0) 0 lc? #t))
-  (let-values (((ref-ok? viols) (verify-wave-f-refinement-trace trace-rec total-l)))
+  (let-values (((ref-ok? viols) (verify-bitplane-refinement-trace trace-rec total-l)))
     (telemetry-sink-record-slot! default-wave-f-actor-telemetry-sink (if ref-ok? 11 12) 1)
     (make-wave-f-turn-receipt
       req-id status abort-reason out-txt ntoks gpu-waves msb-skips lsb-upgs 0
@@ -286,7 +286,7 @@
       (let ((cur (:- (struct-atomic-ref wave-f-kernel-supervisor sp turns-slot relaxed) :fixnum)))
         (unless (fx= (:- (struct-atomic-cas! wave-f-kernel-supervisor sp turns-slot cur (fx+ cur 1) relaxed) :fixnum) cur)
           (cas))))
-    (let* ((trace-rec (make-wave-f-trace-recorder-empty))
+    (let* ((trace-rec (make-bitplane-trace-recorder-empty))
            (mcde      (fastweight-store-mcde sp.fw-store-raw))
            (total-l   (mcde-total-layers mcde))
            (min-rec   (mcde-min-rec-layer mcde))

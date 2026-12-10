@@ -92,6 +92,10 @@
         jacobi-lookahead:        [Object optional: #t]
         epistemic-orchestrator:  [Object optional: #t]
         epistemic-bridge:        [Object optional: #t]
-        mcone-stratum:           [Object optional: #t])
+        mcone-stratum:           [Object optional: #t]
+        serving-regime-mop:      [Object optional: #t]
+        structural-cone-spec:    [Object optional: #t]
+        mcone-hole-mop:          [Object optional: #t]
+        bitplane-fastweight:     [Object optional: #t])
        identity: 'decode-engine/scope
        sealed: #t))

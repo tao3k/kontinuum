@@ -37,5 +37,9 @@
               epistemic-orchestrator
               epistemic-bridge
               mcone-stratum
+              serving-regime-mop
+              structural-cone-spec
+              mcone-hole-mop
+              bitplane-fastweight
               execution-residency
               device-slab))
