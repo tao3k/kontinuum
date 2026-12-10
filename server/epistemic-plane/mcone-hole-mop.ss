@@ -20,6 +20,7 @@
         :tao3k/kontinuum/std/protocols/objects
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/lease/objects
+        :tao3k/kontinuum/runtime/decode/features/mcone-stratum/types
         "epistemic-execution-backbone.ss"
         "serving-regime-mop.ss")
 
@@ -146,34 +147,11 @@
   (certify-msb-argmax? msb-top1 msb-top2 err-bound) => :boolean)
 
 ;; ============================================================================
-;; 3. Typed `final: #t` Hole-DAG Structs & Pure 0-ULP Oracles
+;; 3. Typed `final: #t` Batch Admission Struct & Pure 0-ULP Oracles
 ;; ============================================================================
-
-(defstruct typed-hole-spec
-  ((id             : :fixnum)
-   (name           : :string)
-   (contract-kind  : :symbol)   ;; 'identifier | 'json-value | 'sexp-body | 'code-block | 'non-empty
-   (read-cone      : :fixnum)   ;; 52-bit read cone mask
-   (write-cone     : :fixnum)   ;; 52-bit non-zero disjoint write cone mask
-   (seed-tok       : :fixnum)
-   (max-tokens     : :fixnum)
-   (span-oracle    : :t)        ;; `SpanOracleIface`
-   (span-drafter   : :t)        ;; `SpanDrafterIface`
-   (skeleton-after : :string))  ;; deterministic 0-DRAM skeleton emitted right after this hole
-  transparent: #t
-  final: #t)
-
-(defstruct mcone-hole-dag
-  ((regime-name        : :symbol)
-   (skeleton-prefix    : :string)
-   (skeleton-tokens    : :fixnum)
-   (holes              : :vector)   ;; vector of `typed-hole-spec`
-   (non-interfering?   : :boolean)
-   (compile-dred-epoch : :fixnum)
-   (union-read-cone    : :fixnum)
-   (union-write-cone   : :fixnum))
-  transparent: #t
-  final: #t)
+;; `typed-hole-spec` and `mcone-hole-dag` are imported from the single runtime
+;; authority `:tao3k/kontinuum/runtime/decode/features/mcone-stratum/types` and
+;; re-exported verbatim above.
 
 (defstruct mcone-batch-admission-req
   ((batch-size          : :fixnum)

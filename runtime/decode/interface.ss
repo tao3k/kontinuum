@@ -35,5 +35,7 @@
               structural-grammar
               jacobi-lookahead
               epistemic-orchestrator
+              epistemic-bridge
+              mcone-stratum
               execution-residency
               device-slab))

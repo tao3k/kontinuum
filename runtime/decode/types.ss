@@ -90,6 +90,8 @@
         geometric-wave-horizon:  [Object optional: #t]
         structural-grammar:      [Object optional: #t]
         jacobi-lookahead:        [Object optional: #t]
-        epistemic-orchestrator:  [Object optional: #t])
+        epistemic-orchestrator:  [Object optional: #t]
+        epistemic-bridge:        [Object optional: #t]
+        mcone-stratum:           [Object optional: #t])
        identity: 'decode-engine/scope
        sealed: #t))

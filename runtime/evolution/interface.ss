@@ -27,4 +27,4 @@
         evolution-engine-epoch-snapshot
         evolution-engine-reset-worker!
         evolution-engine-admit!))
-  features: (.o))
+  features: '(probationary-distiller))

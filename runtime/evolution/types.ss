@@ -5,7 +5,7 @@
 ;;; Sealed Yuanxu POO scope contract for `Runtime.evolution` (Hardware Bridge
 ;;; docking `Reasoning.evolution` onto live Apple Metal 0-ULP actuation).
 (import (only-in :clan/poo/object .cc)
-        (only-in :clan/poo/type define-type Type. Function. Record Bool String Symbol List)
+        (only-in :clan/poo/type define-type Type. Function. Record Object Bool String Symbol List)
         (only-in :clan/poo/number Integer)
         (only-in "device-eval-bridge.ss" evolution-engine?))
 
@@ -31,6 +31,7 @@
                evolution-engine-reset-worker!:
                [(.cc Function. inputs: [EvolutionEngineType] outputs: [EvolutionHashType])]
                evolution-engine-admit!:
-               [(.cc Function. inputs: [EvolutionEngineType EvolutionHashType] outputs: [EvolutionHashType])])
+               [(.cc Function. inputs: [EvolutionEngineType EvolutionHashType] outputs: [EvolutionHashType])]
+               probationary-distiller: [Object optional: #t])
        identity: 'runtime-evolution/scope
        sealed: #t))

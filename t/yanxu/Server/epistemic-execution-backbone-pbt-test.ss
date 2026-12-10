@@ -11,7 +11,7 @@
 (import :std/test
         :std/sync/atomic
         :std/sync/threads
-        (only-in :clan/poo/object .@)
+        (only-in :clan/poo/object .o .@)
         :tao3k/kontinuum/std/testing/types
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
@@ -20,9 +20,14 @@
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
         :tao3k/kontinuum/runtime/emmu-kv/delc-graph-session
+        :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/types
+        :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/objects
+        (prefix-in :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/interface bb-feat.)
         :tao3k/kontinuum/server/epistemic-plane/frontier-governance-core
         :tao3k/kontinuum/server/epistemic-plane/frontier-governance
-        :tao3k/kontinuum/server/epistemic-plane/epistemic-execution-backbone)
+        :tao3k/kontinuum/server/epistemic-plane/epistemic-execution-backbone
+        (only-in :tao3k/kontinuum/server/http-plane/metrics-routes
+                 build-std-telemetry-prometheus-metrics))
 
 (export epistemic-execution-backbone-spec-test
         epistemic-execution-backbone-pbt-test)
@@ -331,4 +336,45 @@
         (check (engine-contract-admissible? EpistemicExecutionBackboneEngine. (list (cons 'backbone bb))) => #f)
         (check (epistemic-backbone-observe-lattice-turn! bb proj2) => 'reject-closed)
         (delc-session-reset! rt-key)
-        (epistemic-backbone-reset! rt-key)))))
+        (epistemic-backbone-reset! rt-key)))
+
+    (test-case "(residency +epistemic-backbone) Yuanxu Feature contract, EpistemicBackboneIface dispatch and live Prometheus telemetry"
+      (let* ((refined (EnableEpistemicBackbone (.o)))
+             (exports (.@ refined epistemic-backbone))
+             (bb      (epistemic-backbone-create))
+             (iface   ((.@ exports make-iface) bb))
+             (prom    (build-std-telemetry-prometheus-metrics)))
+        (check (.@ bb-feat.Feature refine) => EnableEpistemicBackbone)
+        (check (.@ bb-feat.Feature contract) => EpistemicBackboneFeatureContract)
+        (check (.@ bb-feat.Feature requires) => '(frontier-governance))
+        (check (.@ exports feature) => 'epistemic-execution-backbone)
+        (check (.@ exports engine) => EpistemicExecutionBackboneEngine.)
+        (check (.@ exports pipeline) => EpistemicBackbonePipeline.)
+        (check (.@ exports telemetry) => EpistemicBackboneTelemetryCollector.)
+        (using (b iface :- EpistemicBackboneIface)
+          (check (b.closed?) => #f)
+          (check (b.all-engines-safe?) => #t)
+          (check (b.dred-epoch) => 1)
+          (check (b.repair-epoch) => 1)
+          (check (>= (b.fabric-rewind-epoch) 0) => #t)
+          (let ((res (b.certify-depth-and-stream! 20 8500 500 12 800 65536 100 220 -1)))
+            (check (vector? res) => #t)
+            (check (vector-ref res 0) => #t))
+          (let ((th (b.telemetry-hash)))
+            (check (hash-ref th "backed_engines") => 12)
+            (check (hash-ref th "all_engines_safe") => #t)))
+        (check (and (pair? (filter (lambda (ln)
+                                     (and (string? ln)
+                                          (>= (string-length ln) 22)
+                                          (let lp ((i 0))
+                                            (cond
+                                              ((fx> (fx+ i 22) (string-length ln)) #f)
+                                              ((string=? (substring ln i (fx+ i 22))
+                                                         "backbone_pipeline_runs") #t)
+                                              (else (lp (fx+ i 1)))))))
+                                   prom))
+                    #t)
+               => #t)
+        (epistemic-backbone-close! bb)
+        (using (b iface :- EpistemicBackboneIface)
+          (check (b.closed?) => #t))))))

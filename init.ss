@@ -100,7 +100,9 @@
       +geometric-wave-horizon
       +structural-grammar
       +jacobi-lookahead
-      +epistemic-orchestrator)
+      +epistemic-orchestrator
+      +epistemic-bridge
+      +mcone-stratum)
     (emmu-kv
       +kv-planner
       +strata-residency
@@ -111,7 +113,8 @@
       +execution-policy)
     (config
       +governed-reload)
-    (evolution)
+    (evolution
+      +probationary-distiller)
     (epistemic-attention)
     (oopp-prefill)
     (residency-guard)

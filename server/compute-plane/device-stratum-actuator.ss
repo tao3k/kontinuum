@@ -28,8 +28,9 @@
         :tao3k/kontinuum/runtime/decode/concurrent-batch-server
         :tao3k/kontinuum/runtime/decode/engine
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
-        :tao3k/kontinuum/server/epistemic-plane/mcone-stratum-scheduler
-        :tao3k/kontinuum/server/epistemic-plane/mcone-stratum-driver)
+        :tao3k/kontinuum/runtime/decode/features/mcone-stratum/types
+        :tao3k/kontinuum/runtime/decode/features/mcone-stratum/scheduler
+        :tao3k/kontinuum/runtime/decode/features/mcone-stratum/driver)
 
 (export
   (struct-out device-stratum-actuator)

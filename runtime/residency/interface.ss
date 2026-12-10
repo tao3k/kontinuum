@@ -14,7 +14,11 @@
         (rename-in "./features/wave-arbiter/interface.ss"
                    (Feature WaveArbiterFeature))
         (rename-in "./features/memory-floor-guard/interface.ss"
-                   (Feature MemoryFloorGuardFeature)))
+                   (Feature MemoryFloorGuardFeature))
+        (rename-in "./features/frontier-governance/interface.ss"
+                   (Feature FrontierGovernanceFeature))
+        (rename-in "./features/epistemic-backbone/interface.ss"
+                   (Feature EpistemicBackboneFeature)))
 
 (export Residency)
 
@@ -26,6 +30,8 @@
           kontinuum.cap.sparse-expert-residency
           kontinuum.cap.wave-arbiter
           kontinuum.cap.memory-floor-guard
+          kontinuum.cap.frontier-governance
+          kontinuum.cap.epistemic-backbone
           kontinuum.cap.multi-platform-poo)
   core:
   (.o admissions: (.o)
@@ -33,8 +39,12 @@
       (.o execution-residency-feature: ExecutionResidencyFeature
           sparse-expert-residency-feature: SparseExpertResidencyFeature
           wave-arbiter-feature: WaveArbiterFeature
-          memory-floor-guard-feature: MemoryFloorGuardFeature))
+          memory-floor-guard-feature: MemoryFloorGuardFeature
+          frontier-governance-feature: FrontierGovernanceFeature
+          epistemic-backbone-feature: EpistemicBackboneFeature))
   features: '(execution-residency
               sparse-expert-residency
               wave-arbiter
-              memory-floor-guard))
+              memory-floor-guard
+              frontier-governance
+              epistemic-backbone))

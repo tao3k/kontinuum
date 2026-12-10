@@ -6,10 +6,18 @@
 ;;; Recurrent/KV Reconcile Property-Based, Multi-Backend Portability & Live Device Suite.
 
 (import :std/test
+        (only-in :clan/poo/object .o .@)
+        :tao3k/kontinuum/runtime/decode/features/mcone-stratum/types
+        :tao3k/kontinuum/runtime/decode/features/mcone-stratum/scheduler
+        :tao3k/kontinuum/runtime/decode/features/mcone-stratum/driver
+        :tao3k/kontinuum/runtime/decode/features/mcone-stratum/objects
+        (prefix-in :tao3k/kontinuum/runtime/decode/features/mcone-stratum/interface mcone-feat.)
         :tao3k/kontinuum/server/epistemic-plane/mcone-hole-mop
         :tao3k/kontinuum/server/epistemic-plane/mcone-stratum-scheduler
         :tao3k/kontinuum/server/epistemic-plane/mcone-stratum-driver
         :tao3k/kontinuum/server/compute-plane/device-stratum-actuator
+        (only-in :tao3k/kontinuum/server/http-plane/metrics-routes
+                 build-std-telemetry-prometheus-metrics)
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
         :tao3k/kontinuum/runtime/decode/engine
@@ -21,6 +29,17 @@
 
 (def (%lcg-next (st : :fixnum)) => :fixnum
   (:- (modulo (+ (* st 1103515245) 12345) 2147483648) :fixnum))
+
+(def (%str-contains? (hay : :string) (needle : :string)) => :boolean
+  (let ((hlen (string-length hay))
+        (nlen (string-length needle)))
+    (if (fx= nlen 0)
+      #t
+      (let lp ((i 0))
+        (cond
+          ((fx> (fx+ i nlen) hlen) #f)
+          ((string=? (substring hay i (fx+ i nlen)) needle) #t)
+          (else (lp (fx+ i 1))))))))
 
 (def (%gen-random-dag (n : :fixnum) (seed : :fixnum) (edge-pct : :fixnum))
   (let lp-i ((i 0) (st seed) (acc '()))
@@ -264,6 +283,44 @@
             (check (s32vector-length (mcone-stratum-layer-hole-ids (vector-ref strs 0))) => 1)
             (check (s32vector-length (mcone-stratum-layer-hole-ids (vector-ref strs 1))) => 2)
             (check (s32vector-length (mcone-stratum-layer-hole-ids (vector-ref strs 2))) => 1)))))
+
+    (test-case "(decode +mcone-stratum) Yuanxu Feature contract, MconeStratumSchedulerIface dispatch and live Prometheus telemetry"
+      (reset-mcone-stratum-telemetry!)
+      (let* ((refined (EnableDecodeMconeStratum (.o)))
+             (exports (.@ refined mcone-stratum))
+             (iface   (.@ exports scheduler-iface)))
+        (check (.@ mcone-feat.Feature refine) => EnableDecodeMconeStratum)
+        (check (.@ mcone-feat.Feature contract) => DecodeMconeStratumFeatureContract)
+        (check (.@ exports feature) => 'structural-dag-mcone-stratum)
+        (check (.@ exports scheduler) => StructuralDagMconeScheduler.)
+        (check (.@ exports telemetry) => MconeStratumTelemetryCollector.)
+        (using (sched iface :- MconeStratumSchedulerIface)
+          (let* ((pol   (make-spec-parallelizable-policy #t))
+                 (edges (list (make-mcone-dep-edge 0 2 'symbol-def)
+                              (make-mcone-dep-edge 1 2 'symbol-def)))
+                 (plan  (sched.compile-plan 3 edges pol #f)))
+            (check (mcone-stratum-certificate-reason (mcone-stratum-plan-certificate plan)) => 'certified)
+            (check (sched.beats-sequential? 4 16 15.0 18.0 40.0) => #t)
+            (let-values (((act _stats) (%make-mock-recurrent-actuator #t 8)))
+              (let* ((tasks (vector (make-mcone-stratum-hole-task 0 2 '(11) '(13))
+                                    (make-mcone-stratum-hole-task 1 2 '(12) '(13))
+                                    (make-mcone-stratum-hole-task 2 3 '() '())))
+                     (rcpt  (sched.exec-dag! act '(2) 42 tasks edges pol))
+                     (mh    (sched.metrics-hash))
+                     (prom  (build-std-telemetry-prometheus-metrics)))
+                (check (mcone-stratum-run-receipt-status rcpt) => 'ok)
+                (check (mcone-stratum-run-receipt-parallel-strata-ran rcpt) => 1)
+                (check (mcone-stratum-run-receipt-reconciles-executed rcpt) => 1)
+                (check (>= (hash-ref mh "plans_compiled" 0) 2) => #t)
+                (check (>= (hash-ref mh "reconciles_done" 0) 1) => #t)
+                (check (hash-ref mh "gdn_zero_blit_cap" 0) => +mcone-gdn-zero-blit-cap+)
+                (check (hash-ref mh "pure_attn_cap" 0) => +mcone-pure-attn-cap+)
+                (check (and (pair? (filter (lambda (ln)
+                                             (and (string? ln)
+                                                  (%str-contains? ln "mcone_stratum_plans_compiled")))
+                                           prom))
+                            #t)
+                       => #t)))))))
 
     (test-case "pure-Scheme control-plane boundary audit passes cleanly"
       (assert-pure-scheme-control-plane-boundary! ".")

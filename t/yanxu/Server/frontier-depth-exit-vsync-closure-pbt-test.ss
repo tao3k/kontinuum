@@ -11,13 +11,23 @@
 ;;;            Bridge Telemetry Closure.
 
 (import :std/test
-        (only-in :clan/poo/object .@ .call)
+        (only-in :clan/poo/object .o .@ .call)
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/pipelines/objects
         :tao3k/kontinuum/std/algorithms/margin-certified-depth-exit
         :tao3k/kontinuum/runtime/decode/features/epistemic-orchestrator/engine
+        :tao3k/kontinuum/runtime/residency/features/frontier-governance/types
+        :tao3k/kontinuum/runtime/residency/features/frontier-governance/objects
+        (prefix-in :tao3k/kontinuum/runtime/residency/features/frontier-governance/interface fg-feat.)
+        :tao3k/kontinuum/runtime/decode/features/epistemic-bridge/types
+        :tao3k/kontinuum/runtime/decode/features/epistemic-bridge/objects
+        (prefix-in :tao3k/kontinuum/runtime/decode/features/epistemic-bridge/interface eb-feat.)
+        :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/types
+        :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/distiller
+        :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/objects
+        (prefix-in :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/interface pd-feat.)
         :tao3k/kontinuum/server/epistemic-plane/frontier-governance
         :tao3k/kontinuum/server/epistemic-plane/vsync-wave-guard
         :tao3k/kontinuum/server/epistemic-plane/stratum-depth-exit-bridge
@@ -336,4 +346,80 @@
                => #f)
         (let ((r (.call EpistemicServingPipeline. run
                    (list (cons 'ui-headroom-us 8333) (cons 'vsync-guard g)))))
-          (check (pipeline-outcome-status r) => 'rejected))))))
+          (check (pipeline-outcome-status r) => 'rejected))))
+
+    (test-case "(residency +frontier-governance) Yuanxu Feature contract and typed interface dispatch"
+      (let* ((refined (EnableFrontierGovernance (.o)))
+             (exports (.@ refined frontier-governance))
+             (coord   (frontier-governance-create 16 64))
+             (fg-if   ((.@ exports make-iface) coord))
+             (vs-g    (vsync-pre-wave-guard-create))
+             (vs-if   ((.@ exports make-vsync-iface) vs-g)))
+        (check (.@ fg-feat.Feature refine) => EnableFrontierGovernance)
+        (check (.@ fg-feat.Feature contract) => FrontierGovernanceFeatureContract)
+        (check (.@ exports feature) => 'epistemic-frontier-governance)
+        (check (.@ exports engine) => FrontierGovernanceEngine.)
+        (check (.@ exports vsync-guard) => VsyncPreWaveAdmissionGuard.)
+        (check (.@ exports stratum-exit-bridge) => MarginCertifiedStratumExitBridge.)
+        (using (fg fg-if :- FrontierGovernanceIface)
+          (check (fg.closed?) => #f)
+          (check (fg.all-engines-safe?) => #t)
+          (check (fg.graph-epoch) => 1)
+          (check (fg.rewind-epoch) => 1)
+          (check (fg.godelian-epoch) => 1)
+          (let ((res (fg.certify-depth-exit-slab! 24 20000 1000 15 1200 -1)))
+            (check (vector? res) => #t)
+            (check (vector-ref res 0) => #t))
+          (check (pair? (fg.telemetry)) => #t))
+        (using (vs vs-if :- VsyncWaveGuardIface)
+          (check (vs.closed?) => #f)
+          (check (>= (vs.ui-headroom-us) 5333) => #t)
+          (let* ((ep1 (vs.begin-frame! 0 0))
+                 (adm (vs.admit! 1200 1200 #t)))
+            (check (>= ep1 1) => #t)
+            (check (vector? adm) => #t)
+            (check (vector-ref adm 0) => #t))
+          (check (pair? (vs.telemetry)) => #t))
+        (frontier-governance-close! coord)
+        (vsync-pre-wave-close! vs-g)
+        (using (fg fg-if :- FrontierGovernanceIface)
+          (check (fg.closed?) => #t))
+        (using (vs vs-if :- VsyncWaveGuardIface)
+          (check (vs.closed?) => #t))))
+
+    (test-case "(decode +epistemic-bridge) and (evolution +probationary-distiller) Yuanxu Feature contracts and typed interfaces"
+      (let* ((eb-ref (EnableDecodeEpistemicBridge (.o)))
+             (eb-exp (.@ eb-ref epistemic-bridge))
+             (eb-if  (.@ eb-exp bridge-iface))
+             (pd-ref (EnableProbationaryDistiller (.o)))
+             (pd-exp (.@ pd-ref probationary-distiller))
+             (dist   ((.@ pd-exp create) 64 2 4))
+             (pd-if  ((.@ pd-exp make-iface) dist)))
+        (check (.@ eb-feat.Feature refine) => EnableDecodeEpistemicBridge)
+        (check (.@ eb-feat.Feature contract) => DecodeEpistemicBridgeFeatureContract)
+        (check (.@ eb-feat.Feature requires) => '(epistemic-orchestrator))
+        (check (.@ eb-exp pipeline) => EpistemicServingPipeline.)
+        (check (.@ eb-exp telemetry) => EpistemicServingTelemetryCollector.)
+        (using (eb eb-if :- EpistemicDecodeBridgeIface)
+          (let* ((s1 (make-structural-bifurcation-slot 0 #b0001 #b0010 1 2 'a))
+                 (s2 (make-structural-bifurcation-slot 1 #b0100 #b1000 1 2 'b))
+                 (panels (eb.fold-panels (list s1 s2) #t 4)))
+            (check (length panels) => 1)
+            (check (eb.pairwise-disjoint? (car panels)) => #t))
+          (check (eb.activate-bundle!) => #t))
+        (check (.@ pd-feat.Feature refine) => EnableProbationaryDistiller)
+        (check (.@ pd-feat.Feature contract) => ProbationaryDistillerFeatureContract)
+        (check (.@ pd-exp distiller) => ProbationaryDistillerEngine.)
+        (using (pd pd-if :- ProbationaryDistillerIface)
+          (check (pd.closed?) => #f)
+          (check (pd.k-threshold) => 2)
+          (let ((r1 (pd.observe! 101 202 #b0001 "ok" 0))
+                (r2 (pd.observe! 101 202 #b0001 "ok" 0)))
+            (check (vector-ref r1 0) => 'probation)
+            (check (vector-ref r2 0) => 'promote))
+          (check (pd.purge-cone! #b0001) => 0)
+          (check (>= (pd.purge-epoch) 2) => #t)
+          (check (pair? (pd.telemetry)) => #t))
+        (probationary-distiller-close! dist)
+        (using (pd pd-if :- ProbationaryDistillerIface)
+          (check (pd.closed?) => #t))))))
