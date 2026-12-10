@@ -27,8 +27,10 @@
         :std/actor/interaction
         :std/sync/atomic
         :std/sync/completion
+        :std/sync/mutex-guard
         :std/sync/threads
         :std/time/time
+        :tao3k/kontinuum/runtime/residency/mesh-residency-governor
         :tao3k/kontinuum/server/actor-protocol/fast-rpc-codec
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/shm-slab-lane
@@ -58,9 +60,14 @@
         steal-branch-from-peer!
         steal-branch-with-prefix-plan!
         report-stolen-branch-result!
-        cancel-peer-branch-race!)
+        cancel-peer-branch-race!
+        branch-steal-pressure-suppressions)
 
 (def +zero-root32+ (make-u8vector 32 0))
+(def *bs-pressure-suppressions* (make-atomic-fxbox 0))
+
+(def (branch-steal-pressure-suppressions) => :fixnum
+  (atomic-fxbox-ref *bs-pressure-suppressions* (memory-order acquire)))
 
 (def (%now-ns)
   (inexact->exact (floor (* (time->seconds (current-time)) 1e9))))
@@ -88,37 +95,54 @@
 (def (stolen-lease-root32      (v : :vector)) => :u8vector (:- (vector-ref v 7) :u8vector))
 (def (stolen-lease-word        (v : :vector))              (vector-ref v 8))
 
+;; Monotonic lock-guarded race-epoch accessor & CAS-monotonic updater (`RT-181`).
+;; Eliminates bare cross-thread `v.race-epoch` data race between actor cancel
+;; handler and caller `victim-advance-race-epoch!`.
+(def (%victim-race-epoch (v : branch-steal-victim))
+  (do-with-lock v.mu v.race-epoch))
+
+(def (%victim-advance-epoch-monotonic! (v : branch-steal-victim) cand-ep)
+  (do-with-lock v.mu
+    (when (> cand-ep v.race-epoch)
+      (set! v.race-epoch cand-ep)
+      (when (fixnum? cand-ep)
+        (atomic-fxbox-set! v.race-epoch-b cand-ep (memory-order release))))
+    v.race-epoch))
+
 (def (%handle-steal-msg! (v : branch-steal-victim) (tbl : branch-lease-table) (msg : :vector))
   (let* ((seq  (fast-rpc-seqno msg))
          (pl   (:- (fast-rpc-payload msg) :vector))
          (slot (:- (bitwise-and (bs-frame-branch-id pl) #xffff) :fixnum))
          (verb (bs-frame-verb pl))
          (req-ep (bs-frame-race-epoch pl))
-         (cur-ep (max v.race-epoch req-ep)))
+         (cur-ep (max (%victim-race-epoch v) req-ep)))
     (cond
      ((fx= verb +bs-verb-steal+)
-      (let* ((lms (let ((x (bs-frame-lease-ms pl))) (if (fx> x 0) x v.default-lease)))
-             (dl  (+ (%now-ns) (* lms 1000000))))
-        (let-values (((rc w bid pkt mcp bc r32)
-                      (branch-lease-try-steal! tbl slot cur-ep dl)))
-          (if (fx= rc +bs-st-ok+)
-            (let-values (((_st _d gen ep) (branch-lease-word-parts w)))
+      (let-values (((adm? madm? plvl) (mesh-residency-live-state)))
+        (let* ((raw-lms (let ((x (bs-frame-lease-ms pl))) (if (fx> x 0) x v.default-lease)))
+               (lms (mesh-residency-branch-lease-ms raw-lms adm? madm? plvl))
+               (dl  (+ (%now-ns) (* lms 1000000))))
+          (let-values (((rc w bid pkt mcp bc r32)
+                        (branch-lease-try-steal! tbl slot cur-ep dl)))
+            (if (fx= rc +bs-st-ok+)
+              (let-values (((_st _d gen ep) (branch-lease-word-parts w)))
+                (ensemble-host-reply-fast-rpc!
+                  v.ehost msg
+                  (encode-fast-rpc-steal-branch "" bid ep pkt w gen mcp bc lms
+                                                +bs-verb-steal+ +bs-st-ok+ 0 r32 0
+                                                seq +frpc-flag-reply+)))
               (ensemble-host-reply-fast-rpc!
                 v.ehost msg
-                (encode-fast-rpc-steal-branch "" bid ep pkt w gen mcp bc lms
-                                              +bs-verb-steal+ +bs-st-ok+ 0 r32 0
-                                              seq +frpc-flag-reply+)))
-            (ensemble-host-reply-fast-rpc!
-              v.ehost msg
-              (encode-fast-rpc-steal-branch "" slot cur-ep 0 w 0 0 0 0
-                                            +bs-verb-steal+ rc 0 +zero-root32+ 0
-                                            seq +frpc-flag-reply+))))))
+                (encode-fast-rpc-steal-branch "" slot cur-ep 0 w 0 0 0 0
+                                              +bs-verb-steal+ rc 0 +zero-root32+ 0
+                                              seq +frpc-flag-reply+)))))))
      ((fx= verb +bs-verb-result+)
       (let ((cg   (bs-frame-gen pl))
             (ce   (bs-frame-race-epoch pl))
             (rval (bs-frame-result-val pl))
-            (rdig (bs-frame-result-digest pl)))
-        (let-values (((rc w) (branch-lease-accept-result! tbl slot cg ce v.race-epoch rval rdig)))
+            (rdig (bs-frame-result-digest pl))
+            (vep  (%victim-race-epoch v)))
+        (let-values (((rc w) (branch-lease-accept-result! tbl slot cg ce vep rval rdig)))
           (when (and (fx= rc +bs-st-ok+) (procedure? v.on-result))
             (with-catch void (lambda () (v.on-result slot cg rval rdig))))
           (ensemble-host-reply-fast-rpc!
@@ -127,9 +151,9 @@
                                           +bs-verb-result+ rc rval +zero-root32+ rdig
                                           seq +frpc-flag-reply+)))))
      ((fx= verb +bs-verb-cancel+)
+      ;; Cancel/reclaim path is 100% breaker-immune (`reclaim-and-shed-only`).
       (let ((rc (branch-lease-cancel-race! tbl slot req-ep)))
-        (when (> req-ep v.race-epoch)
-          (set! v.race-epoch req-ep))
+        (%victim-advance-epoch-monotonic! v req-ep)
         (ensemble-host-reply-fast-rpc!
           v.ehost msg
           (encode-fast-rpc-steal-branch "" slot req-ep 0 0 0 0 0 0
@@ -138,7 +162,7 @@
      (else
       (ensemble-host-reply-fast-rpc!
         v.ehost msg
-        (encode-fast-rpc-steal-branch "" slot v.race-epoch 0 0 0 0 0 0
+        (encode-fast-rpc-steal-branch "" slot (%victim-race-epoch v) 0 0 0 0 0 0
                                       verb +bs-st-not-found+ 0 +zero-root32+ 0
                                       seq +frpc-flag-reply+))))))
 
@@ -203,12 +227,11 @@
   (branch-lease-mark-dirty! v.table slot))
 
 (def (victim-try-local-resume! (v : branch-steal-victim) (slot : :fixnum))
-  (branch-lease-try-local-resume! v.table slot v.race-epoch))
+  (branch-lease-try-local-resume! v.table slot (%victim-race-epoch v)))
 
 (def (victim-advance-race-epoch! (v : branch-steal-victim) new-epoch
                                  cancel-slots: (slots : :list := '())) => :fixnum
-  (when (> new-epoch v.race-epoch)
-    (set! v.race-epoch new-epoch))
+  (%victim-advance-epoch-monotonic! v new-epoch)
   (let lp ((xs slots) (n 0))
     (if (null? xs) n
         (let ((rc (branch-lease-cancel-race! v.table (:- (car xs) :fixnum) new-epoch)))
@@ -247,19 +270,26 @@
                               actor-name: (aname : :string := "kontinuum-branch/steal")
                               min-race-epoch: (min-ep 0)
                               lease-ms: (lease-ms : :fixnum := 5000))
-  (let* ((pl (:- (%call-steal! ehost peer-did aname slot min-ep 0 lease-ms +bs-verb-steal+ 0 0) :vector))
-         (st (bs-frame-status pl)))
-    (if (fx= st +bs-st-ok+)
-      (values st (vector slot
-                         (bs-frame-branch-id pl)
-                         (bs-frame-gen pl)
-                         (bs-frame-race-epoch pl)
-                         (bs-frame-park-kt pl)
-                         (bs-frame-min-cut-pos pl)
-                         (bs-frame-block-count pl)
-                         (bs-frame-root32 pl)
-                         (bs-frame-lease-word pl)))
-      (values st #f))))
+  (let-values (((adm? madm? plvl) (mesh-residency-live-state)))
+    (if (not (mesh-residency-branch-steal-admissible? adm? madm? plvl))
+      (begin
+        (atomic-fxbox-fetch-add! *bs-pressure-suppressions* 1 (memory-order relaxed))
+        (mesh-residency-governor-record-branch-steal-suppression!)
+        (values +bs-st-not-found+ #f))
+      (let* ((eff-lms (mesh-residency-branch-lease-ms lease-ms adm? madm? plvl))
+             (pl (:- (%call-steal! ehost peer-did aname slot min-ep 0 eff-lms +bs-verb-steal+ 0 0) :vector))
+             (st (bs-frame-status pl)))
+        (if (fx= st +bs-st-ok+)
+          (values st (vector slot
+                             (bs-frame-branch-id pl)
+                             (bs-frame-gen pl)
+                             (bs-frame-race-epoch pl)
+                             (bs-frame-park-kt pl)
+                             (bs-frame-min-cut-pos pl)
+                             (bs-frame-block-count pl)
+                             (bs-frame-root32 pl)
+                             (bs-frame-lease-word pl)))
+          (values st #f))))))
 
 ;; Composed H15 + H14b: steal parked branch in 96 B, then compute exact missing
 ;; KV suffix against the thief's local `merkle-kv-index` (if `candidate-chain`

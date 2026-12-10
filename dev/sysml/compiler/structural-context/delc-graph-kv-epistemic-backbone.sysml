@@ -39,6 +39,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
     private import KontinuumDelcGeometricWaveHorizon::*;
     private import KontinuumDelcVmResidencyGovernor::*;
     private import KontinuumDelcFabricResidencyGovernor::*;
+    private import KontinuumDelcMeshResidencyGovernor::*;
 
     calc def Audit {
         attribute epistemicCoreOk : Boolean =
@@ -101,6 +102,8 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             KontinuumDelcVmResidencyGovernor::Audit();
         attribute fabricResidencyGovernorOk : Boolean =
             KontinuumDelcFabricResidencyGovernor::Audit();
+        attribute meshResidencyGovernorOk : Boolean =
+            KontinuumDelcMeshResidencyGovernor::Audit();
 
         return passed : Boolean =
             epistemicCoreOk and
@@ -132,6 +135,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             sliceResidencyGovernorOk and
             geometricWaveHorizonOk and
             vmResidencyGovernorOk and
-            fabricResidencyGovernorOk;
+            fabricResidencyGovernorOk and
+            meshResidencyGovernorOk;
     }
 }

@@ -23,6 +23,7 @@
         :std/sync/concurrent
         :std/sync/mutex-guard
         :std/sync/threads
+        :tao3k/kontinuum/runtime/residency/mesh-residency-governor
         :tao3k/kontinuum/server/actor-protocol/fast-rpc-codec
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/shm-slab-lane
@@ -49,11 +50,16 @@
         offheap-session-send-addr!
         offheap-session-flush!
         offheap-session-stats
-        close-offheap-peer-session!)
+        close-offheap-peer-session!
+        offheap-session-pressure-suppressions)
 
 (def +oh-hello-flag-aead+ 1)
 (def +oh-hello-flag-0ulp+ 2)
 (def +u64-max+ #xffffffffffffffff)
+(def *oh-pressure-suppressions* (make-atomic-fxbox 0))
+
+(def (offheap-session-pressure-suppressions) => :fixnum
+  (atomic-fxbox-ref *oh-pressure-suppressions* (memory-order acquire)))
 
 (defstruct offheap-session-acceptor
   ((ehost         : ensemble-actor-host)
@@ -128,69 +134,76 @@
     acc))
 
 (def (%handle-hello-req! (acc : offheap-session-acceptor) (local-did : :string) (msg : :vector))
-  (let* ((pdid (fast-rpc-peer-did msg))
-         (seq  (fast-rpc-seqno msg))
-         (pl   (:- (fast-rpc-payload msg) :vector))
-         (ep   (oh-hello-epoch pl))
-         (hf   (oh-hello-flags pl))
-         (want-nl (oh-hello-n-lanes pl))
-         (c-nonce (oh-hello-nonce pl))
-         (want-aead? (not (fx= (fxand hf +oh-hello-flag-aead+) 0)))
-         (use-aead? (or acc.require-aead? want-aead?))
-         (use-0ulp? (or acc.require-0ulp? (not (fx= (fxand hf +oh-hello-flag-0ulp+) 0))))
-         (nl (max 1 (min want-nl acc.max-lanes))))
-    (cond
-     ((and acc.require-aead? (not want-aead?))
-      (atomic-fxbox-fetch-add! acc.rejected-b 1 (memory-order relaxed))
-      (ensemble-host-reply-fast-rpc!
-        acc.ehost msg (encode-fast-rpc-reply-err seq 403 "aead-required")))
-     ((and use-aead? (not (offheap-aead-available?)))
-      (atomic-fxbox-fetch-add! acc.rejected-b 1 (memory-order relaxed))
-      (ensemble-host-reply-fast-rpc!
-        acc.ehost msg (encode-fast-rpc-reply-err seq 503 "aead-unavailable")))
-     (else
-      (let-values (((ok? why srv s-nonce)
-                    (do-with-lock acc.mu
-                      (let ((cur (concurrent-table-ref acc.peer-epochs pdid 0)))
-                        (if (or (<= ep cur) (>= ep +u64-max+))
-                          (values #f "stale-rekey-epoch" #f #f)
-                          (let* ((sn (offheap-random-bytes 32))
-                                 (k32 (if use-aead?
-                                        (offheap-derive-session-key
-                                          acc.shared-secret ep pdid local-did c-nonce sn)
-                                        (make-u8vector 0)))
-                                 (old (hash-get acc.peer-servers pdid))
-                                 (nsrv (with-catch (lambda (_) #f)
-                                         (lambda ()
-                                           (open-offheap-data-server!
-                                             acc.dst-ring bind-ip: acc.bind-ip lanes: nl
-                                             key32: k32 require-aead?: use-aead?
-                                             require-0ulp?: use-0ulp?
-                                             auto-recycle-rx?: acc.auto-recycle?)))))
-                            ;; Zero derived stack key vector immediately after C11 copies it.
-                            (u8vector-fill! k32 0)
-                            (if (not nsrv)
-                              (values #f "server-bind-failed" #f #f)
-                              (begin
-                                (when old
-                                  (with-catch void (lambda () (close-offheap-data-server! old)))
-                                  (atomic-fxbox-fetch-add! acc.rekeys-b 1 (memory-order relaxed)))
-                                (concurrent-table-set! acc.peer-epochs pdid ep)
-                                (hash-put! acc.peer-servers pdid nsrv)
-                                (values #t "" nsrv sn)))))))))
-        (if (not ok?)
-          (begin
-            (atomic-fxbox-fetch-add! acc.rejected-b 1 (memory-order relaxed))
-            (ensemble-host-reply-fast-rpc!
-              acc.ehost msg (encode-fast-rpc-reply-err seq 409 why)))
-          (let* ((rflags (fxior (if use-aead? +oh-hello-flag-aead+ 0)
-                                (if use-0ulp? +oh-hello-flag-0ulp+ 0)))
-                 (ports (offheap-server-ports (:- srv offheap-data-server))))
-            (atomic-fxbox-fetch-add! acc.accepted-b 1 (memory-order relaxed))
-            (ensemble-host-reply-fast-rpc!
-              acc.ehost msg
-              (encode-fast-rpc-offheap-hello "" ep rflags nl (:- s-nonce :u8vector)
-                                             ports acc.bind-ip seq +frpc-flag-reply+)))))))))
+  (let-values (((adm? madm? plvl) (mesh-residency-live-state)))
+    (let* ((pdid (fast-rpc-peer-did msg))
+           (seq  (fast-rpc-seqno msg))
+           (pl   (:- (fast-rpc-payload msg) :vector))
+           (ep   (oh-hello-epoch pl))
+           (hf   (oh-hello-flags pl))
+           (want-nl (oh-hello-n-lanes pl))
+           (c-nonce (oh-hello-nonce pl))
+           (want-aead? (not (fx= (fxand hf +oh-hello-flag-aead+) 0)))
+           (use-aead? (or acc.require-aead? want-aead?))
+           (use-0ulp? (or acc.require-0ulp? (not (fx= (fxand hf +oh-hello-flag-0ulp+) 0))))
+           (nl (mesh-residency-effective-offheap-lanes want-nl acc.max-lanes adm? madm? plvl)))
+      (cond
+       ((or (not (mesh-residency-offheap-admissible? adm? madm? plvl)) (fx<= nl 0))
+        (atomic-fxbox-fetch-add! acc.rejected-b 1 (memory-order relaxed))
+        (atomic-fxbox-fetch-add! *oh-pressure-suppressions* 1 (memory-order relaxed))
+        (mesh-residency-governor-record-offheap-suppression!)
+        (ensemble-host-reply-fast-rpc!
+          acc.ehost msg (encode-fast-rpc-reply-err seq 503 "residency-breaker-open")))
+       ((and acc.require-aead? (not want-aead?))
+        (atomic-fxbox-fetch-add! acc.rejected-b 1 (memory-order relaxed))
+        (ensemble-host-reply-fast-rpc!
+          acc.ehost msg (encode-fast-rpc-reply-err seq 403 "aead-required")))
+       ((and use-aead? (not (offheap-aead-available?)))
+        (atomic-fxbox-fetch-add! acc.rejected-b 1 (memory-order relaxed))
+        (ensemble-host-reply-fast-rpc!
+          acc.ehost msg (encode-fast-rpc-reply-err seq 503 "aead-unavailable")))
+       (else
+        (let-values (((ok? why srv s-nonce)
+                      (do-with-lock acc.mu
+                        (let ((cur (concurrent-table-ref acc.peer-epochs pdid 0)))
+                          (if (or (<= ep cur) (>= ep +u64-max+))
+                            (values #f "stale-rekey-epoch" #f #f)
+                            (let* ((sn (offheap-random-bytes 32))
+                                   (k32 (if use-aead?
+                                          (offheap-derive-session-key
+                                            acc.shared-secret ep pdid local-did c-nonce sn)
+                                          (make-u8vector 0)))
+                                   (old (hash-get acc.peer-servers pdid))
+                                   (nsrv (with-catch (lambda (_) #f)
+                                           (lambda ()
+                                             (open-offheap-data-server!
+                                               acc.dst-ring bind-ip: acc.bind-ip lanes: nl
+                                               key32: k32 require-aead?: use-aead?
+                                               require-0ulp?: use-0ulp?
+                                               auto-recycle-rx?: acc.auto-recycle?)))))
+                              ;; Zero derived stack key vector immediately after C11 copies it.
+                              (u8vector-fill! k32 0)
+                              (if (not nsrv)
+                                (values #f "server-bind-failed" #f #f)
+                                (begin
+                                  (when old
+                                    (with-catch void (lambda () (close-offheap-data-server! old)))
+                                    (atomic-fxbox-fetch-add! acc.rekeys-b 1 (memory-order relaxed)))
+                                  (concurrent-table-set! acc.peer-epochs pdid ep)
+                                  (hash-put! acc.peer-servers pdid nsrv)
+                                  (values #t "" nsrv sn)))))))))
+          (if (not ok?)
+            (begin
+              (atomic-fxbox-fetch-add! acc.rejected-b 1 (memory-order relaxed))
+              (ensemble-host-reply-fast-rpc!
+                acc.ehost msg (encode-fast-rpc-reply-err seq 409 why)))
+            (let* ((rflags (fxior (if use-aead? +oh-hello-flag-aead+ 0)
+                                  (if use-0ulp? +oh-hello-flag-0ulp+ 0)))
+                   (ports (offheap-server-ports (:- srv offheap-data-server))))
+              (atomic-fxbox-fetch-add! acc.accepted-b 1 (memory-order relaxed))
+              (ensemble-host-reply-fast-rpc!
+                acc.ehost msg
+                (encode-fast-rpc-offheap-hello "" ep rflags nl (:- s-nonce :u8vector)
+                                               ports acc.bind-ip seq +frpc-flag-reply+))))))))))
 
 (def (offheap-acceptor-server (acc : offheap-session-acceptor) (peer-did : :string))
   (do-with-lock acc.mu (hash-get acc.peer-servers peer-did)))
@@ -314,70 +327,89 @@
 (def (offheap-session-send-u8! (s : offheap-peer-session) (u8 : :u8vector)
                                stream-id: (stream-id : :fixnum := 1)
                                block-idx: (block-idx : :fixnum := 0)) => :boolean
-  (and (fx= (atomic-fxbox-ref s.closed-b (memory-order acquire)) 0)
-       (let ((blen (u8vector-length u8)))
-         (and (fx<= blen (shm-slab-ring-slot-bytes s.src-ring))
-              (let ((d (shm-ring-publish-bytes! s.src-ring u8 stream-id: stream-id
-                                                block-idx: block-idx audit-0ulp?: s.audit-0ulp?)))
-                (and (vector? d)
-                     (let ((rec (make-u64vector 4))
-                           (sl (shm-desc-slot-idx d)))
-                       (u64vector-set! rec 0 (shm-desc-epoch d))
-                       (u64vector-set! rec 1 (bitwise-ior (arithmetic-shift sl 32) blen))
-                       (u64vector-set! rec 2 (shm-desc-digest64 d))
-                       (u64vector-set! rec 3 block-idx)
-                       (let ((ok? (fx= (offheap-client-send-batch!
-                                         (:- s.client offheap-data-client) 1 rec
-                                         stream-id: stream-id auto-recycle?: #t) 1)))
-                         (if ok?
-                           (begin
-                             (atomic-fxbox-fetch-add! s.slabs-sent-b 1 (memory-order relaxed))
-                             (atomic-fxbox-fetch-add! s.bytes-sent-b blen (memory-order relaxed))
-                             #t)
-                           (begin (shm-ring-try-recycle! s.src-ring sl) #f))))))))))
+  (let-values (((adm? madm? plvl) (mesh-residency-live-state)))
+    (if (not (mesh-residency-offheap-admissible? adm? madm? plvl))
+      (begin
+        (atomic-fxbox-fetch-add! *oh-pressure-suppressions* 1 (memory-order relaxed))
+        (mesh-residency-governor-record-offheap-suppression!)
+        #f)
+      (and (fx= (atomic-fxbox-ref s.closed-b (memory-order acquire)) 0)
+           (let ((blen (u8vector-length u8)))
+             (and (fx<= blen (shm-slab-ring-slot-bytes s.src-ring))
+                  (let ((d (shm-ring-publish-bytes! s.src-ring u8 stream-id: stream-id
+                                                    block-idx: block-idx audit-0ulp?: s.audit-0ulp?)))
+                    (and (vector? d)
+                         (let ((rec (make-u64vector 4))
+                               (sl (shm-desc-slot-idx d)))
+                           (u64vector-set! rec 0 (shm-desc-epoch d))
+                           (u64vector-set! rec 1 (bitwise-ior (arithmetic-shift sl 32) blen))
+                           (u64vector-set! rec 2 (shm-desc-digest64 d))
+                           (u64vector-set! rec 3 block-idx)
+                           (let ((ok? (fx= (offheap-client-send-batch!
+                                             (:- s.client offheap-data-client) 1 rec
+                                             stream-id: stream-id auto-recycle?: #t) 1)))
+                             (if ok?
+                               (begin
+                                 (atomic-fxbox-fetch-add! s.slabs-sent-b 1 (memory-order relaxed))
+                                 (atomic-fxbox-fetch-add! s.bytes-sent-b blen (memory-order relaxed))
+                                 #t)
+                               (begin (shm-ring-try-recycle! s.src-ring sl) #f))))))))))))
 
 ;; Literal 0-B Gambit GC heap multi-slab streamer from raw off-heap address
 ;; (e.g. contiguous `ADR-0074` `(gate|up|down)` expert slab or Metal staging ptr!).
+;; Enforces fail-closed breaker gating AND complete `0..i-1` slot recycling on
+;; mid-loop `shm-ring-copy-from-addr-seal!` failure (`RT-185`).
 (def (offheap-session-send-addr! (s : offheap-peer-session) src-addr (total-bytes : :fixnum)
                                  stream-id: (stream-id : :fixnum := 1)
                                  base-block-idx: (b0 : :fixnum := 0)) => :fixnum
-  (if (or (not (fx= (atomic-fxbox-ref s.closed-b (memory-order acquire)) 0))
+  (let-values (((adm? madm? plvl) (mesh-residency-live-state)))
+    (cond
+     ((not (mesh-residency-offheap-admissible? adm? madm? plvl))
+      (atomic-fxbox-fetch-add! *oh-pressure-suppressions* 1 (memory-order relaxed))
+      (mesh-residency-governor-record-offheap-suppression!)
+      0)
+     ((or (not (fx= (atomic-fxbox-ref s.closed-b (memory-order acquire)) 0))
           (fx<= total-bytes 0))
-    0
-    (let* ((cap (shm-slab-ring-slot-bytes s.src-ring))
-           (nch (quotient (+ total-bytes cap -1) cap))
-           (rec (make-u64vector (fx* nch 4)))
-           (scr (make-u64vector 2)))
-      (let lp ((i 0) (off 0))
-        (if (fx>= i nch)
-          (let ((sent (offheap-client-send-batch!
-                        (:- s.client offheap-data-client) nch rec
-                        stream-id: stream-id auto-recycle?: #t)))
-            (when (fx> sent 0)
-              (atomic-fxbox-fetch-add! s.slabs-sent-b sent (memory-order relaxed))
-              (atomic-fxbox-fetch-add! s.bytes-sent-b total-bytes (memory-order relaxed)))
-            sent)
-          (let-values (((sl ep) (shm-ring-acquire-write! s.src-ring scr)))
-            (if (not sl)
-              (begin
-                (do ((j 0 (fx+ j 1))) ((fx= j i))
-                  (shm-ring-try-recycle! s.src-ring
-                    (:- (bitwise-and (arithmetic-shift (u64vector-ref rec (fx+ (fx* j 4) 1)) -32) #xffffffff) :fixnum)))
-                0)
-              (let* ((clen (min cap (fx- total-bytes off)))
-                     (bidx (fx+ b0 i))
-                     (dig (shm-ring-copy-from-addr-seal!
-                            s.src-ring (:- sl :fixnum) ep (+ src-addr off) clen
-                            stream-id: stream-id block-idx: bidx
-                            audit-0ulp?: s.audit-0ulp? scratch: scr)))
-                (if (not dig)
-                  (begin (shm-ring-abort-write! s.src-ring (:- sl :fixnum) ep) 0)
-                  (let ((k (fx* i 4)))
-                    (u64vector-set! rec k ep)
-                    (u64vector-set! rec (fx+ k 1) (bitwise-ior (arithmetic-shift (:- sl :fixnum) 32) clen))
-                    (u64vector-set! rec (fx+ k 2) dig)
-                    (u64vector-set! rec (fx+ k 3) bidx)
-                    (lp (fx+ i 1) (fx+ off clen))))))))))))
+      0)
+     (else
+      (let* ((cap (shm-slab-ring-slot-bytes s.src-ring))
+             (nch (quotient (+ total-bytes cap -1) cap))
+             (rec (make-u64vector (fx* nch 4)))
+             (scr (make-u64vector 2)))
+        (let ((recycle-prior!
+               (lambda (count)
+                 (do ((j 0 (fx+ j 1))) ((fx= j count))
+                   (shm-ring-try-recycle! s.src-ring
+                     (:- (bitwise-and (arithmetic-shift (u64vector-ref rec (fx+ (fx* j 4) 1)) -32) #xffffffff) :fixnum))))))
+          (let lp ((i 0) (off 0))
+            (if (fx>= i nch)
+              (let ((sent (offheap-client-send-batch!
+                            (:- s.client offheap-data-client) nch rec
+                            stream-id: stream-id auto-recycle?: #t)))
+                (when (fx> sent 0)
+                  (atomic-fxbox-fetch-add! s.slabs-sent-b sent (memory-order relaxed))
+                  (atomic-fxbox-fetch-add! s.bytes-sent-b total-bytes (memory-order relaxed)))
+                sent)
+              (let-values (((sl ep) (shm-ring-acquire-write! s.src-ring scr)))
+                (if (not sl)
+                  (begin (recycle-prior! i) 0)
+                  (let* ((clen (min cap (fx- total-bytes off)))
+                         (bidx (fx+ b0 i))
+                         (dig (shm-ring-copy-from-addr-seal!
+                                s.src-ring (:- sl :fixnum) ep (+ src-addr off) clen
+                                stream-id: stream-id block-idx: bidx
+                                audit-0ulp?: s.audit-0ulp? scratch: scr)))
+                    (if (not dig)
+                      (begin
+                        (shm-ring-abort-write! s.src-ring (:- sl :fixnum) ep)
+                        (recycle-prior! i)
+                        0)
+                      (let ((k (fx* i 4)))
+                        (u64vector-set! rec k ep)
+                        (u64vector-set! rec (fx+ k 1) (bitwise-ior (arithmetic-shift (:- sl :fixnum) 32) clen))
+                        (u64vector-set! rec (fx+ k 2) dig)
+                        (u64vector-set! rec (fx+ k 3) bidx)
+                        (lp (fx+ i 1) (fx+ off clen)))))))))))))))
 
 (def (offheap-session-flush! (s : offheap-peer-session)
                              timeout-ms: (timeout-ms : :fixnum := 10000)) => :boolean

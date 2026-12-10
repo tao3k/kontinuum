@@ -23,6 +23,7 @@
         :std/sync/atomic
         :std/sync/completion
         :std/sync/threads
+        :tao3k/kontinuum/runtime/residency/mesh-residency-governor
         :tao3k/kontinuum/server/actor-protocol/fast-rpc-codec
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/offheap-data-lane)
@@ -36,12 +37,18 @@
         spec-memo-actor?
         spawn-spec-memo-actor!
         stop-spec-memo-actor!
-        remote-spec-memo-graft!)
+        remote-spec-memo-graft!
+        spec-memo-pressure-suppressions)
 
 (def +smt-st-miss+ 0)
 (def +smt-st-hit+  1)
+(def *smt-pressure-suppressions* (make-atomic-fxbox 0))
 
-;; Graft up to `req-w` (`<= 63`) verified draft tokens, applying the CBMC-verified
+(def (spec-memo-pressure-suppressions) => :fixnum
+  (atomic-fxbox-ref *smt-pressure-suppressions* (memory-order acquire)))
+
+;; Graft up to `req-w` (`<= 63`) verified draft tokens, applying live residency
+;; antitone contraction (`RT-183`: `W -> 16 -> 4 -> 0`) plus the CBMC-verified
 ;; `C1` MoE DRAM envelope clamp when `is-moe?` is `#t`.
 (def (spec-memo-graft-adaptive! (idx : spec-memo-index) model-digest (quant-mode : :fixnum)
                                 tail4-u32
@@ -53,13 +60,21 @@
                                 k-exp: (k-exp : :fixnum := 8)
                                 exp-accept: (exp-accept : :fixnum := 4)
                                 out-u32: (out-opt :? :t := #f))
-  (let-values (((avail ov) (spec-memo-graft! idx model-digest quant-mode tail4-u32
-                                             (fxmin req-w +smt-max-draft+) out-opt)))
-    (if (fx= avail 0)
-      (values 0 ov)
-      (let ((w (spec-memo-choose-draft-len req-w avail is-moe? b-shared b-expert
-                                           uniq-exp k-exp exp-accept)))
-        (values w ov)))))
+  (let-values (((adm? madm? plvl) (mesh-residency-live-state)))
+    (let ((eff-req-w (mesh-residency-effective-draft-w
+                       (fxmin req-w +smt-max-draft+) adm? madm? plvl)))
+      (if (fx<= eff-req-w 0)
+        (begin
+          (atomic-fxbox-fetch-add! *smt-pressure-suppressions* 1 (memory-order relaxed))
+          (mesh-residency-governor-record-spec-memo-suppression!)
+          (values 0 (or out-opt (make-u32vector 0))))
+        (let-values (((avail ov) (spec-memo-graft! idx model-digest quant-mode tail4-u32
+                                                   eff-req-w out-opt)))
+          (if (fx= avail 0)
+            (values 0 ov)
+            (let ((w (spec-memo-choose-draft-len eff-req-w avail is-moe? b-shared b-expert
+                                                 uniq-exp k-exp exp-accept)))
+              (values w ov))))))))
 
 ;; Exact greedy speculative verification oracle matching Lean 4 Thm 1:
 ;; `target-u32` contains the target model's greedy logits-argmax for positions
@@ -120,7 +135,10 @@
       (ensemble-host-reply-fast-rpc!
         a.ehost msg
         (encode-fast-rpc-draft-graft "" md zm kt qm +smt-st-miss+ mw #f 0 seq +frpc-flag-reply+))
+      ;; Zero-GPU read-only memo index serving using pre-allocated `a.scratch`:
+      ;; 100% breaker-immune (`zero-gpu-metadata-bypass`, `RT-183`).
       (let-values (((got ov) (spec-memo-graft! idx md qm tail mw a.scratch)))
+        (mesh-residency-governor-record-zero-gpu-bypass!)
         (ensemble-host-reply-fast-rpc!
           a.ehost msg
           (encode-fast-rpc-draft-graft "" md zm kt qm
@@ -177,14 +195,22 @@
                               model-digest (quant-mode : :fixnum) tail4-u32
                               max-w: (max-w : :fixnum := +smt-max-draft+)
                               actor-name: (aname : :string := "kontinuum-spec/graft"))
-  (let ((rep (ensemble-host-call-fast-rpc!
-               ehost peer-did
-               (lambda (sq)
-                 (encode-fast-rpc-draft-graft aname model-digest 0 0 quant-mode 0
-                                              (fxmin max-w +smt-max-draft+) tail4-u32 4
-                                              sq +frpc-flag-req+)))))
-    (unless (and (fast-rpc-message? rep)
-                 (fx= (fast-rpc-opcode rep) +frpc-op-draft-graft+))
-      (error "draft-graft transport failure" peer-did rep))
-    (let ((pl (:- (fast-rpc-payload rep) :vector)))
-      (values (fx= (dg-frame-status pl) +smt-st-hit+) (dg-frame-toks pl)))))
+  (let-values (((adm? madm? plvl) (mesh-residency-live-state)))
+    (let ((eff-w (mesh-residency-effective-draft-w
+                   (fxmin max-w +smt-max-draft+) adm? madm? plvl)))
+      (if (fx<= eff-w 0)
+        (begin
+          (atomic-fxbox-fetch-add! *smt-pressure-suppressions* 1 (memory-order relaxed))
+          (mesh-residency-governor-record-spec-memo-suppression!)
+          (values #f (make-u32vector 0)))
+        (let ((rep (ensemble-host-call-fast-rpc!
+                     ehost peer-did
+                     (lambda (sq)
+                       (encode-fast-rpc-draft-graft aname model-digest 0 0 quant-mode 0
+                                                    eff-w tail4-u32 4
+                                                    sq +frpc-flag-req+)))))
+          (unless (and (fast-rpc-message? rep)
+                       (fx= (fast-rpc-opcode rep) +frpc-op-draft-graft+))
+            (error "draft-graft transport failure" peer-did rep))
+          (let ((pl (:- (fast-rpc-payload rep) :vector)))
+            (values (fx= (dg-frame-status pl) +smt-st-hit+) (dg-frame-toks pl))))))))

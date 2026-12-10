@@ -9,7 +9,9 @@
 ;;; options directly onto one authoritative `lineage-session-ledger`.
 ;;; Strictly ZERO local mutable state tables, ZERO raw mutexes, ZERO `Any`/`:t`.
 
-(import :tao3k/kontinuum/std/algorithms/lineage-pool
+(import :std/sync/atomic
+        :tao3k/kontinuum/runtime/residency/mesh-residency-governor
+        :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/profiles/inference/spec-profile
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
@@ -37,12 +39,26 @@
         maybe-publish-stream-chunk!
         publish-req-trajectory!
         publish-recent-verified-slice!
-        publish-prompt-gen-seam!)
+        publish-prompt-gen-seam!
+        lineage-pool-pressure-suppressions)
 
 ;; Single authoritative session ledger eagerly initialized at load time
 ;; (eliminating check-then-act init races and server-local hash tables).
 (def *default-lineage-session*
   (lineage-session-create 32 4096 +lp-default-stream-stride+))
+(def *lp-pressure-suppressions* (make-atomic-fxbox 0))
+
+(def (lineage-pool-pressure-suppressions) => :fixnum
+  (atomic-fxbox-ref *lp-pressure-suppressions* (memory-order acquire)))
+
+(def (%lineage-publish-allowed?) => :boolean
+  (let-values (((adm? madm? plvl) (mesh-residency-live-state)))
+    (if (mesh-residency-lineage-publish-admissible? adm? madm? plvl)
+      #t
+      (begin
+        (atomic-fxbox-fetch-add! *lp-pressure-suppressions* 1 (memory-order relaxed))
+        (mesh-residency-governor-record-lineage-suppression!)
+        #f))))
 
 (def (lineage-pool-session-ledger)
   *default-lineage-session*)
@@ -110,7 +126,7 @@
   => :void
   (using (r req :- gen-req)
     (let ((lkey (req-lineage-key req)))
-      (when (and (> lkey 0) (not r.contract) (pair? r.gen-ids))
+      (when (and (> lkey 0) (not r.contract) (pair? r.gen-ids) (%lineage-publish-allowed?))
         (lineage-session-publish-stream-chunk!
           *default-lineage-session* r.id lkey r.decode-step r.gen-ids)))
     (void)))
@@ -120,7 +136,7 @@
   (using (r req :- gen-req)
     (let* ((lkey (req-lineage-key req))
            (aborted? (if (memq reason '(cancelled timeout oom)) #t #f))
-           (allow? (and (not r.contract) (not aborted?))))
+           (allow? (and (not r.contract) (not aborted?) (%lineage-publish-allowed?))))
       (lineage-session-publish-trajectory!
         *default-lineage-session* r.id lkey r.pvec r.plen ordered-ids allow? aborted?))
     (void)))
@@ -129,7 +145,8 @@
   => :void
   (using (r req :- gen-req)
     (let ((lkey (req-lineage-key req)))
-      (when (and (> lkey 0) (not r.contract) (pair? r.gen-ids) (fx> max-k 1))
+      (when (and (> lkey 0) (not r.contract) (pair? r.gen-ids) (fx> max-k 1)
+                 (%lineage-publish-allowed?))
         (lineage-session-publish-recent-slice!
           *default-lineage-session* lkey r.gen-ids max-k)))
     (void)))
@@ -138,7 +155,8 @@
   => :void
   (using (r req :- gen-req)
     (let ((lkey (req-lineage-key req)))
-      (when (and (> lkey 0) (not r.contract) (pair? r.gen-ids) (fx> r.plen 0) (fx> max-gen 0))
+      (when (and (> lkey 0) (not r.contract) (pair? r.gen-ids) (fx> r.plen 0) (fx> max-gen 0)
+                 (%lineage-publish-allowed?))
         (lineage-session-publish-prompt-gen-seam!
           *default-lineage-session* lkey r.pvec r.plen r.gen-ids max-gen)))
     (void)))
@@ -146,29 +164,33 @@
 ;; Extracts speculative request options:
 ;;   (values spec-w spec-branches adaptive-cutoff verify-logits? disable-sharing?)
 ;; `spec-w`: 0..63 fixed window, -1 => "auto", -2 => "ridge_cap".
+;; Antitonely contracts `(spec-w, spec-b)` under live residency pressure (`RT-186`).
 (def (parse-spec-options (obj :~ hash-table?) (req-id :? :string))
   (when (and req-id (eq? (json-get obj "disable_lineage_draft") #t))
     (mark-disable-lineage-draft! req-id))
-  (let* ((em-raw (json-get obj "execution_mode"))
-         (sw-raw (or (json-get obj "speculative_w") (json-get obj "speculative_k")))
-         (def-em (or (getenv "KONTINUUM_DEFAULT_SPEC_MODE" #f) "off"))
-         (spec-w (cond
-                  ((and (string? em-raw) (string=? em-raw "auto")) -1)
-                  ((and (string? em-raw) (string=? em-raw "ridge_cap")) -2)
-                  ((and (string? em-raw) (string=? em-raw "off")) 0)
-                  ((and (string? sw-raw) (string=? sw-raw "auto")) -1)
-                  ((and (real? sw-raw) (>= sw-raw 0)) (fxmin +spec-alloc-max-w+ (inexact->exact (floor sw-raw))))
-                  ((string=? def-em "auto") -1)
-                  ((string=? def-em "ridge_cap") -2)
-                  (else 0)))
-         (sb-raw (json-get obj "speculative_branches"))
-         (spec-b (if (and (real? sb-raw) (> sb-raw 1)) (fxmin 4 (inexact->exact (floor sb-raw))) 1))
-         (ac-raw (json-get obj "adaptive_cutoff_milli"))
-         (ad-flag (eq? (json-get obj "adaptive_spec") #t))
-         (adaptive-cut (cond
-                        ((and (real? ac-raw) (> ac-raw 0)) (inexact->exact (floor ac-raw)))
-                        (ad-flag 1350)
-                        (else 0)))
-         (verify-logits? (eq? (json-get obj "verify_logits_hash") #t))
-         (disable-sharing? (eq? (json-get obj "disable_sharing") #t)))
-    (values spec-w spec-b adaptive-cut verify-logits? disable-sharing?)))
+  (let-values (((adm? madm? plvl) (mesh-residency-live-state)))
+    (let* ((em-raw (json-get obj "execution_mode"))
+           (sw-raw (or (json-get obj "speculative_w") (json-get obj "speculative_k")))
+           (def-em (or (getenv "KONTINUUM_DEFAULT_SPEC_MODE" #f) "off"))
+           (raw-w (cond
+                   ((and (string? em-raw) (string=? em-raw "auto")) -1)
+                   ((and (string? em-raw) (string=? em-raw "ridge_cap")) -2)
+                   ((and (string? em-raw) (string=? em-raw "off")) 0)
+                   ((and (string? sw-raw) (string=? sw-raw "auto")) -1)
+                   ((and (real? sw-raw) (>= sw-raw 0)) (fxmin +spec-alloc-max-w+ (inexact->exact (floor sw-raw))))
+                   ((string=? def-em "auto") -1)
+                   ((string=? def-em "ridge_cap") -2)
+                   (else 0)))
+           (spec-w (mesh-residency-effective-lineage-spec-w raw-w adm? madm? plvl))
+           (sb-raw (json-get obj "speculative_branches"))
+           (raw-b (if (and (real? sb-raw) (> sb-raw 1)) (fxmin 4 (inexact->exact (floor sb-raw))) 1))
+           (spec-b (mesh-residency-effective-lineage-spec-branches raw-b adm? madm? plvl))
+           (ac-raw (json-get obj "adaptive_cutoff_milli"))
+           (ad-flag (eq? (json-get obj "adaptive_spec") #t))
+           (adaptive-cut (cond
+                          ((and (real? ac-raw) (> ac-raw 0)) (inexact->exact (floor ac-raw)))
+                          (ad-flag 1350)
+                          (else 0)))
+           (verify-logits? (eq? (json-get obj "verify_logits_hash") #t))
+           (disable-sharing? (eq? (json-get obj "disable_sharing") #t)))
+      (values spec-w spec-b adaptive-cut verify-logits? disable-sharing?))))

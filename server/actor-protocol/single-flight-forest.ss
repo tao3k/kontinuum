@@ -30,6 +30,7 @@
         :std/sync/concurrent
         :std/sync/mutex-guard
         :std/sync/threads
+        :tao3k/kontinuum/runtime/residency/mesh-residency-governor
         :tao3k/kontinuum/server/actor-protocol/fast-rpc-codec
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/offheap-data-lane)
@@ -68,19 +69,20 @@
   final: #t)
 
 (defstruct single-flight-forest
-  ((mu          : :mutex)
-   (max-memo    : :fixnum)
-   (memo-tbl    : :t) ;; ConcurrentTable[key32-u8 -> sf-memo-entry] (lock-free read!)
-   (memo-keys   : :t) ;; hash[key32-u8 -> sf-memo-entry] for deterministic retraction sweep
-   (live-tbl    : :t) ;; hash[key32-u8 -> sf-live-entry]
-   (dirty-mask  : :t)
-   (max-kt      : :t)
-   (leaders-b   : :t)
-   (followers-b : :t)
-   (memo-hits-b : :t)
-   (bypasses-b  : :t)
-   (aborts-b    : :t)
-   (poisoned-b  : :t))
+  ((mu                : :mutex)
+   (max-memo          : :fixnum)
+   (memo-tbl          : :t) ;; ConcurrentTable[key32-u8 -> sf-memo-entry] (lock-free read!)
+   (memo-keys         : :t) ;; hash[key32-u8 -> sf-memo-entry] for deterministic retraction sweep
+   (live-tbl          : :t) ;; hash[key32-u8 -> sf-live-entry]
+   (dirty-mask        : :t)
+   (max-kt            : :t)
+   (leaders-b         : :t)
+   (followers-b       : :t)
+   (memo-hits-b       : :t)
+   (bypasses-b        : :t)
+   (aborts-b          : :t)
+   (poisoned-b        : :t)
+   (breaker-denials-b : :t))
   final: #t)
 
 (def (new-single-flight-forest max-memo: (max-memo : :fixnum := 2048)
@@ -94,7 +96,8 @@
     0
     init-kt
     (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
-    (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)))
+    (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+    (make-atomic-fxbox 0)))
 
 (def (single-flight-stats (f : single-flight-forest)) => :list
   `((leaders . ,(atomic-fxbox-ref f.leaders-b (memory-order relaxed)))
@@ -103,6 +106,7 @@
     (bypasses . ,(atomic-fxbox-ref f.bypasses-b (memory-order relaxed)))
     (aborts . ,(atomic-fxbox-ref f.aborts-b (memory-order relaxed)))
     (poisoned . ,(atomic-fxbox-ref f.poisoned-b (memory-order relaxed)))
+    (breaker-denials . ,(atomic-fxbox-ref f.breaker-denials-b (memory-order acquire)))
     (memo-size . ,(hash-length f.memo-keys))
     (live-flights . ,(hash-length f.live-tbl))))
 
@@ -121,111 +125,133 @@
 
 ;; Execute `compute-thunk` under single-flight coalescing.
 ;; Returns `(values role result)` where `role` is one of:
-;;   `'memo-hit | 'leader | 'follower | 'bypass | 'leader-aborted | 'poisoned`.
+;;   `'memo-hit | 'leader | 'follower | 'bypass | 'leader-aborted | 'poisoned | 'residency-breaker-open`.
+;; Lock-free `'memo-hit` reads are 100% breaker-immune (`RT-184`); new GPU leader
+;; elections & bypass launches fail closed under breaker OPEN.
 (def (single-flight-run! (f : single-flight-forest) (key32 : :u8vector)
                          zone-mask fact-kt (compute-thunk : :procedure)
                          opaque-top?: (opaque? : :boolean := #f)
                          deterministic?: (det? : :boolean := #t))
   (if (not (single-flight-eligible? opaque? det?))
-    (begin
-      (atomic-fxbox-fetch-add! f.bypasses-b 1 (memory-order relaxed))
-      (values 'bypass (compute-thunk)))
-    ;; Fast lock-free memo probe
+    (let-values (((adm? madm? plvl) (mesh-residency-live-state)))
+      (if (not (mesh-residency-sf-leader-admissible? adm? madm? plvl))
+        (begin
+          (atomic-fxbox-fetch-add! f.breaker-denials-b 1 (memory-order relaxed))
+          (mesh-residency-governor-record-sf-breaker-denial!)
+          (values 'residency-breaker-open #f))
+        (begin
+          (atomic-fxbox-fetch-add! f.bypasses-b 1 (memory-order relaxed))
+          (values 'bypass (compute-thunk)))))
+    ;; Fast lock-free memo probe (100% breaker-immune zero-GPU bypass!)
     (let-values (((hit? mval) (single-flight-lookup-memo f key32)))
       (if hit?
         (begin
           (atomic-fxbox-fetch-add! f.memo-hits-b 1 (memory-order relaxed))
+          (mesh-residency-governor-record-zero-gpu-bypass!)
           (values 'memo-hit mval))
         ;; Elect single leader OR attach as follower
-        (let-values (((role entry)
+        (let-values (((adm? madm? plvl) (mesh-residency-live-state)))
+          (let-values (((role entry)
+                        (do-with-lock f.mu
+                          (let ((raw-m (hash-get f.memo-keys key32)))
+                            (if (and raw-m
+                                     (single-flight-valid-retraction?
+                                       (sf-memo-entry-zone-mask (:- raw-m sf-memo-entry))
+                                       (sf-memo-entry-fact-kt (:- raw-m sf-memo-entry))
+                                       f.dirty-mask f.max-kt))
+                              (values 'memo-hit (sf-memo-entry-value (:- raw-m sf-memo-entry)))
+                              (let ((raw-l (hash-get f.live-tbl key32)))
+                                (if (and raw-l
+                                         (fx= (atomic-fxbox-ref
+                                                (sf-live-entry-poisoned-b (:- raw-l sf-live-entry))
+                                                (memory-order acquire)) 0))
+                                  (let ((le (:- raw-l sf-live-entry)))
+                                    (atomic-fxbox-fetch-add! (sf-live-entry-waiters-b le) 1
+                                                             (memory-order relaxed))
+                                    (atomic-fxbox-fetch-add! f.followers-b 1 (memory-order relaxed))
+                                    (values 'follower le))
+                                  (if (not (mesh-residency-sf-leader-admissible? adm? madm? plvl))
+                                    (begin
+                                      (atomic-fxbox-fetch-add! f.breaker-denials-b 1 (memory-order relaxed))
+                                      (mesh-residency-governor-record-sf-breaker-denial!)
+                                      (values 'residency-breaker-open #f))
+                                    (let ((nle (make-sf-live-entry
+                                                 zone-mask fact-kt
+                                                 (make-completion 'kont-sf-wait)
+                                                 (make-atomic-fxbox 0)
+                                                 (make-atomic-fxbox 0))))
+                                      (hash-put! f.live-tbl key32 nle)
+                                      (atomic-fxbox-fetch-add! f.leaders-b 1 (memory-order relaxed))
+                                      (values 'leader nle))))))))))
+            (cond
+             ((eq? role 'memo-hit)
+              (atomic-fxbox-fetch-add! f.memo-hits-b 1 (memory-order relaxed))
+              (mesh-residency-governor-record-zero-gpu-bypass!)
+              (values 'memo-hit entry))
+             ((eq? role 'residency-breaker-open)
+              (values 'residency-breaker-open #f))
+             ((eq? role 'follower)
+              (let ((res (completion-wait! (sf-live-entry-comp (:- entry sf-live-entry)))))
+                (cond
+                 ((and (pair? res) (eq? (car res) 'ok)) (values 'follower (cdr res)))
+                 ((and (pair? res) (eq? (car res) 'poisoned)) (values 'poisoned #f))
+                 (else (values 'leader-aborted #f)))))
+             (else
+              ;; Leader path: guarantee EVERY follower is woken even on exception!
+              (let* ((le (:- entry sf-live-entry))
+                     (comp (sf-live-entry-comp le))
+                     (done? #f))
+                (dynamic-wind void
+                  (lambda ()
+                    (let-values (((ok? val)
+                                  (with-catch (lambda (_e) (values #f #f))
+                                    (lambda () (values #t (compute-thunk))))))
+                      (let-values (((cadm? cmadm? cplvl) (mesh-residency-live-state)))
+                        (let ((outcome
+                               (do-with-lock f.mu
+                                 (when (eq? (hash-get f.live-tbl key32) le)
+                                   (hash-remove! f.live-tbl key32))
+                                 (cond
+                                  ((not ok?)
+                                   (atomic-fxbox-fetch-add! f.aborts-b 1 (memory-order relaxed))
+                                   (cons 'aborted #f))
+                                  ((or (fx= (atomic-fxbox-ref (sf-live-entry-poisoned-b le)
+                                                              (memory-order acquire)) 1)
+                                       (not (single-flight-valid-retraction?
+                                              zone-mask fact-kt f.dirty-mask f.max-kt)))
+                                   (atomic-fxbox-fetch-add! f.poisoned-b 1 (memory-order relaxed))
+                                   (cons 'poisoned #f))
+                                  (else
+                                   (let ((ec (mesh-residency-effective-memo-cap
+                                               f.max-memo cadm? cmadm? cplvl)))
+                                     (when (fx>= (hash-length f.memo-keys) ec)
+                                       (hash-for-each
+                                         (lambda (k raw-me)
+                                           (atomic-fxbox-set!
+                                             (sf-memo-entry-valid-b (:- raw-me sf-memo-entry))
+                                             0 (memory-order release))
+                                           (concurrent-table-delete! f.memo-tbl k))
+                                         f.memo-keys)
+                                       (hash-clear! f.memo-keys))
+                                     (when (fx> ec 0)
+                                       (let ((me (make-sf-memo-entry zone-mask fact-kt val
+                                                                     (make-atomic-fxbox 1))))
+                                         (hash-put! f.memo-keys key32 me)
+                                         (concurrent-table-set! f.memo-tbl key32 me))))
+                                   (cons 'ok val))))))
+                          (set! done? #t)
+                          (completion-try-post! comp outcome)
+                          (cond
+                           ((eq? (car outcome) 'ok) (values 'leader (cdr outcome)))
+                           ((eq? (car outcome) 'poisoned) (values 'poisoned #f))
+                           (else (values 'leader-aborted #f)))))))
+                  (lambda ()
+                    (unless done?
                       (do-with-lock f.mu
-                        (let ((raw-m (hash-get f.memo-keys key32)))
-                          (if (and raw-m
-                                   (single-flight-valid-retraction?
-                                     (sf-memo-entry-zone-mask (:- raw-m sf-memo-entry))
-                                     (sf-memo-entry-fact-kt (:- raw-m sf-memo-entry))
-                                     f.dirty-mask f.max-kt))
-                            (values 'memo-hit (sf-memo-entry-value (:- raw-m sf-memo-entry)))
-                            (let ((raw-l (hash-get f.live-tbl key32)))
-                              (if (and raw-l
-                                       (fx= (atomic-fxbox-ref
-                                              (sf-live-entry-poisoned-b (:- raw-l sf-live-entry))
-                                              (memory-order acquire)) 0))
-                                (let ((le (:- raw-l sf-live-entry)))
-                                  (atomic-fxbox-fetch-add! (sf-live-entry-waiters-b le) 1
-                                                           (memory-order relaxed))
-                                  (atomic-fxbox-fetch-add! f.followers-b 1 (memory-order relaxed))
-                                  (values 'follower le))
-                                (let ((nle (make-sf-live-entry
-                                             zone-mask fact-kt
-                                             (make-completion 'kont-sf-wait)
-                                             (make-atomic-fxbox 0)
-                                             (make-atomic-fxbox 0))))
-                                  (hash-put! f.live-tbl key32 nle)
-                                  (atomic-fxbox-fetch-add! f.leaders-b 1 (memory-order relaxed))
-                                  (values 'leader nle)))))))))
-          (cond
-           ((eq? role 'memo-hit)
-            (atomic-fxbox-fetch-add! f.memo-hits-b 1 (memory-order relaxed))
-            (values 'memo-hit entry))
-           ((eq? role 'follower)
-            (let ((res (completion-wait! (sf-live-entry-comp (:- entry sf-live-entry)))))
-              (cond
-               ((and (pair? res) (eq? (car res) 'ok)) (values 'follower (cdr res)))
-               ((and (pair? res) (eq? (car res) 'poisoned)) (values 'poisoned #f))
-               (else (values 'leader-aborted #f)))))
-           (else
-            ;; Leader path: guarantee EVERY follower is woken even on exception!
-            (let* ((le (:- entry sf-live-entry))
-                   (comp (sf-live-entry-comp le))
-                   (done? #f))
-              (dynamic-wind void
-                (lambda ()
-                  (let-values (((ok? val)
-                                (with-catch (lambda (_e) (values #f #f))
-                                  (lambda () (values #t (compute-thunk))))))
-                    (let ((outcome
-                           (do-with-lock f.mu
-                             (when (eq? (hash-get f.live-tbl key32) le)
-                               (hash-remove! f.live-tbl key32))
-                             (cond
-                              ((not ok?)
-                               (atomic-fxbox-fetch-add! f.aborts-b 1 (memory-order relaxed))
-                               (cons 'aborted #f))
-                              ((or (fx= (atomic-fxbox-ref (sf-live-entry-poisoned-b le)
-                                                          (memory-order acquire)) 1)
-                                   (not (single-flight-valid-retraction?
-                                          zone-mask fact-kt f.dirty-mask f.max-kt)))
-                               (atomic-fxbox-fetch-add! f.poisoned-b 1 (memory-order relaxed))
-                               (cons 'poisoned #f))
-                              (else
-                               (when (fx>= (hash-length f.memo-keys) f.max-memo)
-                                 (hash-for-each
-                                   (lambda (k raw-me)
-                                     (atomic-fxbox-set!
-                                       (sf-memo-entry-valid-b (:- raw-me sf-memo-entry))
-                                       0 (memory-order release))
-                                     (concurrent-table-delete! f.memo-tbl k))
-                                   f.memo-keys)
-                                 (hash-clear! f.memo-keys))
-                               (let ((me (make-sf-memo-entry zone-mask fact-kt val
-                                                             (make-atomic-fxbox 1))))
-                                 (hash-put! f.memo-keys key32 me)
-                                 (concurrent-table-set! f.memo-tbl key32 me))
-                               (cons 'ok val))))))
-                      (set! done? #t)
-                      (completion-try-post! comp outcome)
-                      (cond
-                       ((eq? (car outcome) 'ok) (values 'leader (cdr outcome)))
-                       ((eq? (car outcome) 'poisoned) (values 'poisoned #f))
-                       (else (values 'leader-aborted #f))))))
-                (lambda ()
-                  (unless done?
-                    (do-with-lock f.mu
-                      (when (eq? (hash-get f.live-tbl key32) le)
-                        (hash-remove! f.live-tbl key32)))
-                    (atomic-fxbox-fetch-add! f.aborts-b 1 (memory-order relaxed))
-                    (completion-try-post! comp (cons 'aborted #f)))))))))))))
+                        (when (eq? (hash-get f.live-tbl key32) le)
+                          (hash-remove! f.live-tbl key32)))
+                      (atomic-fxbox-fetch-add! f.aborts-b 1 (memory-order relaxed))
+                      (completion-try-post! comp (cons 'aborted #f))))))))))))))
 
 ;; Bi-temporal retraction: poisons matching live `IN_FLIGHT` flights AND evicts
 ;; matching `COMPLETED` memo entries; immune flights/memos remain 100% intact!
@@ -317,8 +343,14 @@
                  ;; Non-blocking deferred reply queue — mailbox thread stays live!
                  (set! (sf-remote-slot-waiters rs) (cons msg (sf-remote-slot-waiters rs))))))
          (else
-          (hash-put! a.inflight k32 (make-sf-remote-slot zm kt #f '()))
-          (%reply-fj! a.ehost msg k32 kt zm 0 verb +sf-wire-leader+ 0)))))
+          (let-values (((adm? madm? plvl) (mesh-residency-live-state)))
+            (if (not (mesh-residency-sf-leader-admissible? adm? madm? plvl))
+              (begin
+                (mesh-residency-governor-record-sf-breaker-denial!)
+                (%reply-fj! a.ehost msg k32 kt zm 0 verb +sf-wire-aborted+ 0))
+              (begin
+                (hash-put! a.inflight k32 (make-sf-remote-slot zm kt #f '()))
+                (%reply-fj! a.ehost msg k32 kt zm 0 verb +sf-wire-leader+ 0))))))))
      ((fx= verb +sf-verb-publish+)
       (let ((raw-s (hash-get a.inflight k32)))
         (hash-remove! a.inflight k32)
@@ -329,7 +361,13 @@
                              (pois? +sf-wire-poisoned+)
                              (else +sf-wire-hit+))))
           (when (fx= out-st +sf-wire-hit+)
-            (hash-put! a.memo k32 (vector zm kt rval rdig)))
+            (let-values (((adm? madm? plvl) (mesh-residency-live-state)))
+              (let ((rcap (mesh-residency-effective-memo-cap
+                            +mrg-sf-remote-memo-default-cap+ adm? madm? plvl)))
+                (when (fx>= (hash-length a.memo) rcap)
+                  (hash-clear! a.memo))
+                (when (fx> rcap 0)
+                  (hash-put! a.memo k32 (vector zm kt rval rdig))))))
           (when raw-s
             (for-each
               (lambda (wmsg)

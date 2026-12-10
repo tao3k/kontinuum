@@ -183,4 +183,11 @@
       (lean-proof "dev/proofs/lean/FabricResidencyZeroLegacySafety.lean")
       (quint-spec "dev/proofs/quint/fabric_residency_zero_legacy_spec.qnt")
       (case-file "t/integration/server/fixtures/adversarial-closure/cases/fabric-residency-zero-legacy.ss")
-      (suite-export fabric-residency-zero-legacy-test))))
+      (suite-export fabric-residency-zero-legacy-test))
+    (fixture "mesh-residency-governor"
+      (requirement "REQ-DELC-56")
+      (domain "residency/mesh-residency-governor, actor-protocol/branch-steal-mesh, actor-protocol/triple-overlap-scheduler, actor-protocol/spec-memo-tree, actor-protocol/single-flight-forest, actor-protocol/offheap-session, kv-tiering-plane/lineage-pool")
+      (lean-proof "dev/proofs/lean/MeshResidencyGovernorSafety.lean")
+      (quint-spec "dev/proofs/quint/mesh_residency_governor_spec.qnt")
+      (case-file "t/integration/server/fixtures/adversarial-closure/cases/mesh-residency-governor.ss")
+      (suite-export mesh-residency-governor-test))))
