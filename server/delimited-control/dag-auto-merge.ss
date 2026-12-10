@@ -16,6 +16,7 @@
 ;;;        (`abort-current-continuation`) whenever `conf_milli < prune_threshold_milli`!
 
 (import (only-in :clan/poo/object .def .o .@)
+        :std/sync/atomic
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
         :tao3k/kontinuum/server/idwr-mesh/desktop-session
@@ -97,24 +98,16 @@
 (def (%oracle-nonneg-int? x)
   (and (integer? x) (exact? x) (>= x 0) (<= x #xffffffff)))
 
-(def (%next-oracle-seq! mtx seq-box)
-  (mutex-lock! mtx)
-  (dynamic-wind
-    (lambda () (void))
-    (lambda ()
-      (let ((seq (+ (unbox seq-box) 1)))
-        (set-box! seq-box seq)
-        seq))
-    (lambda () (mutex-unlock! mtx))))
+(def (%next-oracle-seq! seq-box)
+  (fx+ 1 (atomic-fxbox+/fetch! seq-box 1 (memory-order acquire-release))))
 
 (def (make-formal-sysml-oracle-verifier min-ple-required)
   ;; Allow-listed zero-shell-injection Formal Oracle (`ADR-0177`, `REQ-JPROTO-94`):
-  ;; mutex-synchronized temp seq + exact non-negative integer guard before
+  ;; wait-free atomic temp seq + exact non-negative integer guard before
   ;; writing candidate-bound SysML v2 proof obligation via `open-process` argv list.
   (unless (%oracle-nonneg-int? min-ple-required)
     (error "make-formal-sysml-oracle-verifier: invalid min-ple-required" min-ple-required))
-  (let ((seq-mtx (make-mutex 'kont-sysml-oracle-seq))
-        (seq-box (box 0)))
+  (let ((seq-box (make-atomic-fxbox 0)))
     (lambda (_bname slot _mid res)
       (let* ((toks-p (and (list? res) (assq 'total-tokens res)))
              (ple-p  (and (list? res) (assq 'total-ple-lookups res)))
@@ -133,7 +126,7 @@
             (exit-code      . -1)
             (oracle-bin     . "/opt/homebrew/bin/sysml")
             (reason         . "invalid-oracle-telemetry-int"))
-          (let* ((seq   (%next-oracle-seq! seq-mtx seq-box))
+          (let* ((seq   (%next-oracle-seq! seq-box))
                  (path  (string-append "/tmp/kont_sysml_oracle_"
                                        (number->string (##os-getpid)) "_"
                                        (number->string seq) ".sysml"))
@@ -176,12 +169,11 @@
 
 (def (make-formal-cbmc-oracle-verifier min-ple-required)
   ;; Allow-listed zero-shell-injection C11 Bounded Model Checker Formal Oracle
-  ;; (`ADR-0177`, `REQ-JPROTO-94`): mutex-synchronized temp seq + exact u32 guard
+  ;; (`ADR-0177`, `REQ-JPROTO-94`): wait-free atomic temp seq + exact u32 guard
   ;; before writing C11 proof obligation and running `/opt/homebrew/bin/cbmc --z3`.
   (unless (%oracle-nonneg-int? min-ple-required)
     (error "make-formal-cbmc-oracle-verifier: invalid min-ple-required" min-ple-required))
-  (let ((seq-mtx (make-mutex 'kont-cbmc-oracle-seq))
-        (seq-box (box 0)))
+  (let ((seq-box (make-atomic-fxbox 0)))
     (lambda (_bname slot _mid res)
       (let* ((toks-p (and (list? res) (assq 'total-tokens res)))
              (ple-p  (and (list? res) (assq 'total-ple-lookups res)))
@@ -200,7 +192,7 @@
             (exit-code      . -1)
             (oracle-bin     . "/opt/homebrew/bin/cbmc")
             (reason         . "invalid-oracle-telemetry-int"))
-          (let* ((seq   (%next-oracle-seq! seq-mtx seq-box))
+          (let* ((seq   (%next-oracle-seq! seq-box))
                  (path  (string-append "/tmp/kont_cbmc_oracle_"
                                        (number->string (##os-getpid)) "_"
                                        (number->string seq) ".c"))

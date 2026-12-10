@@ -8,6 +8,7 @@
 
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/sync/atomic
+        :std/sync/mutex-guard
         :std/net/http/server
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/server/http-plane/http-json
@@ -216,30 +217,27 @@
 ;;; `owned?` is `#t` so the request deterministically frees the native `kont_dfa_t`
 ;;; in `reclaim-req-resources!` / `destroy-owned-dfa!` with zero heap leaks.
 (def (%get-or-compile-dfa! (spec : response-format-spec))
-  (let ((key (response-format-spec-key spec)))
-    (mutex-lock! %dfa-cache-mu)
-    (let ((hit (hash-get %dfa-cache key)))
-      (if hit
-        (begin
-          (mutex-unlock! %dfa-cache-mu)
-          (atomic-fxbox-fetch-add! %dfa-cache-hits-cnt 1 (memory-order relaxed))
-          (values hit #f))
-        (begin
-          (mutex-unlock! %dfa-cache-mu)
-          (let ((compiled (compile-response-format->c-dfa spec)))
-            (atomic-fxbox-fetch-add! %dfa-compiled-cnt 1 (memory-order relaxed))
-            (mutex-lock! %dfa-cache-mu)
-            (let ((again (hash-get %dfa-cache key)))
-              (if again
-                (begin
-                  (mutex-unlock! %dfa-cache-mu)
-                  (emmu-dfa-destroy! compiled)
-                  (values again #f))
-                (let ((cached? (fx< (hash-length %dfa-cache) %dfa-cache-max)))
-                  (when cached?
-                    (hash-put! %dfa-cache key compiled))
-                  (mutex-unlock! %dfa-cache-mu)
-                  (values compiled (not cached?)))))))))))
+  (let* ((key (response-format-spec-key spec))
+         (hit (with-owned-mutex-wait %dfa-cache-mu
+                (hash-get %dfa-cache key))))
+    (if hit
+      (begin
+        (atomic-fxbox-fetch-add! %dfa-cache-hits-cnt 1 (memory-order relaxed))
+        (values hit #f))
+      (let ((compiled (compile-response-format->c-dfa spec)))
+        (atomic-fxbox-fetch-add! %dfa-compiled-cnt 1 (memory-order relaxed))
+        (let-values (((res owned? dup?)
+                      (with-owned-mutex-wait %dfa-cache-mu
+                        (let ((again (hash-get %dfa-cache key)))
+                          (if again
+                            (values again #f #t)
+                            (let ((cached? (fx< (hash-length %dfa-cache) %dfa-cache-max)))
+                              (when cached?
+                                (hash-put! %dfa-cache key compiled))
+                              (values compiled (not cached?) #f)))))))
+          (when dup?
+            (emmu-dfa-destroy! compiled))
+          (values res owned?))))))
 
 (def (destroy-owned-dfa! cdfa (owned? : :boolean))
   => :void

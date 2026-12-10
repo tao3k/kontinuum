@@ -24,6 +24,8 @@
 ;;;      - Computes exact stratified `unmet_dep` and `ready_task` frontiers.
 
 (import :gerbil-ascent/program/api
+        :std/sync/atomic
+        :std/sync/mutex-guard
         :tao3k/kontinuum/server/http-plane/route-contract)
 
 (export ascent-verify-workflow-schedule
@@ -141,33 +143,25 @@
     (limits 4096 32768 131072)))
 
 (def %wf-sched-mu (make-mutex 'kont-ascent-wf-sched))
-(def %wf-sched-prog #f)
+(def %wf-sched-prog (make-atomic-box #f))
 (def %wf-front-mu (make-mutex 'kont-ascent-wf-front))
-(def %wf-front-prog #f)
+(def %wf-front-prog (make-atomic-box #f))
 
 (def (%get-workflow-schedule-program)
-  (or %wf-sched-prog
-      (begin
-        (mutex-lock! %wf-sched-mu)
-        (dynamic-wind
-          (lambda () (void))
-          (lambda ()
-            (unless %wf-sched-prog
-              (set! %wf-sched-prog (%make-workflow-schedule-program)))
-            %wf-sched-prog)
-          (lambda () (mutex-unlock! %wf-sched-mu))))))
+  (or (atomic-box-ref %wf-sched-prog (memory-order acquire))
+      (with-owned-mutex-wait %wf-sched-mu
+        (or (atomic-box-ref %wf-sched-prog (memory-order acquire))
+            (let ((prog (%make-workflow-schedule-program)))
+              (atomic-box-set! %wf-sched-prog prog (memory-order release))
+              prog)))))
 
 (def (%get-workflow-frontier-program)
-  (or %wf-front-prog
-      (begin
-        (mutex-lock! %wf-front-mu)
-        (dynamic-wind
-          (lambda () (void))
-          (lambda ()
-            (unless %wf-front-prog
-              (set! %wf-front-prog (%make-workflow-frontier-program)))
-            %wf-front-prog)
-          (lambda () (mutex-unlock! %wf-front-mu))))))
+  (or (atomic-box-ref %wf-front-prog (memory-order acquire))
+      (with-owned-mutex-wait %wf-front-mu
+        (or (atomic-box-ref %wf-front-prog (memory-order acquire))
+            (let ((prog (%make-workflow-frontier-program)))
+              (atomic-box-set! %wf-front-prog prog (memory-order release))
+              prog)))))
 
 (def (%valid-task-id? x) => :boolean
   (if (or (and (string? x) (fx> (string-length x) 0))

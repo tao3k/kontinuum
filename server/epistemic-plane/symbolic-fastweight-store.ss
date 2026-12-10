@@ -11,6 +11,7 @@
 
 (import :std/interface
         :std/sync/atomic
+        :std/sync/mutex-guard
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/algorithms/self-evolving-verifier
         :tao3k/kontinuum/std/algorithms/margin-certified-depth-exit
@@ -267,7 +268,7 @@
 (defstruct live-symbolic-fastweight-store
   ((sev              : sev-store)
    (mcde             : mcde-store)
-   (rules-box        : :t)     ;; box of immutable vector of symbolic-fast-weight-rule (lock-free read!)
+   (rules-box        : :t)     ;; atomic-box of immutable vector of symbolic-fast-weight-rule (wait-free acquire/release!)
    (dred-epoch-box   : :t)     ;; atomic-fxbox
    (inv-cone-box     : :t)     ;; atomic-fxbox
    (next-state-box   : :t)     ;; atomic-fxbox for SEV state allocation
@@ -294,7 +295,7 @@
                (rs  (:- regime-sym :symbol))
                (cep (:- cur-epoch :fixnum))
                (icm (:- inv-cone-mask :fixnum))
-               (vec (:- (unbox st.rules-box) :vector))
+               (vec (:- (atomic-box-ref st.rules-box (memory-order acquire)) :vector))
                (n   (vector-length vec)))
           (let lp ((i 0))
             (if (fx>= i n)
@@ -336,8 +337,7 @@
              (telemetry-sink-record-slot! default-wave-f-mop-telemetry-sink 7 1)
              (cons #f 'rejected-empty-cone))
             (else
-             (mutex-lock! st.write-mu)
-             (unwind-protect
+             (with-owned-mutex-wait st.write-mu
                (let* ((sid (let ((raw (symbolic-fast-weight-rule-sev-state-id rule)))
                              (if (and (fx>= raw 0) (fx< raw +SEV-DEFAULT-STATE-CAP+))
                                raw
@@ -359,7 +359,7 @@
                              (symbolic-fast-weight-rule-cone-mask rule)
                              (symbolic-fast-weight-rule-residual-holes rule)
                              (symbolic-fast-weight-rule-hits-box rule)))
-                          (old-v (:- (unbox st.rules-box) :vector))
+                          (old-v (:- (atomic-box-ref st.rules-box (memory-order acquire)) :vector))
                           (n     (vector-length old-v))
                           (new-v (make-vector (fx+ n 1) certified)))
                      (let cp ((i 0))
@@ -367,22 +367,27 @@
                          (vector-set! new-v i (vector-ref old-v i))
                          (cp (fx+ i 1))))
                      (vector-set! new-v n certified)
-                     (set-box! st.rules-box new-v)
+                     (atomic-box-set! st.rules-box new-v (memory-order release))
                      (telemetry-sink-record-slot! default-wave-f-mop-telemetry-sink 6 1)
                      (cons #t 'admitted))
                    (begin
                      (telemetry-sink-record-slot! default-wave-f-mop-telemetry-sink 7 1)
-                     (cons #f (if (symbol? res) res 'rejected-sev-refinement)))))
-               (mutex-unlock! st.write-mu))))))))
+                     (cons #f (if (symbol? res) res 'rejected-sev-refinement))))))))))))
   (invalidate-cone!
     (lambda (self new-ep-in cone-in)
       (using (st self :- live-symbolic-fastweight-store)
         (let ((new-epoch (:- new-ep-in :fixnum))
               (cone-mask (:- cone-in :fixnum)))
           (atomic-fxbox-set! st.dred-epoch-box new-epoch (memory-order release))
-          (let ((prev (atomic-fxbox-ref st.inv-cone-box (memory-order acquire))))
-            (atomic-fxbox-set! st.inv-cone-box (fxior prev cone-mask) (memory-order release)))
-          (let* ((vec (:- (unbox st.rules-box) :vector))
+          ;; Atomic CAS-OR loop: guarantees zero lost invalidation bits under concurrent Actors.
+          (let cas-lp ()
+            (let* ((prev (atomic-fxbox-ref st.inv-cone-box (memory-order acquire)))
+                   (next (fxior prev cone-mask)))
+              (unless (fx= (atomic-fxbox-compare-and-swap!
+                             st.inv-cone-box prev next (memory-order acquire-release))
+                           prev)
+                (cas-lp))))
+          (let* ((vec (:- (atomic-box-ref st.rules-box (memory-order acquire)) :vector))
                  (n   (vector-length vec)))
             (:- (let lp ((i 0) (inv 0))
                   (if (fx>= i n)
@@ -397,13 +402,13 @@
   (rule-count
     (lambda (self)
       (using (st self :- live-symbolic-fastweight-store)
-        (vector-length (:- (unbox st.rules-box) :vector))))))
+        (vector-length (:- (atomic-box-ref st.rules-box (memory-order acquire)) :vector))))))
 
 (def (make-live-symbolic-fastweight-store-iface (sev :? sev-store := #f)
                                                 (mcde :? mcde-store := #f))
   (let* ((s  (or sev (sev-store-create)))
          (m  (or mcde (mcde-store-create 32 16 50 45 65536)))
          (raw (make-live-symbolic-fastweight-store
-                s m (box (vector)) (make-atomic-fxbox 1) (make-atomic-fxbox 0)
+                s m (make-atomic-box (vector)) (make-atomic-fxbox 1) (make-atomic-fxbox 0)
                 (make-atomic-fxbox 1) (make-mutex 'live-fw-store))))
     (values (SymbolicFastWeightStoreIface raw) raw)))

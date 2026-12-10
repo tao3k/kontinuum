@@ -13,6 +13,7 @@
 ;;;     - `POST /v1/park`, `/v1/fork`, `/v1/hibernate`, `/v1/resume`, `/v1/agent/tool-loop`, `/v1/search`
 
 (import (only-in :clan/poo/object .def .o .@)
+        :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker
@@ -176,18 +177,15 @@
     last-disconn-sent-box: (box 0)))
 
 (def (%with-serialized-big-admission! gw thunk)
-  (let ((mtx (.@ gw admission-mtx)))
-    (mutex-lock! mtx)
-    (try
-      (let ((cur (+ (unbox (.@ gw in-flight-box)) 1)))
-        (set-box! (.@ gw in-flight-box) cur)
-        (when (> cur (unbox (.@ gw max-in-flight-box)))
-          (set-box! (.@ gw max-in-flight-box) cur))
-        (set-box! (.@ gw serialized-count-box) (+ (unbox (.@ gw serialized-count-box)) 1))
-        (thunk))
-      (finally
-        (set-box! (.@ gw in-flight-box) (max 0 (- (unbox (.@ gw in-flight-box)) 1)))
-        (mutex-unlock! mtx)))))
+  (with-owned-mutex-wait (.@ gw admission-mtx)
+    (let ((cur (+ (unbox (.@ gw in-flight-box)) 1)))
+      (set-box! (.@ gw in-flight-box) cur)
+      (when (> cur (unbox (.@ gw max-in-flight-box)))
+        (set-box! (.@ gw max-in-flight-box) cur))
+      (set-box! (.@ gw serialized-count-box) (+ (unbox (.@ gw serialized-count-box)) 1))
+      (unwind-protect
+        (thunk)
+        (set-box! (.@ gw in-flight-box) (max 0 (- (unbox (.@ gw in-flight-box)) 1)))))))
 
 (def (%ensure-worker-alive! gw)
   ;; Pre-first-byte OS SIGKILL self-healing guard for `/v1/chat/completions`:

@@ -20,6 +20,7 @@
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/io
         :std/encoding/json
         :std/sync/atomic
+        :std/sync/mutex-guard
         :std/net/http/server
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/server/http-plane/http-json
@@ -133,14 +134,13 @@
                       (atomic-fxbox-fetch-add! *mc-fanout-requests* 1 (memory-order relaxed))
                       (atomic-fxbox-fetch-add! *mc-choices-served* g.n (memory-order relaxed))
                       (atomic-fxbox-fetch-add! *mc-prompt-slabs-saved* saved (memory-order relaxed))
-                      (mutex-lock! s.q-mutex)
-                      (for-each
-                        (lambda ((sib :- gen-req))
-                          (set! s.pending-reqs (append s.pending-reqs (list sib)))
-                          (atomic-fxbox-fetch-add! s.queued-reqs 1 (memory-order relaxed)))
-                        g.siblings)
-                      (condition-variable-signal! s.q-cv)
-                      (mutex-unlock! s.q-mutex)
+                      (with-owned-mutex-wait s.q-mutex
+                        (for-each
+                          (lambda ((sib :- gen-req))
+                            (set! s.pending-reqs (append s.pending-reqs (list sib)))
+                            (atomic-fxbox-fetch-add! s.queued-reqs 1 (memory-order relaxed)))
+                          g.siblings)
+                        (%cv-signal! s.q-cv))
                       #t))))))))))))
 
 ;; Check all active requests for multi-choice leaders ready to fan out.

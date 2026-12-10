@@ -14,6 +14,7 @@
 ;;; Strictly ZERO direct C/FFI imports.
 
 (import :std/sync/atomic
+        :std/sync/mutex-guard
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops +fnv32-offset+ fnv32-string)
         :tao3k/kontinuum/runtime/emmu-kv/gambit-emmu-slab
         :tao3k/kontinuum/server/scheduler-plane/epistemic-frame-scheduler
@@ -54,14 +55,10 @@
 (def +pb-default-est-weight-bytes+ 20000000) ;; 20 MB per avoided neural forward pass
 (def +pb-zero-fwht+ (fwht-pack-five-lanes (make-u8vector 32 0)))
 
-;; Zero-closure exception-safe mutex acquisition via `unwind-protect`.
+;; Native owned-mutex guard alias delegating directly to `:std/sync/mutex-guard`.
 (defrules with-bridge-lock ()
   ((_ mu body ...)
-   (let ((__mu mu))
-     (mutex-lock! __mu)
-     (unwind-protect
-       (begin body ...)
-       (mutex-unlock! __mu)))))
+   (with-owned-mutex-wait mu body ...)))
 
 (defstruct post-bandwidth-live-bridge
   ((mu                        : :t)

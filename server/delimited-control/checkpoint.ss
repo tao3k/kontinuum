@@ -18,6 +18,7 @@
 ;;;        for `remaining-tokens` with `active_big <= 1`, and enforces `REQ-IDWR-32`.
 
 (import :std/control
+        :std/sync/atomic
         (only-in :clan/poo/object .def .o .@)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops +fnv32-offset+ fnv32-mix-u8)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
@@ -62,18 +63,13 @@
       h
       (lp (cdr xs) (%fnv1a-u32 h (car xs))))))
 
-(def %ck-tmp-mu (make-mutex 'kont-continuation-ckpt-tmp))
-(def %ck-tmp-seq 0)
+(def %ck-tmp-seq (make-atomic-fxbox 0))
 
 (def (continuation-checkpoint-save! path slot cursor-tok target-toks pre-toks
                                     pre-ple remaining-toks prompt-seed)
   (let* ((fields (list 1 slot cursor-tok target-toks pre-toks pre-ple remaining-toks prompt-seed))
          (seal (continuation-cut-fnv1a-seal fields))
-         (seq  (begin (mutex-lock! %ck-tmp-mu)
-                      (let ((n (+ %ck-tmp-seq 1)))
-                        (set! %ck-tmp-seq n)
-                        (mutex-unlock! %ck-tmp-mu)
-                        n)))
+         (seq  (fx+ 1 (atomic-fxbox+/fetch! %ck-tmp-seq 1 (memory-order acquire-release))))
          (tmp (string-append path ".ck." (number->string (##os-getpid)) "." (number->string seq) ".tmp"))
          (rec (list 'kont-idwr-continuation-cut-v1 fields seal))
          (ok? #f))

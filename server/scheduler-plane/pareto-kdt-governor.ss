@@ -17,6 +17,7 @@
 
 (import :std/sync/atomic
         :std/sync/completion
+        :std/sync/mutex-guard
         :std/actor
         :tao3k/kontinuum/server/continuation-plane/effect-handlers)
 
@@ -86,14 +87,6 @@
    governor-peer)            ;; Peer | #f
   final: #t)
 
-(defrules %with-kdt-lock ()
-  ((_ tbl body ...)
-   (let ((%mu (pareto-kdt-table-mu tbl)))
-     (mutex-lock! %mu)
-     (unwind-protect
-       (begin body ...)
-       (mutex-unlock! %mu)))))
-
 (def (create-pareto-kdt-table (backend : :string) (init-segments : :vector)
                               (require-audit? : :boolean := #t)) => pareto-kdt-table
   (let* ((n (vector-length init-segments))
@@ -141,7 +134,7 @@
         (atomic-fxbox-fetch-add! *pkdt-rejected* 1 (memory-order relaxed))
         #f)
       (let-values (((admitted? new-gen)
-                    (%with-kdt-lock tbl
+                    (with-owned-mutex-wait (pareto-kdt-table-mu tbl)
                       (let* ((box (pareto-kdt-table-gen-word-box tbl))
                              (w   (atomic-fxbox-ref box (memory-order acquire)))
                              (req-audit? (fx= (kdt-word-custody w) 1))
@@ -173,7 +166,7 @@
         admitted?))))
 
 (def (pareto-kdt-switch-custody! (tbl : pareto-kdt-table) (require-audit? : :boolean)) => :boolean
-  (%with-kdt-lock tbl
+  (with-owned-mutex-wait (pareto-kdt-table-mu tbl)
     (let* ((segs (pareto-kdt-table-segments tbl))
            (n    (vector-length segs))
            ;; Upgrading back to Audit0ULP is allowed ONLY if all active segments are 0-ULP!
@@ -187,16 +180,10 @@
         #f
         (fx>= (%cas-advance-gen! (pareto-kdt-table-gen-word-box tbl) (if require-audit? 1 0)) 0)))))
 
-(def %pkdt-atomic-seq-mu (make-mutex 'pkdt-atomic-write-seq))
-(def %pkdt-atomic-seq 0)
+(def %pkdt-atomic-seq (make-atomic-fxbox 0))
 
 (def (%pkdt-write-atomic-form! (path : :string) form) => :void
-  (let* ((seq (begin
-                (mutex-lock! %pkdt-atomic-seq-mu)
-                (try
-                  (set! %pkdt-atomic-seq (fx+ %pkdt-atomic-seq 1))
-                  %pkdt-atomic-seq
-                  (finally (mutex-unlock! %pkdt-atomic-seq-mu)))))
+  (let* ((seq (fx+ 1 (atomic-fxbox+/fetch! %pkdt-atomic-seq 1 (memory-order acquire-release))))
          (tmp (string-append path ".pkdt." (number->string (##os-getpid)) "."
                              (number->string seq) ".tmp"))
          (renamed? #f))

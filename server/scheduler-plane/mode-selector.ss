@@ -18,6 +18,7 @@
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/sync/atomic
+        :std/sync/mutex-guard
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/profiles/inference/spec-profile
         :tao3k/kontinuum/server/http-plane/http-json
@@ -95,29 +96,29 @@
 
 (def (get-req-mode-state! (rid : :string))
   => req-mode-state
-  (let ((st (hash-get *req-mode-tbl* rid)))
-    (if st
-      st
-      (let ((fresh (make-req-mode-state 1600 2100 720 0 0 0)))
-        (hash-put! *req-mode-tbl* rid fresh)
-        fresh))))
+  (with-owned-mutex-wait *mode-mu*
+    (let ((st (hash-get *req-mode-tbl* rid)))
+      (if st
+        st
+        (let ((fresh (make-req-mode-state 1600 2100 720 0 0 0)))
+          (hash-put! *req-mode-tbl* rid fresh)
+          fresh)))))
 
 (def (cleanup-req-mode-state! (rid : :string))
   => :void
-  (mutex-lock! *mode-mu*)
-  (hash-remove! *req-mode-tbl* rid)
-  (mutex-unlock! *mode-mu*))
+  (with-owned-mutex-wait *mode-mu*
+    (hash-remove! *req-mode-tbl* rid))
+  (void))
 
 (def (reset-mode-selector-stats!)
   => :void
-  (mutex-lock! *mode-mu*)
-  (set! *last-wave-mode* 'm0)
-  (set! *last-wave-r* 0)
-  (set! *hold-rem* 0)
-  (set! *sel-us-total* 0.0)
-  (set! *req-mode-tbl* (make-hash-table))
-  (reset-hw-calibration-stats!)
-  (mutex-unlock! *mode-mu*)
+  (with-owned-mutex-wait *mode-mu*
+    (set! *last-wave-mode* 'm0)
+    (set! *last-wave-r* 0)
+    (set! *hold-rem* 0)
+    (set! *sel-us-total* 0.0)
+    (set! *req-mode-tbl* (make-hash-table))
+    (reset-hw-calibration-stats!))
   (atomic-fxbox-set! *sel-calls* 0 (memory-order release))
   (atomic-fxbox-set! *sel-switches* 0 (memory-order release))
   (atomic-fxbox-set! *sel-waves-m0* 0 (memory-order release))

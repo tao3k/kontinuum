@@ -11,6 +11,7 @@
         :std/os/device
         :std/sync/atomic
         :std/sync/completion
+        :std/sync/mutex-guard
         :std/time/timeout
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/server/http-plane/http-json
@@ -358,11 +359,10 @@
   (using (s st :- server-state)
     (when (pair? sids)
       (let ((done (make-completion 'kont-reclaim-done)))
-        (mutex-lock! s.q-mutex)
-        (set! s.pending-session-releases (append s.pending-session-releases sids))
-        (set! s.pending-release-waiters (cons done s.pending-release-waiters))
-        (atomic-fxbox-set! s.sweep-needed? 1 (memory-order release))
-        (condition-variable-broadcast! s.q-cv)
-        (mutex-unlock! s.q-mutex)
+        (with-owned-mutex-wait s.q-mutex
+          (set! s.pending-session-releases (append s.pending-session-releases sids))
+          (set! s.pending-release-waiters (cons done s.pending-release-waiters))
+          (atomic-fxbox-set! s.sweep-needed? 1 (memory-order release))
+          (%cv-broadcast! s.q-cv))
         (completion-wait! done)
         (void)))))
