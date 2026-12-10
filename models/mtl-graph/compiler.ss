@@ -718,7 +718,7 @@
                    (n-kv    (if (< l (u64vector-length kv-pat))
                               (u64vector-ref kv-pat l)
                               (if swa-mode? (if is-swa? 8 2) n-kv-def)))
-                   (kv-ring (if is-swa? (+ swa-win 512) 0)) ;; anti-aliasing slack >= B_max=512
+                   (kv-ring (if is-swa? (+ swa-win 1024) 0)) ;; anti-aliasing slack >= B_max=1024
                    (kv-cap  (if is-swa? kv-ring max-seq-len))
                    (q-dim   (* n-q hd))
                    (kv-dim  (* n-kv hd))

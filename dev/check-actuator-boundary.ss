@@ -275,6 +275,7 @@
           "kernel/tile-pipeline/graph-ast/sxhalf-quant-tiles.ss"
           "kernel/tile-pipeline/graph-ast/coal-amx-tiles.ss"
           "kernel/tile-pipeline/graph-ast/compact-amx-tiles.ss"
+          "kernel/tile-pipeline/graph-ast/paired-k-dequant-helpers.ss"
           "kernel/tile-pipeline/graph-ast/paired-k-amx-tiles.ss"
           "kernel/tile-pipeline/graph-ast/epistemic-super-attn-tiles.ss"
           "kernel/tile-pipeline/graph-ast/oopp-pyramid-conv-tiles.ss"

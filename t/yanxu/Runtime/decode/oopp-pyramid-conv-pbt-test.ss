@@ -32,7 +32,7 @@
           (lambda (L)
             (check (> (length (emit-paired-k-amx-tiles-ast L)) 10) => #t)
             (check (= (length (emit-epistemic-super-attn-tiles-ast L)) 6) => #t)
-            (check (= (length (emit-oopp-pyramid-conv-tiles-ast L)) 8) => #t))
+            (check (= (length (emit-oopp-pyramid-conv-tiles-ast L)) 9) => #t))
           backends)))
 
     (test-case "paired-K AMX dispatch obeys K%64 guard and audit/epistemic split"
@@ -54,15 +54,19 @@
         (check (car d128) => "mg_epistemic_super32_attn_d128_b")
         (check (car d256) => "mg_epistemic_super32_attn_d256_b")
         (check (car d512) => "mg_epistemic_super32_attn_d512_b")
+        (check (cadr d128) => 32)
+        (check (cadr d256) => 32)
         (check (cadr d512) => 16)))
 
-    (test-case "protected spine mask unconditionally pins attention sinks and local tail"
+    (test-case "protected spine mask unconditionally pins attention sinks, local tail, and wave-end 4"
       (let ((toks (make-s32vector 512 7)))
-        ;; Wave 0 of 4096: sinks [0..63] pinned, tail = 0
+        ;; Wave 0 of 4096 (bulk wave): sinks [0..63] + wave-end Super32 block [480..511] pinned
         (let-values (((sp ns nt nsp) (build-wave-protected-spine-mask! toks 0 512 4096 #f)))
           (check ns => 64)
-          (check nt => 0)
+          (check nt => 32)
           (do ((i 0 (+ i 1))) ((= i 64))
+            (check (u32vector-ref sp i) => 1))
+          (do ((i 480 (+ i 1))) ((= i 512))
             (check (u32vector-ref sp i) => 1)))
         ;; Final wave [3584..4095] of 4096: last 256 tokens pinned
         (let-values (((sp ns nt nsp) (build-wave-protected-spine-mask! toks 3584 512 4096 #f)))
@@ -72,32 +76,33 @@
             (check (u32vector-ref sp i) => 1)))))
 
     (test-case "OOPP wave planner monotonicity, floor preservation, and audit-exact flat lock"
-      (let* ((meta-py  (mk-mock-meta 'pyramid-moe 30 2816))
-             (meta-ffn (mk-mock-meta 'ffn-conv    32 2560))
-             (pl-aud   (plan-oopp-wave meta-py 512 64 0 64 #t))
-             (pl-py    (plan-oopp-wave meta-py 512 64 0 64 #f))
-             (pl-ffn   (plan-oopp-wave meta-ffn 512 0 256 0 #f)))
+      (let* ((meta-py  (mk-mock-meta 'pyramid-moe      30 2816))
+             (meta-gdn (mk-mock-meta 'pyramid-gdn-attn 32 2560))
+             (pl-aud   (plan-oopp-wave meta-py  1024 64 4 64 #t))
+             (pl-py    (plan-oopp-wave meta-py  1024 64 4 64 #f))
+             (pl-gdn   (plan-oopp-wave meta-gdn 1024 0 256 0 #f)))
         ;; Audit-Exact MUST lock flat
         (check (oopp-wave-plan-mode pl-aud) => 'flat)
         (check (oopp-wave-plan-compaction-steps pl-aud) => 0)
         (check (oopp-wave-plan-conv-tau-bits pl-aud) => 0)
-        ;; Pyramid-MoE monotonic non-increasing, warmup immune, floor >= 128
+        ;; Pyramid-MoE monotonic non-increasing, warmup immune, floor >= 256
         (let ((lt (oopp-wave-plan-layer-tokens pl-py))
               (wm (oopp-wave-plan-warmup-layers pl-py))
               (fl (oopp-wave-plan-protected-floor pl-py)))
-          (check (>= fl 128) => #t)
+          (check (>= fl 256) => #t)
           (do ((l 0 (+ l 1))) ((= l wm))
-            (check (vector-ref lt l) => 512))
+            (check (vector-ref lt l) => 1024))
           (do ((l 1 (+ l 1))) ((= l 30))
             (check (<= (vector-ref lt l) (vector-ref lt (- l 1))) => #t)
             (check (>= (vector-ref lt l) fl) => #t))
-          (check (< (vector-ref lt 29) 512) => #t))
-        ;; FFN-Conv preserves 256-token local tail floor
-        (let ((lt (oopp-wave-plan-layer-tokens pl-ffn)))
-          (check (>= (vector-ref lt 31) 256) => #t))))
+          (check (< (vector-ref lt 29) 1024) => #t))
+        ;; Pyramid-GDN-Attn preserves 256-token local tail floor and compacts deep layers
+        (let ((lt (oopp-wave-plan-layer-tokens pl-gdn)))
+          (check (>= (vector-ref lt 31) 256) => #t)
+          (check (< (vector-ref lt 31) 1024) => #t))))
 
-    (test-case "mega-wave prefill chunk planner supports B=512 while preserving default 64"
+    (test-case "mega-wave prefill chunk planner supports B=1024 while preserving default 64"
       (check (plan-optimal-prefill-chunks 511 512) => '(511))
-      (check (plan-optimal-prefill-chunks 4096 512) => '(512 512 512 512 512 512 512 512))
+      (check (plan-optimal-prefill-chunks 4096 1024) => '(1024 1024 1024 1024))
       (check (apply + (plan-optimal-prefill-chunks 137)) => 137)
       (check (apply max (plan-optimal-prefill-chunks 137)) => 64))))

@@ -36,6 +36,12 @@
 (def +gpu-op-meta-u32s+ 40)
 (def DispatchPolicy. DefaultDispatchPolicy.)
 
+(def (%env-bps name def-v)
+  (let ((v (string->number (getenv name (number->string def-v)))))
+    (if (and (fixnum? v) (fx>= v 0) (fx<= v 10000)) v def-v)))
+(def *ffn-sparse-bps* (%env-bps "KONT_FFN_SPARSE_BPS" 0))
+(def *moe-dn-mass-bps* (%env-bps "KONT_MOE_DN_MASS_BPS" 0))
+
 (defstruct graph-tape-encoder
   (n-ops op-cache read-op-fn resolve-pso-fn submit-tape-fn wave-state-fn
    pso-cache tape-u8 tape-cap tape-len tape-cache patch-col
@@ -45,7 +51,7 @@
    last-E last-k last-tw-buf gdn-idx ws4
    shortlist-buf-id shortlist-len runtime-bufs-fn ffn-pruner
    moe-rho-buf-id moe-router-seen moe-verify-count moe-confine-buf-id moe-confine-seen
-   oopp-kv-pos-fn oopp-compacted-fn oopp-attn-lidx-fn)
+   oopp-kv-pos-fn oopp-compacted-fn oopp-attn-lidx-fn last-glu-out-buf last-glu-n)
   transparent: #t
   id: tao3k/kontinuum#graph-tape-encoder)
 
@@ -63,7 +69,7 @@
       (make-hash-table) (create-tape-patch-collector) policy psnap
       lst tst p-anc (object-state-revision lst) (object-state-revision tst) p-rev
       0 0 0 0 256 8 #xFFFFFFFF 0 (make-u32vector 4 0) -1 0 runtime-bufs-fn #f -1 0 0 -1 0
-      #f #f #f)))
+      #f #f #f -1 0)))
 
 (def (%sync-poo-caches! (enc : graph-tape-encoder))
   (let* ((lrev (object-state-revision (graph-tape-encoder-lib-state enc)))
@@ -123,40 +129,32 @@
 (def (graph-tape-clear-moe-verify-count! (enc : graph-tape-encoder))
   (set! (graph-tape-encoder-moe-verify-count enc) 0) (set! (graph-tape-encoder-moe-confine-buf-id enc) -1))
 (def (graph-tape-set-oopp-kv-hooks! (enc : graph-tape-encoder) kv-pos-fn compacted-fn attn-lidx-fn)
-  (set! (graph-tape-encoder-oopp-kv-pos-fn enc) kv-pos-fn)
-  (set! (graph-tape-encoder-oopp-compacted-fn enc) compacted-fn)
+  (set! (graph-tape-encoder-oopp-kv-pos-fn enc) kv-pos-fn) (set! (graph-tape-encoder-oopp-compacted-fn enc) compacted-fn)
   (set! (graph-tape-encoder-oopp-attn-lidx-fn enc) attn-lidx-fn))
 (def (graph-tape-reset-wave-cursor! (enc : graph-tape-encoder))
   (set! (graph-tape-encoder-last-E enc) 256) (set! (graph-tape-encoder-last-k enc) 8)
   (set! (graph-tape-encoder-last-tw-buf enc) #xFFFFFFFF) (set! (graph-tape-encoder-gdn-idx enc) 0)
-  (set! (graph-tape-encoder-moe-router-seen enc) 0) (set! (graph-tape-encoder-moe-confine-seen enc) 0))
+  (set! (graph-tape-encoder-moe-router-seen enc) 0) (set! (graph-tape-encoder-moe-confine-seen enc) 0)
+  (set! (graph-tape-encoder-last-glu-out-buf enc) -1))
 
 (def (%put-u32! (u : :u8vector) (off : :fixnum) v) (u8-put-u32-le! u off v))
-
 (def (%ensure-tape-slot! (enc : graph-tape-encoder))
   (let ((len (graph-tape-encoder-tape-len enc)) (cap (graph-tape-encoder-tape-cap enc)))
     (when (fx>= len cap)
-      (let* ((ncap (fx* cap 2))
-             (nu   (make-u8vector (fx* ncap +gpu-disp-bytes+) 0))
-             (old  (graph-tape-encoder-tape-u8 enc)))
-        (subu8vector-move! old 0 (fx* len +gpu-disp-bytes+) nu 0)
-        (set! (graph-tape-encoder-tape-u8 enc) nu)
-        (set! (graph-tape-encoder-tape-cap enc) ncap)))
+      (let* ((ncap (fx* cap 2)) (nu (make-u8vector (fx* ncap +gpu-disp-bytes+) 0)))
+        (subu8vector-move! (graph-tape-encoder-tape-u8 enc) 0 (fx* len +gpu-disp-bytes+) nu 0)
+        (set! (graph-tape-encoder-tape-u8 enc) nu) (set! (graph-tape-encoder-tape-cap enc) ncap)))
     (let* ((u (graph-tape-encoder-tape-u8 enc)) (base (fxarithmetic-shift-left len 8)))
       (set! (graph-tape-encoder-tape-len enc) (fx+ len 1))
-      (do ((i 0 (fx+ i 1))) ((fx= i +gpu-disp-bytes+)) (u8vector-set! u (fx+ base i) 0))
-      base)))
+      (do ((i 0 (fx+ i 1))) ((fx= i +gpu-disp-bytes+)) (u8vector-set! u (fx+ base i) 0)) base)))
 
 (def (%h-scratch bid) (if (and (integer? bid) (>= bid 0) (< bid #x0FFFFFFF)) (bitwise-ior +gpu-buf-scratch+ bid) +gpu-buf-none+))
 (def (%h-weight wid)  (if (and (integer? wid) (>= wid 0) (< wid #x0FFFFFFF)) (bitwise-ior +gpu-buf-weight+ wid) +gpu-buf-none+))
 (def (%rt-bufs enc) (let ((fn (graph-tape-encoder-runtime-bufs-fn enc))) (and fn (fn))))
-(def (%rt-slot enc idx)
-  (let ((rb (%rt-bufs enc)))
-    (if (and rb (< idx (vector-length rb))) (%h-scratch (vector-ref rb idx)) +gpu-buf-none+)))
+(def (%rt-slot enc idx) (let ((rb (%rt-bufs enc))) (if (and rb (< idx (vector-length rb))) (%h-scratch (vector-ref rb idx)) +gpu-buf-none+)))
 (def (%rt-vec-slot enc vidx idx)
   (let ((rb (%rt-bufs enc)))
-    (if rb (let ((v (vector-ref rb vidx))) (if (and (vector? v) (< idx (vector-length v))) (%h-scratch (vector-ref v idx)) +gpu-buf-none+))
-      +gpu-buf-none+)))
+    (if rb (let ((v (vector-ref rb vidx))) (if (and (vector? v) (< idx (vector-length v))) (%h-scratch (vector-ref v idx)) +gpu-buf-none+)) +gpu-buf-none+)))
 
 (def (%emit-rec! (enc : graph-tape-encoder) kind pso gx gy gz bx by bz bufs imms (indir-buf 0) (indir-off 0))
   (let ((base (%ensure-tape-slot! enc)) (u (graph-tape-encoder-tape-u8 enc)))
@@ -188,37 +186,24 @@
 (def (%emit-blit! enc src-h dst-h nbytes)
   (when (> nbytes 0) (%emit-rec! enc +gpu-disp-blit-copy+ 0 nbytes 0 0 0 0 0 (list (list 0 src-h 0) (list 1 dst-h 0)) '())))
 
-;; Declarative parametric dispatch emitters: emit 256B record and register exact patch sites.
 (def (%emit-btg! enc col pso gx gy bx bufs imms imm-off (gy-div 0) (mult 1))
   (let ((base (%emit-tg! enc pso gx gy 1 bx 1 1 bufs imms)))
-    (cond
-      ((fx> gy-div 0) (tape-patch-record-batch-ceil-div! col (fx+ base 12) mult gy-div))
-      ((fx= gy-div -1) (tape-patch-record-batch-mul! col (fx+ base 12) mult)))
-    (when (fx> imm-off 0) (tape-patch-record-batch-mul! col (fx+ base imm-off) mult))
-    base))
-
+    (cond ((fx> gy-div 0) (tape-patch-record-batch-ceil-div! col (fx+ base 12) mult gy-div))
+          ((fx= gy-div -1) (tape-patch-record-batch-mul! col (fx+ base 12) mult)))
+    (when (fx> imm-off 0) (tape-patch-record-batch-mul! col (fx+ base imm-off) mult)) base))
 (def (%emit-gxb-tg! enc col pso gx bx bufs imms)
-  (let ((base (%emit-tg! enc pso gx 1 1 bx 1 1 bufs imms)))
-    (tape-patch-record-batch-mul! col (fx+ base 8) 1)
-    base))
-
+  (let ((base (%emit-tg! enc pso gx 1 1 bx 1 1 bufs imms))) (tape-patch-record-batch-mul! col (fx+ base 8) 1) base))
 (def (%emit-blit-batch! enc col src-h dst-h B stride)
   (let ((nb (fx* B stride)))
     (when (fx> nb 0)
-      (let ((base (%emit-rec! enc +gpu-disp-blit-copy+ 0 nb 0 0 0 0 0
-                              (list (list 0 src-h 0) (list 1 dst-h 0)) '())))
-        (tape-patch-record-batch-mul! col (fx+ base 8) stride)))))
-
+      (tape-patch-record-batch-mul! col (fx+ (%emit-rec! enc +gpu-disp-blit-copy+ 0 nb 0 0 0 0 0 (list (list 0 src-h 0) (list 1 dst-h 0)) '()) 8) stride))))
 (def (%emit-snap-rec! enc gdn-readonly?)
   (let ((rb (%rt-bufs enc)))
     (when rb
-      (for-each
-        (lambda (entry)
-          (unless (and gdn-readonly? (vector-ref entry 2))
-            (%emit-rec! enc +gpu-disp-blit-copy+ 0 0 0 0 0 0 0
-                        (list (list 0 (%h-scratch (vector-ref entry 0)) 0)
-                              (list 1 (%h-scratch (vector-ref entry 1)) 0)) '())))
-        (vector-ref rb 7)))))
+      (for-each (lambda (e)
+                  (unless (and gdn-readonly? (vector-ref e 2))
+                    (%emit-rec! enc +gpu-disp-blit-copy+ 0 0 0 0 0 0 0 (list (list 0 (%h-scratch (vector-ref e 0)) 0) (list 1 (%h-scratch (vector-ref e 1)) 0)) '())))
+                (vector-ref rb 7)))))
 
 (def (%get-op (enc : graph-tape-encoder) (i : :fixnum))
   (let ((c (graph-tape-encoder-op-cache enc)))
@@ -259,75 +244,63 @@
          (u0 (u32vector-ref op 25)) (u1 (u32vector-ref op 26)) (u2 (u32vector-ref op 27))
          (u3 (u32vector-ref op 28)) (u4 (u32vector-ref op 29)) (u5 (u32vector-ref op 30)) (u6 (u32vector-ref op 31))
          (f0 (u32vector-ref op 33)) (f1 (u32vector-ref op 34)) (s0 (u32vector-ref op 37))
-         (mv4-max (dispatch-policy-snapshot-mv4-max ps))
-         (mv8-max (dispatch-policy-snapshot-mv8-max ps))
-         (wb-mode (dispatch-policy-snapshot-wide-batch-mode ps))
-         (lm-mode (dispatch-policy-snapshot-lm-wide-mode ps))
-         (spec?   (dispatch-policy-snapshot-use-spec-quant? ps))
-         (sxh?    (dispatch-policy-snapshot-use-sxhalf? ps)))
+         (mv4-max (dispatch-policy-snapshot-mv4-max ps)) (mv8-max (dispatch-policy-snapshot-mv8-max ps))
+         (wb-mode (dispatch-policy-snapshot-wide-batch-mode ps)) (lm-mode (dispatch-policy-snapshot-lm-wide-mode ps))
+         (spec? (dispatch-policy-snapshot-use-spec-quant? ps)) (sxh? (dispatch-policy-snapshot-use-sxhalf? ps)))
     (case kind
       ((0) ;; EMBED
        (let* ((H u0) (ns (if (> u1 0) u1 1)) (tt (if (%has-w? w0) t0 0))
               (base (%emit-th! enc (%pso enc 1 "mg_embed_gather_b") H B 1 256 1 1
-                               `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,(%rt-slot enc 0)))
-                               `((3 ,B) (4 ,H) (5 ,tt) (6 ,ns) (7 ,f0)))))
-         (tape-patch-record-batch-mul! col (fx+ base 12) 1)
-         (tape-patch-record-batch-mul! col (fx+ base 176) 1)))
+                               `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,(%rt-slot enc 0))) `((3 ,B) (4 ,H) (5 ,tt) (6 ,ns) (7 ,f0)))))
+         (tape-patch-record-batch-mul! col (fx+ base 12) 1) (tape-patch-record-batch-mul! col (fx+ base 176) 1)))
       ((1) ;; RMSNORM
-       (%emit-gxb-tg! enc col (%pso enc 1 "mg_rmsnorm_b") B 256
-                      `((0 ,(%h-scratch b0)) (1 ,(%h-weight w0)) (2 ,(%h-scratch b1)))
+       (%emit-gxb-tg! enc col (%pso enc 1 "mg_rmsnorm_b") B 256 `((0 ,(%h-scratch b0)) (1 ,(%h-weight w0)) (2 ,(%h-scratch b1)))
                       `((3 ,u0) (4 ,f0) (5 ,(if (%has-w? w0) 1 0)))))
       ((2) ;; RMSNORM_ADD
-       (%emit-gxb-tg! enc col (%pso enc 1 "mg_rmsnorm_add_b") B 256
-                      `((0 ,(%h-scratch b0)) (1 ,(%h-weight w0)) (2 ,(%h-scratch b1)))
-                      `((3 ,u0) (4 ,f0))))
+       (%emit-gxb-tg! enc col (%pso enc 1 "mg_rmsnorm_add_b") B 256 `((0 ,(%h-scratch b0)) (1 ,(%h-weight w0)) (2 ,(%h-scratch b1))) `((3 ,u0) (4 ,f0))))
       ((3) ;; MERGE_NORM_SCALE
        (%emit-gxb-tg! enc col (%pso enc 1 "mg_merge_norm_scale_b") B 256
-                      `((0 ,(%h-scratch b0)) (1 ,(%h-scratch b1))
-                        (2 ,(%h-weight w0)) (3 ,(%h-weight w1)) (4 ,(%h-scratch b2)))
+                      `((0 ,(%h-scratch b0)) (1 ,(%h-scratch b1)) (2 ,(%h-weight w0)) (3 ,(%h-weight w1)) (4 ,(%h-scratch b2)))
                       `((5 ,u0) (6 ,f0) (7 ,(if (%has-w? w1) 1 0)))))
       ((21) ;; RESIDUAL_ADD
-       (let ((base (%emit-th! enc (%pso enc 0 "mg_residual_add") (* u0 B) 1 1 256 1 1
-                              `((0 ,(%h-scratch b0)) (1 ,(%h-scratch b1)))
-                              `((2 ,(* u0 B)) (3 ,f0)))))
-         (tape-patch-record-batch-mul! col (fx+ base 8) u0)
-         (tape-patch-record-batch-mul! col (fx+ base 176) u0)))
+       (let ((base (%emit-th! enc (%pso enc 0 "mg_residual_add") (* u0 B) 1 1 256 1 1 `((0 ,(%h-scratch b0)) (1 ,(%h-scratch b1))) `((2 ,(* u0 B)) (3 ,f0)))))
+         (tape-patch-record-batch-mul! col (fx+ base 8) u0) (tape-patch-record-batch-mul! col (fx+ base 176) u0)))
       ((22) ;; BROADCAST_CONCAT
-       (let ((H u0) (ns (if (> u1 0) u1 1)) (ord u2)
-             (bufs `((0 ,(%h-scratch b0)) (1 ,(%h-scratch b1)) (2 ,(%h-scratch b2)))))
+       (let ((H u0) (ns (if (> u1 0) u1 1)) (ord u2) (bufs `((0 ,(%h-scratch b0)) (1 ,(%h-scratch b1)) (2 ,(%h-scratch b2)))))
          (cond
            ((= ord 2)
-            (let ((base (%emit-btg! enc col (%pso enc 1 "mg_pair_concat_b") (%ceil-div (* B (+ u0 u1)) 128) 1 128
-                                    bufs `((3 ,u0) (4 ,u1) (5 ,B)) 184)))
+            (let ((base (%emit-btg! enc col (%pso enc 1 "mg_pair_concat_b") (%ceil-div (* B (+ u0 u1)) 128) 1 128 bufs `((3 ,u0) (4 ,u1) (5 ,B)) 184)))
               (tape-patch-record-batch-ceil-div! col (fx+ base 8) (+ u0 u1) 128)))
            ((and (> B 1) (%pso enc 1 "mg_broadcast_concat_b"))
             => (lambda (pid)
-                 (let ((base (%emit-btg! enc col pid (%ceil-div (* B ns 2 H) 128) 1 128
-                                         bufs `((3 ,H) (4 ,ns) (5 ,ord) (6 ,B)) 188)))
+                 (let ((base (%emit-btg! enc col pid (%ceil-div (* B ns 2 H) 128) 1 128 bufs `((3 ,H) (4 ,ns) (5 ,ord) (6 ,B)) 188)))
                    (tape-patch-record-batch-ceil-div! col (fx+ base 8) (* ns 2 H) 128))))
-           (else
-            (%emit-th! enc (%pso enc 0 "mg_broadcast_concat") (* ns 2 H) 1 1 256 1 1
-                       bufs `((3 ,H) (4 ,ns) (5 ,ord)))))))
+           (else (%emit-th! enc (%pso enc 0 "mg_broadcast_concat") (* ns 2 H) 1 1 256 1 1 bufs `((3 ,H) (4 ,ns) (5 ,ord)))))))
       ((4) ;; LINEAR
        (let* ((N u0) (K u1) (add-y u2) (mult (if (> u3 0) u3 1)) (eff-B (* B mult))
               (tt (if (%has-w? w0) t0 0)) (rpt (if (memv tt '(2 8 12 13 14)) 16 4))
               (bufs `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,(%h-scratch b1))))
               (imms `((3 ,N) (4 ,K) (5 ,eff-B) (6 ,add-y) (7 ,tt)))
               (sp   (and spec? (not (and (> eff-B mv4-max) (eq? wb-mode 'amx))) (spec-qmm-plan tt eff-B sxh? N K)))
-              (sp-p (and sp (%pso enc 1 (plan-name sp)))))
+              (sp-p (and sp (%pso enc 1 (plan-name sp))))
+              (pk16? (and sp-p (string-prefix? "mg_qmm_pk_m64_f16_" (plan-name sp))))
+              (ffn-dn? (and pk16? (fx= b0 (graph-tape-encoder-last-glu-out-buf enc))
+                            (fx= K (graph-tape-encoder-last-glu-n enc))
+                            (not (prefill-audit-exact?)) (fx> *ffn-sparse-bps* 0))))
+         (set! (graph-tape-encoder-last-glu-out-buf enc) -1)
          (when (and (> mult 1) (not (dyadic-class? mult))) (tape-patch-collector-mark-non-dyadic! col))
          (cond
            (sp-p
             (%emit-btg! enc col sp-p (%ceil-div N (plan-rpt sp)) (plan-gy sp) (plan-tg sp)
-                        bufs `((3 ,N) (4 ,K) (5 ,eff-B) (6 ,add-y)) 184 (plan-tm sp) mult))
+                        (if pk16? (append bufs `((7 ,(%rt-slot enc 8) 32768))) bufs)
+                        (if pk16? `((3 ,N) (4 ,K) (5 ,eff-B) (6 ,add-y) (8 ,(if ffn-dn? *ffn-sparse-bps* 0)))
+                          `((3 ,N) (4 ,K) (5 ,eff-B) (6 ,add-y)))
+                        184 (plan-tm sp) mult))
            ((and (= tt 0) (> eff-B 1) (<= N 64) (%pso enc 1 "mg_qmm_f32_narrow_b"))
-            => (lambda (pid)
-                 (%emit-btg! enc col pid (%ceil-div N 4) (%ceil-div eff-B 4) 128
-                             bufs `((3 ,N) (4 ,K) (5 ,eff-B) (6 ,add-y)) 184 4 mult)))
+            => (lambda (pid) (%emit-btg! enc col pid (%ceil-div N 4) (%ceil-div eff-B 4) 128 bufs `((3 ,N) (4 ,K) (5 ,eff-B) (6 ,add-y)) 184 4 mult)))
            ((and (= tt 0) (= eff-B 1) (<= N 128) (%pso enc 1 "mg_gemv_f32_fast"))
             => (lambda (pid) (%emit-tg! enc pid N 1 1 128 1 1 bufs `((3 ,N) (4 ,K) (5 ,add-y)))))
-           ((= eff-B 1)
-            (%emit-tg! enc (%pso enc 0 (spec-gemv-b1-name tt)) (%ceil-div N rpt) 1 1 128 1 1 bufs `((3 ,N) (4 ,K) (5 ,add-y))))
+           ((= eff-B 1) (%emit-tg! enc (%pso enc 0 (spec-gemv-b1-name tt)) (%ceil-div N rpt) 1 1 128 1 1 bufs `((3 ,N) (4 ,K) (5 ,add-y))))
            ((and (<= eff-B mv4-max) (%pso enc 1 "mg_qmm_sb"))
             => (lambda (pid) (%emit-btg! enc col pid (%ceil-div N 16) 1 128 bufs imms 184 0 mult)))
            ((and (eq? wb-mode 'mv8-nr1) (<= eff-B mv8-max) (memv tt '(2 8)) (%pso enc 1 "mg_qmm_mv8_nr1"))
@@ -335,32 +308,37 @@
            ((and (memq wb-mode '(mv4-2d mv8-nr1)) (<= eff-B mv8-max) (%pso enc 1 "mg_qmm_mv4_2d"))
             => (lambda (pid) (%emit-btg! enc col pid (%ceil-div N 16) (%ceil-div eff-B 4) 128 bufs imms 184 4 mult)))
            (else
-            (let* ((bm16? (<= N (dispatch-policy-snapshot-amx-bm16-max-n ps)))
-                   (tm (if bm16? 16 32))
+            (let* ((bm16? (<= N (dispatch-policy-snapshot-amx-bm16-max-n ps))) (tm (if bm16? 16 32))
                    (pid (%pso enc 1 "mg_qmm_amx" (if bm16? 5 0) 1 tt 1 (if bm16? 1 0))))
-              (%emit-btg! enc col pid (%ceil-div N 64) (%ceil-div eff-B tm) 128
-                          bufs `((3 ,N) (4 ,K) (5 ,eff-B) (6 ,add-y)) 184 tm mult))))))
+              (%emit-btg! enc col pid (%ceil-div N 64) (%ceil-div eff-B tm) 128 bufs `((3 ,N) (4 ,K) (5 ,eff-B) (6 ,add-y)) 184 tm mult))))))
       ((5) ;; GLU_LINEAR
        (let* ((N u0) (K u1) (act u2) (tt (if (%has-w? w0) t0 2))
               (bufs `((0 ,(%h-weight w0)) (1 ,(%h-weight w1)) (2 ,(%h-scratch b0)) (3 ,(%h-scratch b1))))
               (imms `((4 ,N) (5 ,K) (6 ,B) (7 ,act) (8 ,tt)))
               (sp   (and spec? (not (and (> B mv4-max) (eq? wb-mode 'amx))) (spec-glu-plan tt B sxh? N K)))
-              (sp-p (and sp (%pso enc 1 (plan-name sp)))))
+              (sp-p (and sp (%pso enc 1 (plan-name sp))))
+              (pk16? (and sp-p (string-prefix? "mg_glu_pk_m64_f16_" (plan-name sp))))
+              (emit-e? (and pk16? (not (prefill-audit-exact?)) (fx> *ffn-sparse-bps* 0) (fx<= B 1024) (fx<= N 16320))))
+         (when emit-e?
+           (let ((zpid (%pso enc 1 "mg_oopp_zero_u32_b")) (nw (fx* (%ceil-div B 64) 256)))
+             (when zpid (%emit-tg! enc zpid (%ceil-div nw 256) 1 1 256 1 1 `((0 ,(%rt-slot enc 8) 32768)) `((1 ,nw)))))
+           (set! (graph-tape-encoder-last-glu-out-buf enc) b1)
+           (set! (graph-tape-encoder-last-glu-n enc) N))
          (cond
            (sp-p (%emit-btg! enc col sp-p (%ceil-div N (plan-rpt sp)) (plan-gy sp) (plan-tg sp)
-                             bufs `((4 ,N) (5 ,K) (6 ,B) (7 ,act)) 184 (plan-tm sp)))
+                             (if pk16? (append bufs `((8 ,(%rt-slot enc 8) 32768))) bufs)
+                             (if pk16? `((4 ,N) (5 ,K) (6 ,B) (7 ,act) (9 ,(if emit-e? 1 0))) `((4 ,N) (5 ,K) (6 ,B) (7 ,act)))
+                             184 (plan-tm sp)))
            ((and (= B 1) (memv tt '(2 8 12 13)))
             (let ((nm (case tt ((8) "mg_glu_q8_0") ((12) "mg_glu_q4_k") ((13) "mg_glu_q5_k") (else "mg_glu_q4_0"))))
               (%emit-tg! enc (%pso enc 0 nm) (%ceil-div N 16) 1 1 128 1 1 bufs `((4 ,N) (5 ,K) (6 ,act)))))
-           ((and (<= B mv4-max) (%pso enc 1 "mg_glu_sb"))
-            => (lambda (pid) (%emit-btg! enc col pid (%ceil-div N 16) 1 128 bufs imms 184)))
+           ((and (<= B mv4-max) (%pso enc 1 "mg_glu_sb")) => (lambda (pid) (%emit-btg! enc col pid (%ceil-div N 16) 1 128 bufs imms 184)))
            ((and (eq? wb-mode 'mv8-nr1) (<= B mv8-max) (memv tt '(2 8)) (%pso enc 1 "mg_glu_mv8_nr1"))
             => (lambda (pid) (%emit-btg! enc col pid (%ceil-div N 4) 1 128 bufs imms 184)))
            ((and (memq wb-mode '(mv4-2d mv8-nr1)) (<= B mv8-max) (%pso enc 1 "mg_glu_mv4_2d"))
             => (lambda (pid) (%emit-btg! enc col pid (%ceil-div N 16) (%ceil-div B 4) 128 bufs imms 184 4)))
-           (else
-            (%emit-btg! enc col (%pso enc 1 "mg_glu_amx" 1 1 tt 0 0) (%ceil-div N 64) (%ceil-div B 16) 128
-                        bufs `((4 ,N) (5 ,K) (6 ,B) (7 ,act)) 184 16)))))
+           (else (%emit-btg! enc col (%pso enc 1 "mg_glu_amx" 1 1 tt 0 0) (%ceil-div N 64) (%ceil-div B 16) 128
+                             bufs `((4 ,N) (5 ,K) (6 ,B) (7 ,act)) 184 16)))))
       ((6) ;; QKV_PREP
        (let* ((rot (if (> u3 0) u3 u2)) (kv-cap u4) (qfl (if oopp-rope? (bitwise-ior u5 32) u5))
               (base (%emit-btg! enc col (%pso enc 1 "mg_qkv_prep_b") (+ u0 u1) B 256
@@ -385,7 +363,7 @@
                                           `((0 ,(%h-scratch b1)) (1 ,s32-b))
                                           `((2 ,u1 ,u2 ,pos0 ,B ,u3 ,u6)) 188 32)))
                      (tape-patch-record-pos! col (fx+ sb0 184))))))
-             (let ((ab0 (%emit-btg! enc col ep-pid u0 (%ceil-div B br) 128
+             (let ((ab0 (%emit-btg! enc col ep-pid u0 (%ceil-div B br) 256
                                     `((0 ,(%h-scratch b0)) (1 ,(%h-scratch b1)) (2 ,(%h-scratch b2))
                                       (3 ,(%h-scratch b3)) (4 ,s32-b) (5 ,epi-b))
                                     `((6 ,u0 ,u1 ,u2 ,u5 ,pos0 ,B ,u3 ,u4 ,f0 ,sb ,lb ,rlo ,rhi ,eflg ,thb ,u6))
@@ -464,7 +442,11 @@
                        `((0 ,(%h-weight w0)) (1 ,(%h-weight w1)) (2 ,(%h-scratch b0)) (3 ,(%h-scratch b1)) (4 ,(%h-scratch b2)))
                        `((5 ,H) (6 ,ff-e) (7 ,act))))
            (else
-            (let ((bkt (%rt-slot enc 2)) (pln (%rt-slot enc 1)) (twb (%h-scratch (graph-tape-encoder-last-tw-buf enc))))
+            (let* ((bkt (%rt-slot enc 2)) (pln (%rt-slot enc 1)) (twb (%h-scratch (graph-tape-encoder-last-tw-buf enc)))
+                   (cm1-nm (and spec? sxh? (not (eq? wb-mode 'amx)) (spec-moe-gu-camx-name split? tt B ff-e H)))
+                   (pk16-gu? (and cm1-nm (string-prefix? "mg_moe_gu_pk_f16_" cm1-nm) (%pso enc 1 cm1-nm)))
+                   (all-amx? (and pk16-gu? (fx>= B 33) (not (prefill-audit-exact?))))
+                   (eb-arg   (if all-amx? (bitwise-ior expert-budget #x80000000) expert-budget)))
               (when conf?
                 (let* ((cpid (%pso enc 1 "mg_moe_confine_lookahead_b"))
                        (cbuf (graph-tape-encoder-moe-confine-buf-id enc))
@@ -475,28 +457,34 @@
                                `((3 ,B) (4 ,eff-k) (5 ,E) (6 ,vc) (7 ,rst))))))
               (%emit-btg! enc col (%pso enc 1 "mg_moe_coalesce_buckets") 1 1 32
                           `((0 ,(%h-scratch b1)) (1 ,bkt) (7 ,twb) (9 ,pln))
-                          `((2 ,B) (3 ,eff-k) (4 ,E) (5 ,ff-e) (6 ,H) (8 ,expert-budget)) 176)
-              (do ((q 0 (fx+ q 1))) ((fx= q max-q))
+                          `((2 ,B) (3 ,eff-k) (4 ,E) (5 ,ff-e) (6 ,H) (8 ,eb-arg)) 176)
+              (when (and all-amx? (fx> *moe-dn-mass-bps* 0))
+                (let ((zpid (%pso enc 1 "mg_oopp_zero_u32_b")))
+                  (when zpid (%emit-tg! enc zpid 64 1 1 256 1 1 `((0 ,(%rt-slot enc 8) 49152)) '((1 16384))))))
+              (do ((q (if all-amx? 1 0) (fx+ q 1))) ((fx= q max-q))
                 (let* ((fast-nm  (and (= q 0) spec? (spec-moe-gu-fast-name split? tt)))
                        (fast-pid (and fast-nm (%pso enc 1 fast-nm)))
-                       (cm-nm    (and (= q 1) spec? sxh? (not (eq? wb-mode 'amx)) (spec-moe-gu-camx-name split? tt B ff-e H)))
+                       (cm-nm    (and (= q 1) cm1-nm))
                        (cm-pid   (and cm-nm (%pso enc 1 cm-nm)))
                        (pk-gu?   (and cm-pid (string-prefix? "mg_moe_gu_pk_" cm-nm)))
+                       (f16-gu?  (and cm-pid (string-prefix? "mg_moe_gu_pk_f16_" cm-nm)))
                        (sx-nm    (and (not cm-pid) (= q 1) spec? sxh? (<= B 8) (not (eq? wb-mode 'amx)) (spec-moe-gu-sx-name split? tt)))
                        (sx-pid   (and sx-nm (%pso enc 1 sx-nm)))
                        (pid (or fast-pid cm-pid sx-pid
                                 (%pso enc 1 (if split?
                                               (if (= q 0) "mg_moe_gu_c1_iq4xs" "mg_moe_gu_amx_iq4xs")
                                               (if (= q 0) "mg_moe_gu_c1_q4_0"  "mg_moe_gu_amx_q4_0")))))
-                       (tg (if (or sx-pid pk-gu?) 256 128))
-                       (ioff (cond ((= q 0) 0) (pk-gu? 48) (else 24))))
+                       (tg (if (or sx-pid pk-gu?) 256 128)) (ioff (cond ((= q 0) 0) (pk-gu? 48) (else 24)))
+                       (em-e (if (and f16-gu? all-amx? (fx> *moe-dn-mass-bps* 0)) 1 0)))
                   (if (not split?)
                     (%emit-indir! enc pid bkt ioff tg 1 1
-                                  `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,bkt) (3 ,(%h-scratch b2)))
-                                  `((4 ,H) (5 ,ff-e) (6 ,eff-k) (7 ,act)))
+                                  (append `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,bkt) (3 ,(%h-scratch b2)))
+                                          (if f16-gu? `((8 ,(%rt-slot enc 8) 49152)) '()))
+                                  (append `((4 ,H) (5 ,ff-e) (6 ,eff-k) (7 ,act)) (if f16-gu? `((9 ,em-e)) '())))
                     (%emit-indir! enc pid bkt ioff tg 1 1
-                                  `((0 ,(%h-weight w0)) (1 ,(%h-weight w1)) (2 ,(%h-scratch b0)) (3 ,bkt) (4 ,(%h-scratch b2)))
-                                  `((5 ,H) (6 ,ff-e) (7 ,eff-k) (8 ,act)))))))))))
+                                  (append `((0 ,(%h-weight w0)) (1 ,(%h-weight w1)) (2 ,(%h-scratch b0)) (3 ,bkt) (4 ,(%h-scratch b2)))
+                                          (if f16-gu? `((9 ,(%rt-slot enc 8) 49152)) '()))
+                                  (append `((5 ,H) (6 ,ff-e) (7 ,eff-k) (8 ,act)) (if f16-gu? `((10 ,em-e)) '())))))))))))
       ((10) ;; MOE_DOWN_ACC
        (let* ((H u0) (ff-e u1) (lk (graph-tape-encoder-last-k enc))
               (eff-k (if (> lk 0) lk u2)) (tt (if (%has-w? w0) t0 2)) (max-q (if (= B 1) 1 2))
@@ -514,24 +502,31 @@
                        `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,(%h-scratch b1)) (3 ,(%h-scratch b2)) (4 ,(%h-scratch b3)))
                        `((5 ,H) (6 ,ff-e) (7 ,eff-k))))
            (else
-            (let ((bkt (%rt-slot enc 2)) (mtmp (%rt-slot enc 3)))
-              (do ((q 0 (fx+ q 1))) ((fx= q max-q))
+            (let* ((bkt (%rt-slot enc 2)) (mtmp (%rt-slot enc 3))
+                   (cm1-nm (and spec? sxh? (not (eq? wb-mode 'amx)) (spec-moe-dn-camx-name tt B H ff-e)))
+                   (f16-dn? (and cm1-nm (string-prefix? "mg_moe_dn_pk_f16_" cm1-nm) (%pso enc 1 cm1-nm)))
+                   (all-amx? (and f16-dn? (fx>= B 33) (not (prefill-audit-exact?)))))
+              (do ((q (if all-amx? 1 0) (fx+ q 1))) ((fx= q max-q))
                 (let* ((fast-nm  (and (= q 0) spec? (spec-moe-dn-fast-name tt)))
                        (fast-pid (and fast-nm (%pso enc 1 fast-nm)))
-                       (cm-nm    (and (= q 1) spec? sxh? (not (eq? wb-mode 'amx)) (spec-moe-dn-camx-name tt B H ff-e)))
+                       (cm-nm    (and (= q 1) cm1-nm))
                        (cm-pid   (and cm-nm (%pso enc 1 cm-nm)))
                        (pk-dn?   (and cm-pid (string-prefix? "mg_moe_dn_pk_" cm-nm)))
+                       (pk16-dn? (and cm-pid (string-prefix? "mg_moe_dn_pk_f16_" cm-nm)))
                        (sx-nm    (and (not cm-pid) (= q 1) spec? sxh? (<= B 8) (not (eq? wb-mode 'amx)) (spec-moe-dn-sx-name tt)))
                        (sx-pid   (and sx-nm (%pso enc 1 sx-nm)))
-                       (pid (or fast-pid cm-pid sx-pid
-                                (%pso enc 1 (if (= q 0) "mg_moe_dn_c1" "mg_moe_dn_amx") (+ 3 q) 1 tt 0 0)))
-                       (tg (if (or sx-pid pk-dn?) 256 128)) (ioff (if (= q 0) 12 36)))
+                       (pid (or fast-pid cm-pid sx-pid (%pso enc 1 (if (= q 0) "mg_moe_dn_c1" "mg_moe_dn_amx") (+ 3 q) 1 tt 0 0)))
+                       (tg (if (or sx-pid pk-dn?) 256 128)) (ioff (if (= q 0) 12 36))
+                       (mbps (if (and pk16-dn? all-amx?) *moe-dn-mass-bps* 0)))
                   (%emit-indir! enc pid bkt ioff tg 1 1
-                                `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,bkt) (3 ,mtmp))
-                                `((4 ,H) (5 ,ff-e) (6 ,eff-k)))))
-              (let ((br (%emit-th! enc (%pso enc 1 "mg_moe_down_reduce") H B 1 256 1 1
-                                   `((0 ,mtmp) (1 ,(%h-scratch b2)) (2 ,(%h-scratch b3)))
-                                   `((3 ,H) (4 ,eff-k) (5 ,B)))))
+                                (append `((0 ,(%h-weight w0)) (1 ,(%h-scratch b0)) (2 ,bkt) (3 ,mtmp))
+                                        (if pk16-dn? `((7 ,(%rt-slot enc 8) 49152)) '()))
+                                (append `((4 ,H) (5 ,ff-e) (6 ,eff-k)) (if pk16-dn? `((8 ,mbps)) '())))))
+              (let* ((red-h? (and f16-dn? (%pso enc 1 "mg_moe_down_reduce_h")))
+                     (br (%emit-th! enc (or red-h? (%pso enc 1 "mg_moe_down_reduce"))
+                                    (if red-h? (%ceil-div H 4) H) B 1 256 1 1
+                                    `((0 ,mtmp) (1 ,(%h-scratch b2)) (2 ,(%h-scratch b3)))
+                                    `((3 ,H) (4 ,eff-k) (5 ,B)))))
                 (tape-patch-record-batch-mul! col (fx+ br 12) 1)
                 (tape-patch-record-batch-mul! col (fx+ br 184) 1)))))))
       ((11) ;; SHEXP_DOWN_ADD
