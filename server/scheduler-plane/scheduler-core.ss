@@ -14,13 +14,14 @@
 ;;; Strictly ZERO `Any` / `:t` types and ZERO custom SMP lock abstractions.
 
 (import :std/sync/atomic
-        (only-in :clan/poo/object .def)
+        (only-in :clan/poo/object .def .call)
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/pipelines/objects
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/residency/post-bandwidth-wave-arbiter
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/epistemic-plane/dag-compiler
         :tao3k/kontinuum/server/epistemic-plane/multi-choice
@@ -36,6 +37,8 @@
         :tao3k/kontinuum/server/scheduler-plane/prefill-coalescer
         :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
+        (only-in :tao3k/kontinuum/server/scheduler-plane/online-profile-tuner
+                 preempt-low-priority-reqs-on-pressure!)
         :tao3k/kontinuum/server/kv-tiering-plane/kv-disk-store
         :tao3k/kontinuum/server/kv-tiering-plane/kv-tiering
         :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
@@ -196,6 +199,22 @@
                               (offload-cold-kv-for-headroom! s wave-need))))
                         (drive-async-prefetches! s active)
                         (atomic-fxbox-set! s.active-reqs n-act (memory-order release))
+                        (let ((handle-wave-deny!
+                               (lambda (deny-reason)
+                                 ;; RT-139: Eliminate legacy busy-spin livelock on breaker/pressure
+                                 ;; denial — proactively shed cold KV to Shadow-DRAM, preempt
+                                 ;; low-priority active requests, latch drain-lock exit, then yield.
+                                 (let* ((arb (default-post-bandwidth-wave-arbiter))
+                                        (rsn (if (symbol? deny-reason) deny-reason 'residency-pressure-critical))
+                                        (vcap (.call arb last-vsync-cap-us)))
+                                   (let-values (((shed-kv? preempt-lvl _force-drain?)
+                                                 (post-bandwidth-arbiter-denial-plan rsn n-act vcap)))
+                                     (.call arb record-breaker-shed!)
+                                     (when shed-kv?
+                                       (offload-cold-kv-for-headroom! s (fxmax 16 n-act)))
+                                     (when (and (fx> preempt-lvl 0) (pair? active) (not (server-shutting-down?)))
+                                       (set! active (preempt-low-priority-reqs-on-pressure! active preempt-lvl)))
+                                     (thread-yield!))))))
                         (if (and all-plain-dec? (fx> n-act 0))
                           ;; Zero-alloc plain-decode lane guarded by single-machine RAII
                           ;; `'primary-gen` wave borrow + VSync desktop smoothness pacer.
@@ -213,7 +232,7 @@
                                 (set! active next-act)
                                 (set! step-gpu-ms dc-ms)
                                 (set! pure-dec-wave? #t)))
-                            (lambda (_deny-reason) (thread-yield!)))
+                            handle-wave-deny!)
                           ;; General continuous-batching lane (prefill, fanout, DFA/contract, spec, MoE, sliced)
                           ;; guarded by RAII `'primary-gen` wave borrow whenever active GPU work exists.
                           (let ((run-general-wave!
@@ -399,8 +418,8 @@
                             (if (fx> n-act 0)
                               (residency-wave-guard-execute!
                                 run-general-wave!
-                                (lambda (_deny-reason) (thread-yield!)))
-                              (run-general-wave!))))
+                                handle-wave-deny!)
+                              (run-general-wave!)))))
                       (when (and (or (pair? active) pure-dec-wave?) (> step-gpu-ms 0.0))
                         (let* ((tot-ms (* (- (now-s) step-t0-s) 1000.0))
                                (host-us (inexact->exact (round (* (max 0.0 (- tot-ms step-gpu-ms step-pf-ms)) 1000.0)))))
@@ -408,12 +427,19 @@
                           (when pure-dec-wave?
                             (scheduler-fastpath-record-decode-host-us! host-us))))
                       (atomic-fxbox-set! s.active-reqs (length active) (memory-order release))
-                      (post-bandwidth-scheduler-tick!
-                        (default-post-bandwidth-live-bridge) step-gpu-ms (length active) (length s.pending-reqs))
-                      (vsync-pre-wave-begin-frame!
-                        (default-vsync-pre-wave-guard)
-                        (if (or (pair? active) (pair? s.pending-reqs)) 1 0)
-                        (if (> step-gpu-ms 3.0) 1 0))
+                      (let* ((arb     (default-post-bandwidth-wave-arbiter))
+                             (rwg-bud (residency-wave-guard-snapshot-budget))
+                             (vcap-us (residency-wave-budget-vsync-cap-us rwg-bud))
+                             (gpu-us  (if (> step-gpu-ms 0.0) (inexact->exact (round (* step-gpu-ms 1000.0))) 0))
+                             (plvl    (memory-governor-pressure-code))
+                             (hp-flag (post-bandwidth-arbiter-vsync-pressure-flag gpu-us vcap-us plvl)))
+                        (.call arb observe-vsync-cap-us! vcap-us)
+                        (post-bandwidth-scheduler-tick!
+                          (default-post-bandwidth-live-bridge) step-gpu-ms (length active) (length s.pending-reqs))
+                        (vsync-pre-wave-begin-frame!
+                          (default-vsync-pre-wave-guard)
+                          (if (or (pair? active) (pair? s.pending-reqs)) 1 0)
+                          hp-flag))
                       (loop)))))))))
         (lambda ()
           (scheduler-drain-pending-on-teardown! s active)

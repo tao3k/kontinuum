@@ -12,8 +12,10 @@
 ;;; Strictly ZERO `Any` / `:t` types and ZERO custom SMP lock abstractions.
 
 (import :std/sync/atomic
+        (only-in :clan/poo/object .call)
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/residency/post-bandwidth-wave-arbiter
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/epistemic-plane/sampler-config
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
@@ -196,32 +198,41 @@
                             (or (req-needs-host-sampler? rr) rr.verify-logits?))
                           #t)
                          (else (lp (cdr ws))))))
-                     (sub-s (begin
-                              (scheduler-vsync-admit-wave! wl need-dense? pf-active? #f)
-                              (now-s)))
-                     (slot-act? (if dec-slot-active?
-                                  #t
-                                  (begin (dual-slot-live-begin! ds-pipe 1) #t)))
-                     (_exec (dual-slot-live-exec! ds-pipe 1 pf-active?))
-                     (want-l (if need-dense? 3 1))
-                     (slice-cuts (and (not pf-active?)
-                                      (or (fx> loop-passes 1)
-                                          (fx> (memory-governor-rolling-cold-layers) 0))
-                                      (active-layer-slice-cuts s.model s.engine))))
-                (if (and (list? slice-cuts) (pair? slice-cuts))
-                  (let ((sran (execute-live-sliced-wave!
-                                s.engine s.bctx n-layers
-                                slice-cuts s.deterministic-gemm want-l 'decode)))
-                    (values cur-active ow wl
-                            (lambda () (if (fx>= sran 0) sran 0))
-                            #f sub-s slot-act? #t))
-                  (let ((ticket (c-kont-engine-batch-submit-async
-                                  s.engine s.bctx s.deterministic-gemm want-l)))
-                    (values cur-active ow wl
-                            (if ticket
-                              (lambda () (await-engine-ticket-coop! s ticket s.bctx))
-                              (lambda () 0))
-                            (and ticket #t) sub-s slot-act? #t)))))))))))
+                     (vs-admitted?
+                      (let-values (((ok? _gr _yld _na)
+                                    (scheduler-vsync-admit-wave! wl need-dense? pf-active? #f)))
+                        ok?)))
+                (if (not vs-admitted?)
+                  (begin
+                    ;; RT-140: Honor 120Hz VSync frame quantum exhaustion cleanly
+                    ;; outside any lock instead of overrunning the frame budget.
+                    (.call (default-post-bandwidth-wave-arbiter) record-vsync-deferral!)
+                    (thread-yield!)
+                    (values cur-active '() 0 #f #f 0.0 dec-slot-active? #f))
+                  (let* ((sub-s (now-s))
+                         (slot-act? (if dec-slot-active?
+                                      #t
+                                      (begin (dual-slot-live-begin! ds-pipe 1) #t)))
+                         (_exec (dual-slot-live-exec! ds-pipe 1 pf-active?))
+                         (want-l (if need-dense? 3 1))
+                         (slice-cuts (and (not pf-active?)
+                                          (or (fx> loop-passes 1)
+                                              (fx> (memory-governor-rolling-cold-layers) 0))
+                                          (active-layer-slice-cuts s.model s.engine))))
+                    (if (and (list? slice-cuts) (pair? slice-cuts))
+                      (let ((sran (execute-live-sliced-wave!
+                                    s.engine s.bctx n-layers
+                                    slice-cuts s.deterministic-gemm want-l 'decode)))
+                        (values cur-active ow wl
+                                (lambda () (if (fx>= sran 0) sran 0))
+                                #f sub-s slot-act? #t))
+                      (let ((ticket (c-kont-engine-batch-submit-async
+                                      s.engine s.bctx s.deterministic-gemm want-l)))
+                        (values cur-active ow wl
+                                (if ticket
+                                  (lambda () (await-engine-ticket-coop! s ticket s.bctx))
+                                  (lambda () 0))
+                                (and ticket #t) sub-s slot-act? #t)))))))))))))
 
 ;; Retire a staged decode wave, overlapping lock-free ingress drain and Tier-3
 ;; NVMe prefix prefetch behind the GPU-busy shadow window, then running parallel

@@ -16,8 +16,10 @@
 (import :std/sync/atomic
         :std/sync/completion
         :std/sync/mutex-guard
+        (only-in :clan/poo/object .call)
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/residency/post-bandwidth-wave-arbiter
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/scheduler-plane/scheduler-credit
@@ -228,6 +230,7 @@
             (and (pair? active)
                  (null? s.pending-reqs)
                  (not (server-ingress-pending? s))
+                 (not (.call (default-post-bandwidth-wave-arbiter) consume-deny-drain-latch!))
                  (fx= (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0)
                  (fx= (atomic-fxbox-ref s.sweep-needed? (memory-order acquire)) 0)
                  (not (has-scheduler-exclusive? s))

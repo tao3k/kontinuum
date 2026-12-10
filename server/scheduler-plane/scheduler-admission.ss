@@ -10,8 +10,10 @@
 ;;; Strictly ZERO `Any` / `:t` types.
 
 (import :std/sync/atomic
+        (only-in :clan/poo/object .call)
         :tao3k/kontinuum/std/algorithms/smooth-roofline
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
+        :tao3k/kontinuum/runtime/residency/post-bandwidth-wave-arbiter
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/epistemic-plane/fact-store
         :tao3k/kontinuum/server/epistemic-plane/plan-repair
@@ -115,14 +117,20 @@
         (cons 'vsync-deferrals (atomic-fxbox-ref %sched-vsync-deferrals (memory-order acquire)))
         (cons 'bounds-rejections (atomic-fxbox-ref %sched-bounds-rejections (memory-order acquire)))))
 
-;;; Stage XX: Target burst size for bounded idle-wakeup micro-coalescing.
-;;; Tight decoupled-SSM envelopes (`<= 4700 MiB`, e.g. 4.5 GB) match the `R=2`
-;;; admission gate so `R=2` bursts exit the instant request #2 arrives; wider
-;;; envelopes wait for up to `4` concurrent requests (`16x32` CLUT AMX).
-(def (compute-idle-coalesce-target (budget-mb : :fixnum) (max-batch : :fixnum))
+;;; Hardware-adaptive micro-coalescing target (`RT-140`, `RT-145`):
+;;; delegates to `post-bandwidth-arbiter-coalesce-target` so warn/critical
+;;; pressure or an open residency circuit breaker collapses idle wait to `1..2`.
+(def (compute-idle-coalesce-target (budget-mb : :fixnum) (max-batch : :fixnum)
+                                   (pressure-code-opt #f)
+                                   (breaker-open-opt #f))
   => :fixnum
-  (let ((cap (if (and (fx> budget-mb 0) (fx<= budget-mb 4700)) 2 4)))
-    (fxmax 1 (fxmin max-batch cap))))
+  (let ((plvl (if (fixnum? pressure-code-opt)
+                (:- pressure-code-opt :fixnum)
+                (memory-governor-pressure-code)))
+        (bopen? (if (boolean? breaker-open-opt)
+                  breaker-open-opt
+                  (not (memory-governor-admit-allowed?)))))
+    (post-bandwidth-arbiter-coalesce-target budget-mb max-batch plvl bopen?)))
 
 ;;; Stage XX: Bounded pure-condvar idle-wakeup micro-coalesce wait (seconds).
 ;;; Returns `0.0` unless a decoupled-SSM scheduler is idle (`n-active == 0`) with
@@ -144,8 +152,8 @@
     (if (> remaining-s 0.008) 0.008 remaining-s)
     0.0))
 
-(def %last-tuner-tick-ms   0)
-(def %last-tuner-active-n -1)
+(def %last-tuner-tick-ms-b   (make-atomic-fxbox 0))
+(def %last-tuner-active-n-b  (make-atomic-fxbox -1))
 
 (def (scheduler-governor-and-preemption-tick! (st : server-state) (active : :list)
                                               (now-opt : :integer := -1))
@@ -154,20 +162,23 @@
     (let ((now (if (>= now-opt 0) now-opt (now-ms))))
       (when (or (fx> (memory-governor-budget-mb) 0)
                 (memory-governor-floor-governor))
-        ;; Stage XVII-3: Preserve the tiny (~512 KiB) CPU Lineage bigram pool across
+        ;; Preserve the tiny (~512 KiB) CPU Lineage bigram pool across
         ;; Tier-2 hard memory reclaims so warm requests retain 0-ms Lineage drafting.
         (memory-governor-tick! s active now
           (lambda (st0 force?) (sweep-expired-sessions! st0 force? #f))))
       ;; Throttle online POO tuner patch derivation to 200 ms cadence during steady
       ;; `normal/soft` (`plvl < 2`) decode with unchanged active count; immediate on `hard >= 2`.
+      ;; RT-140: SRFI-230 atomic read/update eliminates True-SMP data race on globals.
       (let* ((plvl (memory-governor-pressure-code))
-             (n-act (length active)))
+             (n-act (length active))
+             (prev-n  (atomic-fxbox-ref %last-tuner-active-n-b (memory-order acquire)))
+             (prev-ms (atomic-fxbox-ref %last-tuner-tick-ms-b (memory-order acquire))))
         (if (or (fx>= plvl 2)
-                (not (fx= n-act %last-tuner-active-n))
-                (>= (- now %last-tuner-tick-ms) 200))
+                (not (fx= n-act prev-n))
+                (>= (- now prev-ms) 200))
           (begin
-            (set! %last-tuner-tick-ms now)
-            (set! %last-tuner-active-n n-act)
+            (atomic-fxbox-set! %last-tuner-tick-ms-b (if (fixnum? now) now 0) (memory-order release))
+            (atomic-fxbox-set! %last-tuner-active-n-b n-act (memory-order release))
             (online-profile-tuner-tick! s active now (has-active-vm-programs? s)))
           (scheduler-fastpath-record-tuner-skip!))
         (cond
@@ -384,57 +395,85 @@
 
 ;;; Zero-alloc steady-state plain-decode GPU wave executor (overlaps ingress drain
 ;;; and Lane-B Tier-3 NVMe prefix hydrate prefetch inside the active GPU shadow window).
+;;; RT-144: Enforces `scheduler-decode-step-bounds-valid?` on every active request
+;;; before pushing into C11/Metal `s.bctx` (zero OOB pos/token corruption).
+;;; RT-140: Honors `scheduler-vsync-admit-wave!` `admitted?` return value; when
+;;; 120Hz VSync frame quantum is exhausted, yields cooperatively without GPU overrun.
 ;;; Returns `(values next-active dc-ms)`.
 (def (scheduler-exec-plain-decode-wave! (st : server-state) ds-pipe
                                         (active : :list) (wlen : :fixnum) (eos : :fixnum))
   (using (s st :- server-state)
-    (c-kont-batch-reset s.bctx)
-    (let push-lp ((xs active :- :list))
-      (when (pair? xs)
-        (using (r (car xs) :- gen-req)
-          (c-kont-batch-push-unmasked s.bctx r.seq (fx+ r.plen r.decode-step -1) r.last-tok))
-        (push-lp (cdr xs))))
-    (scheduler-vsync-admit-wave! wlen #f #f #t)
-    (dual-slot-live-begin! ds-pipe 1)
-    (dual-slot-live-exec! ds-pipe 1 #f)
-    (with-catch
-      (lambda (e) (dual-slot-live-abort! ds-pipe 1) (raise e))
-      (lambda ()
-        (let* ((t-sub (now-s))
-               (ticket (c-kont-engine-batch-submit-async
-                         s.engine s.bctx s.deterministic-gemm 1)))
-          (when ticket
-            (when (server-ingress-pending? s)
-              (scheduler-fastpath-record-shadow-drain! (drain-server-ingress! s)))
-            (when (pair? s.pending-reqs)
-              (kv-disk-prefetch-pending-reqs! s kv-scope-composite-scope-key)))
-          (let* ((ran (if ticket (await-engine-ticket-coop! s ticket s.bctx) 0))
-                 (dc-ms (* (- (now-s) t-sub) 1000.0))
-                 (next-act active))
-            (dual-slot-live-retire! ds-pipe 1)
-            (live-pareto-kdt-observe-wave! wlen (inexact->exact (round (* dc-ms 1000.0))))
-            (if (not (fx= ran wlen))
-              (for-each
-                (lambda ((r :- gen-req))
-                  (set! next-act (remove-eq r next-act))
-                  (finish-req! s r 'oom))
-                active)
-              (let ((streamed? #f))
-                (record-plain-wave-feedback! wlen dc-ms #t)
-                (dynamic-wind void
+    (let ((vocab-size (c-kont-model-vocab-size s.model))
+          (valid-rev '())
+          (valid-n 0))
+      (c-kont-batch-reset s.bctx)
+      (let push-lp ((xs active :- :list))
+        (when (pair? xs)
+          (let ((req (car xs)))
+            (using (r req :- gen-req)
+              (let ((pos (fx+ r.plen r.decode-step -1)))
+                (if (and r.seq
+                         (scheduler-decode-step-bounds-valid?
+                           r.plen (vector-length r.pvec) pos s.max-seq-len r.last-tok vocab-size))
+                  (begin
+                    (c-kont-batch-push-unmasked s.bctx r.seq pos r.last-tok)
+                    (set! valid-rev (cons req valid-rev))
+                    (set! valid-n (fx+ valid-n 1)))
+                  (begin
+                    (scheduler-record-bounds-rejection!)
+                    (.call (default-post-bandwidth-wave-arbiter) record-oob-plain-reject!)
+                    (finish-req! s r 'length))))))
+          (push-lp (cdr xs))))
+      (let ((valid-active (reverse valid-rev)))
+        (if (fx<= valid-n 0)
+          (values '() 0.0)
+          (let-values (((vs-ok? _gr _yld _na) (scheduler-vsync-admit-wave! valid-n #f #f #t)))
+            (if (not vs-ok?)
+              (begin
+                (.call (default-post-bandwidth-wave-arbiter) record-vsync-deferral!)
+                (thread-yield!)
+                (values valid-active 0.0))
+              (begin
+                (dual-slot-live-begin! ds-pipe 1)
+                (dual-slot-live-exec! ds-pipe 1 #f)
+                (with-catch
+                  (lambda (e) (dual-slot-live-abort! ds-pipe 1) (raise e))
                   (lambda ()
-                    (let apply-lp ((idx 0 :- :fixnum) (xs active :- :list))
-                      (when (pair? xs)
-                        (let ((r (car xs))
-                              (nt (c-kont-batch-result-token s.bctx idx)))
-                          (using (rr r :- gen-req)
-                            (when (and rr.stream? (not rr.contract))
-                              (set! streamed? #t)))
-                          (set! next-act
-                                (scheduler-apply-decode-result!
-                                  s r idx nt #f dc-ms #f eos next-act batch-emit?: #t)))
-                        (apply-lp (fx+ idx 1) (cdr xs)))))
-                  (lambda ()
-                    (when streamed? (smp-post-egress-flush-signal! s))))))
-            (scheduler-fastpath-record-plain-fast!)
-            (values next-act dc-ms)))))))
+                    (let* ((t-sub (now-s))
+                           (ticket (c-kont-engine-batch-submit-async
+                                     s.engine s.bctx s.deterministic-gemm 1)))
+                      (when ticket
+                        (when (server-ingress-pending? s)
+                          (scheduler-fastpath-record-shadow-drain! (drain-server-ingress! s)))
+                        (when (pair? s.pending-reqs)
+                          (kv-disk-prefetch-pending-reqs! s kv-scope-composite-scope-key)))
+                      (let* ((ran (if ticket (await-engine-ticket-coop! s ticket s.bctx) 0))
+                             (dc-ms (* (- (now-s) t-sub) 1000.0))
+                             (next-act valid-active))
+                        (dual-slot-live-retire! ds-pipe 1)
+                        (live-pareto-kdt-observe-wave! valid-n (inexact->exact (round (* dc-ms 1000.0))))
+                        (if (not (fx= ran valid-n))
+                          (for-each
+                            (lambda ((r :- gen-req))
+                              (set! next-act (remove-eq r next-act))
+                              (finish-req! s r 'oom))
+                            valid-active)
+                          (let ((streamed? #f))
+                            (record-plain-wave-feedback! valid-n dc-ms #t)
+                            (dynamic-wind void
+                              (lambda ()
+                                (let apply-lp ((idx 0 :- :fixnum) (xs valid-active :- :list))
+                                  (when (pair? xs)
+                                    (let ((r (car xs))
+                                          (nt (c-kont-batch-result-token s.bctx idx)))
+                                      (using (rr r :- gen-req)
+                                        (when (and rr.stream? (not rr.contract))
+                                          (set! streamed? #t)))
+                                      (set! next-act
+                                            (scheduler-apply-decode-result!
+                                              s r idx nt #f dc-ms #f eos next-act batch-emit?: #t)))
+                                    (apply-lp (fx+ idx 1) (cdr xs)))))
+                              (lambda ()
+                                (when streamed? (smp-post-egress-flush-signal! s))))))
+                        (scheduler-fastpath-record-plain-fast!)
+                        (values next-act dc-ms)))))))))))))

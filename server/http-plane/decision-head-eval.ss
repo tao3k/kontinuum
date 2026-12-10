@@ -47,6 +47,7 @@
   decision-head-validate-request
   decision-head-score-bounds-valid?
   try-encode-decision-head-l0-wire-into-ring!
+  try-evaluate-live-decision-head-zero-gpu!
   evaluate-live-decision-head-request!
   decision-head-generate-chat!)
 
@@ -263,6 +264,41 @@
                           (decision-head-runtime-record-fast-hit! rt 0.0)
                           (values #t buf len))
                         (values #f #f -1)))))))))))))
+
+;; RT-142: Pure lock-free, 0-GPU Tier-0 collapse rescue helper.
+;; Returns the certified OpenAI payload hash on L0 hit without acquiring `rt.mu`
+;; or touching Metal/GPU, or `#f` on miss so callers can fail closed with HTTP 503
+;; BEFORE committing HTTP 200 SSE headers under memory pressure / breaker OPEN.
+(def (try-evaluate-live-decision-head-zero-gpu! (rt : live-decision-head-runtime)
+                                                (req-id : :string)
+                                                (model-name : :string)
+                                                (is-chat? : :boolean)
+                                                (dreq :~ hash-table?)
+                                                (req-session-id #f))
+  (if (or (live-decision-head-runtime-closed? rt)
+          (decision-head-validate-request dreq))
+    #f
+    (begin
+      (decision-head-runtime-sync-policy-epoch! rt)
+      (let* ((t-req0 (now-s))
+             (head   (live-decision-head-runtime-head rt))
+             (dc     (live-decision-head-runtime-collapse-slab rt))
+             (hinfo  (decision-head-info head))
+             (hkind  (symbol->string (cdr (assq 'head-kind hinfo)))))
+        (let-values (((_state-a anchor-s delta-s question options flabels cone-msk
+                       min-conf _seal-thr bypass? sid _reset?)
+                      (%parse-dreq-fields dreq req-session-id)))
+          (if bypass?
+            #f
+            (let* ((pol-ep (epistemic-decision-collapse-policy-epoch dc))
+                   (ckey   (decision-collapse-canonical-key
+                             anchor-s delta-s question options model-name hkind pol-ep)))
+              (let-values (((l0-hit? _l0-st l0-win l0-p l0-txt l0-lvec l0-cone l0-wep l0-pol)
+                            (epistemic-decision-collapse-lookup! dc ckey min-conf #f cone-msk)))
+                (if l0-hit?
+                  (%build-fast-hit-openai-hash rt req-id model-name is-chat? hkind hinfo flabels sid
+                                               t-req0 l0-win l0-p l0-txt l0-lvec l0-cone l0-wep l0-pol)
+                  #f)))))))))
 
 ;; Pure socket-free live evaluator (Tier-Zero lock-free + Tier-One/Two owned-mutex).
 (def (evaluate-live-decision-head-request! (rt : live-decision-head-runtime)

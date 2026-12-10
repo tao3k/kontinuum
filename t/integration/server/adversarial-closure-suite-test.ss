@@ -28,7 +28,8 @@
         ./fixtures/adversarial-closure/cases/compositional-shadow-dram
         ./fixtures/adversarial-closure/cases/metal-shadow-anchor-convergence
         ./fixtures/adversarial-closure/cases/dual-track-serving-closure
-        ./fixtures/adversarial-closure/cases/serving-convergence-closure)
+        ./fixtures/adversarial-closure/cases/serving-convergence-closure
+        ./fixtures/adversarial-closure/cases/post-bandwidth-zero-legacy)
 
 (export adversarial-closure-suite-test)
 
@@ -74,7 +75,9 @@
     (cons 'dual-track-serving-closure-test
           dual-track-serving-closure-test)
     (cons 'serving-convergence-closure-test
-          serving-convergence-closure-test)))
+          serving-convergence-closure-test)
+    (cons 'post-bandwidth-zero-legacy-test
+          post-bandwidth-zero-legacy-test)))
 
 (def (%field-ref fields key)
   (let ((entry (assq key fields)))

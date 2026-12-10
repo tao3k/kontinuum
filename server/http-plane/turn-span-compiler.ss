@@ -770,8 +770,11 @@
 (def (try-serve-openai-zero-gpu-under-pressure! (req : Request)
                                                 (resp : ResponseHandler)
                                                 (is-chat? : :boolean)
-                                                (model-name : :string)) => :boolean
-  (let ((obj (with-catch (lambda (_e) #f) (lambda () (read-request-json req)))))
+                                                (model-name : :string)
+                                                (parsed-obj #f)) => :boolean
+  (let ((obj (if (hash-table? parsed-obj)
+               parsed-obj
+               (with-catch (lambda (_e) #f) (lambda () (read-request-json req))))))
     (and (hash-table? obj)
          (serve-openai-zero-gpu-under-pressure-core!
            obj resp is-chat? model-name try-match-openai-symbolic-fastweight

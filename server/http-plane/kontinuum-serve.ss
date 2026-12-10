@@ -14,6 +14,9 @@
         (only-in :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
                  probe-model-format-kind resolve-linear-det-flag)
         :std/sync/atomic
+        (only-in :clan/poo/object .call)
+        :tao3k/kontinuum/runtime/residency/post-bandwidth-wave-arbiter
+        :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
         :std/os/device
         :std/os/fcntl
         :std/os/pipe
@@ -160,6 +163,63 @@
         (graph-kv-compile-request!
           s.graph-kv graph-obj ep-id prod-key healthy? retracted scope)))
 
+    ;; RT-141: Unified 0-GPU pressure rescue across L0 Exact, L1 Fast-Weight,
+    ;; 0-GPU `decision_request` Tier-0 collapse, and 0-GPU `causal_context`
+    ;; Tier-0 evidence bypass (zero GPU borrows, zero Metal lock wait).
+    (def (try-serve-zero-gpu-pressure-rescue! (req : Request)
+                                              (resp : ResponseHandler)
+                                              (is-chat? : :boolean))
+      => :boolean
+      (let ((obj (with-catch (lambda (_e) #f) (lambda () (read-request-json req)))))
+        (if (not (hash-table? obj))
+          #f
+          (let* ((arb     (default-post-bandwidth-wave-arbiter))
+                 (stream? (eq? (json-get obj "stream") #t))
+                 (sid     (json-get obj "session_id"))
+                 (rid     (string-append "kont-0gpu-" (number->string (now-ms)))))
+            (cond
+              ((try-serve-openai-zero-gpu-under-pressure! req resp is-chat? s.model-name obj)
+               (.call arb record-zero-gpu-rescue!)
+               #t)
+              ((and (hash-table? (json-get obj "decision_request"))
+                    (try-serve-decision-head-request!
+                      resp is-chat? stream? rid s.model-name obj sid #f #t))
+               #t)
+              ((hash-table? (json-get obj "causal_context"))
+               (let* ((cctx   (json-get obj "causal_context"))
+                      (ep     (evolution-engine-epoch-snapshot evo-engine))
+                      (lpd    (json-get ep "producer_digest"))
+                      (_      (unless (hash-table? (json-get cctx "producer_digest"))
+                                (hash-put! cctx "producer_digest" lpd)))
+                      (cb     (evidence-store-execute-or-bypass!
+                                ev-store s.facts cctx "" 0
+                                (lambda (_p _m) (values "" 0 #f))))
+                      (tier   (or (and (hash-table? cb) (json-get cb "selected_tier")) ""))
+                      (text   (or (and (hash-table? cb) (json-get cb "text")) "")))
+                 (if (string=? tier "tier-bypass")
+                   (begin
+                     (atomic-fxbox-fetch-add! causal-bypass-hits 1 (memory-order relaxed))
+                     (residency-wave-guard-record-zero-gpu-save!)
+                     (.call arb record-zero-gpu-rescue!)
+                     (if stream?
+                       (let ((writer (begin-sse-stream! resp)))
+                         (write-sse-chunk! writer rid text s.model-name 0 is-chat?)
+                         (write-sse-meta-chunk! writer rid 'stop (hash ("causal_bypass" cb)) s.model-name #f 0 is-chat?)
+                         (write-sse-done! writer))
+                       (write-json-response! resp OK
+                         (hash ("id" rid)
+                               ("object" (if is-chat? "chat.completion" "text_completion"))
+                               ("created" (now-epoch-s))
+                               ("model" s.model-name)
+                               ("choices"
+                                (list (if is-chat?
+                                        (hash ("index" 0) ("message" (hash ("role" "assistant") ("content" text))) ("finish_reason" "stop"))
+                                        (hash ("index" 0) ("text" text) ("finish_reason" "stop")))))
+                               ("kontinuum" (hash ("causal_bypass" cb) ("zero_gpu_pressure_rescue" #t))))))
+                     #t)
+                   #f)))
+              (else #f))))))
+
     ;; Sole Canonical Client Entrypoint (`POST /v1/chat/completions` & `POST /v1/completions`):
     ;; serves OpenAI generation, bi-temporal `fact_updates`, C4 `context_graph`
     ;; KV compilation, opaque `kv_scope` isolation, and `causal_context` Tier-0
@@ -167,21 +227,27 @@
     (def (handle-generate (is-chat? : :boolean))
       => :procedure
       (lambda ((req : Request) (resp : ResponseHandler))
-        (cond
-         ((server-shutting-down?)
-          (write-openai-error! resp Service-Unavailable
-            "Server is shutting down and draining active requests"
-            "server_error"
-            "server_shutting_down"))
-         ((not (memory-governor-admit-allowed?))
-          (unless (try-serve-openai-zero-gpu-under-pressure! req resp is-chat? s.model-name)
-            (memory-governor-record-reject!)
+        (let* ((rwg-bud (residency-wave-guard-snapshot-budget))
+               (rwg-ok? (residency-wave-budget-admit-gpu-wave? rwg-bud))
+               (gpu-ok? (post-bandwidth-arbiter-gpu-admissible?
+                          (memory-governor-admit-allowed?) rwg-ok? (not rwg-ok?))))
+          (cond
+           ((server-shutting-down?)
             (write-openai-error! resp Service-Unavailable
-              "Unified memory budget critically saturated; failing closed to prevent OOM/Jetsam"
-              "server_error" "memory_budget_exceeded" #f
-              `(("budget_mb" . ,(memory-governor-budget-mb))
-                ("pressure_level" . ,(memory-governor-pressure-level))))))
-         (else
+              "Server is shutting down and draining active requests"
+              "server_error"
+              "server_shutting_down"))
+           ((not gpu-ok?)
+            (unless (try-serve-zero-gpu-pressure-rescue! req resp is-chat?)
+              (memory-governor-record-reject!)
+              (.call (default-post-bandwidth-wave-arbiter) record-fail-closed-503!)
+              (write-openai-error! resp Service-Unavailable
+                "Unified memory budget or residency breaker saturated; failing closed after 0-GPU rescue check"
+                "server_error" "memory_budget_exceeded" #f
+                `(("budget_mb" . ,(memory-governor-budget-mb))
+                  ("pressure_level" . ,(memory-governor-pressure-level))
+                  ("breaker_admit_gpu" . ,rwg-ok?)))))
+           (else
           (let* ((ep (evolution-engine-epoch-snapshot evo-engine))
                  (worker-healthy? (eq? (json-get ep "worker_healthy") #t)))
             (if (not worker-healthy?)
@@ -371,7 +437,7 @@
                                                   live-prod-key spec-w spec-b ad-cut verify-logits?
                                                   eff-disable-sharing? tool-spec rf-spec cdfa dfa-owned?
                                                   stop-seqs include-usage? sampling prio-boost scope
-                                                  l2-distill-cb)))))))))))))))))))))))))
+                                                  l2-distill-cb))))))))))))))))))))))))))
 
     (new-static-mux
       path: (assert-admitted-server-route! "/health") (new-closure-handler handle-health)

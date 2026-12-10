@@ -38,10 +38,14 @@
         paged-multiturn-try-http-route!
         paged-multiturn-contract-admitted?)
 
-(import (only-in :clan/poo/object .def .o .@)
+(import :std/sync/atomic
+        (only-in :clan/poo/object .def .o .@ .call)
+        :tao3k/kontinuum/runtime/residency/post-bandwidth-wave-arbiter
         :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
+        :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
+        :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
         :tao3k/kontinuum/server/idwr-mesh/spectral-basis
         :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-cache
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
@@ -49,6 +53,38 @@
 
 (def PM-CLUSTER-RANK 24)
 (def PM-GHOST-RESONANCE-MAX-HAMMING 16)
+
+;; RT-143: Wait-free SRFI-230 atomic helpers over the 20-slot telemetry vector
+;; (eliminates True-SMP torn reads on concurrent `GET /v1/mesh/emmu/paged-bank`).
+(def (%pm-stat-ref st (i : :fixnum)) => :fixnum
+  (atomic-fxbox-ref (vector-ref st i) (memory-order acquire)))
+
+(def (%pm-stat-set! st (i : :fixnum) (v : :fixnum)) => :void
+  (atomic-fxbox-set! (vector-ref st i) v (memory-order release))
+  (void))
+
+(def (%pm-stat-add! st (i : :fixnum) (d : :fixnum)) => :void
+  (atomic-fxbox-fetch-add! (vector-ref st i) d (memory-order relaxed))
+  (void))
+
+(def (%pm-stat-max! st (i : :fixnum) (v : :fixnum)) => :void
+  (let ((b (vector-ref st i)))
+    (let lp ()
+      (let ((cur (atomic-fxbox-ref b (memory-order acquire))))
+        (when (fx> v cur)
+          (unless (fx= (atomic-fxbox-compare-and-swap! b cur v (memory-order acquire-release)) cur)
+            (lp))))))
+  (void))
+
+;; RT-143: Compute pressure-adaptive `K_max` via `PostBandwidthWaveArbiter` and
+;; park excess hot clusters in a loop so `active_ram_clusters <= eff_cap` ALWAYS holds.
+(def (%pm-effective-cap (base-cap : :fixnum)) => :fixnum
+  (let* ((plvl    (memory-governor-pressure-code))
+         (rwg-ok? (residency-wave-budget-admit-gpu-wave? (residency-wave-guard-snapshot-budget)))
+         (eff     (post-bandwidth-arbiter-effective-k-max base-cap plvl (not rwg-ok?))))
+    (when (fx< eff base-cap)
+      (.call (default-post-bandwidth-wave-arbiter) record-k-max-clamp!))
+    eff))
 
 (def (%alist-ref a k)
   (let ((p (assoc k a))) (if p (cdr p) (error "paged-multiturn-bank missing key" k))))
@@ -227,32 +263,16 @@
   role:         'bounded-cluster-paged-multiturn-spectral-bank)
 
 (def (open-paged-multiturn-bank!)
-  (.o (:: @ MeshPagedMultiturnBank.)
-      sessions:       (make-table)
-      session-owners: (make-table)
-      tenants:        (make-table)
-      stats:          (vector
-                       0 ;; 0: chat-turns-completed
-                       2 ;; 1: k-max-cap
-                       0 ;; 2: total-clusters-created (cumulative across sessions)
-                       0 ;; 3: peak-active-ram-clusters (per-session max <= k_max)
-                       0 ;; 4: total-unique-subwords
-                       0 ;; 5: cold-clusters-parked (cumulative evictions)
-                       0 ;; 6: revisit-recall-triggered (0/1 for REQ-IDWR-81)
-                       0 ;; 7: revisit-recall-syscalls (ALWAYS 0!)
-                       0 ;; 8: revisit-ghost-hamming
-                       0 ;; 9: revisit-ood-after
-                       0 ;; 10: revisit-early-exit
-                       0 ;; 11: disk-gguf-reads (ALWAYS 0!)
-                       0 ;; 12: total-nan-inf (ALWAYS 0!)
-                       0 ;; 13: revisit-recalls-total (additive across all tenants!)
-                       0 ;; 14: weaver-tenant-rejects (403 Forbidden!)
-                       0 ;; 15: distinct-tenants-count
-                       0 ;; 16: online-compactions-completed
-                       0 ;; 17: retracted-clusters-total
-                       0 ;; 18: pack-generation-latest
-                       0 ;; 19: pack-retracted-entries-after
-                       )))
+  (let ((st (make-vector 20 #f)))
+    (let lp ((i 0))
+      (when (fx< i 20)
+        (vector-set! st i (make-atomic-fxbox (if (fx= i 1) 2 0)))
+        (lp (fx+ i 1))))
+    (.o (:: @ MeshPagedMultiturnBank.)
+        sessions:       (make-table)
+        session-owners: (make-table)
+        tenants:        (make-table)
+        stats:          st)))
 
 (def (close-paged-multiturn-bank! pb)
   (table-for-each
@@ -269,7 +289,7 @@
     (if (and owner (not (= owner dom)))
       (let ((st (.@ pb stats)))
         (emmu-cache-record-tenant-reject! ec)
-        (vector-set! st 14 (+ (vector-ref st 14) 1))
+        (%pm-stat-add! st 14 1)
         #f)
       #t)))
 
@@ -354,10 +374,10 @@
               (unless still-owned?
                 (table-set! (.@ pb session-owners) session-id)))
             (let ((st (.@ pb stats)))
-              (vector-set! st 16 (+ (vector-ref st 16) 1))
-              (vector-set! st 17 (+ (vector-ref st 17) n-ret))
-              (vector-set! st 18 last-gen)
-              (vector-set! st 19 last-retracted))
+              (%pm-stat-add! st 16 1)
+              (%pm-stat-add! st 17 n-ret)
+              (%pm-stat-set! st 18 last-gen)
+              (%pm-stat-set! st 19 last-retracted))
             `((ok                 . #t)
               (status             . 200)
               (session-id         . ,session-id)
@@ -391,7 +411,7 @@
         (unless (table-ref (.@ pb session-owners) p-session-id #f)
           (table-set! (.@ pb session-owners) p-session-id p-dom))
         (table-set! (.@ pb tenants) p-dom #t)
-        (vector-set! (.@ pb stats) 15 (table-length (.@ pb tenants)))
+        (%pm-stat-set! (.@ pb stats) 15 (table-length (.@ pb tenants)))
         sbk))))
 
 (def (%find-best-cold cold-list in-gh)
@@ -430,7 +450,7 @@
     (if (not (paged-multiturn-check-tenant! pb ec session-id dom model-id))
       `((ok . #f) (status . 403) (error . "weaver_tenant_mismatch"))
       (let* ((sbk   (%get-or-create-session-bank! pb session-id dom model-id k-max-cap))
-             (cap   (.@ sbk k-max))
+             (cap   (%pm-effective-cap (.@ sbk k-max)))
          (turn  (+ (unbox (.@ sbk clock-box)) 1))
          (_     (set-box! (.@ sbk clock-box) turn))
          (in-gh (%compute-wave-ghost16 wemb wave hdim))
@@ -454,13 +474,20 @@
      ;; Fast Path A: Hot RAM Cluster Hit (`union-ood == 0`)!
      ((and ev0 (= pre-ood 0))
       (%touch-best-hot! hot0 in-gh turn)
-      (let* ((cl0  (car hot0))
+      ;; RT-143: If hardware pressure tightened `cap`, park coldest excess hot clusters!
+      (let clamp-lp ()
+        (when (> (length (unbox (.@ sbk hot-box))) cap)
+          (%evict-coldest-cluster! ec sbk dom)
+          (%pm-stat-add! st 5 1)
+          (clamp-lp)))
+      (let* ((hot1 (unbox (.@ sbk hot-box)))
+             (cl0  (car hot1))
              (ent0 (emmu-cache-get-session ec (.@ cl0 csid)))
-             (nhot (length hot0))
-             (ntot (+ nhot (length cold0))))
-        (vector-set! st 0 (+ (vector-ref st 0) 1))
-        (vector-set! st 1 cap)
-        (vector-set! st 12 (+ (vector-ref st 12) nan-acc))
+             (nhot (length hot1))
+             (ntot (+ nhot (length (unbox (.@ sbk cold-box))))))
+        (%pm-stat-add! st 0 1)
+        (%pm-stat-set! st 1 cap)
+        (%pm-stat-add! st 12 nan-acc)
         `((ood-flagged           . 0)
           (dirty-mask            . 0)
           (endo-conf             . 920)
@@ -485,9 +512,12 @@
            (let-values (((bcl bham) (%find-best-cold cold0 in-gh)))
              (and bcl (<= bham PM-GHOST-RESONANCE-MAX-HAMMING))))
       (let-values (((bcl bham) (%find-best-cold cold0 in-gh)))
-        (let* ((evicted? (if (>= (length (unbox (.@ sbk hot-box))) cap)
-                           (begin (%evict-coldest-cluster! ec sbk dom) 1)
-                           0))
+        (let* ((evicted? (let ev-lp ((ev 0))
+                           (if (>= (length (unbox (.@ sbk hot-box))) cap)
+                             (begin (%evict-coldest-cluster! ec sbk dom)
+                                    (%pm-stat-add! st 5 1)
+                                    (ev-lp 1))
+                             ev)))
                (rsys     (%recall-cold-cluster! ec sbk bcl dom turn))
                (hot1     (unbox (.@ sbk hot-box)))
                (ev1      (spectral-cluster-bank-eval! ec (map (lambda (c) (.@ c csid)) hot1) wemb wts wave k-max-router))
@@ -500,17 +530,16 @@
                (ent1     (emmu-cache-get-session ec (.@ bcl csid))))
           (when (> nhot (unbox (.@ sbk peak-hot-box)))
             (set-box! (.@ sbk peak-hot-box) nhot))
-          (vector-set! st 0 (+ (vector-ref st 0) 1))
-          (vector-set! st 1 cap)
-          (when (> nhot (vector-ref st 3)) (vector-set! st 3 nhot))
-          (when (= evicted? 1) (vector-set! st 5 (+ (vector-ref st 5) 1)))
-          (vector-set! st 6 1)
-          (vector-set! st 7 (+ (vector-ref st 7) rsys))
-          (vector-set! st 8 bham)
-          (vector-set! st 9 (+ (vector-ref st 9) ood1))
-          (vector-set! st 10 (if (= ood1 0) 1 0))
-          (vector-set! st 12 (+ (vector-ref st 12) nan1))
-          (vector-set! st 13 (+ (vector-ref st 13) 1))
+          (%pm-stat-add! st 0 1)
+          (%pm-stat-set! st 1 cap)
+          (%pm-stat-max! st 3 nhot)
+          (%pm-stat-set! st 6 1)
+          (%pm-stat-add! st 7 rsys)
+          (%pm-stat-set! st 8 bham)
+          (%pm-stat-add! st 9 ood1)
+          (%pm-stat-set! st 10 (if (= ood1 0) 1 0))
+          (%pm-stat-add! st 12 nan1)
+          (%pm-stat-add! st 13 1)
           `((ood-flagged           . ,ood1)
             (dirty-mask            . ,dmask1)
             (endo-conf             . ,(if (= ood1 0) 930 400))
@@ -557,13 +586,15 @@
               (set-box! (.@ fit-cl h-spine-box) (%alist-ref pr 'h-spine-hex))
               (set! pub-res pr)
               (set! active-cl fit-cl))
-            ;; Allocate fresh V_24 cluster(s); evict coldest FIRST so active RAM NEVER exceeds K_max!
+            ;; Allocate fresh V_24 cluster(s); evict coldest in a loop so active RAM NEVER exceeds eff `cap`!
             (let lp-chunk ((off 0))
               (when (< off n-new)
-                (when (>= (length (unbox (.@ sbk hot-box))) cap)
-                  (%evict-coldest-cluster! ec sbk dom)
-                  (vector-set! st 5 (+ (vector-ref st 5) 1))
-                  (set! evicted? 1))
+                (let ev-lp ()
+                  (when (>= (length (unbox (.@ sbk hot-box))) cap)
+                    (%evict-coldest-cluster! ec sbk dom)
+                    (%pm-stat-add! st 5 1)
+                    (set! evicted? 1)
+                    (ev-lp)))
                 (let-values (((mat take) (%pack-cluster-mat urows n-new off hdim)))
                   (let* ((p-cid  (unbox (.@ sbk next-cid-box)))
                          (_      (set-box! (.@ sbk next-cid-box) (+ p-cid 1)))
@@ -582,7 +613,7 @@
                                      phase-box:      (box 'liquid)
                                      h-spine-box:    (box (%alist-ref pr 'h-spine-hex)))))
                     (set-box! (.@ sbk hot-box) (cons ncl (unbox (.@ sbk hot-box))))
-                    (vector-set! st 2 (+ (vector-ref st 2) 1))
+                    (%pm-stat-add! st 2 1)
                     (set! pub-res pr)
                     (set! active-cl ncl)))
                 (lp-chunk (+ off PM-CLUSTER-RANK)))))
@@ -600,11 +631,11 @@
                  (rep-conf  (if (= rep-ood 0) 900 420)))
             (when (> nhot (unbox (.@ sbk peak-hot-box)))
               (set-box! (.@ sbk peak-hot-box) nhot))
-            (vector-set! st 0 (+ (vector-ref st 0) 1))
-            (vector-set! st 1 cap)
-            (when (> nhot (vector-ref st 3)) (vector-set! st 3 nhot))
-            (when (> uniq (vector-ref st 4)) (vector-set! st 4 uniq))
-            (vector-set! st 12 (+ (vector-ref st 12) nan1))
+            (%pm-stat-add! st 0 1)
+            (%pm-stat-set! st 1 cap)
+            (%pm-stat-max! st 3 nhot)
+            (%pm-stat-max! st 4 uniq)
+            (%pm-stat-add! st 12 nan1)
             `((ood-flagged           . ,rep-ood)
               (dirty-mask            . ,rep-dmask)
               (endo-conf             . ,rep-conf)
@@ -627,26 +658,26 @@
 
 (def (paged-multiturn-telemetry-alist pb)
   (let ((st (.@ pb stats)))
-    `((pm-chat-turns            . ,(vector-ref st 0))
-      (pm-k-max-cap             . ,(vector-ref st 1))
-      (pm-total-clusters        . ,(vector-ref st 2))
-      (pm-peak-active-clusters  . ,(vector-ref st 3))
-      (pm-total-unique-subwords . ,(vector-ref st 4))
-      (pm-cold-clusters-parked  . ,(vector-ref st 5))
-      (pm-revisit-recalled      . ,(vector-ref st 6))
-      (pm-revisit-syscalls      . ,(vector-ref st 7))
-      (pm-revisit-hamming       . ,(vector-ref st 8))
-      (pm-revisit-ood-after     . ,(vector-ref st 9))
-      (pm-revisit-early-exit    . ,(vector-ref st 10))
-      (pm-disk-gguf-reads       . ,(vector-ref st 11))
-      (pm-nan-inf               . ,(vector-ref st 12))
-      (pm-revisit-recalls-total . ,(vector-ref st 13))
-      (pm-tenant-rejects        . ,(vector-ref st 14))
-      (pm-distinct-tenants      . ,(vector-ref st 15))
-      (pm-online-compactions    . ,(vector-ref st 16))
-      (pm-retracted-clusters    . ,(vector-ref st 17))
-      (pm-pack-generation       . ,(vector-ref st 18))
-      (pm-pack-retracted-after  . ,(vector-ref st 19)))))
+    `((pm-chat-turns            . ,(%pm-stat-ref st 0))
+      (pm-k-max-cap             . ,(%pm-stat-ref st 1))
+      (pm-total-clusters        . ,(%pm-stat-ref st 2))
+      (pm-peak-active-clusters  . ,(%pm-stat-ref st 3))
+      (pm-total-unique-subwords . ,(%pm-stat-ref st 4))
+      (pm-cold-clusters-parked  . ,(%pm-stat-ref st 5))
+      (pm-revisit-recalled      . ,(%pm-stat-ref st 6))
+      (pm-revisit-syscalls      . ,(%pm-stat-ref st 7))
+      (pm-revisit-hamming       . ,(%pm-stat-ref st 8))
+      (pm-revisit-ood-after     . ,(%pm-stat-ref st 9))
+      (pm-revisit-early-exit    . ,(%pm-stat-ref st 10))
+      (pm-disk-gguf-reads       . ,(%pm-stat-ref st 11))
+      (pm-nan-inf               . ,(%pm-stat-ref st 12))
+      (pm-revisit-recalls-total . ,(%pm-stat-ref st 13))
+      (pm-tenant-rejects        . ,(%pm-stat-ref st 14))
+      (pm-distinct-tenants      . ,(%pm-stat-ref st 15))
+      (pm-online-compactions    . ,(%pm-stat-ref st 16))
+      (pm-retracted-clusters    . ,(%pm-stat-ref st 17))
+      (pm-pack-generation       . ,(%pm-stat-ref st 18))
+      (pm-pack-retracted-after  . ,(%pm-stat-ref st 19)))))
 
 ;; HTTP routes (`GET /v1/mesh/emmu/paged-bank`, `POST /v1/mesh/emmu/paged-bank/compact`)
 ;; using 100% `:std/encoding/json` and `gpu-mutex` serialization.
