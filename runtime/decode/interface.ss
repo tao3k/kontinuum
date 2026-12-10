@@ -41,5 +41,8 @@
               structural-cone-spec
               mcone-hole-mop
               bitplane-fastweight
+              sampler-config
+              plan-repair-verifier
+              compute-dag-installer
               execution-residency
               device-slab))

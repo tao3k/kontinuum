@@ -106,12 +106,16 @@
       +serving-regime-mop
       +structural-cone-spec
       +mcone-hole-mop
-      +bitplane-fastweight)
+      +bitplane-fastweight
+      +sampler-config
+      +plan-repair-verifier
+      +compute-dag-installer)
     (emmu-kv
       +kv-planner
       +strata-residency
       +fabric-session
-      +mesh-serving-sync-governor)
+      +mesh-serving-sync-governor
+      +short-circuit-serving)
     (recurrent-state)
     (inference-engine
       +execution-policy)

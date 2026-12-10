@@ -445,6 +445,22 @@ package 'Kontinuum' {
         doc /* `runtime/decode/features/bitplane-fastweight/` (`types.ss`, `mop.ss`, `store.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(decode +bitplane-fastweight)` (`BitPlaneFastWeightEngine.`, `ProgressiveBitPlaneIface`, `MoEIntervalPrunerIface`, `SymbolicFastWeightStoreIface`, `BitplaneFastweightRegimeIface`, `DecodeBitplaneFastweightFeatureContract`) is the sole authoritative runtime owner for progressive MSB-to-lazy-LSB zero-ULP decoding, MoE top-k expert interval pruning, local interval depth early-exit, homoiconic symbolic fast-weight compilation/unification/two-sample anti-unification, and SEV+MCDE certified lock-free fast-weight storage with strict `RUNTIME_IMPORTS_SERVER = 0`. `server/epistemic-plane/{bitplane-fastweight-mop,symbolic-fastweight-store}.ss` remain pure thin leaf adapters. */
     }
 
+    requirement <'REQ-EMMU-KV-SHORT-CIRCUIT-SERVING-SINGLE-AUTHORITY'> 'singleAuthorityEmmuKvShortCircuitServingContract' : 'KontinuumInvariant' {
+        doc /* `runtime/emmu-kv/features/short-circuit-serving/` (`types.ss`, `boot-barrier.ss`, `engine.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(emmu-kv +short-circuit-serving)` (`EpistemicBootBarrierIface`, `ShortCircuitServingPlaneIface`, `EmmuKvShortCircuitServingFeatureContract`) is the sole authoritative runtime owner for the zero-FFI cold-start slab boot barrier, immortal `still` ring ingest/flush, zero-copy `___PERM` grammar DFA pre-gate, lock-free L0 morphism TLB short-circuit path, per-item completion-enveloped 3-trigger fault elevator, 120Hz `FrameQuantumBank` admission, tool-effect ledger, causal handoff firewall, turn-quiescent config fence, and alternating A/B milestone commit with strict `RUNTIME_IMPORTS_SERVER = 0`. `server/delimited-control/epistemic-boot-barrier.ss` and `server/epistemic-plane/short-circuit-serving.ss` remain pure thin leaf adapters. */
+    }
+
+    requirement <'REQ-DECODE-SAMPLER-CONFIG-SINGLE-AUTHORITY'> 'singleAuthorityDecodeSamplerConfigContract' : 'KontinuumInvariant' {
+        doc /* `runtime/decode/features/sampler-config/` (`types.ss`, `engine.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(decode +sampler-config)` (`sampling-params`, `SamplerConfigIface`, `DecodeSamplerConfigFeatureContract`) is the sole authoritative runtime owner for OpenAI sampling parameter validation and parsing, deterministic choice-seed derivation, portable 0-ULP batch-row sampling, and calibrated OpenAI logprobs payload construction with strict `RUNTIME_IMPORTS_SERVER = 0`. `server/epistemic-plane/sampler-config.ss` remains a pure thin leaf adapter. */
+    }
+
+    requirement <'REQ-DECODE-PLAN-REPAIR-VERIFIER-SINGLE-AUTHORITY'> 'singleAuthorityDecodePlanRepairVerifierContract' : 'KontinuumInvariant' {
+        doc /* `runtime/decode/features/plan-repair-verifier/` (`types.ss`, `repair.ss`, `verifier.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(decode +plan-repair-verifier)` (`PlanRepairIface`, `CandidateParallelExecutorIface`, `ProgramVerifierIface`, `DecodePlanRepairVerifierFeatureContract`) is the sole authoritative runtime owner for contextual BPE bitset digit-masking, repair receipt synthesis, built-in structural/regex candidate verification, gated isolated external subprocess verification, and executor-injected parallel batch verification with strict `RUNTIME_IMPORTS_SERVER = 0`. `server/epistemic-plane/{plan-repair,program-verifiers}.ss` remain thin leaf adapters. */
+    }
+
+    requirement <'REQ-DECODE-COMPUTE-DAG-INSTALLER-SINGLE-AUTHORITY'> 'singleAuthorityDecodeComputeDagInstallerContract' : 'KontinuumInvariant' {
+        doc /* `runtime/decode/features/compute-dag-installer/` (`types.ss`, `installer.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(decode +compute-dag-installer)` (`ComputeDagInstallerIface`, `DecodeComputeDagInstallerFeatureContract`) is the sole authoritative runtime owner for model architecture DAG classification, atomic lowered-DAG and Plan Bytecode installation, O(1) incremental regime hot-swapping, closed-loop hysteresis regime synchronization, private auxiliary engine DAG installation, and DAG health payload generation with strict `RUNTIME_IMPORTS_SERVER = 0`. `server/epistemic-plane/dag-compiler.ss` remains a thin `server-state` leaf adapter. */
+    }
+
     part 'placements' {
         part 'rootSelection' { doc /* init.ss + config.ss + build.ss + gerbil.pkg */ }
         part 'profiles' { doc /* profiles/inference/ (Mount: Profiles) */ }

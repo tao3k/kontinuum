@@ -96,6 +96,9 @@
         serving-regime-mop:      [Object optional: #t]
         structural-cone-spec:    [Object optional: #t]
         mcone-hole-mop:          [Object optional: #t]
-        bitplane-fastweight:     [Object optional: #t])
+        bitplane-fastweight:     [Object optional: #t]
+        sampler-config:          [Object optional: #t]
+        plan-repair-verifier:    [Object optional: #t]
+        compute-dag-installer:   [Object optional: #t])
        identity: 'decode-engine/scope
        sealed: #t))

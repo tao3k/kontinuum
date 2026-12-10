@@ -129,7 +129,7 @@
         (check (vector-ref (vector-ref res 1) 3) => "DROP")
         (check (vector-ref (vector-ref res 2) 0) => #f)
         (check (vector-ref (vector-ref res 3) 0) => #t)
-        (check (>= (hash-ref (program-verifier-metrics) "smp_verify_waves") 1) => #t))
+        (check (>= (hash-ref (program-verifier-metrics) "parallel_verify_waves") 1) => #t))
       ;; 2. Byte-DFA regex verifier
       (let* ((rv (parse-verifier-spec (hash ("kind" "regex_match")
                                             ("regex_pattern" "\\{\"ans\":[0-9]+\\}"))))
