@@ -9,7 +9,7 @@
 ;;; Temporal Gray-Code Sequencing, Hardware-Aware UCT Selection, Hardware-Adaptive
 ;;; Nursery Parallelism Policy (`NativeServerConvergencePolicy.`), Structured
 ;;; Nursery Delimited Epistemic Search, and Completion-Backed Burst-Draining
-;;; Native `:std/actor` Wavefront Actor (`REQ-NAFSCP-1..5`).
+;;; Native `:std/actor` Wavefront Actor (`runtime/emmu-kv/features/plas-epistemic-wavefront/actor.ss`).
 ;;;
 ;;; Strictly 100% pure Gerbil/Gambit Scheme:
 ;;;   - Zero C/FFI, zero raw `spawn`/`spawn/name`, zero legacy `thread-receive`,

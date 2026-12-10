@@ -37,7 +37,7 @@
         :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/http-plane/features/route-dispatch/types
         :tao3k/kontinuum/server/http-plane/features/route-dispatch/objects
-        :tao3k/kontinuum/server/delta-strata/dag-sealing
+        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
         :tao3k/kontinuum/server/delta-strata/epistemic-microkernel
         :tao3k/kontinuum/server/delta-strata/async-microkernel-wave
         :tao3k/kontinuum/server/http-plane/emmu-unified-serving-plane)

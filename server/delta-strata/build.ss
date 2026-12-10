@@ -6,8 +6,7 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '("dag-sealing"
-        "timeline-binding"
+      '("timeline-binding"
         "dag-effects"
         "ascent-policy-cone"
         "proof-audit"

@@ -7,7 +7,7 @@
 ;;; Cross-Island Route Convergence (`ADR-0130`, `REQ-FRAME-1..5`, Phase 83).
 
 (import :std/test
-        :tao3k/kontinuum/server/delta-strata/dag-sealing
+        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
         :tao3k/kontinuum/runtime/residency/gdn-cartridge-row-quant-codec
         :tao3k/kontinuum/runtime/residency/gdn-algebraic-cartridge
         :tao3k/kontinuum/runtime/residency/latent-thought-graft-bridge

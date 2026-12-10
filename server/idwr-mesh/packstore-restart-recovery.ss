@@ -32,7 +32,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
         :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-cache/cache
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
-        :tao3k/kontinuum/server/idwr-mesh/ascent-cluster-governance
+        :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/cluster
         :tao3k/kontinuum/runtime/emmu-kv/features/packstore-integrity-guard/guard
         :tao3k/kontinuum/server/idwr-mesh/packstore-ab-rotation)
 

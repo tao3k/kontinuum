@@ -40,7 +40,7 @@
 (import (only-in :clan/poo/object .def .o .@ .ref .+ .call)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
-        :tao3k/kontinuum/server/idwr-mesh/ascent-cluster-governance
+        :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/cluster
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/server/idwr-mesh/controlplane-protocol-base
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy

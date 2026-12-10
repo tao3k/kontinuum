@@ -17,7 +17,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/escape-residency-wave
         :tao3k/kontinuum/runtime/emmu-kv/serving-lifecycle-governor
         :tao3k/kontinuum/server/http-plane/route-contract
-        :tao3k/kontinuum/server/delta-strata/dag-sealing)
+        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing)
 
 (export dispatch-emmu-resumable-silicon-route
         reset-emmu-resumable-silicon-serving!

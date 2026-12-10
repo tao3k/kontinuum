@@ -14,7 +14,7 @@
 (import :std/test
         :tao3k/kontinuum/profiles/inference/qwen-moe
         :tao3k/kontinuum/profiles/inference/gemma-family
-        :tao3k/kontinuum/server/actor-protocol/fast-rpc-wire
+        :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc-wire
         :tao3k/kontinuum/server/actor-protocol/idwr-inline-router
         :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
         :tao3k/kontinuum/server/actor-protocol/idwr-ascent-mesh

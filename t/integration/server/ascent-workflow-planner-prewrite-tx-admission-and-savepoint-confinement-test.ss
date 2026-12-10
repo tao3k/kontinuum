@@ -23,8 +23,8 @@
         :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/delimited-control/ascent-workflow-planner
         :tao3k/kontinuum/server/delimited-control/proof-ledger
-        :tao3k/kontinuum/server/actor-protocol/fast-rpc-wire
-        :tao3k/kontinuum/server/actor-protocol/fast-rpc-encode
+        :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc-wire
+        :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc-encode
         :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
         :tao3k/kontinuum/server/actor-protocol/idwr-ascent-mesh
         :tao3k/kontinuum/server/actor-protocol/idwr-mesh-actor

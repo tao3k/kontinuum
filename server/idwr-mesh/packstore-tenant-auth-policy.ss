@@ -25,8 +25,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
-        :tao3k/kontinuum/server/idwr-mesh/ascent-cluster-governance
-        :tao3k/kontinuum/server/idwr-mesh/ascent-tenant-health-governance
+        :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/cluster
+        :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/tenant-health
         :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle
         :tao3k/kontinuum/server/idwr-mesh/packstore-ratelimit-audit)
 

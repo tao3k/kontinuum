@@ -38,9 +38,9 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/mesh-serving-sync-governor/interface
         :tao3k/kontinuum/runtime/emmu-kv/features/mesh-serving-sync-governor/objects
         :tao3k/kontinuum/server/idwr-mesh/protocol-registry
-        :tao3k/kontinuum/server/idwr-mesh/ascent-cluster-governance
-        :tao3k/kontinuum/server/idwr-mesh/ascent-tenant-health-governance
-        :tao3k/kontinuum/server/idwr-mesh/ascent-traffic-governance
+        :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/cluster
+        :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/tenant-health
+        :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/traffic
         :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle
         :tao3k/kontinuum/server/idwr-mesh/controlplane-protocol-base)
 

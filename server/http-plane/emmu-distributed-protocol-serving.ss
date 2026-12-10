@@ -30,7 +30,7 @@
         :tao3k/kontinuum/server/http-plane/emmu-audit-policy-serving
         (only-in :tao3k/kontinuum/server/http-plane/route-contract
                  +rc-max-u32+ +rc-max-ts-ms+ rc-opt-exact-int rc-any-invalid? rc-single-segment-tail)
-        :tao3k/kontinuum/server/delta-strata/dag-sealing)
+        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing)
 
 (export dispatch-emmu-distributed-protocol-route
         reset-emmu-distributed-protocol-serving!

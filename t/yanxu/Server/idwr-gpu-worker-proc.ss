@@ -8,8 +8,8 @@
 ;;;   + loopback TCP `fast-rpc` `OP_IDWR_DECIDE` (`opcode 16`) server, letting the
 ;;;   Coordinator OS process run with 0 MB local GPU weights.
 
-(import :tao3k/kontinuum/server/actor-protocol/fast-rpc-wire
-        :tao3k/kontinuum/server/actor-protocol/fast-rpc-encode
+(import :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc-wire
+        :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc-encode
         :tao3k/kontinuum/server/actor-protocol/idwr-inline-router
         :tao3k/kontinuum/server/actor-protocol/idwr-formal-oracles)
 

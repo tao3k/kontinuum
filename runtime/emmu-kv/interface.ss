@@ -106,4 +106,9 @@
               fault-elevator
               federated-fabric
               serving-lifecycle-governor
-              silicon-bank-governor))
+              silicon-bank-governor
+              dag-sealing
+              ascent-governance
+              wire-frame-codec
+              plas-epistemic-wavefront
+              endogenous-self-gate))

@@ -23,7 +23,7 @@
         :tao3k/kontinuum/server/http-plane/emmu-audit-policy-serving
         :tao3k/kontinuum/server/http-plane/emmu-distributed-protocol-serving
         :tao3k/kontinuum/server/http-plane/emmu-unified-serving-plane
-        :tao3k/kontinuum/server/delta-strata/dag-sealing
+        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
         :tao3k/kontinuum/server/delta-strata/cartridge-plane
         :tao3k/kontinuum/server/delta-strata/trap-syscall
         :tao3k/kontinuum/server/delta-strata/lookahead-plane

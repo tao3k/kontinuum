@@ -37,7 +37,7 @@ package KontinuumActorFullServerConvergenceProtocol {
   }
 
   requirement def <'REQ-NAFSCP-4'> CompletionBackedBurstDrainPlasWavefrontModularization {
-    doc /* server/idwr-mesh/plas-wavefront-actor.ss extracts Pillar-3 expert affinity sketches, spatial coalescing, Gray-code wave sequencing, hardware-aware UCT, and the Completion-backed burst-draining PLAS wavefront Actor (shrinking plas-epistemic-wavefront.ss below 650 lines while preserving 100 percent public ABI); submit uses wait-free thread-send-fast! with atomic post-close rejection, flush and stop isolate replies via per-call Completions with zero caller-mailbox corruption, and stop drains buffered items idempotently. */
+    doc /* runtime/emmu-kv/features/plas-epistemic-wavefront/actor.ss extracts expert affinity sketches, spatial coalescing, Gray-code wave sequencing, hardware-aware UCT, and the Completion-backed burst-draining PLAS wavefront Actor (keeping runtime/emmu-kv/features/plas-epistemic-wavefront/wavefront.ss below 650 lines while preserving 100 percent public ABI); submit uses wait-free thread-send-fast! with atomic post-close rejection, flush and stop isolate replies via per-call Completions with zero caller-mailbox corruption, and stop drains buffered items idempotently. */
   }
 
   requirement def <'REQ-NAFSCP-5'> StructuredNurseryEpistemicSearchAndHierarchicalTree {

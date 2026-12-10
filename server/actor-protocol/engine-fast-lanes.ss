@@ -20,7 +20,7 @@
         :std/sync/threads
         :tao3k/kontinuum/runtime/concurrency/continuation-registry
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
-        :tao3k/kontinuum/server/actor-protocol/fast-rpc-codec
+        :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/shm-slab-lane
         :tao3k/kontinuum/server/actor-protocol/expert-mesh-directory

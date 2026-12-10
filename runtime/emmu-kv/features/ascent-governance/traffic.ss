@@ -4,10 +4,9 @@
 ;;;
 ;;; Pure-Scheme Embedded `:gerbil-ascent` Stratified Semi-Naive Datalog
 ;;; Cluster Traffic Governance, Priority/Fairness Admission & Canary Target
-;;; Eligibility Cross-Oracle (`server/idwr-mesh/ascent-traffic-governance.ss`,
-;;; ADR-0182, REQ-JPROTO-106).
+;;; Eligibility Cross-Oracle (`runtime/emmu-kv/features/ascent-governance/traffic.ss`).
 ;;;
-;;; ZERO C/FFI imports (`C == 0`). Compiles and mutex-caches two strictly
+;;; ZERO C/FFI imports (`C == 0`). Compiles and lock-free-caches two strictly
 ;;; stratified `:gerbil-ascent/program/api` Datalog fixpoint kernels:
 ;;;   1. Canary Target Eligibility & Lane Governance Kernel
 ;;;      (`ascent-verify-traffic-canary-plan`):

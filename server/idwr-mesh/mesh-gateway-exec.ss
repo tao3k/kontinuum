@@ -34,7 +34,7 @@
         :tao3k/kontinuum/runtime/decode/features/dense-router/router
         :tao3k/kontinuum/server/idwr-mesh/cegar-microslice-cbf
         :tao3k/kontinuum/runtime/emmu-kv/features/spectral-basis/basis
-        :tao3k/kontinuum/server/idwr-mesh/mesh-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/features/endogenous-self-gate/controller
         :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-cache/cache
         :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-feedback/feedback
         :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-escape

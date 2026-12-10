@@ -33,7 +33,7 @@
         :tao3k/kontinuum/server/http-plane/emmu-observability-quota-serving
         :tao3k/kontinuum/server/http-plane/emmu-audit-policy-serving
         :tao3k/kontinuum/server/http-plane/emmu-distributed-protocol-serving
-        :tao3k/kontinuum/server/delta-strata/dag-sealing)
+        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing)
 
 (export EmmuDistributedNodeBundle
         EmmuDistributedNodeBundle?

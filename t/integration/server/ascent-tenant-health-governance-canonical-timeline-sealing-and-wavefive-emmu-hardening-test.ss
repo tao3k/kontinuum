@@ -26,7 +26,7 @@
         :std/interface
         :std/misc/ports
         (only-in :clan/poo/object .o .@ .call)
-        :tao3k/kontinuum/server/idwr-mesh/ascent-tenant-health-governance
+        :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/tenant-health
         :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle
         :tao3k/kontinuum/server/idwr-mesh/packstore-tenant-auth-policy
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
@@ -34,7 +34,7 @@
         :tao3k/kontinuum/server/idwr-mesh/state-handoff-protocol
         :tao3k/kontinuum/server/idwr-mesh/cluster-membership-drain
         :tao3k/kontinuum/server/idwr-mesh/cluster-health-rebalance
-        :tao3k/kontinuum/server/delta-strata/dag-sealing
+        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
         :tao3k/kontinuum/server/delta-strata/rest
         :tao3k/kontinuum/server/delta-strata/timeline-binding
         :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena

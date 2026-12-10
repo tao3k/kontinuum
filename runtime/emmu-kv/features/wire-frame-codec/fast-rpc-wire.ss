@@ -3,10 +3,10 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Bit-30 Fast-Lane Control RPC Wire Constants, Accessors & Frame Allocator
-;;; (`server/actor-protocol/fast-rpc-wire.ss`, Lever H4 / H22 `< 800L` split).
+;;; (`runtime/emmu-kv/features/wire-frame-codec/fast-rpc-wire.ss`).
 
 (import :std/string/utf8
-        :tao3k/kontinuum/server/actor-protocol/wire-frame-codec)
+        "./codec.ss")
 
 (export +frpc-op-health+
         +frpc-op-cancel-race-epoch+

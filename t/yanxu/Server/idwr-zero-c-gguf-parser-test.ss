@@ -25,7 +25,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
         :tao3k/kontinuum/runtime/emmu-kv/features/spectral-basis/basis
-        :tao3k/kontinuum/server/idwr-mesh/mesh-runtime
+        :tao3k/kontinuum/runtime/emmu-kv/features/endogenous-self-gate/controller
         :tao3k/kontinuum/server/idwr-mesh/plas-serving-router
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway)
 

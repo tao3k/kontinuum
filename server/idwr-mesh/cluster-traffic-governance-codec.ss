@@ -41,7 +41,7 @@
 
 (import (only-in :clan/poo/object .def .o .@ .ref .+ .call)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/server/idwr-mesh/ascent-traffic-governance
+        :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/traffic
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/server/idwr-mesh/cluster-health-rebalance)
 

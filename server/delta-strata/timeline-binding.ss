@@ -27,7 +27,7 @@
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
         :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/delta-strata/rest
-        :tao3k/kontinuum/server/delta-strata/dag-sealing)
+        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing)
 
 (export +policy-timeline-schema+
         compute-timeline-cut-seal

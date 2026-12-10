@@ -35,7 +35,7 @@
         :tao3k/kontinuum/server/continuation-plane/oopp-effect-handlers
         :tao3k/kontinuum/server/delta-strata/rest
         :tao3k/kontinuum/server/delta-strata/sse-bridge
-        :tao3k/kontinuum/server/delta-strata/dag-sealing
+        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
         :tao3k/kontinuum/server/delta-strata/timeline-binding
         :tao3k/kontinuum/server/delta-strata/proof-audit)
 

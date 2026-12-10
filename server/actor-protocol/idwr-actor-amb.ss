@@ -23,9 +23,9 @@
 (import (only-in :clan/poo/object .o .@ .call .has?)
         :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-string)
-        :tao3k/kontinuum/server/actor-protocol/fast-rpc-wire
-        :tao3k/kontinuum/server/actor-protocol/fast-rpc-encode
-        :tao3k/kontinuum/server/actor-protocol/fast-rpc-decode
+        :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc-wire
+        :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc-encode
+        :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc-decode
         :tao3k/kontinuum/server/actor-protocol/idwr-inline-router
         :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
         :tao3k/kontinuum/server/actor-protocol/idwr-ascent-mesh)

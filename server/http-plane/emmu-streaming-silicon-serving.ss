@@ -19,7 +19,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/serving-lifecycle-governor
         :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/http-plane/emmu-resumable-silicon-serving
-        :tao3k/kontinuum/server/delta-strata/dag-sealing)
+        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing)
 
 (export dispatch-emmu-streaming-silicon-route
         reset-emmu-streaming-silicon-serving!

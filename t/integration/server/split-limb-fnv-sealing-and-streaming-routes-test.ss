@@ -7,7 +7,7 @@
 ;;; Streaming Silicon Route Convergence (`ADR-0131`, `REQ-SEAL-1..5`, Phase 84).
 
 (import :std/test
-        :tao3k/kontinuum/server/delta-strata/dag-sealing
+        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
         :tao3k/kontinuum/runtime/residency/gdn-cartridge-row-quant-codec
         :tao3k/kontinuum/runtime/residency/gdn-algebraic-cartridge

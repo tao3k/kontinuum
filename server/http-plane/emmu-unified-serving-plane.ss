@@ -41,7 +41,7 @@
         :tao3k/kontinuum/server/http-plane/emmu-federated-bloom-serving
         (only-in :tao3k/kontinuum/server/http-plane/route-contract
                  +rc-max-u32+ rc-opt-exact-int rc-query-exact-int)
-        :tao3k/kontinuum/server/delta-strata/dag-sealing)
+        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing)
 
 (export dispatch-emmu-unified-wave-route
         reset-emmu-session-telemetry!)

@@ -4,9 +4,9 @@
 ;;;
 ;;; Pure-Scheme Embedded `:gerbil-ascent` Stratified Semi-Naive Datalog
 ;;; Cluster Rollout, Drain & Snapshot Topology Governance Cross-Oracle
-;;; (`server/idwr-mesh/ascent-cluster-governance.ss`, ADR-0180, REQ-JPROTO-96..100).
+;;; (`runtime/emmu-kv/features/ascent-governance/cluster.ss`).
 ;;;
-;;; ZERO C/FFI imports (`C == 0`). Compiles and mutex-caches two strictly
+;;; ZERO C/FFI imports (`C == 0`). Compiles and lock-free-caches two strictly
 ;;; stratified `:gerbil-ascent/program/api` Datalog fixpoint kernels:
 ;;;   1. Cluster Rollout & Drain Admission Kernel (`ascent-verify-cluster-rollout-drain`):
 ;;;      - Classifies unavailable backends (`draining`, `drained`, `quarantined`,
@@ -26,7 +26,7 @@
 ;;;        weight bounds (`weight_err`), and valid monotonic rollout steps
 ;;;        (`step_err`) BEFORE any router state mutation.
 ;;;   3. Shared Zero-Allocation HTTP Path-Traversal Guard (`cluster-safe-fs-path?`)
-;;;      and PID + Mutex-Sequence Atomic File Writer (`cluster-write-atomic-file!`,
+;;;      and PID + Atomic-Sequence Atomic File Writer (`cluster-write-atomic-file!`,
 ;;;      `cluster-write-atomic-ab!`) with zero pre-delete race windows and
 ;;;      `finally` orphan temp-file cleanup.
 

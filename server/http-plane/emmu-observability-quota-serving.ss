@@ -25,7 +25,7 @@
         :tao3k/kontinuum/server/http-plane/emmu-graceful-drain-serving
         (only-in :tao3k/kontinuum/server/http-plane/route-contract
                  +rc-max-u32+ +rc-max-ts-ms+ rc-opt-exact-int rc-any-invalid?)
-        :tao3k/kontinuum/server/delta-strata/dag-sealing)
+        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing)
 
 (export dispatch-emmu-observability-quota-route
         reset-emmu-observability-quota-serving!

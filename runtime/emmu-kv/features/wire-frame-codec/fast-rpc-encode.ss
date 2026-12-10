@@ -3,11 +3,11 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Bit-30 Fast-Lane Control RPC Encoders
-;;; (`server/actor-protocol/fast-rpc-encode.ss`, Lever H4 / H22 `< 800L` split).
+;;; (`runtime/emmu-kv/features/wire-frame-codec/fast-rpc-encode.ss`).
 
 (import :std/string/utf8
-        :tao3k/kontinuum/server/actor-protocol/wire-frame-codec
-        :tao3k/kontinuum/server/actor-protocol/fast-rpc-wire)
+        "./codec.ss"
+        "./fast-rpc-wire.ss")
 
 (export encode-fast-rpc-health
         encode-fast-rpc-cancel-race

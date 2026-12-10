@@ -19,7 +19,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/bitplane-pager/pager
         :tao3k/kontinuum/runtime/emmu-kv/features/predictive-pager/pager
         :tao3k/kontinuum/runtime/emmu-kv/features/spectral-basis/basis
-        :tao3k/kontinuum/server/idwr-mesh/mesh-runtime)
+        :tao3k/kontinuum/runtime/emmu-kv/features/endogenous-self-gate/controller)
 
 (def (alist-ref a k)
   (let ((p (assoc k a))) (if p (cdr p) (error "missing key" k))))

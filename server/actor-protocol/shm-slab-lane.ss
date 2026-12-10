@@ -23,7 +23,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/offheap-lane-planners
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-plan/plan
         :tao3k/kontinuum/runtime/emmu-kv/features/branch-lease-lane/lane
-        :tao3k/kontinuum/server/actor-protocol/fast-rpc-codec
+        :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc
         :tao3k/kontinuum/server/actor-protocol/ensemble-host)
 
 (export (import: :tao3k/kontinuum/runtime/emmu-kv/features/branch-lease-lane/lane)

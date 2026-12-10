@@ -13,7 +13,7 @@
 
 (import :std/sync/atomic
         :std/sync/concurrent
-        :tao3k/kontinuum/server/actor-protocol/fast-rpc-codec
+        :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc
         :tao3k/kontinuum/server/actor-protocol/ensemble-host)
 
 (export +adr74-cold-mmap+

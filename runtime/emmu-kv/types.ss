@@ -174,6 +174,11 @@
         fault-elevator:              [Object optional: #t]
         federated-fabric:            [Object optional: #t]
         serving-lifecycle-governor:  [Object optional: #t]
-        silicon-bank-governor:       [Object optional: #t])
+        silicon-bank-governor:       [Object optional: #t]
+        dag-sealing:                 [Object optional: #t]
+        ascent-governance:           [Object optional: #t]
+        wire-frame-codec:            [Object optional: #t]
+        plas-epistemic-wavefront:    [Object optional: #t]
+        endogenous-self-gate:        [Object optional: #t])
        identity: 'emmu-kv/scope
        sealed: #t))

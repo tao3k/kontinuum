@@ -22,9 +22,9 @@
         :tao3k/kontinuum/std/testing/macros
         (only-in :tao3k/kontinuum/server/idwr-mesh/objects formal-requirements)
         :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
-        :tao3k/kontinuum/server/idwr-mesh/ascent-cluster-governance
-        :tao3k/kontinuum/server/idwr-mesh/ascent-traffic-governance
-        :tao3k/kontinuum/server/idwr-mesh/ascent-tenant-health-governance
+        :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/cluster
+        :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/traffic
+        :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/tenant-health
         :tao3k/kontinuum/server/idwr-mesh/controlplane-protocol-base
         :tao3k/kontinuum/server/idwr-mesh/protocol-registry
         :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle

@@ -2,16 +2,18 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Feature Namespace: Unified 8D Endogenous Self-Gated Epistemic Runtime Controller
-;;; (`server/idwr-mesh/mesh-runtime.ss`, `REQ-IDWR-71` / `REQ-IDWR-111`:
-;;; 100% Pure-Scheme Pythagorean Escape + Normalized Shannon Entropy, ZERO C FFI!).
+;;; Feature Namespace: Unified Endogenous Self-Gated Epistemic Runtime Controller
+;;; (`runtime/emmu-kv/features/endogenous-self-gate/controller.ss`:
+;;; Pure-Scheme Pythagorean Escape + Normalized Shannon Entropy, ZERO C FFI).
 
 (export Unified8dRuntimeController.
         endogenous-self-gate!
-        mesh-runtime-contract-admitted?)
+        mesh-runtime-contract-admitted?
+        make-endogenous-self-gate-iface)
 
 (import (only-in :clan/poo/object .def .o .@)
-        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine)
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
+        "./types.ss")
 
 (.def (Unified8dRuntimeController. self)
   engine-id: 'mesh-runtime
@@ -35,7 +37,7 @@
                                  (##f32vector-ref b (##fx+ ob j)))))
             s))))))
 
-;; 100% Pure-Scheme Epistemic Policy for Endogenous Self-Gating (`REQ-IDWR-114`):
+;; Pure-Scheme Epistemic Policy for Endogenous Self-Gating:
 ;;   Computes exact `sin(theta_b) = sqrt(max(0, ||x||^2 - ||V_r x||^2) / ||x||^2)`
 ;;   and normalized Shannon router entropy `H_hat_b` using the stateless Domain-4
 ;;   ARM64 NEON `c-kont-idwr-neon-f32-gemm` (`z = x * V_r^T`, ZERO opaque C handle!).
@@ -153,3 +155,12 @@
                       bp-p1-saving-pct bp-exact-argmax bp-parity-ppm
                       spec-comp-x spec-ortho-ppm pred-mincore-pct nan-inf)))
     (= (c-kont-idwr-unified-8d-runtime-admitted v) 1)))
+
+(defstruct endogenous-self-gate-adapter () final: #t)
+
+(defmethod {self-gate! endogenous-self-gate-adapter}
+  (lambda (_self sb x-f32 router-wts-f32 wave-tokens k-max)
+    (endogenous-self-gate! sb x-f32 router-wts-f32 wave-tokens k-max)))
+
+(def (make-endogenous-self-gate-iface)
+  (EndogenousSelfGateIface (make-endogenous-self-gate-adapter)))

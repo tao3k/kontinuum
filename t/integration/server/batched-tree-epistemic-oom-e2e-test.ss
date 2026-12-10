@@ -29,7 +29,7 @@
         (prefix-in :tao3k/kontinuum/server/delta-strata/pressure-policy pp-)
         :tao3k/kontinuum/server/delta-strata/sse-bridge
         :tao3k/kontinuum/server/delta-strata/rest
-        :tao3k/kontinuum/server/delta-strata/dag-sealing
+        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
         :tao3k/kontinuum/server/delta-strata/timeline-binding
         :tao3k/kontinuum/server/delta-strata/incremental-witness)
 

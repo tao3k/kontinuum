@@ -16,7 +16,7 @@
                  make-completion-fifo-gate with-completion-fifo-gate)
         :gerbil-ascent/program/api
         :tao3k/kontinuum/server/http-plane/route-contract
-        :tao3k/kontinuum/server/delta-strata/dag-sealing)
+        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing)
 
 (export ascent-compute-policy-dirty-cone
         ascent-verify-dirty-cone-parity)

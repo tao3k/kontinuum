@@ -23,7 +23,7 @@
         :tao3k/kontinuum/server/http-plane/emmu-cluster-quorum-serving
         :tao3k/kontinuum/server/http-plane/emmu-federated-reconciler-serving
         :tao3k/kontinuum/server/http-plane/emmu-distributed-handoff-serving
-        :tao3k/kontinuum/server/delta-strata/dag-sealing
+        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
         :tao3k/kontinuum/t/integration/server/manifest-contract-test-kit)
 
 (export cas-toolchain-stamp-optimized-upstream-and-http-plane-int-hardening-test)

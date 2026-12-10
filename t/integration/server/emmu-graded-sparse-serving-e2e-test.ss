@@ -12,7 +12,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/convergence-zerospill-wave
         :tao3k/kontinuum/runtime/emmu-kv/unified-end-to-end-wave
         :tao3k/kontinuum/runtime/emmu-kv/graded-sparse-serving
-        :tao3k/kontinuum/server/delta-strata/dag-sealing
+        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
         :tao3k/kontinuum/server/http-plane/emmu-unified-serving-plane)
 
 (export emmu-graded-sparse-serving-e2e-test)

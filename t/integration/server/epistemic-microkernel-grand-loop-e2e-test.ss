@@ -16,7 +16,7 @@
         :tao3k/kontinuum/runtime/residency/cluster-capacity-gossip
         :tao3k/kontinuum/runtime/residency/epistemic-microkernel-policy
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
-        :tao3k/kontinuum/server/delta-strata/dag-sealing
+        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
         :tao3k/kontinuum/server/delta-strata/cartridge-plane
         :tao3k/kontinuum/server/delta-strata/trap-syscall
         :tao3k/kontinuum/server/delta-strata/lookahead-plane

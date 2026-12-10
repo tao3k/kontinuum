@@ -20,7 +20,7 @@
         :tao3k/kontinuum/server/delta-strata/async-microkernel-wave
         :tao3k/kontinuum/server/delta-strata/microkernel-serving
         :tao3k/kontinuum/server/delta-strata/unified-http-listener
-        :tao3k/kontinuum/server/delta-strata/dag-sealing)
+        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing)
 
 (def (%mk-bench-listener bundle)
   (let* ((cbank (make-gdn-cartridge-bank max-composed: 8))

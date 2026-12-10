@@ -48,7 +48,7 @@
         :tao3k/kontinuum/runtime/decode/features/expert-planner/planner
         :tao3k/kontinuum/runtime/decode/features/wavefront-runtime/runtime
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
-        :tao3k/kontinuum/server/idwr-mesh/plas-epistemic-wavefront
+        :tao3k/kontinuum/runtime/emmu-kv/features/plas-epistemic-wavefront/wavefront
         :tao3k/kontinuum/server/idwr-mesh/plas-stream-decode
         :tao3k/kontinuum/server/idwr-mesh/plas-policy-evolution)
 

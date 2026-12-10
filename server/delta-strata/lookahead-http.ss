@@ -11,7 +11,7 @@
 (import :tao3k/kontinuum/runtime/residency/lookahead-moe-routing-probe
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
         :tao3k/kontinuum/server/http-plane/route-contract
-        :tao3k/kontinuum/server/delta-strata/dag-sealing)
+        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing)
 
 (export +emmu-effect-lookahead-predict+
         +emmu-effect-lookahead-dispatch+

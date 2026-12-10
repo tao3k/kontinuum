@@ -23,7 +23,7 @@
         (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-proto
                  proto-protocol-bridge-primary-route?)
         :tao3k/kontinuum/server/http-plane/route-contract
-        :tao3k/kontinuum/server/delta-strata/dag-sealing
+        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
         :tao3k/kontinuum/server/delta-strata/http-framing
         :tao3k/kontinuum/runtime/emmu-kv/features/subspace-head-bank/bank
         :tao3k/kontinuum/runtime/emmu-kv/features/subspace-head-bank/governor

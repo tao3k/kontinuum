@@ -30,7 +30,7 @@
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config
         :tao3k/kontinuum/server/delimited-control/http-sse
-        :tao3k/kontinuum/server/idwr-mesh/plas-wavefront-actor
+        :tao3k/kontinuum/runtime/emmu-kv/features/plas-epistemic-wavefront/actor
         :tao3k/kontinuum/runtime/decode/features/core-schedulers/schedulers)
 
 (export NativeActorFullServerConvergenceSpec.

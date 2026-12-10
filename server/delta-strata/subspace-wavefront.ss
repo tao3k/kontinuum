@@ -30,7 +30,7 @@
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
         :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/continuation-plane/oopp-effect-handlers
-        :tao3k/kontinuum/server/delta-strata/dag-sealing)
+        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing)
 
 (export +emmu-effect-subspace-narrow+
         +emmu-effect-wavefront-fork+

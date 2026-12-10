@@ -28,8 +28,8 @@
         :std/ensemble/ucan/interface
         :std/ensemble/ucan/context
         :std/ensemble/ucan/ext
-        :tao3k/kontinuum/server/actor-protocol/wire-frame-codec
-        :tao3k/kontinuum/server/actor-protocol/fast-rpc-codec
+        :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/codec
+        :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/shm-slab-lane
         :tao3k/kontinuum/server/actor-protocol/offheap-data-lane

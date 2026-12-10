@@ -7,11 +7,9 @@
 (def module-name 'delta-strata)
 (def module-runtime-plane 'true-smp)
 (def library-roots
-  '("dag-sealing"
-    "epistemic-microkernel"
+  '("epistemic-microkernel"
     "async-microkernel-wave"
     "microkernel-serving"
-    "subspace-head-bank"
     "unified-http-listener"
     "rest"
     "sse-bridge"))

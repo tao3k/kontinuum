@@ -34,7 +34,7 @@
         :tao3k/kontinuum/std/protocols/objects
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/pipelines/objects
-        :tao3k/kontinuum/server/idwr-mesh/ascent-traffic-governance
+        :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/traffic
         :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance-codec
         :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance-state
         :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance-routes)

@@ -384,6 +384,22 @@
         "runtime/fiber-scheduler"
         "runtime/wave-pipeline"))
     (for-each
+      (lambda (retired-srv)
+        (when (file-exists? (string-append srcdir "/" retired-srv))
+          (set! leaks (cons (string-append "RETIRED_SERVER_MODULE_VIOLATION: " retired-srv) leaks))))
+      '("server/delta-strata/dag-sealing.ss"
+        "server/idwr-mesh/ascent-cluster-governance.ss"
+        "server/idwr-mesh/ascent-tenant-health-governance.ss"
+        "server/idwr-mesh/ascent-traffic-governance.ss"
+        "server/actor-protocol/wire-frame-codec.ss"
+        "server/actor-protocol/fast-rpc-wire.ss"
+        "server/actor-protocol/fast-rpc-encode.ss"
+        "server/actor-protocol/fast-rpc-decode.ss"
+        "server/actor-protocol/fast-rpc-codec.ss"
+        "server/idwr-mesh/plas-wavefront-actor.ss"
+        "server/idwr-mesh/plas-epistemic-wavefront.ss"
+        "server/idwr-mesh/mesh-runtime.ss"))
+    (for-each
       (lambda (sub)
         (%for-each-ss (string-append srcdir "/" sub) sub
           (lambda (full rel)

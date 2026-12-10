@@ -35,7 +35,7 @@
         :std/sync/threads
         :std/ensemble/network
         :tao3k/kontinuum/std/algorithms/epistemic-fabric-governor
-        :tao3k/kontinuum/server/actor-protocol/wire-frame-codec)
+        :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/codec)
 
 (export +tx-coalesce-max-frames+
         +tx-coalesce-max-bytes+

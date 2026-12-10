@@ -2,31 +2,30 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Feature Namespace: Three-Pillar `PLAS Actor-Native` Epistemic Lineage +
+;;; Feature Namespace: `PLAS Actor-Native` Epistemic Lineage +
 ;;; Content-Addressed Merkle Affine-Monoid DAG + Proactive Expert-Core Wavefront
-;;; Planning (`server/idwr-mesh/plas-epistemic-wavefront.ss`, `REQ-IDWR-105`,
-;;; Pure Native EMMU Cache!).
+;;; Planning (`runtime/emmu-kv/features/plas-epistemic-wavefront/wavefront.ss`).
 ;;;
 ;;; Architectural Leap Beyond `O(1) Radix`:
-;;;   1. Pillar 1 — O(0) Zero-Lookup Causal Continuation Frame (`EpistemicHandle`,
+;;;   1. O(0) Zero-Lookup Causal Continuation Frame (`EpistemicHandle`,
 ;;;      64-byte unboxed `u64vector[8]`) + Apple Silicon SLC-Locked Read-Only
 ;;;      `15 MiB` GDN Base (`commit=0`) + Per-Actor Rank-k Chunked-WY Delta-Log
 ;;;      `(U_f, W_f)`: zero-byte rollback on prune, atomic `commit=k` ONLY on
 ;;;      Trunk Promotion, strictly fitting `<= 24 MiB` SLC across 32 active branches!
-;;;   2. Pillar 2 — Boundary `O(1)` Chunk Interning (`string->symbol` semantics) +
+;;;   2. Boundary `O(1)` Chunk Interning (`string->symbol` semantics) +
 ;;;      Position-Decoupled Content-Addressed Merkle DAG (SHA-256 keyed Pre-RoPE
 ;;;      chunks + associative GDN affine-monoid operator `(A_2, B_2) o (A_1, B_1)`):
 ;;;      100% cache hit under arbitrary module reordering (vs 0% on 1D Radix)!
-;;;   3. Pillar 3 — Proactive Expert-Core Wavefront Planning (`256-bit` `u64vector[4]`
+;;;   3. Proactive Expert-Core Wavefront Planning (`256-bit` `u64vector[4]`
 ;;;      Expert Affinity Sketch): AOT Scheme `popcnt` Spatial Expert Coalescing,
-;;;      Temporal Gray-Code Wave Sequencing (min Hamming transition), and
+;;;      Temporal Gray-Code Sequencing (min Hamming transition), and
 ;;;      Hardware-Aware UCT Free-Rider Branching!
 
 (export PlasEpistemicConfig
         PlasEpistemicMetrics
         PlasEpistemicEngine.
         make-plas-epistemic-engine
-        ;; Pillar 1: O(0) EpistemicHandle + SLC GDN Base + Rank-k WY Delta-Log
+        ;; O(0) EpistemicHandle + SLC GDN Base + Rank-k WY Delta-Log
         make-epistemic-gdn-root
         epistemic-gdn-branch-base-state
         epistemic-actor-fork!
@@ -36,14 +35,14 @@
         epistemic-gdn-trunk-promote!
         epistemic-gdn-eager-ref-step!
         epistemic-gdn-slc-working-set-mib
-        ;; Pillar 2: Content-Addressed Merkle DAG + Associative GDN Affine Monoid
+        ;; Content-Addressed Merkle DAG + Associative GDN Affine Monoid
         make-merkle-chunk-dag
         merkle-compile-and-intern-module!
         merkle-compose-monoid
         merkle-apply-monoid
         merkle-eval-module-order!
         radix-eval-prefix-order!
-        ;; Pillar 3: 256-bit Expert Affinity Sketch + Spatial Coalescing + Gray-Code + HW-UCT
+        ;; 256-bit Expert Affinity Sketch + Spatial Coalescing + Gray-Code + HW-UCT
         make-expert-sketch
         expert-sketch-set!
         expert-sketch-popcnt
@@ -59,13 +58,15 @@
         plas-actor-flush-waves!
         plas-actor-stop!
         plas-epistemic-metrics-record
-        plas-epistemic-wavefront-contract-admitted?)
+        plas-epistemic-wavefront-contract-admitted?
+        make-plas-epistemic-wavefront-iface)
 
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        :tao3k/kontinuum/server/idwr-mesh/plas-wavefront-actor)
+        "./types.ss"
+        "./actor.ss")
 
 ;; Strong-Typed POO `Record` Contracts (`json-proto` roundtrip capable).
 (def PlasEpistemicConfig
@@ -137,7 +138,7 @@
                         (f32vector-ref b (fx+ boff i))))))))
 
 ;; ============================================================================
-;; Pillar 1: O(0) EpistemicHandle (64 B) + SLC Read-Only GDN Base + Rank-k WY
+;; O(0) EpistemicHandle (64 B) + SLC Read-Only GDN Base + Rank-k WY
 ;; ============================================================================
 
 ;; Unboxed 64-byte `EpistemicHandle` = `u64vector[8]`:
@@ -357,7 +358,7 @@
     (+ base-mib delta-mib)))
 
 ;; ============================================================================
-;; Pillar 2: Content-Addressed Merkle DAG + Associative GDN Affine Monoid
+;; Content-Addressed Merkle DAG + Associative GDN Affine Monoid
 ;; ============================================================================
 ;; Every GDN step `S_t = alpha * S_{t-1} + k_t (beta (v_t - S_{t-1}^T k_t))^T`
 ;; is an EXACT left-affine map on matrix `S`:
@@ -483,9 +484,9 @@
         (lp (cdr c) (cdr q) (+ hits 1))))))
 
 ;; ============================================================================
-;; Pillar 3 + Native Wavefront Actor & Structured Nursery Epistemic Search
+;; Native Wavefront Actor & Structured Nursery Epistemic Search
 ;; ============================================================================
-;; Re-exported from `:tao3k/kontinuum/server/idwr-mesh/plas-wavefront-actor`:
+;; Re-exported from `:tao3k/kontinuum/runtime/emmu-kv/features/plas-epistemic-wavefront/actor`:
 ;;   `make-expert-sketch`, `expert-sketch-set!`, `expert-sketch-popcnt`,
 ;;   `expert-sketch-marginal-popcnt`, `expert-sketch-hamming`,
 ;;   `plas-spatial-coalesce-waves`, `plas-gray-code-sequence-waves`,
@@ -523,3 +524,37 @@
          (u32vector native-only c-ast-ok c-del-net hw-wf-layers cegar-clean-ppm lyap-cbf-ok
                     fork-o0-ok gdn-slc-mib gdn-wy-ppm mk-hit rx-hit mk-ppm
                     sp-red gr-red fr-cnt gw-models peak-phys peak-mtl nan-inf))))
+
+(defstruct plas-epistemic-wavefront-adapter () final: #t)
+
+(defmethod {make-engine plas-epistemic-wavefront-adapter}
+  (lambda (_self slc-mib base-mib wy-rank wave-sz lam)
+    (make-plas-epistemic-engine slc-mib base-mib wy-rank wave-sz lam)))
+(defmethod {make-gdn-root plas-epistemic-wavefront-adapter}
+  (lambda (_self dim max-rank init-base)
+    (make-epistemic-gdn-root dim max-rank init-base)))
+(defmethod {actor-fork! plas-epistemic-wavefront-adapter}
+  (lambda (_self parent child-id)
+    (epistemic-actor-fork! parent child-id)))
+(defmethod {gdn-delta-step! plas-epistemic-wavefront-adapter}
+  (lambda (_self br alpha beta k-vec v-vec)
+    (epistemic-gdn-delta-step! br alpha beta k-vec v-vec)))
+(defmethod {gdn-query plas-epistemic-wavefront-adapter}
+  (lambda (_self br q-vec) (epistemic-gdn-query br q-vec)))
+(defmethod {gdn-prune! plas-epistemic-wavefront-adapter}
+  (lambda (_self br) (epistemic-gdn-prune! br)))
+(defmethod {gdn-trunk-promote! plas-epistemic-wavefront-adapter}
+  (lambda (_self br) (epistemic-gdn-trunk-promote! br)))
+(defmethod {spawn-wavefront-actor! plas-epistemic-wavefront-adapter}
+  (lambda (_self) (plas-spawn-wavefront-actor!)))
+(defmethod {actor-submit! plas-epistemic-wavefront-adapter}
+  (lambda (_self actor-handle actor-id uct-score sketch-u32)
+    (plas-actor-submit! actor-handle actor-id uct-score sketch-u32)))
+(defmethod {actor-flush-waves! plas-epistemic-wavefront-adapter}
+  (lambda (_self actor-handle wave-size)
+    (plas-actor-flush-waves! actor-handle wave-size)))
+(defmethod {actor-stop! plas-epistemic-wavefront-adapter}
+  (lambda (_self actor-handle) (plas-actor-stop! actor-handle)))
+
+(def (make-plas-epistemic-wavefront-iface)
+  (PlasEpistemicWavefrontIface (make-plas-epistemic-wavefront-adapter)))

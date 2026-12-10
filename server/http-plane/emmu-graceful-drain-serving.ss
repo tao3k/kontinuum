@@ -23,7 +23,7 @@
         :tao3k/kontinuum/server/http-plane/emmu-durable-checkpoint-serving
         (only-in :tao3k/kontinuum/server/http-plane/route-contract
                  +rc-max-u32+ +rc-max-ts-ms+ rc-opt-exact-int)
-        :tao3k/kontinuum/server/delta-strata/dag-sealing)
+        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing)
 
 (export dispatch-emmu-graceful-drain-route
         reset-emmu-graceful-drain-serving!

@@ -34,7 +34,7 @@
         :tao3k/kontinuum/runtime/residency/explicit-frame-wave-policy
         :tao3k/kontinuum/runtime/residency/split-limb-seal-and-route-policy
         :tao3k/kontinuum/runtime/residency/multi-island-route-and-fingerprint-policy
-        :tao3k/kontinuum/server/delta-strata/dag-sealing
+        :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
         :tao3k/kontinuum/server/delta-strata/cartridge-plane
         :tao3k/kontinuum/server/delta-strata/lookahead-plane
         :tao3k/kontinuum/server/delta-strata/trap-syscall

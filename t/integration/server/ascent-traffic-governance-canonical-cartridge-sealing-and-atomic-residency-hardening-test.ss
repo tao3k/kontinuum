@@ -13,7 +13,7 @@
         :std/misc/ports
         :std/encoding/json
         (only-in :clan/poo/object .o .@ .ref)
-        :tao3k/kontinuum/server/idwr-mesh/ascent-traffic-governance
+        :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/traffic
         :tao3k/kontinuum/server/idwr-mesh/cluster-membership-drain
         :tao3k/kontinuum/server/idwr-mesh/cluster-health-rebalance
         :tao3k/kontinuum/server/idwr-mesh/cluster-traffic-governance

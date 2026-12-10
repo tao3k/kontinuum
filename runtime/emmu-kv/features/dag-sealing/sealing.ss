@@ -2,14 +2,14 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Canonical FNV-64 Sealing & C4 Diamond LoRA Dedup for Policy-Bound DAG Timelines
-;;; (`server/delta-strata/dag-sealing.ss`, ADR-0099 x REQ-IDWR-41..48).
+;;; Canonical FNV-64 Sealing & Diamond LoRA Dedup for Policy-Bound DAG Timelines
+;;; (`runtime/emmu-kv/features/dag-sealing/sealing.ss`).
 ;;;
-;;; Extracted from `server/delta-strata/timeline-binding.ss` so cryptographic seal
-;;; definitions, C4 diamond deduplication, LCA calculation, and canonical JSON
-;;; snapshot serialization live in a small, pure, stateless Plane-3 module.
+;;; Pure, stateless EMMU-KV runtime cryptographic seal definitions, diamond
+;;; deduplication, LCA calculation, and canonical JSON snapshot serialization.
 
 (import :std/encoding/json
+        "./types.ss"
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops u64->hex16)
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle)
 
@@ -37,7 +37,8 @@
         expected-merged-policy-seal
         canonical-snapshot-payload
         compute-full-snapshot-seal
-        verify-snapshot-top-keys)
+        verify-snapshot-top-keys
+        make-dag-sealing-iface)
 
 (def +policy-timeline-schema+ "kontinuum.policy-bound-timeline.v1")
 
@@ -49,7 +50,7 @@
     (write-json sp obj)
     (get-output-string sp)))
 
-;; Recursive deterministic sorted-key canonical JSON serializer (ADR-0181, REQ-JPROTO-103).
+;; Recursive deterministic sorted-key canonical JSON serializer.
 ;; Eliminates hash-iteration-order nondeterminism and guarantees every byte of an
 ;; on-disk timeline snapshot is covered by `full_doc_fnv64_seal`.
 (def (%write-canonical-json sp obj)
@@ -159,7 +160,7 @@
              (= (hash-get e "turn_idx") expect-idx)
              (lp (cdr xs) (hash-get e "cut_fnv64_seal") (+ expect-idx 1)))))))
 
-;; C4 diamond LoRA bundle-seal deduplication for dual-parent DAG merges.
+;; Diamond LoRA bundle-seal deduplication for dual-parent DAG merges.
 ;; Returns `(values #t merged-seals dedup-count total-norm-bps)` or
 ;; `(values #f conflict-bundle-id left-digest right-digest)` on same-id digest mismatch!
 (def (dedupe-merge-bundle-seals (left-seals : :list) (right-seals : :list))
@@ -377,3 +378,52 @@
           (hash-put! clean k (hash-get doc k))))
       (hash-keys doc))
     (tl-hex64 (fnv64-string (string-append "snap-full-v1|" (tl-canonical-json clean))))))
+
+(defstruct dag-sealing-adapter () final: #t)
+
+(defmethod {canonical-json dag-sealing-adapter}
+  (lambda (_self val) (tl-canonical-json val)))
+(defmethod {hex64 dag-sealing-adapter}
+  (lambda (_self x) (tl-hex64 x)))
+(defmethod {compute-timeline-cut-seal dag-sealing-adapter}
+  (lambda (_self sid turn-idx cursor-tok model-spec domain-tag kv-tier policy-seal idwr-seal prev-seal)
+    (compute-timeline-cut-seal sid turn-idx cursor-tok model-spec domain-tag kv-tier policy-seal idwr-seal prev-seal)))
+(defmethod {verify-timeline-cut-entry dag-sealing-adapter}
+  (lambda (_self ent expected-prev-seal)
+    (verify-timeline-cut-entry ent expected-prev-seal)))
+(defmethod {verify-chain-oldest-first dag-sealing-adapter}
+  (lambda (_self cuts)
+    (verify-chain-oldest-first cuts)))
+(defmethod {dedupe-merge-bundle-seals dag-sealing-adapter}
+  (lambda (_self left-seals right-seals)
+    (dedupe-merge-bundle-seals left-seals right-seals)))
+(defmethod {compute-lca-turn dag-sealing-adapter}
+  (lambda (_self left-hist right-hist)
+    (compute-lca-turn left-hist right-hist)))
+(defmethod {compute-edge-seal dag-sealing-adapter}
+  (lambda (_self sid tidx fp tp fm tm)
+    (compute-edge-seal sid tidx fp tp fm tm)))
+(defmethod {verify-edge dag-sealing-adapter}
+  (lambda (_self ed)
+    (verify-edge ed)))
+(defmethod {compute-fork-seal dag-sealing-adapter}
+  (lambda (_self src dst at-turn cut-seal dtag)
+    (compute-fork-seal src dst at-turn cut-seal dtag)))
+(defmethod {verify-fork-edge dag-sealing-adapter}
+  (lambda (_self fe)
+    (verify-fork-edge fe)))
+(defmethod {compute-merge-seal dag-sealing-adapter}
+  (lambda (_self tgt lid rid lseal rseal lca dtag mspec mpseal adm cur)
+    (compute-merge-seal tgt lid rid lseal rseal lca dtag mspec mpseal adm cur)))
+(defmethod {verify-merge-node dag-sealing-adapter}
+  (lambda (_self mn)
+    (verify-merge-node mn)))
+(defmethod {compute-prune-seal dag-sealing-adapter}
+  (lambda (_self tgt win prn at-turn dtag kms kps pms pps reason)
+    (compute-prune-seal tgt win prn at-turn dtag kms kps pms pps reason)))
+(defmethod {verify-prune-edge dag-sealing-adapter}
+  (lambda (_self pe)
+    (verify-prune-edge pe)))
+
+(def (make-dag-sealing-iface)
+  (DagSealingIface (make-dag-sealing-adapter)))

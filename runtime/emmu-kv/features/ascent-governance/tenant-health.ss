@@ -4,10 +4,9 @@
 ;;;
 ;;; Pure-Scheme Embedded `:gerbil-ascent` Stratified Semi-Naive Datalog
 ;;; Multi-Tenant RBAC Policy Consistency & Cluster Health/Rebalance Governance
-;;; Cross-Oracle (`server/idwr-mesh/ascent-tenant-health-governance.ss`,
-;;; ADR-0181, REQ-JPROTO-101..102).
+;;; Cross-Oracle (`runtime/emmu-kv/features/ascent-governance/tenant-health.ss`).
 ;;;
-;;; ZERO C/FFI imports (`C == 0`). Compiles and mutex-caches two strictly
+;;; ZERO C/FFI imports (`C == 0`). Compiles and lock-free-caches two strictly
 ;;; stratified `:gerbil-ascent/program/api` Datalog fixpoint kernels:
 ;;;   1. Multi-Tenant RBAC Policy Consistency Kernel (`ascent-verify-tenant-auth-policy`):
 ;;;      - Interns `admin_token` and all tenant bearer tokens into integer IDs and

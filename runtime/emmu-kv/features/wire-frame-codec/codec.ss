@@ -4,11 +4,11 @@
 ;;;
 ;;; Zero-Clone Binary Wire Codec, Symmetric Buffered RX Reader, Pooled Zero-GC
 ;;; TX Burst Frame Coalescer, and Bit-31 Direct Raw Binary Slab Framing
-;;; (`server/actor-protocol/wire-frame-codec.ss`).
+;;; (`runtime/emmu-kv/features/wire-frame-codec/codec.ss`).
 ;;;
 ;;; Frame header layout (4-byte big-endian unsigned int32, 3-way disjoint bits [31:30]):
 ;;;   - `00` (bits 31:30 = 0): standard `:std/actor/serde` `Envelope` (`len <= 16 MiB`).
-;;;   - `01` (bit 30 = 1, `#x40000000`): typed binary fast-lane control RPC (`fast-rpc-codec.ss`).
+;;;   - `01` (bit 30 = 1, `#x40000000`): typed binary fast-lane control RPC (`fast-rpc.ss`).
 ;;;   - `10` (bit 31 = 1, `#x80000000`): raw zero-serde binary KV-slab frame:
 ;;;       `[2B actor-len][2B tag-len][4B stream-id][4B block-idx][actor-utf8][tag-utf8][raw-bytes]`
 ;;;     Legacy two-copy `(cons 'raw ...)` / `encode-raw-slab-body` /
