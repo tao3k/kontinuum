@@ -15,7 +15,7 @@
 (import :std/test
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/std/algorithms/epistemic-tlb-slab
-        :tao3k/kontinuum/server/scheduler-plane/epistemic-frame-scheduler
+        :tao3k/kontinuum/runtime/decode/features/epistemic-frame-scheduler/scheduler
         :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge)
 
 (export seqlock-lineage-and-live-bridge-test)

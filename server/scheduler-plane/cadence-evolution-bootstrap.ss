@@ -33,7 +33,7 @@
         :tao3k/kontinuum/runtime/residency/cadence-orchestrator
         :tao3k/kontinuum/runtime/wave-compiler/heterogeneous-wave-graph
         :tao3k/kontinuum/server/scheduler-plane/serve-types
-        :tao3k/kontinuum/server/epistemic-plane/fact-store
+        :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/server/scheduler-plane/hw-calibration
         :tao3k/kontinuum/server/kv-tiering-plane/kv-slice-worker
         :tao3k/kontinuum/server/kv-tiering-plane/memory-governor

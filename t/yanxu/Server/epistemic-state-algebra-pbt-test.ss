@@ -20,8 +20,8 @@
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/std/algorithms/epistemic-state-algebra
         :tao3k/kontinuum/runtime/emmu-kv/delc-graph-session
-        :tao3k/kontinuum/server/epistemic-plane/frontier-governance-core
-        :tao3k/kontinuum/server/epistemic-plane/epistemic-execution-backbone)
+        :tao3k/kontinuum/runtime/residency/features/frontier-governance/core
+        :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline)
 
 (export epistemic-state-algebra-spec-test
         epistemic-state-algebra-pbt-test)

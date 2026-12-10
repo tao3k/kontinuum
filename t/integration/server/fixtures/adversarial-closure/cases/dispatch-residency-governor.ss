@@ -23,7 +23,7 @@
         :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
         :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
         :tao3k/kontinuum/server/epistemic-plane/multi-choice
-        :tao3k/kontinuum/server/epistemic-plane/sampler-config
+        :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
         :tao3k/kontinuum/server/http-plane/agent-context-shield
         :tao3k/kontinuum/reasoning/temporal-causality/store)
 

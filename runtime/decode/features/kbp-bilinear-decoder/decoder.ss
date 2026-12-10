@@ -2,13 +2,11 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/server/scheduler-plane/kbp-bilinear-decoder
-;;; Feature:   Live `.kbp` 16 KiB Plane-0 / Masked Plane-1 Progressive Bit-Plane
-;;;            Decoder (`ProgressiveBitPlaneIface`) + Pure-Scheme Bilinear Q4_0
-;;;            Exact Residual Math (`plane0-recompute-ops == 0`, 0-ULP exact
-;;;            parity with dense matmul) + 128B `still` Telemetry Collector.
-;;;
-;;; Strictly pure-Scheme typed records and `.mix` prototype inheritance.
+;;; Live `.kbp` 16 KiB Plane-0 / Masked Plane-1 Progressive Bit-Plane Decoder
+;;; (`ProgressiveBitPlaneIface`), Pure-Scheme Bilinear Q4_0 Exact Residual
+;;; Oracles (`plane0-recompute-ops == 0`, 0-ULP exact parity with dense matmul),
+;;; and 128B `still` Telemetry Collector
+;;; (`runtime/decode/features/kbp-bilinear-decoder/decoder.ss`).
 
 (import :std/interface
         :std/sync/atomic
@@ -16,8 +14,9 @@
         (only-in :clan/poo/object .def .@ object?)
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/runtime/residency/hybrid-compute-offload-router
-        :tao3k/kontinuum/server/idwr-mesh/bitplane-pager
-        :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop)
+        :tao3k/kontinuum/runtime/emmu-kv/features/bitplane-pager/pager
+        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/types
+        "types.ss")
 
 (export
   default-live-substrate-telemetry-sink
@@ -34,7 +33,8 @@
   live-kbp-decoder-cached-count
   live-kbp-decoder-stats
   make-live-kbp-progressive-decoder-iface
-  make-bilinear-kbp-progressive-decoder-iface)
+  make-bilinear-kbp-progressive-decoder-iface
+  make-kbp-bilinear-decoder-factory-iface)
 
 ;; ============================================================================
 ;; 1. 128B `still` Telemetry Sink & Collector
@@ -139,7 +139,7 @@
                      (lv (flabs (fl* (f32vector-ref w-lsb-f32 (fx+ base c)) xv))))
                 (clp (fx+ c 1) (fl+ acc mv) (fl+ eacc lv))))))
         (rlp (fx+ r 1))))
-    (let ((err-m (fx+ (inexact->exact (ceiling (fl* max-e 1000.0))) 1)))
+    (let ((err-m (fx+ (inexact->exact (flceiling (fl* max-e 1000.0))) 1)))
       (values y0
               best-i (inexact->exact (round (fl* best-v 1000.0)))
               run-i  (inexact->exact (round (fl* run-v 1000.0)))
@@ -175,35 +175,6 @@
 ;; ============================================================================
 ;; 3. Live `.kbp` / Bilinear Progressive Bit-Plane Decoder
 ;; ============================================================================
-
-(defstruct live-kbp-progressive-bitplane-decoder
-  ((kbp-pager          : :t)
-   (x-f32              : :f32vector)
-   (w-msb-f32          : :f32vector)
-   (w-lsb-f32          : :f32vector)
-   (n-rows             : :fixnum)
-   (n-cols             : :fixnum)
-   (row-start          : :fixnum)
-   (token-vocab        : :vector)
-   (plane0-bytes       : :fixnum)
-   (plane1-bytes       : :fixnum)
-   (cached-y0-box      : :t)       ;; last-resort fallback only when key was evicted
-   (y0-cache-mu        : :t)       ;; protects per-request bounded FIFO residual cache
-   (y0-cache-map       : :t)       ;; (req-id . step-idx) -> f32vector
-   (y0-cache-order-b   : :t)       ;; box of FIFO insertion keys (length <= y0-cache-cap)
-   (y0-cache-cap       : :fixnum)  ;; strict upper bound preventing memory leaks
-   (y0-cache-evict-b   : :t)       ;; atomic-fxbox FIFO evictions
-   (plane0-evals-b     : :t)
-   (plane1-skips-b     : :t)
-   (plane1-upgrades-b  : :t)
-   (plane0-recomp-b    : :t)
-   ;; RT-99: Live floor-budget coupling to `HybridComputeOffloadRouter` + strict cache-miss tracking
-   (hybrid-router-b    : :t)
-   (slot-layer-b       : :t)
-   (slot-expert-b      : :t)
-   (p1-denied-b        : :t)
-   (cache-miss-b       : :t))
-  final: #t)
 
 (def (%y0-cache-remove-key (order : :list) key) => :list
   (let lp ((xs order) (acc '()))
@@ -286,7 +257,7 @@
     (cached-residuals      . ,(live-kbp-decoder-cached-count d))
     (cache-cap             . ,(live-kbp-progressive-bitplane-decoder-y0-cache-cap d))
     (cache-evictions       . ,(atomic-fxbox-ref (live-kbp-progressive-bitplane-decoder-y0-cache-evict-b d) (memory-order acquire)))
-    (smp-threads           . ,(default-bitplane-smp-threads))))
+    (worker-threads        . ,(default-bitplane-worker-threads))))
 
 (def (%vocab-text-at (vocab : :vector) (idx : :fixnum)) => :string
   (let ((n (vector-length vocab)))
@@ -380,7 +351,7 @@
                                (or (eq? st 'upgraded-plane1) (eq? st 'already-plane0+1)))
                              #t)))
               (if (not p1-ok?)
-                ;; RT-99a: Fail-closed when floor budget or Plane-0 residency denies Plane-1!
+                ;; Fail-closed when floor budget or Plane-0 residency denies Plane-1.
                 (begin
                   (atomic-fxbox-fetch-add! d.p1-denied-b (length reqs) (memory-order relaxed))
                   (map
@@ -401,8 +372,7 @@
                       (let* ((lr      (:- r lsb-upgrade-request))
                              (rid     (lsb-upgrade-request-req-id lr))
                              (sidx    (lsb-upgrade-request-step-idx lr))
-                             ;; RT-99b: Strict per-request lookup — NEVER fall back to
-                             ;; cross-request `cached-y0-box` contamination on cache miss!
+                             ;; Strict per-request lookup preventing cross-request contamination.
                              (y0-hit  (%y0-cache-take! d rid sidx)))
                         (if (not (f32vector? y0-hit))
                           (let* ((pr (lsb-upgrade-request-probe lr))
@@ -467,3 +437,32 @@
                (make-atomic-box #f) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
     (values (ProgressiveBitPlaneIface raw) raw)))
+
+;; ============================================================================
+;; 4. `:std/interface` Factory Adapter for `KbpBilinearDecoderFactoryIface`
+;; ============================================================================
+
+(defstruct kbp-bilinear-decoder-factory-adapter () final: #t)
+
+(defmethod {make-pager-decoder kbp-bilinear-decoder-factory-adapter}
+  (lambda (_self kbp-pager x-f32 n-rows n-cols token-vocab row-start plane0-bytes plane1-bytes cache-cap)
+    (make-live-kbp-progressive-decoder-iface
+      kbp-pager x-f32 n-rows n-cols token-vocab row-start plane0-bytes plane1-bytes
+      cache-cap: cache-cap)))
+
+(defmethod {make-bilinear-decoder kbp-bilinear-decoder-factory-adapter}
+  (lambda (_self w-msb-f32 w-lsb-f32 x-f32 n-rows n-cols token-vocab plane0-bytes plane1-bytes cache-cap)
+    (make-bilinear-kbp-progressive-decoder-iface
+      w-msb-f32 w-lsb-f32 x-f32 n-rows n-cols token-vocab plane0-bytes plane1-bytes
+      cache-cap: cache-cap)))
+
+(defmethod {telemetry-snapshot kbp-bilinear-decoder-factory-adapter}
+  (lambda (_self)
+    (live-substrate-telemetry-snapshot)))
+
+(defmethod {reset-telemetry! kbp-bilinear-decoder-factory-adapter}
+  (lambda (_self)
+    (reset-live-substrate-telemetry!)))
+
+(def (make-kbp-bilinear-decoder-factory-iface)
+  (KbpBilinearDecoderFactoryIface (make-kbp-bilinear-decoder-factory-adapter)))

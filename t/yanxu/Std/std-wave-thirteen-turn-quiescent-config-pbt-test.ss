@@ -21,7 +21,7 @@
         :tao3k/kontinuum/runtime/config/dynamic-config
         :tao3k/kontinuum/runtime/config/config-evolution
         :tao3k/kontinuum/reasoning/lineage/long-horizon-resumable-coordinator
-        :tao3k/kontinuum/server/epistemic-plane/short-circuit-serving)
+        :tao3k/kontinuum/runtime/emmu-kv/features/short-circuit-serving/engine)
 
 (export turn-quiescent-fence-pbt-test
         std-wave-thirteen-turn-quiescent-config-pbt-test)

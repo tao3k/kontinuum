@@ -18,7 +18,7 @@
         :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-dense-router
-        :tao3k/kontinuum/server/idwr-mesh/bitplane-pager
+        :tao3k/kontinuum/runtime/emmu-kv/features/bitplane-pager/pager
         :tao3k/kontinuum/server/idwr-mesh/spectral-basis)
 
 (def (alist-ref a k)

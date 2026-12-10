@@ -10,7 +10,7 @@
 (import :std/format
         (only-in :clan/poo/object .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
+        :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire
         :tao3k/kontinuum/server/idwr-mesh/scheme-expert-planner
         :tao3k/kontinuum/server/idwr-mesh/scheme-core-schedulers
         :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront

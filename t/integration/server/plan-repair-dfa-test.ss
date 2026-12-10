@@ -12,7 +12,7 @@
 (import :std/test
         :tao3k/kontinuum/compiler/contract-decoder/dfa-compiler
         :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler
-        :tao3k/kontinuum/server/epistemic-plane/plan-repair
+        :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/repair
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools)
 
 (export plan-repair-dfa-test)

@@ -2,26 +2,25 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Post-Bandwidth Epistemic Request Scheduler & 120Hz FrameQuantumBank Spine
-;;; (`server/scheduler-plane/epistemic-frame-scheduler.ss`, ADR-0192 Wave-10C).
+;;; Epistemic Request Scheduler & 120Hz FrameQuantumBank Spine
+;;; (`runtime/decode/features/epistemic-frame-scheduler/scheduler.ss`).
 ;;;
-;;; Live server wiring of `Std.Algorithms` Post-Bandwidth engines:
-;;;   - `+epistemic-tlb-slab`  (L0 60-bit SRFI-230 Seqlock short-circuit, ~250 ns)
+;;; Composes pure `Std.Algorithms` epistemic engines:
+;;;   - `+epistemic-tlb-slab`  (L0 60-bit SRFI-230 Seqlock short-circuit)
 ;;;   - `+epistemic-governor`  (VCV/NSR, Symbolic-First P-core routing,
 ;;;                             120Hz FrameQuantumBank, 3-Trigger Fault Elevator,
 ;;;                             Cold-Novelty Fast-Bypass, Sealed Policy Evolution)
 ;;;   - `+smooth-roofline`     (Two-sided `[800, 1500] us` Pareto slice clamp,
 ;;;                             VSync tree-width clamp, `No-Allocate` SLC bypass)
 ;;;   - `+residency-vm`        (`<= 24 MiB` SLC 3-partition quota guard)
-;;;
-;;; Strictly ZERO C/FFI imports, ZERO spin-wait loops, ZERO legacy dead symbols.
 
 (import :std/sync/atomic
         :std/sync/mutex-guard
         :tao3k/kontinuum/std/algorithms/epistemic-tlb-slab
         :tao3k/kontinuum/std/algorithms/epistemic-governor
         :tao3k/kontinuum/std/algorithms/smooth-roofline
-        :tao3k/kontinuum/std/algorithms/residency-vm)
+        :tao3k/kontinuum/std/algorithms/residency-vm
+        "types.ss")
 
 (export
   (struct-out epistemic-request-desc)
@@ -40,74 +39,8 @@
   epistemic-scheduler-evolve-policy!
   epistemic-scheduler-slc-admitted?
   epistemic-scheduler-telemetry
-  epistemic-scheduler-reset-metrics!)
-
-;; Epistemic request descriptor entering `Server.scheduler-plane`.
-(defstruct epistemic-request-desc
-  ((bisim-hash              : :fixnum)
-   (inv-mask                : :fixnum)
-   (domain-scope            : :fixnum)
-   (fwht-a                  : :fixnum)
-   (fwht-b                  : :fixnum)
-   (fwht-c                  : :fixnum)
-   (fwht-d                  : :fixnum)
-   (fwht-e                  : :fixnum)
-   (unresolved-bifurcations : :fixnum)
-   (legal-choices           : :fixnum)
-   (fingerprint-known?      : :boolean)
-   (grammar-constrained?    : :boolean)
-   (est-gpu-us              : :fixnum)
-   (est-weight-bytes        : :fixnum)
-   (delta-entropy-bits      : :flonum))
-  transparent: #t
-  final: #t)
-
-;; Structured scheduling verdict for a single epistemic request.
-;; `route`:
-;;   'pcore-zero-dram         -> Stage 0 Symbolic-First closure (`0` GPU, `0 B` DRAM)
-;;   'l0-tlb-short-circuit    -> Stage 1 Pure-Gambit L0 TLB hit (`~250 ns`, `0 B` DRAM)
-;;   'intent-open-panel       -> Autonomy firewall: must surface via Decision Panel
-;;   'closed-set-narrow-panel -> Stage 2 AST/DFA narrowed closed-set ranker (`2..16`)
-;;   'l3-cold-fast-bypass     -> R1 Cold-novelty fast-bypass straight to L3 (`0` L1/L2 tax)
-;;   'l3-decision-panel       -> Stage 3 120Hz FrameQuantumBank admitted L3 GPU micro-quantum
-;;   'l3-deferred-vsync       -> FrameQuantumBank saturated; deferred cleanly to next 8.33ms tick
-(defstruct epistemic-dispatch-verdict
-  ((route            : :symbol)
-   (granted-us       : :fixnum)
-   (no-allocate-slc? : :boolean)
-   (tlb-slot         : :fixnum)
-   (ui-headroom-us   : :fixnum)
-   (silent-dram?     : :boolean))
-  transparent: #t
-  final: #t)
-
-;; Live multi-Actor Post-Bandwidth Epistemic Frame Scheduler.
-;; Hot counters use lock-free `:std/sync/atomic` fxboxes; `FrameQuantumBank` &
-;; `sealed-epistemic-policy` updates synchronize cleanly under `mu`.
-(defstruct epistemic-frame-scheduler
-  ((mu                   : :t)
-   (closed-b             : :t)       ;; RT-39d: exact-once atomic shutdown freeze
-   (ui-headroom-b        : :t)       ;; RT-39d: wait-free mirror of bank UI headroom (us)
-   (tlb-slab             : epistemic-tlb-slab)
-   (frame-bank           : frame-quantum-bank)
-   (policy               : sealed-epistemic-policy)
-   (total-requests       : :t)
-   (silent-pcore-hits    : :t)
-   (silent-l0-hits       : :t)
-   (intent-open-halts    : :t)
-   (closed-set-hits      : :t)
-   (cold-fast-bypasses   : :t)
-   (l3-admitted          : :t)
-   (l3-deferred          : :t)
-   (bg-admitted-us       : :t)
-   (bg-denied            : :t)
-   (elevator-dispatches  : :t)
-   (verified-commits     : :t)
-   (entropy-milli-total  : :t)
-   (dram-bytes-avoided   : :t)
-   (ranker-hits          : :t)
-   (ranker-tries         : :t))
-  final: #t)
+  epistemic-scheduler-reset-metrics!
+  make-epistemic-frame-scheduler-iface)
 
 (def (epistemic-frame-scheduler-create (tlb-slots : :fixnum := 1024))
   (let ((bk (frame-quantum-bank-create)))
@@ -158,9 +91,8 @@
                              (memory-order release))
           (frame-quantum-bank-frame-epoch bk))))))
 
-;; Install a verified L0 morphism behind the 2-hit frequency filter (`seen >= 2`,
-;; zero one-shot compile waste) and `<= 8 MiB` TLB module quota.
-;; RT-39a/c/d: Quota & close checks run INSIDE `with-owned-mutex-wait mu`!
+;; Install a verified L0 morphism behind the 2-hit frequency filter (`seen >= 2`)
+;; and `<= 8 MiB` TLB module quota under owned mutex serialization.
 (def (epistemic-scheduler-install-morphism! (sched : epistemic-frame-scheduler)
                                             (bisim-hash : :fixnum)
                                             (inv-mask : :fixnum)
@@ -216,7 +148,7 @@
          (epistemic-frame-scheduler-tlb-slab sched)
          slot observed-delta)))))
 
-;; RT-39b: Guard non-finite (`+nan.0`/`+inf.0`) `delta-entropy-bits` before `inexact->exact`.
+;; Guard non-finite (`+nan.0`/`+inf.0`) `delta-entropy-bits` before `inexact->exact`.
 (def (%record-silent-commit! (sched : epistemic-frame-scheduler)
                              (req : epistemic-request-desc))
   (atomic-fxbox-fetch-add! (epistemic-frame-scheduler-verified-commits sched) 1)
@@ -239,12 +171,12 @@
                       (atomic-fxbox-ref (epistemic-frame-scheduler-closed-set-hits sched)))))
         (fxquotient (fx* sil 100) tot)))))
 
-;; Primary Post-Bandwidth Request Admission & Routing Pipeline:
-;;   Stage 0: Symbolic-First P-core (`unresolved == 0`, 0 GPU, 0 B DRAM)
-;;   Stage 1: Pure-Gambit L0 Epistemic TLB (`~250 ns`, Dual-Anchor + SpecComplete)
-;;   Stage 2: Cold-Novelty Fast-Bypass (R1) vs. AST-Narrowed Closed-Set Ranker
-;;   Stage 3: 120Hz FrameQuantumBank (`[800, 1500] us`, `fg + bg <= 4000 us`,
-;;            `No-Allocate` SLC bypass, `>= 4333 us` WindowServer headroom)
+;; Primary Epistemic Request Admission & Routing Pipeline:
+;;   - Symbolic-First P-core (`unresolved == 0`, 0 GPU, 0 B DRAM)
+;;   - Pure-Gambit L0 Epistemic TLB (Dual-Anchor + SpecComplete)
+;;   - Cold-Novelty Fast-Bypass vs. AST-Narrowed Closed-Set Ranker
+;;   - 120Hz FrameQuantumBank (`[800, 1500] us`, `fg + bg <= 4000 us`,
+;;     `No-Allocate` SLC bypass, `>= 4333 us` WindowServer headroom)
 (def (epistemic-scheduler-admit-request! (sched : epistemic-frame-scheduler)
                                          (req : epistemic-request-desc)
                                          (c-ranker-us : :fixnum := 120)
@@ -259,14 +191,14 @@
              (choices (epistemic-request-desc-legal-choices req))
              (sym-route (symbolic-route-decision unres choices)))
         (cond
-         ;; Stage 0: Symbolic-First Zero-DRAM P-core closure (`|O(C)| <= 1`)
+         ;; Symbolic-First Zero-DRAM P-core closure (`|O(C)| <= 1`)
          ((eq? sym-route 'pcore-zero-dram)
           (atomic-fxbox-fetch-add! (epistemic-frame-scheduler-silent-pcore-hits sched) 1)
           (%record-silent-commit! sched req)
           (make-epistemic-dispatch-verdict
            'pcore-zero-dram 0 #f -1 (%sched-ui-headroom-us sched) #t))
 
-         ;; Stage 1: L0 Pure-Gambit SRFI-230 Seqlock Epistemic TLB probe
+         ;; L0 Pure-Gambit SRFI-230 Seqlock Epistemic TLB probe
          (else
           (let ((slot (epistemic-tlb-probe-slot
                        slab
@@ -286,13 +218,13 @@
               (make-epistemic-dispatch-verdict
                'l0-tlb-short-circuit 0 #f slot (%sched-ui-headroom-us sched) #t))
 
-             ;; Red-Blue R2 Autonomy Firewall: IntentOpen MUST surface via Decision Panel
+             ;; Autonomy Firewall: IntentOpen must surface via Decision Panel
              ((fx= slot -2)
               (atomic-fxbox-fetch-add! (epistemic-frame-scheduler-intent-open-halts sched) 1)
               (make-epistemic-dispatch-verdict
                'intent-open-panel 0 #f -2 (%sched-ui-headroom-us sched) #t))
 
-             ;; Stage 2a: Red-Blue R1 Cold-Novelty Fast-Bypass (skip L1/L2 serial tax)
+             ;; Cold-Novelty Fast-Bypass (skip L1/L2 serial tax)
              ((cold-novelty-fast-bypass?
                (epistemic-request-desc-fingerprint-known? req)
                (epistemic-request-desc-grammar-constrained? req)
@@ -300,7 +232,7 @@
               (atomic-fxbox-fetch-add! (epistemic-frame-scheduler-cold-fast-bypasses sched) 1)
               (%admit-l3-frame-quantum! sched req 'l3-cold-fast-bypass))
 
-             ;; Stage 2b: AST-Narrowed Closed-Set Ranker behind online break-even gate
+             ;; AST-Narrowed Closed-Set Ranker behind online break-even gate
              ((and (eq? sym-route 'closed-set-narrow-panel)
                    (let ((hits  (atomic-fxbox-ref (epistemic-frame-scheduler-ranker-hits sched)))
                          (tries (atomic-fxbox-ref (epistemic-frame-scheduler-ranker-tries sched))))
@@ -313,7 +245,7 @@
               (make-epistemic-dispatch-verdict
                'closed-set-narrow-panel 0 #f -1 (%sched-ui-headroom-us sched) #t))
 
-             ;; Stage 3: Genuine L3 Epistemic Cache Miss behind 120Hz FrameQuantumBank
+             ;; Genuine L3 Epistemic Cache Miss behind 120Hz FrameQuantumBank
              (else
               (%admit-l3-frame-quantum! sched req 'l3-decision-panel))))))))))
 
@@ -344,7 +276,7 @@
            0 no-alloc? -1 headroom #f))))))
 
 ;; Admit background condensation / speculative E-core work strictly under
-;; `FrameQuantumBank` foreground & host-pressure isolation (`0 us` if fg waiting!).
+;; `FrameQuantumBank` foreground & host-pressure isolation (`0 us` if fg waiting).
 (def (epistemic-scheduler-admit-bg-work! (sched : epistemic-frame-scheduler)
                                          (req-us : :fixnum)) => :fixnum
   (if (epistemic-scheduler-closed? sched)
@@ -395,7 +327,7 @@
                                         (host-slc-mib : :fixnum := 32)) => :boolean
   (slc-partition-within-quota? tlb-mib lattice-mib microcore-mib host-slc-mib))
 
-;; Live Post-Bandwidth VCV / NSR / FrameQuantumBank telemetry snapshot.
+;; Live VCV / NSR / FrameQuantumBank telemetry snapshot.
 (def (epistemic-scheduler-telemetry (sched : epistemic-frame-scheduler)
                                     (elapsed-sec : :flonum := 1.0))
   (let* ((tot   (atomic-fxbox-ref (epistemic-frame-scheduler-total-requests sched)))
@@ -444,3 +376,64 @@
                   (epistemic-frame-scheduler-ranker-hits sched)
                   (epistemic-frame-scheduler-ranker-tries sched)))
   (void))
+
+;; ============================================================================
+;; `:std/interface` Adapter for `EpistemicFrameSchedulerIface`
+;; ============================================================================
+
+(defstruct epistemic-frame-scheduler-adapter () final: #t)
+
+(defmethod {create-scheduler epistemic-frame-scheduler-adapter}
+  (lambda (_self tlb-slots)
+    (epistemic-frame-scheduler-create tlb-slots)))
+
+(defmethod {close! epistemic-frame-scheduler-adapter}
+  (lambda (_self sched)
+    (epistemic-scheduler-close! sched)))
+
+(defmethod {closed? epistemic-frame-scheduler-adapter}
+  (lambda (_self sched)
+    (epistemic-scheduler-closed? sched)))
+
+(defmethod {begin-vsync-frame! epistemic-frame-scheduler-adapter}
+  (lambda (_self sched fg-waiting host-pressure)
+    (epistemic-scheduler-begin-vsync-frame! sched fg-waiting host-pressure)))
+
+(defmethod {invalidate-cone! epistemic-frame-scheduler-adapter}
+  (lambda (_self sched dirty-write-mask)
+    (epistemic-scheduler-invalidate-cone! sched dirty-write-mask)))
+
+(defmethod {record-counterexample! epistemic-frame-scheduler-adapter}
+  (lambda (_self sched slot observed-delta)
+    (epistemic-scheduler-record-counterexample! sched slot observed-delta)))
+
+(defmethod {admit-request! epistemic-frame-scheduler-adapter}
+  (lambda (_self sched req c-ranker-us c-l3-us)
+    (epistemic-scheduler-admit-request! sched req c-ranker-us c-l3-us)))
+
+(defmethod {admit-bg-work! epistemic-frame-scheduler-adapter}
+  (lambda (_self sched req-us)
+    (epistemic-scheduler-admit-bg-work! sched req-us)))
+
+(defmethod {elevator-tick! epistemic-frame-scheduler-adapter}
+  (lambda (_self sched runnable-symbolic elevator-depth oldest-fg-age-us)
+    (epistemic-scheduler-elevator-tick! sched runnable-symbolic elevator-depth oldest-fg-age-us)))
+
+(defmethod {evolve-policy! epistemic-frame-scheduler-adapter}
+  (lambda (_self sched cand)
+    (epistemic-scheduler-evolve-policy! sched cand)))
+
+(defmethod {slc-admitted? epistemic-frame-scheduler-adapter}
+  (lambda (_self tlb-mib lattice-mib microcore-mib host-slc-mib)
+    (epistemic-scheduler-slc-admitted? tlb-mib lattice-mib microcore-mib host-slc-mib)))
+
+(defmethod {telemetry epistemic-frame-scheduler-adapter}
+  (lambda (_self sched elapsed-sec)
+    (epistemic-scheduler-telemetry sched elapsed-sec)))
+
+(defmethod {reset-metrics! epistemic-frame-scheduler-adapter}
+  (lambda (_self sched)
+    (epistemic-scheduler-reset-metrics! sched)))
+
+(def (make-epistemic-frame-scheduler-iface)
+  (EpistemicFrameSchedulerIface (make-epistemic-frame-scheduler-adapter)))

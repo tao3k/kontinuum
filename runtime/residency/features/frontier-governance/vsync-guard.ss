@@ -28,6 +28,7 @@
         "types.ss")
 
 (export
+  (import: "types.ss")
   with-vsync-lock
   default-epistemic-telemetry-sink
   (struct-out vsync-pre-wave-guard)

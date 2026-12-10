@@ -14,7 +14,7 @@
         :tao3k/kontinuum/compiler/contract-decoder/plan-validator
         "./types.ss")
 
-(export (struct-out plan-contract)
+(export (import: "types.ss")
         parse-plan-contract
         clause-boundary-piece?
         extract-quote-ids

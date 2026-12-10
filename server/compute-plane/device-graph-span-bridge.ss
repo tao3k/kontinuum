@@ -32,9 +32,9 @@
         :tao3k/kontinuum/runtime/residency-guard/adaptive-circuit-breaker
         :tao3k/kontinuum/runtime/residency/device-shadow-anchor-bridge
         :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
-        :tao3k/kontinuum/server/epistemic-plane/serving-regime-mop
-        :tao3k/kontinuum/server/epistemic-plane/tree-spec-drafter
-        :tao3k/kontinuum/server/epistemic-plane/mcone-hole-mop
+        :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
+        :tao3k/kontinuum/runtime/decode/features/structural-cone-spec/drafter
+        :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
         "device-span-wave-actuator.ss"
         "device-mcone-wave-driver.ss"

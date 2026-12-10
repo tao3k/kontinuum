@@ -38,7 +38,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
-        :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
+        :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire
         :tao3k/kontinuum/server/idwr-mesh/scheme-expert-planner
         :tao3k/kontinuum/server/idwr-mesh/scheme-core-schedulers
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath

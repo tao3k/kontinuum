@@ -27,13 +27,13 @@
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
         :tao3k/kontinuum/server/continuation-plane/bitplane-fastweight-effects
-        :tao3k/kontinuum/server/epistemic-plane/epistemic-execution-backbone
-        :tao3k/kontinuum/server/epistemic-plane/serving-regime-mop
-        :tao3k/kontinuum/server/epistemic-plane/mcone-hole-mop
+        :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline
+        :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
+        :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
         :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop
-        :tao3k/kontinuum/server/epistemic-plane/symbolic-fastweight-store
+        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/store
         :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
-        :tao3k/kontinuum/server/scheduler-plane/kbp-bilinear-decoder
+        :tao3k/kontinuum/runtime/decode/features/kbp-bilinear-decoder/decoder
         :tao3k/kontinuum/server/scheduler-plane/substrate-wave-actuator
         :tao3k/kontinuum/server/actor-protocol/span-serving-actor
         :tao3k/kontinuum/server/actor-protocol/mcone-hole-actor

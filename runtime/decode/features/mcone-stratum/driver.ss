@@ -30,6 +30,7 @@
         "scheduler.ss")
 
 (export
+  (import: "types.ss")
   ;; Platform-agnostic stratified DAG executor
   exec-stratified-mcone-dag!
 

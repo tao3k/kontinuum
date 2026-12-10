@@ -22,7 +22,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
         :tao3k/kontinuum/std/algorithms/interval-pruner
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/server/idwr-mesh/bitplane-pager
+        :tao3k/kontinuum/runtime/emmu-kv/features/bitplane-pager/pager
         :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-cache
         :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-feedback
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router)
@@ -257,7 +257,7 @@
                                 (f32vector-ref hds (+ (* (modulo t 24) ehd) (modulo j ehd))))
                 (lp-j (+ j 1))))
             (lp-t (+ t 1))))
-        (let* ((nth  (default-bitplane-smp-threads))
+        (let* ((nth  (default-bitplane-worker-threads))
                (ref  (bitplane-ref-q4-0-matmul! gguf E75-BP-TENSOR xwav wave 0 rows n-threads: nth))
                (p0   (bitplane-matmul-plane0! bp xwav wave 0 rows n-threads: nth))
                (y0   (.@ p0 y0-f32))

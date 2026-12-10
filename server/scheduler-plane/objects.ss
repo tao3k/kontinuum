@@ -20,12 +20,9 @@
     "pareto-kdt-governor"
     "runtime-profile"
     "cadence-evolution-bootstrap"
-    "epistemic-frame-scheduler"
-    "epistemic-slot-slab"
     "epistemic-bridge-state"
     "epistemic-bridge-telemetry"
     "epistemic-bridge"
     "epistemic-pipeline"
-    "kbp-bilinear-decoder"
     "residency-wave-guard"
     "substrate-wave-actuator"))

@@ -37,7 +37,7 @@
         :tao3k/kontinuum/server/http-plane/metrics-routes
         :tao3k/kontinuum/server/http-plane/decision-collapse-coordinator
         :tao3k/kontinuum/server/http-plane/causal-ir-serving-bridge
-        :tao3k/kontinuum/server/epistemic-plane/epistemic-execution-backbone)
+        :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline)
 
 (export
   +dh-default-max-sessions+

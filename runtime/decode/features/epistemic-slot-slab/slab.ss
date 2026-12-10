@@ -3,20 +3,18 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Lock-Free Seqlock-Hardened Still-Slab Slot Metadata & Per-Bit Causal-Epoch
-;;; Table for `Server.scheduler-plane` (`epistemic-slot-slab.ss`).
-;;; Zero C/FFI, Zero `Any`.
+;;; Table (`runtime/decode/features/epistemic-slot-slab/slab.ss`).
 ;;;
-;;; Consolidates the 3 GC-movable `s64vector` arrays (`slot-cone-masks`,
-;;; `slot-policy-epochs`, `slot-world-epochs`) plus a trailing 52-word
-;;; `bit-epochs[0..51]` causal-mutation table into ONE monolithic Gambit 8B
-;;; header-padded 128B-aligned `still` `u64vector` (`pad=15`, `stride=16` words
-;;; = 128B/slot, zero false sharing), paired with per-slot SRFI-230 atomic
-;;; seqlocks (`slot-seqs`).
+;;; Consolidates slot cone masks, policy epochs, world epochs, and a trailing
+;;; 52-word `bit-epochs[0..51]` causal-mutation table into one monolithic
+;;; 128B-aligned `still` `u64vector` (`pad=15`, `stride=16` words = 128B/slot,
+;;; zero false sharing), paired with per-slot SRFI-230 atomic seqlocks.
 
 (declare (not safe) (block))
 
 (import :std/sync/atomic
-        :tao3k/kontinuum/std/types/objects)
+        :tao3k/kontinuum/std/types/objects
+        "types.ss")
 
 (export
   +EPISTEMIC-SLOT-CONE-BITS+
@@ -40,28 +38,10 @@
   epistemic-slot-slab-zombie-blocks
   epistemic-slot-slab-post-fence-blocks
   epistemic-slot-slab-inc-zombie-blocks!
-  epistemic-slot-slab-inc-post-fence-blocks!)
+  epistemic-slot-slab-inc-post-fence-blocks!
+  make-epistemic-slot-slab-iface)
 
-(def +EPISTEMIC-SLOT-CONE-BITS+ 52)
-(def +EPISTEMIC-SLOT-CONE-MASK-ALL+ #x000FFFFFFFFFFFFF)
-(def +EPISTEMIC-SLOT-PAD-WORDS+ 15)
-(def +EPISTEMIC-SLOT-STRIDE-WORDS+ 16)
-(def +EPISTEMIC-SLOT-OFF-CONE+ 0)
-(def +EPISTEMIC-SLOT-OFF-POLICY-EPOCH+ 1)
-(def +EPISTEMIC-SLOT-OFF-WORLD-EPOCH+ 2)
-
-(defstruct epistemic-slot-slab
-  ((cap                   : :fixnum)
-   (bit-epochs-base       : :fixnum)
-   (slab-u64              : :u64vector)
-   (slot-seqs             : :vector)
-   (version-box           : :t)
-   (seqlock-retries-box   : :t)
-   (zombie-blocks-box     : :t)
-   (post-fence-blocks-box : :t))
-  final: #t)
-
-;; Implement `Std.Types` `StillSlabIface` (`:std/interface` + `:std/iter`)!
+;; Implement `Std.Types` `StillSlabIface` (`:std/interface` + `:std/iter`).
 (defmethod {slab-vector epistemic-slot-slab} (lambda (self) (epistemic-slot-slab-slab-u64 self)))
 (defmethod {slot-count epistemic-slot-slab} (lambda (self) (epistemic-slot-slab-cap self)))
 (defmethod {pad-words epistemic-slot-slab} (lambda (_self) +EPISTEMIC-SLOT-PAD-WORDS+))
@@ -99,7 +79,7 @@
     0))
 
 ;; Zero-alloc O(popcount(cone)) check: every set causal bit `b` in `cone`
-;; MUST have `bit-epochs[b] <= slot-world-epoch` (`0` pre-mutation zombies!).
+;; must satisfy `bit-epochs[b] <= slot-world-epoch`.
 (def (epistemic-slot-slab-cone-fresh? (ss : epistemic-slot-slab)
                                       (cone : :fixnum)
                                       (slot-wep : :fixnum)) => :boolean
@@ -115,7 +95,7 @@
             (lp (fxand m (fx- m 1)))))))))
 
 ;; Writer-locked: stamp `bit-epochs[b] := new-wep` for every set bit `b` in `mask`
-;; with ARM64 release fence BEFORE clearing `dirty-mask`!
+;; with release fence before clearing `dirty-mask`.
 (def (epistemic-slot-slab-stamp-bit-epochs! (ss : epistemic-slot-slab)
                                             (mask : :fixnum)
                                             (new-wep : :fixnum)) => :void
@@ -130,7 +110,7 @@
     (atomic-fxbox-fetch-add! (epistemic-slot-slab-version-box ss) 1 (memory-order release))
     (void)))
 
-;; Writer-locked seqlock slot metadata update (`odd` before mutate, `even` on commit).
+;; Writer-locked seqlock slot metadata update (odd before mutate, even on commit).
 (def (epistemic-slot-slab-write-seqlock! (ss : epistemic-slot-slab)
                                          (slot : :fixnum)
                                          (cone-mask : :fixnum)
@@ -190,8 +170,8 @@
                       (atomic-fxbox-fetch-add! (epistemic-slot-slab-seqlock-retries-box ss) 1 (memory-order relaxed))
                       (lp (fx+ tries 1)))))))))))))
 
-;; Post-lookup seqlock double-check fence (`Server.scheduler-plane`):
-;; Verifies no writer touched `slot` between pre-read and handler execution.
+;; Post-lookup seqlock double-check fence verifying no writer touched `slot`
+;; between pre-read and handler execution.
 (def (epistemic-slot-slab-seq-unchanged? (ss : epistemic-slot-slab)
                                          (slot : :fixnum)
                                          (expected-seq : :fixnum)) => :boolean
@@ -217,3 +197,60 @@
 
 (def (epistemic-slot-slab-inc-post-fence-blocks! (ss : epistemic-slot-slab)) => :fixnum
   (fx+ (atomic-fxbox-fetch-add! (epistemic-slot-slab-post-fence-blocks-box ss) 1 (memory-order relaxed)) 1))
+
+;; ============================================================================
+;; `:std/interface` Adapter for `EpistemicSlotSlabIface`
+;; ============================================================================
+
+(defstruct epistemic-slot-slab-adapter () final: #t)
+
+(defmethod {create-slab epistemic-slot-slab-adapter}
+  (lambda (_self capacity)
+    (epistemic-slot-slab-create capacity)))
+
+(defmethod {bit-epoch epistemic-slot-slab-adapter}
+  (lambda (_self ss bit-idx)
+    (epistemic-slot-slab-bit-epoch ss bit-idx)))
+
+(defmethod {cone-fresh? epistemic-slot-slab-adapter}
+  (lambda (_self ss cone slot-wep)
+    (epistemic-slot-slab-cone-fresh? ss cone slot-wep)))
+
+(defmethod {stamp-bit-epochs! epistemic-slot-slab-adapter}
+  (lambda (_self ss mask new-wep)
+    (epistemic-slot-slab-stamp-bit-epochs! ss mask new-wep)))
+
+(defmethod {write-seqlock! epistemic-slot-slab-adapter}
+  (lambda (_self ss slot cone-mask policy-epoch world-epoch)
+    (epistemic-slot-slab-write-seqlock! ss slot cone-mask policy-epoch world-epoch)))
+
+(defmethod {clear-seqlock! epistemic-slot-slab-adapter}
+  (lambda (_self ss slot)
+    (epistemic-slot-slab-clear-seqlock! ss slot)))
+
+(defmethod {slot-cone-mask epistemic-slot-slab-adapter}
+  (lambda (_self ss slot)
+    (epistemic-slot-slab-slot-cone-mask ss slot)))
+
+(defmethod {read-seqlock epistemic-slot-slab-adapter}
+  (lambda (_self ss slot)
+    (epistemic-slot-slab-read-seqlock ss slot)))
+
+(defmethod {seq-unchanged? epistemic-slot-slab-adapter}
+  (lambda (_self ss slot expected-seq)
+    (epistemic-slot-slab-seq-unchanged? ss slot expected-seq)))
+
+(defmethod {seqlock-retries epistemic-slot-slab-adapter}
+  (lambda (_self ss)
+    (epistemic-slot-slab-seqlock-retries ss)))
+
+(defmethod {zombie-blocks epistemic-slot-slab-adapter}
+  (lambda (_self ss)
+    (epistemic-slot-slab-zombie-blocks ss)))
+
+(defmethod {post-fence-blocks epistemic-slot-slab-adapter}
+  (lambda (_self ss)
+    (epistemic-slot-slab-post-fence-blocks ss)))
+
+(def (make-epistemic-slot-slab-iface)
+  (EpistemicSlotSlabIface (make-epistemic-slot-slab-adapter)))

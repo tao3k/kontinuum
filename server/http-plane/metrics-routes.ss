@@ -9,9 +9,9 @@
 (import (only-in :clan/poo/object .def)
         (only-in :clan/poo/mop .defmethod)
         :tao3k/kontinuum/std/telemetry/objects
-        :tao3k/kontinuum/server/epistemic-plane/epistemic-decode-bridge
-        :tao3k/kontinuum/server/epistemic-plane/serving-regime-mop
-        :tao3k/kontinuum/server/epistemic-plane/mcone-hole-mop
+        :tao3k/kontinuum/runtime/decode/features/epistemic-bridge/bridge
+        :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
+        :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
         :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop
         :tao3k/kontinuum/server/continuation-plane/serving-effects
         :tao3k/kontinuum/server/continuation-plane/hole-dag-effects
@@ -32,7 +32,7 @@
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/http-plane/serve-boot-config
-        :tao3k/kontinuum/server/epistemic-plane/fact-store
+        :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
         :tao3k/kontinuum/server/kv-tiering-plane/kv-disk-store
         :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve

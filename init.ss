@@ -109,13 +109,18 @@
       +bitplane-fastweight
       +sampler-config
       +plan-repair-verifier
-      +compute-dag-installer)
+      +compute-dag-installer
+      +kbp-bilinear-decoder
+      +epistemic-slot-slab
+      +epistemic-frame-scheduler)
     (emmu-kv
       +kv-planner
       +strata-residency
       +fabric-session
       +mesh-serving-sync-governor
-      +short-circuit-serving)
+      +short-circuit-serving
+      +gguf-tensor-index
+      +bitplane-pager)
     (recurrent-state)
     (inference-engine
       +execution-policy)

@@ -37,6 +37,7 @@
         "depth-exit.ss")
 
 (export
+  (import: "types.ss")
   (struct-out frontier-governance-coord)
   frontier-governance-create
   frontier-governance-close!

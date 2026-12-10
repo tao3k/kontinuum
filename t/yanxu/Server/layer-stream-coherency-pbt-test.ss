@@ -23,7 +23,7 @@
         :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/continuation-plane/layer-stream-coherency
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
-        :tao3k/kontinuum/server/epistemic-plane/epistemic-execution-backbone)
+        :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline)
 
 (export layer-stream-coherency-core-spec-test
         layer-stream-coherency-pbt-test)

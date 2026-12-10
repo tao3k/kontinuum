@@ -28,8 +28,8 @@
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/engine
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/objects
         (prefix-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/interface jl-feat.)
-        :tao3k/kontinuum/server/epistemic-plane/tree-spec-drafter
-        :tao3k/kontinuum/server/epistemic-plane/serving-regime-mop)
+        :tao3k/kontinuum/runtime/decode/features/structural-cone-spec/drafter
+        :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine)
 
 (export jacobi-lookahead-feature-pbt-test)
 

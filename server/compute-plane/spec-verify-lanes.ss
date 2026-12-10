@@ -13,7 +13,7 @@
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
         (only-in :tao3k/kontinuum/models/oracles/spec-batch-oracles
                  oracle-spec-mask-resolve)
-        :tao3k/kontinuum/server/epistemic-plane/sampler-config)
+        :tao3k/kontinuum/runtime/decode/features/sampler-config/engine)
 
 (export smp-spec-resolve-mask-outcome
         *smp-spec-verify-waves*

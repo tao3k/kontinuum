@@ -22,7 +22,7 @@
         :tao3k/kontinuum/std/algorithms/turn-quiescent-config-governor
         :tao3k/kontinuum/std/algorithms/coherent-serving-lease-governor
         :tao3k/kontinuum/std/algorithms/decision-head-uma-lease-governor
-        :tao3k/kontinuum/server/epistemic-plane/frontier-governance
+        :tao3k/kontinuum/runtime/residency/features/frontier-governance/coordinator
         "epistemic-bridge.ss")
 
 (export

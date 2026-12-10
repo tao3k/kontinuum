@@ -22,7 +22,7 @@
         :std/sync/threads
         (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/server/idwr-mesh/bitplane-pager)
+        :tao3k/kontinuum/runtime/emmu-kv/features/bitplane-pager/pager)
 
 (def +neon-bp-plane1-cand+ 2)
 
@@ -203,7 +203,7 @@
 ;; Pure-Scheme Top-K candidate selection + Stateless Domain-4 ARM64 NEON
 ;; Sparse Plane-1 residual refinement (`REQ-IDWR-114`: ZERO `idwr_predictive_pager.c`!).
 (def (bitplane-topk-refine! bp x-f32 wave-tokens row-start row-count topk-cand
-                            n-threads: (n-threads (default-bitplane-smp-threads)))
+                            n-threads: (n-threads (default-bitplane-worker-threads)))
   (let* ((bx   (.@ bp handle-box))
          (hdr  (.@ bp hdr-u64))
          (kbp  (.@ bp kbp-path)))

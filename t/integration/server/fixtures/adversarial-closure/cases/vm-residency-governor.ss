@@ -19,7 +19,7 @@
         :tao3k/kontinuum/server/speculative-plane/spec-tree-actors
         :tao3k/kontinuum/server/speculative-plane/spec-prefix-admission
         :tao3k/kontinuum/server/kv-tiering-plane/checkpoint-protocol
-        :tao3k/kontinuum/server/epistemic-plane/epistemic-execution-backbone)
+        :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline)
 
 (export vm-residency-governor-test)
 

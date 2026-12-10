@@ -31,8 +31,8 @@
         :tao3k/kontinuum/compiler/contract-decoder/dfa-compiler
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
-        :tao3k/kontinuum/server/epistemic-plane/sampler-config
-        :tao3k/kontinuum/server/epistemic-plane/fact-store
+        :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
+        :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline

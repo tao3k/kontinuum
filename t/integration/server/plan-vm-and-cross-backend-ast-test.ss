@@ -30,7 +30,7 @@
         :tao3k/kontinuum/profiles/inference/runtime-core
         :tao3k/kontinuum/profiles/platforms/macos-apple-silicon
         :tao3k/kontinuum/runtime/evolution/device-eval-bridge
-        :tao3k/kontinuum/server/epistemic-plane/fact-store
+        :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/compute-plane/worker-executor

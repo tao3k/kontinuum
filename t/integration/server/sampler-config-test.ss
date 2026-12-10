@@ -13,7 +13,7 @@
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/test
         :tao3k/kontinuum/kernel/tile-schedule/online-solver
-        :tao3k/kontinuum/server/epistemic-plane/sampler-config
+        :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
         :tao3k/kontinuum/server/compute-plane/batch-prep
         :tao3k/kontinuum/server/compute-plane/worker-pool
         :tao3k/kontinuum/server/scheduler-plane/online-cut-policy)

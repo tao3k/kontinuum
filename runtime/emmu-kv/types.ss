@@ -96,6 +96,8 @@
         strata-residency:            [Object optional: #t]
         fabric-session:              [Object optional: #t]
         mesh-serving-sync-governor:  [Object optional: #t]
-        short-circuit-serving:       [Object optional: #t])
+        short-circuit-serving:       [Object optional: #t]
+        gguf-tensor-index:           [Object optional: #t]
+        bitplane-pager:              [Object optional: #t])
        identity: 'emmu-kv/scope
        sealed: #t))

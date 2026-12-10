@@ -37,7 +37,7 @@
         "./boot-barrier.ss")
 
 (export
-  (struct-out epistemic-serving-plane)
+  (import: "types.ss")
   epistemic-serving-plane-create
   epistemic-serving-plane-perm-dfa
   epistemic-serving-plane-mount-perm-dfa!

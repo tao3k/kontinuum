@@ -17,5 +17,4 @@
         "checkpoint-protocol"
         "moe-strata-cache"
         "prompt-prefix-cache"
-        "lineage-pool"
-        "lazy-expert-loader")))
+        "lineage-pool")))

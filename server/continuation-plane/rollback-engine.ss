@@ -15,9 +15,9 @@
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
         :tao3k/kontinuum/server/continuation-plane/effect-syntax
-        :tao3k/kontinuum/server/epistemic-plane/sampler-config
-        :tao3k/kontinuum/server/epistemic-plane/fact-store
-        :tao3k/kontinuum/server/epistemic-plane/plan-repair
+        :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
+        :tao3k/kontinuum/reasoning/temporal-causality/store
+        :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/repair
         :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
         :tao3k/kontinuum/server/kv-tiering-plane/kv-disk-store
         :tao3k/kontinuum/server/kv-tiering-plane/checkpoint-protocol

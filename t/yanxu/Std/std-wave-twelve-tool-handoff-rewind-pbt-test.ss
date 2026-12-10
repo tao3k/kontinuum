@@ -23,7 +23,7 @@
         :tao3k/kontinuum/reasoning/lineage/long-horizon-resumable-coordinator
         :tao3k/kontinuum/reasoning/temporal-causality/think-deduction
         :tao3k/kontinuum/reasoning/temporal-causality/think-stream
-        :tao3k/kontinuum/server/epistemic-plane/short-circuit-serving)
+        :tao3k/kontinuum/runtime/emmu-kv/features/short-circuit-serving/engine)
 
 (export
   tool-effect-ledger-pbt-test

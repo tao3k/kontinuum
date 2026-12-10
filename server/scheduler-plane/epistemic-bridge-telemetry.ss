@@ -14,17 +14,17 @@
 (import :std/sync/atomic
         (only-in :clan/poo/object .@ .call)
         :tao3k/kontinuum/runtime/emmu-kv/byte-dfa
-        :tao3k/kontinuum/server/scheduler-plane/epistemic-frame-scheduler
-        :tao3k/kontinuum/server/epistemic-plane/frontier-governance
-        :tao3k/kontinuum/server/epistemic-plane/vsync-wave-guard
-        :tao3k/kontinuum/server/epistemic-plane/short-circuit-serving
+        :tao3k/kontinuum/runtime/decode/features/epistemic-frame-scheduler/scheduler
+        :tao3k/kontinuum/runtime/residency/features/frontier-governance/coordinator
+        :tao3k/kontinuum/runtime/residency/features/frontier-governance/vsync-guard
+        :tao3k/kontinuum/runtime/emmu-kv/features/short-circuit-serving/engine
         :tao3k/kontinuum/server/epistemic-plane/probationary-distiller
         :tao3k/kontinuum/reasoning/lineage/long-horizon-coordinator
         :tao3k/kontinuum/std/algorithms/long-horizon-resumable-branch-governor
         :tao3k/kontinuum/std/algorithms/tool-effect-and-causal-handoff
         :tao3k/kontinuum/std/algorithms/turn-quiescent-config-governor
         :tao3k/kontinuum/std/algorithms/coherent-serving-lease-governor
-        "epistemic-slot-slab.ss"
+        :tao3k/kontinuum/runtime/decode/features/epistemic-slot-slab/slab
         "epistemic-bridge-state.ss")
 
 (export

@@ -2,14 +2,26 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Feature Namespace: 5D Precision Bit-Plane 16 KiB Physical OS Page Split (`.kbp`)
-;;; & Strict Bilinear Zero-Recompute Residual Upgrade
-;;; (`server/idwr-mesh/bitplane-pager.ss`, `REQ-IDWR-68` -> `REQ-IDWR-114`:
-;;; Pure-Scheme `.kbp` header parser via `:std/vector/u8vector` + stateless
-;;; Domain-4 ARM64 NEON bit-plane/Q4_0 primitives; ZERO opaque C struct or open/close FFI!).
+;;; Precision Bit-Plane 16 KiB Physical OS Page Split (`.kbp`) & Bilinear
+;;; Zero-Recompute Residual Upgrade Engine
+;;; (`runtime/emmu-kv/features/bitplane-pager/pager.ss`).
+;;;
+;;; Pure-Scheme `.kbp` header parser via `:std/vector/u8vector` paired with
+;;; stateless bit-plane / Q4_0 compute primitives and atomic close/borrow
+;;; lifetime protection.
+
+(import :std/vector/u8vector
+        :std/sync/atomic
+        :std/sync/mutex-guard
+        (only-in :clan/poo/object .def .o .@)
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
+        :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/types
+        :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/parser
+        :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire
+        "types.ss")
 
 (export BitplanePager.
-        default-bitplane-smp-threads
+        default-bitplane-worker-threads
         bitplane-split-gguf-tensor!
         bitplane-split-from-index!
         open-bitplane-pager!
@@ -17,14 +29,8 @@
         bitplane-matmul-plane0!
         bitplane-upgrade-plane1!
         bitplane-ref-q4-0-matmul!
-        bitplane-5d-contract-admitted?)
-
-(import :std/vector/u8vector
-        :std/sync/atomic
-        :std/sync/mutex-guard
-        (only-in :clan/poo/object .def .o .@)
-        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index)
+        bitplane-5d-contract-admitted?
+        make-bitplane-pager-iface)
 
 (def +kbp-magic+          #x3150424B)
 (def +kbp-version+        1)
@@ -46,8 +52,8 @@
 
 (def (%now-ms) (* (time->seconds (current-time)) 1000.0))
 
-;; Hardware-dynamic True-SMP thread count derived from active Gambit VM cores.
-(def (default-bitplane-smp-threads) => :fixnum
+;; Hardware-dynamic worker thread count derived from active Gambit VM processors.
+(def (default-bitplane-worker-threads) => :fixnum
   (fxmax 1 (##current-vm-processor-count)))
 
 (def (bitplane-split-from-index! gidx tensor-name kbp-path)
@@ -67,7 +73,7 @@
                 gguf-path)))
     (bitplane-split-from-index! gidx tensor-name kbp-path)))
 
-;; Pure-Scheme `.kbp` header reader via `:std/vector/u8vector` (ZERO C open/close FFI!).
+;; Pure-Scheme `.kbp` header reader via `:std/vector/u8vector`.
 (def (open-bitplane-pager! p-kbp-path)
   (let* ((fsz (file-info-size (file-info p-kbp-path)))
          (buf (make-u8vector 80 0))
@@ -105,8 +111,7 @@
             hdr-u64:       (u64vector n-rows n-cols p0-off p0-b p1-off p1-b)
             kbp-path:      p-kbp-path)))))
 
-;; RT-90: Atomic close latch + in-flight borrow drain so concurrent Plane-0/Plane-1
-;; callers never observe torn teardown or use-after-close.
+;; Atomic close latch + in-flight borrow drain preventing torn teardown or use-after-close.
 (def (%bp-begin-borrow! bp) => :boolean
   (let ((cb (and bp (.@ bp closed-box)))
         (ib (and bp (.@ bp inflight-box)))
@@ -147,7 +152,7 @@
           (hash-clear! ht))))))
 
 (def (bitplane-matmul-plane0! bp x-f32 wave-tokens row-start row-count
-                              n-threads: (n-threads (default-bitplane-smp-threads))
+                              n-threads: (n-threads (default-bitplane-worker-threads))
                               out-y0-f32: (out-y0-f32 #f))
   (let* ((hdr  (and bp (.@ bp hdr-u64)))
          (kbp  (and bp (.@ bp kbp-path))))
@@ -209,11 +214,11 @@
                   y0-f32:              y0)))))
       (finally (%bp-end-borrow! bp)))))
 
-;; RT-90: Bounds-checked & strictly idempotent Plane-1 bilinear residual upgrade
-;; (`y_exact = y_plane0 + y_plane1`): tracks per-`io-y-f32` upgraded token bitmask
-;; so re-invoking on already-upgraded slots NEVER double-adds Plane-1 (`Plane0 + 2*Plane1`).
+;; Bounds-checked and strictly idempotent Plane-1 bilinear residual upgrade
+;; (`y_exact = y_plane0 + y_plane1`), tracking per-output upgraded token bitmask
+;; so re-invoking on already-upgraded slots never double-adds Plane-1.
 (def (bitplane-upgrade-plane1! bp x-f32 dirty-mask-u32 wave-tokens row-start row-count
-                               io-y-f32 n-threads: (n-threads (default-bitplane-smp-threads)))
+                               io-y-f32 n-threads: (n-threads (default-bitplane-worker-threads)))
   (let* ((hdr  (and bp (.@ bp hdr-u64)))
          (kbp  (and bp (.@ bp kbp-path))))
     (unless (and hdr (%bp-begin-borrow! bp))
@@ -231,7 +236,7 @@
                      (>= (f32vector-length io-y-f32) (* wave-tokens row-count)))
           (error "bitplane-upgrade-plane1!: invalid slice or vector bounds"
                  wave-tokens row-start row-count n-rows n-cols))
-        ;; Atomically claim only NOT-YET-UPGRADED dirty slots for `io-y-f32`.
+        ;; Atomically claim only not-yet-upgraded dirty slots for `io-y-f32`.
         (let* ((wave-mask (- (arithmetic-shift 1 wave-tokens) 1))
                (req-mask  (bitwise-and dirty-mask-u32 wave-mask))
                (eff-mask
@@ -294,7 +299,7 @@
       (finally (%bp-end-borrow! bp)))))
 
 (def (bitplane-ref-q4-0-matmul! gguf-path tensor-name x-f32 wave-tokens row-start row-count
-                                n-threads: (n-threads (default-bitplane-smp-threads)))
+                                n-threads: (n-threads (default-bitplane-worker-threads)))
   (let* ((gidx (if (string? gguf-path)
                  (gguf-parse-header-scheme-cached gguf-path)
                  gguf-path))
@@ -331,3 +336,44 @@
       plane0-saving-pct plane0-recompute-ops plane0-cos-milli
       upgraded-parity-ppm dirty-slots wave-tokens nan-inf)
      1))
+
+;; ============================================================================
+;; `:std/interface` Adapter for `BitplanePagerIface`
+;; ============================================================================
+
+(defstruct bitplane-pager-adapter () final: #t)
+
+(defmethod {default-worker-threads bitplane-pager-adapter}
+  (lambda (_self)
+    (default-bitplane-worker-threads)))
+
+(defmethod {split-gguf-tensor! bitplane-pager-adapter}
+  (lambda (_self gguf-path tensor-name kbp-path)
+    (bitplane-split-gguf-tensor! gguf-path tensor-name kbp-path)))
+
+(defmethod {split-from-index! bitplane-pager-adapter}
+  (lambda (_self gidx tensor-name kbp-path)
+    (bitplane-split-from-index! gidx tensor-name kbp-path)))
+
+(defmethod {open-pager! bitplane-pager-adapter}
+  (lambda (_self kbp-path)
+    (open-bitplane-pager! kbp-path)))
+
+(defmethod {close-pager! bitplane-pager-adapter}
+  (lambda (_self bp)
+    (close-bitplane-pager! bp)))
+
+(defmethod {matmul-plane0! bitplane-pager-adapter}
+  (lambda (_self bp x-f32 wave-tokens row-start row-count)
+    (bitplane-matmul-plane0! bp x-f32 wave-tokens row-start row-count)))
+
+(defmethod {upgrade-plane1! bitplane-pager-adapter}
+  (lambda (_self bp x-f32 dirty-mask-u32 wave-tokens row-start row-count io-y-f32)
+    (bitplane-upgrade-plane1! bp x-f32 dirty-mask-u32 wave-tokens row-start row-count io-y-f32)))
+
+(defmethod {ref-q4-0-matmul! bitplane-pager-adapter}
+  (lambda (_self gguf-path tensor-name x-f32 wave-tokens row-start row-count)
+    (bitplane-ref-q4-0-matmul! gguf-path tensor-name x-f32 wave-tokens row-start row-count)))
+
+(def (make-bitplane-pager-iface)
+  (BitplanePagerIface (make-bitplane-pager-adapter)))

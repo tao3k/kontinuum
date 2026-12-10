@@ -100,7 +100,7 @@
                  emmu-arena-closed-native?)
         (only-in :tao3k/kontinuum/server/epistemic-plane/mcone-stratum-scheduler
                  make-spec-parallelizable-policy)
-        (only-in :tao3k/kontinuum/server/epistemic-plane/mcone-stratum-driver
+        (only-in :tao3k/kontinuum/runtime/decode/features/mcone-stratum/driver
                  make-closure-stratum-wave-actuator-iface
                  make-mcone-stratum-hole-task
                  mcone-stratum-run-receipt-status

@@ -15,7 +15,7 @@
         :tao3k/kontinuum/runtime/residency/cross-plane-memory-arbitrage
         :tao3k/kontinuum/runtime/residency/hybrid-compute-offload-router
         :tao3k/kontinuum/runtime/residency/hadamard-subbit-codec
-        :tao3k/kontinuum/server/idwr-mesh/bitplane-pager
+        :tao3k/kontinuum/runtime/emmu-kv/features/bitplane-pager/pager
         :tao3k/kontinuum/server/idwr-mesh/predictive-pager
         :tao3k/kontinuum/server/kv-tiering-plane/moe-strata-cache)
 

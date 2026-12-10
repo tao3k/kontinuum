@@ -25,7 +25,7 @@
         :tao3k/kontinuum/runtime/decode/features/epistemic-orchestrator/engine
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
         :tao3k/kontinuum/server/continuation-plane/effect-syntax
-        :tao3k/kontinuum/server/epistemic-plane/serving-regime-mop)
+        :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine)
 
 (export
   ;; 1. Typed `final: #t` Effect Request & Response Payloads

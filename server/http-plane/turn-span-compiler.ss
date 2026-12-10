@@ -23,13 +23,13 @@
         :tao3k/kontinuum/std/algorithms/suffix-automaton
         :tao3k/kontinuum/std/algorithms/ngram-engram
         :tao3k/kontinuum/std/codec/objects
-        :tao3k/kontinuum/server/epistemic-plane/epistemic-execution-backbone
-        :tao3k/kontinuum/server/epistemic-plane/serving-regime-mop
-        :tao3k/kontinuum/server/epistemic-plane/tree-spec-drafter
-        :tao3k/kontinuum/server/epistemic-plane/structural-cone-oracle
-        :tao3k/kontinuum/server/epistemic-plane/mcone-hole-mop
+        :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline
+        :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
+        :tao3k/kontinuum/runtime/decode/features/structural-cone-spec/drafter
+        :tao3k/kontinuum/runtime/decode/features/structural-cone-spec/oracle
+        :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
         :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop
-        :tao3k/kontinuum/server/epistemic-plane/symbolic-fastweight-store
+        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/store
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
         :tao3k/kontinuum/server/continuation-plane/serving-effects
         :tao3k/kontinuum/server/continuation-plane/hole-dag-effects

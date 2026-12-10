@@ -32,10 +32,10 @@
         (prefix-in :tao3k/kontinuum/runtime/decode/features/compute-dag-installer/objects dag-obj.)
         :tao3k/kontinuum/runtime/decode/features/compute-dag-installer/types
         :tao3k/kontinuum/runtime/decode/features/compute-dag-installer/installer
-        (prefix-in :tao3k/kontinuum/server/delimited-control/epistemic-boot-barrier srv-bb.)
-        (prefix-in :tao3k/kontinuum/server/epistemic-plane/short-circuit-serving srv-scs.)
-        (prefix-in :tao3k/kontinuum/server/epistemic-plane/sampler-config srv-samp.)
-        (prefix-in :tao3k/kontinuum/server/epistemic-plane/plan-repair srv-pr.)
+        (prefix-in :tao3k/kontinuum/runtime/emmu-kv/features/short-circuit-serving/boot-barrier srv-bb.)
+        (prefix-in :tao3k/kontinuum/runtime/emmu-kv/features/short-circuit-serving/engine srv-scs.)
+        (prefix-in :tao3k/kontinuum/runtime/decode/features/sampler-config/engine srv-samp.)
+        (prefix-in :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/repair srv-pr.)
         (prefix-in :tao3k/kontinuum/server/epistemic-plane/program-verifiers srv-pv.)
         (prefix-in :tao3k/kontinuum/server/epistemic-plane/dag-compiler srv-dag.))
 

@@ -14,7 +14,7 @@
         :std/crypto/digest
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
+        :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire
         :tao3k/kontinuum/server/actor-protocol/idwr-scheme-emmu-scope
         :tao3k/kontinuum/profiles/inference/openjev-compact
         :tao3k/kontinuum/server/actor-protocol/cluster-request-cascade

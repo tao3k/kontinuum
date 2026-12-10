@@ -26,4 +26,12 @@
         audit-c-scheme-boundary
         assert-c-scheme-boundary!
         make-emmu-kv-tree))
-  features: '(kv-planner strata-residency fabric-session mesh-serving-sync-governor dram-residency short-circuit-serving lockfree-arena-directory))
+  features: '(kv-planner
+              strata-residency
+              fabric-session
+              mesh-serving-sync-governor
+              dram-residency
+              short-circuit-serving
+              lockfree-arena-directory
+              gguf-tensor-index
+              bitplane-pager))

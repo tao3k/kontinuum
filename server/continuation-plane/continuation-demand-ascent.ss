@@ -18,7 +18,7 @@
         :tao3k/kontinuum/runtime/continuation/control-sync-governor
         :tao3k/kontinuum/runtime/concurrency/continuation-core
         :tao3k/kontinuum/runtime/concurrency/continuation-registry
-        :tao3k/kontinuum/server/epistemic-plane/fact-store)
+        :tao3k/kontinuum/reasoning/temporal-causality/store)
 
 (export (struct-out cont-ascent-demand-report)
         ascent-analyze-parked-continuations

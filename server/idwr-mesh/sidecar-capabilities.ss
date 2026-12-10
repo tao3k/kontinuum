@@ -617,7 +617,7 @@
 (def (audit-scheme-bpe-tokenizer (repo-root "."))
   (let* ((ffi-txt   (%read-file-text (string-append repo-root "/csrc/ffi-idwr-emmu.ss")))
          (tok-txt   (%read-file-text (string-append repo-root "/server/idwr-mesh/gguf-tokenizer.ss")))
-         (idx-txt   (%read-file-text (string-append repo-root "/server/idwr-mesh/scheme-gguf-index.ss")))
+         (idx-txt   (%read-file-text (string-append repo-root "/runtime/emmu-kv/features/gguf-tensor-index/parser.ss")))
          (tab-txt   (%read-file-text (string-append repo-root "/server/idwr-mesh/scheme-tensor-abi.ss")))
          (tot-ffi   (%count-ffi-fns ffi-txt))
          (tok-ffi   (%count-substring ffi-txt "(c-kont-idwr-tok-"))

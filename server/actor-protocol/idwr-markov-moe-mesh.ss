@@ -16,7 +16,7 @@
         :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-u8vector)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
+        :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire
         :tao3k/kontinuum/server/idwr-mesh/sidecar-capabilities
         :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront
         :tao3k/kontinuum/server/idwr-mesh/scheme-wavefront-runtime)

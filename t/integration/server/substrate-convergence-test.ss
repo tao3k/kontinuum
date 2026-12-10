@@ -17,11 +17,11 @@
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/algorithms/margin-certified-depth-exit
-        :tao3k/kontinuum/server/epistemic-plane/short-circuit-serving
-        :tao3k/kontinuum/server/epistemic-plane/serving-regime-mop
-        :tao3k/kontinuum/server/epistemic-plane/mcone-hole-mop
+        :tao3k/kontinuum/runtime/emmu-kv/features/short-circuit-serving/engine
+        :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
+        :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
         :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop
-        :tao3k/kontinuum/server/epistemic-plane/symbolic-fastweight-store
+        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/store
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
         :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
         :tao3k/kontinuum/server/scheduler-plane/substrate-wave-actuator

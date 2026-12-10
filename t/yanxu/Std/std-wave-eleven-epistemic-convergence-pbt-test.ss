@@ -31,8 +31,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/byte-dfa
         :tao3k/kontinuum/reasoning/evidence/store
         :tao3k/kontinuum/reasoning/lineage/long-horizon-coordinator
-        :tao3k/kontinuum/server/delimited-control/epistemic-boot-barrier
-        :tao3k/kontinuum/server/epistemic-plane/short-circuit-serving
+        :tao3k/kontinuum/runtime/emmu-kv/features/short-circuit-serving/boot-barrier
+        :tao3k/kontinuum/runtime/emmu-kv/features/short-circuit-serving/engine
         :tao3k/kontinuum/dev/tools/perm-table-cartridge)
 
 (export

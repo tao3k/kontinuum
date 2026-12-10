@@ -11,7 +11,7 @@
 ;;;     gxi -:p4 t/yanxu/Server/idwr-spine-lda-wavefront-test.ss gemma26b
 
 (import :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
+        :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire
         :tao3k/kontinuum/server/idwr-mesh/elastic-wavefront-moe
         :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront)
 

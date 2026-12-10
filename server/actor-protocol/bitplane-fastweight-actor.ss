@@ -26,9 +26,9 @@
         :tao3k/kontinuum/std/lease/objects
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
         :tao3k/kontinuum/server/continuation-plane/bitplane-fastweight-effects
-        :tao3k/kontinuum/server/epistemic-plane/epistemic-execution-backbone
+        :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline
         :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop
-        :tao3k/kontinuum/server/epistemic-plane/symbolic-fastweight-store
+        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/store
         :tao3k/kontinuum/server/actor-protocol/mcone-hole-actor
         :tao3k/kontinuum/server/actor-protocol/actor-dispatch-pool
         :tao3k/kontinuum/server/actor-protocol/serving-supervisor-runtime

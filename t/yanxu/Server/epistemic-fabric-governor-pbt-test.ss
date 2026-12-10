@@ -26,7 +26,7 @@
         :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-coordinator
         :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-policy
         :tao3k/kontinuum/server/actor-protocol/epistemic-mmu-frame
-        :tao3k/kontinuum/server/epistemic-plane/epistemic-execution-backbone)
+        :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline)
 
 (export epistemic-fabric-governor-core-spec-test
         epistemic-fabric-governor-pbt-test)

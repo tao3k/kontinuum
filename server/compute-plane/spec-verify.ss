@@ -19,7 +19,7 @@
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
         :tao3k/kontinuum/server/compute-plane/batch-prep
         :tao3k/kontinuum/server/compute-plane/spec-verify-lanes
-        :tao3k/kontinuum/server/epistemic-plane/sampler-config
+        :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
         :tao3k/kontinuum/server/scheduler-plane/serve-types)
 
 (export smp-exec-spec-wave-core!

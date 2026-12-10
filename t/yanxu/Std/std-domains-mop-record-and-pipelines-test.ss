@@ -43,7 +43,7 @@
         :tao3k/kontinuum/std/pipelines/types
         :tao3k/kontinuum/std/pipelines/objects
         :tao3k/kontinuum/std/pipelines/interface
-        :tao3k/kontinuum/server/epistemic-plane/epistemic-decode-bridge)
+        :tao3k/kontinuum/runtime/decode/features/epistemic-bridge/bridge)
 
 (export std-domains-mop-record-and-pipelines-test)
 

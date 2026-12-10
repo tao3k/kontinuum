@@ -35,8 +35,8 @@
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/objects
         (prefix-in :tao3k/kontinuum/runtime/decode/features/structural-grammar/interface sgf.)
         :tao3k/kontinuum/reasoning/temporal-causality/bitemporal-cone-eval
-        :tao3k/kontinuum/server/epistemic-plane/serving-regime-mop
-        :tao3k/kontinuum/server/epistemic-plane/structural-cone-oracle)
+        :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
+        :tao3k/kontinuum/runtime/decode/features/structural-cone-spec/oracle)
 
 (export structural-grammar-feature-pbt-test)
 

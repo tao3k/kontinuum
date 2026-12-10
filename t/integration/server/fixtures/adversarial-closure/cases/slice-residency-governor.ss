@@ -25,8 +25,8 @@
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
         :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
-        :tao3k/kontinuum/server/epistemic-plane/fact-store
-        :tao3k/kontinuum/server/epistemic-plane/sampler-config
+        :tao3k/kontinuum/reasoning/temporal-causality/store
+        :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
         :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
         :tao3k/kontinuum/reasoning/temporal-causality/store)
 

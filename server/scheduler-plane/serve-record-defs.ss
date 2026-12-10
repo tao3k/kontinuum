@@ -14,9 +14,9 @@
         :std/sync/completion
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
-        :tao3k/kontinuum/server/epistemic-plane/sampler-config
-        :tao3k/kontinuum/server/epistemic-plane/fact-store
-        :tao3k/kontinuum/server/epistemic-plane/plan-repair
+        :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
+        :tao3k/kontinuum/reasoning/temporal-causality/store
+        :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/repair
         :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
         :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
         :tao3k/kontinuum/server/kv-tiering-plane/checkpoint-protocol)

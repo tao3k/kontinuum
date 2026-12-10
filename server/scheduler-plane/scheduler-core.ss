@@ -25,7 +25,7 @@
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/epistemic-plane/dag-compiler
         :tao3k/kontinuum/server/epistemic-plane/multi-choice
-        :tao3k/kontinuum/server/epistemic-plane/epistemic-decode-bridge
+        :tao3k/kontinuum/runtime/decode/features/epistemic-bridge/bridge
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/scheduler-plane/scheduler-credit
         :tao3k/kontinuum/server/scheduler-plane/scheduler-admission

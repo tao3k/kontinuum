@@ -44,5 +44,8 @@
               sampler-config
               plan-repair-verifier
               compute-dag-installer
+              kbp-bilinear-decoder
+              epistemic-slot-slab
+              epistemic-frame-scheduler
               execution-residency
               device-slab))

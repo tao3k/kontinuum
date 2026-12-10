@@ -30,10 +30,10 @@
         :tao3k/kontinuum/runtime/emmu-kv/lazy-overclock
         :tao3k/kontinuum/runtime/emmu-kv/short-circuit-mmu
         :tao3k/kontinuum/std/algorithms/epistemic-governor
-        :tao3k/kontinuum/server/epistemic-plane/frontier-governance
-        :tao3k/kontinuum/server/epistemic-plane/short-circuit-serving
+        :tao3k/kontinuum/runtime/residency/features/frontier-governance/coordinator
+        :tao3k/kontinuum/runtime/emmu-kv/features/short-circuit-serving/engine
         :tao3k/kontinuum/server/scheduler-plane/dual-slot-pipeline
-        :tao3k/kontinuum/server/scheduler-plane/epistemic-frame-scheduler
+        :tao3k/kontinuum/runtime/decode/features/epistemic-frame-scheduler/scheduler
         :tao3k/kontinuum/runtime/concurrency/credit-stock
         :tao3k/kontinuum/server/scheduler-plane/scheduler-credit
         :tao3k/kontinuum/server/scheduler-plane/serve-types)

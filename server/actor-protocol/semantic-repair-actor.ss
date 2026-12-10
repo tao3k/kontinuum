@@ -36,7 +36,7 @@
         :tao3k/kontinuum/runtime/concurrency/micro-stream
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/server/http-plane/http-json
-        :tao3k/kontinuum/server/epistemic-plane/fact-store
+        :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/kv-tiering-plane/checkpoint-protocol
         :tao3k/kontinuum/compiler/contract-decoder/dfa-compiler)

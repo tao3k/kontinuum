@@ -27,14 +27,14 @@
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/algorithms/margin-certified-depth-exit
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
-        :tao3k/kontinuum/server/epistemic-plane/serving-regime-mop
-        :tao3k/kontinuum/server/epistemic-plane/mcone-hole-mop
+        :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
+        :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
         :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop
-        "kbp-bilinear-decoder.ss")
+        :tao3k/kontinuum/runtime/decode/features/kbp-bilinear-decoder/decoder)
 
 (export
   ;; Re-exported KBP bilinear decoder & 128B still telemetry collector
-  (import: "kbp-bilinear-decoder.ss")
+  (import: :tao3k/kontinuum/runtime/decode/features/kbp-bilinear-decoder/decoder)
 
   ;; 1. Auto-Spec DFA PLE-Bounded Cap Oracle
   compute-dfa-auto-spec-cap

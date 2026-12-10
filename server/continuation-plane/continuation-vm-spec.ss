@@ -34,7 +34,7 @@
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
         :tao3k/kontinuum/server/continuation-plane/effect-syntax
         :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
-        :tao3k/kontinuum/server/epistemic-plane/sampler-config
+        :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/profiles/inference/spec-profile
         :tao3k/kontinuum/server/scheduler-plane/runtime-profile

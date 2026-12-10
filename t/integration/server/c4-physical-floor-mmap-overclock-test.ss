@@ -21,7 +21,9 @@
         (only-in :clan/poo/object .def .call)
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/profiles/inference/headroom-overclock
-        :tao3k/kontinuum/server/kv-tiering-plane/lazy-expert-loader)
+        :tao3k/kontinuum/runtime/residency/stratum-lazy-loader
+        :tao3k/kontinuum/runtime/residency/host-load-balancer
+        :tao3k/kontinuum/runtime/residency/cadence-orchestrator)
 
 (export c4-physical-floor-mmap-overclock-test)
 

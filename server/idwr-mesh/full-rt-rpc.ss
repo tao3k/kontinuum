@@ -22,7 +22,7 @@
         :tao3k/kontinuum/runtime/decode/device-wave-actuator
         :tao3k/kontinuum/runtime/decode/engine
         :tao3k/kontinuum/runtime/decode/features/epistemic-orchestrator/engine
-        :tao3k/kontinuum/server/epistemic-plane/epistemic-decode-bridge
+        :tao3k/kontinuum/runtime/decode/features/epistemic-bridge/bridge
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
         "full-rt-span-bridge.ss")
 

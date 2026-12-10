@@ -20,10 +20,10 @@
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/lease/objects
         :tao3k/kontinuum/std/cache/objects
-        :tao3k/kontinuum/server/idwr-mesh/bitplane-pager
-        :tao3k/kontinuum/server/epistemic-plane/serving-regime-mop
+        :tao3k/kontinuum/runtime/emmu-kv/features/bitplane-pager/pager
+        :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
         :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop
-        :tao3k/kontinuum/server/scheduler-plane/kbp-bilinear-decoder
+        :tao3k/kontinuum/runtime/decode/features/kbp-bilinear-decoder/decoder
         :tao3k/kontinuum/server/scheduler-plane/substrate-wave-actuator
         :tao3k/kontinuum/server/actor-protocol/bitplane-fastweight-actor
         :tao3k/kontinuum/server/actor-protocol/serving-convergence-actor
@@ -247,9 +247,9 @@
             (check (< net-bytes-per-op 32.0) => #t)
             (check (= gc-delta 0.0) => #t)))))
 
-    (test-case "4. Hardware-dynamic True-SMP bitplane thread default matches active VM processor count"
+    (test-case "4. Hardware-dynamic bitplane worker thread default matches active VM processor count"
       (let ((vm-cores (fxmax 1 (##current-vm-processor-count)))
-            (bp-thr   (default-bitplane-smp-threads)))
+            (bp-thr   (default-bitplane-worker-threads)))
         (check (fx>= bp-thr 1) => #t)
         (check bp-thr => vm-cores)))
 

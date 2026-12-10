@@ -26,7 +26,7 @@
         :tao3k/kontinuum/runtime/residency/dispatch-residency-governor
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/server/http-plane/http-json
-        :tao3k/kontinuum/server/epistemic-plane/sampler-config
+        :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
         :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard

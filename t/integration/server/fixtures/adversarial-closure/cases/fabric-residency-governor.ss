@@ -17,7 +17,7 @@
         :tao3k/kontinuum/server/kv-tiering-plane/moe-strata-cache
         :tao3k/kontinuum/server/compute-plane/worker-executor
         :tao3k/kontinuum/server/compute-plane/batch-prep
-        :tao3k/kontinuum/server/epistemic-plane/structural-cone-oracle
+        :tao3k/kontinuum/runtime/decode/features/structural-cone-spec/oracle
         :tao3k/kontinuum/server/actor-protocol/engine-actor)
 
 (export fabric-residency-governor-test)

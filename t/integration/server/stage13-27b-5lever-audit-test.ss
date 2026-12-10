@@ -24,7 +24,7 @@
         :std/sync/atomic
         :tao3k/kontinuum/profiles/inference/concurrency-core
         :tao3k/kontinuum/server/scheduler-plane/serve-types
-        :tao3k/kontinuum/server/epistemic-plane/fact-store
+        :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
         :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation)

@@ -12,8 +12,8 @@
         :tao3k/kontinuum/runtime/continuation/control-sync-governor
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/server/http-plane/http-json
-        :tao3k/kontinuum/server/epistemic-plane/sampler-config
-        :tao3k/kontinuum/server/epistemic-plane/plan-repair
+        :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
+        :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/repair
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/compute-plane/worker-executor
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline

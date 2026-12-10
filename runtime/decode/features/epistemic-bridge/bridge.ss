@@ -29,6 +29,7 @@
         "types.ss")
 
 (export
+  (import: "types.ss")
   ;; 1. Byte-DFA -> EpistemicDecodeOrchestrator & Closed-Set Ranker Adapter
   ByteDfaEpistemicHookAdapter.
   make-byte-dfa-epistemic-hooks

@@ -18,7 +18,7 @@
         :tao3k/kontinuum/std/pipelines/objects
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/algorithms/lineage-pool
-        :tao3k/kontinuum/server/epistemic-plane/frontier-governance
+        :tao3k/kontinuum/runtime/residency/features/frontier-governance/coordinator
         :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
         :tao3k/kontinuum/server/scheduler-plane/epistemic-pipeline)
 

@@ -8,7 +8,6 @@
   (.o spec:
       '("sidecar-capabilities"
         "scheme-tensor-abi"
-        "scheme-gguf-index"
         "scheme-expert-planner"
         "scheme-core-schedulers"
         "scheme-pingpong-lfu"
@@ -33,7 +32,6 @@
         "epistemic-pipeline"
         "zerocopy-dense-router"
         "cegar-microslice-cbf"
-        "bitplane-pager"
         "predictive-pager"
         "spectral-basis"
         "mesh-runtime"

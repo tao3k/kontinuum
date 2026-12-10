@@ -13,9 +13,9 @@
         :tao3k/kontinuum/reasoning/temporal-causality/causal-ir-kernel
         :tao3k/kontinuum/reasoning/temporal-causality/think-deduction
         :tao3k/kontinuum/reasoning/temporal-causality/think-stream
-        :tao3k/kontinuum/server/epistemic-plane/mcone-hole-mop
-        :tao3k/kontinuum/server/epistemic-plane/serving-regime-mop
-        :tao3k/kontinuum/server/epistemic-plane/epistemic-execution-backbone
+        :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
+        :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
+        :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline
         :tao3k/kontinuum/server/continuation-plane/hole-dag-effects
         :tao3k/kontinuum/std/lease/objects
         :tao3k/kontinuum/server/actor-protocol/mcone-hole-actor

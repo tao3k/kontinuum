@@ -16,6 +16,7 @@
         "./types.ss")
 
 (export
+  (import: "types.ss")
   epistemic-boot-barrier-ready?
   epistemic-boot-barrier-hydrate-and-open!
   epistemic-boot-barrier-commit-slab!

@@ -18,8 +18,8 @@
         :tao3k/kontinuum/server/http-plane/emmu-cluster-quorum-serving
         :tao3k/kontinuum/server/delta-strata/dag-sealing
         :tao3k/kontinuum/server/epistemic-plane/probationary-distiller
-        :tao3k/kontinuum/server/epistemic-plane/mcone-hole-mop
-        :tao3k/kontinuum/server/epistemic-plane/vsync-wave-guard
+        :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
+        :tao3k/kontinuum/runtime/residency/features/frontier-governance/vsync-guard
         :tao3k/kontinuum/server/scheduler-plane/online-cut-policy)
 
 (export graceful-drain-quorum-rollback-epistemic-guard-test)

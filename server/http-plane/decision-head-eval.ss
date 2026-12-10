@@ -40,8 +40,8 @@
         :tao3k/kontinuum/server/http-plane/epistemic-wire-codec
         :tao3k/kontinuum/server/http-plane/decision-collapse-coordinator
         :tao3k/kontinuum/server/http-plane/decision-head-runtime
-        :tao3k/kontinuum/server/epistemic-plane/epistemic-execution-backbone
-        :tao3k/kontinuum/server/epistemic-plane/vsync-wave-guard
+        :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline
+        :tao3k/kontinuum/runtime/residency/features/frontier-governance/vsync-guard
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools)
 
 (export

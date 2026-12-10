@@ -12,9 +12,9 @@
         :tao3k/kontinuum/runtime/decode/features/mcone-stratum/driver
         :tao3k/kontinuum/runtime/decode/features/mcone-stratum/objects
         (prefix-in :tao3k/kontinuum/runtime/decode/features/mcone-stratum/interface mcone-feat.)
-        :tao3k/kontinuum/server/epistemic-plane/mcone-hole-mop
+        :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
         :tao3k/kontinuum/server/epistemic-plane/mcone-stratum-scheduler
-        :tao3k/kontinuum/server/epistemic-plane/mcone-stratum-driver
+        :tao3k/kontinuum/runtime/decode/features/mcone-stratum/driver
         :tao3k/kontinuum/server/compute-plane/device-stratum-actuator
         (only-in :tao3k/kontinuum/server/http-plane/metrics-routes
                  build-std-telemetry-prometheus-metrics)

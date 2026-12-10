@@ -17,10 +17,10 @@
         :std/sync/mutex-guard
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops +fnv32-offset+ fnv32-string)
         :tao3k/kontinuum/runtime/emmu-kv/gambit-emmu-slab
-        :tao3k/kontinuum/server/scheduler-plane/epistemic-frame-scheduler
-        :tao3k/kontinuum/server/scheduler-plane/epistemic-slot-slab
-        :tao3k/kontinuum/server/epistemic-plane/frontier-governance
-        :tao3k/kontinuum/server/epistemic-plane/short-circuit-serving
+        :tao3k/kontinuum/runtime/decode/features/epistemic-frame-scheduler/scheduler
+        :tao3k/kontinuum/runtime/decode/features/epistemic-slot-slab/slab
+        :tao3k/kontinuum/runtime/residency/features/frontier-governance/coordinator
+        :tao3k/kontinuum/runtime/emmu-kv/features/short-circuit-serving/engine
         :tao3k/kontinuum/server/epistemic-plane/probationary-distiller
         :tao3k/kontinuum/server/kv-tiering-plane/lineage-pool
         :tao3k/kontinuum/reasoning/lineage/long-horizon-coordinator

@@ -20,9 +20,9 @@
         :tao3k/kontinuum/std/algorithms/turn-quiescent-config-governor
         :tao3k/kontinuum/std/algorithms/long-horizon-resumable-branch-governor
         :tao3k/kontinuum/runtime/emmu-kv/gambit-emmu-slab
-        :tao3k/kontinuum/server/epistemic-plane/short-circuit-serving
+        :tao3k/kontinuum/runtime/emmu-kv/features/short-circuit-serving/engine
         :tao3k/kontinuum/server/epistemic-plane/probationary-distiller
-        :tao3k/kontinuum/server/scheduler-plane/epistemic-slot-slab
+        :tao3k/kontinuum/runtime/decode/features/epistemic-slot-slab/slab
         :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
         :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter)
 

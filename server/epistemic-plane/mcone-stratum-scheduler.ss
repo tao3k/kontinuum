@@ -18,7 +18,7 @@
 
 (import :tao3k/kontinuum/runtime/decode/features/mcone-stratum/types
         :tao3k/kontinuum/runtime/decode/features/mcone-stratum/scheduler
-        (only-in "mcone-hole-mop.ss" parse-template-into-hole-dag))
+        (only-in :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine parse-template-into-hole-dag))
 
 (export
   (import: :tao3k/kontinuum/runtime/decode/features/mcone-stratum/types)

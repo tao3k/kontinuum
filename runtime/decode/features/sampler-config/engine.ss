@@ -18,7 +18,7 @@
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         "./types.ss")
 
-(export (struct-out sampling-params)
+(export (import: "types.ss")
         sampling-params-needs-host-sampler?
         sampling-params-needs-history?
         sampling-params-with-choice-seed

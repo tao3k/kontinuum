@@ -14,8 +14,8 @@
 (import :std/sync/atomic
         :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/server/epistemic-plane/fact-store
-        :tao3k/kontinuum/server/epistemic-plane/plan-repair
+        :tao3k/kontinuum/reasoning/temporal-causality/store
+        :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/repair
         :tao3k/kontinuum/server/kv-tiering-plane/checkpoint-protocol
         :tao3k/kontinuum/server/scheduler-plane/serve-record-defs
         :tao3k/kontinuum/server/scheduler-plane/serve-egress-mailbox)

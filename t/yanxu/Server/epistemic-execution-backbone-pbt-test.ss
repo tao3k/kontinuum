@@ -23,9 +23,9 @@
         :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/types
         :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/objects
         (prefix-in :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/interface bb-feat.)
-        :tao3k/kontinuum/server/epistemic-plane/frontier-governance-core
-        :tao3k/kontinuum/server/epistemic-plane/frontier-governance
-        :tao3k/kontinuum/server/epistemic-plane/epistemic-execution-backbone
+        :tao3k/kontinuum/runtime/residency/features/frontier-governance/core
+        :tao3k/kontinuum/runtime/residency/features/frontier-governance/coordinator
+        :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline
         (only-in :tao3k/kontinuum/server/http-plane/metrics-routes
                  build-std-telemetry-prometheus-metrics))
 

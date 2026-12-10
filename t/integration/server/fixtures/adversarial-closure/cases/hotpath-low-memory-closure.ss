@@ -24,7 +24,7 @@
         :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop
         :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/kv-tiering-plane/moe-strata-cache
-        :tao3k/kontinuum/server/scheduler-plane/kbp-bilinear-decoder
+        :tao3k/kontinuum/runtime/decode/features/kbp-bilinear-decoder/decoder
         :tao3k/kontinuum/server/http-plane/single-machine-residency-bootstrap)
 
 (export hotpath-low-memory-closure-test)

@@ -41,7 +41,7 @@ package KontinuumIdwrSchemeAbiCore {
 
     part def AotSchemeTensorAndGgufLayer {
         attribute safetensorsModule : String = "server/idwr-mesh/scheme-tensor-abi.ss";
-        attribute ggufIndexModule   : String = "server/idwr-mesh/scheme-gguf-index.ss";
+        attribute ggufIndexModule   : String = "runtime/emmu-kv/features/gguf-tensor-index/parser.ss";
         attribute taxonomyJson      : String = "server/idwr-mesh/protocols/gguf-tensor-taxonomy.json";
         attribute platformJson      : String = "server/idwr-mesh/protocols/platform-hardware-catalog.json";
         attribute zeroCStringScan   : Boolean = true;

@@ -21,6 +21,8 @@
         "backbone.ss")
 
 (export
+  (import: "types.ss")
+  (import: "backbone.ss")
   default-epistemic-backbone-telemetry-sink
   EpistemicBackboneTelemetryCollector.
   EpistemicExecutionBackboneEngine.

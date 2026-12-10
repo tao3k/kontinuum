@@ -18,8 +18,8 @@
         :std/interface
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/dev/check-actuator-boundary
-        :tao3k/kontinuum/server/epistemic-plane/serving-regime-mop
-        :tao3k/kontinuum/server/epistemic-plane/mcone-hole-mop
+        :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
+        :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
         :tao3k/kontinuum/server/compute-plane/device-span-wave-actuator
         :tao3k/kontinuum/server/compute-plane/device-mcone-wave-driver
         :tao3k/kontinuum/server/compute-plane/device-graph-span-bridge
@@ -103,7 +103,8 @@
         (check (and (member "device-graph-span-bridge" comp-library-roots) #t) => #t)
         (check (and (member "device-stratum-actuator" comp-library-roots) #t) => #t)
         ;; Verify scheduler-plane zero-legacy epistemic spine manifests
-        (check (and (member "epistemic-slot-slab" sched-library-roots) #t) => #t)
+        ;; (`epistemic-slot-slab` converged into `(decode +epistemic-slot-slab)` with zero server shim)
+        (check (not (member "epistemic-slot-slab" sched-library-roots)) => #t)
         (check (and (member "epistemic-bridge-state" sched-library-roots) #t) => #t)
         (check (and (member "epistemic-bridge-telemetry" sched-library-roots) #t) => #t)
         (check (and (member "epistemic-bridge" sched-library-roots) #t) => #t)

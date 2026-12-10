@@ -28,10 +28,10 @@
         :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/distiller
         :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/objects
         (prefix-in :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/interface pd-feat.)
-        :tao3k/kontinuum/server/epistemic-plane/frontier-governance
-        :tao3k/kontinuum/server/epistemic-plane/vsync-wave-guard
-        :tao3k/kontinuum/server/epistemic-plane/stratum-depth-exit-bridge
-        :tao3k/kontinuum/server/epistemic-plane/epistemic-decode-bridge
+        :tao3k/kontinuum/runtime/residency/features/frontier-governance/coordinator
+        :tao3k/kontinuum/runtime/residency/features/frontier-governance/vsync-guard
+        :tao3k/kontinuum/runtime/residency/features/frontier-governance/stratum-exit
+        :tao3k/kontinuum/runtime/decode/features/epistemic-bridge/bridge
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
         :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge)
 

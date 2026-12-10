@@ -461,6 +461,26 @@ package 'Kontinuum' {
         doc /* `runtime/decode/features/compute-dag-installer/` (`types.ss`, `installer.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(decode +compute-dag-installer)` (`ComputeDagInstallerIface`, `DecodeComputeDagInstallerFeatureContract`) is the sole authoritative runtime owner for model architecture DAG classification, atomic lowered-DAG and Plan Bytecode installation, O(1) incremental regime hot-swapping, closed-loop hysteresis regime synchronization, private auxiliary engine DAG installation, and DAG health payload generation with strict `RUNTIME_IMPORTS_SERVER = 0`. `server/epistemic-plane/dag-compiler.ss` remains a thin `server-state` leaf adapter. */
     }
 
+    requirement <'REQ-EMMU-KV-GGUF-TENSOR-INDEX-SINGLE-AUTHORITY'> 'singleAuthorityEmmuKvGgufTensorIndexContract' : 'KontinuumInvariant' {
+        doc /* `runtime/emmu-kv/features/gguf-tensor-index/` (`types.ss`, `parser.ss`, `wire.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(emmu-kv +gguf-tensor-index)` (`GgufTensorTaxonomyContract`, `GgufTensorIndexIface`, `EmmuKvGgufTensorIndexFeatureContract`) is the sole authoritative runtime owner for AOT Scheme GGUF binary header parsing, declarative tensor taxonomy classification, pure-numeric wire projections (sparse pager, dense router, embd-head, bitplane split, spectral basis), and cyclic Jacobi PCA orthonormal basis construction with strict `RUNTIME_IMPORTS_SERVER = 0`. Callers import directly from the runtime feature with zero server forwarding shim. */
+    }
+
+    requirement <'REQ-EMMU-KV-BITPLANE-PAGER-SINGLE-AUTHORITY'> 'singleAuthorityEmmuKvBitplanePagerContract' : 'KontinuumInvariant' {
+        doc /* `runtime/emmu-kv/features/bitplane-pager/` (`types.ss`, `pager.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(emmu-kv +bitplane-pager)` (`BitplanePager.`, `BitplanePagerIface`, `EmmuKvBitplanePagerFeatureContract`) is the sole authoritative runtime owner for `.kbp` 16 KiB bit-plane header parsing, atomic close/borrow lifetime fencing, idempotent Plane-1 bilinear residual upgrade, and Plane-0/Q4_0 matmul dispatch with strict `RUNTIME_IMPORTS_SERVER = 0`. Callers import directly from the runtime feature with zero server forwarding shim. */
+    }
+
+    requirement <'REQ-DECODE-KBP-BILINEAR-DECODER-SINGLE-AUTHORITY'> 'singleAuthorityDecodeKbpBilinearDecoderContract' : 'KontinuumInvariant' {
+        doc /* `runtime/decode/features/kbp-bilinear-decoder/` (`types.ss`, `decoder.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(decode +kbp-bilinear-decoder)` (`live-kbp-progressive-bitplane-decoder`, `LiveSubstrateActuatorCollector.`, `KbpBilinearDecoderFactoryIface`, `DecodeKbpBilinearDecoderFeatureContract`) is the sole authoritative runtime owner for `ProgressiveBitPlaneIface` live `.kbp` and pure-Scheme bilinear Q4_0 residual decoding, bounded FIFO residual caching, hybrid offload router floor-budget coupling, and 128B `still` telemetry collection with strict `RUNTIME_IMPORTS_SERVER = 0`. Callers import directly from the runtime feature with zero server forwarding shim. */
+    }
+
+    requirement <'REQ-DECODE-EPISTEMIC-SLOT-SLAB-SINGLE-AUTHORITY'> 'singleAuthorityDecodeEpistemicSlotSlabContract' : 'KontinuumInvariant' {
+        doc /* `runtime/decode/features/epistemic-slot-slab/` (`types.ss`, `slab.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(decode +epistemic-slot-slab)` (`epistemic-slot-slab`, `EpistemicSlotSlabIface`, `DecodeEpistemicSlotSlabFeatureContract`) is the sole authoritative runtime owner for monolithic 128B-aligned `still` slot metadata slabs, per-bit causal-epoch freshness checks, and SRFI-230 atomic seqlock read/write fences with strict `RUNTIME_IMPORTS_SERVER = 0`. Callers import directly from the runtime feature with zero server forwarding shim. */
+    }
+
+    requirement <'REQ-DECODE-EPISTEMIC-FRAME-SCHEDULER-SINGLE-AUTHORITY'> 'singleAuthorityDecodeEpistemicFrameSchedulerContract' : 'KontinuumInvariant' {
+        doc /* `runtime/decode/features/epistemic-frame-scheduler/` (`types.ss`, `scheduler.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(decode +epistemic-frame-scheduler)` (`epistemic-request-desc`, `epistemic-dispatch-verdict`, `epistemic-frame-scheduler`, `EpistemicFrameSchedulerIface`, `DecodeEpistemicFrameSchedulerFeatureContract`) is the sole authoritative runtime owner for Symbolic-First routing, L0 epistemic TLB short-circuiting, 120Hz `FrameQuantumBank` admission, fault-elevator ticking, sealed policy evolution, and SLC quota guards with strict `RUNTIME_IMPORTS_SERVER = 0`. Callers import directly from the runtime feature with zero server forwarding shim. */
+    }
+
     part 'placements' {
         part 'rootSelection' { doc /* init.ss + config.ss + build.ss + gerbil.pkg */ }
         part 'profiles' { doc /* profiles/inference/ (Mount: Profiles) */ }

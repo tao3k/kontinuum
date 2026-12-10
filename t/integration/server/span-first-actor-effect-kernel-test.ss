@@ -48,7 +48,7 @@
         :tao3k/kontinuum/std/cache/objects
         :tao3k/kontinuum/std/lease/objects
         :tao3k/kontinuum/std/algorithms/suffix-automaton
-        :tao3k/kontinuum/server/epistemic-plane/serving-regime-mop
+        :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
         :tao3k/kontinuum/server/continuation-plane/serving-effects
         :tao3k/kontinuum/server/actor-protocol/span-serving-actor
@@ -426,7 +426,6 @@
     (test-case "1. Static hygiene, module line caps, CLOS-MOP & `:std/interface` closure"
       (let* ((new-files '("runtime/decode/features/serving-regime-mop/types.ss"
                           "runtime/decode/features/serving-regime-mop/engine.ss"
-                          "server/epistemic-plane/serving-regime-mop.ss"
                           "server/continuation-plane/serving-effects.ss"
                           "server/actor-protocol/span-serving-actor.ss"))
              (mod-files (append new-files
