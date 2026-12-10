@@ -12,7 +12,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/sidecar-capabilities
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire
-        :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront)
+        :tao3k/kontinuum/runtime/decode/features/spine-lda-wavefront/wavefront)
 
 (export ZeroCopyEmbdHead.
         open-zerocopy-embd-head!

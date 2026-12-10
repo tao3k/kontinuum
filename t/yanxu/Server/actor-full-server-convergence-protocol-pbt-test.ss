@@ -31,7 +31,7 @@
         :tao3k/kontinuum/server/delimited-control/gateway-dynamic-config
         :tao3k/kontinuum/server/delimited-control/http-sse
         :tao3k/kontinuum/server/idwr-mesh/plas-wavefront-actor
-        :tao3k/kontinuum/server/idwr-mesh/scheme-core-schedulers)
+        :tao3k/kontinuum/runtime/decode/features/core-schedulers/schedulers)
 
 (export NativeActorFullServerConvergenceSpec.
         actor-full-server-convergence-protocol-pbt-test

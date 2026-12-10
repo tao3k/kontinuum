@@ -20,7 +20,7 @@
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/reasoning/temporal-causality/expert-trigger
-        :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront)
+        :tao3k/kontinuum/runtime/decode/features/spine-lda-wavefront/wavefront)
 
 (export AscentSpineMigrator.
         make-ascent-spine-migrator

@@ -17,7 +17,7 @@
         (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+ fnv64-mix-u64)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire
-        :tao3k/kontinuum/server/idwr-mesh/scheme-pingpong-lfu
+        :tao3k/kontinuum/runtime/emmu-kv/features/pingpong-lfu/lfu
         :tao3k/kontinuum/server/actor-protocol/idwr-inline-router)
 
 (export SparseMmapPagerEngine.

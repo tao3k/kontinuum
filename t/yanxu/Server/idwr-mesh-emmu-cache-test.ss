@@ -10,7 +10,7 @@
 ;;;    Weaver Tenant Isolation, Concurrent Multi-Client HTTP/1.1 + SSE!).
 
 (import :tao3k/kontinuum/server/idwr-mesh/mesh-gateway
-        :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-cache)
+        :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-cache/cache)
 
 (def (%alist-ref a k)
   (let ((p (assoc k a))) (if p (cdr p) (error "req73-test missing key" k))))

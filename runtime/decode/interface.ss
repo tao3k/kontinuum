@@ -49,5 +49,9 @@
               epistemic-frame-scheduler
               dense-router
               expert-planner
+              gguf-tokenizer
+              wavefront-runtime
+              spine-lda-wavefront
+              core-schedulers
               execution-residency
               device-slab))

@@ -32,7 +32,7 @@
 (import :std/encoding/json
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/server/idwr-mesh/desktop-session
-        :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
+        :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/server/delimited-control/control-plane
         :tao3k/kontinuum/server/delimited-control/incremental-reverify
         :tao3k/kontinuum/server/delimited-control/http-sse

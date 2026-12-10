@@ -24,8 +24,8 @@
         (only-in :tao3k/kontinuum/runtime/config/dynamic-config
                  dynamic-config-runtime?)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
-        :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront
+        :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
+        :tao3k/kontinuum/runtime/decode/features/spine-lda-wavefront/wavefront
         :tao3k/kontinuum/server/idwr-mesh/depth-width-wavefront
         :tao3k/kontinuum/server/idwr-mesh/scheme-model-bundle
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
@@ -33,7 +33,7 @@
         :tao3k/kontinuum/server/idwr-mesh/cegar-microslice-cbf
         :tao3k/kontinuum/runtime/emmu-kv/features/spectral-basis/basis
         :tao3k/kontinuum/server/idwr-mesh/mesh-runtime
-        :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-cache
+        :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-cache/cache
         :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-feedback
         :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-escape
         :tao3k/kontinuum/server/idwr-mesh/mesh-wormhole-attractor

@@ -37,4 +37,6 @@
               bitplane-pager
               predictive-pager
               spectral-basis
-              tensor-abi))
+              tensor-abi
+              pingpong-lfu
+              mesh-emmu-cache))

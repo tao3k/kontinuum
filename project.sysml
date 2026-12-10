@@ -501,6 +501,30 @@ package 'Kontinuum' {
         doc /* `runtime/decode/features/expert-planner/` (`types.ss`, `planner.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(decode +expert-planner)` (`ExpertPlannerPolicyContract`, `ExpertPlannerIface`, `DecodeExpertPlannerFeatureContract`) is the sole authoritative runtime owner for AOT Scheme MoE expert wavefront planning, analytic L2-LDA variance-preserving weight alignment, and Spine AnchorFloor/Hysteresis LFU migration rings with strict `RUNTIME_IMPORTS_SERVER = 0`. Callers import directly from the runtime feature with zero server forwarding shim. */
     }
 
+    requirement <'REQ-DECODE-GGUF-TOKENIZER-SINGLE-AUTHORITY'> 'singleAuthorityDecodeGgufTokenizerContract' : 'KontinuumInvariant' {
+        doc /* `runtime/decode/features/gguf-tokenizer/` (`types.ss`, `tokenizer.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(decode +gguf-tokenizer)` (`GgufBpeTokenizer.`, `GgufTokenizerIface`, `DecodeGgufTokenizerFeatureContract`) is the sole authoritative runtime owner for pure-Scheme Gerbil-stdlib GGUF BPE tokenization backed by still-object homogeneous vectors with strict `RUNTIME_IMPORTS_SERVER = 0`. Callers import directly from the runtime feature with zero server forwarding shim. */
+    }
+
+    requirement <'REQ-DECODE-WAVEFRONT-RUNTIME-SINGLE-AUTHORITY'> 'singleAuthorityDecodeWavefrontRuntimeContract' : 'KontinuumInvariant' {
+        doc /* `runtime/decode/features/wavefront-runtime/` (`types.ss`, `runtime.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(decode +wavefront-runtime)` (`SchemeWavefrontRuntime.`, `WavefrontRuntimeIface`, `DecodeWavefrontRuntimeFeatureContract`) is the sole authoritative runtime owner for AOT Scheme MoE wavefront scheduling, multi-layer superblock fusion, double-buffered async cold lookahead, and depth-gated early-exit with strict `RUNTIME_IMPORTS_SERVER = 0`. Callers import directly from the runtime feature with zero server forwarding shim. */
+    }
+
+    requirement <'REQ-DECODE-SPINE-LDA-WAVEFRONT-SINGLE-AUTHORITY'> 'singleAuthorityDecodeSpineLdaWavefrontContract' : 'KontinuumInvariant' {
+        doc /* `runtime/decode/features/spine-lda-wavefront/` (`types.ss`, `wavefront.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(decode +spine-lda-wavefront)` (`SpineLdaWavefront.`, `SpineLdaWavefrontIface`, `DecodeSpineLdaWavefrontFeatureContract`) is the sole authoritative runtime owner for persistent hot-spine pinning, analytic L2-LDA alignment, and scatter-proof elastic wavefront execution with strict `RUNTIME_IMPORTS_SERVER = 0`. Callers import directly from the runtime feature with zero server forwarding shim. */
+    }
+
+    requirement <'REQ-DECODE-CORE-SCHEDULERS-SINGLE-AUTHORITY'> 'singleAuthorityDecodeCoreSchedulersContract' : 'KontinuumInvariant' {
+        doc /* `runtime/decode/features/core-schedulers/` (`types.ss`, `schedulers.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(decode +core-schedulers)` (`HdsBeamPolicyContract`, `CoreSchedulersIface`, `DecodeCoreSchedulersFeatureContract`) is the sole authoritative runtime owner for fiber-native hierarchical decision-tree beam search, O(1) hash Radix TTL prefix caching, and deterministic PLAS scheduling with strict `RUNTIME_IMPORTS_SERVER = 0`. Callers import directly from the runtime feature with zero server forwarding shim. */
+    }
+
+    requirement <'REQ-EMMU-KV-PINGPONG-LFU-SINGLE-AUTHORITY'> 'singleAuthorityEmmuKvPingpongLfuContract' : 'KontinuumInvariant' {
+        doc /* `runtime/emmu-kv/features/pingpong-lfu/` (`types.ss`, `lfu.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(emmu-kv +pingpong-lfu)` (`PingpongLfuIface`, `EmmuKvPingpongLfuFeatureContract`) is the sole authoritative runtime owner for bounded LFU-Zipf L1 caching and native Actor double-buffered ping-pong ring orchestration with strict `RUNTIME_IMPORTS_SERVER = 0`. Callers import directly from the runtime feature with zero server forwarding shim. */
+    }
+
+    requirement <'REQ-EMMU-KV-MESH-EMMU-CACHE-SINGLE-AUTHORITY'> 'singleAuthorityEmmuKvMeshEmmuCacheContract' : 'KontinuumInvariant' {
+        doc /* `runtime/emmu-kv/features/mesh-emmu-cache/` (`types.ss`, `cache.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(emmu-kv +mesh-emmu-cache)` (`UnifiedMeshEmmuCache.`, `MeshEmmuCacheIface`, `EmmuKvMeshEmmuCacheFeatureContract`) is the sole authoritative runtime owner for dual-plane EMMU arena management, split-Merkle session identity, O(1) virtual capability session forking, and tiered content-addressed PackStore recall/compaction with strict `RUNTIME_IMPORTS_SERVER = 0`. Callers import directly from the runtime feature with zero server forwarding shim. */
+    }
+
     part 'placements' {
         part 'rootSelection' { doc /* init.ss + config.ss + build.ss + gerbil.pkg */ }
         part 'profiles' { doc /* profiles/inference/ (Mount: Profiles) */ }

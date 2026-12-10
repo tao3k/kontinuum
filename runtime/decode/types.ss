@@ -104,6 +104,10 @@
         epistemic-slot-slab:       [Object optional: #t]
         epistemic-frame-scheduler: [Object optional: #t]
         dense-router:              [Object optional: #t]
-        expert-planner:            [Object optional: #t])
+        expert-planner:            [Object optional: #t]
+        gguf-tokenizer:            [Object optional: #t]
+        wavefront-runtime:         [Object optional: #t]
+        spine-lda-wavefront:       [Object optional: #t]
+        core-schedulers:           [Object optional: #t])
        identity: 'decode-engine/scope
        sealed: #t))

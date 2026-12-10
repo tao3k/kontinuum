@@ -101,6 +101,8 @@
         bitplane-pager:              [Object optional: #t]
         predictive-pager:            [Object optional: #t]
         spectral-basis:              [Object optional: #t]
-        tensor-abi:                  [Object optional: #t])
+        tensor-abi:                  [Object optional: #t]
+        pingpong-lfu:                [Object optional: #t]
+        mesh-emmu-cache:             [Object optional: #t])
        identity: 'emmu-kv/scope
        sealed: #t))

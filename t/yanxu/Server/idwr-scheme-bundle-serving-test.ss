@@ -25,9 +25,9 @@
 (import (only-in :clan/poo/object .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        :tao3k/kontinuum/server/idwr-mesh/scheme-core-schedulers
+        :tao3k/kontinuum/runtime/decode/features/core-schedulers/schedulers
         :tao3k/kontinuum/server/idwr-mesh/scheme-model-bundle
-        :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront
+        :tao3k/kontinuum/runtime/decode/features/spine-lda-wavefront/wavefront
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
         :tao3k/kontinuum/runtime/decode/features/dense-router/router
         :tao3k/kontinuum/server/idwr-mesh/mesh-runtime

@@ -22,7 +22,7 @@
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway
-        :tao3k/kontinuum/server/idwr-mesh/scheme-pingpong-lfu
+        :tao3k/kontinuum/runtime/emmu-kv/features/pingpong-lfu/lfu
         :tao3k/kontinuum/runtime/emmu-kv/features/predictive-pager/pager
         :tao3k/kontinuum/server/idwr-mesh/plas-serving-router)
 

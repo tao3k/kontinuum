@@ -114,7 +114,11 @@
       +epistemic-slot-slab
       +epistemic-frame-scheduler
       +dense-router
-      +expert-planner)
+      +expert-planner
+      +gguf-tokenizer
+      +wavefront-runtime
+      +spine-lda-wavefront
+      +core-schedulers)
     (emmu-kv
       +kv-planner
       +strata-residency
@@ -125,7 +129,9 @@
       +bitplane-pager
       +predictive-pager
       +spectral-basis
-      +tensor-abi)
+      +tensor-abi
+      +pingpong-lfu
+      +mesh-emmu-cache)
     (recurrent-state)
     (inference-engine
       +execution-policy)

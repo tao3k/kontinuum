@@ -28,7 +28,7 @@
         (only-in :tao3k/kontinuum/runtime/concurrency/features/event-latch/objects
                  create-event-latch
                  event-latch-wait-predicate!)
-        :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-cache
+        :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-cache/cache
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle)
 

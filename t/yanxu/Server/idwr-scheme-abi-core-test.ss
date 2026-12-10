@@ -18,7 +18,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/tensor-abi/abi
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire
         :tao3k/kontinuum/runtime/decode/features/expert-planner/planner
-        :tao3k/kontinuum/server/idwr-mesh/scheme-core-schedulers)
+        :tao3k/kontinuum/runtime/decode/features/core-schedulers/schedulers)
 
 (def +openjev-path+ ".cache/models/openjev-4b/decision_head.safetensors")
 (def +qwen-gguf+    ".cache/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf")

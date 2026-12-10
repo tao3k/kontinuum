@@ -23,7 +23,7 @@
         :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
         :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker
         :tao3k/kontinuum/server/idwr-mesh/desktop-session
-        :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
+        :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/http-plane/features/route-dispatch/types
         :tao3k/kontinuum/server/http-plane/features/route-dispatch/objects

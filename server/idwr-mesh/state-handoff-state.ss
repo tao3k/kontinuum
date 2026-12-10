@@ -36,7 +36,7 @@
 (import (only-in :clan/poo/object .@)
         :std/sync/atomic
         :std/sync/mutex-guard
-        :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-cache
+        :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-cache/cache
         :tao3k/kontinuum/server/idwr-mesh/packstore-ratelimit-audit
         :tao3k/kontinuum/server/idwr-mesh/state-handoff-codec)
 

@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Wave-7 Pure-Scheme Gerbil-Stdlib GGUF BPE Tokenizer (`REQ-IDWR-112`).
+;;; Pure-Scheme Pure-Scheme Gerbil-Stdlib GGUF BPE Tokenizer (runtime feature contract).
 ;;;   Uses Gerbil 0.19 stdlib (`:std/io` `BufferedReader`, `:std/vector/u8vector`
 ;;;   native LE readers, built-in `utf8->string`/`string->utf8`, and `make-hash-table` /
 ;;;   `make-hash-table-eqv`) while storing the bulk 248K/262K vocab & merge tables
@@ -10,12 +10,17 @@
 ;;;   so Gambit's copying GC heap never bloats (+0 MiB movable heap, ~15–22 MiB per
 ;;;   model reclaimed cleanly on close). ZERO C tokenizer FFI!
 
-(import (only-in :clan/poo/object .def .o .@ .ref)
+(import :std/interface
+        "types.ss"
+        (only-in :clan/poo/object .def .o .@ .ref)
         :tao3k/kontinuum/std/ops/byte-codec-ops
         :tao3k/kontinuum/std/ops/binary-cursor-ops
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor)
 
 (export
+  (import: "types.ss")
+  make-gguf-tokenizer-iface
+
   GgufBpeTokenizer.
   open-gguf-bpe-tokenizer
   gguf-tok-vocab-size
@@ -41,7 +46,7 @@
   vocab-size:  0
   eos-id:      -1)
 
-;; Single-source delegation to `Std.Ops` (`std/ops/byte-codec-ops.ss`, ADR-0204)
+;; Single-source delegation to `Std.Ops` (`std/ops/byte-codec-ops.ss`)
 (def *byte->utf8* *gpt2-byte->utf8*)
 (def (vocab-put! ht raw offs lens id off len)
   (still-vocab-put! ht +vocab-ht-mask+ raw offs lens id off len #t))
@@ -404,3 +409,35 @@
             (and (unbox (.@ tok tok-box)) #t))
       (set-box! (.@ tok tok-box) #f)
       (release-gguf-bpe-tables! (.@ tok source-path)))))
+
+;; Canonical `:std/interface` adapter for `(decode +gguf-tokenizer)`.
+(defstruct gguf-tokenizer-adapter () final: #t)
+
+(defmethod {open-tokenizer gguf-tokenizer-adapter}
+  (lambda (_self path) (open-gguf-bpe-tokenizer path)))
+
+(defmethod {vocab-size gguf-tokenizer-adapter}
+  (lambda (_self tok) (gguf-tok-vocab-size tok)))
+
+(defmethod {eos-id gguf-tokenizer-adapter}
+  (lambda (_self tok) (gguf-tok-eos-id tok)))
+
+(defmethod {encode-into! gguf-tokenizer-adapter}
+  (lambda (_self tok text out-s32 max-ids)
+    (gguf-tok-encode-into! tok text out-s32 max-ids)))
+
+(defmethod {encode gguf-tokenizer-adapter}
+  (lambda (_self tok text max-ids)
+    (gguf-tok-encode tok text max-ids)))
+
+(defmethod {decode-piece gguf-tokenizer-adapter}
+  (lambda (_self tok tid) (gguf-tok-decode-piece tok tid)))
+
+(defmethod {close! gguf-tokenizer-adapter}
+  (lambda (_self tok) (gguf-tok-close! tok)))
+
+(defmethod {cache-stats gguf-tokenizer-adapter}
+  (lambda (_self) (gguf-tok-cache-stats)))
+
+(def (make-gguf-tokenizer-iface)
+  (GgufTokenizerIface (make-gguf-tokenizer-adapter)))

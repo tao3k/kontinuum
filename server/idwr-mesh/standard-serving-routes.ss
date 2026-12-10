@@ -16,7 +16,7 @@
 
 (import (only-in :clan/poo/object .@)
         :std/sync/mutex-guard
-        :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-cache
+        :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-cache/cache
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/universal-spectral-basis
         :tao3k/kontinuum/server/idwr-mesh/packstore-restart-recovery

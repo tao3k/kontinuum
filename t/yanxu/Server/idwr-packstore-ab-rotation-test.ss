@@ -9,7 +9,7 @@
 ;;; (`REQ-IDWR-86`, 245-Mutant CBMC Z3 / 33rd Verified IDWR SysML v2 Package!).
 
 (import (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-cache
+        :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-cache/cache
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         (only-in :tao3k/kontinuum/server/idwr-mesh/idwr-mesh-serve parse-idwr-mesh-serve-args)

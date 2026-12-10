@@ -22,7 +22,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/sidecar-capabilities
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
-        :tao3k/kontinuum/server/idwr-mesh/scheme-wavefront-runtime)
+        :tao3k/kontinuum/runtime/decode/features/wavefront-runtime/runtime)
 
 (.def (CegarMicrosliceCbf. self)
   engine-id: 'cegar-microslice-cbf

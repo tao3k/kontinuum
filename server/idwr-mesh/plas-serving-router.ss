@@ -40,11 +40,11 @@
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
+        :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/server/idwr-mesh/sidecar-capabilities
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/runtime/decode/features/expert-planner/planner
-        :tao3k/kontinuum/server/idwr-mesh/scheme-wavefront-runtime
+        :tao3k/kontinuum/runtime/decode/features/wavefront-runtime/runtime
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
         :tao3k/kontinuum/server/idwr-mesh/plas-epistemic-wavefront
         :tao3k/kontinuum/server/idwr-mesh/plas-stream-decode

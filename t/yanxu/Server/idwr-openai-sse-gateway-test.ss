@@ -13,7 +13,7 @@
 ;;;     5. `POST /v1/park` -> 0 big MoEs (`~275 MiB` RSS), clean shutdown (`worker_exit=0`).
 
 (import (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
+        :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/server/idwr-mesh/desktop-session
         :tao3k/kontinuum/server/delimited-control/control-plane
         :tao3k/kontinuum/server/delimited-control/http-sse)

@@ -13,8 +13,8 @@
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/decode/features/expert-planner/planner
-        :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront
-        :tao3k/kontinuum/server/idwr-mesh/scheme-wavefront-runtime)
+        :tao3k/kontinuum/runtime/decode/features/spine-lda-wavefront/wavefront
+        :tao3k/kontinuum/runtime/decode/features/wavefront-runtime/runtime)
 
 (export
   idwr-elastic-wavefront-admitted?

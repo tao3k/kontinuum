@@ -4,16 +4,21 @@
 ;;;
 ;;; Feature Namespace: Scheme-Foundation Bounded LFU-Zipf L1 Cache +
 ;;; Gerbil Actor Double-Buffered Metal `bytesNoCopy` Ping-Pong Ring
-;;; (`server/idwr-mesh/scheme-pingpong-lfu.ss`, `REQ-IDWR-20` -> `REQ-IDWR-107`).
+;;; (`runtime feature module`, runtime feature contract).
 ;;;   Architecture: `csrc/core/idwr_expert_ring_lfu.c` (402L) has been physically
 ;;;   deleted! 100% of LFU frequency/LRU-tick eviction, cap enforcement, regime
 ;;;   prewarming, and Ping-Pong producer/consumer Actor orchestration run natively
 ;;;   on the Scheme foundation (zero AOT prerequisite), invoking C strictly as a
 ;;;   stateless atomic `MTLBuffer(bytesNoCopy)` / `F_NOCACHE` sidecar (`idwr_os_sidecar.c`).
 
-(export scheme-pingpong-lfu-bench!)
+(export
+  (import: "types.ss")
+  make-pingpong-lfu-iface
+ scheme-pingpong-lfu-bench!)
 
-(import :gerbil/runtime/thread
+(import :std/interface
+        "types.ss"
+        :gerbil/runtime/thread
         :std/actor
         :std/actor/state
         :std/sync/completion
@@ -242,3 +247,17 @@
           (hash-clear! l1-tab)
           (idwr-os-nocopy-pair-close! pair)
           (##gc))))))
+
+;; Canonical `:std/interface` adapter for `(emmu-kv +pingpong-lfu)`.
+(defstruct pingpong-lfu-adapter () final: #t)
+
+(defmethod {bench! pingpong-lfu-adapter}
+  (lambda (_self exp-pg regime-sym eids n-layers l1-cap-mb sim-compute-us prewarm-regime?)
+    (scheme-pingpong-lfu-bench! exp-pg regime-sym eids
+                                n-layers: n-layers
+                                l1-cap-mb: l1-cap-mb
+                                sim-compute-us: sim-compute-us
+                                prewarm-regime?: prewarm-regime?)))
+
+(def (make-pingpong-lfu-iface)
+  (PingpongLfuIface (make-pingpong-lfu-adapter)))

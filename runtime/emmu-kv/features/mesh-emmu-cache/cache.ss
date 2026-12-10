@@ -3,21 +3,24 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Feature Namespace: Native EMMU Cache Engine for Production 8D Dual-Model
-;;; (`42.66 GiB`) Serving Gateway (`server/idwr-mesh/mesh-emmu-cache.ss`,
-;;; `REQ-IDWR-73`, 206-Mutant Milestone!).
+;;; (`42.66 GiB`) Serving Gateway (`runtime feature module`,
+;;; runtime feature contract, 206-Mutant Milestone!).
 ;;;   Pure Native Kontinuum Epistemic MMU Cache (`emmu_cache_native_only == 1`):
 ;;;     - 128B-disjoint Dual-Plane EMMU Arena (Plane A P-core Seqlock Read +
 ;;;       Plane B E-core Control, Shadow Pricing, DRed & Thermodynamic Phase)
 ;;;     - FIPS 180-4 SHA-256 Split-Merkle `H_spine[32]` session identity
 ;;;     - ARM64 NEON 128-bit Ghost-Resonance Scanner over Plane A
 ;;;     - SRFI-226 16-byte Virtual Capability O(1) Session Fork (0 GPU ptrs)
-;;;     - Tier-3 Single-mmap Content-Addressed PackStore (Phase-4 Symbolic
+;;;     - Tier-3 Single-mmap Content-Addressed PackStore (Tiered Symbolic
 ;;;       Escape Park, tenant-scoped blob dedup, 0-syscall deterministic recall,
 ;;;       DRed tombstone retraction & crash-atomic generational compaction)
 ;;;     - Online Session-Context `V_24` Spectral Basis rebuilt directly from
 ;;;       EMMU Cache spectral heads (`0` disk GGUF reads!).
 
-(export UnifiedMeshEmmuCache.
+(export
+  (import: "types.ss")
+  make-mesh-emmu-cache-iface
+ UnifiedMeshEmmuCache.
         open-mesh-emmu-cache!
         close-mesh-emmu-cache!
         emmu-cache-publish-turn!
@@ -35,7 +38,9 @@
         emmu-cache-telemetry-alist
         mesh-emmu-cache-contract-admitted?)
 
-(import :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
+(import :std/interface
+        "types.ss"
+        :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
         (only-in :clan/poo/object .def .o .@)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode-prefix)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops ascii-string->u8 f32vector-copy u8vector-copy)
@@ -220,7 +225,7 @@
       (arena-used-bytes  . ,(u64vector-ref ps 8))
       (total-file-bytes  . ,(u64vector-ref ps 9)))))
 
-;; Rehydrate a parked Phase-4 Symbolic EMMU Cache entry from durable metadata
+;; Rehydrate a parked Tiered Symbolic EMMU Cache entry from durable metadata
 ;; backed by an existing reopened Tier-3 Single-mmap `.kpack` file (`0` RAM
 ;; `V_24` banks allocated, `0` disk GGUF reads!).
 (def (emmu-cache-rehydrate-symbolic-entry! ec session-id tenant-domain model-id hdim hsp32 parent-sp ghost16)
@@ -383,7 +388,7 @@
               (parent-cap-gen . ,(u32vector-ref cap3 1))
               (h-spine-hex . ,(%u8->hex chsp 8))))))))))
 
-;; Verified Phase-4 Symbolic Escape: Park session heads into Tier-3 Single-mmap PackStore
+;; Verified Tiered Symbolic Escape: Park session heads into Tier-3 Single-mmap PackStore
 ;; (content-addressed tenant-scoped dedup + CRC32C) and free live in-RAM spectral bank!
 (def (emmu-cache-park-session! ec session-id tenant-domain)
   (let* ((arena (unbox (.@ ec arena-box)))
@@ -607,3 +612,77 @@
                       dedup-hits restore-syscalls compacts pack-gen retracted-after tenant-rejects
                       conc-clients distinct-models reloads aux-ram peak-phys peak-mtl darwin-hr)))
     (= (c-kont-idwr-unified-8d-emmu-cache-admitted v) 1)))
+
+;; Canonical `:std/interface` adapter for `(emmu-kv +mesh-emmu-cache)`.
+(defstruct mesh-emmu-cache-adapter () final: #t)
+
+(defmethod {open-cache! mesh-emmu-cache-adapter}
+  (lambda (_self pack-path arena-cap pack-bytes fresh?)
+    (open-mesh-emmu-cache! pack-path
+                           arena-cap: arena-cap
+                           pack-bytes: pack-bytes
+                           fresh?: fresh?)))
+
+(defmethod {close-cache! mesh-emmu-cache-adapter}
+  (lambda (_self ec) (close-mesh-emmu-cache! ec)))
+
+(defmethod {publish-turn! mesh-emmu-cache-adapter}
+  (lambda (_self ec session-id tenant-domain model-id wemb wave hdim prompt-text)
+    (emmu-cache-publish-turn! ec session-id tenant-domain model-id wemb wave hdim prompt-text)))
+
+(defmethod {fork-session! mesh-emmu-cache-adapter}
+  (lambda (_self ec parent-sid child-sid tenant-domain)
+    (emmu-cache-fork-session! ec parent-sid child-sid tenant-domain)))
+
+(defmethod {park-session! mesh-emmu-cache-adapter}
+  (lambda (_self ec session-id tenant-domain)
+    (emmu-cache-park-session! ec session-id tenant-domain)))
+
+(defmethod {recall-session! mesh-emmu-cache-adapter}
+  (lambda (_self ec session-id tenant-domain)
+    (emmu-cache-recall-session! ec session-id tenant-domain)))
+
+(defmethod {compact-session! mesh-emmu-cache-adapter}
+  (lambda (_self ec retract-sid tenant-domain)
+    (emmu-cache-compact-session! ec retract-sid tenant-domain)))
+
+(defmethod {retract-session-only! mesh-emmu-cache-adapter}
+  (lambda (_self ec retract-sid tenant-domain)
+    (emmu-cache-retract-session-only! ec retract-sid tenant-domain)))
+
+(defmethod {compact-pack-now! mesh-emmu-cache-adapter}
+  (lambda (_self ec) (emmu-cache-compact-pack-now! ec)))
+
+(defmethod {rehydrate-symbolic-entry! mesh-emmu-cache-adapter}
+  (lambda (_self ec session-id tenant-domain model-id hdim hsp32 parent-sp ghost16)
+    (emmu-cache-rehydrate-symbolic-entry!
+      ec session-id tenant-domain model-id hdim hsp32 parent-sp ghost16)))
+
+(defmethod {pack-stats-alist mesh-emmu-cache-adapter}
+  (lambda (_self ec) (emmu-cache-pack-stats-alist ec)))
+
+(defmethod {get-session mesh-emmu-cache-adapter}
+  (lambda (_self ec session-id) (emmu-cache-get-session ec session-id)))
+
+(defmethod {next-dred-epoch! mesh-emmu-cache-adapter}
+  (lambda (_self ec) (emmu-cache-next-dred-epoch! ec)))
+
+(defmethod {record-tenant-reject! mesh-emmu-cache-adapter}
+  (lambda (_self ec) (emmu-cache-record-tenant-reject! ec)))
+
+(defmethod {telemetry-alist mesh-emmu-cache-adapter}
+  (lambda (_self ec) (emmu-cache-telemetry-alist ec)))
+
+(defmethod {contract-admitted? mesh-emmu-cache-adapter}
+  (lambda (_self native-only planes-disj publishes ghost-hits forks parks recalls
+                 dedup-hits restore-syscalls compacts pack-gen retracted-after
+                 tenant-rejects conc-clients distinct-models reloads aux-ram
+                 peak-phys peak-mtl darwin-hr)
+    (mesh-emmu-cache-contract-admitted?
+      native-only planes-disj publishes ghost-hits forks parks recalls
+      dedup-hits restore-syscalls compacts pack-gen retracted-after
+      tenant-rejects conc-clients distinct-models reloads aux-ram
+      peak-phys peak-mtl darwin-hr)))
+
+(def (make-mesh-emmu-cache-iface)
+  (MeshEmmuCacheIface (make-mesh-emmu-cache-adapter)))

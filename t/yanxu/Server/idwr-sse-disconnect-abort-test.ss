@@ -14,7 +14,7 @@
 ;;;      `server_healthy_after_disconnect == 1`, `max_active_big == 1`, `Coordinator = 0 MB GPU`!
 
 (import (only-in :clan/poo/object .@)
-        :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
+        :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/server/idwr-mesh/desktop-session
         :tao3k/kontinuum/server/delimited-control/control-plane
         :tao3k/kontinuum/server/delimited-control/http-sse)

@@ -37,13 +37,13 @@
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
+        :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire
         :tao3k/kontinuum/runtime/decode/features/expert-planner/planner
-        :tao3k/kontinuum/server/idwr-mesh/scheme-core-schedulers
+        :tao3k/kontinuum/runtime/decode/features/core-schedulers/schedulers
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
         :tao3k/kontinuum/runtime/decode/features/dense-router/router
-        :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront
+        :tao3k/kontinuum/runtime/decode/features/spine-lda-wavefront/wavefront
         :tao3k/kontinuum/server/idwr-mesh/depth-width-wavefront)
 
 ;; Strong-Typed POO `Record` Contracts (100% `json-proto` roundtrip capable).

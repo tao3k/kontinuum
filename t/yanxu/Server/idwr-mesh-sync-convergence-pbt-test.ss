@@ -21,7 +21,7 @@
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
         (only-in :tao3k/kontinuum/server/idwr-mesh/objects formal-requirements)
-        :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
+        :tao3k/kontinuum/runtime/decode/features/gguf-tokenizer/tokenizer
         :tao3k/kontinuum/server/idwr-mesh/ascent-cluster-governance
         :tao3k/kontinuum/server/idwr-mesh/ascent-traffic-governance
         :tao3k/kontinuum/server/idwr-mesh/ascent-tenant-health-governance

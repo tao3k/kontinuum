@@ -2,9 +2,9 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; REQ-IDWR-102 Wave 1.3 + Wave 3: Fiber-Native Scheme Hierarchical Decision-Tree
+;;; runtime feature contract Pure-Scheme + Pure-Scheme: Fiber-Native Scheme Hierarchical Decision-Tree
 ;;; Beam Scheduler, O(1)-Hash Radix TTL Prefix Cache & AOT Autellix PLAS Scheduler
-;;; (`server/idwr-mesh/scheme-core-schedulers.ss`).
+;;; (`runtime feature module`).
 ;;;
 ;;; Moves control-plane scheduling & millisecond tree-search loops OUT of C
 ;;; (`idwr_emmu_hds.c` and `scheduler.c`) into AOT Gambit-C Scheme:
@@ -19,11 +19,16 @@
 ;;;      bit-exact parity against `kont_plas_step_arrays`, lifting the benchmark
 ;;;      simulator out of production C `scheduler.c`.
 
-(import :std/sync/nursery
+(import :std/interface
+        "types.ss"
+        :std/sync/nursery
         (only-in :clan/poo/object .o .ref .+)
         :tao3k/kontinuum/profiles/inference/json-proto-codec)
 
-(export HdsBeamPolicyContract
+(export
+  (import: "types.ss")
+  make-core-schedulers-iface
+ HdsBeamPolicyContract
         +default-hds-beam-policy+
         make-hds-node
         hds-node?
@@ -43,7 +48,7 @@
         scheme-plas-bench-vs-fifo-x100)
 
 ;; ============================================================================
-;; 1. Wave 1.3: Fiber-Native Scheme Hierarchical Decision-Tree Beam Scheduler
+;; 1. Pure-Scheme: Fiber-Native Scheme Hierarchical Decision-Tree Beam Scheduler
 ;; ============================================================================
 
 (def HdsBeamPolicyContract
@@ -167,7 +172,7 @@
           (lp pruned (fx+ depth 1) (fx+ expanded bw) (fx+ beam2-cnt b2-inc))))))))
 
 ;; ============================================================================
-;; 2. Wave 3a: O(1)-Hash Scheme Radix Prefix Cache with Continuum TTL Guard
+;; 2. O(1)-Hash Scheme Radix Prefix Cache with Continuum TTL Guard
 ;; ============================================================================
 
 (defstruct radix-entry (hash block-id last-ms ttl-expire-ms) final: #t)
@@ -202,7 +207,7 @@
         (radix-entry-block-id e))
       -1)))
 
-;; Continuum saturating u64 tool-aware TTL guard (mirrors ADR-0045 CBMC #14 fix).
+;; Continuum saturating u64 tool-aware TTL guard (mirrors CBMC #14 fix).
 (def +u64-max+ #xffffffffffffffff)
 
 (def (scheme-radix-pin-ttl! (rc : radix-cache) (prefix-hash : :integer)
@@ -364,3 +369,49 @@
     (let ((p95-fifo (%run-plas-sim-p95 n-monoliths n-short budget #f))
           (p95-plas (%run-plas-sim-p95 n-monoliths n-short budget #t)))
       (quotient (* p95-fifo 100) p95-plas))))
+
+;; Canonical `:std/interface` adapter for `(decode +core-schedulers)`.
+(defstruct core-schedulers-adapter () final: #t)
+
+(defmethod {hds-decide-hier core-schedulers-adapter}
+  (lambda (_self root score-fn policy)
+    (scheme-hds-decide-hier root score-fn policy)))
+
+(defmethod {make-radix-cache core-schedulers-adapter}
+  (lambda (_self capacity) (make-scheme-radix-cache capacity)))
+
+(defmethod {radix-insert! core-schedulers-adapter}
+  (lambda (_self rc prefix-hash block-id now-ms)
+    (scheme-radix-insert! rc prefix-hash block-id now-ms)))
+
+(defmethod {radix-lookup! core-schedulers-adapter}
+  (lambda (_self rc prefix-hash now-ms)
+    (scheme-radix-lookup! rc prefix-hash now-ms)))
+
+(defmethod {radix-pin-ttl! core-schedulers-adapter}
+  (lambda (_self rc prefix-hash now-ms ttl-ms)
+    (scheme-radix-pin-ttl! rc prefix-hash now-ms ttl-ms)))
+
+(defmethod {radix-release! core-schedulers-adapter}
+  (lambda (_self rc prefix-hash)
+    (scheme-radix-release! rc prefix-hash)))
+
+(defmethod {radix-evict-lru! core-schedulers-adapter}
+  (lambda (_self rc now-ms max-evict)
+    (scheme-radix-evict-lru! rc now-ms max-evict)))
+
+(defmethod {radix-live-entries core-schedulers-adapter}
+  (lambda (_self rc) (scheme-radix-live-entries rc)))
+
+(defmethod {plas-step-arrays! core-schedulers-adapter}
+  (lambda (_self n-progs active prog-id attained remaining arrival
+                 token-budget use-plas? out-picked)
+    (scheme-plas-step-arrays! n-progs active prog-id attained remaining arrival
+                              token-budget use-plas? out-picked)))
+
+(defmethod {plas-bench-vs-fifo-x100 core-schedulers-adapter}
+  (lambda (_self n-monoliths n-short budget)
+    (scheme-plas-bench-vs-fifo-x100 n-monoliths n-short budget)))
+
+(def (make-core-schedulers-iface)
+  (CoreSchedulersIface (make-core-schedulers-adapter)))

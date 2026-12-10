@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Feature Namespace: 100% AOT-Compiled Scheme MoE Wavefront Scheduler Runtime
-;;; (`server/idwr-mesh/scheme-wavefront-runtime.ss`, `REQ-IDWR-105`).
+;;; (`runtime feature module`, runtime feature contract).
 ;;;
 ;;; Owns ALL Wavefront control flow in AOT Gambit-C Scheme:
 ;;;   - Multi-layer reuse-first cold-tail planning + Analytic L2-LDA (`scheme-expert-planner`)
@@ -14,10 +14,15 @@
 ;;;
 ;;; C is strictly a razor-thin single-CommandBuffer Metal 3 AMX + mmap hardware actuator!
 
-(export SchemeWavefrontRuntime.
+(export
+  (import: "types.ss")
+  make-wavefront-runtime-iface
+ SchemeWavefrontRuntime.
         scheme-run-wavefront-range!)
 
-(import (only-in :clan/poo/object .def .o .@)
+(import :std/interface
+        "types.ss"
+        (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/decode/features/expert-planner/planner)
 
@@ -261,3 +266,18 @@
                 (final-layer-idx        . ,final-l)
                 (final-parity           . ,parity)
                 (nan-inf                . ,nan-inf)))))))))
+
+;; Canonical `:std/interface` adapter for `(decode +wavefront-runtime)`.
+(defstruct wavefront-runtime-adapter () final: #t)
+
+(defmethod {run-range! wavefront-runtime-adapter}
+  (lambda (_self sw eids-u32 wts-f32 k-max k-min tau-milli max-cold align-mode)
+    (scheme-run-wavefront-range! sw eids-u32 wts-f32
+                                 k-max: k-max
+                                 k-min: k-min
+                                 tau-milli: tau-milli
+                                 max-cold: max-cold
+                                 align-mode: align-mode)))
+
+(def (make-wavefront-runtime-iface)
+  (WavefrontRuntimeIface (make-wavefront-runtime-adapter)))
