@@ -33,7 +33,9 @@ typedef struct kont_gpu_device kont_gpu_device_t;
 kont_gpu_device_t *kont_gpu_dev_create(void);
 void               kont_gpu_dev_close(kont_gpu_device_t *dev);
 
-/* storage_kind: 0 = host-visible shared (UMA), 1 = device-private. */
+/* storage_kind: 0 = host-visible shared (UMA), 1 = device-private.
+ * When `n_bytes == 0`, acts as epoch-quiesced buffer reclaim sentinel where
+ * `storage_kind` carries the `buf_id` to retire (returns 0 on success, -1 invalid). */
 int32_t  kont_gpu_dev_alloc_buf(kont_gpu_device_t *dev, uint64_t n_bytes, uint32_t storage_kind);
 
 /* Bind `[byte_off, byte_off + byte_len)` inside `file_path` as a zero-copy GPU

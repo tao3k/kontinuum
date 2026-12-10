@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
  *
  * Sole Zero-Graph Blind Metal 3 Device & Dispatch-Tape Actuator
- * (`metal_device_actuator.m`, ADR-0207).
+ * (`metal_device_actuator.m`, ADR-0207, REQ-DELC-58).
  *
  * Architectural Boundary Contract (`policy_bits == 0`):
  *   - ZERO GGUF/Safetensors parsing, ZERO computation-graph concepts, ZERO ML
@@ -10,6 +10,14 @@
  *     sampling or OS telemetry/SHM logic!
  *   - Executes ONLY raw UMA buffers, zero-copy file-range weight bindings,
  *     Scheme-provided shader libraries/PSOs, and packed 256-byte POD tapes.
+ *
+ * Formally Verified Lifecycle Guarantees (`DeviceActuatorLifecycleSafety.lean`,
+ * `device_actuator_lifecycle_spec.qnt`):
+ *   - Dynamically growable tables (ARC-safe move, zero static 16/64/512/2048/4096 caps)
+ *   - Epoch-quiesced buffer reclaim via `n_bytes == 0` sentinel (zero in-flight UAF/ABA)
+ *   - Exact deduplication for `bind_file_range` and `resolve_pso`
+ *   - Fail-closed handle resolution (only explicit `KONT_GPU_BUF_DUMMY` maps to `dummy_buf`)
+ *   - Internal `pthread_rwlock_t` structural safety (never held across shader compile/GPU wait)
  */
 #if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
 
@@ -17,6 +25,7 @@
 #import <Metal/Metal.h>
 #include "kont_gpu_device.h"
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,11 +33,17 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define KONT_DEV_MAX_MMAPS    16u
-#define KONT_DEV_MAX_CHUNKS   64u
-#define KONT_DEV_MAX_BUFS     2048u
-#define KONT_DEV_MAX_WEIGHTS  4096u
-#define KONT_DEV_MAX_TICKETS  16u
+#define KONT_INIT_MMAP_CAP    16u
+#define KONT_INIT_CHUNK_CAP   64u
+#define KONT_INIT_BUF_CAP     256u
+#define KONT_INIT_WEIGHT_CAP  512u
+#define KONT_INIT_PSO_CAP     128u
+#define KONT_INIT_TICKET_CAP  32u
+#define KONT_MAX_TICKET_CAP   256u
+
+#define KONT_SLOT_FREE        0u
+#define KONT_SLOT_LIVE        1u
+#define KONT_SLOT_QUARANTINED 2u
 
 typedef struct {
     char     *path;
@@ -44,37 +59,226 @@ typedef struct {
     uint64_t n_bytes;
 } kont_gpu_wref_t;
 
+typedef struct {
+    uint32_t lib_slot;
+    uint32_t lib_gen;
+    int32_t  has_c0;
+    uint32_t c0;
+    int32_t  has_c1;
+    uint32_t c1;
+    char    *fn_name;
+} kont_gpu_pso_key_t;
+
 struct kont_gpu_device {
-    id<MTLDevice>                        dev;
-    id<MTLCommandQueue>                  queue;
-    id<MTLBuffer>                        dummy_buf;
+    pthread_rwlock_t                      lock;
+    id<MTLDevice>                         dev;
+    id<MTLCommandQueue>                   queue;
+    id<MTLBuffer>                         dummy_buf;
 
-    kont_gpu_mmap_reg_t                  mmaps[KONT_DEV_MAX_MMAPS];
-    uint32_t                             n_mmaps;
-    id<MTLBuffer> __strong               mmap_chunks[KONT_DEV_MAX_CHUNKS];
-    uint64_t                             chunk_starts[KONT_DEV_MAX_CHUNKS];
-    uint64_t                             chunk_lens[KONT_DEV_MAX_CHUNKS];
-    uint32_t                             n_chunks;
+    kont_gpu_mmap_reg_t                  *mmaps;
+    uint32_t                              n_mmaps;
+    uint32_t                              cap_mmaps;
 
-    id<MTLBuffer> __strong               bufs[KONT_DEV_MAX_BUFS];
-    uint32_t                             n_bufs;
+    id<MTLBuffer> __strong               *mmap_chunks;
+    uint64_t                             *chunk_starts;
+    uint64_t                             *chunk_lens;
+    uint32_t                              n_chunks;
+    uint32_t                              cap_chunks;
 
-    kont_gpu_wref_t                      weights[KONT_DEV_MAX_WEIGHTS];
-    uint32_t                             n_weights;
+    id<MTLBuffer> __strong               *bufs;
+    uint8_t                              *buf_states;
+    uint64_t                             *buf_retire_epoch;
+    uint32_t                              n_bufs;
+    uint32_t                              cap_bufs;
 
-    id<MTLLibrary> __strong              libs[KONT_GPU_MAX_LIB_SLOTS];
-    id<MTLComputePipelineState> __strong dyn_psos[KONT_GPU_MAX_DYN_PSOS];
-    uint32_t                             n_dyn_psos;
+    kont_gpu_wref_t                      *weights;
+    uint32_t                              n_weights;
+    uint32_t                              cap_weights;
 
-    id<MTLCommandBuffer> __strong        ticket_cbs[KONT_DEV_MAX_TICKETS];
-    uint32_t                             ticket_active[KONT_DEV_MAX_TICKETS];
-    uint32_t                             ticket_next;
+    id<MTLLibrary> __strong               libs[KONT_GPU_MAX_LIB_SLOTS];
+    uint32_t                              lib_gens[KONT_GPU_MAX_LIB_SLOTS];
+
+    id<MTLComputePipelineState> __strong *dyn_psos;
+    kont_gpu_pso_key_t                   *pso_keys;
+    uint32_t                              n_dyn_psos;
+    uint32_t                              cap_dyn_psos;
+
+    id<MTLCommandBuffer> __strong        *ticket_cbs;
+    uint8_t                              *ticket_active;
+    uint64_t                             *ticket_epochs;
+    uint32_t                              cap_tickets;
+    uint32_t                              ticket_next;
+    uint32_t                              n_active_tickets;
+
+    uint64_t                              submit_epoch;
+    uint64_t                              completed_epoch;
 };
 
-static int dev_map_zc_chunks(id<MTLDevice> dev, void *mmap_base, uint64_t mlen,
-                             uint32_t max_chunks, uint64_t *chunk_start, uint64_t *chunk_len,
-                             id<MTLBuffer> __strong *chunks, uint32_t *out_n) {
-    uint64_t max_buf = (uint64_t)[dev maxBufferLength];
+/* -------------------------------------------------------------------------
+ * ARC-Safe Dynamic Growth Helpers (NEVER call `realloc` on `__strong` arrays!)
+ * ------------------------------------------------------------------------- */
+
+static int dev_grow_mmaps_locked(kont_gpu_device_t *d, uint32_t need) {
+    if (need <= d->cap_mmaps) return 1;
+    uint32_t nc = (d->cap_mmaps == 0u) ? KONT_INIT_MMAP_CAP : d->cap_mmaps;
+    while (nc < need) nc *= 2u;
+    kont_gpu_mmap_reg_t *arr = (kont_gpu_mmap_reg_t *)calloc(nc, sizeof(*arr));
+    if (!arr) return 0;
+    if (d->mmaps && d->n_mmaps > 0u) {
+        memcpy(arr, d->mmaps, d->n_mmaps * sizeof(*arr));
+    }
+    free(d->mmaps);
+    d->mmaps = arr;
+    d->cap_mmaps = nc;
+    return 1;
+}
+
+static int dev_grow_chunks_locked(kont_gpu_device_t *d, uint32_t need) {
+    if (need <= d->cap_chunks) return 1;
+    uint32_t nc = (d->cap_chunks == 0u) ? KONT_INIT_CHUNK_CAP : d->cap_chunks;
+    while (nc < need) nc *= 2u;
+    id<MTLBuffer> __strong *n_chunks = (id<MTLBuffer> __strong *)calloc(nc, sizeof(*n_chunks));
+    uint64_t *n_starts = (uint64_t *)calloc(nc, sizeof(*n_starts));
+    uint64_t *n_lens   = (uint64_t *)calloc(nc, sizeof(*n_lens));
+    if (!n_chunks || !n_starts || !n_lens) {
+        free(n_chunks); free(n_starts); free(n_lens);
+        return 0;
+    }
+    for (uint32_t i = 0u; i < d->n_chunks; ++i) {
+        n_chunks[i] = d->mmap_chunks[i];
+        d->mmap_chunks[i] = nil;
+        n_starts[i] = d->chunk_starts[i];
+        n_lens[i]   = d->chunk_lens[i];
+    }
+    free(d->mmap_chunks); free(d->chunk_starts); free(d->chunk_lens);
+    d->mmap_chunks  = n_chunks;
+    d->chunk_starts = n_starts;
+    d->chunk_lens   = n_lens;
+    d->cap_chunks   = nc;
+    return 1;
+}
+
+static int dev_grow_bufs_locked(kont_gpu_device_t *d, uint32_t need) {
+    if (need <= d->cap_bufs) return 1;
+    uint32_t nc = (d->cap_bufs == 0u) ? KONT_INIT_BUF_CAP : d->cap_bufs;
+    while (nc < need) nc *= 2u;
+    if (nc > KONT_GPU_BUF_DUMMY) return 0;
+    id<MTLBuffer> __strong *n_bufs = (id<MTLBuffer> __strong *)calloc(nc, sizeof(*n_bufs));
+    uint8_t  *n_states = (uint8_t *)calloc(nc, sizeof(*n_states));
+    uint64_t *n_epochs = (uint64_t *)calloc(nc, sizeof(*n_epochs));
+    if (!n_bufs || !n_states || !n_epochs) {
+        free(n_bufs); free(n_states); free(n_epochs);
+        return 0;
+    }
+    for (uint32_t i = 0u; i < d->n_bufs; ++i) {
+        n_bufs[i] = d->bufs[i];
+        d->bufs[i] = nil;
+        n_states[i] = d->buf_states[i];
+        n_epochs[i] = d->buf_retire_epoch[i];
+    }
+    free(d->bufs); free(d->buf_states); free(d->buf_retire_epoch);
+    d->bufs             = n_bufs;
+    d->buf_states       = n_states;
+    d->buf_retire_epoch = n_epochs;
+    d->cap_bufs         = nc;
+    return 1;
+}
+
+static int dev_grow_weights_locked(kont_gpu_device_t *d, uint32_t need) {
+    if (need <= d->cap_weights) return 1;
+    uint32_t nc = (d->cap_weights == 0u) ? KONT_INIT_WEIGHT_CAP : d->cap_weights;
+    while (nc < need) nc *= 2u;
+    if (nc > KONT_GPU_BUF_DUMMY) return 0;
+    kont_gpu_wref_t *arr = (kont_gpu_wref_t *)calloc(nc, sizeof(*arr));
+    if (!arr) return 0;
+    if (d->weights && d->n_weights > 0u) {
+        memcpy(arr, d->weights, d->n_weights * sizeof(*arr));
+    }
+    free(d->weights);
+    d->weights = arr;
+    d->cap_weights = nc;
+    return 1;
+}
+
+static int dev_grow_psos_locked(kont_gpu_device_t *d, uint32_t need) {
+    if (need <= d->cap_dyn_psos) return 1;
+    uint32_t nc = (d->cap_dyn_psos == 0u) ? KONT_INIT_PSO_CAP : d->cap_dyn_psos;
+    while (nc < need) nc *= 2u;
+    id<MTLComputePipelineState> __strong *n_psos =
+        (id<MTLComputePipelineState> __strong *)calloc(nc, sizeof(*n_psos));
+    kont_gpu_pso_key_t *n_keys = (kont_gpu_pso_key_t *)calloc(nc, sizeof(*n_keys));
+    if (!n_psos || !n_keys) {
+        free(n_psos); free(n_keys);
+        return 0;
+    }
+    for (uint32_t i = 0u; i < d->n_dyn_psos; ++i) {
+        n_psos[i] = d->dyn_psos[i];
+        d->dyn_psos[i] = nil;
+        n_keys[i] = d->pso_keys[i];
+    }
+    free(d->dyn_psos); free(d->pso_keys);
+    d->dyn_psos     = n_psos;
+    d->pso_keys     = n_keys;
+    d->cap_dyn_psos = nc;
+    return 1;
+}
+
+static int dev_grow_tickets_locked(kont_gpu_device_t *d, uint32_t need) {
+    if (need <= d->cap_tickets) return 1;
+    uint32_t nc = (d->cap_tickets == 0u) ? KONT_INIT_TICKET_CAP : d->cap_tickets * 2u;
+    if (nc > KONT_MAX_TICKET_CAP) nc = KONT_MAX_TICKET_CAP;
+    if (nc < need) return 0;
+    id<MTLCommandBuffer> __strong *n_cbs =
+        (id<MTLCommandBuffer> __strong *)calloc(nc, sizeof(*n_cbs));
+    uint8_t  *n_act = (uint8_t *)calloc(nc, sizeof(*n_act));
+    uint64_t *n_ep  = (uint64_t *)calloc(nc, sizeof(*n_ep));
+    if (!n_cbs || !n_act || !n_ep) {
+        free(n_cbs); free(n_act); free(n_ep);
+        return 0;
+    }
+    for (uint32_t i = 0u; i < d->cap_tickets; ++i) {
+        n_cbs[i] = d->ticket_cbs[i];
+        d->ticket_cbs[i] = nil;
+        n_act[i] = d->ticket_active[i];
+        n_ep[i]  = d->ticket_epochs[i];
+    }
+    free(d->ticket_cbs); free(d->ticket_active); free(d->ticket_epochs);
+    d->ticket_cbs    = n_cbs;
+    d->ticket_active = n_act;
+    d->ticket_epochs = n_ep;
+    d->cap_tickets   = nc;
+    return 1;
+}
+
+/* Advance `completed_epoch` strictly below the oldest remaining active ticket
+ * (matches `advanceCompletedEpoch` in `DeviceActuatorLifecycleSafety.lean`),
+ * then release any quarantined GPU buffers whose `retire_epoch <= completed_epoch`. */
+static void dev_advance_epoch_and_drain_locked(kont_gpu_device_t *d) {
+    uint64_t min_active = d->submit_epoch + 1ULL;
+    uint32_t active_cnt = 0u;
+    for (uint32_t k = 0u; k < d->cap_tickets; ++k) {
+        if (d->ticket_active[k]) {
+            active_cnt++;
+            if (d->ticket_epochs[k] < min_active) min_active = d->ticket_epochs[k];
+        }
+    }
+    d->n_active_tickets = active_cnt;
+    uint64_t target = (min_active > 0ULL) ? (min_active - 1ULL) : 0ULL;
+    if (target > d->completed_epoch) d->completed_epoch = target;
+
+    for (uint32_t i = 0u; i < d->n_bufs; ++i) {
+        if (d->buf_states[i] == KONT_SLOT_QUARANTINED &&
+            d->buf_retire_epoch[i] <= d->completed_epoch) {
+            d->bufs[i] = nil;
+            d->buf_states[i] = KONT_SLOT_FREE;
+            d->buf_retire_epoch[i] = 0ULL;
+        }
+    }
+}
+
+static int dev_map_zc_chunks_locked(kont_gpu_device_t *d, void *mmap_base, uint64_t mlen,
+                                    uint32_t *out_base, uint32_t *out_n) {
+    uint64_t max_buf = (uint64_t)[d->dev maxBufferLength];
     size_t ps = (size_t)sysconf(_SC_PAGESIZE);
     uint64_t pmask = ~(uint64_t)(ps - 1u);
     uint64_t pref_cap = 16ULL * 1024ULL * 1024ULL * 1024ULL;
@@ -82,33 +286,45 @@ static int dev_map_zc_chunks(id<MTLDevice> dev, void *mmap_base, uint64_t mlen,
     uint64_t cap = (pref_cap < max_buf) ? pref_cap : (max_buf & pmask);
     if (overlap >= cap / 2ULL) overlap = (cap / 4ULL) & pmask;
     uint64_t step = (cap - overlap) & pmask;
+    if (step == 0ULL) step = cap;
+
+    uint32_t base_idx = d->n_chunks;
     uint64_t cur = 0ULL;
     uint32_t nc = 0u;
-    while (cur < mlen && nc < max_chunks) {
+    while (cur < mlen) {
+        if (!dev_grow_chunks_locked(d, base_idx + nc + 1u)) {
+            for (uint32_t k = 0u; k < nc; ++k) d->mmap_chunks[base_idx + k] = nil;
+            return 0;
+        }
         uint64_t rem = mlen - cur;
         uint64_t clen = (rem <= cap) ? rem : cap;
         clen = (clen + ps - 1u) & pmask;
         if (cur + clen > mlen) clen = mlen - cur;
-        chunk_start[nc] = cur;
-        chunk_len[nc] = clen;
-        chunks[nc] = [dev newBufferWithBytesNoCopy:(uint8_t *)mmap_base + cur
-                                            length:(NSUInteger)clen
-                                           options:MTLResourceStorageModeShared
-                                       deallocator:nil];
-        if (!chunks[nc]) return 0;
+        id<MTLBuffer> b = [d->dev newBufferWithBytesNoCopy:(uint8_t *)mmap_base + cur
+                                                    length:(NSUInteger)clen
+                                                   options:MTLResourceStorageModeShared
+                                               deallocator:nil];
+        if (!b) {
+            for (uint32_t k = 0u; k < nc; ++k) d->mmap_chunks[base_idx + k] = nil;
+            return 0;
+        }
+        d->chunk_starts[base_idx + nc] = cur;
+        d->chunk_lens[base_idx + nc]   = clen;
+        d->mmap_chunks[base_idx + nc]  = b;
         nc++;
         if (cur + clen >= mlen) break;
         cur += step;
     }
+    *out_base = base_idx;
     *out_n = nc;
     return nc > 0u;
 }
 
-static int dev_ensure_file_map(kont_gpu_device_t *d, const char *file_path) {
+static int dev_ensure_file_map_locked(kont_gpu_device_t *d, const char *file_path) {
     for (uint32_t i = 0u; i < d->n_mmaps; ++i) {
         if (d->mmaps[i].path && strcmp(d->mmaps[i].path, file_path) == 0) return (int)i;
     }
-    if (d->n_mmaps >= KONT_DEV_MAX_MMAPS || d->n_chunks >= KONT_DEV_MAX_CHUNKS) return -1;
+    if (!dev_grow_mmaps_locked(d, d->n_mmaps + 1u)) return -1;
     int fd = open(file_path, O_RDONLY);
     if (fd < 0) return -1;
     struct stat st;
@@ -120,17 +336,16 @@ static int dev_ensure_file_map(kont_gpu_device_t *d, const char *file_path) {
     void *base = mmap(NULL, (size_t)mlen, PROT_READ, MAP_PRIVATE, fd, 0);
     close(fd);
     if (base == MAP_FAILED) return -1;
-    uint32_t nc = 0u;
-    if (!dev_map_zc_chunks(d->dev, base, mlen, KONT_DEV_MAX_CHUNKS - d->n_chunks,
-                           &d->chunk_starts[d->n_chunks], &d->chunk_lens[d->n_chunks],
-                           &d->mmap_chunks[d->n_chunks], &nc)) {
+
+    uint32_t cbase = 0u, nc = 0u;
+    if (!dev_map_zc_chunks_locked(d, base, mlen, &cbase, &nc)) {
         munmap(base, (size_t)mlen);
         return -1;
     }
     size_t plen = strlen(file_path);
     char *dup = (char *)malloc(plen + 1u);
     if (!dup) {
-        for (uint32_t k = 0u; k < nc; ++k) d->mmap_chunks[d->n_chunks + k] = nil;
+        for (uint32_t k = 0u; k < nc; ++k) d->mmap_chunks[cbase + k] = nil;
         munmap(base, (size_t)mlen);
         return -1;
     }
@@ -139,7 +354,7 @@ static int dev_ensure_file_map(kont_gpu_device_t *d, const char *file_path) {
     d->mmaps[idx].path       = dup;
     d->mmaps[idx].mmap_base  = base;
     d->mmaps[idx].mmap_len   = mlen;
-    d->mmaps[idx].chunk_base = d->n_chunks;
+    d->mmaps[idx].chunk_base = cbase;
     d->mmaps[idx].n_chunks   = nc;
     d->n_chunks += nc;
     return (int)idx;
@@ -151,10 +366,20 @@ kont_gpu_device_t *kont_gpu_dev_create(void) {
     @autoreleasepool {
         kont_gpu_device_t *d = (kont_gpu_device_t *)calloc(1u, sizeof(*d));
         if (!d) return NULL;
+        if (pthread_rwlock_init(&d->lock, NULL) != 0) {
+            free(d);
+            return NULL;
+        }
         d->dev   = dev;
         d->queue = [d->dev newCommandQueue];
         d->dummy_buf = [d->dev newBufferWithLength:4096u options:MTLResourceStorageModeShared];
-        if (!d->queue || !d->dummy_buf) {
+        if (!d->queue || !d->dummy_buf ||
+            !dev_grow_mmaps_locked(d, KONT_INIT_MMAP_CAP) ||
+            !dev_grow_chunks_locked(d, KONT_INIT_CHUNK_CAP) ||
+            !dev_grow_bufs_locked(d, KONT_INIT_BUF_CAP) ||
+            !dev_grow_weights_locked(d, KONT_INIT_WEIGHT_CAP) ||
+            !dev_grow_psos_locked(d, KONT_INIT_PSO_CAP) ||
+            !dev_grow_tickets_locked(d, KONT_INIT_TICKET_CAP)) {
             kont_gpu_dev_close(d);
             return NULL;
         }
@@ -167,33 +392,91 @@ void kont_gpu_dev_close(kont_gpu_device_t *d) {
     if (!d) return;
     @autoreleasepool {
         kont_gpu_dev_release_tickets(d);
+        pthread_rwlock_wrlock(&d->lock);
         for (uint32_t i = 0u; i < d->n_chunks; ++i) d->mmap_chunks[i] = nil;
+        free(d->mmap_chunks); free(d->chunk_starts); free(d->chunk_lens);
         for (uint32_t i = 0u; i < d->n_mmaps; ++i) {
             if (d->mmaps[i].mmap_base && d->mmaps[i].mmap_len > 0ULL) {
                 munmap(d->mmaps[i].mmap_base, (size_t)d->mmaps[i].mmap_len);
             }
             free(d->mmaps[i].path);
         }
+        free(d->mmaps);
         for (uint32_t i = 0u; i < d->n_bufs; ++i) d->bufs[i] = nil;
+        free(d->bufs); free(d->buf_states); free(d->buf_retire_epoch);
+        free(d->weights);
         for (uint32_t i = 0u; i < KONT_GPU_MAX_LIB_SLOTS; ++i) d->libs[i] = nil;
-        for (uint32_t i = 0u; i < d->n_dyn_psos && i < KONT_GPU_MAX_DYN_PSOS; ++i) d->dyn_psos[i] = nil;
+        for (uint32_t i = 0u; i < d->n_dyn_psos; ++i) {
+            d->dyn_psos[i] = nil;
+            free(d->pso_keys[i].fn_name);
+        }
+        free(d->dyn_psos); free(d->pso_keys);
+        for (uint32_t i = 0u; i < d->cap_tickets; ++i) d->ticket_cbs[i] = nil;
+        free(d->ticket_cbs); free(d->ticket_active); free(d->ticket_epochs);
         d->dummy_buf = nil;
         d->queue = nil;
         d->dev = nil;
+        pthread_rwlock_unlock(&d->lock);
+        pthread_rwlock_destroy(&d->lock);
         free(d);
     }
 }
 
+/* `n_bytes > 0`: allocate device buffer (`storage_kind`: 0=shared, 1=private),
+ *                draining quiesced quarantine slots and recycling free slots first.
+ * `n_bytes == 0`: epoch-quiesced buffer reclaim sentinel (`storage_kind` = `buf_id`
+ *                 to retire). Returns 0 on success, -1 on invalid/already-freed id. */
 int32_t kont_gpu_dev_alloc_buf(kont_gpu_device_t *d, uint64_t n_bytes, uint32_t storage_kind) {
-    if (!d || n_bytes == 0ULL || d->n_bufs >= KONT_DEV_MAX_BUFS) return -1;
+    if (!d) return -1;
+    if (n_bytes == 0ULL) {
+        uint32_t bid = storage_kind;
+        pthread_rwlock_wrlock(&d->lock);
+        dev_advance_epoch_and_drain_locked(d);
+        if (bid >= d->n_bufs || d->buf_states[bid] != KONT_SLOT_LIVE) {
+            pthread_rwlock_unlock(&d->lock);
+            return -1;
+        }
+        if (d->n_active_tickets > 0u) {
+            d->buf_states[bid] = KONT_SLOT_QUARANTINED;
+            d->buf_retire_epoch[bid] = d->submit_epoch;
+        } else {
+            d->bufs[bid] = nil;
+            d->buf_states[bid] = KONT_SLOT_FREE;
+            d->buf_retire_epoch[bid] = 0ULL;
+        }
+        pthread_rwlock_unlock(&d->lock);
+        return 0;
+    }
     @autoreleasepool {
         MTLResourceOptions opts = (storage_kind == 1u)
             ? MTLResourceStorageModePrivate : MTLResourceStorageModeShared;
         id<MTLBuffer> b = [d->dev newBufferWithLength:(NSUInteger)n_bytes options:opts];
         if (!b) return -1;
         if (storage_kind == 0u) memset([b contents], 0, (size_t)n_bytes);
-        uint32_t id = d->n_bufs++;
+
+        pthread_rwlock_wrlock(&d->lock);
+        dev_advance_epoch_and_drain_locked(d);
+        int32_t reuse_id = -1;
+        for (uint32_t i = 0u; i < d->n_bufs; ++i) {
+            if (d->buf_states[i] == KONT_SLOT_FREE) {
+                reuse_id = (int32_t)i;
+                break;
+            }
+        }
+        uint32_t id = 0u;
+        if (reuse_id >= 0) {
+            id = (uint32_t)reuse_id;
+        } else {
+            if (!dev_grow_bufs_locked(d, d->n_bufs + 1u)) {
+                pthread_rwlock_unlock(&d->lock);
+                return -1;
+            }
+            id = d->n_bufs++;
+        }
         d->bufs[id] = b;
+        d->buf_states[id] = KONT_SLOT_LIVE;
+        d->buf_retire_epoch[id] = 0ULL;
+        pthread_rwlock_unlock(&d->lock);
         return (int32_t)id;
     }
 }
@@ -201,33 +484,59 @@ int32_t kont_gpu_dev_alloc_buf(kont_gpu_device_t *d, uint64_t n_bytes, uint32_t 
 int32_t kont_gpu_dev_bind_file_range(kont_gpu_device_t *d,
                                      const char *file_path,
                                      uint64_t byte_off, uint64_t byte_len) {
-    if (!d || !file_path || !file_path[0] || byte_len == 0ULL ||
-        d->n_weights >= KONT_DEV_MAX_WEIGHTS) return -1;
+    if (!d || !file_path || !file_path[0] || byte_len == 0ULL) return -1;
     @autoreleasepool {
-        int ri = dev_ensure_file_map(d, file_path);
-        if (ri < 0) return -2;
+        pthread_rwlock_wrlock(&d->lock);
+        int ri = dev_ensure_file_map_locked(d, file_path);
+        if (ri < 0) { pthread_rwlock_unlock(&d->lock); return -2; }
         const kont_gpu_mmap_reg_t *reg = &d->mmaps[ri];
-        if (byte_off > reg->mmap_len || byte_len > reg->mmap_len - byte_off) return -3;
+        if (byte_off > reg->mmap_len || byte_len > reg->mmap_len - byte_off) {
+            pthread_rwlock_unlock(&d->lock);
+            return -3;
+        }
         for (uint32_t k = 0u; k < reg->n_chunks; ++k) {
             uint32_t ci = reg->chunk_base + k;
             uint64_t cs = d->chunk_starts[ci], cl = d->chunk_lens[ci];
             if (byte_off >= cs && byte_off + byte_len <= cs + cl) {
+                uint64_t rel_off = byte_off - cs;
+                /* Exact deduplication: reuse existing weight_id for identical span */
+                for (uint32_t w = 0u; w < d->n_weights; ++w) {
+                    if (d->weights[w].chunk == ci &&
+                        d->weights[w].off == rel_off &&
+                        d->weights[w].n_bytes == byte_len) {
+                        pthread_rwlock_unlock(&d->lock);
+                        return (int32_t)w;
+                    }
+                }
+                if (!dev_grow_weights_locked(d, d->n_weights + 1u)) {
+                    pthread_rwlock_unlock(&d->lock);
+                    return -1;
+                }
                 uint32_t wid = d->n_weights++;
                 d->weights[wid].chunk   = ci;
-                d->weights[wid].off     = byte_off - cs;
+                d->weights[wid].off     = rel_off;
                 d->weights[wid].n_bytes = byte_len;
+                pthread_rwlock_unlock(&d->lock);
                 return (int32_t)wid;
             }
         }
+        pthread_rwlock_unlock(&d->lock);
         return -4;
     }
 }
 
 int32_t kont_gpu_dev_write_buf(kont_gpu_device_t *d, uint32_t buf_id,
                                uint64_t off, const void *src, uint64_t nb) {
-    if (!d || !src || buf_id >= d->n_bufs || !d->bufs[buf_id]) return -1;
-    if (off + nb > (uint64_t)d->bufs[buf_id].length) return -2;
-    void *dst = [d->bufs[buf_id] contents];
+    if (!d || !src) return -1;
+    pthread_rwlock_rdlock(&d->lock);
+    if (buf_id >= d->n_bufs || d->buf_states[buf_id] != KONT_SLOT_LIVE || !d->bufs[buf_id]) {
+        pthread_rwlock_unlock(&d->lock);
+        return -1;
+    }
+    id<MTLBuffer> buf = d->bufs[buf_id];
+    pthread_rwlock_unlock(&d->lock);
+    if (off > (uint64_t)buf.length || nb > (uint64_t)buf.length - off) return -2;
+    void *dst = [buf contents];
     if (!dst) return -3;
     memcpy((uint8_t *)dst + off, src, (size_t)nb);
     return 0;
@@ -235,9 +544,16 @@ int32_t kont_gpu_dev_write_buf(kont_gpu_device_t *d, uint32_t buf_id,
 
 int32_t kont_gpu_dev_read_buf(kont_gpu_device_t *d, uint32_t buf_id,
                               uint64_t off, void *dst, uint64_t nb) {
-    if (!d || !dst || buf_id >= d->n_bufs || !d->bufs[buf_id]) return -1;
-    if (off + nb > (uint64_t)d->bufs[buf_id].length) return -2;
-    const void *src = [d->bufs[buf_id] contents];
+    if (!d || !dst) return -1;
+    pthread_rwlock_rdlock(&d->lock);
+    if (buf_id >= d->n_bufs || d->buf_states[buf_id] != KONT_SLOT_LIVE || !d->bufs[buf_id]) {
+        pthread_rwlock_unlock(&d->lock);
+        return -1;
+    }
+    id<MTLBuffer> buf = d->bufs[buf_id];
+    pthread_rwlock_unlock(&d->lock);
+    if (off > (uint64_t)buf.length || nb > (uint64_t)buf.length - off) return -2;
+    const void *src = [buf contents];
     if (!src) return -3;
     memcpy(dst, (const uint8_t *)src + off, (size_t)nb);
     return 0;
@@ -246,10 +562,17 @@ int32_t kont_gpu_dev_read_buf(kont_gpu_device_t *d, uint32_t buf_id,
 int32_t kont_gpu_dev_copy_buf(kont_gpu_device_t *sd, uint32_t sb, uint64_t so,
                               kont_gpu_device_t *dd, uint32_t db, uint64_t doff,
                               uint64_t nb) {
-    if (!sd || !dd || sb >= sd->n_bufs || db >= dd->n_bufs) return -1;
-    id<MTLBuffer> sbuf = sd->bufs[sb], dbuf = dd->bufs[db];
+    if (!sd || !dd) return -1;
+    id<MTLBuffer> sbuf = nil, dbuf = nil;
+    pthread_rwlock_rdlock(&sd->lock);
+    if (sb < sd->n_bufs && sd->buf_states[sb] == KONT_SLOT_LIVE) sbuf = sd->bufs[sb];
+    pthread_rwlock_unlock(&sd->lock);
+    pthread_rwlock_rdlock(&dd->lock);
+    if (db < dd->n_bufs && dd->buf_states[db] == KONT_SLOT_LIVE) dbuf = dd->bufs[db];
+    pthread_rwlock_unlock(&dd->lock);
     if (!sbuf || !dbuf) return -2;
-    if (so + nb > (uint64_t)sbuf.length || doff + nb > (uint64_t)dbuf.length) return -3;
+    if (so > (uint64_t)sbuf.length || nb > (uint64_t)sbuf.length - so ||
+        doff > (uint64_t)dbuf.length || nb > (uint64_t)dbuf.length - doff) return -3;
     void *sp = [sbuf contents], *dp = [dbuf contents];
     if (sp && dp) {
         memcpy((uint8_t *)dp + doff, (const uint8_t *)sp + so, (size_t)nb);
@@ -281,24 +604,53 @@ int32_t kont_gpu_dev_load_library(kont_gpu_device_t *d, uint32_t lib_slot,
 #pragma clang diagnostic pop
         }
         NSError *err = nil;
+        /* Compile shader library outside lock to avoid blocking concurrent submissions */
         id<MTLLibrary> lib = [d->dev newLibraryWithSource:src options:opts error:&err];
         if (!lib) {
             fprintf(stderr, "[gpu-dev] shader library slot=%u compile failed: %s\n",
                     lib_slot, err ? err.localizedDescription.UTF8String : "unknown");
             return -3;
         }
+        pthread_rwlock_wrlock(&d->lock);
         d->libs[lib_slot] = lib;
+        d->lib_gens[lib_slot]++;
+        pthread_rwlock_unlock(&d->lock);
         return 0;
     }
+}
+
+static int32_t dev_find_pso_locked(const kont_gpu_device_t *d, uint32_t lib_slot,
+                                   uint32_t lib_gen, const char *fn_name,
+                                   int32_t has_c0, uint32_t c0,
+                                   int32_t has_c1, uint32_t c1) {
+    for (uint32_t i = 0u; i < d->n_dyn_psos; ++i) {
+        const kont_gpu_pso_key_t *k = &d->pso_keys[i];
+        if (k->lib_slot == lib_slot && k->lib_gen == lib_gen &&
+            k->has_c0 == has_c0 && (!has_c0 || k->c0 == c0) &&
+            k->has_c1 == has_c1 && (!has_c1 || k->c1 == c1) &&
+            k->fn_name && strcmp(k->fn_name, fn_name) == 0 &&
+            d->dyn_psos[i] != nil) {
+            return (int32_t)i;
+        }
+    }
+    return -1;
 }
 
 int32_t kont_gpu_dev_resolve_pso(kont_gpu_device_t *d, uint32_t lib_slot,
                                  const char *fn_name,
                                  int32_t has_c0, uint32_t c0,
                                  int32_t has_c1, uint32_t c1) {
-    if (!d || !fn_name || lib_slot >= KONT_GPU_MAX_LIB_SLOTS ||
-        !d->libs[lib_slot] || d->n_dyn_psos >= KONT_GPU_MAX_DYN_PSOS) return -1;
+    if (!d || !fn_name || lib_slot >= KONT_GPU_MAX_LIB_SLOTS) return -1;
     @autoreleasepool {
+        pthread_rwlock_rdlock(&d->lock);
+        id<MTLLibrary> lib = d->libs[lib_slot];
+        uint32_t lgen = d->lib_gens[lib_slot];
+        if (!lib) { pthread_rwlock_unlock(&d->lock); return -1; }
+        int32_t hit = dev_find_pso_locked(d, lib_slot, lgen, fn_name, has_c0, c0, has_c1, c1);
+        pthread_rwlock_unlock(&d->lock);
+        if (hit >= 0) return hit;
+
+        /* Compile pipeline state outside lock */
         NSError *err = nil;
         NSString *ns = [NSString stringWithUTF8String:fn_name];
         if (!ns) return -2;
@@ -307,9 +659,9 @@ int32_t kont_gpu_dev_resolve_pso(kont_gpu_device_t *d, uint32_t lib_slot,
             MTLFunctionConstantValues *fc = [MTLFunctionConstantValues new];
             if (has_c0) { [fc setConstantValue:&c0 type:MTLDataTypeUInt atIndex:0]; }
             if (has_c1) { bool vb = (c1 != 0u); [fc setConstantValue:&vb type:MTLDataTypeBool atIndex:1]; }
-            fn = [d->libs[lib_slot] newFunctionWithName:ns constantValues:fc error:&err];
+            fn = [lib newFunctionWithName:ns constantValues:fc error:&err];
         } else {
-            fn = [d->libs[lib_slot] newFunctionWithName:ns];
+            fn = [lib newFunctionWithName:ns];
         }
         if (!fn) {
             fprintf(stderr, "[gpu-dev] resolve_pso fn=%s slot=%u c0=%u failed: %s\n",
@@ -318,53 +670,94 @@ int32_t kont_gpu_dev_resolve_pso(kont_gpu_device_t *d, uint32_t lib_slot,
         }
         id<MTLComputePipelineState> pso = [d->dev newComputePipelineStateWithFunction:fn error:&err];
         if (!pso) return -4;
+
+        pthread_rwlock_wrlock(&d->lock);
+        /* Double-checked dedup under write lock */
+        hit = dev_find_pso_locked(d, lib_slot, lgen, fn_name, has_c0, c0, has_c1, c1);
+        if (hit >= 0) { pthread_rwlock_unlock(&d->lock); return hit; }
+        if (!dev_grow_psos_locked(d, d->n_dyn_psos + 1u)) {
+            pthread_rwlock_unlock(&d->lock);
+            return -1;
+        }
+        size_t flen = strlen(fn_name);
+        char *fdup = (char *)malloc(flen + 1u);
+        if (!fdup) { pthread_rwlock_unlock(&d->lock); return -1; }
+        memcpy(fdup, fn_name, flen + 1u);
         uint32_t id = d->n_dyn_psos++;
         d->dyn_psos[id] = pso;
+        d->pso_keys[id].lib_slot = lib_slot;
+        d->pso_keys[id].lib_gen  = lgen;
+        d->pso_keys[id].has_c0   = has_c0;
+        d->pso_keys[id].c0       = c0;
+        d->pso_keys[id].has_c1   = has_c1;
+        d->pso_keys[id].c1       = c1;
+        d->pso_keys[id].fn_name  = fdup;
+        pthread_rwlock_unlock(&d->lock);
         return (int32_t)id;
     }
 }
 
-static inline id<MTLBuffer> dev_resolve_handle(kont_gpu_device_t *d, uint32_t h, NSUInteger *base_off) {
+/* Fail-closed handle resolution: ONLY explicit `KONT_GPU_BUF_DUMMY` resolves to
+ * `dummy_buf`; any freed/quarantined/out-of-bounds handle returns `nil` (`-9`). */
+static inline id<MTLBuffer> dev_resolve_handle_locked(kont_gpu_device_t *d, uint32_t h, NSUInteger *base_off) {
+    *base_off = 0u;
+    if (h == KONT_GPU_BUF_DUMMY) return d->dummy_buf;
     uint32_t tag = h & KONT_GPU_BUF_TAG_MASK;
     uint32_t idx = h & KONT_GPU_BUF_IDX_MASK;
-    *base_off = 0u;
     if (tag == KONT_GPU_BUF_WEIGHT) {
         if (idx < d->n_weights) {
             const kont_gpu_wref_t *w = &d->weights[idx];
-            *base_off = (NSUInteger)w->off;
-            return d->mmap_chunks[w->chunk];
+            if (w->chunk < d->n_chunks && d->mmap_chunks[w->chunk]) {
+                *base_off = (NSUInteger)w->off;
+                return d->mmap_chunks[w->chunk];
+            }
         }
-        return d->dummy_buf;
+        return nil;
     }
-    return (idx < d->n_bufs && d->bufs[idx]) ? d->bufs[idx] : d->dummy_buf;
+    if (idx < d->n_bufs && d->buf_states[idx] == KONT_SLOT_LIVE && d->bufs[idx]) {
+        return d->bufs[idx];
+    }
+    return nil;
 }
 
 int32_t kont_gpu_dev_submit_tape(kont_gpu_device_t *d,
                                  const void *tape_bytes,
                                  uint32_t n_dispatches) {
     if (!d || (!tape_bytes && n_dispatches > 0u)) return -1;
-    int32_t slot = -1;
-    for (uint32_t k = 0u; k < KONT_DEV_MAX_TICKETS; ++k) {
-        uint32_t cand = (d->ticket_next + k) % KONT_DEV_MAX_TICKETS;
-        if (!d->ticket_active[cand]) {
-            slot = (int32_t)cand;
-            d->ticket_next = (cand + 1u) % KONT_DEV_MAX_TICKETS;
-            break;
-        }
-    }
-    if (slot < 0) return -6;
     @autoreleasepool {
+        pthread_rwlock_wrlock(&d->lock);
+        int32_t slot = -1;
+        for (uint32_t k = 0u; k < d->cap_tickets; ++k) {
+            uint32_t cand = (d->ticket_next + k) % d->cap_tickets;
+            if (!d->ticket_active[cand]) {
+                slot = (int32_t)cand;
+                d->ticket_next = (cand + 1u) % d->cap_tickets;
+                break;
+            }
+        }
+        if (slot < 0) {
+            uint32_t old_cap = d->cap_tickets;
+            if (dev_grow_tickets_locked(d, old_cap + 1u)) {
+                slot = (int32_t)old_cap;
+                d->ticket_next = (old_cap + 1u) % d->cap_tickets;
+            } else {
+                pthread_rwlock_unlock(&d->lock);
+                return -6;
+            }
+        }
+
         const kont_gpu_dispatch_t *ds = (const kont_gpu_dispatch_t *)tape_bytes;
         id<MTLCommandBuffer> cb = [d->queue commandBuffer];
-        if (!cb) return -7;
+        if (!cb) { pthread_rwlock_unlock(&d->lock); return -7; }
         id<MTLComputeCommandEncoder> enc = nil;
         for (uint32_t i = 0u; i < n_dispatches; ++i) {
             const kont_gpu_dispatch_t *c = &ds[i];
             if (c->kind == KONT_GPU_DISP_BLIT_COPY) {
                 if (enc) { [enc endEncoding]; enc = nil; }
                 NSUInteger so = 0u, doff = 0u;
-                id<MTLBuffer> sb = dev_resolve_handle(d, c->buf_ids[0], &so);
-                id<MTLBuffer> db = dev_resolve_handle(d, c->buf_ids[1], &doff);
+                id<MTLBuffer> sb = dev_resolve_handle_locked(d, c->buf_ids[0], &so);
+                id<MTLBuffer> db = dev_resolve_handle_locked(d, c->buf_ids[1], &doff);
+                if (!sb || !db) { pthread_rwlock_unlock(&d->lock); return -9; }
                 so += (NSUInteger)c->buf_off[0];
                 doff += (NSUInteger)c->buf_off[1];
                 NSUInteger max_sz = (so < sb.length && doff < db.length)
@@ -380,7 +773,8 @@ int32_t kont_gpu_dev_submit_tape(kont_gpu_device_t *d,
             if (c->kind == KONT_GPU_DISP_BLIT_ZERO) {
                 if (enc) { [enc endEncoding]; enc = nil; }
                 NSUInteger doff = 0u;
-                id<MTLBuffer> db = dev_resolve_handle(d, c->buf_ids[0], &doff);
+                id<MTLBuffer> db = dev_resolve_handle_locked(d, c->buf_ids[0], &doff);
+                if (!db) { pthread_rwlock_unlock(&d->lock); return -9; }
                 doff += (NSUInteger)c->buf_off[0];
                 NSUInteger max_sz = (doff < db.length) ? (db.length - doff) : 0u;
                 NSUInteger sz = (c->grid[0] == 0u) ? max_sz : (NSUInteger)c->grid[0];
@@ -393,6 +787,7 @@ int32_t kont_gpu_dev_submit_tape(kont_gpu_device_t *d,
             }
             if (c->pso_id >= d->n_dyn_psos || !d->dyn_psos[c->pso_id]) {
                 if (enc) [enc endEncoding];
+                pthread_rwlock_unlock(&d->lock);
                 return -8;
             }
             if (!enc) enc = [cb computeCommandEncoder];
@@ -400,7 +795,12 @@ int32_t kont_gpu_dev_submit_tape(kont_gpu_device_t *d,
             uint32_t nb = (c->n_bufs <= KONT_GPU_DISP_MAX_BUFS) ? c->n_bufs : KONT_GPU_DISP_MAX_BUFS;
             for (uint32_t j = 0u; j < nb; ++j) {
                 NSUInteger bo = 0u;
-                id<MTLBuffer> buf = dev_resolve_handle(d, c->buf_ids[j], &bo);
+                id<MTLBuffer> buf = dev_resolve_handle_locked(d, c->buf_ids[j], &bo);
+                if (!buf) {
+                    [enc endEncoding];
+                    pthread_rwlock_unlock(&d->lock);
+                    return -9;
+                }
                 [enc setBuffer:buf offset:bo + (NSUInteger)c->buf_off[j] atIndex:(NSUInteger)c->buf_slot[j]];
             }
             uint32_t ni = (c->n_imms <= KONT_GPU_DISP_MAX_IMMS) ? c->n_imms : KONT_GPU_DISP_MAX_IMMS;
@@ -415,7 +815,12 @@ int32_t kont_gpu_dev_submit_tape(kont_gpu_device_t *d,
                 [enc dispatchThreads:MTLSizeMake(c->grid[0], c->grid[1], c->grid[2]) threadsPerThreadgroup:blk];
             } else if (c->kind == KONT_GPU_DISP_INDIRECT) {
                 NSUInteger io = 0u;
-                id<MTLBuffer> ib = dev_resolve_handle(d, c->indir_buf, &io);
+                id<MTLBuffer> ib = dev_resolve_handle_locked(d, c->indir_buf, &io);
+                if (!ib) {
+                    [enc endEncoding];
+                    pthread_rwlock_unlock(&d->lock);
+                    return -9;
+                }
                 [enc dispatchThreadgroupsWithIndirectBuffer:ib indirectBufferOffset:io + (NSUInteger)c->indir_off threadsPerThreadgroup:blk];
             } else {
                 [enc dispatchThreadgroups:MTLSizeMake(c->grid[0], c->grid[1], c->grid[2]) threadsPerThreadgroup:blk];
@@ -423,42 +828,80 @@ int32_t kont_gpu_dev_submit_tape(kont_gpu_device_t *d,
         }
         if (enc) [enc endEncoding];
         [cb commit];
-        d->ticket_cbs[slot] = cb;
+        d->submit_epoch++;
+        d->ticket_cbs[slot]    = cb;
         d->ticket_active[slot] = 1u;
+        d->ticket_epochs[slot] = d->submit_epoch;
+        d->n_active_tickets++;
+        pthread_rwlock_unlock(&d->lock);
         return slot;
     }
 }
 
 int32_t kont_gpu_dev_poll_ticket(kont_gpu_device_t *d, int32_t ticket) {
-    if (!d || ticket < 0 || (uint32_t)ticket >= KONT_DEV_MAX_TICKETS) return -1;
-    if (!d->ticket_active[ticket] || !d->ticket_cbs[ticket]) return -1;
+    if (!d || ticket < 0) return -1;
+    pthread_rwlock_rdlock(&d->lock);
+    if ((uint32_t)ticket >= d->cap_tickets || !d->ticket_active[ticket] || !d->ticket_cbs[ticket]) {
+        pthread_rwlock_unlock(&d->lock);
+        return -1;
+    }
     MTLCommandBufferStatus st = d->ticket_cbs[ticket].status;
+    pthread_rwlock_unlock(&d->lock);
     if (st == MTLCommandBufferStatusCompleted) return 1;
     if (st == MTLCommandBufferStatusError) return -3;
     return 0;
 }
 
 int32_t kont_gpu_dev_wait_ticket(kont_gpu_device_t *d, int32_t ticket) {
-    if (!d || ticket < 0 || (uint32_t)ticket >= KONT_DEV_MAX_TICKETS) return -1;
-    if (!d->ticket_active[ticket] || !d->ticket_cbs[ticket]) return -1;
-    id<MTLCommandBuffer> cb = d->ticket_cbs[ticket];
+    if (!d || ticket < 0) return -1;
+    id<MTLCommandBuffer> cb = nil;
+    pthread_rwlock_rdlock(&d->lock);
+    if ((uint32_t)ticket >= d->cap_tickets || !d->ticket_active[ticket] || !d->ticket_cbs[ticket]) {
+        pthread_rwlock_unlock(&d->lock);
+        return -1;
+    }
+    cb = d->ticket_cbs[ticket];
+    pthread_rwlock_unlock(&d->lock);
+
+    /* Wait strictly outside structural rwlock */
     if (cb.status < MTLCommandBufferStatusCompleted) [cb waitUntilCompleted];
     MTLCommandBufferStatus st = cb.status;
-    d->ticket_cbs[ticket] = nil;
-    d->ticket_active[ticket] = 0u;
+
+    pthread_rwlock_wrlock(&d->lock);
+    if ((uint32_t)ticket < d->cap_tickets && d->ticket_cbs[ticket] == cb) {
+        d->ticket_cbs[ticket]    = nil;
+        d->ticket_active[ticket] = 0u;
+        d->ticket_epochs[ticket] = 0ULL;
+        dev_advance_epoch_and_drain_locked(d);
+    }
+    pthread_rwlock_unlock(&d->lock);
     return (st == MTLCommandBufferStatusCompleted) ? 0 : -3;
 }
 
 void kont_gpu_dev_release_tickets(kont_gpu_device_t *d) {
     if (!d) return;
-    for (uint32_t k = 0u; k < KONT_DEV_MAX_TICKETS; ++k) {
-        if (d->ticket_active[k] && d->ticket_cbs[k]) {
-            if (d->ticket_cbs[k].status < MTLCommandBufferStatusCompleted) {
-                [d->ticket_cbs[k] waitUntilCompleted];
+    for (;;) {
+        id<MTLCommandBuffer> cb = nil;
+        uint32_t found = 0u;
+        pthread_rwlock_rdlock(&d->lock);
+        for (uint32_t k = 0u; k < d->cap_tickets; ++k) {
+            if (d->ticket_active[k] && d->ticket_cbs[k]) {
+                cb = d->ticket_cbs[k];
+                found = k;
+                break;
             }
-            d->ticket_cbs[k] = nil;
-            d->ticket_active[k] = 0u;
         }
+        pthread_rwlock_unlock(&d->lock);
+        if (!cb) break;
+        if (cb.status < MTLCommandBufferStatusCompleted) [cb waitUntilCompleted];
+        pthread_rwlock_wrlock(&d->lock);
+        if (found < d->cap_tickets && d->ticket_cbs[found] == cb) {
+            d->ticket_cbs[found]    = nil;
+            d->ticket_active[found] = 0u;
+            d->ticket_epochs[found] = 0ULL;
+            dev_advance_epoch_and_drain_locked(d);
+        }
+        pthread_rwlock_unlock(&d->lock);
     }
 }
 

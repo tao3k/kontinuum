@@ -34,4 +34,6 @@
               geometric-wave-horizon
               structural-grammar
               jacobi-lookahead
-              epistemic-orchestrator))
+              epistemic-orchestrator
+              execution-residency
+              device-slab))

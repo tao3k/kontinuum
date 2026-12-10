@@ -24,6 +24,8 @@
                  lr-checkpoint-feed)
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/reasoning/temporal-causality/bitemporal-cone-eval
+        (only-in :tao3k/kontinuum/runtime/residency/features/execution-residency/platforms
+                 active-execution-platform)
         "types.ss"
         "registry.ss")
 
@@ -463,13 +465,15 @@
                                       (max-chain-steps : :fixnum := 16))
   (unless (BpeCodecIface? bpe-codec)
     (error "LrStructuralZeroDramEngine: bpe-codec must implement BpeCodecIface" bpe-codec))
-  (let* ((rt  (compiled-grammar-entry-lr-runtime (grammar-turn-snapshot-entry snapshot)))
-         (cp0 (lr-initial-checkpoint rt '()))
-         (raw (make-lr-structural-oracle
-                snapshot cp0 bpe-codec asp-overlay-opt scope-key
-                (make-hash-table-eqv) (make-hash-table-eqv)
-                (fxmax 1 (fxmin 64 max-chain-steps))
-                "" (make-atomic-fxbox 0))))
+  (let* ((rt   (compiled-grammar-entry-lr-runtime (grammar-turn-snapshot-entry snapshot)))
+         (cp0  (lr-initial-checkpoint rt '()))
+         (plat (active-execution-platform))
+         (pcap (fxmax 64 (if (and plat (fixnum? (.@ plat max-batch))) (:- (.@ plat max-batch) :fixnum) 64)))
+         (raw  (make-lr-structural-oracle
+                 snapshot cp0 bpe-codec asp-overlay-opt scope-key
+                 (make-hash-table-eqv) (make-hash-table-eqv)
+                 (fxmax 1 (fxmin pcap max-chain-steps))
+                 "" (make-atomic-fxbox 0))))
     (values (StructuralGrammarOracleIface raw) raw)))
 
 (def (lr-structural-oracle-state (o : lr-structural-oracle)) => :fixnum
@@ -501,7 +505,9 @@
     (values (StructuralGrammarOracleIface child) child)))
 
 (def (lr-structural-oracle-pass0-seeds (o : lr-structural-oracle) (max-seeds : :fixnum := 16)) => :s32vector
-  (let* ((cap (fxmax 1 (fxmin 64 max-seeds)))
+  (let* ((plat (active-execution-platform))
+         (pcap (fxmax 64 (if (and plat (fixnum? (.@ plat max-batch))) (:- (.@ plat max-batch) :fixnum) 64)))
+         (cap  (fxmax 1 (fxmin pcap max-seeds)))
          (buf (make-s32vector cap 0))
          (n   (%lso-probe-closed! o -1 buf cap))
          (out (make-s32vector n 0)))

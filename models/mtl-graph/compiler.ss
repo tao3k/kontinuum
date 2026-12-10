@@ -10,11 +10,16 @@
 ;;; single-command-buffer Metal execution plan, plus its Scheme chat template.
 ;;; Zero per-model C/ObjC code and zero duplicated per-version graph loops!
 
-(import :std/sync/mutex-guard
+(import :std/sync/atomic
         (only-in :clan/poo/object .@ .+ .call)
         (only-in :clan/poo/type validate)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-pipeline-objects
                  active-graph-pipeline-profile)
+        (only-in :tao3k/kontinuum/runtime/residency/features/sparse-expert-residency/objects
+                 create-sparse-expert-controller
+                 sparse-expert-register-spine!
+                 sparse-expert-register!
+                 partition-micro-waves)
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/models/mtl-graph/contract
@@ -25,6 +30,7 @@
 
 (export
   compile-model-proto->builder
+  compile-model-sparse-residency-controller
   register-model-proto!
   register-model-json-file!)
 
@@ -55,24 +61,42 @@
                    (ids (mg-tok-encode-list tok (%replace-space-spm seg))))
               (lp end (append (reverse ids) acc)))))))))
 
-;; Thread-safe bounded monoidal per-turn token cache (O(1) repeat-turn lookup,
-;; eliminates O(T^2) BPE re-encoding across 10+ turn conversations while preserving
+;; Lock-free COW bounded monoidal per-turn token cache (ZERO mutexes, O(1) read,
+;; eliminates O(T^2) BPE re-encoding across long conversations while preserving
 ;; 100% bit-identical token sequences).
-(def (%make-turn-token-cache (cap : :fixnum := 64))
-  (let ((mu (make-mutex 'mtl-turn-token-cache))
-        (ht (make-hash-table)))
+(def (%make-turn-token-cache (cap : :fixnum := 256))
+  (let ((ht-ab (make-atomic-box (make-hash-table))))
     (lambda (key thunk)
-      (let ((hit (with-owned-mutex-wait mu (hash-get ht key))))
+      (let* ((cur (atomic-box-ref ht-ab (memory-order acquire)))
+             (hit (hash-get cur key)))
         (or hit
-            (let ((val (thunk)))
-              (with-owned-mutex-wait mu
-                (when (fx>= (hash-length ht) cap)
-                  (hash-clear! ht))
-                (hash-put! ht key val))
+            (let* ((val (thunk))
+                   (nxt (if (fx>= (hash-length cur) cap)
+                          (make-hash-table)
+                          (let ((c (make-hash-table)))
+                            (hash-for-each (lambda (k v) (hash-put! c k v)) cur)
+                            c))))
+              (hash-put! nxt key val)
+              (atomic-box-set! ht-ab nxt (memory-order release))
               val))))))
 
+;; Portable MoE Sparse-Expert Residency Controller builder (`REQ-DELC-59`):
+;; registers spine weights as `SpineLocked` and all `(layer, expert)` slots for
+;; C4-ordered lazy eviction + unbounded micro-wave partitioning (`B > 64`).
+(def (compile-model-sparse-residency-controller (n-layers : :fixnum)
+                                                (n-experts : :fixnum)
+                                                (expert-bytes : :fixnum)
+                                                (spine-bytes : :fixnum)
+                                                (budget-bytes : :fixnum))
+  (let ((ctrl (create-sparse-expert-controller (max 1 budget-bytes))))
+    (sparse-expert-register-spine! ctrl 'model-spine (max 0 spine-bytes))
+    (do ((l 0 (fx+ l 1))) ((fx>= l n-layers))
+      (do ((e 0 (fx+ e 1))) ((fx>= e n-experts))
+        (sparse-expert-register! ctrl l e (max 1 expert-bytes))))
+    ctrl))
+
 (def (%make-turn-encoder tmpl-kind t-toks bos-id)
-  (let ((tcache (%make-turn-token-cache 64)))
+  (let ((tcache (%make-turn-token-cache 256)))
   (cond
    ((string=? tmpl-kind "gemma4-turn")
     ;; template-tokens: [turn_start=105, turn_end=106, chan_start=100, chan_end=101, nl=107]

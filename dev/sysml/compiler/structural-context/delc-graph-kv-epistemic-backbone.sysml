@@ -41,6 +41,8 @@ package KontinuumDelcGraphKvEpistemicBackbone {
     private import KontinuumDelcFabricResidencyGovernor::*;
     private import KontinuumDelcMeshResidencyGovernor::*;
     private import KontinuumDelcExecutionResidencyGovernor::*;
+    private import KontinuumDelcDeviceActuatorLifecycle::*;
+    private import KontinuumDelcSparseExpertResidency::*;
 
     calc def Audit {
         attribute epistemicCoreOk : Boolean =
@@ -107,6 +109,10 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             KontinuumDelcMeshResidencyGovernor::Audit();
         attribute executionResidencyGovernorOk : Boolean =
             KontinuumDelcExecutionResidencyGovernor::Audit();
+        attribute deviceActuatorLifecycleOk : Boolean =
+            KontinuumDelcDeviceActuatorLifecycle::Audit();
+        attribute sparseExpertResidencyOk : Boolean =
+            KontinuumDelcSparseExpertResidency::Audit();
 
         return passed : Boolean =
             epistemicCoreOk and
@@ -140,6 +146,8 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             vmResidencyGovernorOk and
             fabricResidencyGovernorOk and
             meshResidencyGovernorOk and
-            executionResidencyGovernorOk;
+            executionResidencyGovernorOk and
+            deviceActuatorLifecycleOk and
+            sparseExpertResidencyOk;
     }
 }

@@ -18,12 +18,15 @@
 ;;;     `csrc/ffi-gpu-device.ss` (`alloc/read/write/copy`, `load_library`,
 ;;;     `compile_pso`, `resolve_pso`, `submit_tape`, `poll/wait_ticket`).
 
-(import (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
+(import (only-in :clan/poo/object .@)
+        (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u8-put-u32-le! pack-gpu-dispatch-256b!
                  pack-gpu-blit-copy-256b! pack-gpu-blit-zero-256b!)
         :tao3k/kontinuum/csrc/ffi-gpu-device
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-amx-algebra
                  register-gpu-prog-staging-hooks!)
+        (only-in :tao3k/kontinuum/runtime/residency/features/execution-residency/platforms
+                 active-execution-platform)
         "gguf-mmap-store.ss"
         "ple-host-gather.ss"
         "unified-wave-compiler.ss")
@@ -48,6 +51,7 @@
   gpu-prog-reset!
   gpu-prog-alloc-buf!
   gpu-prog-alloc-raw-buf!
+  gpu-prog-free-buf!
   gpu-prog-bind-weight!
   gpu-prog-bind-ple!
   gpu-prog-append-op!
@@ -56,6 +60,10 @@
   gpu-prog-op-kind
   gpu-prog-read-op
   gpu-prog-copy-buf!
+  gpu-prog-copy-buf-async!
+  gpu-prog-batch-cap
+  gpu-prog-ensure-batch-capacity!
+  gpu-prog-trim-scratch!
   ;; Direct UMA read/write/tape primitives (used by runtime + Pillars 1-4!)
   gpu-prog-write-u8!
   gpu-prog-write-u32!
@@ -131,9 +139,34 @@
 (def +dev-buf-weight+     #x10000000)
 (def +dev-buf-dummy+      #x0FFFFFFF)
 
-(def +max-batch+          64)
-(def +batch-scratch-cap+  (* 512 1024))
-(def +emmu-kv-plan-bytes+ 1120)
+(def +default-lean-batch-cap+ 64)
+(def +batch-scratch-cap+      (* 512 1024))
+(def +emmu-kv-plan-bytes+     1120)
+(def +lean-moe-tmp-bytes+     (* 4 1024 1024))
+
+(def (%platform-initial-batch-cap)
+  (let* ((plat (active-execution-platform))
+         (mb   (and plat (.@ plat max-batch))))
+    (if (and (fixnum? mb) (> mb 0)) mb +default-lean-batch-cap+)))
+
+(def (%ensure-vec-cap! vec need (fill 0))
+  (let ((len (vector-length vec)))
+    (if (< need len)
+      vec
+      (let* ((nc (let lp ((c (max 16 len))) (if (> c need) c (lp (* c 2)))))
+             (nv (make-vector nc fill)))
+        (do ((i 0 (+ i 1))) ((= i len))
+          (vector-set! nv i (vector-ref vec i)))
+        nv))))
+
+(def (%ensure-u32-cap vec need)
+  (if (<= need (u32vector-length vec)) vec (make-u32vector need 0)))
+
+(def (%ensure-s32-cap vec need)
+  (if (<= need (s32vector-length vec)) vec (make-s32vector need 0)))
+
+(def (%ensure-f32-cap vec need)
+  (if (<= need (f32vector-length vec)) vec (make-f32vector need 0.0)))
 
 (def (%now-ms) (* 1000.0 (time->seconds (current-time))))
 
@@ -158,9 +191,11 @@
    wave-save-recur-in? wave-gdn-readonly? wave-t0-ms
    ;; Pure-Scheme PLE host lookup state (optional)
    ple
-   ;; Reusable host scratch vectors (zero allocation per wave!)
+   ;; Reusable host scratch vectors (dynamically growable, zero alloc per steady-state wave!)
    tmp-toks-u32 tmp-plan-u8 tmp-out-u32 tmp-out-f32 tmp-bkt-u32
-   shared-enc-cell)
+   shared-enc-cell
+   ;; Platform-derived dynamic wave batch capacity (replaces static +max-batch+ 64 ceiling)
+   batch-cap)
   transparent: #t)
 
 (def (%put-u32! u off val) (u8-put-u32-le! u off val))
@@ -187,33 +222,35 @@
 (def (gpu-prog-create store max-seq-len)
   (let ((dev (c-kont-gpu-dev-create)))
     (unless dev (error "gpu-prog-create: kont_gpu_dev_create failed"))
-    (let* ((p (make-gpu-program
+    (let* ((init-b (%platform-initial-batch-cap))
+           (p (make-gpu-program
                 store dev max-seq-len 0 0
-                (make-vector 2048 0) (make-vector 2048 0) (make-vector 2048 0) 0
-                (make-vector 4096 0) 0
+                (make-vector 256 0) (make-vector 256 0) (make-vector 256 0) 0
+                (make-vector 512 0) 0
                 '() '#() #t
                 -1 -1 -1
                 -1 -1 -1 -1 0
                 (make-hash-table) (make-hash-table)
                 #f '() '#() '#() -1 -1 -1
-                #f 0 0 (make-s32vector +max-batch+ 0) (make-hash-table)
+                #f 0 0 (make-s32vector init-b 0) (make-hash-table)
                 #f #f 0.0
                 #f
-                (make-u32vector +max-batch+ 0)
+                (make-u32vector init-b 0)
                 (make-u8vector +emmu-kv-plan-bytes+ 0)
-                (make-u32vector +max-batch+ 0)
-                (make-f32vector +max-batch+ 0.0)
+                (make-u32vector init-b 0)
+                (make-f32vector init-b 0.0)
                 (make-u32vector 16 0)
-                (create-shared-encoder-cell 'gpu-program-shared-encoder)))
-           (toks-b (gpu-prog-alloc-raw-buf! p (* +max-batch+ 4) 0))
+                (create-shared-encoder-cell 'gpu-program-shared-encoder)
+                init-b))
+           (toks-b (gpu-prog-alloc-raw-buf! p (* init-b 4) 0))
            (plan-b (gpu-prog-alloc-raw-buf! p +emmu-kv-plan-bytes+ 0))
            (bkt-b  (gpu-prog-alloc-raw-buf! p 16384 0))
-           (mtmp-b (gpu-prog-alloc-raw-buf! p (* 4 1024 1024) 1)))
+           (mtmp-b (gpu-prog-alloc-raw-buf! p +lean-moe-tmp-bytes+ 1)))
       (set! (gpu-program-toks-buf p) toks-b)
       (set! (gpu-program-plan-buf p) plan-b)
       (set! (gpu-program-moe-buckets-buf p) bkt-b)
       (set! (gpu-program-moe-tmp-buf p) mtmp-b)
-      (set! (gpu-program-moe-tmp-bytes p) (* 4 1024 1024))
+      (set! (gpu-program-moe-tmp-bytes p) +lean-moe-tmp-bytes+)
       p)))
 
 (def (gpu-prog-shared-encoder-cell prog) (gpu-program-shared-enc-cell prog))
@@ -227,31 +264,80 @@
     (c-kont-gpu-dev-close (gpu-program-dev prog))
     (set! (gpu-program-dev prog) #f)))
 
+(def (%record-buf-meta! prog id stride-bytes alloc-bytes kind)
+  (let ((bs (%ensure-vec-cap! (gpu-program-buf-strides prog) id 0))
+        (bb (%ensure-vec-cap! (gpu-program-buf-bytes prog)   id 0))
+        (bk (%ensure-vec-cap! (gpu-program-buf-kinds prog)   id 0)))
+    (set! (gpu-program-buf-strides prog) bs)
+    (set! (gpu-program-buf-bytes prog)   bb)
+    (set! (gpu-program-buf-kinds prog)   bk)
+    (vector-set! bs id stride-bytes)
+    (vector-set! bb id alloc-bytes)
+    (vector-set! bk id kind)
+    (when (>= id (gpu-program-n-bufs prog))
+      (set! (gpu-program-n-bufs prog) (+ id 1)))))
+
 ;; Allocate raw device buffer with exact byte size (`storage-kind`: 0=shared, 1=private).
 (def (gpu-prog-alloc-raw-buf! prog n-bytes (storage-kind 0))
   (let ((id (c-kont-gpu-dev-alloc-buf (gpu-program-dev prog) n-bytes storage-kind)))
     (when (< id 0) (error "gpu-prog-alloc-raw-buf! failed" n-bytes storage-kind))
-    (vector-set! (gpu-program-buf-strides prog) id n-bytes)
-    (vector-set! (gpu-program-buf-bytes prog)   id n-bytes)
-    (vector-set! (gpu-program-buf-kinds prog)   id (if (= storage-kind 1) 2 0))
-    (when (>= id (gpu-program-n-bufs prog))
-      (set! (gpu-program-n-bufs prog) (+ id 1)))
+    (%record-buf-meta! prog id n-bytes n-bytes (if (= storage-kind 1) 2 0))
     id))
 
-;; Model-level buffer allocation (`kind`: 0=scratch [x64 batch multiplier if <=512KiB],
+;; Epoch-quiesced physical buffer reclaim via zero-new-FFI `n_bytes == 0` sentinel.
+(def (gpu-prog-free-buf! prog buf-id)
+  (if (or (not prog) (not (gpu-program-dev prog)) (< buf-id 0))
+    -1
+    (let ((rc (c-kont-gpu-dev-alloc-buf (gpu-program-dev prog) 0 buf-id)))
+      (when (and (= rc 0) (< buf-id (vector-length (gpu-program-buf-bytes prog))))
+        (vector-set! (gpu-program-buf-strides prog) buf-id 0)
+        (vector-set! (gpu-program-buf-bytes prog)   buf-id 0)
+        (vector-set! (gpu-program-buf-kinds prog)   buf-id 0))
+      rc)))
+
+(def (gpu-prog-batch-cap prog)
+  (gpu-program-batch-cap prog))
+
+;; Dynamically grow host/device batch capacity beyond legacy 64 ceiling without leaks.
+(def (gpu-prog-ensure-batch-capacity! prog need-batch)
+  (let ((cur (gpu-program-batch-cap prog)))
+    (when (> need-batch cur)
+      (let* ((nc (let lp ((c (max 16 cur))) (if (>= c need-batch) c (lp (* c 2)))))
+             (old-toks (gpu-program-toks-buf prog))
+             (new-toks (gpu-prog-alloc-raw-buf! prog (* nc 4) 0)))
+        (set! (gpu-program-toks-buf prog) new-toks)
+        (when (>= old-toks 0) (gpu-prog-free-buf! prog old-toks))
+        (set! (gpu-program-recur-wave-toks prog) (%ensure-s32-cap (gpu-program-recur-wave-toks prog) nc))
+        (set! (gpu-program-tmp-toks-u32 prog)    (%ensure-u32-cap (gpu-program-tmp-toks-u32 prog) nc))
+        (set! (gpu-program-tmp-out-u32 prog)     (%ensure-u32-cap (gpu-program-tmp-out-u32 prog) nc))
+        (set! (gpu-program-tmp-out-f32 prog)     (%ensure-f32-cap (gpu-program-tmp-out-f32 prog) nc))
+        (set! (gpu-program-batch-cap prog) nc)))
+    (gpu-program-batch-cap prog)))
+
+;; Reclaim oversized transient private MoE scratch back to lean baseline under pressure.
+(def (gpu-prog-trim-scratch! prog (target-bytes +lean-moe-tmp-bytes+))
+  (let ((cur-bytes (gpu-program-moe-tmp-bytes prog))
+        (old-buf   (gpu-program-moe-tmp-buf prog))
+        (tgt       (max +lean-moe-tmp-bytes+ target-bytes)))
+    (if (> cur-bytes tgt)
+      (let ((nb (gpu-prog-alloc-raw-buf! prog tgt 1)))
+        (set! (gpu-program-moe-tmp-buf prog) nb)
+        (set! (gpu-program-moe-tmp-bytes prog) tgt)
+        (when (>= old-buf 0) (gpu-prog-free-buf! prog old-buf))
+        (- cur-bytes tgt))
+      0)))
+
+;; Model-level buffer allocation (`kind`: 0=scratch [x batch-cap multiplier if <=512KiB],
 ;; 1=shared persistent state [zeroed on reset], 2=private KV/state [zeroed on reset]).
 (def (gpu-prog-alloc-buf! prog stride-bytes kind)
-  (let* ((alloc-bytes (if (and (= kind 0) (<= stride-bytes +batch-scratch-cap+))
-                        (* stride-bytes +max-batch+)
+  (let* ((bcap        (gpu-program-batch-cap prog))
+         (alloc-bytes (if (and (= kind 0) (<= stride-bytes +batch-scratch-cap+))
+                        (* stride-bytes bcap)
                         stride-bytes))
          (storage     (if (= kind 2) 1 0))
          (id          (c-kont-gpu-dev-alloc-buf (gpu-program-dev prog) alloc-bytes storage)))
     (when (< id 0) (error "gpu-prog-alloc-buf! failed" stride-bytes kind))
-    (vector-set! (gpu-program-buf-strides prog) id stride-bytes)
-    (vector-set! (gpu-program-buf-bytes prog)   id alloc-bytes)
-    (vector-set! (gpu-program-buf-kinds prog)   id kind)
-    (when (>= id (gpu-program-n-bufs prog))
-      (set! (gpu-program-n-bufs prog) (+ id 1)))
+    (%record-buf-meta! prog id stride-bytes alloc-bytes kind)
     id))
 
 (def (gpu-prog-bind-weight! prog tensor-name)
@@ -260,7 +346,9 @@
       -1
       (let ((wid (c-kont-gpu-dev-bind-file-range (gpu-program-dev prog) path off nb)))
         (when (>= wid 0)
-          (vector-set! (gpu-program-weight-dtypes prog) wid gt)
+          (let ((wd (%ensure-vec-cap! (gpu-program-weight-dtypes prog) wid 0)))
+            (set! (gpu-program-weight-dtypes prog) wd)
+            (vector-set! wd wid gt))
           (when (>= wid (gpu-program-n-weights prog))
             (set! (gpu-program-n-weights prog) (+ wid 1))))
         wid))))
@@ -268,7 +356,7 @@
 (def (gpu-prog-bind-ple! prog tensor-name target-buf n-heads head-dim eos-id params-u64)
   (let ((binding (make-ple-host-binding
                    (gpu-program-store prog) tensor-name target-buf
-                   n-heads head-dim eos-id params-u64 +max-batch+)))
+                   n-heads head-dim eos-id params-u64 (gpu-program-batch-cap prog))))
     (if (not binding) 0
       (begin (set! (gpu-program-ple prog) binding) 1))))
 
@@ -334,6 +422,12 @@
 (def (gpu-prog-copy-buf! src-p src-b src-off dst-p dst-b dst-off nb)
   (c-kont-gpu-dev-copy-buf (gpu-program-dev src-p) src-b src-off
                            (gpu-program-dev dst-p) dst-b dst-off nb))
+
+;; Non-blocking same-device async BLIT_COPY via 1-record POD tape -> returns ticket id.
+(def (gpu-prog-copy-buf-async! prog src-b src-off dst-b dst-off nb)
+  (let ((tape (make-u8vector +dev-disp-bytes+ 0)))
+    (%write-blit-copy! tape 0 src-b dst-b nb src-off dst-off)
+    (gpu-prog-submit-tape! prog tape 1)))
 
 (def (gpu-prog-write-u8! prog bid off u8 nb)
   (c-kont-gpu-dev-write-buf (gpu-program-dev prog) bid off u8 nb))
@@ -511,18 +605,21 @@
 
 (def (gpu-prog-begin-wave! prog toks-s32 n save-rec plan-u8-opt)
   (cond
-    ((or (<= n 0) (> n +max-batch+)) -1)
+    ((<= n 0) -1)
     ((>= (+ (gpu-program-pos prog) n) (gpu-program-max-seq prog)) -2)
     ((and plan-u8-opt (< (u8vector-length plan-u8-opt) +emmu-kv-plan-bytes+)) -2)
     (else
+     (gpu-prog-ensure-batch-capacity! prog n)
      (%ensure-recur-scanned! prog)
      (set! (gpu-program-wave-t0-ms prog) (%now-ms))
-     ;; Ensure moe-tmp private scratch capacity
+     ;; Ensure moe-tmp private scratch capacity & epoch-retire replaced buffer
      (let ((need (* n 8 8192 4)))
        (when (> need (gpu-program-moe-tmp-bytes prog))
-         (let ((nb (gpu-prog-alloc-raw-buf! prog need 1)))
+         (let ((old (gpu-program-moe-tmp-buf prog))
+               (nb  (gpu-prog-alloc-raw-buf! prog need 1)))
            (set! (gpu-program-moe-tmp-buf prog) nb)
-           (set! (gpu-program-moe-tmp-bytes prog) need))))
+           (set! (gpu-program-moe-tmp-bytes prog) need)
+           (when (>= old 0) (gpu-prog-free-buf! prog old)))))
      ;; Stage EMMU-KV tree plan (or fresh linear wave header)
      (if plan-u8-opt
        (gpu-prog-write-u8! prog (gpu-program-plan-buf prog) 0 plan-u8-opt +emmu-kv-plan-bytes+)
@@ -581,7 +678,7 @@
      0)))
 
 (def (gpu-prog-end-wave! prog n run-lmhead advance-pos out-next-s32 meta4-u32)
-  (if (or (<= n 0) (> n +max-batch+))
+  (if (<= n 0)
     -1
     (let* ((dt-ms (- (%now-ms) (gpu-program-wave-t0-ms prog)))
            (nan-f 0))

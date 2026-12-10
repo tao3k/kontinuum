@@ -114,16 +114,14 @@
         0)))))
 
 ;; Single-wave coalesced KV/GDN/PLE prefix sync for Tier-0/L0 silent forced spans.
-;; Ingests `toks-s32[0..n)` (`1 <= n <= 64`) in ONE GPU wave (`save_rec = 0`, zero
-;; snapshot/restore overhead). When `run-lmhead = 0` (intermediate forced chunks),
-;; skips `lm_head` completely (`0 B` LM-Head DRAM traffic!) and returns `0`; when
-;; `run-lmhead = 1` (final chunk before bifurcation), returns the exact 0-ULP
-;; next-token argmax at slot `n - 1` (or `-1` on hardware error/NaN).
+;; Ingests `toks-s32[0..n)` (`n >= 1`, dynamically bounded by platform batch-cap
+;; rather than a legacy static 64 ceiling) in ONE GPU wave (`save_rec = 0`).
 (def (gpu-prog-sync-forced-span! prog tenc (toks-s32 : :s32vector) (n : :fixnum)
                                  (run-lmhead : :fixnum := 1)) => :fixnum
-  (if (or (fx<= n 0) (fx> n 64) (not (exec-residency-live-decode-wave-admit?)))
+  (if (or (fx<= n 0) (not (exec-residency-live-decode-wave-admit?)))
     -1
-    (let* ((nops (gpu-prog-op-count prog))
+    (let* ((_cap (gpu-prog-ensure-batch-capacity! prog n))
+           (nops (gpu-prog-op-count prog))
            (p0   (gpu-prog-pos prog))
            (lm?  (not (fx= run-lmhead 0)))
            (outn (if lm? (make-s32vector n -1) #f))
@@ -391,11 +389,16 @@
              (if (or (fx<= nops 0) (not (gpu-program-dev prog)))
                '(0 . 0)
                (let* ((_rb      (gpu-prog-runtime-bufs prog))
-                      (need-mt  (* 64 8 8192 4))
+                      (bcap     (max 1 (gpu-prog-batch-cap prog)))
+                      (need-mt  (* (min bcap 64) 8 8192 4))
                       (_mt      (when (< (gpu-program-moe-tmp-bytes prog) need-mt)
-                                  (let ((nb (gpu-prog-alloc-raw-buf! prog need-mt 1)))
+                                  (let ((old (gpu-program-moe-tmp-buf prog))
+                                        (nb  (gpu-prog-alloc-raw-buf! prog need-mt 1)))
                                     (set! (gpu-program-moe-tmp-buf prog) nb)
-                                    (set! (gpu-program-moe-tmp-bytes prog) need-mt))))
+                                    (set! (gpu-program-moe-tmp-bytes prog) need-mt)
+                                    (when (>= old 0) (gpu-prog-free-buf! prog old)))))
+                      (dyadic-bs (let lp ((b 1) (acc '()))
+                                   (if (> b bcap) (reverse acc) (lp (* b 2) (cons b acc)))))
                       (has-rec? (and (gpu-prog-has-recurrent? prog) #t))
                       (has-ple? (and (gpu-prog-has-ple? prog) #t))
                       (old-save (gpu-program-wave-save-recur-in? prog))
@@ -410,8 +413,8 @@
                  (dynamic-wind
                    void
                    (lambda ()
-                     ;; Prefill dyadic classes (`run-lm? = #f`)
-                     (for-each (lambda (b) (warm! b #f #f 0)) '(1 2 4 8 16 32 64))
+                     ;; Prefill dyadic classes derived from active platform batch-cap (`run-lm? = #f`)
+                     (for-each (lambda (b) (warm! b #f #f 0)) dyadic-bs)
                      ;; Single-token decode (`run-lm? = #t`)
                      (warm! 1 #t #f 0)
                      ;; Linear speculative decode (`B in {2, 4, 8}`, read-only GDN when recurrent)
