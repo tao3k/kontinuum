@@ -26,6 +26,7 @@
         :tao3k/kontinuum/std/pipelines/objects
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/runtime/concurrency/micro-stream
+        :tao3k/kontinuum/runtime/residency/fabric-residency-governor
         :tao3k/kontinuum/profiles/inference/concurrency-core
         :tao3k/kontinuum/server/compute-plane/worker-pool
         :tao3k/kontinuum/server/compute-plane/worker-io-lane
@@ -90,6 +91,7 @@
   smp-exec-lane-c-dirty-drain-aborts
   smp-exec-lane-c-closed-rejects
   ;; Unified shutdown, telemetry & POO / Tracked CLOS-MOP / Pipeline objects
+  smp-exec-pressure-throttles
   smp-exec-shutdown!
   smp-exec-metrics
   ComputePlaneExecutorEngine.
@@ -130,6 +132,18 @@
 (def %lane-a-slot-parallel 0)
 (def %lane-a-slot-ws       1)
 (def %lane-a-slot-inline   2)
+(def *exec-pressure-throttles* (make-atomic-fxbox 0))
+
+(def (smp-exec-pressure-throttles) => :fixnum
+  (atomic-fxbox-ref *exec-pressure-throttles* (memory-order acquire)))
+
+(def (%exec-governed-workers (req-w : :fixnum)) => :fixnum
+  (let-values (((adm? madm? plvl) (fabric-residency-live-state)))
+    (let ((w (fabric-residency-effective-workers req-w adm? madm? plvl)))
+      (when (and (fx> req-w 1) (fx< w req-w))
+        (atomic-fxbox-fetch-add! *exec-pressure-throttles* 1 (memory-order relaxed))
+        (fabric-residency-governor-record-worker-throttle!))
+      w)))
 
 (def (%lane-a-sum (slot : :fixnum)) => :fixnum
   (let-values (((_cnt sum _mx _last)
@@ -201,9 +215,10 @@
            (eff-min (if (fx> min-override 0)
                       min-override
                       (concurrency-policy-cutoff pol kind)))
-           (eff-w   (if (fx> workers-override 0)
+           (raw-w   (if (fx> workers-override 0)
                       workers-override
-                      (concurrency-profile-desc-pool-workers pol))))
+                      (concurrency-profile-desc-pool-workers pol)))
+           (eff-w   (%exec-governed-workers raw-w)))
       (if (and (fx>= n eff-min) (fx> eff-w 1))
         (begin
           (telemetry-sink-record-slot! (%lane-a-sink) %lane-a-slot-parallel 1)
@@ -227,9 +242,10 @@
            (eff-min (if (fx> min-override 0)
                       min-override
                       (concurrency-policy-cutoff pol kind)))
-           (eff-w   (if (fx> workers-override 0)
+           (raw-w   (if (fx> workers-override 0)
                       workers-override
-                      (concurrency-profile-desc-pool-workers pol))))
+                      (concurrency-profile-desc-pool-workers pol)))
+           (eff-w   (%exec-governed-workers raw-w)))
       (if (and (fx>= n eff-min) (fx> eff-w 1))
         (begin
           (telemetry-sink-record-slot! (%lane-a-sink) %lane-a-slot-ws 1)
@@ -245,7 +261,8 @@
                                (chunk-size : :fixnum := 0)
                                (workers-override : :fixnum := -1))
   => ws-async-handle
-  (let ((eff-w (if (fx> workers-override 0) workers-override (smp-exec-pool-workers))))
+  (let* ((raw-w (if (fx> workers-override 0) workers-override (smp-exec-pool-workers)))
+         (eff-w (%exec-governed-workers raw-w)))
     (telemetry-sink-record-slot! (%lane-a-sink) %lane-a-slot-ws 1)
     (default-ws-pool-submit-async! (fxmax 1 eff-w) n worker-fn chunk-size)))
 
@@ -268,8 +285,14 @@
   (io-lane-channel))
 
 (def (smp-exec-io-submit! (tag : :symbol) (thunk : :procedure) (comp-opt #f))
-  (let ((pol-lanes (using (p (smp-exec-policy) :- concurrency-profile-desc) p.io-prefetch-lanes)))
-    (io-lane-submit! tag thunk comp-opt pol-lanes)))
+  (let-values (((adm? madm? plvl) (fabric-residency-live-state)))
+    (if (not (fabric-residency-io-submit-admissible? tag adm? madm? plvl))
+      (begin
+        (atomic-fxbox-fetch-add! *exec-pressure-throttles* 1 (memory-order relaxed))
+        (fabric-residency-governor-record-worker-throttle!)
+        #f)
+      (let ((pol-lanes (using (p (smp-exec-policy) :- concurrency-profile-desc) p.io-prefetch-lanes)))
+        (io-lane-submit! tag thunk comp-opt pol-lanes)))))
 
 (def (smp-exec-shutdown-io-lanes!) => :void
   (io-lane-shutdown!))
@@ -313,6 +336,7 @@
         0)
       (memory-order release)))
   (atomic-box-set! %lane-a-sink-box (%make-lane-a-sink) (memory-order release))
+  (atomic-fxbox-set! *exec-pressure-throttles* 0 (memory-order release))
   (smp-exec-reset-continuation-counters!)
   (void))
 
@@ -350,6 +374,7 @@
                      ("lane_b_completed" (io-lane-completed-count))
                      ("lane_b_errors" (io-lane-error-count))
                      ("lane_b_rejected" (io-lane-rejected-count))
+                     ("residency_pressure_throttles" (smp-exec-pressure-throttles))
                      ("effect_handlers" (effect-handler-metrics)))))
         (for-each (lambda (kv) (hash-put! h (car kv) (cdr kv))) cm)
         h))))

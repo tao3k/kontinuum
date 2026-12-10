@@ -28,6 +28,7 @@
         :std/sync/threads
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/runtime/concurrency/continuation-registry
+        :tao3k/kontinuum/runtime/residency/fabric-residency-governor
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/epistemic-plane/sampler-config
@@ -71,7 +72,18 @@
         start-engine-actor!
         engine-actor-call
         engine-actor-call-async
-        actor-fanout-branches!)
+        actor-fanout-branches!
+        engine-actor-fanout-serializations
+        engine-actor-breaker-denials)
+
+(def *ea-fanout-pressure-serializations* (make-atomic-fxbox 0))
+(def *ea-breaker-denials*                (make-atomic-fxbox 0))
+
+(def (engine-actor-fanout-serializations) => :fixnum
+  (atomic-fxbox-ref *ea-fanout-pressure-serializations* (memory-order acquire)))
+
+(def (engine-actor-breaker-denials) => :fixnum
+  (atomic-fxbox-ref *ea-breaker-denials* (memory-order acquire)))
 
 (def proto:/kontinuum-engine "/tao3k/kontinuum/engine/v1")
 
@@ -473,82 +485,99 @@
                                           (src-did (let ((src (Envelope-source in-reply)))
                                                      (if (Handle? src) (Handle-host src) ""))))
                                      (if (eq? mode 'descriptor-hash)
-                                       (if (and (fx> dsid 0) (fx> dexp 0))
-                                         (let-values (((ready? sl rcnt rbytes)
-                                                       (pd-slab-stage-try-take-ready! stage-id dsid dexp)))
-                                           (if ready?
-                                             (begin
-                                               (when (pair? sl) (pd-slab-stage-release-slabs! stage-id sl))
-                                               (--> (append `((status . decoded) (exec-mode . descriptor-hash)
-                                                              (req-id . ,req-id) (received-delta-blocks . ,ndel)
-                                                              (raw-slabs-received . ,rcnt) (raw-slab-bytes . ,rbytes)
-                                                              (max-toks . ,max-toks) (descriptor . ,desc))
-                                                            (%live-pd-telemetry s))))
+                                       (begin
+                                         (fabric-residency-governor-record-zero-gpu-bypass!)
+                                         (if (and (fx> dsid 0) (fx> dexp 0))
+                                           (let-values (((ready? sl rcnt rbytes)
+                                                         (pd-slab-stage-try-take-ready! stage-id dsid dexp)))
+                                             (if ready?
+                                               (begin
+                                                 (when (pair? sl) (pd-slab-stage-release-slabs! stage-id sl))
+                                                 (--> (append `((status . decoded) (exec-mode . descriptor-hash)
+                                                                (req-id . ,req-id) (received-delta-blocks . ,ndel)
+                                                                (raw-slabs-received . ,rcnt) (raw-slab-bytes . ,rbytes)
+                                                                (max-toks . ,max-toks) (descriptor . ,desc))
+                                                              (%live-pd-telemetry s))))
+                                               (native-actor-dispatch-pool-submit-reply!
+                                                 dispatch-pool in-reply
+                                                 (lambda ()
+                                                   (let-values (((s2 c2 b2)
+                                                                 (pd-slab-stage-take! stage-id dsid dexp
+                                                                   timeout-s: 5.0 peer-did: src-did)))
+                                                     (when (pair? s2) (pd-slab-stage-release-slabs! stage-id s2))
+                                                     (append `((status . decoded) (exec-mode . descriptor-hash)
+                                                               (req-id . ,req-id) (received-delta-blocks . ,ndel)
+                                                               (raw-slabs-received . ,c2) (raw-slab-bytes . ,b2)
+                                                               (max-toks . ,max-toks) (descriptor . ,desc))
+                                                             (%live-pd-telemetry s)))))))
+                                           (--> (append `((status . decoded) (exec-mode . descriptor-hash)
+                                                          (req-id . ,req-id) (received-delta-blocks . ,ndel)
+                                                          (raw-slabs-received . 0) (raw-slab-bytes . 0)
+                                                          (max-toks . ,max-toks) (descriptor . ,desc))
+                                                        (%live-pd-telemetry s)))))
+                                       ;; RT-179: Fail-closed firewall on GPU-bound `'live-generate` /
+                                       ;; `'portable-checkpoint` P/D dispatches when residency breaker is OPEN!
+                                       (let-values (((adm? madm? plvl) (fabric-residency-live-state)))
+                                         (if (not (fabric-residency-pd-dispatch-admissible? mode adm? madm? plvl))
+                                           (begin
+                                             (atomic-fxbox-fetch-add! *ea-breaker-denials* 1 (memory-order relaxed))
+                                             (fabric-residency-governor-record-actor-breaker-denial!)
+                                             (--> (append `((status . rejected)
+                                                            (reason . residency-breaker-open)
+                                                            (exec-mode . ,mode)
+                                                            (req-id . ,req-id))
+                                                          (%live-pd-telemetry s))))
+                                           (let ((eff-ttl (fabric-residency-effective-ttl-ms
+                                                            (%ea-al desc 'tool-ttl-ms 30000)
+                                                            adm? madm? plvl)))
                                              (native-actor-dispatch-pool-submit-reply!
                                                dispatch-pool in-reply
                                                (lambda ()
-                                                 (let-values (((s2 c2 b2)
-                                                               (pd-slab-stage-take! stage-id dsid dexp
-                                                                 timeout-s: 5.0 peer-did: src-did)))
-                                                   (when (pair? s2) (pd-slab-stage-release-slabs! stage-id s2))
-                                                   (append `((status . decoded) (exec-mode . descriptor-hash)
-                                                             (req-id . ,req-id) (received-delta-blocks . ,ndel)
-                                                             (raw-slabs-received . ,c2) (raw-slab-bytes . ,b2)
-                                                             (max-toks . ,max-toks) (descriptor . ,desc))
-                                                           (%live-pd-telemetry s)))))))
-                                         (--> (append `((status . decoded) (exec-mode . descriptor-hash)
-                                                        (req-id . ,req-id) (received-delta-blocks . ,ndel)
-                                                        (raw-slabs-received . 0) (raw-slab-bytes . 0)
-                                                        (max-toks . ,max-toks) (descriptor . ,desc))
-                                                      (%live-pd-telemetry s))))
-                                       (native-actor-dispatch-pool-submit-reply!
-                                         dispatch-pool in-reply
-                                         (lambda ()
-                                           (let-values (((sl rcnt rbytes)
-                                                         (if (and (fx> dsid 0) (fx> dexp 0))
-                                                           (pd-slab-stage-take! stage-id dsid dexp
-                                                             timeout-s: 5.0 peer-did: src-did)
-                                                           (values '() 0 0))))
-                                             (when (pair? sl) (pd-slab-stage-release-slabs! stage-id sl))
-                                             (with-actor-context
-                                               (enrich-continuation-actor-context
-                                                 `((req-id . ,req-id) (linear-mode . ,s.linear-mode)))
-                                               (lambda ()
-                                                 (let ((out
-                                                        (with-catch
-                                                          (lambda (e) `((status . error) (exec-mode . ,mode)
-                                                                        (error . ,(error-message e))))
-                                                          (lambda ()
-                                                            (if (eq? mode 'portable-checkpoint)
-                                                              (let* ((pdesc (or (%ea-al desc 'portable-desc #f) desc))
-                                                                     (res (resume-portable-checkpoint-actor!
-                                                                            s pdesc max-toks
-                                                                            (%ea-al desc 'forbidden-substr #f)
-                                                                            (and (%ea-al desc 'retract-first? #f) #t)
-                                                                            (%ea-al desc 'max-repairs 0)
-                                                                            (%ea-al desc 'cur-fact-rev 0)
-                                                                            (%ea-al desc 'cur-committed-pos 0)
-                                                                            (%ea-al desc 'cur-receipts 0)
-                                                                            (%ea-al desc 'next-gen 2))))
-                                                                `((status . decoded) (exec-mode . portable-checkpoint)
-                                                                  (req-id . ,req-id) (received-delta-blocks . ,ndel)
-                                                                  (raw-slabs-received . ,rcnt) (raw-slab-bytes . ,rbytes)
-                                                                  (max-toks . ,max-toks) (resume-info . ,res)
-                                                                  (descriptor . ,desc)))
-                                                              (let ((info (submit-actor-req-and-await!
-                                                                            s req-id (%ea-al desc 'prompt "") max-toks
-                                                                            (%ea-al desc 'ban-substr #f)
-                                                                            (%ea-al desc 'session-id #f)
-                                                                            (%ea-al desc 'tool-ttl-ms 30000)
-                                                                            (%ea-al desc 'timeout-ms 15000)
-                                                                            #f (%ea-al desc 'parent-sid #f)
-                                                                            (%ea-al desc 'sampling #f))))
-                                                                `((status . decoded) (exec-mode . live-generate)
-                                                                  (req-id . ,req-id) (received-delta-blocks . ,ndel)
-                                                                  (raw-slabs-received . ,rcnt) (raw-slab-bytes . ,rbytes)
-                                                                  (max-toks . ,max-toks) (gen-info . ,info)
-                                                                  (descriptor . ,desc))))))))
-                                                   (append out (%live-pd-telemetry s))))))))))
+                                                 (let-values (((sl rcnt rbytes)
+                                                               (if (and (fx> dsid 0) (fx> dexp 0))
+                                                                 (pd-slab-stage-take! stage-id dsid dexp
+                                                                   timeout-s: 5.0 peer-did: src-did)
+                                                                 (values '() 0 0))))
+                                                   (when (pair? sl) (pd-slab-stage-release-slabs! stage-id sl))
+                                                   (with-actor-context
+                                                     (enrich-continuation-actor-context
+                                                       `((req-id . ,req-id) (linear-mode . ,s.linear-mode)))
+                                                     (lambda ()
+                                                       (let ((out
+                                                              (with-catch
+                                                                (lambda (e) `((status . error) (exec-mode . ,mode)
+                                                                              (error . ,(error-message e))))
+                                                                (lambda ()
+                                                                  (if (eq? mode 'portable-checkpoint)
+                                                                    (let* ((pdesc (or (%ea-al desc 'portable-desc #f) desc))
+                                                                           (res (resume-portable-checkpoint-actor!
+                                                                                  s pdesc max-toks
+                                                                                  (%ea-al desc 'forbidden-substr #f)
+                                                                                  (and (%ea-al desc 'retract-first? #f) #t)
+                                                                                  (%ea-al desc 'max-repairs 0)
+                                                                                  (%ea-al desc 'cur-fact-rev 0)
+                                                                                  (%ea-al desc 'cur-committed-pos 0)
+                                                                                  (%ea-al desc 'cur-receipts 0)
+                                                                                  (%ea-al desc 'next-gen 2))))
+                                                                      `((status . decoded) (exec-mode . portable-checkpoint)
+                                                                        (req-id . ,req-id) (received-delta-blocks . ,ndel)
+                                                                        (raw-slabs-received . ,rcnt) (raw-slab-bytes . ,rbytes)
+                                                                        (max-toks . ,max-toks) (resume-info . ,res)
+                                                                        (descriptor . ,desc)))
+                                                                    (let ((info (submit-actor-req-and-await!
+                                                                                  s req-id (%ea-al desc 'prompt "") max-toks
+                                                                                  (%ea-al desc 'ban-substr #f)
+                                                                                  (%ea-al desc 'session-id #f)
+                                                                                  eff-ttl
+                                                                                  (%ea-al desc 'timeout-ms 15000)
+                                                                                  #f (%ea-al desc 'parent-sid #f)
+                                                                                  (%ea-al desc 'sampling #f))))
+                                                                      `((status . decoded) (exec-mode . live-generate)
+                                                                        (req-id . ,req-id) (received-delta-blocks . ,ndel)
+                                                                        (raw-slabs-received . ,rcnt) (raw-slab-bytes . ,rbytes)
+                                                                        (max-toks . ,max-toks) (gen-info . ,info)
+                                                                        (descriptor . ,desc))))))))
+                                                         (append out (%live-pd-telemetry s)))))))))))))
                                    (serve))
                                   ('stop
                                    (native-actor-dispatch-pool-close! dispatch-pool)
@@ -588,20 +617,37 @@
     (if (fx= n 0)
       '()
       (using (s st :- server-state)
-        (let ((results (make-vector n #f)))
-          (atomic-fxbox-fetch-add! s.actor-tree-runs 1 (memory-order relaxed))
-          (atomic-fxbox-fetch-add! s.actor-branch-spawns n (memory-order relaxed))
-          (with-actor-context
-            (enrich-continuation-actor-context (cons (cons 'linear-mode s.linear-mode) actor-ctx))
-            (lambda ()
-              (with-actor-nursery
-                (lambda (an)
-                  (let lp ((xs items) (i 0))
-                    (when (pair? xs)
-                      (let ((item (car xs))
-                            (idx i))
-                        (nursery-spawn-actor/name an (list 'kont-branch idx)
-                          (lambda ()
-                            (vector-set! results idx (branch-fn item)))))
-                      (lp (cdr xs) (fx+ i 1))))))))
-          (vector->list results))))))
+        (let-values (((adm? madm? plvl) (fabric-residency-live-state)))
+          (let ((results (make-vector n #f))
+                (eff-w   (fabric-residency-effective-actor-fanout n adm? madm? plvl)))
+            (atomic-fxbox-fetch-add! s.actor-tree-runs 1 (memory-order relaxed))
+            (with-actor-context
+              (enrich-continuation-actor-context (cons (cons 'linear-mode s.linear-mode) actor-ctx))
+              (lambda ()
+                (if (fx<= eff-w 1)
+                  ;; RT-179: Under `lvl >= 2` or breaker OPEN, serialize in-place with
+                  ;; 0 nursery actor spawns to prevent concurrent branch-actor storms!
+                  (begin
+                    (when (fx> n 1)
+                      (atomic-fxbox-fetch-add! *ea-fanout-pressure-serializations* 1 (memory-order relaxed))
+                      (fabric-residency-governor-record-actor-serialization!))
+                    (let lp ((xs items) (i 0))
+                      (when (pair? xs)
+                        (vector-set! results i (branch-fn (car xs)))
+                        (lp (cdr xs) (fx+ i 1)))))
+                  ;; Bounded chunked nursery fanout (`eff-w <= 16` normal, `<= 4` warn).
+                  (let ((ivec (list->vector items)))
+                    (atomic-fxbox-fetch-add! s.actor-branch-spawns eff-w (memory-order relaxed))
+                    (with-actor-nursery
+                      (lambda (an)
+                        (let lp ((w 0))
+                          (when (fx< w eff-w)
+                            (let ((worker-idx w))
+                              (nursery-spawn-actor/name an (list 'kont-branch worker-idx)
+                                (lambda ()
+                                  (let slp ((idx worker-idx))
+                                    (when (fx< idx n)
+                                      (vector-set! results idx (branch-fn (vector-ref ivec idx)))
+                                      (slp (fx+ idx eff-w)))))))
+                            (lp (fx+ w 1))))))))))
+            (vector->list results)))))))

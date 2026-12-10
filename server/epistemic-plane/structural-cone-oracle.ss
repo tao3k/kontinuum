@@ -22,6 +22,7 @@
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/algorithms/suffix-automaton
         :tao3k/kontinuum/std/algorithms/ngram-engram
+        :tao3k/kontinuum/runtime/residency/fabric-residency-governor
         "serving-regime-mop.ss"
         "tree-spec-drafter.ss")
 
@@ -32,6 +33,7 @@
   default-subturn-causal-cone-bank
   reset-subturn-causal-cone-bank!
   subturn-causal-cone-bank-stats
+  subturn-causal-cone-bank-pressure-suppressions
   extract-and-register-subturn-cones!
   (struct-out reactive-fence-oracle)
   make-reactive-fence-oracle-iface
@@ -157,6 +159,11 @@
 
 (def default-subturn-causal-cone-bank (create-subturn-causal-cone-bank 64))
 
+(def *cone-bank-pressure-suppressions* (make-atomic-fxbox 0))
+
+(def (subturn-causal-cone-bank-pressure-suppressions) => :fixnum
+  (atomic-fxbox-ref *cone-bank-pressure-suppressions* (memory-order acquire)))
+
 (def (reset-subturn-causal-cone-bank! (bank : subturn-causal-cone-bank := default-subturn-causal-cone-bank)) => :void
   (using (b bank :- subturn-causal-cone-bank)
     (with-owned-mutex-wait b.mu
@@ -164,6 +171,7 @@
       (set! b.order-rev '())
       (set! b.inserts 0)
       (set! b.reuses 0)))
+  (atomic-fxbox-set! *cone-bank-pressure-suppressions* 0 (memory-order release))
   (void))
 
 (def (subturn-causal-cone-bank-stats (bank : subturn-causal-cone-bank := default-subturn-causal-cone-bank)) => :list
@@ -171,37 +179,63 @@
     (:- (with-owned-mutex-wait b.mu
           `((entries . ,(hash-length b.tbl))
             (inserts . ,b.inserts)
-            (reuses  . ,b.reuses)))
+            (reuses  . ,b.reuses)
+            (pressure-suppressions . ,(subturn-causal-cone-bank-pressure-suppressions))))
         :list)))
 
 (def (%bank-register-cone! (bank : subturn-causal-cone-bank) (kind : :symbol)
                            (text : :string) encode-text-fn-opt) => subturn-causal-cone
   (using (b bank :- subturn-causal-cone-bank)
-    (let ((h (%str-fnv1a text)))
-      (:- (with-owned-mutex-wait b.mu
-            (let ((hit (hash-get b.tbl h)))
-              (if (and (subturn-causal-cone? hit)
-                       (string=? (subturn-causal-cone-text (:- hit subturn-causal-cone)) text))
-                (let ((c (:- hit subturn-causal-cone)))
-                  (set! (subturn-causal-cone-reuse-hits c) (fx+ (subturn-causal-cone-reuse-hits c) 1))
-                  (set! b.reuses (fx+ b.reuses 1))
-                  (%r01-rec! 1 1)
-                  c)
-                (let* ((toks (if (procedure? encode-text-fn-opt)
-                               (with-catch (lambda (_e) '()) (lambda () (encode-text-fn-opt text)))
-                               '()))
-                       (c    (make-subturn-causal-cone h kind text (if (list? toks) toks '()) 0)))
-                  (when (fx>= (hash-length b.tbl) b.cap)
-                    (let ((old (reverse b.order-rev)))
-                      (when (pair? old)
-                        (hash-remove! b.tbl (car old))
-                        (set! b.order-rev (reverse (cdr old))))))
-                  (hash-put! b.tbl h c)
-                  (set! b.order-rev (cons h b.order-rev))
-                  (set! b.inserts (fx+ b.inserts 1))
-                  (%r01-rec! 0 1)
-                  c))))
-          subturn-causal-cone))))
+    (let-values (((adm? madm? plvl) (fabric-residency-live-state)))
+      (let ((h       (%str-fnv1a text))
+            (eff-cap (fabric-residency-effective-cone-cap b.cap adm? madm? plvl))
+            (ins-ok? (fabric-residency-cone-insert-admissible? adm? madm? plvl)))
+        (:- (with-owned-mutex-wait b.mu
+              (let ((hit (hash-get b.tbl h)))
+                (if (and (subturn-causal-cone? hit)
+                         (string=? (subturn-causal-cone-text (:- hit subturn-causal-cone)) text))
+                  ;; RT-178: Cached read-only cone hits stay 100% breaker-immune (`0` GPU / `0` alloc)!
+                  (let ((c (:- hit subturn-causal-cone)))
+                    (set! (subturn-causal-cone-reuse-hits c) (fx+ (subturn-causal-cone-reuse-hits c) 1))
+                    (set! b.reuses (fx+ b.reuses 1))
+                    (%r01-rec! 1 1)
+                    (fabric-residency-governor-record-zero-gpu-bypass!)
+                    c)
+                  (if (not ins-ok?)
+                    ;; RT-178: Under breaker OPEN / critical pressure, suppress new bank
+                    ;; inserts & BPE tokenization while contracting existing entries to `eff-cap`.
+                    (begin
+                      (let trim ((steps 0))
+                        (when (and (fx< steps b.cap)
+                                   (fx> (hash-length b.tbl) eff-cap)
+                                   (pair? b.order-rev))
+                          (let ((old (reverse b.order-rev)))
+                            (when (pair? old)
+                              (hash-remove! b.tbl (car old))
+                              (set! b.order-rev (reverse (cdr old)))
+                              (trim (fx+ steps 1))))))
+                      (atomic-fxbox-fetch-add! *cone-bank-pressure-suppressions* 1 (memory-order relaxed))
+                      (fabric-residency-governor-record-cone-suppression!)
+                      (make-subturn-causal-cone h kind text '() 0))
+                    (let* ((toks (if (procedure? encode-text-fn-opt)
+                                   (with-catch (lambda (_e) '()) (lambda () (encode-text-fn-opt text)))
+                                   '()))
+                           (c    (make-subturn-causal-cone h kind text (if (list? toks) toks '()) 0)))
+                      (let trim ((steps 0))
+                        (when (and (fx< steps b.cap)
+                                   (fx>= (hash-length b.tbl) eff-cap)
+                                   (pair? b.order-rev))
+                          (let ((old (reverse b.order-rev)))
+                            (when (pair? old)
+                              (hash-remove! b.tbl (car old))
+                              (set! b.order-rev (reverse (cdr old)))
+                              (trim (fx+ steps 1))))))
+                      (hash-put! b.tbl h c)
+                      (set! b.order-rev (cons h b.order-rev))
+                      (set! b.inserts (fx+ b.inserts 1))
+                      (%r01-rec! 0 1)
+                      c)))))
+            subturn-causal-cone)))))
 
 ;; Decompose OpenAI messages into R0 Sub-Turn Causal Cones (`system` + fenced
 ;; code definitions from prior turns), record cross-turn reuse hits, and prime

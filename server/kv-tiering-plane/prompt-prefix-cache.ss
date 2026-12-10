@@ -13,10 +13,12 @@
 ;;;   - Backed by `Std.Telemetry` (`SubblockPrefixCacheCollector.` + 128B
 ;;;     `still` metric slab for zero-GC `saved_prefill_tokens` tracking).
 
-(import (only-in :clan/poo/object .def)
+(import :std/sync/atomic
+        (only-in :clan/poo/object .def)
         (only-in :clan/poo/mop .defmethod)
         :tao3k/kontinuum/std/cache/objects
         :tao3k/kontinuum/std/telemetry/objects
+        :tao3k/kontinuum/runtime/residency/fabric-residency-governor
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/server/http-plane/http-json
@@ -29,9 +31,14 @@
         sweep-subblock-prompt-cache!
         reset-subblock-prompt-cache-metrics!
         subblock-prompt-cache-metrics
+        subblock-prompt-cache-pressure-suppressions
         SubblockPrefixCacheCollector.)
 
-(def +subblock-ttl-ms+ 120000)
+(def +subblock-ttl-ms+ +frg-subblock-ttl-normal-ms+)
+(def *sb-pressure-suppressions* (make-atomic-fxbox 0))
+
+(def (subblock-prompt-cache-pressure-suppressions) => :fixnum
+  (atomic-fxbox-ref *sb-pressure-suppressions* (memory-order acquire)))
 
 (defstruct subblock-prefix-entry
   ((key         :  :string)
@@ -62,11 +69,15 @@
     auto-evict?: #t
     on-evict!: %release-subblock-entry!))
 
-;; `Std.Telemetry` compiled 128B `still` sink for saved prefill tokens.
-(def %sb-saved-sink
+;; `Std.Telemetry` compiled 128B `still` sink in SRFI-230 atomic-box (`RT-175`, zero torn reset).
+(def (%make-sb-saved-sink)
   (make-still-telemetry-sink 2 '(saved-prefill-tokens)))
+(def %sb-saved-sink-box
+  (make-atomic-box (%make-sb-saved-sink)))
+(def (%sb-saved-sink)
+  (atomic-box-ref %sb-saved-sink-box (memory-order acquire)))
 (def +sb-saved-slot+
-  (telemetry-sink-slot-index %sb-saved-sink 'saved-prefill-tokens))
+  (telemetry-sink-slot-index (%sb-saved-sink) 'saved-prefill-tokens))
 
 ;; Composable `Std.Telemetry` collector merging `Std.Cache` stats + saved tokens.
 (.def (SubblockPrefixCacheCollector. self [CacheTelemetryCollector.])
@@ -77,13 +88,14 @@
 
 (.defmethod (telemetry-collect (c (prototype SubblockPrefixCacheCollector.)))
   (qualifier policy-append)
-  (let-values (((cnt sum-v max-v last-v) (telemetry-sink-read-slot %sb-saved-sink +sb-saved-slot+)))
+  (let-values (((cnt sum-v max-v last-v) (telemetry-sink-read-slot (%sb-saved-sink) +sb-saved-slot+)))
     (list (make-metric-entry 'subblock_prefix_cache_saved_prefill_tokens
                              (fxmax 0 cnt) (fxmax 0 sum-v) (fxmax 0 max-v) (fxmax 0 last-v)))))
 
 (def (reset-subblock-prompt-cache-metrics!) => :void
   (cache-store-reset-stats! %sb-cache-store)
-  (set! %sb-saved-sink (make-still-telemetry-sink 2 '(saved-prefill-tokens)))
+  (atomic-box-set! %sb-saved-sink-box (%make-sb-saved-sink) (memory-order release))
+  (atomic-fxbox-set! *sb-pressure-suppressions* 0 (memory-order release))
   (void))
 
 (def (%subblock-req-eligible? (req : gen-req)) => :boolean
@@ -157,36 +169,46 @@
                  (fx= r.prefill-pos r.plen)
                  (fx>= first-tok 0)
                  (not (fx= first-tok eos)))
-        (let* ((ssm-dec? (fx= (c-kont-model-ssm-decoupled s.model) 1))
-               (ssm-cap  (if ssm-dec? (emmu-arena-ssm-capacity s.arena) 0))
-               (ssm-live (if ssm-dec? (emmu-arena-ssm-live-slots s.arena) 0))
-               (ssm-free (fxmax 0 (fx- ssm-cap ssm-live)))
-               (max-cap  (if (and ssm-dec? (fx<= ssm-cap 7)) 1 2))
-               (key      (%subblock-cache-key s r))
-               (now      (now-ms))
-               (existing (cache-store-lookup-entry! %sb-cache-store key now)))
-          (cond
-           (existing (void))
-           ((or (not ssm-dec?) (fx>= ssm-free 3))
-            (let trim ((steps 0))
-              (when (and (fx< steps max-cap)
-                         (fx>= (cache-store-live-count %sb-cache-store) max-cap))
-                ;; Bounded trim (M35d): halt immediately if 0 evictable victims exist (all pinned).
-                (when (fx> (cache-store-evict-lru! %sb-cache-store now 1) 0)
-                  (trim (fx+ steps 1)))))
-            (let ((forked (emmu-seq-fork r.seq)))
-              (when forked
-                (let ((pclone (make-vector r.plen 0)))
-                  (let cp ((i 0))
-                    (when (fx< i r.plen)
-                      (vector-set! pclone i (vector-ref r.pvec i))
-                      (cp (fx+ i 1))))
-                  (let ((tag (%subblock-scope-tag s r)))
-                    (unless (cache-store-insert!
-                              %sb-cache-store key tag
-                              (subblock-prefix-entry key tag pclone r.plen first-tok forked)
-                              now 0 0 auto-evict?: #t)
-                      (emmu-seq-release-all! forked)))))))))))
+        (let-values (((adm? madm? plvl) (fabric-residency-live-state)))
+          (let ((now (now-ms)))
+            (if (not (fabric-residency-subblock-store-admissible? adm? madm? plvl))
+              ;; RT-175: Suppress new HBM COW forks and actively sweep unpinned snapshots
+              ;; under high pressure (`lvl >= 2`) or breaker OPEN!
+              (begin
+                (atomic-fxbox-fetch-add! *sb-pressure-suppressions* 1 (memory-order relaxed))
+                (fabric-residency-governor-record-subblock-suppression!)
+                (cache-store-sweep-expired! %sb-cache-store now #t idle-ttl-ms: 0))
+              (let* ((ssm-dec? (fx= (c-kont-model-ssm-decoupled s.model) 1))
+                     (ssm-cap  (if ssm-dec? (emmu-arena-ssm-capacity s.arena) 0))
+                     (ssm-live (if ssm-dec? (emmu-arena-ssm-live-slots s.arena) 0))
+                     (ssm-free (fxmax 0 (fx- ssm-cap ssm-live)))
+                     (raw-cap  (if (and ssm-dec? (fx<= ssm-cap 7)) 1 2))
+                     (max-cap  (fabric-residency-subblock-cap raw-cap adm? madm? plvl))
+                     (key      (%subblock-cache-key s r))
+                     (existing (cache-store-lookup-entry! %sb-cache-store key now)))
+                (cond
+                 (existing (void))
+                 ((and (fx> max-cap 0)
+                       (or (not ssm-dec?) (fx>= ssm-free 3)))
+                  (let trim ((steps 0))
+                    (when (and (fx< steps max-cap)
+                               (fx>= (cache-store-live-count %sb-cache-store) max-cap))
+                      ;; Bounded trim (M35d): halt immediately if 0 evictable victims exist (all pinned).
+                      (when (fx> (cache-store-evict-lru! %sb-cache-store now 1) 0)
+                        (trim (fx+ steps 1)))))
+                  (let ((forked (emmu-seq-fork r.seq)))
+                    (when forked
+                      (let ((pclone (make-vector r.plen 0)))
+                        (let cp ((i 0))
+                          (when (fx< i r.plen)
+                            (vector-set! pclone i (vector-ref r.pvec i))
+                            (cp (fx+ i 1))))
+                        (let ((tag (%subblock-scope-tag s r)))
+                          (unless (cache-store-insert!
+                                    %sb-cache-store key tag
+                                    (subblock-prefix-entry key tag pclone r.plen first-tok forked)
+                                    now 0 0 auto-evict?: #t)
+                            (emmu-seq-release-all! forked))))))))))))))
     (void)))
 
 ;;; Longest strict prefix extension lookup (`e.plen < r.plen`) inside the
@@ -228,7 +250,7 @@
                       (cache-store-unpin-entry! %sb-cache-store pinned-ce)
                       (if forked
                         (begin
-                          (telemetry-sink-record-slot! %sb-saved-sink +sb-saved-slot+ blen)
+                          (telemetry-sink-record-slot! (%sb-saved-sink) +sb-saved-slot+ blen)
                           (values forked blen))
                         (values #f 0))))
                   (begin
@@ -262,7 +284,7 @@
                       (cache-store-unpin-entry! %sb-cache-store pinned-ce)
                       (if forked
                         (begin
-                          (telemetry-sink-record-slot! %sb-saved-sink +sb-saved-slot+ r.plen)
+                          (telemetry-sink-record-slot! (%sb-saved-sink) +sb-saved-slot+ r.plen)
                           (values forked ftok))
                         (values #f -1))))
                   (begin
@@ -270,16 +292,20 @@
                     (values #f -1))))))))
       (values #f -1))))
 
-;;; Release expired (or all when `force-all? = #t`) cached COW snapshots cleanly.
+;;; Release expired (or all when `force-all? = #t` or breaker OPEN) cached COW snapshots cleanly.
 (def (sweep-subblock-prompt-cache! (force-all? : :boolean) (now : :integer)) => :void
-  (cache-store-sweep-expired! %sb-cache-store now force-all? idle-ttl-ms: +subblock-ttl-ms+)
+  (let-values (((adm? madm? plvl) (fabric-residency-live-state)))
+    (let* ((eff-ttl (fabric-residency-subblock-ttl-ms adm? madm? plvl))
+           (eff-force? (or force-all? (fx<= eff-ttl 0))))
+      (cache-store-sweep-expired! %sb-cache-store now eff-force? idle-ttl-ms: eff-ttl)))
   (void))
 
 (def (subblock-prompt-cache-metrics)
   (let-values (((hits _misses inserts evictions _inv) (cache-store-read-stats %sb-cache-store))
-               ((_cnt saved-sum _mx _lv) (telemetry-sink-read-slot %sb-saved-sink +sb-saved-slot+)))
+               ((_cnt saved-sum _mx _lv) (telemetry-sink-read-slot (%sb-saved-sink) +sb-saved-slot+)))
     (hash ("entries" (cache-store-live-count %sb-cache-store))
           ("hits" hits)
           ("stores" inserts)
           ("evictions" evictions)
+          ("pressure_suppressions" (subblock-prompt-cache-pressure-suppressions))
           ("saved_prefill_tokens" (fxmax 0 saved-sum)))))

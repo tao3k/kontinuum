@@ -171,9 +171,16 @@
       (case-file "t/integration/server/fixtures/adversarial-closure/cases/slice-residency-zero-legacy.ss")
       (suite-export slice-residency-zero-legacy-test))
     (fixture "vm-residency-zero-legacy"
-      (requirement "REQ-DELC-53")
+      (requirement "REQ-DELC-54")
       (domain "residency/vm-residency-governor, continuation-plane/continuation-vm-prefill, continuation-plane/continuation-vm-spec, speculative-plane/external-draft, speculative-plane/spec-tree-actors, speculative-plane/spec-prefix-admission, kv-tiering-plane/checkpoint-protocol, epistemic-plane/epistemic-execution-backbone")
       (lean-proof "dev/proofs/lean/VmResidencyZeroLegacySafety.lean")
       (quint-spec "dev/proofs/quint/vm_residency_zero_legacy_spec.qnt")
       (case-file "t/integration/server/fixtures/adversarial-closure/cases/vm-residency-zero-legacy.ss")
-      (suite-export vm-residency-zero-legacy-test))))
+      (suite-export vm-residency-zero-legacy-test))
+    (fixture "fabric-residency-zero-legacy"
+      (requirement "REQ-DELC-55")
+      (domain "residency/fabric-residency-governor, continuation-plane/rollback-engine, kv-tiering-plane/prompt-prefix-cache, kv-tiering-plane/moe-strata-cache, compute-plane/worker-executor, compute-plane/batch-prep, epistemic-plane/structural-cone-oracle, actor-protocol/engine-actor")
+      (lean-proof "dev/proofs/lean/FabricResidencyZeroLegacySafety.lean")
+      (quint-spec "dev/proofs/quint/fabric_residency_zero_legacy_spec.qnt")
+      (case-file "t/integration/server/fixtures/adversarial-closure/cases/fabric-residency-zero-legacy.ss")
+      (suite-export fabric-residency-zero-legacy-test))))

@@ -11,6 +11,7 @@
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops +fnv32-prime+)
         :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :tao3k/kontinuum/runtime/concurrency/atomic
+        :tao3k/kontinuum/runtime/residency/fabric-residency-governor
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
         :tao3k/kontinuum/models/oracles/core-oracles
         :tao3k/kontinuum/server/compute-plane/worker-pool
@@ -152,35 +153,48 @@
 ;; Concurrent 152k-vocab off-heap `kont_bitset_t` compilation + intersection
 ;; across `N` requests. Each entry in `masks-spec-vec` is `(cons allow-list ban-list)`.
 ;; Returns vector of exact allowed-token popcounts (after `allow ∩ ~ban`).
+(def (%bp-governed-workers (req-w : :fixnum)) => :fixnum
+  (let-values (((adm? madm? plvl) (fabric-residency-live-state)))
+    (let ((w (fabric-residency-effective-workers req-w adm? madm? plvl)))
+      (when (and (fx> req-w 1) (fx< w req-w))
+        (fabric-residency-governor-record-worker-throttle!))
+      w)))
+
 (def (smp-parallel-compile-bitsets (vocab-size : :fixnum)
                                    (masks-spec-vec : :vector)
                                    (workers : :fixnum))
   => :vector
-  (smp-parallel-map-vector
-   (lambda (_idx spec)
-     (let* ((allows (car spec))
-            (bans (cdr spec))
-            (bs-a (emmu-bitset-create vocab-size))
-            (bs-b (emmu-bitset-create vocab-size))
-            (bs-out (emmu-bitset-create vocab-size)))
-       (emmu-bitset-clear-all! bs-a)
-       (for-each (lambda (tok)
-                   (when (and (fx>= tok 0) (fx< tok vocab-size))
-                     (emmu-bitset-allow! bs-a tok)))
-                 allows)
-       (emmu-bitset-set-all! bs-b)
-       (for-each (lambda (tok)
-                   (when (and (fx>= tok 0) (fx< tok vocab-size))
-                     (emmu-bitset-ban! bs-b tok)))
-                 bans)
-       (emmu-bitset-intersect! bs-out bs-a bs-b)
-       (let ((cnt (emmu-bitset-popcount bs-out)))
-         (emmu-bitset-destroy! bs-a)
-         (emmu-bitset-destroy! bs-b)
-         (emmu-bitset-destroy! bs-out)
-         cnt)))
-   masks-spec-vec
-   workers))
+  (let ((eff-w (%bp-governed-workers workers)))
+    (smp-parallel-map-vector
+     (lambda (_idx spec)
+       (let* ((allows (car spec))
+              (bans (cdr spec))
+              (bs-a #f)
+              (bs-b #f)
+              (bs-out #f))
+         ;; RT-177: Unwind-safe off-heap C bitset teardown (`0` leaks on abort).
+         (try
+           (set! bs-a (emmu-bitset-create vocab-size))
+           (set! bs-b (emmu-bitset-create vocab-size))
+           (set! bs-out (emmu-bitset-create vocab-size))
+           (emmu-bitset-clear-all! bs-a)
+           (for-each (lambda (tok)
+                       (when (and (fx>= tok 0) (fx< tok vocab-size))
+                         (emmu-bitset-allow! bs-a tok)))
+                     allows)
+           (emmu-bitset-set-all! bs-b)
+           (for-each (lambda (tok)
+                       (when (and (fx>= tok 0) (fx< tok vocab-size))
+                         (emmu-bitset-ban! bs-b tok)))
+                     bans)
+           (emmu-bitset-intersect! bs-out bs-a bs-b)
+           (emmu-bitset-popcount bs-out)
+           (finally
+             (when bs-out (emmu-bitset-destroy! bs-out))
+             (when bs-b (emmu-bitset-destroy! bs-b))
+             (when bs-a (emmu-bitset-destroy! bs-a))))))
+     masks-spec-vec
+     eff-w)))
 
 ;; Pure-Scheme concurrent numerical + MXFP4 reference oracle evaluation.
 ;; Each job in `jobs-vec` is `(vector x-vec w-vec gate-vec up-vec b17-vec pos)`.
@@ -453,8 +467,9 @@
                     (vlp (fx+ i 1))))))))
       (if (not spans-ok?)
         0
-        (let* ((eff-w (if (fx> aw 0) aw (m10-select-active-workers n-reqs 40000 4 8)))
-               (target-w (fxmax 8 eff-w)))
+        (let* ((raw-w (if (fx> aw 0) aw (m10-select-active-workers n-reqs 40000 4 8)))
+               (eff-w (%bp-governed-workers raw-w))
+               (target-w (if (fx<= eff-w 1) 1 (fxmax 8 eff-w))))
           (fx-counter-add! *smp-parallel-sample-waves* 1)
           (default-actor-pool-for-each-range!
             target-w n-reqs
@@ -514,8 +529,9 @@
           (< (u32vector-length out-pop-u32) n-states))
     0
     (let* ((num-states (:- (byte-dfa-num-states dfa) :fixnum))
-           (eff-w (if (fx> aw 0) aw (m10-select-active-workers n-states 15000 4 8)))
-           (target-w (fxmax 8 eff-w)))
+           (raw-w (if (fx> aw 0) aw (m10-select-active-workers n-states 15000 4 8)))
+           (eff-w (%bp-governed-workers raw-w))
+           (target-w (if (fx<= eff-w 1) 1 (fxmax 8 eff-w))))
       (fx-counter-add! *smp-parallel-bitset-waves* 1)
       (default-actor-pool-for-each-range!
         target-w n-states
@@ -548,8 +564,9 @@
             (< (s32vector-length out-ids-s32) (* n-reqs tok-stride))
             (< (s32vector-length out-lens-s32) n-reqs))
       0
-      (let* ((eff-w (if (fx> aw 0) aw (m10-select-active-workers n-reqs 20000 4 8)))
-             (target-w (fxmax 8 eff-w)))
+      (let* ((raw-w (if (fx> aw 0) aw (m10-select-active-workers n-reqs 20000 4 8)))
+             (eff-w (%bp-governed-workers raw-w))
+             (target-w (if (fx<= eff-w 1) 1 (fxmax 8 eff-w))))
         (fx-counter-add! *smp-parallel-tokenize-waves* 1)
         (default-actor-pool-for-each-range!
           target-w n-reqs
@@ -596,20 +613,21 @@
                     (let ((cnt (c-kont-tok-encode-into-s32-off
                                  tok s out-ids-s32 (fx* idx tok-stride) tok-stride)))
                       (s32vector-set! out-lens-s32 idx (if (fx< cnt 0) 0 cnt))))))))
-        (if (and (fx>= n 2) (fx>= total-bytes 1024) (fx> workers 1))
-          (begin
-            (fx-counter-add! *smp-parallel-tokenize-waves* 1)
-            (default-actor-pool-for-each-range!
-              workers n
-              (lambda (_tid _sbuf lo hi)
-                (let lp ((idx lo))
-                  (when (fx< idx hi)
-                    (encode-one! idx)
-                    (lp (fx+ idx 1)))))))
-          (let lp ((idx 0))
-            (when (fx< idx n)
-              (encode-one! idx)
-              (lp (fx+ idx 1)))))
+        (let ((eff-w (%bp-governed-workers workers)))
+          (if (and (fx>= n 2) (fx>= total-bytes 1024) (fx> eff-w 1))
+            (begin
+              (fx-counter-add! *smp-parallel-tokenize-waves* 1)
+              (default-actor-pool-for-each-range!
+                eff-w n
+                (lambda (_tid _sbuf lo hi)
+                  (let lp ((idx lo))
+                    (when (fx< idx hi)
+                      (encode-one! idx)
+                      (lp (fx+ idx 1)))))))
+            (let lp ((idx 0))
+              (when (fx< idx n)
+                (encode-one! idx)
+                (lp (fx+ idx 1))))))
         n))))
 
 ;; Zero-copy `u8vector` persistent-pool Gambit-SMP batch BPE tokenization (ADR-0048):
@@ -640,20 +658,21 @@
                                  tok utf8-buf (car sp) (cdr sp)
                                  out-ids-s32 (fx* idx tok-stride) tok-stride)))
                       (s32vector-set! out-lens-s32 idx (if (fx< cnt 0) 0 cnt))))))))
-        (if (and (fx>= n 2) (fx>= total-bytes 1024) (fx> workers 1))
-          (begin
-            (fx-counter-add! *smp-parallel-tokenize-waves* 1)
-            (default-actor-pool-for-each-range!
-              workers n
-              (lambda (_tid _sbuf lo hi)
-                (let lp ((idx lo))
-                  (when (fx< idx hi)
-                    (encode-one! idx)
-                    (lp (fx+ idx 1)))))))
-          (let lp ((idx 0))
-            (when (fx< idx n)
-              (encode-one! idx)
-              (lp (fx+ idx 1)))))
+        (let ((eff-w (%bp-governed-workers workers)))
+          (if (and (fx>= n 2) (fx>= total-bytes 1024) (fx> eff-w 1))
+            (begin
+              (fx-counter-add! *smp-parallel-tokenize-waves* 1)
+              (default-actor-pool-for-each-range!
+                eff-w n
+                (lambda (_tid _sbuf lo hi)
+                  (let lp ((idx lo))
+                    (when (fx< idx hi)
+                      (encode-one! idx)
+                      (lp (fx+ idx 1)))))))
+            (let lp ((idx 0))
+              (when (fx< idx n)
+                (encode-one! idx)
+                (lp (fx+ idx 1))))))
         n))))
 
 ;; Deterministic FNV-like mixing checksum over an integer result vector to

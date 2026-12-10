@@ -30,6 +30,7 @@
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
         :tao3k/kontinuum/server/epistemic-plane/multi-choice
         :tao3k/kontinuum/server/scheduler-plane/online-cut-policy
+        :tao3k/kontinuum/runtime/residency/fabric-residency-governor
         :tao3k/kontinuum/kernel/tile-schedule/online-solver)
 
 (export finish-req!
@@ -38,7 +39,18 @@
         effective-step-bitset!
         apply-repair-constraints!
         validate-clause-full!
-        trigger-plan-rollback!)
+        trigger-plan-rollback!
+        rollback-pin-pressure-suppressions
+        rollback-replay-pressure-denials)
+
+(def *rb-pin-pressure-suppressions* (make-atomic-fxbox 0))
+(def *rb-replay-pressure-denials*   (make-atomic-fxbox 0))
+
+(def (rollback-pin-pressure-suppressions) => :fixnum
+  (atomic-fxbox-ref *rb-pin-pressure-suppressions* (memory-order acquire)))
+
+(def (rollback-replay-pressure-denials) => :fixnum
+  (atomic-fxbox-ref *rb-replay-pressure-denials* (memory-order acquire)))
 
 ;; Compile-time specialized `'serve-rollback` effect (zero-capture tail-resumptive).
 
@@ -171,56 +183,72 @@
   => :void
   (using ((s st :- server-state)
           (r req :- gen-req))
-    (let ((decoupled-ssm? (fx= (c-kont-model-ssm-decoupled s.model) 1)))
-      (when (and (not r.disable-sharing?) r.seq (kv-disk-store-enabled?)
-                 (fx>= r.plen s.tokens-per-block)
-                 (or (not decoupled-ssm?)
-                     (and (fx= r.prefill-pos r.plen)
-                          (fx= (fxmodulo r.plen s.tokens-per-block) 0))))
-        (let ((is-cart? (or (> r.spine-hash 0) (pair? r.prefix-entries)))
-              (skey (kv-scope-composite-scope-key r.gov)))
-          (if decoupled-ssm?
-            ;; Decoupled SSM keeps synchronous snapshot persist to preserve sole-owner SSM slot.
-            (let ((written (kv-disk-persist-prefix! r.seq r.pvec r.plen skey)))
-              (when (and (fx> written 0) is-cart?)
-                (record-disk-cartridge-persist!)))
-            ;; Async COW Tier-3 NVMe persist overlaps SHA-256 + disk IO behind GPU decode waves!
-            (kv-disk-persist-prefix-async! r.id r.seq r.pvec r.plen skey is-cart?)))))
-    (let ((has-spine? (and (not r.disable-sharing?) r.seq
-                           (or (and (> r.spine-hash 0) (fx> r.spine-tok-len 0))
-                               (pair? r.prefix-entries))))
-          (has-session? (and (not r.disable-sharing?) r.session-id r.tool-ttl-ms
-                             (fx> r.tool-ttl-ms 0) r.seq)))
-      (when (or has-session? has-spine?)
-        (let ((t-pin0 (now-s))
-              (now (now-ms)))
-          (when has-session?
-            (let ((bid (emmu-seq-block-at r.seq 0)))
-              (when (fx>= bid 0)
-                ;; Release any previous session entry BEFORE inserting the new
-                ;; `(r.phash, bid)` so an exact-prompt repeat (`old.phash == r.phash`) never
-                ;; self-evicts its freshly inserted radix entry! (`r.seq` holds its own refcount.)
-                (let ((old (hash-get s.session-seqs r.session-id)))
-                  (when old
-                    (release-pinned-entry! s old #t)))
-                (radix-insert! s.radix r.phash bid now)
-                (radix-pin-ttl! s.radix r.phash now r.tool-ttl-ms)
-                (let ((forked (emmu-seq-fork r.seq)))
-                  (when forked
-                    (hash-put! s.session-seqs r.session-id
-                               (make-hbm-pinned-session forked
-                                                        r.pvec
-                                                        r.phash
-                                                        (+ now r.tool-ttl-ms)
-                                                        r.producer-key
-                                                        now
-                                                        (emmu-seq-block-count forked)
-                                                        r.spine-hash
-                                                        r.gov))))
-                (atomic-fxbox-fetch-add! s.ttl-pins 1 (memory-order relaxed)))))
-          (when has-spine?
-            (pin-global-spine! s r now))
-          (set! r.pin-ms (+ r.pin-ms (* (- (now-s) t-pin0) 1000.0))))))))
+    (let-values (((adm? madm? plvl) (fabric-residency-live-state)))
+      (let* ((decoupled-ssm? (fx= (c-kont-model-ssm-decoupled s.model) 1))
+             (gpu-ok? (fabric-residency-gpu-dispatch-admissible? adm? madm? plvl))
+             (pin-ok? (fabric-residency-pin-admissible? adm? madm? plvl)))
+        (when (and (not r.disable-sharing?) r.seq (kv-disk-store-enabled?)
+                   (fx>= r.plen s.tokens-per-block)
+                   (or (not decoupled-ssm?)
+                       (and gpu-ok?
+                            (fx= r.prefill-pos r.plen)
+                            (fx= (fxmodulo r.plen s.tokens-per-block) 0))))
+          (let ((is-cart? (or (> r.spine-hash 0) (pair? r.prefix-entries)))
+                (skey (kv-scope-composite-scope-key r.gov)))
+            (if decoupled-ssm?
+              ;; Decoupled SSM keeps synchronous snapshot persist to preserve sole-owner SSM slot.
+              (let ((written (kv-disk-persist-prefix! r.seq r.pvec r.plen skey)))
+                (when (and (fx> written 0) is-cart?)
+                  (record-disk-cartridge-persist!)))
+              ;; Async COW Tier-3 NVMe persist overlaps SHA-256 + disk IO behind GPU decode waves!
+              (kv-disk-persist-prefix-async! r.id r.seq r.pvec r.plen skey is-cart?))))
+        (let* ((has-spine? (and (not r.disable-sharing?) r.seq
+                                (or (and (> r.spine-hash 0) (fx> r.spine-tok-len 0))
+                                    (pair? r.prefix-entries))))
+               (raw-ttl    (if (and r.tool-ttl-ms (fx> r.tool-ttl-ms 0)) r.tool-ttl-ms 0))
+               (eff-ttl    (fabric-residency-effective-ttl-ms raw-ttl adm? madm? plvl))
+               (has-session? (and (not r.disable-sharing?) r.session-id
+                                  (fx> raw-ttl 0) r.seq)))
+          (when (or has-session? has-spine?)
+            (if (not pin-ok?)
+              ;; RT-174: Under high pressure (`lvl >= 2`) or breaker OPEN, actively release
+              ;; stale session pins and suppress new HBM COW forks / spine pins!
+              (begin
+                (when (and has-session? r.session-id)
+                  (let ((old (hash-get s.session-seqs r.session-id)))
+                    (when old
+                      (release-pinned-entry! s old #t)
+                      (hash-remove! s.session-seqs r.session-id))))
+                (atomic-fxbox-fetch-add! *rb-pin-pressure-suppressions* 1 (memory-order relaxed))
+                (fabric-residency-governor-record-rollback-pin-suppression!))
+              (let ((t-pin0 (now-s))
+                    (now (now-ms)))
+                (when (and has-session? (fx> eff-ttl 0))
+                  (let ((bid (emmu-seq-block-at r.seq 0)))
+                    (when (fx>= bid 0)
+                      ;; Release any previous session entry BEFORE inserting the new
+                      ;; `(r.phash, bid)` so an exact-prompt repeat never self-evicts.
+                      (let ((old (hash-get s.session-seqs r.session-id)))
+                        (when old
+                          (release-pinned-entry! s old #t)))
+                      (radix-insert! s.radix r.phash bid now)
+                      (radix-pin-ttl! s.radix r.phash now eff-ttl)
+                      (let ((forked (emmu-seq-fork r.seq)))
+                        (when forked
+                          (hash-put! s.session-seqs r.session-id
+                                     (make-hbm-pinned-session forked
+                                                              r.pvec
+                                                              r.phash
+                                                              (+ now eff-ttl)
+                                                              r.producer-key
+                                                              now
+                                                              (emmu-seq-block-count forked)
+                                                              r.spine-hash
+                                                              r.gov))))
+                      (atomic-fxbox-fetch-add! s.ttl-pins 1 (memory-order relaxed)))))
+                (when has-spine?
+                  (pin-global-spine! s r now))
+                (set! r.pin-ms (+ r.pin-ms (* (- (now-s) t-pin0) 1000.0)))))))))))
 
 (def (save-clause-checkpoint! (st : server-state) (req : gen-req)
                               (pos : :fixnum) (tok-id : :fixnum)
@@ -270,7 +298,8 @@
         (if captured
           (begin
             (set! r.ckpt-saved? #t)
-            (set! r.ckpt-cut-policy pol)
+            ;; RT-174: Record actual effective cut-policy after pressure demotion (`'keep -> 'replay`).
+            (set! r.ckpt-cut-policy (unified-checkpoint-cut-policy captured))
             (set! r.ckpt-step r.decode-step)
             (set! r.ckpt-pos pos)
             (set! r.ckpt-last-tok tok-id)
@@ -391,8 +420,14 @@
                          (let ((rseq (checkpoint-restore-view-seq rv)))
                            (if rseq
                              (k rseq)
-                             (let ((ok? (replay-checkpoint-prefix! s r)))
-                               (k (if ok? r.seq #f)))))))
+                             ;; RT-174: Fail-closed before GPU replay when residency breaker is OPEN.
+                             (if (not (fabric-residency-live-gpu-dispatch-admissible?))
+                               (begin
+                                 (atomic-fxbox-fetch-add! *rb-replay-pressure-denials* 1 (memory-order relaxed))
+                                 (fabric-residency-governor-record-rollback-replay-denial!)
+                                 (k #f))
+                               (let ((ok? (replay-checkpoint-prefix! s r)))
+                                 (k (if ok? r.seq #f))))))))
                      (k #f))))
                 (perform! 'serve-rollback u-ckpt))))
         (set! r.restore-ms (+ r.restore-ms (* (- (now-s) t-rst0) 1000.0)))

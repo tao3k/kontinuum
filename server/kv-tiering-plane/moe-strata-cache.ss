@@ -24,6 +24,7 @@
         :tao3k/kontinuum/runtime/residency/mixed-precision-expert-pool
         :tao3k/kontinuum/runtime/residency/cross-plane-memory-arbitrage
         :tao3k/kontinuum/runtime/residency/hybrid-compute-offload-router
+        :tao3k/kontinuum/runtime/residency/fabric-residency-governor
         :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
         :tao3k/kontinuum/server/continuation-plane/effect-handlers)
 
@@ -73,6 +74,7 @@
         moe-strata-live-shed-and-evict!
         moe-strata-attach-low-memory-stack!
         moe-strata-live-lazy-handle
+        moe-strata-live-prefetch-suppressions
         moe-strata-live-telemetry)
 
 ;;; ── Supervised Gerbil `:std/actor` Lookahead Prefetcher ─────────────────
@@ -178,6 +180,10 @@
 (def *moe-live-cpu-offloads* (make-atomic-fxbox 0))
 (def *moe-live-coact-edges*  (make-atomic-fxbox 0))
 (def *moe-live-p1-sheds*     (make-atomic-fxbox 0))
+(def *moe-live-prefetch-suppressions* (make-atomic-fxbox 0))
+
+(def (moe-strata-live-prefetch-suppressions) => :fixnum
+  (atomic-fxbox-ref *moe-live-prefetch-suppressions* (memory-order acquire)))
 
 ;; RT-92 / RT-96: Attach the unified low-memory killer stack (`MixedPrecisionExpertPool`,
 ;; `CrossPlaneMemoryArbitrator`, `HybridComputeOffloadRouter`) to the live MoE strata
@@ -301,28 +307,35 @@
     #f))
 
 (def (live-moe-strata-wave-step! (layer : :fixnum) (active-count : :fixnum)) => :boolean
-  (let-values (((tbl peer tk)
-                (with-owned-mutex-wait *moe-live-mu*
-                  (values *moe-live-table* *moe-live-peer* *moe-live-top-k*))))
-    (if (and (moe-strata-table? tbl)
-             (not (moe-strata-closed? (:- tbl moe-strata-table)))
-             peer
-             (fx> active-count 0))
-      (let* ((t    (:- tbl moe-strata-table))
-             (ne   (moe-strata-table-n-experts t))
-             (nl   (moe-strata-table-n-layers t))
-             (k    (fxmax 1 tk)))
-        (if (or (fx<= ne 0) (fx<= nl 0))
-          #f
-          (let ((next (fxmodulo (fx+ (fxmax 0 layer) 1) nl))
-                (exps (make-vector k 0)))
-            (let lp ((i 0))
-              (when (fx< i k)
-                (vector-set! exps i (fxmodulo (fx+ active-count i) ne))
-                (lp (fx+ i 1))))
-            (moe-lookahead-prefetch-async (:- peer Peer) next exps)
-            #t)))
-      #f)))
+  (let-values (((adm? madm? plvl) (fabric-residency-live-state)))
+    (if (not (fabric-residency-moe-prefetch-admissible? adm? madm? plvl))
+      ;; RT-176: Suppress cold-expert lookahead prefetch under high pressure (`lvl >= 2`) / breaker OPEN!
+      (begin
+        (atomic-fxbox-fetch-add! *moe-live-prefetch-suppressions* 1 (memory-order relaxed))
+        (fabric-residency-governor-record-moe-prefetch-suppression!)
+        #f)
+      (let-values (((tbl peer tk)
+                    (with-owned-mutex-wait *moe-live-mu*
+                      (values *moe-live-table* *moe-live-peer* *moe-live-top-k*))))
+        (if (and (moe-strata-table? tbl)
+                 (not (moe-strata-closed? (:- tbl moe-strata-table)))
+                 peer
+                 (fx> active-count 0))
+          (let* ((t    (:- tbl moe-strata-table))
+                 (ne   (moe-strata-table-n-experts t))
+                 (nl   (moe-strata-table-n-layers t))
+                 (k    (fabric-residency-moe-lookahead-width (fxmax 1 tk) adm? madm? plvl)))
+            (if (or (fx<= ne 0) (fx<= nl 0) (fx<= k 0))
+              #f
+              (let ((next (fxmodulo (fx+ (fxmax 0 layer) 1) nl))
+                    (exps (make-vector k 0)))
+                (let lp ((i 0))
+                  (when (fx< i k)
+                    (vector-set! exps i (fxmodulo (fx+ active-count i) ne))
+                    (lp (fx+ i 1))))
+                (moe-lookahead-prefetch-async (:- peer Peer) next exps)
+                #t)))
+          #f)))))
 
 (def (shutdown-live-moe-strata-cache!) => :symbol
   (shutdown-default-moe-strata! #f)
@@ -349,59 +362,71 @@
                     (with-owned-mutex-wait *moe-live-mu*
                       (values *moe-live-top-k* *moe-live-peer*
                               *moe-live-mp-pool* *moe-live-hybrid-rtr*))))
-        (let* ((tk (fxmax 1 (fxmin ne (if (fx> live-tk 0) live-tk 1))))
-               (bt (fxmax 1 batch-tokens))
-               (ev (make-vector tk 0)))
-          (let lp ((i 0))
-            (when (fx< i tk)
-              (vector-set! ev i (fxmodulo (fx+ (fxabs seed) i) ne))
-              (lp (fx+ i 1))))
-          (when mp
-            (with-catch void (lambda () (.call mp .set-phase! phase))))
-          (let ((receipt (moe-strata-pin-lookahead-receipt! tbl 0 ev))
-                (acquired 0))
-            ;; Live hybrid CPU-NEON vs GPU routing for wave experts (`RT-98`).
-            (when hr
-              (let ((rn (vector-length receipt)))
-                (let rlp ((i 0))
-                  (when (fx< i rn)
-                    (let* ((eid (:- (vector-ref receipt i) :fixnum))
-                           (dec (with-catch (lambda (_e) #f)
-                                  (lambda ()
-                                    (hybrid-router-decide-expert
-                                      hr 0 eid bt
-                                      resident-tier: 'cold-nvme
-                                      router-weight-bps: 5000
-                                      reuse-hits: 1
-                                      pressure: (if (eq? phase 'decode) 0 1))))))
-                      (when (and dec (eq? (.@ dec route) 'cpu-neon-in-place))
-                        (when (with-catch (lambda (_e) #f)
-                                (lambda () (hybrid-router-acquire-cpu-lane! hr)))
-                          (set! acquired (fx+ acquired 1))
-                          (atomic-fxbox-fetch-add! *moe-live-cpu-offloads* 1 (memory-order relaxed)))))
-                    (rlp (fx+ i 1))))))
-            ;; Bind acquired CPU lanes exact-once to `receipt`; rollback if closed concurrently.
-            (when (and hr (fx> acquired 0))
-              (let ((stored?
-                     (with-owned-mutex-wait *moe-live-mu*
-                       (if (moe-strata-closed? tbl)
-                         #f
-                         (begin
-                           (hash-put! *moe-live-wave-leases* receipt (cons hr acquired))
-                           #t)))))
-                (unless stored?
-                  (let dlp ((i 0))
-                    (when (fx< i acquired)
-                      (with-catch void (lambda () (hybrid-router-release-cpu-lane! hr)))
-                      (dlp (fx+ i 1)))))))
-            ;; Speculative decode lookahead from `MixedPrecisionExpertPool` (`RT-88`, `RT-98`).
-            (when (and mp (eq? phase 'decode) (fx> nl 1) (fx> (vector-length receipt) 0))
-              (with-catch void
-                (lambda ()
-                  (.call mp .speculative-prefetch! 0 (:- (vector-ref receipt 0) :fixnum)))))
-            (when (and peer (fx> nl 1) (not (moe-strata-closed? tbl)))
-              (moe-lookahead-prefetch-notify! (:- peer Peer) (fxmodulo (fx+ (fxabs seed) 1) nl) ev))
-            receipt))))))
+        (let-values (((adm? madm? plvl) (fabric-residency-live-state)))
+          (let* ((live-p     (fabric-residency-moe-effective-pressure phase adm? madm? plvl))
+                 (prefetch?  (fabric-residency-moe-prefetch-admissible? adm? madm? plvl))
+                 (tk-raw     (fxmax 1 (fxmin ne (if (fx> live-tk 0) live-tk 1))))
+                 (tk         (if prefetch?
+                               (fxmax 1 (fabric-residency-moe-lookahead-width tk-raw adm? madm? plvl))
+                               1))
+                 (bt         (fxmax 1 batch-tokens))
+                 (ev         (make-vector tk 0)))
+            (let lp ((i 0))
+              (when (fx< i tk)
+                (vector-set! ev i (fxmodulo (fx+ (fxabs seed) i) ne))
+                (lp (fx+ i 1))))
+            (when mp
+              (with-catch void (lambda () (.call mp .set-phase! phase))))
+            (let ((receipt (moe-strata-pin-lookahead-receipt! tbl 0 ev))
+                  (acquired 0))
+              ;; Live hybrid CPU-NEON vs GPU routing for wave experts (`RT-98`, `RT-176`):
+              ;; feed real live residency pressure `live-p` instead of hardcoded `decode = 0`!
+              (when hr
+                (let ((rn (vector-length receipt)))
+                  (let rlp ((i 0))
+                    (when (fx< i rn)
+                      (let* ((eid (:- (vector-ref receipt i) :fixnum))
+                             (dec (with-catch (lambda (_e) #f)
+                                    (lambda ()
+                                      (hybrid-router-decide-expert
+                                        hr 0 eid bt
+                                        resident-tier: 'cold-nvme
+                                        router-weight-bps: 5000
+                                        reuse-hits: 1
+                                        pressure: live-p)))))
+                        (when (and dec (eq? (.@ dec route) 'cpu-neon-in-place))
+                          (when (with-catch (lambda (_e) #f)
+                                  (lambda () (hybrid-router-acquire-cpu-lane! hr)))
+                            (set! acquired (fx+ acquired 1))
+                            (atomic-fxbox-fetch-add! *moe-live-cpu-offloads* 1 (memory-order relaxed)))))
+                      (rlp (fx+ i 1))))))
+              ;; Bind acquired CPU lanes exact-once to `receipt`; rollback if closed concurrently.
+              (when (and hr (fx> acquired 0))
+                (let ((stored?
+                       (with-owned-mutex-wait *moe-live-mu*
+                         (if (moe-strata-closed? tbl)
+                           #f
+                           (begin
+                             (hash-put! *moe-live-wave-leases* receipt (cons hr acquired))
+                             #t)))))
+                  (unless stored?
+                    (let dlp ((i 0))
+                      (when (fx< i acquired)
+                        (with-catch void (lambda () (hybrid-router-release-cpu-lane! hr)))
+                        (dlp (fx+ i 1)))))))
+              ;; RT-176: Speculative decode lookahead & async prefetch gated by live residency!
+              (if prefetch?
+                (begin
+                  (when (and mp (eq? phase 'decode) (fx> nl 1) (fx> (vector-length receipt) 0))
+                    (with-catch void
+                      (lambda ()
+                        (.call mp .speculative-prefetch! 0 (:- (vector-ref receipt 0) :fixnum)))))
+                  (when (and peer (fx> nl 1) (not (moe-strata-closed? tbl)))
+                    (moe-lookahead-prefetch-notify! (:- peer Peer) (fxmodulo (fx+ (fxabs seed) 1) nl) ev)))
+                (begin
+                  (atomic-fxbox-fetch-add! *moe-live-prefetch-suppressions* 1 (memory-order relaxed))
+                  (fabric-residency-governor-record-moe-prefetch-suppression!)))
+              receipt)))))))
 
 ;; RT-98: Exact-once CPU-NEON lane release on BOTH normal completion AND abort unwind,
 ;; plus live cross-layer co-activation recording into `MixedPrecisionExpertPool`.
@@ -534,6 +559,7 @@
       (hash-put! base "cpu_offload_leases_total" (atomic-fxbox-ref *moe-live-cpu-offloads* (memory-order acquire)))
       (hash-put! base "coactivation_edges_total" (atomic-fxbox-ref *moe-live-coact-edges* (memory-order acquire)))
       (hash-put! base "bitplane_p1_sheds_total" (atomic-fxbox-ref *moe-live-p1-sheds* (memory-order acquire)))
+      (hash-put! base "prefetch_suppressions_total" (moe-strata-live-prefetch-suppressions))
       (hash-put! base "active_wave_leases"
                  (with-owned-mutex-wait *moe-live-mu* (hash-length *moe-live-wave-leases*)))
       base)))
