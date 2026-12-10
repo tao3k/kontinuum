@@ -15,6 +15,8 @@
         :tao3k/kontinuum/kernel/tile-pipeline/portable-tile-lowering
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/exact-lmhead-pruning-tiles
                  emit-exact-lmhead-pruning-tiles-ast)
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/exact-lloyd-lmhead-pruning-tiles
+                 emit-exact-q40-lmhead-pruning-tiles-ast)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/zero-shift-hoisted-tiles
                  emit-zero-shift-hoisted-tiles-ast)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/coalesced-lmhead-mma-tiles
@@ -48,14 +50,16 @@
           (list LatentMicroPropagatorBase. 'latent-micro-propagator
                 'embedding-free-rls-bigram-propagator-with-persistent-actor-overlap))))
 
-    (test-case "2. 5-Backend Portable Tile Lowering for Pillar 1 (14), Zero-Shift (15) & Coalesced LM-Head (4)"
+    (test-case "2. 5-Backend Portable Tile Lowering for Pillar 1 (16+13 Q4_0), Zero-Shift (15) & Coalesced LM-Head (4)"
       (for-each
         (lambda (L)
-          (check (length (emit-exact-lmhead-pruning-tiles-ast L)) => 14)
+          (check (length (emit-exact-lmhead-pruning-tiles-ast L)) => 16)
+          (check (length (emit-exact-q40-lmhead-pruning-tiles-ast L)) => 13)
           (check (length (emit-zero-shift-hoisted-tiles-ast L)) => 15)
           (check (length (emit-coalesced-lmhead-mma-tiles-ast L)) => 4))
         (all-tile-lowerings))
       (check +q6k-msb3-sb-bytes+ => 128)
+      (check +q40-lm3-sb-bytes+ => 128)
       (check +exact-lmhead-max-batch+ => 64))
 
     (test-case "3. Coupled Murmur3-32 Gumbel noise determinism & T=0 exact zero"

@@ -55,6 +55,8 @@
   ;; Pluggable Multi-Platform Backend & Engine Lifecycle
   (struct-out decode-backend)
   decode-backend-recurrent?
+  decode-backend-update-lmhead-seeds!
+  decode-backend-pruner-stats
   make-actuator-decode-backend
   make-metal-graph-decode-backend
   make-decode-engine
@@ -199,12 +201,22 @@
 
 (def +backend-recurrent-table+ (make-hash-table-eq weak-keys: #t))
 (def +backend-ple-table+       (make-hash-table-eq weak-keys: #t))
+(def +backend-actuator-table+  (make-hash-table-eq weak-keys: #t))
 
 (def (decode-backend-recurrent? bk)
   (and (hash-get +backend-recurrent-table+ bk) #t))
 
 (def (decode-backend-has-ple? bk)
   (and (hash-get +backend-ple-table+ bk) #t))
+
+(def (decode-backend-update-lmhead-seeds! bk tok-list)
+  (let ((act (hash-get +backend-actuator-table+ bk)))
+    (when (and act (pair? tok-list))
+      (with-catch void (lambda () (.call act .update-lmhead-seeds! tok-list))))))
+
+(def (decode-backend-pruner-stats bk)
+  (let ((act (hash-get +backend-actuator-table+ bk)))
+    (and act (with-catch (lambda (_e) #f) (lambda () (.call act .pruner-stats))))))
 
 ;; Backend-agnostic decode backend over ANY `WaveActuator.` POO adapter
 ;; (Apple Metal, NVIDIA CUDA, AMD ROCm, Huawei Ascend CANN, Vulkan, CPU SIMD).
@@ -305,6 +317,7 @@
      eos-ids)))
       (when has-rec? (hash-put! +backend-recurrent-table+ bk #t))
       (when has-ple? (hash-put! +backend-ple-table+ bk #t))
+      (hash-put! +backend-actuator-table+ bk actuator)
       bk))))
 
 ;; Backwards-compatible Apple Metal backend wrapper delegating to `make-actuator-decode-backend`.

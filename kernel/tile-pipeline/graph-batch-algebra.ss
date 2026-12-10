@@ -15,6 +15,7 @@
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/compact-hc-amx-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/cegar-surgical-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/exact-lmhead-pruning-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/exact-lloyd-lmhead-pruning-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/zero-shift-hoisted-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/coalesced-lmhead-mma-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/silicon-ceiling-quant-tiles
@@ -37,6 +38,7 @@
           (emit-compact-hc-amx-tiles-ast)
           (emit-cegar-surgical-tiles-ast)
           (emit-exact-lmhead-pruning-tiles-ast)
+          (emit-exact-q40-lmhead-pruning-tiles-ast)
           (emit-zero-shift-hoisted-tiles-ast)
           (emit-coalesced-lmhead-mma-tiles-ast)
           (emit-silicon-ceiling-quant-tiles-ast)

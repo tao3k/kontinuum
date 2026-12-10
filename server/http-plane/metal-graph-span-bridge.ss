@@ -521,7 +521,8 @@
                          mh.session-id eff-tid eff-dt eff-ps
                          (car cap-args) (cadr cap-args) (caddr cap-args)
                          block-specs-opt 0))))
-            (when ok? (epistemic-wave-governor-begin-turn! mh.wave-gov))
+            (when ok? (epistemic-wave-governor-begin-turn! mh.wave-gov)
+              (decode-backend-update-lmhead-seeds! mh.backend (cons mh.pending-tok (reverse mh.prompt-toks))))
         (:- ok? :boolean)))))))
 
 (def (metal-graph-span-begin-turn-wire! (h : metal-graph-span-handle) (wire : :string) (enable-thinking? : :boolean := #f)) => :boolean
@@ -601,7 +602,8 @@
                                      (%mg-trec! 11 1) (%mg-trec! 12 saved) (when (fx> dlen 0) (%mg-trec! 9 dlen))
                                      (values #t (or ev-d? (%mg-drain-pending-evict-locked! mh)))))))))))))
           (when ev-demote? (%mg-demote-shadow-off-lock! mh))
-          (when ok? (epistemic-wave-governor-begin-turn! mh.wave-gov))
+          (when ok? (epistemic-wave-governor-begin-turn! mh.wave-gov)
+            (decode-backend-update-lmhead-seeds! mh.backend (cons mh.pending-tok (reverse mh.prompt-toks))))
           (:- ok? :boolean))))))
 
 (def (metal-graph-span-prompt-tokens (h : metal-graph-span-handle)) => :list (metal-graph-span-handle-prompt-toks h))
@@ -777,7 +779,8 @@
           (when (fx<= nt 0) (error "run-metal-graph-sequential-baseline-encoded!: prefill failed"))
           (set! mh.pending-tok (:- (model-session-next-input-tok mh.sess) :fixnum))
           (set! mh.live-kv-rev (%mg-list-take-rev pids (fx- (length pids) 1)))
-          (set! mh.live-kv-len (fx- (length pids) 1)))))
+          (set! mh.live-kv-len (fx- (length pids) 1))
+          (decode-backend-update-lmhead-seeds! mh.backend (cons mh.pending-tok (reverse pids))))))
     (%run-mg-seq-loop! h max-tokens t0)))
 
 (def (run-metal-graph-sequential-baseline-wire! (h : metal-graph-span-handle) (turns-wire : :string)

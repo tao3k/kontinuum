@@ -279,6 +279,7 @@
           "kernel/tile-pipeline/graph-ast/compact-hc-amx-tiles.ss"
           "kernel/tile-pipeline/graph-ast/cegar-surgical-tiles.ss"
           "kernel/tile-pipeline/graph-ast/exact-lmhead-pruning-tiles.ss"
+          "kernel/tile-pipeline/graph-ast/exact-lloyd-lmhead-pruning-tiles.ss"
           "kernel/tile-pipeline/graph-ast/ptq-tglut-tiles.ss"
           "kernel/tile-pipeline/graph-ast/ffn-bitplane-pruning-tiles.ss")))
     ;; 7. Production Scheme planes MUST NOT carry redundant `smp` filenames (True-SMP is native).
