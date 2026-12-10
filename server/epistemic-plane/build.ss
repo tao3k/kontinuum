@@ -25,7 +25,7 @@
         "plan-repair"
         "vsync-wave-guard"
         "stratum-depth-exit-bridge"
-        "post-bandwidth-decode-bridge"
+        "epistemic-decode-bridge"
         "probationary-distiller"
         "program-verifiers"
         "sampler-config"

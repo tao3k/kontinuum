@@ -33,4 +33,5 @@
               unified-wave-compiler
               geometric-wave-horizon
               structural-grammar
-              jacobi-lookahead))
+              jacobi-lookahead
+              epistemic-orchestrator))

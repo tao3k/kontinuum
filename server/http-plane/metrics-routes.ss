@@ -9,7 +9,7 @@
 (import (only-in :clan/poo/object .def)
         (only-in :clan/poo/mop .defmethod)
         :tao3k/kontinuum/std/telemetry/objects
-        :tao3k/kontinuum/server/epistemic-plane/post-bandwidth-decode-bridge
+        :tao3k/kontinuum/server/epistemic-plane/epistemic-decode-bridge
         :tao3k/kontinuum/server/epistemic-plane/serving-regime-mop
         :tao3k/kontinuum/server/epistemic-plane/mcone-hole-mop
         :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop
@@ -144,7 +144,7 @@
 (def (build-std-telemetry-prometheus-metrics) => :list
   (append (telemetry-prometheus-lines AscentSchedulerTelemetryCollector.)
           (telemetry-prometheus-lines SubblockPrefixCacheCollector.)
-          (telemetry-prometheus-lines PostBandwidthTelemetryCollector.)
+          (telemetry-prometheus-lines EpistemicServingTelemetryCollector.)
           (telemetry-prometheus-lines SchedulerFastpathTelemetryCollector.)
           (telemetry-prometheus-lines ComputePlaneExecutorTelemetryCollector.)
           (telemetry-prometheus-lines RuntimeProfileTelemetryCollector.)

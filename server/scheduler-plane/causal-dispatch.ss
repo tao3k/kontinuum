@@ -10,7 +10,7 @@
 (import :std/sync/atomic
         :std/net/http/server
         (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/runtime/residency/post-bandwidth-wave-arbiter
+        :tao3k/kontinuum/runtime/residency/features/wave-arbiter/arbiter
         :tao3k/kontinuum/runtime/residency/wave-horizon-governor
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/epistemic-plane/sampler-config
@@ -98,7 +98,7 @@
               ;; RT-146: Enforce unified MemoryGovernor + ResidencyWaveGuard breaker firewall
               ;; BEFORE allocating/enqueuing GPU work on Tier-0 bypass miss!
               (let-values (((rwg-admit? rwg-lvl _vcap) (residency-wave-guard-live-horizon-state)))
-                (if (not (post-bandwidth-arbiter-gpu-admissible?
+                (if (not (wave-arbiter-gpu-admissible?
                            (memory-governor-admit-allowed?) rwg-admit? (fx>= rwg-lvl 3)))
                   (begin
                     (set! gpu-denied? #t)

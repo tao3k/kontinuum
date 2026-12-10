@@ -2,14 +2,14 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/server/epistemic-plane/post-bandwidth-decode-bridge
-;;; Feature:   Modular Post-Bandwidth Live Decode & Serving Control-Plane Facade
+;;; Namespace: :tao3k/kontinuum/server/epistemic-plane/epistemic-decode-bridge
+;;; Feature:   Modular Epistemic Live Decode & Serving Control-Plane Facade
 ;;;            unifying `ByteDfaEpistemicHookAdapter.`, `DisjointDecisionPanelFolder.`,
 ;;;            lock-safe yield-outside-mutex `VsyncPreWaveAdmissionGuard.`
 ;;;            (`vsync-wave-guard.ss`), Still-Slab `mcde-store`-backed
 ;;;            `MarginCertifiedStratumExitBridge.` (`stratum-depth-exit-bridge.ss`),
 ;;;            128B-isolated `EpistemicWaveMetricsSchema.`, and
-;;;            `PostBandwidthServingPipeline.`.
+;;;            `EpistemicServingPipeline.`.
 ;;;
 ;;; Strictly ZERO C/FFI imports, ZERO `Any`, ZERO spin-wait loops.
 
@@ -23,12 +23,12 @@
         :tao3k/kontinuum/std/algorithms/epistemic-governor
         :tao3k/kontinuum/std/algorithms/latent-micro-propagator
         :tao3k/kontinuum/runtime/emmu-kv/byte-dfa
-        :tao3k/kontinuum/runtime/decode/post-bandwidth-orchestrator
+        :tao3k/kontinuum/runtime/decode/features/epistemic-orchestrator/engine
         "vsync-wave-guard.ss"
         "stratum-depth-exit-bridge.ss")
 
 (export
-  ;; 1. Byte-DFA -> PostBandwidthDecodeOrchestrator & Closed-Set Ranker Adapter
+  ;; 1. Byte-DFA -> EpistemicDecodeOrchestrator & Closed-Set Ranker Adapter
   ByteDfaEpistemicHookAdapter.
   make-byte-dfa-epistemic-hooks
   byte-dfa-rank-closed-set-candidates!
@@ -54,7 +54,6 @@
   ;; 4. Still-Slab Margin-Certified Stratum Early-Exit Bridge (re-exported from `stratum-depth-exit-bridge.ss`)
   default-stratum-mcde-store
   MarginCertifiedStratumExitBridge.
-  CeilingNineStratumExitBridge.
   stratum-margin-certified-early-exit?
   stratum-certify-depth-exit-slab!
   stratum-early-exit-telemetry
@@ -72,22 +71,22 @@
   epistemic-wave-metrics-stratum-exits-ref
   epistemic-wave-metrics-stratum-exits-set!
   EpistemicWaveMetricsSchema.
-  default-post-bandwidth-telemetry-sink
-  PostBandwidthTelemetryCollector.
-  post-bandwidth-bridge-tags-bundle
-  activate-post-bandwidth-bridge-bundle!
+  default-epistemic-telemetry-sink
+  EpistemicServingTelemetryCollector.
+  epistemic-decode-bridge-tags-bundle
+  activate-epistemic-decode-bridge-bundle!
   VsyncAdmissionStage.
   ByteDfaForcedShortCircuitStage.
   StratumMarginExitStage.
-  PostBandwidthServingPipeline.)
+  EpistemicServingPipeline.)
 
 ;; ============================================================================
-;; 1. Byte-DFA -> PostBandwidthDecodeOrchestrator & Closed-Set L2 Ranker Adapter
+;; 1. Byte-DFA -> EpistemicDecodeOrchestrator & Closed-Set L2 Ranker Adapter
 ;; ============================================================================
 
 ;; Rank up to `max-out` top legal candidate tokens out of a closed DFA candidate
-;; set (`2 <= deg <= 16`) using P-Core L2 `latent-propagator-rank-closed-set`
-;; (`0.0 GB/s` DRAM) without altering the legal candidate set.
+;; set (`2 <= deg <= 16`) using host L2 `latent-propagator-rank-closed-set`
+;; (`0 B` DRAM) without altering the legal candidate set.
 ;; Writes ranked legal token IDs into `out-s32[0..k)` and returns `(values k best-score runner-up)`.
 (def (byte-dfa-rank-closed-set-candidates! ranker-core
                                            (ops : dfa-tok-ops)
@@ -317,7 +316,7 @@
 ;; ============================================================================
 
 (define-still-slab-schema epistemic-wave-metrics
-  (feature: 'post-bandwidth-wave-metrics-slab)
+  (feature: 'epistemic-wave-metrics-slab)
   (implementation: 'compiled-cacheline-isolated-still-wave-metrics-slab)
   (cacheline-bytes: 128)
   (fields:
@@ -326,11 +325,11 @@
     (vsync-granted-us 20)
     (stratum-exits   20)))
 
-(.def (PostBandwidthTelemetryCollector. self [ServingPlaneTelemetryMixin.])
-  feature-name:        'post-bandwidth-serving-telemetry
-  implementation-name: 'still-slab-backed-post-bandwidth-serving-collector
+(.def (EpistemicServingTelemetryCollector. self [ServingPlaneTelemetryMixin.])
+  feature-name:        'epistemic-serving-telemetry
+  implementation-name: 'still-slab-backed-epistemic-serving-collector
   zero-ulp-exact?:     #t
-  telemetry-sink:      default-post-bandwidth-telemetry-sink)
+  telemetry-sink:      default-epistemic-telemetry-sink)
 
 (.defmethod (engine-capabilities (e (prototype ByteDfaEpistemicHookAdapter.)))
   (qualifier policy-append)
@@ -341,12 +340,12 @@
   '(disjoint-footprint-panel-folding b4-recurrent-coalescing))
 
 (.defmethod (engine-specialize (e (prototype ByteDfaEpistemicHookAdapter.))
-                               (r (prototype PostBandwidthServingRegime.)))
+                               (r (prototype ServingRegimeBase.)))
   '((engine . byte-dfa-forced-first-epistemic-adapter)
-    (regime . post-bandwidth)
+    (regime . epistemic-forced-first)
     (strategy . zero-dram-forced-span-and-closed-set-l2)))
 
-(.defmethod-bundle post-bandwidth-bridge-tags-bundle +std-contract-protocol+
+(.defmethod-bundle epistemic-decode-bridge-tags-bundle +std-contract-protocol+
   (.defmethod (engine-extension-tags (e (prototype ByteDfaEpistemicHookAdapter.)))
     (qualifier policy-append)
     '(dfa-forced-first))
@@ -357,11 +356,11 @@
     (qualifier policy-append)
     '(stratum-lipschitz-exit)))
 
-(def (activate-post-bandwidth-bridge-bundle!) => :boolean
+(def (activate-epistemic-decode-bridge-bundle!) => :boolean
   (and (activate-contract-bundle-once!
-         'post-bandwidth-bridge-tags
+         'epistemic-decode-bridge-tags
          engine-extension-tags$clos-generic
-         post-bandwidth-bridge-tags-bundle)
+         epistemic-decode-bridge-tags-bundle)
        #t))
 
 (define-pipeline-stage ByteDfaForcedShortCircuitStage. (ShortCircuitStageMixin.)
@@ -376,8 +375,8 @@
                        (cons 'dram-bytes 0)))
         ctx))))
 
-(define-composed-pipeline PostBandwidthServingPipeline.
-  (feature: 'post-bandwidth-composed-serving-pipeline)
+(define-composed-pipeline EpistemicServingPipeline.
+  (feature: 'epistemic-composed-serving-pipeline)
   (implementation: 'vsync-dfa-shortcircuit-stratum-srfi226-pipeline)
   (stages: VsyncAdmissionStage.
            ByteDfaForcedShortCircuitStage.

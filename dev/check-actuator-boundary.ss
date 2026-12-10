@@ -300,6 +300,14 @@
               (when (%sub-contains? lc vendor)
                 (set! leaks (cons (string-append "VENDOR_LOCKED_HTTP_PLANE_FILENAME: " rel) leaks))))
             '("metal" "cuda" "rocm" "vulkan" "ascend")))))
+    ;; 9. Runtime and epistemic control planes MUST NOT carry legacy bandwidth-coupled filenames.
+    (for-each
+      (lambda (sub)
+        (%for-each-ss (string-append srcdir "/" sub) sub
+          (lambda (_full rel)
+            (when (%sub-contains? (string-downcase rel) "bandwidth")
+              (set! leaks (cons (string-append "LEGACY_BANDWIDTH_PROD_FILENAME: " rel) leaks))))))
+      '("runtime" "server/epistemic-plane"))
     (unless (null? leaks)
       (error "BUILD CONTRACT VIOLATION: Positive C-Actuator Allowlist breached!"
              (reverse leaks))))

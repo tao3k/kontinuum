@@ -21,8 +21,8 @@
         :tao3k/kontinuum/runtime/decode/types
         :tao3k/kontinuum/runtime/decode/metal-wave-actuator
         :tao3k/kontinuum/runtime/decode/engine
-        :tao3k/kontinuum/runtime/decode/post-bandwidth-orchestrator
-        :tao3k/kontinuum/server/epistemic-plane/post-bandwidth-decode-bridge
+        :tao3k/kontinuum/runtime/decode/features/epistemic-orchestrator/engine
+        :tao3k/kontinuum/server/epistemic-plane/epistemic-decode-bridge
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
         "full-rt-span-bridge.ss")
 
@@ -325,20 +325,20 @@
                                                    (gpu-prog-sync-forced-span! prog tenc toks-s32 n run-lm))
                                                  #f
                                                  (vsync-pre-wave-guard-bank guard)))
-                                        (pbtel (post-bandwidth-decode-run!
+                                        (ep-tel (epistemic-decode-run!
                                                  bk hooks
                                                  (model-session-next-input-tok rt)
                                                  (model-session-last-prompt-ids rt)
                                                  max-toks temp seed
                                                  (lambda (tk) (emit-token! tk) (flush-wave!)))))
                                    (vector
-                                     (post-bandwidth-telemetry-tokens-emitted pbtel)
-                                     (fx+ (post-bandwidth-telemetry-l3-neural-waves pbtel)
-                                          (post-bandwidth-telemetry-lazy-kv-sync-waves pbtel))
-                                     (post-bandwidth-telemetry-tier0-forced-tokens pbtel)
-                                     (post-bandwidth-telemetry-l0-tlb-tokens pbtel)
-                                     (inexact->exact (round (* (post-bandwidth-telemetry-nsr pbtel) 100.0)))
-                                     (inexact->exact (round (post-bandwidth-telemetry-elapsed-ms pbtel))))))
+                                     (epistemic-decode-telemetry-tokens-emitted ep-tel)
+                                     (fx+ (epistemic-decode-telemetry-l3-neural-waves ep-tel)
+                                          (epistemic-decode-telemetry-lazy-kv-sync-waves ep-tel))
+                                     (epistemic-decode-telemetry-tier0-forced-tokens ep-tel)
+                                     (epistemic-decode-telemetry-l0-tlb-tokens ep-tel)
+                                     (inexact->exact (round (* (epistemic-decode-telemetry-nsr ep-tel) 100.0)))
+                                     (inexact->exact (round (epistemic-decode-telemetry-elapsed-ms ep-tel))))))
                                 (else
                                  (let* ((eng (make-decode-engine strat bk))
                                         (tel (decode-engine-run!

@@ -22,7 +22,7 @@
         :tao3k/kontinuum/std/pipelines/objects
         :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :tao3k/kontinuum/server/epistemic-plane/fact-store
-        :tao3k/kontinuum/server/epistemic-plane/post-bandwidth-decode-bridge
+        :tao3k/kontinuum/server/epistemic-plane/epistemic-decode-bridge
         :tao3k/kontinuum/server/kv-tiering-plane/graph-kv-serve
         :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
         :tao3k/kontinuum/server/scheduler-plane/serve-types

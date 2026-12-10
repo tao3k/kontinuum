@@ -19,7 +19,7 @@
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/pipelines/objects
         :tao3k/kontinuum/std/algorithms/margin-certified-depth-exit
-        :tao3k/kontinuum/runtime/decode/post-bandwidth-orchestrator
+        :tao3k/kontinuum/runtime/decode/features/epistemic-orchestrator/engine
         "frontier-governance.ss"
         "vsync-wave-guard.ss")
 
@@ -30,7 +30,6 @@
   stratum-early-exit-telemetry
   reset-stratum-early-exit-telemetry!
   MarginCertifiedStratumExitBridge.
-  CeilingNineStratumExitBridge.
   StratumMarginExitStage.)
 
 (def %stratum-exit-probes       (make-atomic-fxbox 0))
@@ -64,10 +63,10 @@
                                            (frontier #f)
                                            (motif-key : :fixnum := -1)) => :boolean
   (atomic-fxbox-fetch-add! %stratum-exit-probes 1 (memory-order relaxed))
-  (telemetry-sink-record-slot! default-post-bandwidth-telemetry-sink 3 1)
+  (telemetry-sink-record-slot! default-epistemic-telemetry-sink 3 1)
   (when (and recurrent? (fx< layer recurrent-sync-layer))
     (atomic-fxbox-fetch-add! %stratum-exit-rec-block 1 (memory-order relaxed))
-    (telemetry-sink-record-slot! default-post-bandwidth-telemetry-sink 5 1))
+    (telemetry-sink-record-slot! default-epistemic-telemetry-sink 5 1))
   (let* ((frontier-blocked?
            (and (frontier-governance-coord? frontier)
                 (or (frontier-governance-closed? frontier)
@@ -87,7 +86,7 @@
       (atomic-fxbox-fetch-add! %stratum-exit-saved-layers
                                (fxmax 0 (fx- total-layers layer))
                                (memory-order relaxed))
-      (telemetry-sink-record-slot! default-post-bandwidth-telemetry-sink 4 1))
+      (telemetry-sink-record-slot! default-epistemic-telemetry-sink 4 1))
     ok?))
 
 ;; Direct Still-Slab `mcde-store` certification path (zero-box per-layer suffix
@@ -101,7 +100,7 @@
                                        (frontier #f)
                                        (motif-key : :fixnum := -1))
   (atomic-fxbox-fetch-add! %stratum-exit-probes 1 (memory-order relaxed))
-  (telemetry-sink-record-slot! default-post-bandwidth-telemetry-sink 3 1)
+  (telemetry-sink-record-slot! default-epistemic-telemetry-sink 3 1)
   (let-values (((ok? status saved-l saved-b)
                 (if (frontier-governance-coord? frontier)
                   (frontier-certify-depth-exit-slab!
@@ -112,11 +111,11 @@
                       %default-stratum-mcde layer z-top z-second check-us slice-us)))))
     (when (eq? status 'rejected-recurrent-barrier)
       (atomic-fxbox-fetch-add! %stratum-exit-rec-block 1 (memory-order relaxed))
-      (telemetry-sink-record-slot! default-post-bandwidth-telemetry-sink 5 1))
+      (telemetry-sink-record-slot! default-epistemic-telemetry-sink 5 1))
     (when ok?
       (atomic-fxbox-fetch-add! %stratum-exit-certified 1 (memory-order relaxed))
       (atomic-fxbox-fetch-add! %stratum-exit-saved-layers saved-l (memory-order relaxed))
-      (telemetry-sink-record-slot! default-post-bandwidth-telemetry-sink 4 1))
+      (telemetry-sink-record-slot! default-epistemic-telemetry-sink 4 1))
     (values ok? status saved-l saved-b)))
 
 (def (stratum-early-exit-telemetry (frontier #f)) => :list
@@ -140,9 +139,6 @@
   admissible?:         stratum-margin-certified-early-exit?
   certify-slab!:       stratum-certify-depth-exit-slab!
   telemetry:           stratum-early-exit-telemetry)
-
-;; Backward-compatible prototype alias for existing serving-plane callers.
-(def CeilingNineStratumExitBridge. MarginCertifiedStratumExitBridge.)
 
 (.defmethod (engine-capabilities (e (prototype MarginCertifiedStratumExitBridge.)))
   (qualifier policy-append)

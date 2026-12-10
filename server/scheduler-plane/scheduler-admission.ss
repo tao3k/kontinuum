@@ -13,11 +13,11 @@
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/std/algorithms/smooth-roofline
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
-        :tao3k/kontinuum/runtime/residency/post-bandwidth-wave-arbiter
+        :tao3k/kontinuum/runtime/residency/features/wave-arbiter/arbiter
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/epistemic-plane/fact-store
         :tao3k/kontinuum/server/epistemic-plane/plan-repair
-        :tao3k/kontinuum/server/epistemic-plane/post-bandwidth-decode-bridge
+        :tao3k/kontinuum/server/epistemic-plane/epistemic-decode-bridge
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
         :tao3k/kontinuum/server/kv-tiering-plane/kv-disk-store
@@ -117,8 +117,8 @@
         (cons 'vsync-deferrals (atomic-fxbox-ref %sched-vsync-deferrals (memory-order acquire)))
         (cons 'bounds-rejections (atomic-fxbox-ref %sched-bounds-rejections (memory-order acquire)))))
 
-;;; Hardware-adaptive micro-coalescing target (`RT-140`, `RT-145`):
-;;; delegates to `post-bandwidth-arbiter-coalesce-target` so warn/critical
+;;; Hardware-adaptive micro-coalescing target:
+;;; delegates to `wave-arbiter-coalesce-target` so warn/critical
 ;;; pressure or an open residency circuit breaker collapses idle wait to `1..2`.
 (def (compute-idle-coalesce-target (budget-mb : :fixnum) (max-batch : :fixnum)
                                    (pressure-code-opt #f)
@@ -130,7 +130,7 @@
         (bopen? (if (boolean? breaker-open-opt)
                   breaker-open-opt
                   (not (memory-governor-admit-allowed?)))))
-    (post-bandwidth-arbiter-coalesce-target budget-mb max-batch plvl bopen?)))
+    (wave-arbiter-coalesce-target budget-mb max-batch plvl bopen?)))
 
 ;;; Stage XX: Bounded pure-condvar idle-wakeup micro-coalesce wait (seconds).
 ;;; Returns `0.0` unless a decoupled-SSM scheduler is idle (`n-active == 0`) with
@@ -421,7 +421,7 @@
                     (set! valid-n (fx+ valid-n 1)))
                   (begin
                     (scheduler-record-bounds-rejection!)
-                    (.call (default-post-bandwidth-wave-arbiter) record-oob-plain-reject!)
+                    (.call (default-wave-residency-arbiter) record-oob-plain-reject!)
                     (finish-req! s r 'length))))))
           (push-lp (cdr xs))))
       (let ((valid-active (reverse valid-rev)))
@@ -430,7 +430,7 @@
           (let-values (((vs-ok? _gr _yld _na) (scheduler-vsync-admit-wave! valid-n #f #f #t)))
             (if (not vs-ok?)
               (begin
-                (.call (default-post-bandwidth-wave-arbiter) record-vsync-deferral!)
+                (.call (default-wave-residency-arbiter) record-vsync-deferral!)
                 (thread-yield!)
                 (values valid-active 0.0))
               (begin

@@ -21,7 +21,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/byte-dfa
         :tao3k/kontinuum/runtime/config/dynamic-config
         :tao3k/kontinuum/runtime/config/cli-bridge
-        :tao3k/kontinuum/runtime/residency/post-bandwidth-wave-arbiter
+        :tao3k/kontinuum/runtime/residency/features/wave-arbiter/arbiter
         :tao3k/kontinuum/server/scheduler-plane/epistemic-frame-scheduler
         :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-slot-slab
         :tao3k/kontinuum/server/epistemic-plane/frontier-governance
@@ -667,8 +667,8 @@
                      k-ops (post-bandwidth-live-bridge-thermal-cap-mw br)
                      10 4 5 2 6000 45 2 18 1 18000 120 1 40 1 28000))
            (fg-wait (if (fx> (fx+ active-reqs pending-reqs) 0) 1 0))
-           (vcap-us (.call (default-post-bandwidth-wave-arbiter) last-vsync-cap-us))
-           (press   (post-bandwidth-arbiter-vsync-pressure-flag gpu-us vcap-us 0)))
+           (vcap-us (.call (default-wave-residency-arbiter) last-vsync-cap-us))
+           (press   (wave-arbiter-vsync-pressure-flag gpu-us vcap-us 0)))
       (atomic-fxbox-set! (post-bandwidth-live-bridge-last-island-code br) island (memory-order release))
       (epistemic-scheduler-begin-vsync-frame! (post-bandwidth-live-bridge-frame-sched br) fg-wait press)
       (epistemic-serving-plane-reset-vsync-frame! (post-bandwidth-live-bridge-serving-plane br) tick-n fg-wait press)

@@ -15,7 +15,7 @@
                  probe-model-format-kind resolve-linear-det-flag)
         :std/sync/atomic
         (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/runtime/residency/post-bandwidth-wave-arbiter
+        :tao3k/kontinuum/runtime/residency/features/wave-arbiter/arbiter
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
         :std/os/device
         :std/os/fcntl
@@ -173,7 +173,7 @@
       (let ((obj (with-catch (lambda (_e) #f) (lambda () (read-request-json req)))))
         (if (not (hash-table? obj))
           #f
-          (let* ((arb     (default-post-bandwidth-wave-arbiter))
+          (let* ((arb     (default-wave-residency-arbiter))
                  (stream? (eq? (json-get obj "stream") #t))
                  (sid     (json-get obj "session_id"))
                  (rid     (string-append "kont-0gpu-" (number->string (now-ms)))))
@@ -229,7 +229,7 @@
       (lambda ((req : Request) (resp : ResponseHandler))
         (let* ((rwg-bud (residency-wave-guard-snapshot-budget))
                (rwg-ok? (residency-wave-budget-admit-gpu-wave? rwg-bud))
-               (gpu-ok? (post-bandwidth-arbiter-gpu-admissible?
+               (gpu-ok? (wave-arbiter-gpu-admissible?
                           (memory-governor-admit-allowed?) rwg-ok? (not rwg-ok?))))
           (cond
            ((server-shutting-down?)
@@ -240,7 +240,7 @@
            ((not gpu-ok?)
             (unless (try-serve-zero-gpu-pressure-rescue! req resp is-chat?)
               (memory-governor-record-reject!)
-              (.call (default-post-bandwidth-wave-arbiter) record-fail-closed-503!)
+              (.call (default-wave-residency-arbiter) record-fail-closed-503!)
               (write-openai-error! resp Service-Unavailable
                 "Unified memory budget or residency breaker saturated; failing closed after 0-GPU rescue check"
                 "server_error" "memory_budget_exceeded" #f

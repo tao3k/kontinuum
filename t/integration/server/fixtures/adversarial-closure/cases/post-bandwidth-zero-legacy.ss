@@ -10,7 +10,7 @@
         :std/sync/atomic
         :std/net/http/server
         (only-in :clan/poo/object .@ .call)
-        :tao3k/kontinuum/runtime/residency/post-bandwidth-wave-arbiter
+        :tao3k/kontinuum/runtime/residency/features/wave-arbiter/arbiter
         :tao3k/kontinuum/server/scheduler-plane/scheduler-admission
         :tao3k/kontinuum/server/epistemic-plane/vsync-wave-guard
         :tao3k/kontinuum/server/http-plane/decision-head-adapter
@@ -45,25 +45,25 @@
   (test-suite "Post-Bandwidth Zero-Legacy Wave Pacing & Pressure-Rescue Closure (REQ-DELC-48)"
 
     (test-case "RT-139 & RT-145: Breaker denial plan sheds KV, latches drain exit, and adapts VSync threshold"
-      (let ((arb (make-post-bandwidth-wave-arbiter)))
-        (check (post-bandwidth-wave-arbiter? arb) => #t)
-        (check (.@ PostBandwidthArbiterPolicy. policy-family) => 'post-bandwidth-zero-legacy)
-        (check (.@ PostBandwidthArbiterPolicy. policy-name) => 'post-bandwidth-zero-legacy-c4)
+      (let ((arb (make-wave-residency-arbiter)))
+        (check (wave-residency-arbiter? arb) => #t)
+        (check (.@ WaveArbiterPolicy. policy-family) => 'epistemic-wave-residency)
+        (check (.@ WaveArbiterPolicy. policy-name) => 'epistemic-wave-residency-c4)
         ;; Critical deny with active work -> shed KV + preempt level 3 + force drain lock exit
         (let-values (((shed? plvl force-drain?)
-                      (post-bandwidth-arbiter-denial-plan 'residency-pressure-critical 3 8000)))
+                      (wave-arbiter-denial-plan 'residency-pressure-critical 3 8000)))
           (check shed? => #t)
           (check plvl => 3)
           (check force-drain? => #t))
         ;; Hibernated track with active work -> shed KV + preempt level 2 + force drain lock exit
         (let-values (((shed? plvl force-drain?)
-                      (post-bandwidth-arbiter-denial-plan 'track-hibernated-or-switching 2 8000)))
+                      (wave-arbiter-denial-plan 'track-hibernated-or-switching 2 8000)))
           (check shed? => #t)
           (check plvl => 2)
           (check force-drain? => #t))
         ;; VSync exhaustion -> no KV shed, preempt 0, force drain lock exit
         (let-values (((shed? plvl force-drain?)
-                      (post-bandwidth-arbiter-denial-plan 'vsync-frame-exhausted 2 8000)))
+                      (wave-arbiter-denial-plan 'vsync-frame-exhausted 2 8000)))
           (check shed? => #f)
           (check plvl => 0)
           (check force-drain? => #t))
@@ -73,12 +73,12 @@
         (check (.call arb consume-deny-drain-latch!) => #t)
         (check (.call arb consume-deny-drain-latch!) => #f)
         ;; Hardware-adaptive VSync pressure threshold replaces legacy static 3000 us
-        (check (post-bandwidth-arbiter-vsync-pressure-threshold-us 4000) => 2000)
-        (check (post-bandwidth-arbiter-vsync-pressure-threshold-us 2000) => 1500)
-        (check (post-bandwidth-arbiter-vsync-pressure-threshold-us 12000) => 6000)
-        (check (post-bandwidth-arbiter-vsync-pressure-flag 2500 4000 0) => 1)
-        (check (post-bandwidth-arbiter-vsync-pressure-flag 2500 12000 0) => 0)
-        (check (post-bandwidth-arbiter-vsync-pressure-flag 500 12000 2) => 1)
+        (check (wave-arbiter-vsync-pressure-threshold-us 4000) => 2000)
+        (check (wave-arbiter-vsync-pressure-threshold-us 2000) => 1500)
+        (check (wave-arbiter-vsync-pressure-threshold-us 12000) => 6000)
+        (check (wave-arbiter-vsync-pressure-flag 2500 4000 0) => 1)
+        (check (wave-arbiter-vsync-pressure-flag 2500 12000 0) => 0)
+        (check (wave-arbiter-vsync-pressure-flag 500 12000 2) => 1)
         (.call arb observe-vsync-cap-us! 4000)
         (check (.call arb last-vsync-cap-us) => 4000)))
 
@@ -104,7 +104,7 @@
         (check (compute-idle-coalesce-target 16000 8 0 #t) => 1)))
 
     (test-case "RT-141 & RT-142: 5-mode zero-GPU dominance, unified GPU gate, and pre-SSE zero-GPU firewall"
-      (let ((arb (make-post-bandwidth-wave-arbiter)))
+      (let ((arb (make-wave-residency-arbiter)))
         ;; Zero-GPU rescue unconditionally dominates even under critical saturation & breaker OPEN
         (check (.call arb classify #t #f #f #f 3) => 'zero-gpu-rescue)
         (check (.call arb classify #t #f #f #t 3) => 'zero-gpu-rescue)
@@ -115,10 +115,10 @@
         (check (.call arb classify #f #t #f #t 0) => 'vsync-defer-and-yield)
         (check (.call arb classify #f #t #t #t 0) => 'hardware-adaptive-paced-wave)
         ;; Unified GPU admission conjunction
-        (check (post-bandwidth-arbiter-gpu-admissible? #t #t #f) => #t)
-        (check (post-bandwidth-arbiter-gpu-admissible? #t #t #t) => #f)
-        (check (post-bandwidth-arbiter-gpu-admissible? #t #f #f) => #f)
-        (check (post-bandwidth-arbiter-gpu-admissible? #f #t #f) => #f)
+        (check (wave-arbiter-gpu-admissible? #t #t #f) => #t)
+        (check (wave-arbiter-gpu-admissible? #t #t #t) => #f)
+        (check (wave-arbiter-gpu-admissible? #t #f #f) => #f)
+        (check (wave-arbiter-gpu-admissible? #f #t #f) => #f)
         ;; RT-142: zero-gpu-only? mode returns #f cleanly without touching resp/SSE on miss/unmounted
         (let ((dreq-obj (hash ("decision_request" (hash ("question" "route") ("options" '("A" "B"))))))
               (mr1 (make-mock-resp-handler #f #f #f))
@@ -143,14 +143,14 @@
           (check (cdr (assq 'pm-chat-turns al)) => 0)
           (check (cdr (assq 'pm-k-max-cap al)) => 2))
         ;; Pressure-clamped effective K_max shrinks 2/4 -> 1 on warn/critical/breaker-open
-        (check (post-bandwidth-arbiter-effective-k-max 2 0 #f) => 2)
-        (check (post-bandwidth-arbiter-effective-k-max 4 0 #f) => 4)
-        (check (post-bandwidth-arbiter-effective-k-max 4 2 #f) => 1)
-        (check (post-bandwidth-arbiter-effective-k-max 2 3 #f) => 1)
-        (check (post-bandwidth-arbiter-effective-k-max 2 0 #t) => 1)))
+        (check (wave-arbiter-effective-k-max 2 0 #f) => 2)
+        (check (wave-arbiter-effective-k-max 4 0 #f) => 4)
+        (check (wave-arbiter-effective-k-max 4 2 #f) => 1)
+        (check (wave-arbiter-effective-k-max 2 3 #f) => 1)
+        (check (wave-arbiter-effective-k-max 2 0 #t) => 1)))
 
     (test-case "RT-144: Plain-decode bounds firewall rejects OOB pos/token and tracks telemetry"
-      (let ((arb (make-post-bandwidth-wave-arbiter)))
+      (let ((arb (make-wave-residency-arbiter)))
         (check (scheduler-decode-step-bounds-valid? 8 8 7 4096 42 151936) => #t)
         ;; pos == max-seq-len MUST be rejected
         (check (scheduler-decode-step-bounds-valid? 8 8 4096 4096 42 151936) => #f)

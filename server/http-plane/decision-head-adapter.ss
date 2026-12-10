@@ -22,7 +22,7 @@
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/pipelines/objects
         :tao3k/kontinuum/runtime/config/cli-bridge
-        :tao3k/kontinuum/runtime/residency/post-bandwidth-wave-arbiter
+        :tao3k/kontinuum/runtime/residency/features/wave-arbiter/arbiter
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/http-plane/epistemic-wire-codec
         :tao3k/kontinuum/server/http-plane/causal-ir-serving-bridge
@@ -80,7 +80,7 @@
          (mg-ok?  (memory-governor-admit-allowed?)))
     (and (not (live-decision-head-runtime-hibernated? rt))
          (and (live-decision-head-runtime-sess rt) #t)
-         (post-bandwidth-arbiter-gpu-admissible? mg-ok? rwg-ok? (not rwg-ok?)))))
+         (wave-arbiter-gpu-admissible? mg-ok? rwg-ok? (not rwg-ok?)))))
 
 ;; Live HTTP/SSE entrypoint invoked inside `kontinuum-serve.ss` `handle-generate`.
 ;; RT-142: Validates `decision_request`, tries 0-GPU Tier-0 collapse first, and
@@ -127,14 +127,14 @@
                   (l0-payload
                    (when zero-gpu-only?
                      (residency-wave-guard-record-zero-gpu-save!)
-                     (.call (default-post-bandwidth-wave-arbiter) record-zero-gpu-rescue!))
+                     (.call (default-wave-residency-arbiter) record-zero-gpu-rescue!))
                    (%emit-decision-head-payload! resp is-chat? stream? req-id model-name l0-payload #f)
                    #t)
                   (zero-gpu-only?
                    #f)
                   ((not (%dh-gpu-admissible-now? rt))
                    (decision-head-runtime-record-rejection! rt)
-                   (.call (default-post-bandwidth-wave-arbiter) record-sse-precheck-deny!)
+                   (.call (default-wave-residency-arbiter) record-sse-precheck-deny!)
                    (write-openai-error! resp Service-Unavailable
                      "DecisionHead GPU evaluation denied by ResidencyWaveGuard/CircuitBreaker before SSE commit"
                      "server_error"
@@ -195,7 +195,7 @@
                   (if (not (%dh-gpu-admissible-now? rt))
                     (begin
                       (decision-head-runtime-record-rejection! rt)
-                      (.call (default-post-bandwidth-wave-arbiter) record-fail-closed-503!)
+                      (.call (default-wave-residency-arbiter) record-fail-closed-503!)
                       (write-openai-error! resp Service-Unavailable
                         "GPU chat fallback denied by ResidencyWaveGuard/CircuitBreaker"
                         "server_error"

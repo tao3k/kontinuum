@@ -8,7 +8,7 @@
         :tao3k/kontinuum/std/algorithms/suffix-automaton
         "types.ss"
         "engine.ss"
-        "post-bandwidth-orchestrator.ss")
+        "features/epistemic-orchestrator/engine.ss")
 
 (export
   registered-decode-strategies
@@ -19,10 +19,10 @@
   +hw-spec-gemma4-26b+
   +hw-spec-qwen4-35b+
   run-decode-lossless-parity-check
-  PostBandwidthDecodeOrchestrator.
+  EpistemicDecodeOrchestrator.
   make-default-epistemic-hooks
   margin-certified-depth-exit-admissible?
-  post-bandwidth-decode-run!)
+  epistemic-decode-run!)
 
 ;; Built-in deterministic mock-oracle 0-ULP parity self-check:
 ;; Verifies that ANY lossless strategy emits bit-identical tokens to `b1-baseline`

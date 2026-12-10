@@ -20,7 +20,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/delc-graph-session
         :tao3k/kontinuum/runtime/decode/engine
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
-        :tao3k/kontinuum/runtime/decode/post-bandwidth-orchestrator
+        :tao3k/kontinuum/runtime/decode/features/epistemic-orchestrator/engine
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/server/http-plane/decision-head-adapter
         :tao3k/kontinuum/std/testing/live-suite-contract
@@ -113,10 +113,10 @@
              (hooks (make-default-epistemic-hooks
                       2200000000 #f #f #f
                       (lambda (_cur _em) (values '(10 11 12) #f 0 'intent-open))))
-             (tel (post-bandwidth-decode-run! bk hooks 1 '(1) 8 0.0 42 #f)))
-        (check (post-bandwidth-telemetry-tier0-forced-tokens tel) => 0)
-        (check (>= (post-bandwidth-telemetry-intent-open-blocks tel) 1) => #t)
-        (check (post-bandwidth-telemetry-zero-ulp-verified? tel) => #f))
+             (tel (epistemic-decode-run! bk hooks 1 '(1) 8 0.0 42 #f)))
+        (check (epistemic-decode-telemetry-tier0-forced-tokens tel) => 0)
+        (check (>= (epistemic-decode-telemetry-intent-open-blocks tel) 1) => #t)
+        (check (epistemic-decode-telemetry-zero-ulp-verified? tel) => #f))
 
       ;; A4 (RT-5): IDWR replay forged profile rejected & argmax=0 early-exit blocked
       (let ((p21 (make-f32vector 21 0.0))

@@ -22,7 +22,7 @@
         (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/lease/objects
-        :tao3k/kontinuum/runtime/decode/post-bandwidth-orchestrator
+        :tao3k/kontinuum/runtime/decode/features/epistemic-orchestrator/engine
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
         :tao3k/kontinuum/server/continuation-plane/effect-syntax
         :tao3k/kontinuum/server/epistemic-plane/serving-regime-mop)

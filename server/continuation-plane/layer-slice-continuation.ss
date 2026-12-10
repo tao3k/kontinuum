@@ -32,7 +32,7 @@
         :tao3k/kontinuum/server/continuation-plane/layer-stream-coherency
         :tao3k/kontinuum/server/compute-plane/worker-executor
         :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
-        :tao3k/kontinuum/server/epistemic-plane/post-bandwidth-decode-bridge)
+        :tao3k/kontinuum/server/epistemic-plane/epistemic-decode-bridge)
 
 (export +KONT-SLICE-ENTRY-EMBED+
         +KONT-SLICE-ENTRY-LOAD-X+

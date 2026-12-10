@@ -15,7 +15,7 @@
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/runtime/residency/post-bandwidth-wave-arbiter
+        :tao3k/kontinuum/runtime/residency/features/wave-arbiter/arbiter
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/epistemic-plane/sampler-config
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
@@ -206,7 +206,7 @@
                   (begin
                     ;; RT-140: Honor 120Hz VSync frame quantum exhaustion cleanly
                     ;; outside any lock instead of overrunning the frame budget.
-                    (.call (default-post-bandwidth-wave-arbiter) record-vsync-deferral!)
+                    (.call (default-wave-residency-arbiter) record-vsync-deferral!)
                     (thread-yield!)
                     (values cur-active '() 0 #f #f 0.0 dec-slot-active? #f))
                   (let* ((sub-s (now-s))

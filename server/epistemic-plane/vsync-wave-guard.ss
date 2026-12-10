@@ -26,7 +26,7 @@
 
 (export
   with-vsync-lock
-  default-post-bandwidth-telemetry-sink
+  default-epistemic-telemetry-sink
   (struct-out vsync-pre-wave-guard)
   vsync-pre-wave-guard-create
   default-vsync-pre-wave-guard
@@ -48,7 +48,7 @@
 ;; Slot indices: 0=vsync-admitted, 1=vsync-yielded, 2=vsync-deferred,
 ;;               3=stratum-probes, 4=stratum-certified, 5=stratum-recurrent-blocks,
 ;;               6=forced-span-tokens, 7=closed-set-l2-ranks
-(def default-post-bandwidth-telemetry-sink
+(def default-epistemic-telemetry-sink
   (make-still-telemetry-sink
     12
     '(vsync-admitted vsync-yielded vsync-deferred
@@ -142,7 +142,7 @@
     (if (vsync-pre-wave-closed? g)
       (begin
         (atomic-fxbox-fetch-add! (vsync-pre-wave-guard-deferred-waves g) 1 (memory-order relaxed))
-        (telemetry-sink-record-slot! default-post-bandwidth-telemetry-sink 2 1)
+        (telemetry-sink-record-slot! default-epistemic-telemetry-sink 2 1)
         (values #f 0 #f no-alloc?))
       (let* ((clamped   (clamp-vsync-slice-us (fxmax 1 est-slice-us)))
              (safe-last (fxmax 0 last-slice-us))
@@ -171,16 +171,16 @@
               (thread-yield!))
             (when yld?
               (atomic-fxbox-fetch-add! (vsync-pre-wave-guard-yielded-waves g) 1 (memory-order relaxed))
-              (telemetry-sink-record-slot! default-post-bandwidth-telemetry-sink 1 1))
+              (telemetry-sink-record-slot! default-epistemic-telemetry-sink 1 1))
             (if ok?
               (begin
                 (atomic-fxbox-fetch-add! (vsync-pre-wave-guard-admitted-waves g) 1 (memory-order relaxed))
-                (telemetry-sink-record-slot! default-post-bandwidth-telemetry-sink 0 granted)
+                (telemetry-sink-record-slot! default-epistemic-telemetry-sink 0 granted)
                 (when foreground?
                   (atomic-fxbox-fetch-add! (vsync-pre-wave-guard-fg-us-granted g) granted (memory-order relaxed))))
               (begin
                 (atomic-fxbox-fetch-add! (vsync-pre-wave-guard-deferred-waves g) 1 (memory-order relaxed))
-                (telemetry-sink-record-slot! default-post-bandwidth-telemetry-sink 2 1)
+                (telemetry-sink-record-slot! default-epistemic-telemetry-sink 2 1)
                 (unless foreground?
                   (atomic-fxbox-fetch-add! (vsync-pre-wave-guard-bg-us-denied g) 1 (memory-order relaxed)))))
             (values ok? granted yld? no-alloc?)))))))

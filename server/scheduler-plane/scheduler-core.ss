@@ -21,11 +21,11 @@
         :tao3k/kontinuum/std/pipelines/objects
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/runtime/residency/post-bandwidth-wave-arbiter
+        :tao3k/kontinuum/runtime/residency/features/wave-arbiter/arbiter
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/epistemic-plane/dag-compiler
         :tao3k/kontinuum/server/epistemic-plane/multi-choice
-        :tao3k/kontinuum/server/epistemic-plane/post-bandwidth-decode-bridge
+        :tao3k/kontinuum/server/epistemic-plane/epistemic-decode-bridge
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/scheduler-plane/scheduler-credit
         :tao3k/kontinuum/server/scheduler-plane/scheduler-admission
@@ -204,11 +204,11 @@
                                  ;; RT-139: Eliminate legacy busy-spin livelock on breaker/pressure
                                  ;; denial — proactively shed cold KV to Shadow-DRAM, preempt
                                  ;; low-priority active requests, latch drain-lock exit, then yield.
-                                 (let* ((arb (default-post-bandwidth-wave-arbiter))
+                                 (let* ((arb (default-wave-residency-arbiter))
                                         (rsn (if (symbol? deny-reason) deny-reason 'residency-pressure-critical))
                                         (vcap (.call arb last-vsync-cap-us)))
                                    (let-values (((shed-kv? preempt-lvl _force-drain?)
-                                                 (post-bandwidth-arbiter-denial-plan rsn n-act vcap)))
+                                                 (wave-arbiter-denial-plan rsn n-act vcap)))
                                      (.call arb record-breaker-shed!)
                                      (when shed-kv?
                                        (offload-cold-kv-for-headroom! s (fxmax 16 n-act)))
@@ -427,12 +427,12 @@
                           (when pure-dec-wave?
                             (scheduler-fastpath-record-decode-host-us! host-us))))
                       (atomic-fxbox-set! s.active-reqs (length active) (memory-order release))
-                      (let* ((arb     (default-post-bandwidth-wave-arbiter))
+                      (let* ((arb     (default-wave-residency-arbiter))
                              (rwg-bud (residency-wave-guard-snapshot-budget))
                              (vcap-us (residency-wave-budget-vsync-cap-us rwg-bud))
                              (gpu-us  (if (> step-gpu-ms 0.0) (inexact->exact (round (* step-gpu-ms 1000.0))) 0))
                              (plvl    (memory-governor-pressure-code))
-                             (hp-flag (post-bandwidth-arbiter-vsync-pressure-flag gpu-us vcap-us plvl)))
+                             (hp-flag (wave-arbiter-vsync-pressure-flag gpu-us vcap-us plvl)))
                         (.call arb observe-vsync-cap-us! vcap-us)
                         (post-bandwidth-scheduler-tick!
                           (default-post-bandwidth-live-bridge) step-gpu-ms (length active) (length s.pending-reqs))

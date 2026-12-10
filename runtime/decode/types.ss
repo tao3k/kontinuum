@@ -89,6 +89,7 @@
         unified-wave-compiler:   [Object optional: #t]
         geometric-wave-horizon:  [Object optional: #t]
         structural-grammar:      [Object optional: #t]
-        jacobi-lookahead:        [Object optional: #t])
+        jacobi-lookahead:        [Object optional: #t]
+        epistemic-orchestrator:  [Object optional: #t])
        identity: 'decode-engine/scope
        sealed: #t))

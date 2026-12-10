@@ -17,11 +17,11 @@
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/pipelines/objects
         :tao3k/kontinuum/std/algorithms/margin-certified-depth-exit
-        :tao3k/kontinuum/runtime/decode/post-bandwidth-orchestrator
+        :tao3k/kontinuum/runtime/decode/features/epistemic-orchestrator/engine
         :tao3k/kontinuum/server/epistemic-plane/frontier-governance
         :tao3k/kontinuum/server/epistemic-plane/vsync-wave-guard
         :tao3k/kontinuum/server/epistemic-plane/stratum-depth-exit-bridge
-        :tao3k/kontinuum/server/epistemic-plane/post-bandwidth-decode-bridge
+        :tao3k/kontinuum/server/epistemic-plane/epistemic-decode-bridge
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
         :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge)
 
@@ -282,7 +282,7 @@
 
     (test-case "StratumMarginExitStage respects frontier closed & motif fences"
       (let* ((coord (frontier-governance-create 16 128 #b0111 #b1111))
-             (r1    (.call PostBandwidthServingPipeline. run
+             (r1    (.call EpistemicServingPipeline. run
                       (list (cons 'ui-headroom-us 8333)
                             (cons 'est-slice-us 1200)
                             (cons 'layer 24)
@@ -297,7 +297,7 @@
         (check (pipeline-outcome-status r1) => 'completed)
         (check (cdr (assq 'stratum-early-exit? (pipeline-outcome-value r1))) => #t)
         (frontier-refute-and-quarantine! coord 11 #t #t #t #t)
-        (let ((r2 (.call PostBandwidthServingPipeline. run
+        (let ((r2 (.call EpistemicServingPipeline. run
                     (list (cons 'ui-headroom-us 8333)
                           (cons 'est-slice-us 1200)
                           (cons 'layer 24)
@@ -311,7 +311,7 @@
                           (cons 'motif-key 11)))))
           (check (cdr (assq 'stratum-early-exit? (pipeline-outcome-value r2))) => #f))
         (frontier-governance-close! coord)
-        (let ((r3 (.call PostBandwidthServingPipeline. run
+        (let ((r3 (.call EpistemicServingPipeline. run
                     (list (cons 'ui-headroom-us 8333)
                           (cons 'est-slice-us 1200)
                           (cons 'layer 24)
@@ -334,6 +334,6 @@
         (check (engine-contract-admissible? VsyncPreWaveAdmissionGuard.
                  (list (cons 'ui-headroom-us 8333) (cons 'vsync-guard g)))
                => #f)
-        (let ((r (.call PostBandwidthServingPipeline. run
+        (let ((r (.call EpistemicServingPipeline. run
                    (list (cons 'ui-headroom-us 8333) (cons 'vsync-guard g)))))
           (check (pipeline-outcome-status r) => 'rejected))))))

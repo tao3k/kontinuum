@@ -40,7 +40,7 @@
 
 (import :std/sync/atomic
         (only-in :clan/poo/object .def .o .@ .call)
-        :tao3k/kontinuum/runtime/residency/post-bandwidth-wave-arbiter
+        :tao3k/kontinuum/runtime/residency/features/wave-arbiter/arbiter
         :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
@@ -76,14 +76,14 @@
             (lp))))))
   (void))
 
-;; RT-143: Compute pressure-adaptive `K_max` via `PostBandwidthWaveArbiter` and
+;; Compute pressure-adaptive `K_max` via `WaveResidencyArbiter` and
 ;; park excess hot clusters in a loop so `active_ram_clusters <= eff_cap` ALWAYS holds.
 (def (%pm-effective-cap (base-cap : :fixnum)) => :fixnum
   (let* ((plvl    (memory-governor-pressure-code))
          (rwg-ok? (residency-wave-budget-admit-gpu-wave? (residency-wave-guard-snapshot-budget)))
-         (eff     (post-bandwidth-arbiter-effective-k-max base-cap plvl (not rwg-ok?))))
+         (eff     (wave-arbiter-effective-k-max base-cap plvl (not rwg-ok?))))
     (when (fx< eff base-cap)
-      (.call (default-post-bandwidth-wave-arbiter) record-k-max-clamp!))
+      (.call (default-wave-residency-arbiter) record-k-max-clamp!))
     eff))
 
 (def (%alist-ref a k)

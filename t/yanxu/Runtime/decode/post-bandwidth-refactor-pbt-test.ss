@@ -6,7 +6,7 @@
 ;;; Post-Bandwidth Forced-First Orchestrator & L2 Closed-Set Ranker:
 ;;;   1. Closed-Set AST/DFA L2 Ranker (`latent-propagator-rank-closed-set`)
 ;;;   2. VSync Pareto Micro-Quantum Planner (`UnifiedTileEngine.`) & Scheduler
-;;;   3. Four-Tier Forced-First Orchestrator (`PostBandwidthDecodeOrchestrator.`)
+;;;   3. Four-Tier Forced-First Orchestrator (`EpistemicDecodeOrchestrator.`)
 ;;;      with exact 0-ULP constrained parity, Blue-Team R1/R2 & Ceiling IX gate
 ;;;   4. Integration with canonical `ShortCircuitEmmu.` (`runtime/emmu-kv/short-circuit-mmu.ss`)
 ;;;   5. Sealed Local Policy Evolution Envelope (`Runtime.evolution`)
@@ -23,15 +23,15 @@
         :tao3k/kontinuum/runtime/decode/platform-profile
         :tao3k/kontinuum/runtime/decode/continuation-batch
         :tao3k/kontinuum/runtime/decode/engine
-        :tao3k/kontinuum/runtime/decode/post-bandwidth-orchestrator
+        :tao3k/kontinuum/runtime/decode/features/epistemic-orchestrator/engine
         :tao3k/kontinuum/runtime/emmu-kv/short-circuit-mmu
         :tao3k/kontinuum/reasoning/evolution/self-evolution-loop)
 
 (export post-bandwidth-refactor-pbt-test)
 
 (define-algorithm-spec PostBandwidthOrchestratorSpec. [AlgorithmVerificationSpec.]
-  (engine: PostBandwidthDecodeOrchestrator.)
-  (feature: 'post-bandwidth-epistemic-decode)
+  (engine: EpistemicDecodeOrchestrator.)
+  (feature: 'epistemic-decode-orchestrator)
   (zero-ulp?: #t)
   (properties
     (property "vsync-micro-quantum-planner-always-admissible" (_spec)
@@ -89,9 +89,9 @@
 (def post-bandwidth-refactor-pbt-test
   (test-suite "Post-Bandwidth Runtime Refactor (Wave-10B)"
     (test-case "1. POO AlgorithmContract compliance & canonical names across Wave-10B planes"
-      (check (element? AlgorithmContract PostBandwidthDecodeOrchestrator.) => #t)
-      (check (.@ PostBandwidthDecodeOrchestrator. feature-name) => 'post-bandwidth-epistemic-decode)
-      (check (.@ PostBandwidthDecodeOrchestrator. implementation-name)
+      (check (element? AlgorithmContract EpistemicDecodeOrchestrator.) => #t)
+      (check (.@ EpistemicDecodeOrchestrator. feature-name) => 'epistemic-decode-orchestrator)
+      (check (.@ EpistemicDecodeOrchestrator. implementation-name)
              => 'four-tier-forced-first-tlb-vsync-decode-orchestrator)
       (check (element? AlgorithmContract ShortCircuitEmmu.) => #t)
       (check (.@ ShortCircuitEmmu. feature-name) => 'short-circuit-emmu)
@@ -169,17 +169,17 @@
                (let-values (((bk sync-fn) (make-stateful-oracle)))
                  (let ((hooks (make-default-epistemic-hooks
                                 2200000000 #t #f #f forced-span-at sync-fn #f #f)))
-                   (post-bandwidth-decode-run!
+                   (epistemic-decode-run!
                      bk hooks 42 '(1 2 3 42) max-toks 0.0 7
                      (lambda (tk) (set! pb-out (cons tk pb-out))))))))
         ;; 100% bit-exact 0-ULP constrained equivalence!
         (check (reverse pb-out) => ref-toks)
         ;; 36/48 = 75% forced zero-DRAM tokens; total GPU waves slashed from 48 -> 12 (4.0x fewer!)
-        (check (post-bandwidth-telemetry-tier0-forced-tokens pb-tel) => 36)
-        (check (fl>= (post-bandwidth-telemetry-nsr pb-tel) 0.75) => #t)
-        (check (fx<= (fx+ (post-bandwidth-telemetry-l3-neural-waves pb-tel)
-                          (post-bandwidth-telemetry-lazy-kv-sync-waves pb-tel)) 12) => #t)
-        (check (fl> (post-bandwidth-telemetry-vcv pb-tel) 0.0) => #t)))
+        (check (epistemic-decode-telemetry-tier0-forced-tokens pb-tel) => 36)
+        (check (fl>= (epistemic-decode-telemetry-nsr pb-tel) 0.75) => #t)
+        (check (fx<= (fx+ (epistemic-decode-telemetry-l3-neural-waves pb-tel)
+                          (epistemic-decode-telemetry-lazy-kv-sync-waves pb-tel)) 12) => #t)
+        (check (fl> (epistemic-decode-telemetry-vcv pb-tel) 0.0) => #t)))
 
     (test-case "5. Blue-Team R1 Cold-Novelty Fast-Bypass & R2 IntentOpen Autonomy Firewall"
       (let* ((slab (epistemic-tlb-slab-create 64))
@@ -195,10 +195,10 @@
                          2200000000 #f slab
                          (lambda (_c _e) (values 111 7 1 1 2 3 4 5 'intent-open '(88 89)))
                          #f #f #f #f))
-             (tel-io (post-bandwidth-decode-run! bk io-hooks 10 '(10) 6 0.0 1 #f)))
-        (check (post-bandwidth-telemetry-l0-tlb-tokens tel-io) => 0)
-        (check (fx> (post-bandwidth-telemetry-intent-open-blocks tel-io) 0) => #t)
-        (check (fx> (post-bandwidth-telemetry-cold-novelty-bypasses tel-io) 0) => #t)))
+             (tel-io (epistemic-decode-run! bk io-hooks 10 '(10) 6 0.0 1 #f)))
+        (check (epistemic-decode-telemetry-l0-tlb-tokens tel-io) => 0)
+        (check (fx> (epistemic-decode-telemetry-intent-open-blocks tel-io) 0) => #t)
+        (check (fx> (epistemic-decode-telemetry-cold-novelty-bypasses tel-io) 0) => #t)))
 
     (test-case "6. Canonical ShortCircuitEmmu integration: 3-level EVA, residual partition & Fault Elevator"
       (let* ((mmu  (make-short-circuit-emmu-instance "post-bandwidth-test" 64))

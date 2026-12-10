@@ -2,25 +2,25 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Post-Bandwidth Four-Tier Forced-First Epistemic Decode Orchestrator
-;;; (`runtime/decode/post-bandwidth-orchestrator.ss`).
+;;; Four-Tier Forced-First Epistemic Decode Orchestrator
+;;; (`runtime/decode/features/epistemic-orchestrator/engine.ss`).
 ;;;
-;;; Formal Feature Name:        'post-bandwidth-epistemic-decode
+;;; Formal Feature Name:        'epistemic-decode-orchestrator
 ;;; Formal Implementation Name: 'four-tier-forced-first-tlb-vsync-decode-orchestrator
 ;;;
-;;; Unifies Wave-10A pure-Scheme `Std.Algorithms` engines directly onto the
-;;; live `Runtime.decode` engine (`ZERO` C/FFI, `ZERO` `c-ast`/`gpu-dsl`):
+;;; Unifies pure-Scheme `Std.Algorithms` engines directly onto the live
+;;; `Runtime.decode` engine (`ZERO` C/FFI, `ZERO` `c-ast`/`gpu-dsl`):
 ;;;   - Tier L0: `EpistemicTlbSlab.` Proof-Carrying Morphism / Guarded-JIT hit
 ;;;              under Dual-Anchor FWHT Guard & `SpecComplete`/`IntentOpen` firewall.
-;;;   - Tier 0:  `|O(C)| = 1` Forced Deterministic Span P-core materialization
+;;;   - Tier 0:  `|O(C)| = 1` Forced Deterministic Span host materialization
 ;;;              with lazy coalesced KV/GDN prefix sync (0 verify passes, 0 B DRAM
-;;;              on forced spans; exact `0-ULP` prefix parity at every bifurcation!).
-;;;   - Blue R1: `<= 1 us` Cold-Novelty Structural Fingerprint Fast-Bypass Gate
+;;;              on forced spans; exact `0-ULP` prefix parity at every bifurcation).
+;;;   - Fast-Bypass Gate: `<= 1 us` Cold-Novelty Structural Fingerprint gate
 ;;;              eliminating serial L1/L2 cascade double-tax on unconstrained prose.
 ;;;   - Tier 1:  Zero-DRAM structural/copy drafting (`+suffix-automaton`, `+ngram-engram`).
 ;;;   - Tier 2:  AST/DFA-narrowed closed-set L2 ranker (`2 <= |C| <= 16`) gated by
 ;;;              online break-even (`hits * cL3 > tries * cRank`) + VSync `W <= 16`.
-;;;   - Ceiling IX: Margin-Certified Depth-Adaptive Early-Exit gate with recurrent
+;;;   - Margin-Certified Depth-Adaptive Early-Exit gate with recurrent
 ;;;              state sync barrier (`margin > 2 * remBound` AND recurrent-safe).
 ;;;   - Global 120Hz `FrameQuantumBank` admission (`<= 4000 us / 8333 us`) +
 ;;;     `> 15%` slice-jitter cooperative breath yield (`0` busy-spin cores).
@@ -34,26 +34,26 @@
         :tao3k/kontinuum/std/algorithms/latent-micro-propagator
         :tao3k/kontinuum/std/algorithms/epistemic-tlb-slab
         :tao3k/kontinuum/std/algorithms/epistemic-governor
-        "continuation-batch.ss"
-        "engine.ss")
+        "../../continuation-batch.ss"
+        "../../engine.ss")
 
 (export
   (struct-out epistemic-decode-hooks)
-  (struct-out post-bandwidth-telemetry)
+  (struct-out epistemic-decode-telemetry)
   make-default-epistemic-hooks
   margin-certified-depth-exit-admissible?
-  post-bandwidth-decode-run!
-  PostBandwidthDecodeOrchestrator.)
+  epistemic-decode-run!
+  EpistemicDecodeOrchestrator.)
 
 ;; Pluggable purely-symbolic hooks attached to any `decode-backend` (model-blind).
 ;;   - tlb-slab:        #f or `epistemic-tlb-slab` for L0 Guarded Morphisms
 ;;   - tlb-query-fn:    #f or `(cur-tok emitted-n) -> (values slot skel inv fw0..fw4 completeness morphism-toks)`
 ;;   - forced-span-fn:  #f or `(cur-tok emitted-n) -> (values forced-toks legal-s32 legal-n completeness)`
 ;;                      When `forced-toks` is non-empty (`|O(C)| = 1`), Tier-0 materializes
-;;                      them directly on P-Core with `0` GPU verify passes!
+;;                      them directly on host CPU with `0` device verify passes.
 ;;   - sync-prefix-fn:  #f or `(toks-s32 n) -> boolean` to lazily batch-sync forced tokens
 ;;                      into model KV/GDN state before an irreducible bifurcation (`|O(C)| > 1`).
-;;                      When `#f`, falls back automatically to `decode-backend-verify-batch-fn`!
+;;                      When `#f`, falls back automatically to `decode-backend-verify-batch-fn`.
 ;;   - l2-propagator:   #f or `latent-propagator-state` for Tier-2 closed-set L2 ranking
 ;;   - frame-bank:      #f or `frame-quantum-bank` for 120Hz VSync global admission
 ;;   - base-wave-bytes: estimated DRAM weight bytes per L3 neural wave (for honest accounting)
@@ -90,8 +90,8 @@
     (or frame-bank (frame-quantum-bank-create))
     base-wave-bytes 4.0 grammar-active? 25000 50 (fxmax 1 (fxmin 64 sync-chunk-cap))))
 
-;; Complete honest Post-Bandwidth + Throughput telemetry record.
-(defstruct post-bandwidth-telemetry
+;; Complete honest epistemic decode + throughput telemetry record.
+(defstruct epistemic-decode-telemetry
   ((tokens-emitted         : :fixnum)
    (l0-tlb-tokens          : :fixnum)
    (tier0-forced-tokens    : :fixnum)
@@ -113,12 +113,12 @@
    (zero-ulp-verified?     : :boolean))
   transparent: #t
   final: #t
-  id: tao3k/kontinuum#post-bandwidth-telemetry)
+  id: tao3k/kontinuum#epistemic-decode-telemetry)
 
-;; Margin-Certified Depth-Adaptive Early-Exit Gate (`REQ-MCDE-1..4`, `REQ-FDEVC-3`).
+;; Margin-Certified Depth-Adaptive Early-Exit Gate.
 ;; Certifies early exit at `0 < layer < total-layers` strictly iff:
 ;;   1. `logit-top`, `logit-second`, `rem-perturb-bound` are finite and `rem-perturb-bound >= 0.0`,
-;;   2. `logit-top - logit-second > 2 * rem-perturb-bound` (`0` argmax flips!),
+;;   2. `logit-top - logit-second > 2 * rem-perturb-bound` (`0` argmax flips),
 ;;   3. Recurrent sync barrier satisfied (`not has-recurrent?` OR `layer >= min-sync-layer` OR `tail-rec-delta == 0`),
 ;;   4. Check overhead `0 <= check-overhead-us <= 40` and slice budget `0 < slice-us <= 1500`.
 (def (margin-certified-depth-exit-admissible? (layer : :fixnum)
@@ -155,10 +155,10 @@
   (and (memv tok eos-ids) #t))
 
 ;; Lazily sync `[pending-rev-oldest ... pending-rev-newest, cur-tok]` into the live
-;; GPU KV/GDN/PLE prefix in coalesced chunks (`<= sync-chunk-cap` tokens/wave)
+;; device KV/GDN/PLE prefix in coalesced chunks (`<= sync-chunk-cap` tokens/wave)
 ;; BEFORE an irreducible bifurcation (`|O(C)| > 1`).
-;; Passes `run-lmhead = 0` on ALL intermediate chunks (`0 B` LM-Head DRAM traffic!)
-;; and `run-lmhead = 1` strictly on the final chunk returning exact next-token argmax!
+;; Passes `run-lmhead = 0` on ALL intermediate chunks (`0 B` LM-Head DRAM traffic)
+;; and `run-lmhead = 1` strictly on the final chunk returning exact next-token argmax.
 (def (%flush-pending-and-cur! bk sync-fn toks-buf pending-rev cur-tok temp seed chunk-cap)
   (let* ((ordered (append (reverse pending-rev) (list cur-tok)))
          (cap     (fxmax 1 (fxmin chunk-cap (s32vector-length toks-buf))))
@@ -184,7 +184,7 @@
                   (step-lp (fx+ i 1) nxt (fx+ w 1)))))))))))
 
 ;; Trim any speculative draft prefix strictly before the next Tier-0 forced-span boundary
-;; so speculative verification NEVER overshoots a deterministic grammar transition (`0-ULP`!).
+;; so speculative verification NEVER overshoots a deterministic grammar transition (`0-ULP`).
 (def (%trim-draft-before-forced fspan-fn draft emitted)
   (if (or (not fspan-fn) (null? draft))
     draft
@@ -196,17 +196,17 @@
             (reverse acc)
             (lp (cdr xs) (fx+ k 1) (cons (car xs) acc))))))))
 
-;; Execute the complete Post-Bandwidth Four-Tier Forced-First decode loop over
+;; Execute the complete Four-Tier Forced-First Epistemic decode loop over
 ;; ANY `decode-backend` (`Qwen4-35B`, `Gemma-4-26B`, `OpenJEV-4B`, or test oracle).
-;; Calls `(on-token-fn tok)` in exact causal order; returns `post-bandwidth-telemetry`.
-(def (post-bandwidth-decode-run! (bk : decode-backend)
-                                 (hooks : epistemic-decode-hooks)
-                                 (first-tok : :fixnum)
-                                 prompt-toks
-                                 (max-tokens : :fixnum)
-                                 (temp 0.0)
-                                 (seed 42)
-                                 (on-token-fn #f))
+;; Calls `(on-token-fn tok)` in exact causal order; returns `epistemic-decode-telemetry`.
+(def (epistemic-decode-run! (bk : decode-backend)
+                            (hooks : epistemic-decode-hooks)
+                            (first-tok : :fixnum)
+                            prompt-toks
+                            (max-tokens : :fixnum)
+                            (temp 0.0)
+                            (seed 42)
+                            (on-token-fn #f))
   (let* ((t0         (%now-ms))
          (eos-ids    (decode-backend-eos-ids bk))
          (step-fn    (decode-backend-step-fn bk))
@@ -224,8 +224,8 @@
          (gram?      (epistemic-decode-hooks-grammar-active? hooks))
          (c-l3       (epistemic-decode-hooks-wave-cost-us hooks))
          (c-rank     (epistemic-decode-hooks-ranker-cost-us hooks))
-         ;; Recurrent GDN/HC models enforce pure-FP32 `B <= 4` (`mv4` exact-order ceiling)
-         ;; chunks: faster MoE locality on M2 Pro AND zero K-reduction drift across 30 GDN layers (`0-ULP`!).
+         ;; Recurrent GDN/HC models enforce pure-FP32 `B <= 4` exact-order chunks:
+         ;; faster MoE locality AND zero K-reduction drift across recurrent layers (`0-ULP`).
          (raw-cap    (epistemic-decode-hooks-sync-chunk-cap hooks))
          (sync-cap   (if (decode-backend-recurrent? bk) (fxmin 4 raw-cap) raw-cap))
          (sd         (make-suffix-drafter 2 8 8192))
@@ -268,12 +268,12 @@
                  (d-read   (* tot-gpu wave-b))
                  (d-saved  (* (fxmax 0 (fx- emitted tot-gpu)) wave-b))
                  (tps      (fl/ (fl* (exact->inexact emitted) 1000.0) dt-ms)))
-            (make-post-bandwidth-telemetry
+            (make-epistemic-decode-telemetry
               emitted l0-toks t0-toks t1-toks t2-hits t2-tries
               l3-waves sync-waves cn-bypasses io-blocks
               d-read d-saved vsync-slices vsync-yields
               nsr vcv dt-ms tps (not had-nan?)))
-          ;; Step 1: Tier L0 — Pure-Gambit Short-Circuit Epistemic TLB Morphism Probe (~1.3 us, 0 B DRAM)
+          ;; Step 1: Tier L0 — Short-Circuit Epistemic TLB Morphism Probe (~1.3 us, 0 B DRAM)
           (let-values (((l0-hit? l0-span io-blk?)
                         (if (and tlb tlb-qfn)
                           (let-values (((bisim inv dom fw0 fw1 fw2 fw3 fw4 comp mtoks)
@@ -291,7 +291,7 @@
                                    (values #f '() #f))))))
                           (values #f '() #f))))
             (if l0-hit?
-              ;; Emit L0 Guarded Morphism tokens at 0 B DRAM!
+              ;; Emit L0 Guarded Morphism tokens at 0 B DRAM.
               ;; Push previous `cur` into `pending-kv` so `[cur, m_1, ..., m_{L-1}]` stays
               ;; strictly ordered ahead of new `cur = m_L` if a bifurcation ever follows.
               (let emit-l0 ((xs l0-span) (em emitted) (lt cur) (pk pending-kv) (cnt 0) (eos? #f))
@@ -311,8 +311,8 @@
                         (suffix-drafter-ingest! sd tk)
                         (when l2p (latent-propagator-observe-verified! l2p tk #f 0))
                         (emit-l0 (cdr xs) (fx+ em 1) tk (cons lt pk) (fx+ cnt 1) #f))))))
-              ;; Step 2: Tier 0 — |O(C)| = 1 Forced Deterministic Span (P-Core direct, 0 GPU verify!)
-              ;; RT-4 hardening: enforce `autonomy-commit-allowed?` against `IntentOpen` firewall!
+              ;; Step 2: Tier 0 — |O(C)| = 1 Forced Deterministic Span (host direct, 0 device verify)
+              ;; Enforces `autonomy-commit-allowed?` against `IntentOpen` firewall.
               (let-values (((f-span legal-s32 legal-n comp)
                             (if fspan-fn
                               (fspan-fn cur emitted)
@@ -352,7 +352,7 @@
                                         0))
                              (wt0 (%now-ms)))
                         (if (pair? pending-kv)
-                          ;; Coalesced 1-wave sync of `[pending-kv..., cur]` -> exact 0-ULP next token!
+                          ;; Coalesced 1-wave sync of `[pending-kv..., cur]` -> exact 0-ULP next token
                           (let-values (((nxt sw)
                                         (%flush-pending-and-cur! bk sync-fn toks-in pending-kv cur temp (+ seed l3-waves) sync-cap)))
                             (let ((w-us (inexact->exact (flround (fl* (fl- (%now-ms) wt0) 1000.0)))))
@@ -367,7 +367,7 @@
                                   (lp nxt (fx+ emitted 1) '() -1 l0-toks t0-toks t1-toks t2-hits t2-tries
                                       l3-waves (fx+ sync-waves sw) cn-bypasses
                                       (fx+ io-blocks (if eff-io-blk? 1 0)) vs1 vy1 (fxmax 1 w-us) had-nan?)))))
-                          ;; No pending forced prefix: run Blue-Team R1 Fast-Bypass / Tier-1 / Tier-2 / L3!
+                          ;; No pending forced prefix: run Fast-Bypass / Tier-1 / Tier-2 / L3
                           (let* ((fast-bypass?
                                    (cold-novelty-fast-bypass? #f (or gram? (fx> legal-n 0)) nsr-pct))
                                  (t1-raw
@@ -445,12 +445,12 @@
                                                   (when l2p (latent-propagator-observe-verified! l2p tk #f 0))
                                                   (emit-v (fx+ i 1) (fx+ em 1) tk #f)))))))))))))))))))))))))))
 
-(.def (PostBandwidthDecodeOrchestrator. self [AlgorithmEngineBase.])
-  feature-name:        'post-bandwidth-epistemic-decode
+(.def (EpistemicDecodeOrchestrator. self [AlgorithmEngineBase.])
+  feature-name:        'epistemic-decode-orchestrator
   implementation-name: 'four-tier-forced-first-tlb-vsync-decode-orchestrator
   zero-ulp-exact?:     #t
   make-hooks:          make-default-epistemic-hooks
-  run!:                post-bandwidth-decode-run!
+  run!:                epistemic-decode-run!
   depth-exit-admissible?: margin-certified-depth-exit-admissible?
   governor:            EpistemicGovernor.
   tlb-slab:            EpistemicTlbSlab.

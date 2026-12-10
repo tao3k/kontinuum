@@ -17,7 +17,7 @@
 ;;;                       `TelemetrySinkIface` + `MetricCollectorIface`,
 ;;;                       `with-telemetry-sink` tail-capability emission,
 ;;;                       `policy-append` Prometheus aggregation
-;;;   - `Std.Pipelines` + Live `server/epistemic-plane/post-bandwidth-decode-bridge`
+;;;   - `Std.Pipelines` + Live `server/epistemic-plane/epistemic-decode-bridge`
 ;;;   - Hygienic `Std.Testing` PBT, `O(1)` complexity law & zero-GC micro-bench.
 
 (import :std/test
@@ -43,7 +43,7 @@
         :tao3k/kontinuum/std/pipelines/types
         :tao3k/kontinuum/std/pipelines/objects
         :tao3k/kontinuum/std/pipelines/interface
-        :tao3k/kontinuum/server/epistemic-plane/post-bandwidth-decode-bridge)
+        :tao3k/kontinuum/server/epistemic-plane/epistemic-decode-bridge)
 
 (export std-domains-mop-record-and-pipelines-test)
 
@@ -293,7 +293,7 @@
       ;; SRFI-226 zero-capture delimited escape
       (check (with-epistemic-escape (esc) (+ 10 (esc 'short-hit))) => 'short-hit))
 
-    (test-case "Std.Telemetry & Std.Pipelines + Live PostBandwidthServingPipeline. bridge"
+    (test-case "Std.Telemetry & Std.Pipelines + Live EpistemicServingPipeline. bridge"
       (let ((sink (make-still-telemetry-sink 8 '(vsync-pre-wave-admission byte-dfa-forced-short-circuit stratum-margin-exit pipeline-short-circuits))))
         ;; 1. Zero-capture SRFI-226 capability telemetry emission
         (with-telemetry-sink (tcap sink)
@@ -302,14 +302,14 @@
         (let-values (((c s mx lv) (telemetry-sink-read-slot sink 0)))
           (check (list c s mx lv) => '(2 2500 1400 1400)))
         ;; 2. Live composed serving pipeline — VSync rejection short-circuits BEFORE stages 2 & 3
-        (let ((rej (.call PostBandwidthServingPipeline. run
+        (let ((rej (.call EpistemicServingPipeline. run
                           '((ui-headroom-us . 4000) (forced-span . (10 20 30)))
                           telemetry-sink: sink)))
           (check (pipeline-outcome-status rej) => 'rejected)
           (check (pipeline-outcome-terminal-stage rej) => 'vsync-pre-wave-admission)
           (check (pipeline-outcome-visited-stages rej) => '(vsync-pre-wave-admission)))
         ;; 3. Live composed serving pipeline — Forced span SRFI-226 short-circuits with 0 DRAM bytes!
-        (let ((sc (.call PostBandwidthServingPipeline. run
+        (let ((sc (.call EpistemicServingPipeline. run
                          '((ui-headroom-us . 6500) (forced-span . (42 43 44)))
                          telemetry-sink: sink)))
           (check (pipeline-outcome-status sc) => 'short-circuited)
@@ -317,12 +317,12 @@
           (check (pipeline-outcome-visited-stages sc) => '(vsync-pre-wave-admission byte-dfa-forced-short-circuit))
           (check (cdr (assq 'dram-bytes (pipeline-outcome-value sc))) => 0))
         ;; 4. Full pipeline completion respecting Ceiling IX recurrent sync barrier
-        (let ((blocked (.call PostBandwidthServingPipeline. run
+        (let ((blocked (.call EpistemicServingPipeline. run
                               '((ui-headroom-us . 6500) (layer . 16) (total-layers . 40)
                                 (top1-logit . 15.0) (top2-logit . 1.0) (rem-bound . 1.0)
                                 (recurrent? . #t) (recurrent-sync-layer . 24))
                               telemetry-sink: sink))
-              (certified (.call PostBandwidthServingPipeline. run
+              (certified (.call EpistemicServingPipeline. run
                                 '((ui-headroom-us . 6500) (layer . 28) (total-layers . 40)
                                   (top1-logit . 15.0) (top2-logit . 1.0) (rem-bound . 1.0)
                                   (recurrent? . #t) (recurrent-sync-layer . 24))
@@ -335,11 +335,11 @@
         (let ((cn (stage-dispatch ByteDfaForcedShortCircuitStage. ColdNoveltyServingRegime. '((x . 1)))))
           (check (lifecycle-result-reason cn) => 'cold-novelty-bypass))
         ;; 6. Protocol-guarded `.defmethod-bundle` idempotent activation & live telemetry collector
-        (let ((first-act  (activate-post-bandwidth-bridge-bundle!))
-              (second-act (activate-post-bandwidth-bridge-bundle!)))
+        (let ((first-act  (activate-epistemic-decode-bridge-bundle!))
+              (second-act (activate-epistemic-decode-bridge-bundle!)))
           (check second-act => #f)
           (check (and (memq 'dfa-forced-first (engine-extension-tags ByteDfaEpistemicHookAdapter.)) #t) => #t)
           (check (and (memq 'vsync-120hz-zero-spin (engine-extension-tags VsyncPreWaveAdmissionGuard.)) #t) => #t)
-          (check (pair? (telemetry-prometheus-lines PostBandwidthTelemetryCollector.)) => #t))))
+          (check (pair? (telemetry-prometheus-lines EpistemicServingTelemetryCollector.)) => #t))))
 
     (verify-spec-in-test-suite! StdDomainsStillSlabSpec.)))

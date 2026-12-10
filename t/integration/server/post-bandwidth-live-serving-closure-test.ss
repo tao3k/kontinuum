@@ -6,11 +6,11 @@
 ;;;   1. POO `AlgorithmContract` + canonical Feature/Implementation names across all
 ;;;      four control-plane bridge prototypes (`ByteDfaEpistemicHookAdapter.`,
 ;;;      `DisjointDecisionPanelFolder.`, `VsyncPreWaveAdmissionGuard.`,
-;;;      `CeilingNineStratumExitBridge.`).
+;;;      `MarginCertifiedStratumExitBridge.`).
 ;;;   2. Live L2 -> L0 Probationary Auto-Distillation (`k >= 3`) -> Lock-Free HTTP
 ;;;      Short-Circuit Hit (`0 B` DRAM / `0` GPU) -> Surgical Fact-Cone Revocation.
 ;;;   3. End-to-End Byte-DFA (`byte-dfa-create`) -> `ByteDfaEpistemicHookAdapter.`
-;;;      -> `PostBandwidthDecodeOrchestrator.` exact `0-ULP` constrained parity
+;;;      -> `EpistemicDecodeOrchestrator.` exact `0-ULP` constrained parity
 ;;;      against sequential `B=1` on a stateful KV oracle + recurrent `B <= 4` cap.
 ;;;   4. Tier-2 Closed-Set L2 Ranker (`byte-dfa-rank-closed-set-candidates!`) &
 ;;;      `draft-provider` online break-even + R1 Cold-Novelty Fast-Bypass.
@@ -28,8 +28,8 @@
         :tao3k/kontinuum/std/algorithms/latent-micro-propagator
         :tao3k/kontinuum/runtime/emmu-kv/byte-dfa
         :tao3k/kontinuum/runtime/decode/engine
-        :tao3k/kontinuum/runtime/decode/post-bandwidth-orchestrator
-        :tao3k/kontinuum/server/epistemic-plane/post-bandwidth-decode-bridge
+        :tao3k/kontinuum/runtime/decode/features/epistemic-orchestrator/engine
+        :tao3k/kontinuum/server/epistemic-plane/epistemic-decode-bridge
         :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
         :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
@@ -38,7 +38,7 @@
 (export post-bandwidth-live-serving-closure-test)
 
 ;; Minimal in-memory UTF-8 mock tokenizer implementing `dfa-tok-ops` for exact
-;; socket-free Byte-DFA -> PostBandwidthDecodeOrchestrator end-to-end verification.
+;; socket-free Byte-DFA -> EpistemicDecodeOrchestrator end-to-end verification.
 ;; Vocab (size 16):
 ;;   0=EOS, 1="{", 2="\"k\":", 3="\"a\"", 4="\"b\"", 5="\"c\"", 6="\"d\"",
 ;;   7="\"e\"", 8="\"f\"", 9="}", 10=",\"v\":", 11="1", 12="2", 13="3", 14="4", 15="0"
@@ -148,8 +148,8 @@
       (check (.@ DisjointDecisionPanelFolder. feature-name) => 'disjoint-structural-decision-panel)
       (check (element? AlgorithmContract VsyncPreWaveAdmissionGuard.) => #t)
       (check (.@ VsyncPreWaveAdmissionGuard. feature-name) => 'vsync-pre-wave-micro-quantum-guard)
-      (check (element? AlgorithmContract CeilingNineStratumExitBridge.) => #t)
-      (check (.@ CeilingNineStratumExitBridge. feature-name) => 'margin-certified-stratum-depth-exit))
+      (check (element? AlgorithmContract MarginCertifiedStratumExitBridge.) => #t)
+      (check (.@ MarginCertifiedStratumExitBridge. feature-name) => 'margin-certified-stratum-depth-exit))
 
     (test-case "2. Hygienic Std.Testing PBT, O(1) complexity & micro-benchmark"
       (verify-spec-in-test-suite! DisjointDecisionPanelSpec.))
@@ -192,7 +192,7 @@
           (check hit3 => #f)
           (check st3 => 'dirty-cone-reverify-required))))
 
-    (test-case "4. End-to-End Byte-DFA -> PostBandwidthDecodeOrchestrator: exact 0-ULP parity & closed-set L2 ranking"
+    (test-case "4. End-to-End Byte-DFA -> EpistemicDecodeOrchestrator: exact 0-ULP parity & closed-set L2 ranking"
       (let* ((dfa   (%build-json-enum-byte-dfa))
              (tok   'mock-tok)
              (vs    (vector-length %mock-vocab))
@@ -213,7 +213,7 @@
                 (check (and (fx>= tk 3) (fx<= tk 8)) => #t))
               (lp (fx+ i 1)))))
         ;; Now run full stateful causal KV parity: sequential constrained B=1 vs
-        ;; Byte-DFA Forced-First PostBandwidthDecodeOrchestrator (recurrent GDN `B<=4` mode!)
+        ;; Byte-DFA Forced-First EpistemicDecodeOrchestrator (recurrent GDN `B<=4` mode!)
         (let* ((make-dfa-oracle
                  (lambda ()
                    (let ((pos 0) (acc 29))
@@ -274,7 +274,7 @@
                    (let-values (((hooks adv-dfa! _rst _get)
                                  (make-byte-dfa-epistemic-hooks
                                    %mock-tok-ops dfa tok vs 0 0 2200000000 sync-fn #f #f l2r #f 64)))
-                     (post-bandwidth-decode-run!
+                     (epistemic-decode-run!
                        bk hooks 15 '(15) 6 0.0 7
                        (lambda (tk)
                          (adv-dfa! tk)
@@ -282,10 +282,10 @@
           ;; Exact 0-ULP parity against sequential B=1!
           (check (reverse pb-out) => ref-toks)
           ;; Tokens `{`, `"k":`, `,"v":`, `}` (4 of 6 = 66.7% forced on P-Core!)
-          (check (post-bandwidth-telemetry-tier0-forced-tokens pb-tel) => 4)
+          (check (epistemic-decode-telemetry-tier0-forced-tokens pb-tel) => 4)
           ;; Total GPU waves slashed from 6 -> 2 (3.0x wave compression!)
-          (check (fx<= (fx+ (post-bandwidth-telemetry-l3-neural-waves pb-tel)
-                            (post-bandwidth-telemetry-lazy-kv-sync-waves pb-tel)) 2) => #t))))
+          (check (fx<= (fx+ (epistemic-decode-telemetry-l3-neural-waves pb-tel)
+                            (epistemic-decode-telemetry-lazy-kv-sync-waves pb-tel)) 2) => #t))))
 
     (test-case "5. Ceiling IV DisjointDecisionPanelFolder: folds 4 disjoint slots & separates RAW/WAW hazards"
       (let* ((disj-slots (list (make-structural-bifurcation-slot 0 #b0001 #b0001 0 4 'f0)
