@@ -16,6 +16,7 @@
         :std/sync/atomic
         :std/sync/completion
         :std/sync/mutex-guard
+        :std/sync/threads
         :std/actor
         (only-in :clan/poo/object .call .@)
         :tao3k/kontinuum/runtime/emmu-kv/moe-strata-engine
@@ -88,8 +89,9 @@
 (def (spawn-moe-lookahead-actor! (t : moe-strata-table))
   (let* ((ready (make-completion 'moe-lookahead-ready))
          (th
-          (spawn/name 'kont-moe-lookahead-actor
+          (spawn-actor
             (lambda ()
+              (actor-local-state)
               (completion-try-post! ready #t)
               (let lp ()
                 (<- protocol: proto:/kontinuum-moe-lookahead
@@ -127,7 +129,10 @@
                          (--> (moe-strata-reclaim-unpinned! t))))
                      (lp))
                     ('stop
-                     (--> 'stopped))))))))
+                     (--> 'stopped)))))
+            '()
+            'kont-moe-lookahead-actor
+            #f)))
     (completion-wait! ready)
     (LocalActor th)))
 
@@ -135,13 +140,16 @@
   (actor-call-async peer ['prefetch-lookahead layer experts] proto:/kontinuum-moe-lookahead timeout: 5.0))
 
 (def (moe-lookahead-prefetch-notify! (peer : Peer) (layer : :fixnum) (experts : :vector)) => :void
-  (send-message!
-    (Envelope source:   (LocalActor (current-thread))
-              dest:     peer
-              message:  ['prefetch-lookahead-notify layer experts]
-              protocol: proto:/kontinuum-moe-lookahead
-              continue: #f
-              options:  #f))
+  (let ((env (Envelope source:   (actor-local-peer)
+                       dest:     peer
+                       message:  ['prefetch-lookahead-notify layer experts]
+                       protocol: proto:/kontinuum-moe-lookahead
+                       continue: #f
+                       options:  #f)))
+    (if (LocalActor? peer)
+      (using (d peer :- LocalActor)
+        (thread-send-fast! d.thread env))
+      (send-message! env)))
   (void))
 
 (def (stop-moe-lookahead-actor! (peer : Peer))

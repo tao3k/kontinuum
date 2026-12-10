@@ -1,0 +1,332 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Namespace: `:tao3k/kontinuum/runtime/emmu-kv/offheap-tcp-server`
+;;; Feature:   NativeActorOffheapLanePipelineProtocol
+;;;
+;;; Pure-Scheme True-SMP Striped TCP + OpenSSL 3 Encrypt-then-MAC AEAD Bulk
+;;; KV-Slab Server:
+;;;   - Zero condition variables (`rx-mu`/`rx-cv` eliminated); replaced by a
+;;;     128B cache-line-isolated inline MOP atomic `rx-wake-slot` multi-waiter
+;;;     broadcast `Completion` gate with Dekker re-check and read-only busy
+;;;     fast-skip.
+;;;   - Native `spawn-actor` striped RX lane Actors with eager `ActorState`.
+;;;   - Fail-closed RX wire gate (magic, reserved word, flag mask, payload
+;;;     bound, monotonic anti-replay, IV binding, constant-time HMAC, CRC32C).
+
+(import :std/io
+        :std/net/address
+        :std/actor
+        :std/sync/atomic
+        :std/sync/completion
+        :std/sync/mutex-guard
+        :std/sync/threads
+        :std/crypto/cipher
+        :tao3k/kontinuum/std/ops/hash-ops
+        :tao3k/kontinuum/runtime/emmu-kv/shm-slab-engine
+        :tao3k/kontinuum/runtime/emmu-kv/offheap-tcp-wire)
+
+(export (struct-out tcp-data-server)
+        open-tcp-data-server!
+        tcp-data-server-closed?
+        tcp-server-ports
+        tcp-server-wait-recv!
+        tcp-server-stats
+        close-tcp-data-server!)
+
+(defrules with-srv-mutex ()
+  ((_ mu body ...)
+   (with-owned-mutex-wait mu body ...)))
+
+(def (%srv-deadline-from-ms (timeout-ms : :fixnum))
+  (let ((eff-ms (fxmax 0 timeout-ms)))
+    (##fl+ (##current-time-point)
+           (##fl/ (##fixnum->flonum eff-ms) 1000.0))))
+
+(defstruct tcp-data-server
+  ((dst-ring       : shm-ring-handle)
+   (n-lanes        : :fixnum)
+   (ports          : :list)
+   (aead?          : :boolean)
+   (require-0ulp?  : :boolean)
+   (auto-rec?      : :boolean)
+   (k-enc          :? :u8vector)
+   (k-mac          :? :u8vector)
+   (listeners      : :vector)
+   (active-socks   : :vector)
+   (threads        : :vector)
+   (sock-mu        : :t)
+   ;; Retained as atomic-fxbox for existing test-fixture accessor compatibility.
+   (recv-slabs     : :t)
+   ;; 128B cache-line isolation between cold config and hot inline atomics.
+   (p0 : :fixnum) (p1 : :fixnum) (p2 : :fixnum) (p3 : :fixnum)
+   (p4 : :fixnum) (p5 : :fixnum) (p6 : :fixnum) (p7 : :fixnum)
+   (p8 : :fixnum) (p9 : :fixnum) (p10 : :fixnum) (p11 : :fixnum)
+   (p12 : :fixnum) (p13 : :fixnum) (p14 : :fixnum) (p15 : :fixnum)
+   (closed-state   : :fixnum)
+   (rx-wake-slot   : :t)
+   (recv-bytes     : :fixnum)
+   (auth-fails     : :fixnum)
+   (replay-rejects : :fixnum)
+   (digest-fails   : :fixnum)
+   (io-errors      : :fixnum))
+  final: #t)
+
+(defrules %srv-atomic-add! ()
+  ((_ s fld delta)
+   (let lp ()
+     (let* ((cur  (:- (struct-atomic-ref tcp-data-server s fld relaxed) :fixnum))
+            (prev (:- (struct-atomic-cas! tcp-data-server s fld cur (fx+ cur delta) relaxed) :fixnum)))
+       (unless (fx= prev cur) (lp))))))
+
+(def (%server-closed-inline? (s : tcp-data-server)) => :boolean
+  (not (fx= (:- (struct-atomic-ref tcp-data-server s closed-state acquire) :fixnum) 0)))
+
+(def (tcp-data-server-closed? s) => :boolean
+  (or (not (tcp-data-server? s))
+      (%server-closed-inline? (:- s tcp-data-server))))
+
+(def (%server-wake-rx-waiters! (s : tcp-data-server)) => :void
+  ;; Read-only busy fast-skip when no waiter is armed in rx-wake-slot.
+  (when (struct-atomic-ref tcp-data-server s rx-wake-slot sequentially-consistent)
+    (let ((comp (struct-atomic-swap! tcp-data-server s rx-wake-slot #f sequentially-consistent)))
+      (when (Completion? comp)
+        (completion-try-post! (:- comp Completion) #t))))
+  (void))
+
+(def (%server-arm-rx-wait! (s : tcp-data-server)) => Completion
+  (let ((existing (struct-atomic-ref tcp-data-server s rx-wake-slot sequentially-consistent)))
+    (if (Completion? existing)
+      (:- existing Completion)
+      (let* ((fresh (:- (make-completion 'kont-tcp-rx-wake) Completion))
+             (prev  (struct-atomic-cas! tcp-data-server s rx-wake-slot #f fresh sequentially-consistent)))
+        (if (Completion? prev)
+          (:- prev Completion)
+          fresh)))))
+
+(def (%server-seal-slab! (s : tcp-data-server) (pt : :u8vector) (plen : :fixnum)
+                         (sid : :fixnum) (bidx : :fixnum)) => :boolean
+  (if (%server-closed-inline? s)
+    #f
+    (let-values (((sl ep) (shm-engine-acquire-write! s.dst-ring)))
+      (if (not sl)
+        (begin
+          (%srv-atomic-add! s io-errors 1)
+          #f)
+        (let ((dig (shm-engine-write-seal! s.dst-ring sl ep pt plen sid bidx s.require-0ulp?)))
+          (if (not dig)
+            (begin
+              (shm-engine-abort-write! s.dst-ring sl ep)
+              (%srv-atomic-add! s io-errors 1)
+              #f)
+            (begin
+              (when s.auto-rec?
+                (shm-engine-try-recycle! s.dst-ring sl))
+              (%srv-atomic-add! s recv-bytes plen)
+              (atomic-fxbox-fetch-add! s.recv-slabs 1 (memory-order sequentially-consistent))
+              (%server-wake-rx-waiters! s)
+              #t)))))))
+
+(def (%server-handle-conn! (s : tcp-data-server) sock) => :void
+  (let* ((rd (StreamSocket-reader sock))
+         (hdr (make-u8vector +tcp-hdr-bytes+ 0))
+         (iv  (make-u8vector +tcp-iv-bytes+ 0))
+         (tag (make-u8vector +tcp-tag-bytes+ 0))
+         (slot-cap (shm-engine-slot-bytes s.dst-ring)))
+    (let lp ((expected-min-seq 0))
+      (when (and (not (%server-closed-inline? s))
+                 (tcp-read-exact! rd hdr +tcp-hdr-bytes+))
+        (let* ((magic (tcp-get-word-be hdr 0))
+               (flags (tcp-get-word-be hdr 4))
+               (sid   (tcp-get-word-be hdr 8))
+               (bidx  (tcp-get-word-be hdr 12))
+               (plen  (tcp-get-word-be hdr 16))
+               (rsvd  (tcp-get-word-be hdr 20))
+               (dig   (tcp-get-wide-be hdr 24))
+               (seq   (tcp-get-wide-be hdr 32))
+               (is-aead? (not (= (bitwise-and flags +tcp-flag-aead+) 0)))
+               (bad-flags? (not (= (bitwise-and flags (bitwise-not +tcp-known-flags+)) 0))))
+          (cond
+            ((or (not (= magic +tcp-frame-magic+))
+                 (not (= rsvd 0))
+                 bad-flags?
+                 (< plen 0)
+                 (> plen slot-cap)
+                 (>= seq +tcp-max-seq+))
+             (%srv-atomic-add! s io-errors 1))
+            ((< seq expected-min-seq)
+             (%srv-atomic-add! s replay-rejects 1)
+             (%srv-atomic-add! s auth-fails 1))
+            ((and s.aead? (not is-aead?))
+             (%srv-atomic-add! s auth-fails 1))
+            (is-aead?
+             (if (or (not s.k-mac) (not s.k-enc))
+               (%srv-atomic-add! s auth-fails 1)
+               (let ((ct (make-u8vector plen 0)))
+                 (if (not (and (tcp-read-exact! rd iv +tcp-iv-bytes+)
+                               (or (fx= plen 0) (tcp-read-exact! rd ct plen))
+                               (tcp-read-exact! rd tag +tcp-tag-bytes+)))
+                   (%srv-atomic-add! s io-errors 1)
+                   (if (or (not (= (tcp-iv-ctr iv) 0))
+                           (not (= (tcp-iv-seq iv) seq))
+                           (not (tcp-ct-equal? (tcp-compute-frame-tag s.k-mac hdr iv ct) tag)))
+                     (%srv-atomic-add! s auth-fails 1)
+                     (let* ((pt (if (fx= plen 0) ct
+                                  (decrypt (make-Cipher::aes-256-ctr) s.k-enc iv ct)))
+                            (ok-dig? (or (not s.require-0ulp?)
+                                         (= (crc32c-4lane-digest64 pt plen) dig))))
+                       (if (not ok-dig?)
+                         (%srv-atomic-add! s digest-fails 1)
+                         (when (%server-seal-slab! s pt plen sid bidx)
+                           (lp (+ seq 1))))))))))
+            (else
+             (let ((pt (make-u8vector plen 0)))
+               (if (not (or (fx= plen 0) (tcp-read-exact! rd pt plen)))
+                 (%srv-atomic-add! s io-errors 1)
+                 (let ((ok-dig? (or (not s.require-0ulp?)
+                                    (= (crc32c-4lane-digest64 pt plen) dig))))
+                   (if (not ok-dig?)
+                     (%srv-atomic-add! s digest-fails 1)
+                     (when (%server-seal-slab! s pt plen sid bidx)
+                       (lp (+ seq 1)))))))))))))
+  (void))
+
+(def (open-tcp-data-server! (dst-ring : shm-ring-handle)
+                            (bind-ip : :string) (n-lanes : :fixnum)
+                            (key32 : :u8vector) (req-aead? : :boolean)
+                            (req-0ulp? : :boolean) (auto-rec? : :boolean))
+  => tcp-data-server
+  (unless (tcp-ring-open-valid? dst-ring)
+    (error "offheap server requires an open valid shm-ring-handle"))
+  (when (or (fx<= n-lanes 0) (fx> n-lanes 32))
+    (error "invalid offheap server lanes" n-lanes))
+  (when (and req-aead? (not (fx= (u8vector-length key32) 32)))
+    (error "offheap server requires 32-byte key when require-aead? is #t" (u8vector-length key32)))
+  (let-values (((ke km) (if (fx= (u8vector-length key32) 32)
+                          (tcp-derive-subkeys key32)
+                          (values #f #f))))
+    (let* ((ip-addr (tcp-parse-ipv-addr bind-ip))
+           (listeners (make-vector n-lanes #f))
+           (active (make-vector n-lanes #f))
+           (threads (make-vector n-lanes #f))
+           (opened 0)
+           (ports
+            (with-exception-catcher
+              (lambda (e)
+                (tcp-close-vector-prefix! listeners opened)
+                (raise e))
+              (lambda ()
+                (let lp ((i 0) (acc '()))
+                  (if (fx>= i n-lanes)
+                    (reverse acc)
+                    (let* ((ls (tcp-listen (InetAddress ip-addr 0)))
+                           (pt (InetAddress-port (ServerSocket-address ls))))
+                      (vector-set! listeners i ls)
+                      (set! opened (fx+ i 1))
+                      (lp (fx+ i 1) (cons pt acc))))))))
+           (s (make-tcp-data-server
+                dst-ring n-lanes ports req-aead? req-0ulp? auto-rec?
+                ke km listeners active threads
+                (make-mutex 'kont-tcp-srv-sock)
+                (make-atomic-fxbox 0)
+                0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+                0 #f 0 0 0 0 0)))
+      (let lp ((i 0))
+        (when (fx< i n-lanes)
+          (let ((ls (vector-ref listeners i)))
+            (vector-set! threads i
+              (spawn-actor
+                (lambda ()
+                  (actor-local-state)
+                  (let accept-lp ()
+                    (when (not (%server-closed-inline? s))
+                      (let ((cli (with-catch (lambda (_) #f)
+                                   (lambda () (ServerSocket-accept ls)))))
+                        (when cli
+                          (let ((admitted?
+                                 (with-srv-mutex (tcp-data-server-sock-mu s)
+                                   (if (not (%server-closed-inline? s))
+                                     (begin
+                                       (vector-set! active i cli)
+                                       #t)
+                                     #f))))
+                            (if (not admitted?)
+                              (with-catch void (lambda () (Closer-close cli)))
+                              (begin
+                                (unwind-protect
+                                  (with-catch void (lambda () (%server-handle-conn! s cli)))
+                                  (begin
+                                    (with-srv-mutex (tcp-data-server-sock-mu s)
+                                      (when (eq? (vector-ref active i) cli)
+                                        (vector-set! active i #f)))
+                                    (with-catch void (lambda () (Closer-close cli)))))
+                                (accept-lp)))))))))
+                '()
+                'kont-tcp-rx-lane
+                #f)))
+          (lp (fx+ i 1))))
+      s)))
+
+(def (tcp-server-ports (s : tcp-data-server)) => :list s.ports)
+
+(def (tcp-server-wait-recv! (s : tcp-data-server) target-count (timeout-ms : :fixnum)) => :boolean
+  (cond
+    ((tcp-data-server-closed? s) #f)
+    ((<= target-count 0) #t)
+    (else
+     (let ((dl-fl (%srv-deadline-from-ms timeout-ms)))
+       (let lp ()
+         (let ((cur (atomic-fxbox-ref s.recv-slabs (memory-order acquire))))
+           (cond
+             ((>= cur target-count) #t)
+             ((%server-closed-inline? s) #f)
+             ((##fl>= (##current-time-point) dl-fl) #f)
+             (else
+              (let ((comp (%server-arm-rx-wait! s)))
+                ;; Dekker re-check after publishing Completion in rx-wake-slot.
+                (let ((cur2 (atomic-fxbox-ref s.recv-slabs (memory-order acquire))))
+                  (cond
+                    ((>= cur2 target-count) #t)
+                    ((%server-closed-inline? s) #f)
+                    (else
+                     (let ((res (%completion-wait-deadline! comp dl-fl +tcp-wait-timeout+)))
+                       (if (eq? res +tcp-wait-timeout+)
+                         (>= (atomic-fxbox-ref s.recv-slabs (memory-order acquire)) target-count)
+                         (lp)))))))))))))))
+
+(def (tcp-server-stats (s : tcp-data-server)) => :list
+  `((n-lanes . ,s.n-lanes)
+    (aead . ,s.aead?)
+    (closed . ,(tcp-data-server-closed? s))
+    (recv-slabs . ,(atomic-fxbox-ref s.recv-slabs (memory-order acquire)))
+    (recv-bytes . ,(struct-atomic-ref tcp-data-server s recv-bytes acquire))
+    (auth-failures . ,(struct-atomic-ref tcp-data-server s auth-fails acquire))
+    (replay-rejects . ,(struct-atomic-ref tcp-data-server s replay-rejects acquire))
+    (digest-failures . ,(struct-atomic-ref tcp-data-server s digest-fails acquire))
+    (io-errors . ,(struct-atomic-ref tcp-data-server s io-errors acquire))))
+
+(def (close-tcp-data-server! (s : tcp-data-server)) => :void
+  (when (and (tcp-data-server? s)
+             (fx= (:- (struct-atomic-swap! tcp-data-server s closed-state 1 sequentially-consistent) :fixnum) 0))
+    (%server-wake-rx-waiters! s)
+    (let ((to-close
+           (with-srv-mutex s.sock-mu
+             (let lp ((i 0) (acc '()))
+               (if (fx>= i s.n-lanes)
+                 acc
+                 (let ((ls (vector-ref s.listeners i))
+                       (ac (vector-ref s.active-socks i)))
+                   (vector-set! s.listeners i #f)
+                   (vector-set! s.active-socks i #f)
+                   (let* ((a1 (if ls (cons ls acc) acc))
+                          (a2 (if ac (cons ac a1) a1)))
+                     (lp (fx+ i 1) a2))))))))
+      (for-each (lambda (sk) (with-catch void (lambda () (Closer-close sk))))
+                to-close))
+    (let lp ((i 0))
+      (when (fx< i s.n-lanes)
+        (let ((th (vector-ref s.threads i)))
+          (when th (with-catch void (lambda () (thread-join! th 2.0)))))
+        (lp (fx+ i 1)))))
+  (void))

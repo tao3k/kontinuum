@@ -16,6 +16,7 @@
 (import :std/sync/atomic
         :std/sync/completion
         :std/sync/mutex-guard
+        :std/sync/threads
         :std/actor
         :tao3k/kontinuum/server/continuation-plane/effect-handlers)
 
@@ -170,8 +171,9 @@
   (let* ((r-a (make-completion 'dual-slot-lane-a-ready))
          (r-b (make-completion 'dual-slot-lane-b-ready))
          (th-a
-          (spawn/name 'kont-dual-slot-lane-a-gpu
+          (spawn-actor
             (lambda ()
+              (actor-local-state)
               (completion-try-post! r-a #t)
               (let lp ()
                 (<- protocol: proto:/kontinuum-dual-slot
@@ -208,10 +210,14 @@
                                  (pipe-force-reset-slot! p s)))))))
                      (lp))
                     ('stop
-                     (--> 'stopped)))))))
+                     (--> 'stopped)))))
+            '()
+            'kont-dual-slot-lane-a-gpu
+            #f))
          (th-b
-          (spawn/name 'kont-dual-slot-lane-b-prep
+          (spawn-actor
             (lambda ()
+              (actor-local-state)
               (completion-try-post! r-b #t)
               (let lp ()
                 (<- protocol: proto:/kontinuum-dual-slot
@@ -261,7 +267,10 @@
                                  (pipe-force-reset-slot! p s)))))))
                      (lp))
                     ('stop
-                     (--> 'stopped))))))))
+                     (--> 'stopped)))))
+            '()
+            'kont-dual-slot-lane-b-prep
+            #f)))
     (completion-wait! r-a)
     (completion-wait! r-b)
     (set! (dual-slot-pipeline-lane-a-peer p) (LocalActor th-a))
@@ -281,10 +290,95 @@
       (set! (dual-slot-pipeline-lane-b-peer p) #f))
     (void)))
 
+;; Zero-thread static DirectReplyPeer 2-way pair gather barrier:
+;; Resolves overlapped (gpu-exec s, prep-slot next) into ONE Completion with
+;; exact-once bitmask CAS deduplication and zero closure allocations.
+(def +ds-pair-timeout+ (gensym 'dual-slot-pair-timeout))
+
+(defstruct ds-pair-gather
+  ((seqno    : :fixnum)
+   (comp     : Completion)
+   (gpu-res  : :t)
+   (prep-res : :t)
+   (p0 : :fixnum) (p1 : :fixnum) (p2 : :fixnum) (p3 : :fixnum)
+   (p4 : :fixnum) (p5 : :fixnum) (p6 : :fixnum) (p7 : :fixnum)
+   (p8 : :fixnum) (p9 : :fixnum) (p10 : :fixnum) (p11 : :fixnum)
+   (p12 : :fixnum) (p13 : :fixnum) (p14 : :fixnum) (p15 : :fixnum)
+   (done-mask : :fixnum)
+   (remaining : :fixnum))
+  final: #t)
+
+(def (%ds-pair-claim-bit! (g : ds-pair-gather) (bit : :fixnum)) => :boolean
+  (let lp ()
+    (let ((m (:- (struct-atomic-ref ds-pair-gather g done-mask sequentially-consistent) :fixnum)))
+      (if (not (fx= (fxand m bit) 0))
+        #f
+        (let ((nm (fxior m bit)))
+          (if (fx= (:- (struct-atomic-cas! ds-pair-gather g done-mask m nm sequentially-consistent) :fixnum) m)
+            #t
+            (lp)))))))
+
+(def (%ds-pair-dec-and-maybe-post! (g : ds-pair-gather)) => :void
+  (let lp ()
+    (let* ((cur  (:- (struct-atomic-ref ds-pair-gather g remaining sequentially-consistent) :fixnum))
+           (prev (:- (struct-atomic-cas! ds-pair-gather g remaining cur (fx- cur 1) sequentially-consistent) :fixnum)))
+      (if (fx= prev cur)
+        (when (fx<= cur 1)
+          (completion-try-post! g.comp #t))
+        (lp))))
+  (void))
+
+(def (%ds-pair-gpu-reply! target seqno msg) => :void
+  (using (g target :- ds-pair-gather)
+    (when (and (fx= (:- seqno :fixnum) g.seqno)
+               (%ds-pair-claim-bit! g 1))
+      (set! g.gpu-res msg)
+      (%ds-pair-dec-and-maybe-post! g)))
+  (void))
+
+(def (%ds-pair-prep-reply! target seqno msg) => :void
+  (using (g target :- ds-pair-gather)
+    (when (and (fx= (:- seqno :fixnum) g.seqno)
+               (%ds-pair-claim-bit! g 2))
+      (set! g.prep-res msg)
+      (%ds-pair-dec-and-maybe-post! g)))
+  (void))
+
+(def (%ds-dispatch-pair-direct-reply! (pa : Peer) (pb : Peer)
+                                      gpu-msg prep-msg (timeout-s : :flonum))
+  (if (and (LocalActor? pa) (LocalActor? pb))
+    (let* ((now  (##current-time-point))
+           (dl   (##fl+ now timeout-s))
+           (exp  (##flonum->fixnum (##flceiling dl)))
+           (seq  (:- (actor-next-seqno!) :fixnum))
+           (comp (:- (make-completion 'dual-slot-pair-gather) Completion))
+           (g    (make-ds-pair-gather seq comp #f #f
+                                      0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+                                      0 2))
+           (dp-a (DirectReplyPeer %ds-pair-gpu-reply! g proto:/kontinuum-dual-slot seq))
+           (dp-b (DirectReplyPeer %ds-pair-prep-reply! g proto:/kontinuum-dual-slot seq))
+           (opts (Options expire: exp continue: (ReplyOption seqno: seq)))
+           (env-a (Envelope source: dp-a dest: pa message: gpu-msg
+                            protocol: proto:/kontinuum-dual-slot options: opts))
+           (env-b (Envelope source: dp-b dest: pb message: prep-msg
+                            protocol: proto:/kontinuum-dual-slot options: opts)))
+      (using (da pa :- LocalActor)
+        (thread-send-fast! da.thread env-a))
+      (using (db pb :- LocalActor)
+        (thread-send-fast! db.thread env-b))
+      (let ((wait-res (%completion-wait-deadline! comp dl +ds-pair-timeout+)))
+        (when (eq? wait-res +ds-pair-timeout+)
+          (error "dual-slot DirectReplyPeer pair gather timeout" seq))
+        (values (ds-pair-gather-gpu-res g) (ds-pair-gather-prep-res g))))
+    (let ((c-gpu  (actor-call-async pa gpu-msg proto:/kontinuum-dual-slot timeout: timeout-s))
+          (c-prep (actor-call-async pb prep-msg proto:/kontinuum-dual-slot timeout: timeout-s)))
+      (values (completion-wait! c-gpu) (completion-wait! c-prep)))))
+
 ;; Execute `n-waves` with true Dual-Slot Async Overlap:
-;; While Lane-A GPU Actor executes Wave `k` on slot `s`, Lane-B CPU Actor concurrently
-;; runs Wave `k+1` Prep (Tree-Draft + Lookahead Prefetch) on disjoint slot `1 - s`!
-;; Emits SRFI-226 `'dual-slot-wave-overlapped` algebraic effect on every overlapped step.
+;; While Lane-A GPU Actor executes step `k` on slot `s`, Lane-B CPU Actor concurrently
+;; runs step `k+1` Prep (Tree-Draft + Lookahead Prefetch) on disjoint slot `1 - s`
+;; coordinated by a single-Completion zero-thread DirectReplyPeer pair gather barrier,
+;; while sequential steps reuse cached ActorState Completion via actor-call.
 (def (dual-slot-run-overlapped-waves! (p : dual-slot-pipeline) (n-waves : :fixnum)
                                       (prep-fn : :procedure)
                                       (gpu-fn : :procedure)
@@ -293,31 +387,31 @@
         (pb (:- (dual-slot-pipeline-lane-b-peer p) Peer))
         (results '()))
     (when (fx> n-waves 0)
-      ;; Prime slot 0 with Wave 0 Prep
+      ;; Prime slot 0 using cached-Completion actor-call (zero fresh Completion alloc).
       (ds-unwrap-reply!
-        (completion-wait!
-          (actor-call-async pb ['prep-slot 0 0 prep-fn] proto:/kontinuum-dual-slot timeout: *ds-default-timeout-s*)))
+        (actor-call pb ['prep-slot 0 0 prep-fn] proto:/kontinuum-dual-slot timeout: *ds-default-timeout-s*))
       (let lp ((k 0))
         (when (fx< k n-waves)
           (let* ((s    (fxand k 1))
-                 (next (fx- 1 s))
-                 ;; Launch Lane-A GPU Wave `k` on slot `s` ASYNCHRONOUSLY!
-                 (c-gpu (actor-call-async pa ['gpu-exec s gpu-fn] proto:/kontinuum-dual-slot timeout: *ds-default-timeout-s*))
-                 ;; CONCURRENTLY overlap Lane-B Prep for Wave `k+1` on disjoint slot `1 - s`!
-                 (c-prep (if (fx< (fx+ k 1) n-waves)
-                           (begin
-                             (atomic-fxbox-fetch-add! *ds-overlapped-waves* 1 (memory-order relaxed))
-                             (try-perform! 'dual-slot-wave-overlapped (cons k next) (lambda () #f))
-                             (actor-call-async pb ['prep-slot next (fx+ k 1) prep-fn]
-                                               proto:/kontinuum-dual-slot timeout: *ds-default-timeout-s*))
-                           #f)))
-            (ds-unwrap-reply! (completion-wait! c-gpu))
-            (when c-prep (ds-unwrap-reply! (completion-wait! c-prep)))
-            ;; Retire slot `s` cleanly back to IDLE before next reuse on wave `k+2`
+                 (next (fx- 1 s)))
+            (if (fx< (fx+ k 1) n-waves)
+              (begin
+                (atomic-fxbox-fetch-add! *ds-overlapped-waves* 1 (memory-order relaxed))
+                (try-perform! 'dual-slot-wave-overlapped (cons k next) (lambda () #f))
+                (let-values (((gpu-r prep-r)
+                              (%ds-dispatch-pair-direct-reply!
+                                pa pb
+                                ['gpu-exec s gpu-fn]
+                                ['prep-slot next (fx+ k 1) prep-fn]
+                                *ds-default-timeout-s*)))
+                  (ds-unwrap-reply! gpu-r)
+                  (ds-unwrap-reply! prep-r)))
+              (ds-unwrap-reply!
+                (actor-call pa ['gpu-exec s gpu-fn] proto:/kontinuum-dual-slot timeout: *ds-default-timeout-s*)))
+            ;; Retire slot `s` cleanly back to IDLE using cached-Completion actor-call.
             (let ((r (ds-unwrap-reply!
-                       (completion-wait!
-                         (actor-call-async pb ['retire-slot s retire-fn]
-                                           proto:/kontinuum-dual-slot timeout: *ds-default-timeout-s*)))))
+                       (actor-call pb ['retire-slot s retire-fn]
+                                   proto:/kontinuum-dual-slot timeout: *ds-default-timeout-s*))))
               (set! results (cons r results))))
           (lp (fx+ k 1)))))
     (reverse results)))

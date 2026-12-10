@@ -18,6 +18,7 @@
 (import :std/sync/atomic
         :std/sync/completion
         :std/sync/mutex-guard
+        :std/sync/threads
         :std/actor
         :tao3k/kontinuum/runtime/continuation/control-sync-governor
         :tao3k/kontinuum/server/continuation-plane/effect-handlers)
@@ -247,8 +248,9 @@
 (def (start-pareto-kdt-governor! (tbl : pareto-kdt-table)) => pareto-kdt-table
   (let* ((ready (make-completion 'pareto-kdt-governor-ready))
          (th
-          (spawn/name 'kont-pareto-kdt-governor
+          (spawn-actor
             (lambda ()
+              (actor-local-state)
               (completion-try-post! ready #t)
               (let lp ()
                 (<- protocol: proto:/kontinuum-pareto-kdt-governor
@@ -292,7 +294,10 @@
                        (--> (vector (kdt-word-custody w) (kdt-word-gen w) out)))
                      (lp))
                     ('stop
-                     (--> 'stopped))))))))
+                     (--> 'stopped)))))
+            '()
+            'kont-pareto-kdt-governor
+            #f)))
     (completion-wait! ready)
     (set! (pareto-kdt-table-governor-peer tbl) (LocalActor th))
     tbl))

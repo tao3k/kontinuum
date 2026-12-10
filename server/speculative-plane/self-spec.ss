@@ -70,8 +70,9 @@
   (let* ((ctx         (create-spec-actor-ctx))
          (ready-compl (make-completion 'spec-actor-ready))
          (th
-          (spawn/name actor-name
+          (spawn-actor
             (lambda ()
+              (actor-local-state)
               (completion-try-post! ready-compl #t)
               (let serve ()
                 (<- protocol: proto:/kontinuum-spec-actor
@@ -108,7 +109,10 @@
                        (--> res))
                      (serve))
                     ('stop
-                     (--> 'stopped))))))))
+                     (--> 'stopped)))))
+            '()
+            actor-name
+            #f)))
     (completion-wait! ready-compl)
     (values (LocalActor th) th)))
 
