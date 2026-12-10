@@ -1,4 +1,4 @@
-package KontinuumDelcPostBandwidthZeroLegacy {
+package KontinuumDelcPostBandwidthGovernance {
   private import ScalarValues::*;
 
   part def PostBandwidthZeroLegacyContract {

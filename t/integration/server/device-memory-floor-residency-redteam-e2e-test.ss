@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Adversarial Red-Team & Single-Machine Low-Memory Floor Residency E2E Suite
-;;; (`t/integration/server/live-metal-memory-floor-residency-redteam-e2e-test.ss`,
+;;; (`t/integration/server/device-memory-floor-residency-redteam-e2e-test.ss`,
 ;;;  `RT-10..RT-14`, `REQ-DELC-11`):
 ;;;
 ;;;   Part A (Deterministic Adversarial Red-Team & 5 GiB Floor Co-Residency Gate):

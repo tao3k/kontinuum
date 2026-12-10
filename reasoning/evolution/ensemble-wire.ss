@@ -89,7 +89,8 @@
         :tao3k/kontinuum/reasoning/lineage/lineage-registry
         :tao3k/kontinuum/reasoning/lineage/federated-lineage
         :tao3k/kontinuum/reasoning/evolution/ensemble-federation
-        :tao3k/kontinuum/reasoning/evolution/gossip-scoring)
+        :tao3k/kontinuum/reasoning/evolution/gossip-scoring
+        :tao3k/kontinuum/reasoning/evolution/features/event-driven-wire-guard/objects)
 
 (def proto:/kontinuum-evolution-gossip "/tao3k/kontinuum/evolution-gossip/v1")
 (def +evolution-gossip-actor-name+     "evolution-gossip")
@@ -328,7 +329,8 @@
    mtx
    ucan-rejects
    spoof-rejects
-   disconnects-triggered)
+   disconnects-triggered
+   wire-guard)
   transparent: #t)
 
 (def (ensemble-wire-node? x) (%wire-node? x))
@@ -372,7 +374,8 @@
       #f
       #f
       (make-mutex 'evolution-wire-node)
-      0 0 0)))
+      0 0 0
+      (create-evolution-wire-guard))))
 
 (def (ensemble-wire-did node) (%wire-node-did node))
 (def (ensemble-wire-listen-addr node)
@@ -641,11 +644,12 @@
                                               (if (string? r) (values r #f) r))))
                                 (--> rep-json)
                                 (when disc?
-                                  (spawn/name (list 'evo-wire-disc src-did)
+                                  ;; REQ-DELC-70: Per-DID CAS deduplicated disconnect with EventLatch grace (0 sleep!)
+                                  (wire-guard-schedule-disconnect!
+                                    (%wire-node-wire-guard node)
+                                    src-did
                                     (lambda ()
-                                      (thread-sleep! 0.025)
-                                      (with-catch void
-                                        (lambda () (EnsembleWireTransport-disconnect-peer! host src-did))))))))
+                                      (EnsembleWireTransport-disconnect-peer! host src-did))))))
                             (loop))
                            ('wire-stop
                             (--> 'stopped)))))))))
@@ -655,6 +659,7 @@
           bound)))))
 
 (def (ensemble-wire-stop! node)
+  (wire-guard-stop! (%wire-node-wire-guard node))
   (let-values (((was-run? th)
                 (with-owned-mutex-wait (%wire-node-mtx node)
                   (let ((r (%wire-node-running? node))
@@ -674,16 +679,17 @@
 (def (ensemble-wire-connect-peer! node remote-did remote-addrs)
   ;; Retry briefly if a recently-severed mTLS connection is still draining out
   ;; of the underlying network connection pool on loopback reconnect.
-  (let loop ((attempts 0))
-    (with-catch
-      (lambda (e)
-        (if (< attempts 3)
-          (begin
-            (thread-sleep! 0.025)
-            (loop (+ attempts 1)))
-          (raise e)))
-      (lambda ()
-        (EnsembleWireTransport-connect! (%wire-node-host node) remote-did remote-addrs)))))
+  ;; REQ-DELC-70: Stop-cancellable bounded exponential EventLatch backoff (ZERO thread-sleep!).
+  (let ((guard (%wire-node-wire-guard node)))
+    (let loop ((attempts 0))
+      (with-catch
+        (lambda (e)
+          (if (and (< attempts 3)
+                   (wire-guard-wait-backoff! guard attempts))
+            (loop (+ attempts 1))
+            (raise e)))
+        (lambda ()
+          (EnsembleWireTransport-connect! (%wire-node-host node) remote-did remote-addrs))))))
 
 ;; ============================================================================
 ;; Client-Side Binary mTLS RPCs (`push-bundle!` & 2-Phase Lazy `sync-peer!`)

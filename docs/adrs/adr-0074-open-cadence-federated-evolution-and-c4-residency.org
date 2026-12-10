@@ -479,7 +479,7 @@ orthogonal formal engines:
     shadow-evaluation adoption onto live C11 substrate, custom SLA guard
     post-adoption rollback, idempotent server lifecycle teardown, and Apple
     Metal =B=1 == B=4= 0-ULP parity).
-  - [[file:../t/integration/server/live-serve-federated-evolution-e2e-test.ss][t/integration/server/live-serve-federated-evolution-e2e-test.ss]]
+  - [[file:../t/integration/server/serve-federated-evolution-e2e-test.ss][t/integration/server/serve-federated-evolution-e2e-test.ss]]
     (Phase 30 production =cadence-evolution-bootstrap.ss= dual-instance live
     server E2E: real C11 KV Arena DRAM cap scaling driven by evolved ='kv-paged=
     weights, critical host-pressure immediate yield & idle DRAM trim without

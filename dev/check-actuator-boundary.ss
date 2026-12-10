@@ -398,6 +398,51 @@
       (scan-debt (string-append srcdir "/dev/proofs") "dev/proofs")
       (scan-debt (string-append srcdir "/dev/sysml") "dev/sysml")
       (scan-debt (string-append srcdir "/t/integration/server/fixtures") "t/integration/server/fixtures"))
+    ;; REQ-DELC-70 / REQ-DELC-71: Zero real `thread-sleep!` in `reasoning/`,
+    ;; zero redundant `live-` server test filenames, and clean SysML package names.
+    (%for-each-ss (string-append srcdir "/reasoning") "reasoning"
+      (lambda (full rel)
+        (call-with-input-file full
+          (lambda (p)
+            (let lp ((line-no 1))
+              (let ((ln (read-line p)))
+                (unless (eof-object? ln)
+                  (let ((cl (%strip-comment ln)))
+                    (when (%sub-contains? cl "(thread-sleep!")
+                      (set! leaks (cons (string-append "FORBIDDEN_REASONING_THREAD_SLEEP: " rel ":" (number->string line-no)) leaks))))
+                  (lp (+ line-no 1)))))))))
+    (for-each
+      (lambda (sub)
+        (%for-each-ss (string-append srcdir "/" sub) sub
+          (lambda (_full rel)
+            (let* ((parts (string-split rel #\/))
+                   (base  (if (pair? parts) (car (reverse parts)) rel)))
+              (when (%str-pfx? "live-" base)
+                (set! leaks (cons (string-append "REDUNDANT_LIVE_TEST_FILENAME: " rel) leaks)))))))
+      '("t/integration/server" "t/yanxu/Server"))
+    (letrec ((scan-sysml
+              (lambda (dir rel-prefix)
+                (when (and (file-exists? dir) (eq? (file-type dir) 'directory))
+                  (for-each
+                    (lambda (ent)
+                      (let* ((full (string-append dir "/" ent))
+                             (rel  (string-append rel-prefix "/" ent)))
+                        (cond
+                          ((eq? (file-type full) 'directory) (scan-sysml full rel))
+                          ((%str-sfx? ".sysml" ent)
+                           (call-with-input-file full
+                             (lambda (p)
+                               (let lp ((line-no 1))
+                                 (let ((ln (read-line p)))
+                                   (unless (eof-object? ln)
+                                     (when (and (%sub-contains? ln "package KontinuumDelc")
+                                                (or (%sub-contains? ln "ZeroLegacy")
+                                                    (%sub-contains? ln "DelcLive")
+                                                    (%sub-contains? ln "DelcMetal")))
+                                       (set! leaks (cons (string-append "STALE_SYSML_PACKAGE_NAME: " rel ":" (number->string line-no)) leaks)))
+                                     (lp (+ line-no 1)))))))))))
+                    (directory-files dir))))))
+      (scan-sysml (string-append srcdir "/dev/sysml") "dev/sysml"))
     (unless (null? leaks)
       (error "BUILD CONTRACT VIOLATION: Positive C-Actuator Allowlist breached!"
              (reverse leaks))))

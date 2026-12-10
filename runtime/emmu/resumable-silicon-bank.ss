@@ -12,6 +12,7 @@
 (import (only-in :std/sync/atomic make-atomic-fxbox atomic-fxbox-compare-and-swap! memory-order)
         (only-in :std/sync/mutex-guard with-owned-mutex-wait)
         :tao3k/kontinuum/runtime/emmu-kv/silicon-bank-planner
+        :tao3k/kontinuum/runtime/emmu/features/silicon-bank-governor/objects
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime)
 
 (export +rsb-cap-dual-resident-bank+ +rsb-cap-pressure-evict+
@@ -21,6 +22,7 @@
         +rsb-max-parked-waves+ +rsb-default-max-parked+
         +rsb-default-ttl-ms+ +rsb-max-ttl-ms+
         +rsb-min-avail-floor-mib+ +rsb-max-tenant-domain+
+        rsb-continuous-floor-mib rsb-continuous-max-slots
         DualSiliconSlot DualSiliconSlot?
         DualSiliconLease DualSiliconLease?
         DualSiliconLease-slot-id DualSiliconLease-gen
@@ -50,14 +52,20 @@
 (def +rsb-cap-firewall-resume+    8)
 (def +rsb-cap-closed-loop-exec+   16)
 (def +rsb-cap-all+                31)
-(def +rsb-max-slots+              64)
+(def +rsb-max-slots+              +silicon-bank-max-slots-ceiling+)
 (def +rsb-default-max-slots+      8)
 (def +rsb-max-parked-waves+       256)
 (def +rsb-default-max-parked+     64)
 (def +rsb-default-ttl-ms+         60000)
 (def +rsb-max-ttl-ms+             600000)
-(def +rsb-min-avail-floor-mib+    2048)
+(def +rsb-min-avail-floor-mib+    (silicon-bank-floor-mib 16384))
 (def +rsb-max-tenant-domain+      4294967295)
+
+(def (rsb-continuous-floor-mib (host-mib : :fixnum)) => :fixnum
+  (silicon-bank-floor-mib host-mib))
+
+(def (rsb-continuous-max-slots (host-mib : :fixnum)) => :fixnum
+  (silicon-bank-max-slots host-mib))
 
 (defstruct DualSiliconSlot
   (slot-id state gen tenant-domain
@@ -76,7 +84,8 @@
 (defstruct DualSiliconBank
   (mu max-slots slots open-pair-fn close-pair-fn clock-fn
    opened closed hits misses evictions pressure-evictions
-   reject-tenant reject-capacity open-errors draining?)
+   reject-tenant reject-capacity open-errors draining?
+   atomic-metrics)
   final: #t)
 
 (defstruct ResumableWaveCheckpoint
@@ -263,7 +272,8 @@
     (make-DualSiliconBank
       (make-mutex 'dual-silicon-bank) max-slots vec
       (or open-fn %default-open-pair) (or close-fn %default-close-pair) (or clock-fn %now-ms)
-      0 0 0 0 0 0 0 0 0 #f)))
+      0 0 0 0 0 0 0 0 0 #f
+      (create-silicon-bank-atomic-metrics))))
 
 (def (%count-dual-slots (slots : :vector))
   (let ((n (vector-length slots)))
@@ -290,7 +300,8 @@
                                  req-logical top-k vocab-size req-n-reqs req-cands)
   (cond
    ((not (rsb-valid-tenant-domain? tenant))
-    (%with-mutex bk.mu (lambda () (set! bk.reject-tenant (fx+ bk.reject-tenant 1))))
+    ;; REQ-DELC-71: Lock-free atomic increment for stateless tenant rejections (ZERO bk.mu acquisition!).
+    (sbm-inc-reject-tenant! bk.atomic-metrics)
     (values #f 403 "forbidden-invalid-tenant-domain"))
    ((or (< n-layers 1) (< n-experts 2) (< hdim 256) (not (= (modulo hdim 256) 0))
         (< req-logical 1) (< top-k 1) (< vocab-size 1) (< req-n-reqs 1) (< req-cands 1))
@@ -483,7 +494,9 @@
           (conservation-ok? . ,(rsb-bank-conservation-ok? act opn idl emp bk.max-slots bk.opened bk.closed))
           (hits . ,bk.hits) (misses . ,bk.misses)
           (evictions . ,bk.evictions) (pressure-evictions . ,bk.pressure-evictions)
-          (reject-tenant . ,bk.reject-tenant) (reject-capacity . ,bk.reject-capacity)
+          (reject-tenant . ,(fx+ bk.reject-tenant
+                                 (cdr (assq 'reject-tenant (sbm-snapshot bk.atomic-metrics)))))
+          (reject-capacity . ,bk.reject-capacity)
           (open-errors . ,bk.open-errors) (draining? . ,bk.draining?))))))
 
 ;;; =========================================================================

@@ -12,7 +12,8 @@
 ;;; Re-exports all core structs, safetensors loader, and multi-kind CPU
 ;;; evaluator from `decision-head-core.ss` with strictly ZERO direct C/FFI.
 
-(import :tao3k/kontinuum/models/mtl-graph/dsl
+(import :std/sync/atomic
+        :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/std/algorithms/decision-head-uma-lease-governor
@@ -31,6 +32,8 @@
   decision-head-prefix-cache-continue-chat!
   decision-head-handoff-stats
   decision-head-reset-handoff-stats!
+  decision-head-star-root-encode-user-body
+  decision-head-star-root-cache-hits
   decision-head-score-session!
   decision-head-project-to-ascent!)
 
@@ -44,6 +47,56 @@
 (def *dh-resident-evals*      (make-fx-counter 0))
 (def *dh-lmhead-calls*        (make-fx-counter 0))
 (def *dh-opt-lcp-saved*       (make-fx-counter 0))
+(def *dh-star-root-hits*      (make-fx-counter 0))
+;; REQ-DELC-71: Lock-free COW Star-Root pre-encoded system-prompt token cache keyed by tokenizer.
+(def %dh-star-root-cache-box  (make-atomic-box '()))
+
+(def (decision-head-star-root-cache-hits) => :fixnum
+  (fx-counter-ref *dh-star-root-hits*))
+
+(def (%dh-star-root-lookup tok)
+  (let lp ((xs (atomic-box-ref %dh-star-root-cache-box (memory-order acquire))))
+    (cond
+      ((null? xs) #f)
+      ((eq? (caar xs) tok) (cdar xs))
+      (else (lp (cdr xs))))))
+
+(def (%dh-star-root-cache-put! tok entry)
+  (let lp ()
+    (let* ((old (atomic-box-ref %dh-star-root-cache-box (memory-order acquire)))
+           (nxt (cons (cons tok entry) old)))
+      (unless (atomic-box-compare-and-swap! %dh-star-root-cache-box old nxt (memory-order acquire-release))
+        (lp)))))
+
+;; Self-certifying Star-Root prefix/suffix token cache: verifies exact BPE
+;; roundtrip identity once per tokenizer; hits skip re-tokenizing `+dh-system-prompt+`.
+(def (decision-head-star-root-encode-user-body sess user-body)
+  (let* ((tok (vector-ref sess 3))
+         (cached (%dh-star-root-lookup tok)))
+    (if cached
+      (if (eq? cached 'fallback)
+        (model-session-encode-chat-tokens
+          sess (string-append +dh-system-prompt+ "\x01;user\x02;" user-body) #f)
+        (begin
+          (fx-counter-add! *dh-star-root-hits* 1)
+          (append (car cached) (mg-tok-encode-list tok user-body) (cdr cached))))
+      (let* ((probe-body "__STAR_ROOT_PROBE__")
+             (t-empty (model-session-encode-chat-tokens
+                        sess (string-append +dh-system-prompt+ "\x01;user\x02;") #f))
+             (t-probe (model-session-encode-chat-tokens
+                        sess (string-append +dh-system-prompt+ "\x01;user\x02;" probe-body) #f))
+             (lcp     (%toks-lcp-len t-empty t-probe))
+             (pfx     (%toks-take t-empty lcp))
+             (sfx     (%toks-drop t-empty lcp))
+             (exact?  (equal? (append pfx (mg-tok-encode-list tok probe-body) sfx) t-probe)))
+        (if exact?
+          (begin
+            (%dh-star-root-cache-put! tok (cons pfx sfx))
+            (append pfx (mg-tok-encode-list tok user-body) sfx))
+          (begin
+            (%dh-star-root-cache-put! tok 'fallback)
+            (model-session-encode-chat-tokens
+              sess (string-append +dh-system-prompt+ "\x01;user\x02;" user-body) #f)))))))
 
 (def (decision-head-handoff-stats)
   (list (cons 'zero-copy-handoffs  (fx-counter-ref *dh-zero-copy-handoffs*))
@@ -205,11 +258,8 @@
          (full-s   (if (pair? state-text)
                      (string-append (car state-text) (cdr state-text))
                      state-text))
-         (prefix-wire
-          (string-append
-            +dh-system-prompt+
-            "\x01;user\x02;State:\n" full-s "\n\nQuestion:\n" question-text))
-         (q-toks   (model-session-encode-chat-tokens sess prefix-wire #f))
+         (q-toks   (decision-head-star-root-encode-user-body
+                     sess (string-append "State:\n" full-s "\n\nQuestion:\n" question-text)))
          (pool     (model-session-gdn-pool sess))
          (q-row    0))
     ;; M23 + M29 + M29c: Watermark/epoch-validated monotonic ping-pong prefix-anchor cache
@@ -220,9 +270,8 @@
              (sid        (decision-head-prefix-cache-slot-id prefix-cache))
              (ctoks      (decision-head-prefix-cache-prefix-toks prefix-cache))
              (clen       (length ctoks))
-             (state-wire (string-append +dh-system-prompt+
-                                        "\x01;user\x02;State:\n" anchor-s "\n__ANCHOR_PROBE__"))
-             (state-toks (model-session-encode-chat-tokens sess state-wire #f))
+             (state-toks (decision-head-star-root-encode-user-body
+                           sess (string-append "State:\n" anchor-s "\n__ANCHOR_PROBE__")))
              (slen       (fxmin (fx- (length q-toks) 1) (%toks-lcp-len state-toks q-toks))))
         (if (and (fx>= sid 0) (fx> clen 0) (fx< clen (length q-toks))
                  (%toks-prefix? ctoks q-toks))

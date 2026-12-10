@@ -26,4 +26,4 @@
         evolution-engine-epoch-snapshot
         evolution-engine-reset-worker!
         evolution-engine-admit!))
-  features: '(reasoning-sync-governor))
+  features: '(reasoning-sync-governor event-driven-wire-guard))

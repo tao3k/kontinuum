@@ -31,7 +31,8 @@
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/protocols/objects
         (only-in :tao3k/kontinuum/runtime/emmu-kv/shm-slab-engine
-                 make-shm-mmap-ops))
+                 make-shm-mmap-ops)
+        :tao3k/kontinuum/runtime/emmu-kv/features/lockfree-arena-directory/objects)
 
 (export +arena-max-bytes+
         still-arena-open
@@ -54,24 +55,28 @@
 
 ;; Typed zero-Any slot record: `kind` is `'mem` (`buf` = still u8vector) or `'file` (`dev` = FileDevice).
 (defstruct arena-slot
-  ((id       : :fixnum)
-   (kind     : :symbol)
-   (size     : :t)
-   (buf      : :t)
-   (dev      : :t)
-   (path     : :string)
-   (mu       : :t)
-   (closed-b : :t))
+  ((id        : :fixnum)
+   (kind      : :symbol)
+   (size      : :t)
+   (buf       : :t)
+   (dev       : :t)
+   (path      : :string)
+   (mu        : :t)
+   (closed-b  : :t)
+   (readers-b : :t)
+   (stripes   : :t))
   final: #t)
 
-(def %reg-mu   (make-mutex 'still-arena-reg))
-(def %reg-tbl  (make-hash-table-eqv))
-(def %reg-next 1)
+(def (%make-arena-stripes) => :vector
+  (let ((v (make-vector 8 #f)))
+    (let lp ((i 0))
+      (when (fx< i 8)
+        (vector-set! v i (make-mutex 'still-arena-stripe))
+        (lp (fx+ i 1))))
+    v))
 
-(def (%alloc-id!) => :fixnum
-  (let ((id %reg-next))
-    (set! %reg-next (fx+ id 1))
-    id))
+;; REQ-DELC-69: Wait-free COW arena slot directory (ZERO global `%reg-mu`).
+(def %arena-dir (create-arena-directory))
 
 (defrule (with-mutex-lock mu body ...)
   (with-owned-mutex-wait mu body ...))
@@ -92,18 +97,27 @@
 (def (%slot-open? (sl : arena-slot)) => :boolean
   (fx= (atomic-fxbox-ref sl.closed-b (memory-order acquire)) 0))
 
+(defrule (with-arena-borrow sl on-closed body ...)
+  (let ((%sl sl))
+    (if (not (arena-borrow-enter! (arena-slot-closed-b %sl)
+                                  (arena-slot-readers-b %sl)))
+      on-closed
+      (unwind-protect
+        (begin body ...)
+        (arena-borrow-exit! (arena-slot-readers-b %sl))))))
+
 (def (%lookup-addr addr)
   (if (or (not (integer? addr)) (<= addr 0))
     (values #f 0)
-    (let* ((id  (arithmetic-shift addr (- +arena-id-shift+)))
+    (let* ((id  (:- (arithmetic-shift addr (- +arena-id-shift+)) :fixnum))
            (off (bitwise-and addr +arena-off-mask+))
-           (sl  (with-mutex-lock %reg-mu (hash-get %reg-tbl id))))
+           (sl  (arena-dir-lookup %arena-dir id)))
       (if (and sl (%slot-open? sl))
         (values sl off)
         (values #f 0)))))
 
 (def (still-arena-live-count) => :fixnum
-  (:- (with-mutex-lock %reg-mu (hash-length %reg-tbl)) :fixnum))
+  (arena-dir-live-count %arena-dir))
 
 (def (still-arena-slot-open? addr) => :boolean
   (let-values (((sl _off) (%lookup-addr addr)))
@@ -143,19 +157,18 @@
                       +arena-page-bytes+)))
          (if (or (<= sz 0) (> sz +arena-max-bytes+))
            0
-           (let ((buf (##still-copy (make-u8vector sz 0))))
-             (let ((base
-                     (with-mutex-lock %reg-mu
-                       (let* ((id (:- (%alloc-id!) :fixnum))
-                              (b  (arithmetic-shift id +arena-id-shift+))
-                              (sl (make-arena-slot id 'mem sz buf #f ""
-                                                   (make-mutex 'still-arena-mem)
-                                                   (make-atomic-fxbox 0))))
-                         (hash-put! %reg-tbl id sl)
-                         b))))
-               (u64vector-set! out-u64 0 base)
-               (u64vector-set! out-u64 1 sz)
-               1))))))
+           (let* ((buf (##still-copy (make-u8vector sz 0)))
+                  (id  (arena-dir-alloc-id! %arena-dir))
+                  (base (arithmetic-shift id +arena-id-shift+))
+                  (sl  (make-arena-slot id 'mem sz buf #f ""
+                                        (make-mutex 'still-arena-mem)
+                                        (make-atomic-fxbox 0)
+                                        (make-atomic-fxbox 0)
+                                        (%make-arena-stripes))))
+             (arena-dir-register! %arena-dir id sl)
+             (u64vector-set! out-u64 0 base)
+             (u64vector-set! out-u64 1 sz)
+             1)))))
     ;; Reject unknown open modes (REQ-SASR-3 / M39c).
     ((and (not (fx= mode 0)) (not (fx= mode 1))) 0)
     ;; Mode 0 (attach) / Mode 1 (create): file-backed via Gerbil `:std/os/file`.
@@ -177,16 +190,15 @@
                              (file-device-seek dev 0 SEEK_END))))
                    (if (or (<= sz 0) (> sz +arena-max-bytes+))
                      0
-                     (let ((base
-                             (with-mutex-lock %reg-mu
-                               (let* ((id (:- (%alloc-id!) :fixnum))
-                                      (b  (arithmetic-shift id +arena-id-shift+))
-                                      (sl (make-arena-slot id 'file sz #f dev path
-                                                           (make-mutex 'still-arena-file)
-                                                           (make-atomic-fxbox 0))))
-                                 (hash-put! %reg-tbl id sl)
-                                 (set! committed? #t)
-                                 b))))
+                     (let* ((id   (arena-dir-alloc-id! %arena-dir))
+                            (base (arithmetic-shift id +arena-id-shift+))
+                            (sl   (make-arena-slot id 'file sz #f dev path
+                                                   (make-mutex 'still-arena-file)
+                                                   (make-atomic-fxbox 0)
+                                                   (make-atomic-fxbox 0)
+                                                   #f)))
+                       (arena-dir-register! %arena-dir id sl)
+                       (set! committed? #t)
                        (u64vector-set! out-u64 0 base)
                        (u64vector-set! out-u64 1 sz)
                        1)))
@@ -196,16 +208,15 @@
                      (with-catch (lambda (_) (void)) (lambda () (delete-file path)))))))))
          :fixnum))))
 
-;; Exact-once acquire-release CAS close with slot-mutex drain barrier, zero-leak
+;; Exact-once acquire-release CAS close with lock-free reader drain barrier (zero UAF),
 ;; buffer release, and ownership-verified file unlink.
 (def (still-arena-close addr _total-bytes (path : :string) (do-unlink : :fixnum)) => :void
   (when (and (integer? addr) (> addr 0))
-    (let* ((id (arithmetic-shift addr (- +arena-id-shift+)))
-           (sl (with-mutex-lock %reg-mu (hash-get %reg-tbl id))))
-      (when (and sl (fx= (atomic-fxbox-swap! (arena-slot-closed-b sl) 1
-                                             (memory-order acquire-release))
-                         0))
-        (with-mutex-lock %reg-mu (hash-remove! %reg-tbl (arena-slot-id sl)))
+    (let* ((id (:- (arithmetic-shift addr (- +arena-id-shift+)) :fixnum))
+           (sl (arena-dir-lookup %arena-dir id)))
+      (when (and sl (arena-mark-closed! (arena-slot-closed-b sl)))
+        (arena-dir-unregister! %arena-dir (arena-slot-id sl))
+        (arena-drain-readers! (arena-slot-readers-b sl))
         (with-mutex-lock (arena-slot-mu sl)
           (arena-slot-buf-set! sl #f)
           (let ((dev (arena-slot-dev sl)))
@@ -249,13 +260,14 @@
           (if (or (< aoff 0) (> (+ aoff 8) sz))
             0
             (if (eq? (arena-slot-kind sl) 'mem)
-              (with-mutex-lock mu
-                (if (not (%slot-open? sl))
-                  0
-                  (let ((buf (arena-slot-buf sl)))
-                    (let-values (((nv write? ret) (%apply-u64-op (u8-ref-u64-le buf aoff) op expected desired)))
-                      (when write? (u8-put-u64-le! buf aoff nv))
-                      ret))))
+              (with-arena-borrow sl 0
+                (let* ((stripes (:- (arena-slot-stripes sl) :vector))
+                       (smu (vector-ref stripes (fxand (fxarithmetic-shift (:- aoff :fixnum) -3) 7))))
+                  (with-mutex-lock smu
+                    (let ((buf (arena-slot-buf sl)))
+                      (let-values (((nv write? ret) (%apply-u64-op (u8-ref-u64-le buf aoff) op expected desired)))
+                        (when write? (u8-put-u64-le! buf aoff nv))
+                        ret)))))
               (let ((tmp (make-u8vector 8 0)))
                 (with-mutex-lock mu
                   (let ((dev (arena-slot-dev sl)))
@@ -288,7 +300,7 @@
           (cond
             ((or (< aoff 0) (> (+ aoff len) sz)) 0)
             ((fx= len 0)
-             (:- (with-mutex-lock mu (if (%slot-open? sl) 1 0)) :fixnum))
+             (:- (with-arena-borrow sl 0 1) :fixnum))
             ((fx= dir 2)
              (let ((fv (fxand u8off #xFF)))
                (if (eq? (arena-slot-kind sl) 'mem)
@@ -325,15 +337,20 @@
                  (fx> (fx+ u8off len) (u8vector-length u8v)))
              0)
             ((eq? (arena-slot-kind sl) 'mem)
-             (:- (with-mutex-lock mu
-                   (if (not (%slot-open? sl))
-                     0
-                     (let ((buf (arena-slot-buf sl)))
-                       (cond
-                         ((fx= dir 0) (subu8vector-move! u8v u8off (fx+ u8off len) buf aoff) 1)
-                         ((fx= dir 1) (subu8vector-move! buf aoff (fx+ aoff len) u8v u8off) 1)
-                         (else 0)))))
-                 :fixnum))
+             (cond
+               ((fx= dir 1)
+                ;; REQ-DELC-69: 100% lock-free concurrent read copy under reader-borrow fence!
+                (:- (with-arena-borrow sl 0
+                      (subu8vector-move! (arena-slot-buf sl) aoff (fx+ aoff len) u8v u8off)
+                      1)
+                    :fixnum))
+               ((fx= dir 0)
+                (:- (with-arena-borrow sl 0
+                      (with-mutex-lock mu
+                        (subu8vector-move! u8v u8off (fx+ u8off len) (arena-slot-buf sl) aoff)
+                        1))
+                    :fixnum))
+               (else 0)))
             (else
              (:- (with-mutex-lock mu
                    (let ((dev (arena-slot-dev sl)))

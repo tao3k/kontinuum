@@ -8,15 +8,11 @@
 
 (import :std/crypto/digest
         (only-in :std/sync/atomic make-atomic-fxbox atomic-fxbox? atomic-fxbox-ref atomic-fxbox-compare-and-swap! memory-order)
-        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode)
+        :tao3k/kontinuum/runtime/recurrent-state/features/tier-block-pool/objects
         :clan/poo/object
         (only-in :clan/poo/type Type. Record define-type String Bool List Or Exactly element? validate)
         (only-in :clan/poo/number Integer))
-
-(def (with-mutex-lock (mtx : :mutex) (thunk : :procedure))
-  (with-owned-mutex-wait mtx
-    (thunk)))
 
 (export (struct-out kv-pool)
         create-kv-pool
@@ -42,177 +38,55 @@
         state-prefix-hash
         state-kind)
 
-;;; Fixed-slot Gerbil v0.19 typed block descriptor & pool structs (ADR-0005).
-(defstruct kv-block
-  ((id           :  :fixnum)
-   (content-hash :  :string)
-   (refcount     :- :fixnum)
-   (tier         :- :symbol)
-   (bytes        :  :fixnum))
-  transparent: #t
-  final: #t)
-
+;;; Lock-free CAS COW KV Block Pool wrapper (`REQ-DELC-69`, ZERO mutexes, O(1) stats).
 (defstruct kv-pool
-  ((mutex           :- :mutex)
-   (next-id         :- :fixnum)
-   (blocks          :~ hash-table?)
-   (hash-index      :~ hash-table?)
-   (hbm-capacity    :  :fixnum)
-   (alloc-count     :- :fixnum)
-   (dedup-hits      :- :fixnum)
-   (cow-forks       :- :fixnum)
-   (reclaimed-count :- :fixnum)
-   (offload-count   :- :fixnum)
-   (prefetch-count  :- :fixnum))
+  ((state-box    : :t)
+   (hbm-capacity : :fixnum))
   id: tao3k/kontinuum#kv-pool
   transparent: #t
   final: #t)
 
 (def (create-kv-pool (hbm-capacity : :fixnum := 64))
   => kv-pool
-  (make-kv-pool (make-mutex 'kontinuum-kv-pool)
-                1
-                (make-hash-table)
-                (make-hash-table)
-                hbm-capacity
-                0 0 0 0 0 0))
+  (let ((cap (fxmax 0 hbm-capacity)))
+    (make-kv-pool (create-tier-pool-box cap) cap)))
 
 (def (kv-pool-hbm-used (pool : kv-pool))
   => :fixnum
   (using (p pool :- kv-pool)
-    (:- (with-mutex-lock p.mutex
-          (lambda ()
-            (let ((used 0))
-              (hash-for-each
-                (lambda (_id (blk :- kv-block))
-                  (when (and (fx> blk.refcount 0) (eq? blk.tier 'hbm))
-                    (set! used (fx+ used 1))))
-                p.blocks)
-              used)))
-        :fixnum)))
+    (tier-pool-hbm-used p.state-box)))
 
 (def (kv-pool-block-tier (pool : kv-pool) (block-id : :fixnum))
   => (Maybe :symbol)
   (using (p pool :- kv-pool)
-    (let ((r (with-mutex-lock p.mutex
-               (lambda ()
-                 (let ((blk (hash-get p.blocks block-id)))
-                   (and blk (using (b blk :- kv-block) b.tier)))))))
-      (if r (:- r :symbol) #f))))
-
-(def (%valid-kv-tier? (tier : :symbol)) => :boolean
-  (or (eq? tier 'hbm) (eq? tier 'dram) (eq? tier 'rdma)))
+    (tier-pool-block-tier p.state-box block-id)))
 
 (def (kv-pool-set-tier! (pool : kv-pool) (block-id : :fixnum) (new-tier : :symbol))
   => :void
-  (when (%valid-kv-tier? new-tier)
-    (using (p pool :- kv-pool)
-      (with-mutex-lock p.mutex
-        (lambda ()
-          (let ((blk (hash-get p.blocks block-id)))
-            (when blk
-              (using (b blk :- kv-block)
-                (when (fx> b.refcount 0)
-                  (let ((old-tier b.tier))
-                    (unless (eq? old-tier new-tier)
-                      (set! b.tier new-tier)
-                      (cond
-                       ((and (eq? old-tier 'hbm) (not (eq? new-tier 'hbm)))
-                        (set! p.offload-count (fx+ 1 p.offload-count)))
-                       ((and (not (eq? old-tier 'hbm)) (eq? new-tier 'hbm))
-                        (set! p.prefetch-count (fx+ 1 p.prefetch-count))))))))))))))
-  (void))
+  (using (p pool :- kv-pool)
+    (tier-pool-set-tier! p.state-box block-id new-tier)))
 
 (def (kv-pool-alloc-or-reuse! (pool : kv-pool)
                               (content-hash : :string)
                               (bytes : :fixnum := 4096))
   => :fixnum
   (using (p pool :- kv-pool)
-    (:- (with-mutex-lock p.mutex
-          (lambda ()
-            (let ((existing-id (hash-get p.hash-index content-hash)))
-              (if (and existing-id
-                       (let ((blk (hash-get p.blocks existing-id)))
-                         (and blk (using (b blk :- kv-block) (fx> b.refcount 0)))))
-                (using (b (hash-get p.blocks existing-id) :- kv-block)
-                  (set! b.refcount (fx+ 1 b.refcount))
-                  (set! p.dedup-hits (fx+ 1 p.dedup-hits))
-                  existing-id)
-                (let* ((id p.next-id)
-                       (blk (make-kv-block id content-hash 1 'hbm bytes)))
-                  (set! p.next-id (fx+ id 1))
-                  (set! p.alloc-count (fx+ 1 p.alloc-count))
-                  (hash-put! p.blocks id blk)
-                  (hash-put! p.hash-index content-hash id)
-                  id)))))
-        :fixnum)))
+    (tier-pool-alloc-or-reuse! p.state-box content-hash bytes)))
 
 (def (kv-pool-retain-blocks! (pool : kv-pool) (block-ids :~ (list-of? fixnum?) :- :list))
   => :void
   (using (p pool :- kv-pool)
-    (with-mutex-lock p.mutex
-      (lambda ()
-        (set! p.cow-forks (fx+ 1 p.cow-forks))
-        (for-each
-          (lambda ((id :- :fixnum))
-            (let ((blk (hash-get p.blocks id)))
-              (when blk
-                (using (b blk :- kv-block)
-                  (when (fx> b.refcount 0)
-                    (set! b.refcount (fx+ 1 b.refcount)))))))
-          block-ids)))
-    (void)))
+    (tier-pool-retain-blocks! p.state-box block-ids)))
 
 (def (kv-pool-release-blocks! (pool : kv-pool) (block-ids :~ (list-of? fixnum?) :- :list))
   => :fixnum
   (using (p pool :- kv-pool)
-    (:- (with-mutex-lock p.mutex
-          (lambda ()
-            (let ((freed 0))
-              (for-each
-                (lambda ((id :- :fixnum))
-                  (let ((blk (hash-get p.blocks id)))
-                    (when blk
-                      (using (b blk :- kv-block)
-                        (when (fx> b.refcount 0)
-                          (let ((rc (fx- b.refcount 1)))
-                            (set! b.refcount rc)
-                            (when (fx= rc 0)
-                              (set! freed (fx+ freed 1))
-                              (set! p.reclaimed-count (fx+ 1 p.reclaimed-count))
-                              (hash-remove! p.hash-index b.content-hash)
-                              (hash-remove! p.blocks id))))))))
-                block-ids)
-              freed)))
-        :fixnum)))
+    (tier-pool-release-blocks! p.state-box block-ids)))
 
 (def (kv-pool-stats (pool : kv-pool))
   => :list
   (using (p pool :- kv-pool)
-    (:- (with-mutex-lock p.mutex
-          (lambda ()
-            (let ((live 0) (hbm 0) (dram 0) (rdma 0))
-              (hash-for-each
-                (lambda (_id (blk :- kv-block))
-                  (when (fx> blk.refcount 0)
-                    (set! live (fx+ live 1))
-                    (case blk.tier
-                      ((hbm) (set! hbm (fx+ hbm 1)))
-                      ((dram) (set! dram (fx+ dram 1)))
-                      ((rdma) (set! rdma (fx+ rdma 1))))))
-                p.blocks)
-              `((live-blocks . ,live)
-                (hbm-blocks . ,hbm)
-                (dram-blocks . ,dram)
-                (rdma-blocks . ,rdma)
-                (hbm-capacity . ,p.hbm-capacity)
-                (total-allocs . ,p.alloc-count)
-                (dedup-hits . ,p.dedup-hits)
-                (cow-forks . ,p.cow-forks)
-                (reclaimed . ,p.reclaimed-count)
-                (offloads . ,p.offload-count)
-                (prefetches . ,p.prefetch-count)))))
-        :list)))
+    (tier-pool-stats p.state-box)))
 
 ;;; POO Type & Structural Contract for RecurrentState prototypes (zero Any).
 (define-type StateKind

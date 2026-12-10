@@ -62,4 +62,5 @@
               residual-state
               fault-elevator
               federated-fabric
-              serving-lifecycle-governor))
+              serving-lifecycle-governor
+              silicon-bank-governor))

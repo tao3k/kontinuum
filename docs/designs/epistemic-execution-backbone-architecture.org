@@ -77,4 +77,4 @@ clean scientific domain namespaces (`:tao3k/kontinuum/server/epistemic-plane/epi
 - *Lean 4*: [[file:../../dev/proofs/lean/EpistemicExecutionBackboneSafety.lean][EpistemicExecutionBackboneSafety.lean]] (`-DwarningAsError=true`, 17 standalone theorems: 4 Red-Team + 13 Blue-Team).
 - *Quint*: [[file:../../dev/proofs/quint/epistemic_execution_backbone_spec.qnt][epistemic_execution_backbone_spec.qnt]] (`quint test` + Rust `100,000 x 60` `invAll`, 0 violations).
 - *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/epistemic-execution-backbone.sysml][epistemic-execution-backbone.sysml]] (`sysml -validate -strict`, 0 errors, `REQ-EEB-1..6`).
-- *Pure-Scheme + PBT + SMP + Live Metal*: `t/yanxu/Server/epistemic-execution-backbone-pbt-test.ss` + `t/integration/server/live-metal-long-horizon-chat-e2e-test.ss`.
+- *Pure-Scheme + PBT + SMP + Live Metal*: `t/yanxu/Server/epistemic-execution-backbone-pbt-test.ss` + `t/integration/server/device-long-horizon-chat-e2e-test.ss`.

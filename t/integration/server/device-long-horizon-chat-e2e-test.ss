@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Real Apple Silicon Metal `OpenJEV-4B Q4_0` 17-Turn DELC-GraphKV Bilingual E2E
-;;; (`t/integration/server/live-metal-long-horizon-chat-e2e-test.ss`, `REQ-DELC-1..6`):
+;;; (`t/integration/server/device-long-horizon-chat-e2e-test.ss`, `REQ-DELC-1..6`):
 ;;;   Exercises the true Post-Bandwidth DELC-GraphKV Epistemic MMU live on Metal
 ;;;   with ZERO 1D passive token-prefix caching (`uses_1d_radix_prefix == #f`):
 ;;;     1. `compiler/stratum-graph-kv/ascent-live.ss` (`c4-ascent-analyze-table`:

@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 30 Production Integration Suite (`live-serve-federated-evolution-e2e-test.ss`):
+;;; Phase 30 Production Integration Suite (`serve-federated-evolution-e2e-test.ss`):
 ;;;   1. Production `build-live-server-cadence-orchestrator` + Real C11 KV Arena:
 ;;;      - Dynamic `'kv-paged` DRAM cap scaling (`c-kont-arena-set-dram-pool-config`)
 ;;;        and idle trim (`c-kont-arena-trim-dram-pool`) from live host headroom.

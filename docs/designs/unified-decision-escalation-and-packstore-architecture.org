@@ -92,7 +92,7 @@ post-bandwidth serving architecture:
 - SysML v2 (`/opt/homebrew/bin/sysml -validate -strict`):
   [[file:../../dev/sysml/compiler/structural-context/unified-decision-escalation-and-packstore.sysml][unified-decision-escalation-and-packstore.sysml]]
 - Live Apple M2 Pro Metal + TCP HTTP/1.1 + SSE E2E:
-  [[file:../../t/integration/server/live-decision-head-http-e2e-test.ss][live-decision-head-http-e2e-test.ss]]
+  [[file:../../t/integration/server/decision-head-http-e2e-test.ss][decision-head-http-e2e-test.ss]]
 - Hygienic `Std.Testing` PBT, `O(1)` Complexity & Hot Micro-Benchmarks:
   [[file:../../t/yanxu/Std/std-decision-packstore-and-uma-lease-pbt-test.ss][std-decision-packstore-and-uma-lease-pbt-test.ss]]
 - Multi-Owner Yuanxu `Benchmarks` Filter & Profile-Driven `.mix` Qualification:
@@ -182,7 +182,7 @@ and keep pure component micro-benchmarks in `Std.Testing`.
 
 | Metric | Budget / Guarantee | Verification Anchor |
 |--------+--------------------+---------------------|
-| Cold-start hydrated Request #1 L0 latency | `< 1.0 ms`, `gpu_invoked = #f`, `head_gpu_ms = 0.0` | `live-decision-head-http-e2e-test.ss` |
+| Cold-start hydrated Request #1 L0 latency | `< 1.0 ms`, `gpu_invoked = #f`, `head_gpu_ms = 0.0` | `decision-head-http-e2e-test.ss` |
 | Pure `DecisionHeadUmaLeaseEngine.` prefix-anchor check | `O-const` (`slope <= 0.35`) | `std-decision-packstore-and-uma-lease-pbt-test.ss` |
 | Stale L0 serves, uncertain L0 seals, stale packstore hydrations | `0` | Lean 4 + Quint Apalache 12 / Rust 500k |
 | Production `build.ss` `benchmarks/*` leakage | `0` | `decision-head-test.ss` |

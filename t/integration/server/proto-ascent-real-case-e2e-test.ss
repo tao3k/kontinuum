@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Real Live End-to-End Case (`t/integration/server/live-proto-ascent-real-case-e2e-test.ss`):
+;;; Real Live End-to-End Case (`t/integration/server/proto-ascent-real-case-e2e-test.ss`):
 ;;;   Runs a REAL coding/optimization loop on disk with REAL `gxi` subprocess CLI
 ;;;   execution, REAL Split-Merkle file hashing, REAL `DELTA_WITNESS` regression
 ;;;   pinning, REAL Asymmetric LCB + Orthogonal VoI Sandbox Probe breaking

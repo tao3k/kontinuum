@@ -4,7 +4,7 @@
  * (`REQ-DELC-43`, `RT-118..RT-124`).
  */
 
-package KontinuumDelcMetalShadowAnchorConvergence {
+package KontinuumDelcDeviceShadowAnchorConvergence {
     private import ScalarValues::*;
 
     requirement def <'REQ-DELC-43'> MetalShadowAnchorConvergenceRequirement {

@@ -79,7 +79,7 @@ concrete failure modes:
 - Yuanxu Benchmark Admission & Build Filter Suite:
   [[file:../../t/yanxu/Benchmarks/decision-collapse/decision-collapse-test.ss]]
 - Live HTTP/SSE + Metal 3-Tier Collapse E2E Test:
-  [[file:../../t/integration/server/live-decision-head-http-e2e-test.ss]]
+  [[file:../../t/integration/server/decision-head-http-e2e-test.ss]]
 
 ** 4. Requirements & Acceptance Scenarios
 

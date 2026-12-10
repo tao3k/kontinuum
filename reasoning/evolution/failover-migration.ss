@@ -70,7 +70,8 @@
         :tao3k/kontinuum/reasoning/evolution/ensemble-federation
         :tao3k/kontinuum/reasoning/evolution/gossip-scoring
         :tao3k/kontinuum/reasoning/evolution/ensemble-wire
-        :tao3k/kontinuum/reasoning/evolution/disagg-cluster)
+        :tao3k/kontinuum/reasoning/evolution/disagg-cluster
+        :tao3k/kontinuum/reasoning/evolution/features/event-driven-wire-guard/objects)
 
 ;; ============================================================================
 ;; 1. Helpers
@@ -427,7 +428,7 @@
   (let ((waiters (hash-get (%failover-coord-disc-waiters-ht coord) peer-did)))
     (when waiters
       (hash-remove! (%failover-coord-disc-waiters-ht coord) peer-did)
-      (for-each (lambda (c) (completion-try-post! c reason)) waiters))))
+      (for-each latch-waiter-signal! waiters))))
 
 (def (failover-fence-peer! coord peer-did
                            status: (new-status "fenced")
@@ -465,26 +466,33 @@
     (reverse (%failover-coord-reports coord))))
 
 (def (failover-wait-disconnect! coord peer-did timeout-sec: (timeout-sec 3.0))
-  (let ((comp #f)
+  (let ((waiter #f)
         (already? #f))
     (do-with-lock (%failover-coord-mu coord)
       (let ((cur (hash-get (%failover-coord-peers-ht coord) peer-did)))
         (if (and cur (string=? (.@ cur status) "disconnected"))
           (set! already? #t)
-          (let ((c (make-completion 'failover-disc-wait))
+          (let ((w  (create-latch-waiter-entry 'failover-disc-wait))
                 (ws (or (hash-get (%failover-coord-disc-waiters-ht coord) peer-did) '())))
-            (hash-put! (%failover-coord-disc-waiters-ht coord) peer-did (cons c ws))
-            (set! comp c)))))
+            (hash-put! (%failover-coord-disc-waiters-ht coord) peer-did (cons w ws))
+            (set! waiter w)))))
     (if already?
       #t
-      (let ((deadline (+ (time->seconds (current-time)) timeout-sec)))
-        (let lp ()
-          (cond
-           ((completion-ready? comp) #t)
-           ((>= (time->seconds (current-time)) deadline) #f)
-           (else
-            (thread-sleep! 0.01)
-            (lp))))))))
+      (unwind-protect
+        (latch-waiter-await! waiter timeout-sec)
+        ;; REQ-DELC-70: Unwind-protected zero-leak waiter removal on timeout/error/wake!
+        (do-with-lock (%failover-coord-mu coord)
+          (let ((ws (hash-get (%failover-coord-disc-waiters-ht coord) peer-did)))
+            (when ws
+              (let ((rem (let lp ((xs ws) (acc '()))
+                           (if (null? xs)
+                             (reverse acc)
+                             (if (eq? (car xs) waiter)
+                               (lp (cdr xs) acc)
+                               (lp (cdr xs) (cons (car xs) acc)))))))
+                (if (null? rem)
+                  (hash-remove! (%failover-coord-disc-waiters-ht coord) peer-did)
+                  (hash-put! (%failover-coord-disc-waiters-ht coord) peer-did rem))))))))))
 
 (def (failover-snapshot-descriptors coord exclude-did: (exclude-did #f))
   (let* ((ledger (%failover-coord-ledger coord))

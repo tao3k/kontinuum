@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Ceiling XXXVI Real-LLM Live-Server Temporal Causality Testing Suite E2E
-;;; (`t/integration/server/live-temporal-causality-suite-e2e-test.ss`):
+;;; (`t/integration/server/temporal-causality-suite-e2e-test.ss`):
 ;;;
 ;;; Starts ONE persistent real Apple Silicon Metal `OpenJEV-4B Q4_0` OpenAI
 ;;; HTTP/SSE server (or attaches to `KONTINUUM_LIVE_SERVER_URL` if already

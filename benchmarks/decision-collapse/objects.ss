@@ -43,7 +43,7 @@
     DecisionCollapseScenarioBase.
     (.o scenario-id: 'openjev-three-tier-epistemic-collapse
         category: 'http-e2e
-        entrypoint: "t/integration/server/live-decision-head-http-e2e-test.ss"
+        entrypoint: "t/integration/server/decision-head-http-e2e-test.ss"
         description: "Live sealed-5-route HTTP/SSE + Apple Silicon Metal 3-tier decision collapse (L0 slab -> L1 DecisionHead + M29 prefix anchor -> L2 synthesis) with surgical bi-temporal fact retraction.")))
 
 (def OpenJevPrefixMultiKindScenario.

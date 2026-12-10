@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Ceiling XXXVII Real Apple Silicon Metal `OpenJEV-4B Q4_0` Live HTTP/SSE E2E
-;;; (`t/integration/server/live-causal-ir-meridian-e2e-test.ss`):
+;;; (`t/integration/server/causal-ir-meridian-e2e-test.ss`):
 ;;;
 ;;; Runs ALL 7 Project Meridian cases against ONE persistent live Metal server
 ;;; (`server_restarts == 0`, `weight_reloads == 0`) over the sealed 5-route

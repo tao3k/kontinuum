@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Ceiling XXXIII (M32 / REQ-LDHS-1..4) Live HTTP/1.1 + SSE + Apple Silicon
-;;; Metal End-to-End Integration Test (`t/integration/server/live-decision-head-http-e2e-test.ss`):
+;;; Metal End-to-End Integration Test (`t/integration/server/decision-head-http-e2e-test.ss`):
 ;;;   1. Sealed 5-route OpenAI contract (`/health`, `/v1/models`, `/metrics`,
 ;;;      `/v1/chat/completions`, `/v1/completions`; unknown routes return 404).
 ;;;   2. Fail-closed schema validation (`options` < 2, `decision_request` + `n > 1`)

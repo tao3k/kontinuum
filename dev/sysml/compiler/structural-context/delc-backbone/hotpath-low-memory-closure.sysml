@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 // Live Hot-Path Low-Memory Serving Closure (Cold-KV Sub-Bit Compaction, Unwind-Safe MoE Routing, Budgeted `.kbp` Decoding)
 
-package KontinuumDelcLiveHotpathLowMemoryClosure {
+package KontinuumDelcHotpathLowMemoryClosure {
     private import ScalarValues::*;
 
     requirement def <'REQ-DELC-36'> LiveHotpathLowMemoryServingClosureRequirement {

@@ -67,7 +67,7 @@ and printed a banner status, but did not mount it onto Metal GPU, expose live
 - Strict SysML v2 (`sysml -validate -strict`):
   [[file:../../dev/sysml/compiler/structural-context/decision-head-serving.sysml]]
 - Live HTTP/SSE + Metal Integration Test:
-  [[file:../../t/integration/server/live-decision-head-http-e2e-test.ss]]
+  [[file:../../t/integration/server/decision-head-http-e2e-test.ss]]
 
 ** 4. Requirements & Acceptance Scenarios
 
