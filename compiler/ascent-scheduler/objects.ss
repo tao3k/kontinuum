@@ -10,7 +10,9 @@
 ;;;   - Instant pruned-branch KV reclaim
 ;;;   - Prefix-affine multi-node Decode routing & overload spillover migration
 
-(import :gerbil-ascent/program/api)
+(import :std/sync/atomic
+        :std/sync/mutex-guard
+        :gerbil-ascent/program/api)
 
 (export +status-ready+
         +status-suspended+
@@ -195,44 +197,83 @@
 
    (limits 1024 8192 32768)))
 
-(defstruct ascent-scheduler
-  ((session     : :object)
-   (last-result : :object))
-  id: tao3k/kontinuum#ascent-scheduler
-  transparent: #t
-  final: #t)
+(def %ascent-sched-prog-mu (make-mutex 'ascent-sched-prog))
+(def %ascent-sched-prog-box (make-atomic-box #f))
 
-(def (create-ascent-scheduler)
-  => ascent-scheduler
-  (let* ((prog (make-scheduler-program))
-         (sess (relational-open-program-session prog))
-         (res (relational-program-session-run sess)))
-    (make-ascent-scheduler sess res)))
+(def (%open-cached-scheduler-session)
+  (with-owned-mutex-wait %ascent-sched-prog-mu
+    (let ((prog (or (atomic-box-ref %ascent-sched-prog-box (memory-order acquire))
+                    (let ((p (make-scheduler-program)))
+                      (atomic-box-set! %ascent-sched-prog-box p (memory-order release))
+                      p))))
+      (relational-open-program-session prog))))
 
-(def (scheduler-update! (sched : ascent-scheduler) (replacements : :list))
-  (using (s sched :- ascent-scheduler)
-    (relational-program-transaction! s.session replacements)
-    (let ((res (relational-program-session-run s.session)))
-      (set! s.last-result res)
-      res)))
+;; Frozen plain-Scheme query snapshot published with release ordering so
+;; concurrent readers NEVER touch mutable Ascent session or POO slot caches.
+(defstruct %scheduler-snapshot
+  ((plan-alist       : :list)
+   (wave-alist       : :list)
+   (invalidate-rows  : :list))
+  final: #t
+  id: tao3k/kontinuum#ascent-scheduler-snapshot)
 
-(def (scheduler-query-plan (sched : ascent-scheduler))
-  => :list
-  (using (s sched :- ascent-scheduler)
-    (let ((res s.last-result))
+(def (%materialize-scheduler-snapshot res)
+  => %scheduler-snapshot
+  (let ((inv-rows (relational-program-query res 'invalidate_branch)))
+    (make-%scheduler-snapshot
       `((runnable . ,(relational-program-query res 'runnable_cont))
         (offload . ,(relational-program-query res 'offload_block))
         (prefetch . ,(relational-program-query res 'prefetch_block))
         (reclaim . ,(relational-program-query res 'reclaim_block))
         (route-affine . ,(relational-program-query res 'route_affine))
         (route-spillover . ,(relational-program-query res 'route_spillover))
-        (invalidate-branch . ,(relational-program-query res 'invalidate_branch))))))
+        (invalidate-branch . ,inv-rows))
+      `((admissible . ,(relational-program-query res 'wave_admissible))
+        (dep-blocked . ,(relational-program-query res 'dep_blocked))
+        (sla-urgent . ,(relational-program-query res 'sla_urgent))
+        (lineage-members . ,(relational-program-query res 'wave_lineage_member))
+        (spec-eligible . ,(relational-program-query res 'spec_eligible)))
+      inv-rows)))
+
+(defstruct ascent-scheduler
+  ((session      : :object)
+   (last-result  : :object)
+   (snapshot-box : :object)
+   (update-mutex : :mutex))
+  id: tao3k/kontinuum#ascent-scheduler
+  transparent: #t
+  final: #t)
+
+(def (create-ascent-scheduler)
+  => ascent-scheduler
+  (let* ((sess (:- (%open-cached-scheduler-session) :object))
+         (res  (relational-program-session-run sess))
+         (snap (%materialize-scheduler-snapshot res)))
+    (make-ascent-scheduler
+      sess res (make-atomic-box snap) (make-mutex 'ascent-scheduler-update))))
+
+(def (scheduler-update! (sched : ascent-scheduler) (replacements : :list))
+  (using (s sched :- ascent-scheduler)
+    (with-owned-mutex-wait s.update-mutex
+      (relational-program-transaction! s.session replacements)
+      (let* ((res  (relational-program-session-run s.session))
+             (snap (%materialize-scheduler-snapshot res)))
+        (set! s.last-result res)
+        (atomic-box-set! s.snapshot-box snap (memory-order release))
+        res))))
+
+(def (scheduler-query-plan (sched : ascent-scheduler))
+  => :list
+  (using (s sched :- ascent-scheduler)
+    (let ((snap (:- (atomic-box-ref s.snapshot-box (memory-order acquire)) %scheduler-snapshot)))
+      (%scheduler-snapshot-plan-alist snap))))
 
 ;;; Bound selective query returning ONLY continuation IDs invalidated by `fact-id`.
 (def (scheduler-query-invalidated (sched : ascent-scheduler) (fact-id : :fixnum))
   => :list
   (using (s sched :- ascent-scheduler)
-    (let ((rows (relational-program-query s.last-result 'invalidate_branch)))
+    (let* ((snap (:- (atomic-box-ref s.snapshot-box (memory-order acquire)) %scheduler-snapshot))
+           (rows (%scheduler-snapshot-invalidate-rows snap)))
       (let lp ((rs rows :- :list) (acc '() :- :list))
         => :list
         (if (null? rs)
@@ -243,18 +284,14 @@
                   (cons (car row) acc)
                   acc))))))))
 
-;;; Query Phase G relational queue-level wave formation (admissibility, transitive
+;;; Query relational queue-level wave formation (admissibility, transitive
 ;;; DAG blocking, shared-spine lineage clusters, SLA urgency, and heterogeneous
-;;; speculative eligibility).
+;;; speculative eligibility) wait-free via frozen atomic snapshot.
 (def (scheduler-query-wave-formation (sched : ascent-scheduler))
   => :list
   (using (s sched :- ascent-scheduler)
-    (let ((res s.last-result))
-      `((admissible . ,(relational-program-query res 'wave_admissible))
-        (dep-blocked . ,(relational-program-query res 'dep_blocked))
-        (sla-urgent . ,(relational-program-query res 'sla_urgent))
-        (lineage-members . ,(relational-program-query res 'wave_lineage_member))
-        (spec-eligible . ,(relational-program-query res 'spec_eligible))))))
+    (let ((snap (:- (atomic-box-ref s.snapshot-box (memory-order acquire)) %scheduler-snapshot)))
+      (%scheduler-snapshot-wave-alist snap))))
 
 ;;; Benchmark retained incremental Gerbil-Ascent session over N live cluster ticks.
 (def (benchmark-ascent-incremental-ticks (num-ticks : :fixnum := 40) (num-conts : :fixnum := 12))

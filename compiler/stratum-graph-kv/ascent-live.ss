@@ -15,6 +15,7 @@
 ;;; Typed AOT hot-path module (consumes POO-lowered snapshots), zero untyped wildcards.
 
 (import :std/sync/atomic
+        :std/sync/mutex-guard
         :gerbil-ascent/program/api
         :tao3k/kontinuum/compiler/stratum-graph-kv/core)
 
@@ -55,7 +56,7 @@
    (relation shared_spine_peer (sid))
 
    ;; 1. Transitive causal reachability & fail-closed cycle detection
-   ;;    Covers parent_edge, dep_edge, AND supersedes_edge cycles (RT-1 hardening).
+   ;;    Covers parent_edge, dep_edge, and supersedes_edge cycles.
    (rule (ancestor ?c ?p)
      (parent_edge ?c ?p))
    (rule (ancestor ?c ?a)
@@ -92,8 +93,8 @@
      (not (coupled ?n))
      (not (invalidated ?n)))
 
-   ;; 4. Transitive active-view dead superseded override detection (RT-1 hardening:
-   ;;    catches v3 -> v2 -> v1 even when intermediate v2 is absent from view_member!)
+   ;; 4. Transitive active-view dead superseded override detection:
+   ;;    catches v3 -> v2 -> v1 even when intermediate v2 is absent from view_member.
    (rule (supersedes_trans ?newer ?older)
      (supersedes_edge ?newer ?older))
    (rule (supersedes_trans ?newer ?older)
@@ -114,38 +115,54 @@
 
    (limits 2048 16384 65536)))
 
-;; Lazily compile the 5-rule semi-naive Datalog program ONCE per process
-;; (immutable compiled program shared across thread-local sessions — avoids
-;; per-request Datalog rule recompilation & stratification overhead).
+;; Lazily compile the 5-rule semi-naive Datalog program ONCE per process via
+;; acquire/release atomic-box publication, and open per-call isolated sessions
+;; under owned-mutex protection so concurrent actors never race on lazy POO
+;; slots of the shared program descriptor while Datalog evaluation runs off-lock.
 (def %live-c4-datalog-mu (make-mutex 'c4-ascent-live-prog))
-(def %live-c4-datalog-prog #f)
+(def %live-c4-datalog-prog-box (make-atomic-box #f))
 
-(def (%get-cached-live-c4-datalog-program)
-  (or %live-c4-datalog-prog
-      (begin
-        (mutex-lock! %live-c4-datalog-mu)
-        (dynamic-wind
-          (lambda () (void))
-          (lambda ()
-            (unless %live-c4-datalog-prog
-              (set! %live-c4-datalog-prog (%make-live-c4-datalog-program)))
-            %live-c4-datalog-prog)
-          (lambda () (mutex-unlock! %live-c4-datalog-mu))))))
+(def (%open-cached-live-c4-datalog-session)
+  (with-owned-mutex-wait %live-c4-datalog-mu
+    (let ((prog (or (atomic-box-ref %live-c4-datalog-prog-box (memory-order acquire))
+                    (let ((p (%make-live-c4-datalog-program)))
+                      (atomic-box-set! %live-c4-datalog-prog-box p (memory-order release))
+                      p))))
+      (relational-open-program-session prog))))
 
-;; Bounded (64-entry) exact canonical-EDB memoization table (ADR-0055 Stage V):
-;; Keyed on the exact sorted serialization of ALL 7 EDB relations (zero hash
-;; collisions, strictly bounded memory, 100% bit-exact with cold semi-naive run).
+;; Bounded (64-entry) exact canonical-EDB memoization with wait-free immutable
+;; snapshot hits, monotonic reset-epoch fencing against stale post-reset inserts,
+;; and single-entry FIFO eviction eliminating full-table wipe cliffs.
 (def +live-c4-memo-cap+ 64)
 (def %live-c4-memo-mu (make-mutex 'c4-ascent-live-memo))
-(def %live-c4-memo-tbl (make-hash-table))
+(def %live-c4-memo-snap-box (make-atomic-box (make-hash-table)))
+(def %live-c4-memo-order '())
+(def %live-c4-memo-epoch (make-atomic-fxbox 0))
 (def %live-c4-memo-hits (make-atomic-fxbox 0))
 (def %live-c4-memo-misses (make-atomic-fxbox 0))
 
+(def (%copy-memo-hash-with-fifo (src :~ hash-table?) (order : :list) (key : :string) (val : c4-ascent-analysis))
+  (let ((dst (make-hash-table)))
+    (hash-for-each (lambda (k v) (hash-put! dst k v)) src)
+    (if (hash-key? dst key)
+      (begin
+        (hash-put! dst key val)
+        (values dst order))
+      (let* ((next-order
+              (if (and (fx>= (hash-length dst) +live-c4-memo-cap+) (pair? order))
+                (begin
+                  (hash-remove! dst (car order))
+                  (append (cdr order) (list key)))
+                (append order (list key)))))
+        (hash-put! dst key val)
+        (values dst next-order)))))
+
 (def (c4-ascent-memo-reset!)
   => :void
-  (mutex-lock! %live-c4-memo-mu)
-  (set! %live-c4-memo-tbl (make-hash-table))
-  (mutex-unlock! %live-c4-memo-mu)
+  (with-owned-mutex-wait %live-c4-memo-mu
+    (atomic-fxbox-fetch-add! %live-c4-memo-epoch 1 (memory-order acquire-release))
+    (set! %live-c4-memo-order '())
+    (atomic-box-set! %live-c4-memo-snap-box (make-hash-table) (memory-order release)))
   (atomic-fxbox-set! %live-c4-memo-hits 0 (memory-order release))
   (atomic-fxbox-set! %live-c4-memo-misses 0 (memory-order release))
   (void))
@@ -153,6 +170,10 @@
 (def (c4-ascent-memo-stats)
   (hash ("memo_hits" (atomic-fxbox-ref %live-c4-memo-hits (memory-order acquire)))
         ("memo_misses" (atomic-fxbox-ref %live-c4-memo-misses (memory-order acquire)))))
+
+(def (%len-tag (s : :string))
+  => :string
+  (string-append (number->string (string-length s)) "#" s))
 
 (def (%join-strs (xs : :list) (sep : :string))
   => :string
@@ -178,12 +199,15 @@
           (let ((acc '()))
             (hash-for-each
               (lambda (nid nd)
-                (let* ((ns  (c4-id->canonical-str nid))
+                (let* ((ns  (%len-tag (c4-id->canonical-str nid)))
                        (st  (:- (get-stratum nd) :fixnum))
                        (sf  (if (get-suffix? nd) "1" "0"))
-                       (ps  (c4-stable-sort (map c4-id->canonical-str (:- (get-parents nd) :list)) string<?))
-                       (ds  (c4-stable-sort (map c4-id->canonical-str (:- (get-deps nd) :list)) string<?))
-                       (sup (let ((v (get-supersedes nd))) (if (string? v) v ""))))
+                       (ps  (map %len-tag (c4-stable-sort (map c4-id->canonical-str (:- (get-parents nd) :list)) string<?)))
+                       (ds  (map %len-tag (c4-stable-sort (map c4-id->canonical-str (:- (get-deps nd) :list)) string<?)))
+                       (sup (let ((v (get-supersedes nd)))
+                              (if (and (string? v) (fx> (string-length v) 0))
+                                (%len-tag v)
+                                "0#"))))
                   (set! acc (cons (string-append ns ":" (number->string st) ":" sf
                                                  ":p[" (%join-strs ps ",") "]"
                                                  ":d[" (%join-strs ds ",") "]"
@@ -191,8 +215,8 @@
                                   acc))))
               nodes-tbl)
             (c4-stable-sort acc string<?)))
-         (emits (c4-stable-sort (map c4-id->canonical-str emit-ids) string<?))
-         (muts  (c4-stable-sort (map c4-id->canonical-str mutated-ids) string<?))
+         (emits (map %len-tag (c4-stable-sort (map c4-id->canonical-str emit-ids) string<?)))
+         (muts  (map %len-tag (c4-stable-sort (map c4-id->canonical-str mutated-ids) string<?)))
          (peers
           (let ((acc '()))
             (for-each
@@ -201,7 +225,7 @@
                   (let ((psid (c4-id->canonical-str (car sp)))
                         (psh  (cdr sp)))
                     (when (and (fx> (string-length psid) 0) (integer? psh) (> psh 0))
-                      (set! acc (cons (string-append psid "=" (number->string psh)) acc))))))
+                      (set! acc (cons (string-append (%len-tag psid) "=" (number->string psh)) acc))))))
               active-session-spines)
             (c4-stable-sort acc string<?))))
     (string-append "N{" (%join-strs node-keys ";") "}"
@@ -226,12 +250,9 @@
   (let* ((memo-key (%build-ascent-canonical-edb-key
                      nodes-tbl emit-ids mutated-ids current-spine-hash active-session-spines
                      get-stratum get-suffix? get-parents get-deps get-supersedes))
-         (cached
-          (begin
-            (mutex-lock! %live-c4-memo-mu)
-            (let ((hit (hash-get %live-c4-memo-tbl memo-key)))
-              (mutex-unlock! %live-c4-memo-mu)
-              hit))))
+         (obs-epoch (atomic-fxbox-ref %live-c4-memo-epoch (memory-order acquire)))
+         (snap      (atomic-box-ref %live-c4-memo-snap-box (memory-order acquire)))
+         (cached    (and (hash-table? snap) (hash-get snap memo-key))))
     (if (c4-ascent-analysis? cached)
       (begin
         (atomic-fxbox-fetch-add! %live-c4-memo-hits 1 (memory-order relaxed))
@@ -291,8 +312,7 @@
     (let* ((edb-count (fx+ (length meta-rows) (length parent-rows) (length dep-rows)
                            (length sup-rows) (length mut-rows) (length view-rows)
                            (length spine-rows)))
-           (prog (%get-cached-live-c4-datalog-program))
-           (sess (relational-open-program-session prog)))
+           (sess (%open-cached-live-c4-datalog-session)))
       (relational-program-transaction!
         sess
         `((node_meta . ,meta-rows)
@@ -318,9 +338,11 @@
              (deads  (decode-sorted 'dead_override num->id))
              (peers  (decode-sorted 'shared_spine_peer num->peer))
              (ans    (make-c4-ascent-analysis cycles invs pics deads peers edb-count)))
-        (mutex-lock! %live-c4-memo-mu)
-        (when (fx>= (hash-length %live-c4-memo-tbl) +live-c4-memo-cap+)
-          (set! %live-c4-memo-tbl (make-hash-table)))
-        (hash-put! %live-c4-memo-tbl memo-key ans)
-        (mutex-unlock! %live-c4-memo-mu)
+        (with-owned-mutex-wait %live-c4-memo-mu
+          (when (fx= obs-epoch (atomic-fxbox-ref %live-c4-memo-epoch (memory-order acquire)))
+            (let ((cur-snap (atomic-box-ref %live-c4-memo-snap-box (memory-order relaxed))))
+              (let-values (((next-tbl next-order)
+                            (%copy-memo-hash-with-fifo cur-snap %live-c4-memo-order memo-key ans)))
+                (set! %live-c4-memo-order next-order)
+                (atomic-box-set! %live-c4-memo-snap-box next-tbl (memory-order release))))))
         ans)))))))

@@ -13,9 +13,7 @@
         "causal-dag-planner.ss"
         "causal-abduction-loop.ss"
         "causal-cert-verifier.ss"
-        "proto-ascent-dsl.ss"
         "context-ledger.ss"
-        "semantic-speech-act-router.ss"
         "expert-trigger.ss"
         "think-deduction.ss"
         "think-stream.ss"
@@ -27,9 +25,7 @@
         (import: "causal-dag-planner.ss")
         (import: "causal-abduction-loop.ss")
         (import: "causal-cert-verifier.ss")
-        (import: "proto-ascent-dsl.ss")
         (import: "context-ledger.ss")
-        (import: "semantic-speech-act-router.ss")
         (import: "expert-trigger.ss")
         (import: "think-deduction.ss")
         (import: "think-stream.ss")

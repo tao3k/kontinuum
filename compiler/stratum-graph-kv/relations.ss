@@ -11,7 +11,9 @@
 ;;;   5. Multi-branch selective impact (`affected_view` vs `unaffected_view`)
 ;;;   6. Cross-session global content-addressed Spine sharing (`shared_spine_pair`)
 ;;; Strictly ZERO `Any` / `:t` types.
-(import :gerbil-ascent/program/api
+(import :std/sync/atomic
+        :std/sync/mutex-guard
+        :gerbil-ascent/program/api
         "types.ss")
 (export c4-ascent-analyze-graph)
 
@@ -52,6 +54,8 @@
 
    ;; Derived IDB graph relations:
    (relation ancestor (child anc))
+   (relation causal_reach (src dst))
+   (relation supersedes_trans (newer older))
    (relation cycle_node (nid))
    (relation invalidated (nid))
    (relation coupled (nid))
@@ -61,14 +65,20 @@
    (relation unaffected_view (vid))
    (relation shared_spine_pair (s1 s2 spine_hash))
 
-   ;; 1. Transitive parent reachability & cycle detection
+   ;; 1. Transitive causal reachability & cycle detection across parent/dep/supersedes edges
    (rule (ancestor ?c ?p)
      (parent_edge ?c ?p))
    (rule (ancestor ?c ?a)
      (parent_edge ?c ?m)
      (ancestor ?m ?a))
+   (rule (causal_reach ?a ?b) (parent_edge ?a ?b))
+   (rule (causal_reach ?a ?b) (dep_edge ?a ?b))
+   (rule (causal_reach ?a ?b) (supersedes_edge ?a ?b))
+   (rule (causal_reach ?a ?c)
+     (causal_reach ?a ?b)
+     (causal_reach ?b ?c))
    (rule (cycle_node ?n)
-     (ancestor ?n ?n))
+     (causal_reach ?n ?n))
 
    ;; 2. Certified transitive invalidation (`LeanPoo` `CertifiedInvalidation` in Datalog)
    (rule (invalidated ?n)
@@ -90,11 +100,16 @@
      (where (< 2 ?s))
      (not (coupled ?n)))
 
-   ;; 4. Dead superseded nodes present inside active views
+   ;; 4. Transitive dead superseded nodes present inside active views
+   (rule (supersedes_trans ?newer ?older)
+     (supersedes_edge ?newer ?older))
+   (rule (supersedes_trans ?newer ?older)
+     (supersedes_edge ?newer ?mid)
+     (supersedes_trans ?mid ?older))
    (rule (dead_override ?old)
      (view_member ?v ?newer)
      (view_member ?v ?old)
-     (supersedes_edge ?newer ?old))
+     (supersedes_trans ?newer ?old))
 
    ;; 5. Multi-branch selective rollback impact vs unaffected sibling branches
    (rule (affected_view ?v)
@@ -111,6 +126,17 @@
      (where (< ?s1 ?s2)))
 
    (limits 2048 16384 65536)))
+
+(def %c4-rel-prog-mu (make-mutex 'c4-rel-datalog-prog))
+(def %c4-rel-prog-box (make-atomic-box #f))
+
+(def (%open-cached-c4-relational-session)
+  (with-owned-mutex-wait %c4-rel-prog-mu
+    (let ((prog (or (atomic-box-ref %c4-rel-prog-box (memory-order acquire))
+                    (let ((p (make-c4-relational-program)))
+                      (atomic-box-set! %c4-rel-prog-box p (memory-order release))
+                      p))))
+      (relational-open-program-session prog))))
 
 (def (c4-ascent-analyze-graph (g : c4-ctx-graph)
                               (mutated-ids : :list)
@@ -180,8 +206,7 @@
           (set! spine-rows (cons (list (intern-sid! (car sp)) (cdr sp)) spine-rows)))
         session-spines)
 
-      (let* ((prog (make-c4-relational-program))
-             (sess (relational-open-program-session prog)))
+      (let* ((sess (%open-cached-c4-relational-session)))
         (relational-program-transaction!
           sess
           `((node_meta . ,meta-rows)

@@ -14,8 +14,10 @@
 ;;;   3. Lock-free SRFI-230 atomic epoch publication & fail-closed hardware
 ;;;      fault latch, bridged to SRFI-226 one-shot Gerbil Actor turns.
 
-(import
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime (only-in :clan/poo/object .o .ref)
+(import :std/sync/atomic
+        :std/sync/mutex-guard
+        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
+        (only-in :clan/poo/object .o .ref)
         (only-in :gerbil-ascent/program/api
                  relational-choice-program
                  relational-choice-solve
@@ -46,7 +48,6 @@
                  graph-marlin-dispatch->c-abi-vector
                  make-marlin-execution-receipt
                  reconcile-marlin-execution-receipt)
-        :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         (only-in "../../reasoning/evolution/atomic.ss"
                  make-fx-counter
                  fx-counter-ref
@@ -315,12 +316,12 @@
 ;;; ── 3. Lock-Free SRFI-230 Epoch Store & SRFI-226 Actor Safe-Point Turn ───
 
 (defstruct %epoch-store
-  (epoch-counter                    ; SRFI-230 atomic fixnum epoch id
-   health-flag                      ; SRFI-230 atomic fixnum: 1 = healthy, 0 = broken latch
+  (epoch-counter                    ; atomic fixnum epoch id
+   health-flag                      ; atomic fixnum: 1 = healthy, 0 = broken latch
    (peer-b-reserve   : :fixnum)
    (free-cells       : :fixnum)
-   (current-handle   : epoch-handle)
-   (eval-active-sha  :? :string)    ; #f or sha256 string in isolated eval worker
+   current-handle-box               ; atomic-box holding frozen epoch-handle (release before advance)
+   eval-active-sha-box              ; atomic-box holding #f or sha256 string in isolated eval worker
    (publish-mutex    : :mutex))
   final: #t
   id: tao3k/kontinuum#epoch-store)
@@ -328,24 +329,26 @@
 (def (make-epoch-store (initial-producer : producer-digest)
                        (total-cells : :fixnum)
                        (peer-b-reserve : :fixnum))
-  (let* ((init-handle (make-epoch-handle
-                        1 "epoch-0-genesis" 1 initial-producer 'managed-logic #t 1))
-         (free (fxmax 0 (fx- total-cells 1))))
+  (let* ((eff-total   (fxmax 0 total-cells))
+         (eff-reserve (fxmax 0 peer-b-reserve))
+         (init-handle (make-epoch-handle
+                        1 "epoch-0-genesis" 1 initial-producer 'managed-logic #t
+                        (if (fx> eff-total 0) 1 0)))
+         (free        (fxmax 0 (fx- eff-total 1))))
     (make-%epoch-store
       (make-fx-counter 1)
       (make-fx-counter 1)
-      peer-b-reserve
+      eff-reserve
       free
-      init-handle
-      #f
+      (make-atomic-box init-handle)
+      (make-atomic-box #f)
       (make-mutex 'kontinuum-epoch-store))))
 
 (def (epoch-store-current (store : %epoch-store))
   => epoch-handle
   (using (s store :- %epoch-store)
-    ;; Acquire barrier on epoch-counter ensures visibility of frozen EpochHandle
-    (let ((_ep (fx-counter-ref s.epoch-counter)))
-      s.current-handle)))
+    ;; Acquire load on atomic-box guarantees tear-free visibility of frozen epoch-handle
+    (:- (atomic-box-ref s.current-handle-box (memory-order acquire)) epoch-handle)))
 
 (def (epoch-store-healthy? (store : %epoch-store))
   => :boolean
@@ -355,16 +358,15 @@
 (def (epoch-store-trip-fault! (store : %epoch-store))
   (using (s store :- %epoch-store)
     (fx-counter-cas! s.health-flag 1 0)
-    (set! s.eval-active-sha #f)
+    (atomic-box-set! s.eval-active-sha-box #f (memory-order release))
     #f))
 
 (def (epoch-store-recreate-worker! (store : %epoch-store))
   (using (s store :- %epoch-store)
-    (mutex-lock! s.publish-mutex)
-    (set! s.eval-active-sha #f)
-    (fx-counter-cas! s.health-flag 0 1)
-    (mutex-unlock! s.publish-mutex)
-    #t))
+    (with-owned-mutex-wait s.publish-mutex
+      (atomic-box-set! s.eval-active-sha-box #f (memory-order release))
+      (fx-counter-cas! s.health-flag 0 1)
+      #t)))
 
 (def (%select-best-evolution-route (routes : :list))
   => :symbol
@@ -375,9 +377,10 @@
     ((memq 'isolated-eval routes)      'isolated-eval)
     (else                              'decline)))
 
-;;; Engine-side admission gate for external `marlin-agent-core` CandidateEnvelopes.
+;;; Engine-side admission gate for external CandidateEnvelopes.
 ;;; Enforces Peer-B budget, Trust Domain, ProducerDigest KV legality, ASCENT Dusa
-;;; closed-set intersection, and SRFI-230 atomic CAS epoch publication.
+;;; closed-set intersection, escape-safe owned-mutex serialization, and
+;;; release-before-advance atomic EpochHandle publication.
 (def (admit-candidate-envelope! (store : %epoch-store)
                                 (env : candidate-envelope)
                                 (root : kv-root-descriptor)
@@ -387,52 +390,49 @@
   => qualification-receipt
   (using ((s store :- %epoch-store)
           (e env   :- candidate-envelope))
-    (mutex-lock! s.publish-mutex)
-    (let* ((healthy?   (fx= (fx-counter-ref s.health-flag) 1))
-           (cur-ep     (fx-counter-ref s.epoch-counter))
-           (extra-ws   e.extra-workspace-cells)
-           (budget-ok? (and (fx>= extra-ws 0)
-                            (if peer-b-protected?
-                              (fx>= (fx- s.free-cells extra-ws) s.peer-b-reserve)
-                              (fx>= (fx- s.free-cells extra-ws) 0))))
-           (kv-ok?     (kv-prefix-reusable? root e.producer))
-           (routes     (dusa-solve-evolution-routes e root budget-ok? quiescent? healthy?))
-           (chosen     (%select-best-evolution-route routes)))
-      (cond
-        ;; Contested/stale expected-epoch CAS fails with zero state mutation
-        ((not (fx= cur-ep expected-epoch))
-         (mutex-unlock! s.publish-mutex)
-         (make-qualification-receipt
-           e.artifact-sha256 'decline routes cur-ep kv-ok? budget-ok? healthy? 'declined))
-        ((eq? chosen 'decline)
-         (mutex-unlock! s.publish-mutex)
-         (make-qualification-receipt
-           e.artifact-sha256 'decline routes cur-ep kv-ok? budget-ok? healthy? 'declined))
-        ;; Unverified native candidate routed strictly to isolated eval worker
-        ((eq? chosen 'isolated-eval)
-         (set! s.eval-active-sha e.artifact-sha256)
-         (mutex-unlock! s.publish-mutex)
-         (make-qualification-receipt
-           e.artifact-sha256 chosen routes cur-ep kv-ok? budget-ok? healthy? 'sandboxed))
-        ;; Production rollout (managedLogic or certified nativeProd): publish via SRFI-230 CAS
-        (else
-         (let* ((next-ep (fx+ cur-ep 1))
-                (next-ws (fx+ (epoch-handle-workspace-cells s.current-handle) extra-ws))
-                (next-h  (make-epoch-handle
-                           next-ep e.artifact-sha256 e.parser-rev
-                           e.producer e.trust-domain e.certified? next-ws))
-                (prev    (fx-counter-cas! s.epoch-counter cur-ep next-ep)))
-           (if (fx= prev cur-ep)
-             (begin
-               (set! s.free-cells (fx- s.free-cells extra-ws))
-               (set! s.current-handle next-h)
-               (mutex-unlock! s.publish-mutex)
-               (make-qualification-receipt
-                 e.artifact-sha256 chosen routes next-ep kv-ok? budget-ok? healthy? 'published))
-             (begin
-               (mutex-unlock! s.publish-mutex)
-               (make-qualification-receipt
-                 e.artifact-sha256 'decline routes prev kv-ok? budget-ok? healthy? 'declined)))))))))
+    (with-owned-mutex-wait s.publish-mutex
+      (let* ((healthy?   (fx= (fx-counter-ref s.health-flag) 1))
+             (cur-ep     (fx-counter-ref s.epoch-counter))
+             (cur-h      (:- (atomic-box-ref s.current-handle-box (memory-order acquire)) epoch-handle))
+             (extra-ws   e.extra-workspace-cells)
+             (budget-ok? (and (fx>= extra-ws 0)
+                              (if peer-b-protected?
+                                (fx>= (fx- s.free-cells extra-ws) s.peer-b-reserve)
+                                (fx>= (fx- s.free-cells extra-ws) 0))))
+             (kv-ok?     (kv-prefix-reusable? root e.producer))
+             (routes     (dusa-solve-evolution-routes e root budget-ok? quiescent? healthy?))
+             (chosen     (%select-best-evolution-route routes)))
+        (cond
+          ;; Contested/stale expected-epoch fails closed with zero state mutation
+          ((not (fx= cur-ep expected-epoch))
+           (make-qualification-receipt
+             e.artifact-sha256 'decline routes cur-ep kv-ok? budget-ok? healthy? 'declined))
+          ((eq? chosen 'decline)
+           (make-qualification-receipt
+             e.artifact-sha256 'decline routes cur-ep kv-ok? budget-ok? healthy? 'declined))
+          ;; Unverified native candidate routed strictly to isolated eval worker
+          ((eq? chosen 'isolated-eval)
+           (atomic-box-set! s.eval-active-sha-box e.artifact-sha256 (memory-order release))
+           (make-qualification-receipt
+             e.artifact-sha256 chosen routes cur-ep kv-ok? budget-ok? healthy? 'sandboxed))
+          ;; Production rollout: publish frozen handle with release fence BEFORE advancing epoch-counter
+          (else
+           (let* ((next-ep (fx+ cur-ep 1))
+                  (next-ws (fx+ (epoch-handle-workspace-cells cur-h) extra-ws))
+                  (next-h  (make-epoch-handle
+                             next-ep e.artifact-sha256 e.parser-rev
+                             e.producer e.trust-domain e.certified? next-ws)))
+             (atomic-box-set! s.current-handle-box next-h (memory-order release))
+             (let ((prev (fx-counter-cas! s.epoch-counter cur-ep next-ep)))
+               (if (fx= prev cur-ep)
+                 (begin
+                   (set! s.free-cells (fx- s.free-cells extra-ws))
+                   (make-qualification-receipt
+                     e.artifact-sha256 chosen routes next-ep kv-ok? budget-ok? healthy? 'published))
+                 (begin
+                   (atomic-box-set! s.current-handle-box cur-h (memory-order release))
+                   (make-qualification-receipt
+                     e.artifact-sha256 'decline routes prev kv-ok? budget-ok? healthy? 'declined)))))))))))
 
 ;;; Gerbil Actor safe-point adoption turn (mirrors `actorEpochTurn` in
 ;;; `LiveEvolutionActorHandoff.lean`):

@@ -7,7 +7,7 @@
 ;;; KV Compiler. Strictly ZERO `Any` types — every slot, option, AST payload,
 ;;; and exported function signature carries an explicit verifiable contract.
 (import (only-in :clan/poo/object .cc)
-        (only-in :clan/poo/type define-type Type. Function. Record Bool Or Exactly Symbol String List)
+        (only-in :clan/poo/type define-type Type. Function. Record Bool Or Exactly Symbol String List Object)
         (only-in :clan/poo/number Integer Real))
 (export (struct-out c4-ctx-node)
         (struct-out c4-ctx-graph)
@@ -271,6 +271,7 @@
                c4-optimal-rebase-threshold:
                  [(.cc Function. inputs: [Real Real Integer Integer] outputs: [Real])]
                c4-graph-view-stats:
-                 [(.cc Function. inputs: [C4CompiledViewType] outputs: [C4ViewStatsAlist])])
+                 [(.cc Function. inputs: [C4CompiledViewType] outputs: [C4ViewStatsAlist])]
+               compiler-sync-governor: [Object optional: #t])
        identity: 'stratum-graph-kv/scope
        sealed: #t))

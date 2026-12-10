@@ -33,4 +33,4 @@
         c4-view-stratum-prefixes
         c4-optimal-rebase-threshold
         c4-graph-view-stats))
-  features: (.o))
+  features: '(compiler-sync-governor))

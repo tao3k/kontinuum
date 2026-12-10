@@ -103,6 +103,9 @@
     (config
       +governed-reload)
     (evolution)
+    (epistemic-attention)
+    (oopp-prefill)
+    (residency-guard)
     (substrate-bridge)
     (wave-pipeline)
     (emmu
@@ -152,11 +155,18 @@
 
   ;; ── Typed Structural Parser, POO Contracts & Ascent Incremental Planner ──
   :load-modules "./compiler"
-    mode: auto
+    mode: explicit
     mount: Compiler
     export: CompilerSource
     :profiles (exec.baseline-sim assurance.contract-verified)
     :test-dir "./t"
+    (ascent-scheduler)
+    (contract-decoder)
+    (extension-registry)
+    (graph-ir)
+    (live-evolution)
+    (stratum-graph-kv
+      +compiler-sync-governor)
 
   ;; ── Epistemic Reasoning Plane (Temporal Causality, Evidence, Lineage Abstraction & Evolution) ──
   :load-modules "./reasoning"

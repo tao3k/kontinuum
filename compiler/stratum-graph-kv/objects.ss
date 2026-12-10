@@ -44,6 +44,8 @@
         (mdr (cond ((assq 'max-dead-ratio opts) => cdr) (else 0.20))))
     (unless (memq fmt '(compact-canonical sorted-json canonical-sexpr))
       (error "Invalid C4 wire-format" fmt))
+    (unless (and (real? mdr) (finite? mdr) (> mdr 0.0) (<= mdr 1.0))
+      (error "Invalid C4 max-dead-ratio (must be finite in (0, 1])" mdr))
     (make-c4-ctx-graph (make-hash-table) 1 fmt (exact->inexact mdr) 0)))
 
 (def (c4-graph-add-node! (g : c4-ctx-graph)
@@ -56,6 +58,12 @@
                          sexpr-ast
                          supersedes)
   => c4-ctx-node
+  (when (fx< version 0)
+    (error "Invalid C4 node version (must be non-negative)" id version))
+  (when (fx< stratum 0)
+    (error "Invalid C4 node stratum (must be non-negative)" id stratum))
+  (when (and supersedes (equal? supersedes id))
+    (error "C4 node cannot supersede itself" id))
   (using (gr g :- c4-ctx-graph)
     (let* ((existing (hash-get gr.nodes id))
            (epoch (if (c4-ctx-node? existing)
@@ -78,6 +86,8 @@
                               (parents : :list)
                               sexpr-ast)
   => c4-ctx-node
+  (when (equal? delta-id target-id)
+    (error "C4 override delta-id cannot equal target-id" delta-id))
   (using (gr g :- c4-ctx-graph)
     (let ((target (hash-get gr.nodes target-id)))
       (unless (c4-ctx-node? target)
@@ -267,7 +277,7 @@
         (ca (exact->inexact attn-ms-per-tok))
         (lv (exact->inexact (fxmax 1 live-toks)))
         (dl (exact->inexact (fxmax 1 delta-toks))))
-    (if (or (<= cp 0.0) (<= ca 0.0))
+    (if (or (not (finite? cp)) (not (finite? ca)) (<= cp 0.0) (<= ca 0.0))
       0.20
       (let* ((t-star (sqrt (/ (* 2.0 cp lv) (* ca dl))))
              (num (* t-star dl))
