@@ -516,6 +516,7 @@
   (void))
 
 (def (%cegar-ensure-moe-tmp! prog (bn : :fixnum)) => :void
+  (gpu-prog-ensure-batch-capacity! prog bn)
   (let ((need (* bn 8 8192 4)))
     (when (> need (gpu-program-moe-tmp-bytes prog))
       (let ((nb (gpu-prog-alloc-raw-buf! prog need 1)))
@@ -529,8 +530,9 @@
          (prn   (cegar-live-session-pruner ctx))
          (nm-op (cegar-live-session-norm-op ctx))
          (ot1   (cegar-live-session-ot1 ctx))
+         (slk   (flmin 32.0 (flmax 0.5 req-margin)))
          (tk-n  (graph-tape-submit-range! tenc nm-op (fx+ nm-op 1) 1 pos0 0 0))
-         (tk-p  (if (fx>= tk-n 0) (exact-lmhead-pruner-submit! prn 1 0.0 0 0.0 (flmax 0.5 req-margin)) -1))
+         (tk-p  (if (fx>= tk-n 0) (exact-lmhead-pruner-submit! prn 1 0.0 0 0.0 slk) -1))
          (rc-p  (if (fx>= tk-p 0) (gpu-prog-wait-ticket! prog tk-p) -1))
          (_r0   (when (fx>= tk-n 0) (gpu-prog-wait-ticket! prog tk-n))))
     (if (not (fx= rc-p 0))

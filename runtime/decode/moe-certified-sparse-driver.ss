@@ -49,6 +49,7 @@
   moe-sparse-driver-create
   moe-sparse-driver-set-active-k!
   moe-sparse-driver-set-strict-0ulp!
+  moe-sparse-driver-set-max-cum-rho!
   moe-sparse-driver-reset-stats!
   moe-sparse-exec-step!
   moe-sparse-verify-batch!
@@ -56,10 +57,10 @@
   MoECertifiedSparseDriver.)
 
 (def +moe-sparse-max-batch+            64)
-(def +moe-sparse-default-k+            4)
-(def +moe-sparse-default-pert-coeff+   0.14)
-(def +moe-sparse-default-min-margin+   1.8)
-(def +moe-sparse-default-margin-slack+ 4.5)
+(def +moe-sparse-default-k+            5)
+(def +moe-sparse-default-pert-coeff+   0.25)
+(def +moe-sparse-default-min-margin+   2.2)
+(def +moe-sparse-default-margin-slack+ 7.0)
 
 (def (%now-ms) (* (time->seconds (current-time)) 1000.0))
 
@@ -166,7 +167,9 @@
    (batch-cert-waves  : :fixnum)
    (batch-reverifies  : :fixnum)
    (roi-bypass?       : :boolean)
-   (roi-cooldown      : :fixnum))
+   (roi-cooldown      : :fixnum)
+   (max-cum-rho       : :flonum)
+   (cum-rho-total     : :flonum))
   transparent: #t
   final: #t)
 
@@ -199,7 +202,7 @@
               (make-s32vector 1 -1)
               (make-u32vector 4 0)
               (make-f32vector +moe-sparse-max-batch+ 0.0)
-              0 0 0 0 0.0 0.0 0.0 0.0 0 0.0 0 0 0 0 #f 0)))))))
+              0 0 0 0 0.0 0.0 0.0 0.0 0 0.0 0 0 0 0 #f 0 0.0 0.0)))))))
 
 (def (moe-sparse-driver-set-active-k! (drv : moe-certified-sparse-driver) (k : :fixnum)) => :void
   (let ((fk (moe-certified-sparse-driver-full-top-k drv)))
@@ -208,6 +211,10 @@
 
 (def (moe-sparse-driver-set-strict-0ulp! (drv : moe-certified-sparse-driver) (strict? : :boolean)) => :void
   (set! (moe-certified-sparse-driver-strict-0ulp? drv) strict?)
+  (void))
+
+(def (moe-sparse-driver-set-max-cum-rho! (drv : moe-certified-sparse-driver) (max-rho : :flonum)) => :void
+  (set! (moe-certified-sparse-driver-max-cum-rho drv) (flmax 0.0 max-rho))
   (void))
 
 (def (moe-sparse-driver-reset-stats! (drv : moe-certified-sparse-driver)) => :void
@@ -226,6 +233,7 @@
   (set! (moe-certified-sparse-driver-batch-reverifies drv) 0)
   (set! (moe-certified-sparse-driver-roi-bypass? drv) #f)
   (set! (moe-certified-sparse-driver-roi-cooldown drv) 0)
+  (set! (moe-certified-sparse-driver-cum-rho-total drv) 0.0)
   (void))
 
 (def (%read-rho-f32! (drv : moe-certified-sparse-driver) (B : :fixnum))
@@ -261,13 +269,17 @@
          (slack  (flmin (moe-certified-sparse-driver-margin-slack drv)
                         (flmax (fl+ mm0 0.5) (fl+ (fl* 2.2 (fl* pc0 avg-r)) 0.5))))
          (strict (moe-certified-sparse-driver-strict-0ulp? drv))
-         (cd     (moe-certified-sparse-driver-roi-cooldown drv)))
+         (cd     (moe-certified-sparse-driver-roi-cooldown drv))
+         (mrho   (moe-certified-sparse-driver-max-cum-rho drv))
+         (drift-capped? (and (fl> mrho 0.0)
+                             (fl>= (moe-certified-sparse-driver-cum-rho-total drv) mrho))))
     (graph-tape-set-moe-rho-buf! tenc (moe-certified-sparse-driver-rho-buf drv))
     (s32vector-set! tok1 0 tok)
-    ;; If stochastic or in ROI cooldown or shortlist active: run direct exact full top-K.
+    ;; If stochastic, in ROI cooldown, KV-drift capped, or shortlist active: run direct exact full top-K.
     (if (or (fl> temp 0.0)
             (fx>= (graph-tape-encoder-shortlist-buf-id tenc) 0)
-            (fx> cd 0))
+            (fx> cd 0)
+            drift-capped?)
       (begin
         (when (fx> cd 0)
           (set! (moe-certified-sparse-driver-roi-cooldown drv) (fx- cd 1)))
@@ -320,6 +332,8 @@
                 (when cert?
                   (set! (moe-certified-sparse-driver-certified-hits drv)
                         (fx+ (moe-certified-sparse-driver-certified-hits drv) 1)))
+                (set! (moe-certified-sparse-driver-cum-rho-total drv)
+                      (fl+ (moe-certified-sparse-driver-cum-rho-total drv) rho))
                 (u32vector-set! meta4 0 sp-tok)
                 (u32vector-set! meta4 1 (u32vector-ref st4 0))
                 (u32vector-set! meta4 2 (u32vector-ref st4 1))
@@ -457,7 +471,9 @@
       (batch-waves         . ,(moe-certified-sparse-driver-batch-waves drv))
       (batch-cert-waves    . ,(moe-certified-sparse-driver-batch-cert-waves drv))
       (batch-reverifies    . ,(moe-certified-sparse-driver-batch-reverifies drv))
-      (roi-cooldown        . ,(moe-certified-sparse-driver-roi-cooldown drv)))))
+      (roi-cooldown        . ,(moe-certified-sparse-driver-roi-cooldown drv))
+      (cum-rho-total       . ,(moe-certified-sparse-driver-cum-rho-total drv))
+      (max-cum-rho         . ,(moe-certified-sparse-driver-max-cum-rho drv)))))
 
 (.def (MoECertifiedSparseDriver. self [AlgorithmEngineBase.])
   feature-name:        'moe-router-mass-certified-sparse

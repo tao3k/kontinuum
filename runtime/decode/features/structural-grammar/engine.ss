@@ -298,7 +298,9 @@
             (let ((toks (lex-source-with-grammar-entry entry lit)))
               (if (not (and (pair? toks) (null? (cdr toks))))
                 (reverse acc)
-                (let-values (((st next-cp) (lr-checkpoint-feed cp (car toks))))
+                (let-values (((st next-cp)
+                              (with-catch (lambda (_e) (values 'error #f))
+                                          (lambda () (lr-checkpoint-feed cp (car toks))))))
                   (if (and (eq? st 'checkpoint) (lr-checkpoint? next-cp))
                     (lp next-cp (fx+ steps 1) (cons lit acc))
                     (reverse (cons lit acc))))))))))))
@@ -375,6 +377,7 @@
     (let ((t0 (%now-us)))
       (if (or (not (eq? (grammar-turn-snapshot-promotion-stage o.snapshot) 'r1-hard-certified))
               (not (lr-checkpoint? o.checkpoint))
+              (fx> (string-length o.pending-text) 0)
               (fx<= cap 0))
         0
         (let* ((sid  (lr-checkpoint-state o.checkpoint))
@@ -419,7 +422,9 @@
             (begin
               (set! o.checkpoint cp)
               advanced?)
-            (let-values (((st next-cp) (lr-checkpoint-feed cp (car ts))))
+            (let-values (((st next-cp)
+                          (with-catch (lambda (_e) (values 'error #f))
+                                      (lambda () (lr-checkpoint-feed cp (car ts))))))
               (cond
                 ((and (eq? st 'checkpoint) (lr-checkpoint? next-cp))
                  (lp next-cp (cdr ts) #t))
@@ -430,19 +435,45 @@
                  (set! o.checkpoint #f)
                  #f)))))))))
 
+;; Maximal-munch streaming boundary split: never feed a trailing open-class
+;; word/number/identifier fragment or an unclosed quoted string until a closing
+;; delimiter arrives, preventing premature R1 truncation (e.g. `"2"` of `"250"`).
+(def (%split-closed-lexeme-prefix (buf : :string))
+  (let ((n (string-length buf)))
+    (let lp ((i 0) (in-q? #f) (esc? #f) (cut 0))
+      (if (fx>= i n)
+        (if (and (not in-q?) (fx> n 0) (not (%word-char? (string-ref buf (fx- n 1)))))
+          (values buf "")
+          (values (substring buf 0 cut) (substring buf cut n)))
+        (let ((c (string-ref buf i)))
+          (cond
+            (in-q?
+             (cond
+               (esc? (lp (fx+ i 1) #t #f cut))
+               ((char=? c #\\) (lp (fx+ i 1) #t #t cut))
+               ((char=? c #\") (lp (fx+ i 1) #f #f (fx+ i 1)))
+               (else (lp (fx+ i 1) #t #f cut))))
+            ((char=? c #\")
+             (lp (fx+ i 1) #t #f cut))
+            ((%word-char? c)
+             (lp (fx+ i 1) #f #f cut))
+            (else
+             (lp (fx+ i 1) #f #f (fx+ i 1)))))))))
+
 (def (%lso-advance-token! (self : lr-structural-oracle) (tok : :fixnum)) => :void
   (using (o self :- lr-structural-oracle)
     (when (lr-checkpoint? o.checkpoint)
       (let ((frag (with-catch (lambda (_e) "")
                               (lambda () (BpeCodecIface-decode-tokens o.bpe-codec (list tok))))))
         (when (and (string? frag) (fx> (string-length frag) 0))
-          (let* ((buf  (string-append o.pending-text frag))
-                 (toks (lex-source-with-grammar-entry (grammar-turn-snapshot-entry o.snapshot) buf)))
-            (if (pair? toks)
-              (begin
-                (set! o.pending-text "")
-                (lr-structural-oracle-advance-lexeme! o buf))
-              (set! o.pending-text buf)))))))
+          (let ((buf (string-append o.pending-text frag)))
+            (let-values (((closed rest) (%split-closed-lexeme-prefix buf)))
+              (if (fx> (string-length closed) 0)
+                (let ((toks (lex-source-with-grammar-entry (grammar-turn-snapshot-entry o.snapshot) closed)))
+                  (set! o.pending-text rest)
+                  (when (pair? toks)
+                    (lr-structural-oracle-advance-lexeme! o closed)))
+                (set! o.pending-text buf))))))))
   (void))
 
 (def (%lso-reset! (self : lr-structural-oracle)) => :void

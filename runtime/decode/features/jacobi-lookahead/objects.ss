@@ -11,7 +11,8 @@
 (import (only-in :clan/poo/object .o object?)
         "types.ss"
         "engine.ss"
-        "metal-driver.ss")
+        "metal-driver.ss"
+        "tree-grammar-driver.ss")
 
 (export DecodeJacobiLookaheadExports
         EnableDecodeJacobiLookahead)
@@ -47,9 +48,19 @@
       (create-metal-driver := create-jacobi-metal-driver)
       (make-shadow-draft-slot := make-shadow-draft-sub-ms-slot-adapter)
       (metal-seed-tokens! := jacobi-metal-seed-tokens!)
+      (metal-observe-external! := jacobi-metal-observe-external-tokens!)
       (metal-draft-v! := jacobi-metal-draft-v!)
       (metal-exec-wave! := jacobi-metal-exec-wave!)
-      (metal-driver-stats := jacobi-metal-driver-stats)))
+      (metal-driver-stats := jacobi-metal-driver-stats)
+      (post-bandwidth-wave-driver := PostBandwidthWaveDriver.)
+      (create-multibranch-pool := create-multi-branch-draft-pool)
+      (build-multibranch-tree-v! := jacobi-build-multibranch-tree-v!)
+      (create-pb-session := create-post-bandwidth-wave-session)
+      (pb-seed-tokens! := pb-session-seed-tokens!)
+      (pb-attach-grammar! := pb-session-attach-grammar!)
+      (pb-step! := pb-session-step!)
+      (pb-flush! := pb-session-flush!)
+      (pb-stats := pb-session-stats)))
 
 (def (EnableDecodeJacobiLookahead (inherited :~ object?))
   (.o (:: self inherited)

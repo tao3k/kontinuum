@@ -40,6 +40,7 @@
   create-jacobi-metal-driver
   jacobi-metal-driver-reset!
   jacobi-metal-seed-tokens!
+  jacobi-metal-observe-external-tokens!
   jacobi-metal-draft-v!
   jacobi-metal-exec-wave!
   jacobi-metal-driver-stats
@@ -144,7 +145,8 @@
    (waves-run        : :fixnum)
    (tokens-committed : :fixnum)
    (j-slots-total    : :fixnum)
-   (confined-drops   : :fixnum))
+   (confined-drops   : :fixnum)
+   (last-wave-ncmp?  : :boolean))
   transparent: #t
   final: #t)
 
@@ -171,7 +173,7 @@
       cbuf (make-u32vector 1 0) (make-u32vector 4 0)
       (make-s32vector 16 0) (make-s32vector 16 -1) (make-s32vector 16 0)
       (make-s32vector 8 -1) 0 -1
-      baseline-us 0 0 0 0)))
+      baseline-us 0 0 0 0 #f)))
 
 (def (jacobi-metal-driver-reset! (drv : jacobi-metal-driver)
                                  (init-budget : :fixnum := 3)) => :void
@@ -184,7 +186,8 @@
     (set! d.waves-run 0)
     (set! d.tokens-committed 0)
     (set! d.j-slots-total 0)
-    (set! d.confined-drops 0))
+    (set! d.confined-drops 0)
+    (set! d.last-wave-ncmp? #f))
   (void))
 
 ;; Index exact 2-token context bigrams -> up-to-4-token continuations from a
@@ -225,6 +228,38 @@
           (s32vector-set! d.hist-ring k (s32vector-ref vec (fx+ off k))))
         (set! d.hist-len keep))
       ins)))
+
+;; Synchronize driver history, bigram pool, ROI canary state, and LM-head seeds
+;; after an external step (`R1` forced stride, `MoECertifiedSparseDriver`, or `CEGAR`).
+(def (jacobi-metal-observe-external-tokens! (drv : jacobi-metal-driver)
+                                            (root-tok : :fixnum)
+                                            (emitted : :s32vector)
+                                            (n-emit : :fixnum)
+                                            (wave-us : :flonum)) => :void
+  (using (d drv :- jacobi-metal-driver)
+    (when (fx> n-emit 0)
+      (when (fx= d.hist-len 0) (%push-hist-and-harvest! d root-tok))
+      (set! d.prev-tok (if (fx>= n-emit 2)
+                         (s32vector-ref emitted (fx- n-emit 2))
+                         root-tok))
+      (do ((i 0 (fx+ i 1))) ((fx>= i n-emit))
+        (%push-hist-and-harvest! d (s32vector-ref emitted i)))
+      (when (fx= n-emit 1)
+        (set! d.base-b1-us (fl+ (fl* 0.75 d.base-b1-us) (fl* 0.25 (flmax 1.0 wave-us)))))
+      (jacobi-observe-wave-outcome! d.planner n-emit (flmax 1.0 wave-us) d.base-b1-us '#s32() 0 -1)
+      (let ((slot (jacobi-lookahead-planner-sub-ms-slot-opt d.planner)))
+        (when (and slot (SubMsDraftSlotIface? slot))
+          (SubMsDraftSlotIface-observe-commit! slot emitted n-emit)))
+      (when d.pruner-opt
+        (exact-lmhead-pruner-update-seeds!
+          d.pruner-opt
+          (let lp ((i 0) (acc '()))
+            (if (fx>= i n-emit) (reverse acc)
+              (lp (fx+ i 1) (cons (s32vector-ref emitted i) acc))))))
+      (set! d.last-wave-ncmp? #f)
+      (set! d.waves-run (fx+ d.waves-run 1))
+      (set! d.tokens-committed (fx+ d.tokens-committed n-emit))))
+  (void))
 
 (def (%push-hist-and-harvest! (d : jacobi-metal-driver) (tok : :fixnum)) => :void
   (let* ((pool (jacobi-lookahead-planner-pool d.planner))
@@ -466,6 +501,7 @@
                           (let lp ((i 0) (acc '()))
                             (if (fx>= i n-acc) (reverse acc)
                               (lp (fx+ i 1) (cons (s32vector-ref out-accepted i) acc))))))
+                      (set! d.last-wave-ncmp? (and ncmp? #t))
                       (set! d.waves-run (fx+ d.waves-run 1))
                       (set! d.tokens-committed (fx+ d.tokens-committed n-acc))
                       (set! d.j-slots-total (fx+ d.j-slots-total eff-jn))
