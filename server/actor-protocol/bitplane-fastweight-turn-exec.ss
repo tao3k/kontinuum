@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: :tao3k/kontinuum/server/actor-protocol/bitplane-fastweight-turn-exec
-;;; Feature:   NativeActorServingSupervisorProtocol
+;;; Feature:   ActorServingSupervisorProtocol
 ;;;
 ;;; Progressive bit-plane decoding, MoE interval pruning, online symbolic
 ;;; fast-weight distillation helpers, and typed supervisor/request records.
@@ -14,7 +14,6 @@
         :std/interface
         :std/sync/atomic
         :std/sync/completion
-        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
         :std/sync/threads
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/lease/objects
@@ -66,26 +65,24 @@
       wave-f-actor-refinement-fail)))
 
 (defstruct wave-f-kernel-supervisor
-  ((peer                 : :t)       ;; LocalActor Peer
-   (thread               : :t)
-   (fw-store-iface       : :t)       ;; SymbolicFastWeightStoreIface
-   (fw-store-raw         : live-symbolic-fastweight-store)
-   (moe-pruner-iface     : :t)       ;; MoEIntervalPrunerIface
-   (lease-ledger-iface   : :t)       ;; LeaseLedgerIface
-   (lease-ledger-raw     : resource-lease-ledger)
-   (backbone             : epistemic-execution-backbone)
-   (cont-registry        : :t)       ;; parked-continuation-registry (44-bit QSBR)
-   (mcone-sup            : mcone-hole-supervisor)
-   (owns-mcone-sup?      : :boolean)
-   (dred-epoch-box       : :t)       ;; atomic-fxbox
-   (inv-cone-box         : :t)       ;; atomic-fxbox
-   (active-coalescers-mu : :t)
-   (active-coalescers-b  : :t)       ;; box of list of lsb-plane-coalescer
-   (obs-mu               : :t)
-   (obs-box              : :t)       ;; box of list of #(regime prompt output)
-   (turns-box            : :t)       ;; atomic-fxbox
-   (closed-box           : :t)       ;; atomic-fxbox (0=open, 1=closed)
-   (dispatch-pool        : :t))      ;; persistent native-actor-dispatch-pool
+  ((peer                   : :t)       ;; LocalActor Peer
+   (thread                 : :t)
+   (fw-store-iface         : :t)       ;; SymbolicFastWeightStoreIface
+   (fw-store-raw           : live-symbolic-fastweight-store)
+   (moe-pruner-iface       : :t)       ;; MoEIntervalPrunerIface
+   (lease-ledger-iface     : :t)       ;; LeaseLedgerIface
+   (lease-ledger-raw       : resource-lease-ledger)
+   (backbone               : epistemic-execution-backbone)
+   (cont-registry          : :t)       ;; parked-continuation-registry (44-bit QSBR)
+   (mcone-sup              : mcone-hole-supervisor)
+   (owns-mcone-sup?        : :boolean)
+   (dred-epoch-slot        : :fixnum)  ;; inline atomic fixnum
+   (inv-cone-slot          : :fixnum)  ;; inline atomic fixnum bitmask
+   (active-coalescers-slot : :t)       ;; inline atomic immutable list of lsb-plane-coalescer
+   (obs-slot               : :t)       ;; inline atomic bounded <=16 list of #(regime prompt output)
+   (turns-slot             : :fixnum)  ;; inline atomic fixnum
+   (closed-slot            : :fixnum)  ;; inline atomic fixnum (0=open, 1=closed)
+   (dispatch-pool          : :t))      ;; persistent native-actor-dispatch-pool
   final: #t)
 
 (defstruct wave-f-turn-request
@@ -110,25 +107,27 @@
   final: #t)
 
 (def (wave-f-kernel-supervisor-closed? (sup : wave-f-kernel-supervisor)) => :boolean
-  (fx= (atomic-fxbox-ref (wave-f-kernel-supervisor-closed-box sup) (memory-order acquire)) 1))
+  (fx= (:- (struct-atomic-ref wave-f-kernel-supervisor sup closed-slot acquire) :fixnum) 1))
 
 (def (%register-lsb-coalescer! (sup : wave-f-kernel-supervisor)
                                (c : lsb-plane-coalescer)) => :void
-  (using (sp sup :- wave-f-kernel-supervisor)
-    (with-owned-mutex-wait sp.active-coalescers-mu
-      (set-box! sp.active-coalescers-b (cons c (unbox sp.active-coalescers-b)))))
+  (let cas ()
+    (let ((cur (:- (struct-atomic-ref wave-f-kernel-supervisor sup active-coalescers-slot acquire) :list)))
+      (unless (eq? (struct-atomic-cas! wave-f-kernel-supervisor sup active-coalescers-slot cur (cons c cur) acquire-release) cur)
+        (cas))))
   (void))
 
 (def (%unregister-lsb-coalescer! (sup : wave-f-kernel-supervisor)
                                  (c : lsb-plane-coalescer)) => :void
-  (using (sp sup :- wave-f-kernel-supervisor)
-    (with-owned-mutex-wait sp.active-coalescers-mu
-      (set-box! sp.active-coalescers-b
-                (let lp ((xs (unbox sp.active-coalescers-b)) (acc '()))
+  (let cas ()
+    (let* ((cur (:- (struct-atomic-ref wave-f-kernel-supervisor sup active-coalescers-slot acquire) :list))
+           (nxt (let lp ((xs cur) (acc '()))
                   (cond
                     ((null? xs) (reverse acc))
                     ((eq? (car xs) c) (lp (cdr xs) acc))
-                    (else (lp (cdr xs) (cons (car xs) acc))))))))
+                    (else (lp (cdr xs) (cons (car xs) acc)))))))
+      (unless (eq? (struct-atomic-cas! wave-f-kernel-supervisor sup active-coalescers-slot cur nxt acquire-release) cur)
+        (cas))))
   (void))
 
 (def (%prompt-hash-fx (s : :string)) => :fixnum
@@ -182,23 +181,27 @@
                                        (proposer-id : :fixnum)
                                        (endorser-id : :fixnum))
   (using (sp sup :- wave-f-kernel-supervisor)
-    (let ((prior #f))
-      (with-owned-mutex-wait sp.obs-mu
-        (let ((cur (unbox sp.obs-box)))
-          (let lp ((xs cur))
-            (when (pair? xs)
-              (let ((v (:- (car xs) :vector)))
-                (if (and (eq? (vector-ref v 0) regime-sym)
-                         (not (string=? (:- (vector-ref v 1) :string) prompt-str)))
-                  (set! prior v)
-                  (lp (cdr xs))))))
-          (set-box! sp.obs-box
-                    (%take-n (cons (vector regime-sym prompt-str output-str) cur) 16))))
+    (let* ((entry (vector regime-sym prompt-str output-str))
+           (prior
+             (let cas ()
+               (let* ((cur (:- (struct-atomic-ref wave-f-kernel-supervisor sp obs-slot acquire) :list))
+                      (hit (let lp ((xs cur))
+                             (if (null? xs)
+                               #f
+                               (let ((v (:- (car xs) :vector)))
+                                 (if (and (eq? (vector-ref v 0) regime-sym)
+                                          (not (string=? (:- (vector-ref v 1) :string) prompt-str)))
+                                   v
+                                   (lp (cdr xs)))))))
+                      (nxt (%take-n (cons entry cur) 16)))
+                 (if (eq? (struct-atomic-cas! wave-f-kernel-supervisor sp obs-slot cur nxt acquire-release) cur)
+                   hit
+                   (cas))))))
       (if (not prior)
         (cons #f 'buffered-first-observation)
         (let* ((p1 (:- (vector-ref prior 1) :string))
                (o1 (:- (vector-ref prior 2) :string))
-               (ep (atomic-fxbox-ref sp.dred-epoch-box (memory-order acquire)))
+               (ep (:- (struct-atomic-ref wave-f-kernel-supervisor sp dred-epoch-slot acquire) :fixnum))
                (rid (string-append "fw-" (symbol->string regime-sym) "-"
                                    (number->string (%prompt-hash-fx prompt-str))))
                (cand (anti-unify-prompt-pair
@@ -279,13 +282,16 @@
                                  (treq : wave-f-turn-request)) => wave-f-turn-receipt
   (using ((sp sup :- wave-f-kernel-supervisor)
           (tr treq :- wave-f-turn-request))
-    (atomic-fxbox-fetch-add! sp.turns-box 1 (memory-order relaxed))
+    (let cas ()
+      (let ((cur (:- (struct-atomic-ref wave-f-kernel-supervisor sp turns-slot relaxed) :fixnum)))
+        (unless (fx= (:- (struct-atomic-cas! wave-f-kernel-supervisor sp turns-slot cur (fx+ cur 1) relaxed) :fixnum) cur)
+          (cas))))
     (let* ((trace-rec (make-wave-f-trace-recorder-empty))
            (mcde      (fastweight-store-mcde sp.fw-store-raw))
            (total-l   (mcde-total-layers mcde))
            (min-rec   (mcde-min-rec-layer mcde))
-           (cur-ep    (atomic-fxbox-ref sp.dred-epoch-box (memory-order acquire)))
-           (inv-cone  (atomic-fxbox-ref sp.inv-cone-box (memory-order acquire)))
+           (cur-ep    (:- (struct-atomic-ref wave-f-kernel-supervisor sp dred-epoch-slot acquire) :fixnum))
+           (inv-cone  (:- (struct-atomic-ref wave-f-kernel-supervisor sp inv-cone-slot acquire) :fixnum))
            (em        (:- tr.emitter SpanEmitterIface))
            (dec       (:- tr.bitplane-decoder ProgressiveBitPlaneIface))
            (pruner    (:- sp.moe-pruner-iface MoEIntervalPrunerIface))

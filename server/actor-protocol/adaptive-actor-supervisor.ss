@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: Server.ActorProtocol
-;;; Feature:   NativeActorZeroAllocProtocol
+;;; Feature:   ActorZeroAllocProtocol
 ;;;
 ;;; Native Gerbil-SMP Zero-Allocation Supervised `:std/actor` Pool Runtime
 ;;; (`REQ-ASAP-2..5`, `REQ-NAZAP-1..4`):
@@ -25,6 +25,7 @@
         :gerbil/runtime/util
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/std/telemetry/objects
+        :tao3k/kontinuum/server/actor-protocol/actor-dispatch-pool
         :tao3k/kontinuum/server/actor-protocol/adaptive-actor-plan
         :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types)
 
@@ -220,8 +221,8 @@
                            'recorded)
                          (tail: (fx-actor-rpc peer msg proto timeo)
                            (%shard-reduce-step! sup sh 1)
-                           (actor-call (:- peer Peer) msg (:- proto :string)
-                                       timeout: (if (real? timeo) timeo 10.0))))
+                           (native-actor-direct-call (:- peer Peer) msg (:- proto :string)
+                                                     timeout: (if (real? timeo) timeo 10.0))))
                         (let serve ()
                           (<- protocol: proto:/kontinuum-adaptive-actor-pool
                               ((? actor-pool-msg? m)
@@ -413,7 +414,7 @@
                (peer (and sh (struct-atomic-ref adaptive-actor-shard sh peer-slot acquire))))
           (when (LocalActor? peer)
             (with-catch void
-              (lambda () (actor-call peer 'stop proto:/kontinuum-adaptive-actor-pool timeout: 2.0))))))
+              (lambda () (native-actor-direct-call peer 'stop proto:/kontinuum-adaptive-actor-pool timeout: 2.0))))))
       #t)
     #f))
 
@@ -516,7 +517,7 @@
                                       ex))
             (lambda ()
               (%unwrap-ok-reply
-                (actor-call peer m proto:/kontinuum-adaptive-actor-pool timeout: timeo)))))))))
+                (native-actor-direct-call peer m proto:/kontinuum-adaptive-actor-pool timeout: timeo)))))))))
 
 (def (adaptive-actor-dispatch-call! (sup : adaptive-actor-supervisor)
                                     (thunk : :procedure)
@@ -550,7 +551,7 @@
                                       (adaptive-actor-shard-epoch sh)
                                       'shard-peer-unavailable)
               m sup))
-          (let ((compl (actor-call-async peer m proto:/kontinuum-adaptive-actor-pool timeout: timeo)))
+          (let ((compl (native-actor-direct-call-async peer m proto:/kontinuum-adaptive-actor-pool timeout: timeo)))
             (make-adaptive-actor-future compl #f m sup)))))))
 
 (def (adaptive-actor-future-ready? (fut : adaptive-actor-future)) => :boolean

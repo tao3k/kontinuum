@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: `:tao3k/kontinuum/runtime/emmu-kv/offheap-tcp-wire`
-;;; Feature:   NativeActorOffheapLanePipelineProtocol
+;;; Feature:   ActorOffheapLanePipelineProtocol
 ;;;
 ;;; Pure-Scheme wire framing, OpenSSL 3 Encrypt-then-MAC AEAD/HMAC/IV helpers,
 ;;; IPv4 address parsing, exact stream I/O loops, and SHM ring validation

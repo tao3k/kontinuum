@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: server/actor-protocol
-;;; Feature:   NativeActorDataPlaneLifecycleProtocol
+;;; Feature:   ActorDataPlaneLifecycleProtocol
 ;;;
 ;;; Zero-Mutex Zero-Condvar Lock-Free Inline-Atomic Treiber KV-Slab Staging &
 ;;; Disconnect Purge (`server/actor-protocol/pd-slab-stage.ss`, companion to
@@ -15,8 +15,8 @@
 ;;;   - Sealed `%pd-slab-entry` with single-CAS Treiber `slabs-slot` push-vs-steal
 ;;;     and native 4-state `:std/sync/completion` `%completion-wait-deadline!`.
 ;;;   - Single 128B-isolated inline `struct-atomic-*` `%pd-slab-telemetry` record.
-;;; Grounded in `dev/proofs/lean/NativeActorDataPlaneLifecycleProtocolSafety.lean`
-;;; and `dev/proofs/quint/native_actor_data_plane_lifecycle_spec.qnt` (`REQ-NADPLP-2`).
+;;; Grounded in `dev/proofs/lean/ActorDataPlaneLifecycleProtocolSafety.lean`
+;;; and `dev/proofs/quint/actor_data_plane_lifecycle_spec.qnt` (`REQ-NADPLP-2`).
 
 (import :std/sync/atomic
         :std/sync/completion

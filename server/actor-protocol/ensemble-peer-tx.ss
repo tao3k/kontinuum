@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: server/actor-protocol
-;;; Feature:   NativeActorTransportStageProtocol
+;;; Feature:   ActorTransportStageProtocol
 ;;;
 ;;; Per-Peer Native `:std/actor` Lock-Free TX Coalescing Writer Actor
 ;;; (`server/actor-protocol/ensemble-peer-tx.ss`).
@@ -21,8 +21,8 @@
 ;;;     flush queue semantics across concurrent double closes.
 ;;;   - 512 KiB actor-private reusable `tx-scratch` coalescing burst writes and
 ;;;     pooled TX slab auto-recycling on write completion / abort / EOF drain.
-;;; Grounded in `dev/proofs/lean/NativeActorTransportStageProtocolSafety.lean`
-;;; and `dev/proofs/quint/native_actor_transport_stage_spec.qnt` (`REQ-NATSP-3`, `REQ-NATSP-4`).
+;;; Grounded in `dev/proofs/lean/ActorTransportStageProtocolSafety.lean`
+;;; and `dev/proofs/quint/actor_transport_stage_spec.qnt` (`REQ-NATSP-3`, `REQ-NATSP-4`).
 
 (import :gerbil/runtime/thread
         :std/actor

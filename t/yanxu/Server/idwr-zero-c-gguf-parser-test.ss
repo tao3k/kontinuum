@@ -21,7 +21,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
-        :tao3k/kontinuum/server/idwr-mesh/native-sidecar-capabilities
+        :tao3k/kontinuum/server/idwr-mesh/sidecar-capabilities
         :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
         :tao3k/kontinuum/server/idwr-mesh/spectral-basis

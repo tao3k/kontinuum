@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: :tao3k/kontinuum/server/actor-protocol/span-serving-actor
-;;; Feature:   NativeActorServingSupervisorProtocol
+;;; Feature:   ActorServingSupervisorProtocol
 ;;;
 ;;; Native `:std/actor` (`spawn-actor` + eager `actor-local-state`) supervisor
 ;;; facade for the entropy-driven span-first continuation serving kernel.
@@ -21,6 +21,7 @@
         :tao3k/kontinuum/server/continuation-plane/serving-effects
         :tao3k/kontinuum/server/epistemic-plane/epistemic-execution-backbone
         :tao3k/kontinuum/server/epistemic-plane/serving-regime-mop
+        :tao3k/kontinuum/server/actor-protocol/actor-dispatch-pool
         :tao3k/kontinuum/server/actor-protocol/adaptive-actor-supervisor
         :tao3k/kontinuum/server/actor-protocol/span-serving-turn-exec)
 
@@ -165,7 +166,7 @@
 (def (span-kernel-call (sup : span-kernel-supervisor) msg timeout: (timeo : :real := 30.0))
   (let ((peer (span-kernel-supervisor-peer sup)))
     (unless peer (error "span-kernel-supervisor peer not initialized"))
-    (actor-call (:- peer Peer) msg proto:/kontinuum-span-kernel timeout: timeo)))
+    (native-actor-direct-call (:- peer Peer) msg proto:/kontinuum-span-kernel timeout: timeo)))
 
 (def (stop-span-kernel-supervisor! (sup : span-kernel-supervisor)) => :boolean
   (if (fx= (atomic-fxbox-swap! (span-kernel-supervisor-closed-b sup) 1 (memory-order acquire-release)) 0)

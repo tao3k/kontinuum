@@ -1,0 +1,121 @@
+#+TITLE: Native Actor Transport Wire DirectReplyPeer & Zero-Raw-Spawn Convergence Architecture
+#+OPTIONS: toc:3 num:t
+
+- Namespace: Docs.Designs.Server.ActorTransportWireDirectReply
+- Feature: ActorTransportWireDirectReplyProtocol
+- Requirements: =REQ-NATWDRP-1= .. =REQ-NATWDRP-6=
+- Formal Proofs:
+  - Lean 4 (Unbounded Universal on =tao3k/lean-poo= =v4.34.0=): [[file:../../dev/proofs/lean/ActorTransportWireDirectReplyProtocolSafety.lean][ActorTransportWireDirectReplyProtocolSafety.lean]]
+  - Quint (Bounded Fine-Grained Multi-Actor Interleaving): [[file:../../dev/proofs/quint/actor_transport_wire_direct_reply_spec.qnt][actor_transport_wire_direct_reply_spec.qnt]]
+  - SysML v2 Structural Contract: [[file:../../dev/sysml/compiler/structural-context/actor-transport-wire-direct-reply-protocol.sysml][actor-transport-wire-direct-reply-protocol.sysml]]
+
+* 1. Problem Statement & Remaining Gaps in =server/actor-protocol/=
+
+After converging single-hop request dispatch (=cluster-router=, =engine-actor=,
+and 7 companion Actors) and all 4 serving supervisors + federated gossip onto
+Gerbil-SMP's native =:std/actor= primitives, an exhaustive audit across all
+68+ modules of =server/actor-protocol/= surfaced the final 8 raw =spawn= /
+=spawn/name= sites:
+
+1. =server/actor-protocol/ensemble-host.ss= (=716L=):
+   - Detached =spawn/name= (=kont-peer-down=) for disconnect hooks lacked
+     Drain-Before-Stop ordering with =ensemble-host-close!= and allowed
+     unbounded thread storms under peer disconnect waves.
+   - Inbound RX lanes (=kont-wire-rx= / =kont-kv-rx=) still spawned with raw
+     =spawn/name= instead of native =(spawn-actor thunk '() name #f)= + eager
+     =(actor-local-state)= (asymmetric with =ensemble-peer-tx.ss=).
+   - Parallel data-lane dial (=ensemble-host-connect-data!=) used raw
+     =spawn/name= + =map thread-join!=, leaking sibling dial threads and open
+     data =Network= sockets when any single lane failed.
+   - =ensemble-host-send!= only recognized =Handle= and =LocalActor= as
+     =Envelope.source=, silently dropping =DirectReplyPeer= replies over
+     remote mTLS =Handle= wire links.
+2. =server/actor-protocol/cluster-race-quorum-dispatch.ss=:
+   - Remote =Handle= tree-race shards (=kont-dist-race=), CALM =k-of-n= quorum
+     RPCs (=kont-calm-req=), and fallback remote cancellations (=kont-dist-cancel=)
+     still spawned one ephemeral thread per remote shard because =ensemble-host=
+     did not bridge =DirectReplyPeer= across the wire.
+3. =server/actor-protocol/idwr-triplane-tx.ss= &
+   =server/actor-protocol/idwr-nested-triplane.ss=:
+   - =%parallel-verify-all= and =%parallel-run-verifiers= used bare =(spawn ...)=
+     + =map thread-join!= without structured cancellation or hardware-bounded
+     worker cardinality.
+
+* 2. Architecture & Native Gerbil-SMP Convergence Design
+
+** 2.1 Remote =Handle= Wire =DirectReplyPeer= Protocol (=REQ-NATWDRP-2=)
+
+=ensemble-host-send!= and the new tracked helper
+=ensemble-host-send-direct-tracked!= accept =(DirectReplyPeer? env.source)=
+when =env.options= carries a =ReplyOption= (=continue:=):
+
+1. Allocate a monotonic =__reply/<seq>= key, register
+   =#(dp dh.host req-seqno env.protocol dh claimed ch)= in =h.reply-waiters=,
+   increment =waiter-live=, enqueue =rname= onto =ch.waiter-q=, and atomically
+   verify =peer-channel-closed?= before transmitting the rewritten wire
+   =Envelope= (=source: (Handle h.did rname)=).
+2. On normal wire reply, =dispatch-inbound-envelope!= (in =ensemble-peer-rx.ss=)
+   atomically swaps =claimed: 0 -> 1= (=acquire-release=), deletes =rname=,
+   decrements =waiter-live=, verifies =(##eqv? env.continue dp.seqno)= and
+   protocol equality, and invokes =(dp.callback dp.target dp.seqno env.message)=
+   directly with zero intermediate threads.
+3. On peer disconnect, =deliver-disconnect-entry!= (in =ensemble-peer-tx.ss=)
+   competes on the exact same =claimed: 0 -> 1= CAS and invokes
+   =(dp.callback dp.target dp.seqno (list '__kont_peer_disconnected dead-did))=
+   for sub-millisecond crash failover.
+4. On caller timeout or early completion (e.g., =early-return? = #t= or
+   monotone =k-of-n= quorum), =ensemble-host-cancel-reply-waiter!= reclaims any
+   unclaimed waiter atomically (=claimed: 0 -> 1=), ensuring zero waiter-table
+   leaks.
+
+** 2.2 Symmetric Native =spawn-actor= RX Lane Extraction (=REQ-NATWDRP-3=)
+
+=server/actor-protocol/ensemble-peer-rx.ss= (=<= 220L=) mirrors
+=ensemble-peer-tx.ss=, owning =dispatch-inbound-envelope!=,
+=dispatch-inbound-fast-rpc!=, and =spawn-channel-rx-actor!= using native
+=(spawn-actor thunk '() tname #f)= + eager =(actor-local-state)=. This shrinks
+=server/actor-protocol/ensemble-host.ss= cleanly below =650L= while preserving
+100% of public exports and ABI.
+
+** 2.3 Drain-Before-Stop Disconnect-Hook Dispatch Pool (=REQ-NATWDRP-4=)
+
+=NativeTransportDisconnectPolicy.= derives the disconnect-pool worker count
+from live hardware telemetry (=probe-adaptive-actor-hardware= bounded by
+=(##current-vm-processor-count)=, antitone in memory pressure, collapsing to
+=1= under critical pressure). The pool is initialized lazily when a disconnect
+hook is installed and shut down via 4-step =native-actor-dispatch-pool-close!=
+inside =ensemble-host-close!= after flipping =closed-b: 0 -> 1=, guaranteeing
+zero post-close hook execution.
+
+** 2.4 Structured =:std/sync/nursery= Parallel Dial & Verifiers (=REQ-NATWDRP-5=)
+
+- =ensemble-host-connect-data!= runs parallel lane dials inside
+  =:std/sync/nursery= =with-nursery= + =nursery-spawn/name=. Each lane closes
+  its own data =Network= on dial error/cancellation, and an outer =with-catch=
+  closes every already-installed data channel and removes rolled-back networks
+  from =h.data-nets-box= before re-raising.
+- =idwr-triplane-tx.ss= and =idwr-nested-triplane.ss= replace bare =(spawn ...)=
+  loops with hardware-bounded =:std/sync/nursery= =parallel-map=.
+
+** 2.5 Zero-Thread Remote =Handle= Tree-Race, CALM Quorum & Cancel (=REQ-NATWDRP-6=)
+
+=cluster-race-quorum-dispatch.ss= dispatches remote =Handle= shards on
+=ensemble-actor-host= via =ensemble-host-send-direct-tracked!= with
+=unwind-protect= waiter cancellation, sends non-blocking fire-and-forget
+cancellations via =ensemble-host-send-if-connected!= (=source: (Handle did "__anon")=),
+and routes non-=ensemble-actor-host= mock =ActorHost= peers through a lazy
+persistent =native-actor-dispatch-pool= — achieving =0= raw =spawn= / =spawn/name=
+calls across 100% of =server/actor-protocol/=.
+
+* 3. Strict Formal Verification Division
+
+- *Lean 4 (=tao3k/lean-poo= =v4.34.0=)*: Unbounded universal proofs — 4-tier C3
+  precedence, typed =RecordDescription= cold-slot framing, arbitrary-length
+  hot-slot =Patch=/=Obligation= framing, =SharedCellRefinement=,
+  =ComponentPublication=, unbounded wire =DirectReplyPeer= exact-once claim
+  conservation, unbounded =K=-lane nursery rollback zero-leak conservation, and
+  unbounded hardware-adaptive disconnect-pool bounds & pressure antitonicity.
+- *Quint*: Bounded fine-grained multi-Actor interleavings — 3-way RX reply vs.
+  disconnect wakeup vs. timeout cancel CAS race, disconnect-hook
+  Drain-Before-Stop race with =ensemble-host-close!=, and =K=3= nursery sibling
+  failure/cancellation rollback race. Zero duplicated obligations with Lean 4.

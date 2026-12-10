@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: server/actor-protocol
-;;; Feature:   NativeActorDataPlaneLifecycleProtocol
+;;; Feature:   ActorDataPlaneLifecycleProtocol
 ;;;
 ;;; Pipelined Chunk-Overlap Disaggregated Prefill/Decode `Delta-KV` Stream Lane
 ;;; (`server/actor-protocol/pd-delta-stream.ss`, `REQ-NADPLP-1`, `REQ-NADPLP-6`).

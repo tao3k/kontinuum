@@ -6,4 +6,4 @@
 
 (def module-name 'actor-protocol)
 (def module-runtime-plane 'true-smp)
-(def library-roots '("serve-ensemble" "cluster-router" "epistemic-mmu" "branch-steal-mesh" "silicon-concurrency" "adaptive-actor-plan" "adaptive-actor-supervisor" "span-serving-actor" "mcone-hole-actor" "bitplane-fastweight-actor" "live-serving-convergence-actor"))
+(def library-roots '("serve-ensemble" "cluster-router" "epistemic-mmu" "branch-steal-mesh" "silicon-concurrency" "adaptive-actor-plan" "adaptive-actor-supervisor" "span-serving-actor" "mcone-hole-actor" "bitplane-fastweight-actor" "serving-convergence-actor"))

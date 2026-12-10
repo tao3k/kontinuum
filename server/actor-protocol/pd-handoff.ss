@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: server/actor-protocol
-;;; Feature:   NativeActorDataPlaneLifecycleProtocol
+;;; Feature:   ActorDataPlaneLifecycleProtocol
 ;;;
 ;;; Disaggregated Prefill/Decode (`PrefillActor -> DecodeActor`) `Delta-KV`
 ;;; Handoff, 4D `Stock` Credit Backpressure & `TimeoutHomeTakeover` Disconnect

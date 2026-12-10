@@ -22,10 +22,10 @@
         :tao3k/kontinuum/server/epistemic-plane/serving-regime-mop
         :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop
         :tao3k/kontinuum/server/epistemic-plane/symbolic-fastweight-store
-        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-bridge
-        :tao3k/kontinuum/server/scheduler-plane/live-substrate-wave-actuator
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
+        :tao3k/kontinuum/server/scheduler-plane/substrate-wave-actuator
         :tao3k/kontinuum/server/actor-protocol/bitplane-fastweight-actor
-        :tao3k/kontinuum/server/actor-protocol/live-serving-convergence-actor
+        :tao3k/kontinuum/server/actor-protocol/serving-convergence-actor
         :tao3k/kontinuum/server/http-plane/epistemic-wire-codec
         :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
         :tao3k/kontinuum/server/http-plane/turn-span-compiler)

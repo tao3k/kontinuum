@@ -1,0 +1,43 @@
+#+TITLE: Native Actor Off-Heap Lane & Serving-Plane Pipeline Protocol
+#+OPTIONS: toc:2 num:t
+
+- Namespace: Docs.Designs.Runtime.OffheapActorPipeline
+- Feature: ActorOffheapLanePipelineProtocol
+
+* 1. Problem Statement & Repo-Wide Zero-Condvar Closure
+
+After eliminating condition variables across all 66 files of =server/actor-protocol/=, all 16 files of =runtime/concurrency/=, and all 9 serving planes of =server/=, a repository-wide audit across =server/=, =runtime/=, =kernel/=, and =std/= pinpointed the *final* production file still using condition variables:
+
+- =runtime/emmu-kv/offheap-tcp-lane.ss= (=761L=):
+  1. Server RX path locked =s.rx-mu= on every sealed slab to call =(condition-variable-broadcast! s.rx-cv)=, while =tcp-server-wait-recv!= slept inside =(%cv-wait-relock! mu s.rx-cv ...)= in 50ms polling chunks.
+  2. Client TX path locked =c.fl-mu= twice per batch (admit + exit) and slept inside =(%cv-wait-relock! mu c.fl-cv ...)= during =tcp-client-flush!= and =close-tcp-data-client!=.
+  3. Worse, =tcp-client-send-batch!= spawned fresh ephemeral threads via =(spawn ...)= and =thread-join!= on *every* batch while acquiring per-lane =c.lane-mus= mutexes on every slab write.
+- Serving-plane supervised =:std/actor= loops (=server/scheduler-plane/dual-slot-pipeline.ss=, =server/scheduler-plane/pareto-kdt-governor.ss=, =server/kv-tiering-plane/moe-strata-cache.ss=, =server/speculative-plane/self-spec.ss=) still spawned plain threads via =spawn/name= instead of Gerbil-SMP's native =spawn-actor= with eager =(actor-local-state)=, and =dual-slot-run-overlapped-waves!= allocated 3 fresh =Completion= structs per step instead of reusing cached =ActorState-direct-compl= via =actor-call= and a zero-thread static =DirectReplyPeer= 2-way pair gather barrier.
+
+* 2. Architecture & Native Gerbil-SMP Squeezing Design
+
+** 2.1 Modularized Zero-Condvar Striped Off-Heap TCP Transport (=offheap-tcp-wire.ss= + =offheap-tcp-lane.ss=)
+
+1. *Clean Modularization (=<= 650L= per file)*:
+   - =runtime/emmu-kv/offheap-tcp-wire.ss=: wire protocol constants, OpenSSL 3 Encrypt-then-MAC AEAD/HMAC/IV helpers, IPv4 parsing, exact socket read/write, SHM ring validation, and shared lock-free =Completion= broadcast wake helpers.
+   - =runtime/emmu-kv/offheap-tcp-lane.ss=: =tcp-data-server=, =tcp-data-client=, persistent native =spawn-actor= RX & TX lane Actors, lock-free packed admission & zero-condvar =Completion= gates, and =OffheapTcpLaneEngine.= CLOS-MOP prototype.
+2. *Zero-Condvar Multi-Waiter Server RX Progress Gate*:
+   - Replaces =s.rx-mu= / =s.rx-cv= with a 128B cache-line-isolated inline MOP atomic =rx-wake-slot= (holding =#f= or a shared =Completion=) and =closed-state= on =final: #t= =tcp-data-server=.
+   - Sealing a slab updates counters atomically and reads =rx-wake-slot= (=acquire=); when =#f= (busy fast-skip), zero mutexes and zero =Completion= posts occur. When armed, =struct-atomic-swap!= clears =rx-wake-slot= and broadcasts via =(completion-try-post! comp #t)=.
+   - =tcp-server-wait-recv!= installs or joins a shared =Completion=, performs a Dekker re-check of =recv-slabs= and =closed-state=, and waits outside any lock via =(%completion-wait-deadline! comp dl-fl 'timeout)=.
+3. *Lock-Free Packed Admission + Persistent =spawn-actor= Striped TX Lane Actors + Drain-Before-Stop*:
+   - Packs =(closed-bit << 30) | in-flight= into one 128B-isolated inline atomic slot =admission-state= on =tcp-data-client= (zero =fl-mu=, zero =fl-cv=).
+   - Each client lane owns one persistent native =spawn-actor= TX lane Actor with exclusive ownership of =(sock, seq)=, eliminating both per-batch =spawn=/=thread-join!= storms and per-write =lane-mus= contention.
+   - =tcp-client-send-batch!= fans out work structs to persistent lane Actors via =thread-send-fast!= coordinated by a single-=Completion= inline-atomic countdown =tx-batch-barrier=.
+   - =close-tcp-data-client!= enforces a 4-step *Drain-Before-Stop* protocol: (1) atomically set =closed-bit=, (2) broadcast-wake =fl-wake-slot= and close sockets to unblock any active write, (3) wait via =fl-wake-slot= until =in-flight == 0= while persistent lane Actors stay alive, and (4) only after drain completes, dispatch ='stop= via =thread-send-fast!= and join all lane Actors.
+
+** 2.2 Native =:std/actor= Serving-Plane Squeezing
+
+- =server/scheduler-plane/dual-slot-pipeline.ss=: upgrades Lane-A (GPU) and Lane-B (CPU Prep/Retire) to =spawn-actor= + eager =(actor-local-state)=; switches sequential =prep-slot 0= and =retire-slot= to cached-=Completion= =actor-call= (zero per-step =Completion= allocation); switches overlapped =(gpu-exec s, prep-slot next)= to a zero-thread static =DirectReplyPeer= 2-way pair gather barrier (=ds-pair-gather=, 128B inline atomic countdown + ONE =Completion= + =thread-send-fast!=).
+- =server/scheduler-plane/pareto-kdt-governor.ss=, =server/kv-tiering-plane/moe-strata-cache.ss=, and =server/speculative-plane/self-spec.ss=: upgrade supervised Actors to native =spawn-actor= + eager =(actor-local-state)=; =moe-lookahead-prefetch-notify!= uses cached =(actor-local-peer)= and direct =thread-send-fast!= for =LocalActor= peers.
+
+* 3. Formal Verification Anchors (Strict Lean 4 vs. Quint Division)
+
+- *Gate 1 — Lean 4 Unbounded Universal Proofs on =tao3k/lean-poo= (=v4.34.0=)*: [[file:../../dev/proofs/lean/ActorOffheapLanePipelineProtocolSafety.lean][ActorOffheapLanePipelineProtocolSafety.lean]] — 4-tier C3 precedence, typed =RecordDescription= cold-slot framing (=repoProductionCondvarBudget = 0=), arbitrary-length hot-slot =Patch.frame= / =Obligation.stable=, =SharedCellRefinement=, =ComponentPublication=, packed admission bijection, unbounded Drain-Before-Stop conservation, RX busy fast-skip & zero-mutex invariant, and unbounded dual-slot =DirectReplyPeer= pair gather exact-once soundness.
+- *Gate 2 — Quint Bounded Fine-Grained Multi-Actor Interleaving*: [[file:../../dev/proofs/quint/actor_offheap_lane_pipeline_spec.qnt][actor_offheap_lane_pipeline_spec.qnt]] — bounded concurrent interleavings of batch callers, persistent TX lane Actors, closer, flush waiters, RX sealers/waiters, and adversarial duplicate/stale =DirectReplyPeer= storms (zero duplicated Lean obligations).
+- *Gate 3 — SysML v2 Structural Contract*: [[file:../../dev/sysml/compiler/structural-context/actor-offheap-lane-pipeline-protocol.sysml][actor-offheap-lane-pipeline-protocol.sysml]] (=REQ-NAOLP-1..6=).

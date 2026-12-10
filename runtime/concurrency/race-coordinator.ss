@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: runtime/concurrency
-;;; Feature:   NativeActorRaceQuorumStreamProtocol
+;;; Feature:   ActorRaceQuorumStreamProtocol
 ;;;
 ;;; Zero-Condvar Native Gerbil-SMP Monotonic Epoch-Fenced Race Cancellation,
 ;;; Lock-Free Inline-Atomic Streaming First-Winner Arbiter & Completion-Backed
@@ -11,8 +11,8 @@
 ;;; (`runtime/concurrency/race-coordinator.ss`).
 ;;;
 ;;; Implements `REQ-ANIP-3` and `REQ-NARQS-1..2`, grounded in:
-;;;   - `dev/proofs/lean/NativeActorRaceQuorumStreamProtocolSafety.lean` (lean-poo).
-;;;   - `dev/proofs/quint/native_actor_race_quorum_stream_spec.qnt`.
+;;;   - `dev/proofs/lean/ActorRaceQuorumStreamProtocolSafety.lean` (lean-poo).
+;;;   - `dev/proofs/quint/actor_race_quorum_stream_spec.qnt`.
 ;;;   - `dev/proofs/lean/StreamingRaceCalmSafety.lean` & `BiTemporalIncrementalLatticeAscent.lean`.
 ;;;   - Zero `make-condition-variable`, zero `%cv-wait-relock*`, zero `thread-sleep!`,
 ;;;     zero dependency on `server/` or `csrc/` FFI.

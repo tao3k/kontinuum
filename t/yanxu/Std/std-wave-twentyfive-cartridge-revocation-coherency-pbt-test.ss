@@ -24,7 +24,7 @@
         :tao3k/kontinuum/std/algorithms/epistemic-decision-collapse
         :tao3k/kontinuum/std/algorithms/epistemic-decision-packstore
         :tao3k/kontinuum/std/algorithms/proof-carrying-skill-cartridge
-        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-bridge
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
         :tao3k/kontinuum/server/http-plane/decision-collapse-coordinator)
 
 (export wave-twentyfive-cartridge-revocation-coherency-pbt-test

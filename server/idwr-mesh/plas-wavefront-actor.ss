@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: Server.IdwrMesh.PlasWavefrontActor
-;;; Feature:   NativeActorFullServerConvergenceProtocol
+;;; Feature:   ActorFullServerConvergenceProtocol
 ;;;
 ;;; Pure-Scheme Pillar-Three Expert Affinity Sketch, Spatial Expert Coalescing,
 ;;; Temporal Gray-Code Sequencing, Hardware-Aware UCT Selection, Hardware-Adaptive
@@ -67,7 +67,7 @@
 
 (.def (NativeServerConvergencePolicy. self)
   namespace:           'server/idwr-mesh
-  feature:             'native-actor-full-server-convergence-protocol
+  feature:             'actor-full-server-convergence-protocol
   burst-drain-limit:   64
   vm-proc-cap-ratio:   1)
 

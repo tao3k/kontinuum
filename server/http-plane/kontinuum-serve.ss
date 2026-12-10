@@ -60,7 +60,7 @@
         :tao3k/kontinuum/server/compute-plane/device-span-wave-actuator
         :tao3k/kontinuum/server/http-plane/decision-head-adapter
         :tao3k/kontinuum/server/http-plane/single-machine-residency-bootstrap
-        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-bridge
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
         :tao3k/kontinuum/server/scheduler-plane/scheduler-core
         :tao3k/kontinuum/server/compute-plane/worker-executor
         :tao3k/kontinuum/server/compute-plane/worker-pool

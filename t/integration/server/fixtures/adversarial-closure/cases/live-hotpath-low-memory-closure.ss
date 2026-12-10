@@ -11,7 +11,7 @@
 ;;;   - `runtime/residency/hybrid-compute-offload-router.ss`
 ;;;   - `server/kv-tiering-plane/memory-governor.ss`
 ;;;   - `server/kv-tiering-plane/moe-strata-cache.ss`
-;;;   - `server/scheduler-plane/live-kbp-bilinear-decoder.ss`
+;;;   - `server/scheduler-plane/kbp-bilinear-decoder.ss`
 ;;;   - `server/http-plane/single-machine-residency-bootstrap.ss`
 
 (import :std/test
@@ -24,7 +24,7 @@
         :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop
         :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/kv-tiering-plane/moe-strata-cache
-        :tao3k/kontinuum/server/scheduler-plane/live-kbp-bilinear-decoder
+        :tao3k/kontinuum/server/scheduler-plane/kbp-bilinear-decoder
         :tao3k/kontinuum/server/http-plane/single-machine-residency-bootstrap)
 
 (export live-hotpath-low-memory-closure-test)

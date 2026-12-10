@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: Server.SchedulerPlane
-;;; Feature:   NativeActorServingPlaneProtocol
+;;; Feature:   ActorServingPlaneProtocol
 ;;;
 ;;; Zero-condvar server ingress lifecycle, bounded FIFO ingress registry,
 ;;; fail-closed shutdown admission gate, and 100% lock-free 3-state

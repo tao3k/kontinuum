@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: server/actor-protocol
-;;; Feature:   NativeActorDataPlaneLifecycleProtocol
+;;; Feature:   ActorDataPlaneLifecycleProtocol
 ;;;
 ;;; Same-Host Zero-Copy POSIX `mmap`/SHM Off-Heap Slab Lane with Packed
 ;;; `(closed-bit | active-ops)` Inline Atomic Drain-Before-Unmap, Inline-Atomic
@@ -56,7 +56,7 @@
 ;; POO policy prototype for hardware-adaptive data-plane worker sizing (`REQ-NADPLP-5`).
 (.def (NativeDataPlaneLifecyclePolicy. self)
   namespace:           'server/actor-protocol
-  feature:             'native-actor-data-plane-lifecycle-protocol
+  feature:             'actor-data-plane-lifecycle-protocol
   min-workers:         1
   reserve-os-cores:    1
   small-host-cap:      4

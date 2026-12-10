@@ -7,7 +7,7 @@
   defbuild-script:
   (.o spec:
       '("serve-ensemble"
-        "native-actor-dispatch-pool"
+        "actor-dispatch-pool"
         "ensemble-peer-rx"
         "cluster-router"
         "branch-lease-lane"
@@ -43,7 +43,7 @@
         "adaptive-actor-plan"
         "adaptive-actor-types"
         "adaptive-actor-supervisor"
-        "native-serving-supervisor-runtime"
+        "serving-supervisor-runtime"
         "residency-mesh-bridge"
         "span-serving-turn-exec"
         "span-serving-actor"
@@ -51,5 +51,5 @@
         "mcone-hole-actor"
         "bitplane-fastweight-turn-exec"
         "bitplane-fastweight-actor"
-        "live-serving-convergence-turn"
-        "live-serving-convergence-actor")))
+        "serving-convergence-turn"
+        "serving-convergence-actor")))

@@ -24,7 +24,7 @@
         :tao3k/kontinuum/server/scheduler-plane/scheduler-credit
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
-        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-bridge
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
         :tao3k/kontinuum/server/epistemic-plane/fact-store
         :tao3k/kontinuum/server/epistemic-plane/sampler-config
         :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter

@@ -23,7 +23,7 @@
         :tao3k/kontinuum/server/epistemic-plane/stratum-depth-exit-bridge
         :tao3k/kontinuum/server/epistemic-plane/epistemic-decode-bridge
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
-        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-bridge)
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge)
 
 (export frontier-depth-exit-vsync-closure-spec-test
         frontier-depth-exit-vsync-closure-pbt-test)

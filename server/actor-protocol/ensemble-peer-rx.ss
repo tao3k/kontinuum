@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: server/actor-protocol
-;;; Feature:   NativeActorTransportWireDirectReplyProtocol
+;;; Feature:   ActorTransportWireDirectReplyProtocol
 ;;;
 ;;; Symmetric Native `:std/actor` Per-Peer RX Lane Actor, Remote Wire
 ;;; `DirectReplyPeer` Dispatch, and Hardware-Adaptive Disconnect-Pool Policy
@@ -36,7 +36,7 @@
         :std/ensemble/network
         (only-in :clan/poo/object .def .@)
         :tao3k/kontinuum/server/actor-protocol/adaptive-actor-plan
-        :tao3k/kontinuum/server/actor-protocol/native-actor-dispatch-pool
+        :tao3k/kontinuum/server/actor-protocol/actor-dispatch-pool
         :tao3k/kontinuum/server/actor-protocol/slab-buffer-pool
         :tao3k/kontinuum/server/actor-protocol/wire-frame-codec
         :tao3k/kontinuum/server/actor-protocol/fast-rpc-codec
@@ -57,7 +57,7 @@
 ;; ============================================================================
 ;; 1. POO Hardware-Adaptive Disconnect-Hook Pool Policy (`REQ-NATWDRP-4`)
 ;; ============================================================================
-;; Matches Lean 4 `adaptiveDisconnectWorkers` (`NativeActorTransportWireDirectReplyProtocolSafety.lean`).
+;; Matches Lean 4 `adaptiveDisconnectWorkers` (`ActorTransportWireDirectReplyProtocolSafety.lean`).
 
 (.def (NativeTransportDisconnectPolicy. @ NativeActorDispatchPolicy.)
   normal-max-workers: 4

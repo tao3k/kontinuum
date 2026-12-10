@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: runtime/concurrency
-;;; Feature:   NativeActorRaceQuorumStreamProtocol
+;;; Feature:   ActorRaceQuorumStreamProtocol
 ;;;
 ;;; Persistent Chase-Lev `WSDeque` Native Adaptive-Spin Actor Overlap Pool &
 ;;; Borrow-Fenced Default Pool (`runtime/concurrency/ws-steal-pool.ss`).

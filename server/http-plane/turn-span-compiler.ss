@@ -36,9 +36,9 @@
         :tao3k/kontinuum/server/actor-protocol/span-serving-actor
         :tao3k/kontinuum/server/actor-protocol/mcone-hole-actor
         :tao3k/kontinuum/server/actor-protocol/bitplane-fastweight-actor
-        :tao3k/kontinuum/server/actor-protocol/live-serving-convergence-actor
-        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-bridge
-        :tao3k/kontinuum/server/scheduler-plane/live-substrate-wave-actuator
+        :tao3k/kontinuum/server/actor-protocol/serving-convergence-actor
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
+        :tao3k/kontinuum/server/scheduler-plane/substrate-wave-actuator
         :tao3k/kontinuum/server/compute-plane/device-span-wave-actuator
         "http-json.ss"
         "epistemic-wire-codec.ss"

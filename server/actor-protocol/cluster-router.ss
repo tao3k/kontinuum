@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: server/actor-protocol
-;;; Feature:   NativeActorDirectForwardDispatchProtocol
+;;; Feature:   ActorDirectForwardDispatchProtocol
 ;;;
 ;;; Native Gerbil Distributed KV-Affinity Cluster Router Actor with Zero-Thread
 ;;; `DirectReplyPeer` Single-Hop Proxy Forwarding, Hardware-Adaptive Persistent
@@ -28,7 +28,7 @@
         :tao3k/kontinuum/server/actor-protocol/engine-actor
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/epoch-ledger
-        :tao3k/kontinuum/server/actor-protocol/native-actor-dispatch-pool
+        :tao3k/kontinuum/server/actor-protocol/actor-dispatch-pool
         :tao3k/kontinuum/server/actor-protocol/cluster-placement
         :tao3k/kontinuum/server/actor-protocol/cluster-race-quorum-dispatch
         :tao3k/kontinuum/server/actor-protocol/pd-handoff)

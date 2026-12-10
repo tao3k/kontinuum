@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: Server.ActorProtocol
-;;; Feature:   NativeActorZeroAllocProtocol
+;;; Feature:   ActorZeroAllocProtocol
 ;;;
 ;;; Native `:std/actor` Selective-Mailbox Coalescing Mesh Actor & Real C11
 ;;; Compiler Execution Oracle (`REQ-IDWR-15`, `REQ-NAZAP-5`, ADR-0081):
@@ -28,10 +28,12 @@
 
 (import (only-in :clan/poo/object .call)
         :std/actor
+        :std/actor/state
         :std/error
         :std/sync/atomic
         :std/sync/completion
         :std/sync/threads
+        :tao3k/kontinuum/server/actor-protocol/actor-dispatch-pool
         :tao3k/kontinuum/server/actor-protocol/idwr-inline-router
         :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
         :tao3k/kontinuum/server/actor-protocol/idwr-ascent-mesh
@@ -156,8 +158,9 @@
                    (lp))
                   (else (void))))))
          (th
-          (make-thread
+          (spawn-actor
             (lambda ()
+              (actor-local-state)
               (completion-try-post! ready #t)
               (unwind-protect
                 (let loop ()
@@ -176,11 +179,9 @@
                       (struct-atomic-fx-set! idwr-mesh-actor-handle h closed-slot 1 release)))
                   (with-catch void on-stop!)
                   (drain-orphans!))))
-            (list 'kont-idwr-mesh-actor aname)
-            tg)))
+            '() (list 'kont-idwr-mesh-actor aname) tg)))
     (let ((hdl (make-idwr-mesh-actor-handle (LocalActor th) th 0)))
       (set-box! hdl-b hdl)
-      (thread-start! th)
       (completion-wait! ready)
       hdl)))
 
@@ -399,10 +400,10 @@
   (when (not (##fx= (:- (struct-atomic-ref idwr-mesh-actor-handle hdl closed-slot acquire) :fixnum) 0))
     (raise (Error "idwr-mesh-actor-stopped")))
   (%unwrap-mesh-reply
-    (actor-call (&idwr-mesh-actor-handle-peer hdl)
-                (cons op args)
-                proto:/kontinuum-idwr-mesh
-                timeout: 300.0)))
+    (native-actor-direct-call (&idwr-mesh-actor-handle-peer hdl)
+                              (cons op args)
+                              proto:/kontinuum-idwr-mesh
+                              timeout: 300.0)))
 
 (def (idwr-mesh-actor-call-async (hdl : idwr-mesh-actor-handle) (op : :symbol) . args)
   => Completion
@@ -410,10 +411,10 @@
     (let ((c (make-completion 'idwr-mesh-actor-stopped)))
       (completion-try-error! c (Error "idwr-mesh-actor-stopped"))
       c)
-    (actor-call-async (&idwr-mesh-actor-handle-peer hdl)
-                      (cons op args)
-                      proto:/kontinuum-idwr-mesh
-                      timeout: 300.0)))
+    (native-actor-direct-call-async (&idwr-mesh-actor-handle-peer hdl)
+                                    (cons op args)
+                                    proto:/kontinuum-idwr-mesh
+                                    timeout: 300.0)))
 
 (def (stop-idwr-mesh-actor! (hdl : idwr-mesh-actor-handle))
   (let ((res (with-catch

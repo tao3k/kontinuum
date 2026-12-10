@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: :tao3k/kontinuum/server/actor-protocol/mcone-hole-actor
-;;; Feature:   NativeActorServingSupervisorProtocol
+;;; Feature:   ActorServingSupervisorProtocol
 ;;;
 ;;; Native `:std/actor` (`spawn-actor` + eager `actor-local-state`) supervisor
 ;;; facade for the Space-Like M-Cone parallel hole-filling kernel:
@@ -26,8 +26,8 @@
         :tao3k/kontinuum/server/continuation-plane/hole-dag-effects
         :tao3k/kontinuum/server/epistemic-plane/epistemic-execution-backbone
         :tao3k/kontinuum/server/epistemic-plane/mcone-hole-mop
-        :tao3k/kontinuum/server/actor-protocol/native-actor-dispatch-pool
-        :tao3k/kontinuum/server/actor-protocol/native-serving-supervisor-runtime
+        :tao3k/kontinuum/server/actor-protocol/actor-dispatch-pool
+        :tao3k/kontinuum/server/actor-protocol/serving-supervisor-runtime
         :tao3k/kontinuum/server/actor-protocol/mcone-hole-turn-exec)
 
 (export
@@ -167,7 +167,7 @@
 (def (mcone-hole-call (sup : mcone-hole-supervisor) msg timeout: (timeo : :real := 30.0))
   (let ((peer (mcone-hole-supervisor-peer sup)))
     (unless peer (error "mcone-hole-supervisor peer not initialized"))
-    (actor-call (:- peer Peer) msg proto:/kontinuum-mcone-hole timeout: timeo)))
+    (native-actor-direct-call (:- peer Peer) msg proto:/kontinuum-mcone-hole timeout: timeo)))
 
 (def (serve-mcone-turn-via-actor! (sup : mcone-hole-supervisor)
                                   (treq : mcone-turn-request)

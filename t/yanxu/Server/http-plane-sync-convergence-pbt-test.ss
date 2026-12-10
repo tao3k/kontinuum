@@ -22,7 +22,7 @@
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/std/algorithms/epistemic-decision-collapse
-        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-bridge
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
         (only-in :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge-state
                  %epistemic-notify-fact-observers!)
         :tao3k/kontinuum/reasoning/temporal-causality/causal-ir-kernel

@@ -27,7 +27,6 @@
         :std/actor/interaction
         :std/sync/atomic
         :std/sync/completion
-        :std/sync/mutex-guard
         :std/sync/threads
         :std/time/time
         :tao3k/kontinuum/runtime/residency/mesh-residency-governor
@@ -64,25 +63,35 @@
         branch-steal-pressure-suppressions)
 
 (def +zero-root32+ (make-u8vector 32 0))
-(def *bs-pressure-suppressions* (make-atomic-fxbox 0))
+
+(defstruct %bs-telemetry
+  ((pressure-suppressions : :fixnum))
+  final: #t)
+
+(def %bs-tel (make-%bs-telemetry 0))
+
+(def (%bs-inc-suppression!) => :void
+  (let cas ()
+    (let ((cur (:- (struct-atomic-ref %bs-telemetry %bs-tel pressure-suppressions relaxed) :fixnum)))
+      (unless (fx= (:- (struct-atomic-cas! %bs-telemetry %bs-tel pressure-suppressions cur (fx+ cur 1) relaxed) :fixnum) cur)
+        (cas))))
+  (void))
 
 (def (branch-steal-pressure-suppressions) => :fixnum
-  (atomic-fxbox-ref *bs-pressure-suppressions* (memory-order acquire)))
+  (:- (struct-atomic-ref %bs-telemetry %bs-tel pressure-suppressions acquire) :fixnum))
 
 (def (%now-ns)
   (inexact->exact (floor (* (time->seconds (current-time)) 1e9))))
 
 (defstruct branch-steal-victim
-  ((ehost         : ensemble-actor-host)
-   (actor-name    : :string)
-   (table         : branch-lease-table)
-   (default-lease : :fixnum)
-   (race-epoch-b  : :t)     ;; atomic-fxbox (or boxed monotonic u64)
-   (mu            : :mutex) ;; guards >fixnum race-epoch update if needed
-   (race-epoch    : :t)
-   (on-result     : :t)     ;; optional callback `(slot branch-id rval rdigest)`
-   (thread        : :t)
-   (closed-b      : :t))
+  ((ehost           : ensemble-actor-host)
+   (actor-name      : :string)
+   (table           : branch-lease-table)
+   (default-lease   : :fixnum)
+   (race-epoch-slot : :t)     ;; inline atomic monotonic integer (fixnum or bignum)
+   (on-result       : :t)     ;; optional callback `(slot branch-id rval rdigest)`
+   (thread          : :t)
+   (closed-slot     : :fixnum))
   final: #t)
 
 (def (stolen-lease-slot        (v : :vector)) => :fixnum   (:- (vector-ref v 0) :fixnum))
@@ -95,19 +104,19 @@
 (def (stolen-lease-root32      (v : :vector)) => :u8vector (:- (vector-ref v 7) :u8vector))
 (def (stolen-lease-word        (v : :vector))              (vector-ref v 8))
 
-;; Monotonic lock-guarded race-epoch accessor & CAS-monotonic updater (`RT-181`).
-;; Eliminates bare cross-thread `v.race-epoch` data race between actor cancel
-;; handler and caller `victim-advance-race-epoch!`.
+;; Wait-free race-epoch read & lock-free monotonic CAS lattice updater.
+;; Works identically for fixnum and bignum epochs without any raw mutex.
 (def (%victim-race-epoch (v : branch-steal-victim))
-  (do-with-lock v.mu v.race-epoch))
+  (struct-atomic-ref branch-steal-victim v race-epoch-slot acquire))
 
 (def (%victim-advance-epoch-monotonic! (v : branch-steal-victim) cand-ep)
-  (do-with-lock v.mu
-    (when (> cand-ep v.race-epoch)
-      (set! v.race-epoch cand-ep)
-      (when (fixnum? cand-ep)
-        (atomic-fxbox-set! v.race-epoch-b cand-ep (memory-order release))))
-    v.race-epoch))
+  (let cas ()
+    (let ((cur (struct-atomic-ref branch-steal-victim v race-epoch-slot acquire)))
+      (if (<= cand-ep cur)
+        cur
+        (if (eq? (struct-atomic-cas! branch-steal-victim v race-epoch-slot cur cand-ep acquire-release) cur)
+          cand-ep
+          (cas))))))
 
 (def (%handle-steal-msg! (v : branch-steal-victim) (tbl : branch-lease-table) (msg : :vector))
   (let* ((seq  (fast-rpc-seqno msg))
@@ -175,9 +184,7 @@
   => branch-steal-victim
   (let* ((tbl (open-branch-lease-table! n-slots))
          (v   (make-branch-steal-victim ehost aname tbl lease-ms
-                                        (make-atomic-fxbox 0)
-                                        (make-mutex 'kont-bs-victim)
-                                        init-ep on-result #f (make-atomic-fxbox 0)))
+                                        init-ep on-result #f 0))
          (ah  (ensemble-host-actor-host ehost))
          (rdy (make-completion 'bs-victim-rdy))
          (th  (spawn-actor
@@ -210,7 +217,7 @@
     v))
 
 (def (stop-branch-steal-actor! (v : branch-steal-victim)) => :void
-  (when (fx= (atomic-fxbox-swap! v.closed-b 1 (memory-order acquire-release)) 0)
+  (when (fx= (:- (struct-atomic-cas! branch-steal-victim v closed-slot 0 1 acquire-release) :fixnum) 0)
     (when v.thread
       (with-catch void (lambda () (thread-send-fast! v.thread 'stop)))
       (with-catch void (lambda () (thread-join! v.thread 2.0))))
@@ -273,7 +280,7 @@
   (let-values (((adm? madm? plvl) (mesh-residency-live-state)))
     (if (not (mesh-residency-branch-steal-admissible? adm? madm? plvl))
       (begin
-        (atomic-fxbox-fetch-add! *bs-pressure-suppressions* 1 (memory-order relaxed))
+        (%bs-inc-suppression!)
         (mesh-residency-governor-record-branch-steal-suppression!)
         (values +bs-st-not-found+ #f))
       (let* ((eff-lms (mesh-residency-branch-lease-ms lease-ms adm? madm? plvl))

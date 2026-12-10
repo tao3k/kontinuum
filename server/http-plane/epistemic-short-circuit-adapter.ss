@@ -24,8 +24,8 @@
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/http-plane/epistemic-wire-codec
         :tao3k/kontinuum/server/epistemic-plane/short-circuit-serving
-        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-bridge
-        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-pipeline
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-pipeline
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard)
 
 (export

@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: :tao3k/kontinuum/server/actor-protocol/span-serving-turn-exec
-;;; Feature:   NativeActorServingSupervisorProtocol
+;;; Feature:   ActorServingSupervisorProtocol
 ;;;
 ;;; Pure-Scheme turn execution engine, typed supervisor/request records, and
 ;;; 128B still-slab telemetry sink for the span-serving supervisor facade.

@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: Server.ActorProtocol
-;;; Feature:   NativeActorZeroAllocProtocol
+;;; Feature:   ActorZeroAllocProtocol
 ;;;
 ;;; Inline MOP Atomic Structs, Cache-Line Isolated Shards, Release-Before-Reply
 ;;; Primitives & Native `:std/control` Algebraic Effects / O(1) Capabilities
@@ -19,6 +19,7 @@
         :std/sync/completion
         :gerbil/runtime/util
         :tao3k/kontinuum/std/telemetry/objects
+        :tao3k/kontinuum/server/actor-protocol/actor-dispatch-pool
         :tao3k/kontinuum/server/actor-protocol/adaptive-actor-plan)
 
 (export
@@ -282,8 +283,8 @@
                        (%struct-fx-inc-relaxed! adaptive-actor-supervisor sup yields-total-slot)
                        (thread-yield!))
                      (set-box! rem-box r)))
-                 (actor-call (:- peer Peer) msg (:- proto :string)
-                             timeout: (if (real? timeo) timeo 10.0))))
+                 (native-actor-direct-call (:- peer Peer) msg (:- proto :string)
+                                           timeout: (if (real? timeo) timeo 10.0))))
               (thunk)))))
     (if (pair? ctx-bindings)
       (with-actor-context ctx-bindings body)

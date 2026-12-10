@@ -35,7 +35,7 @@
         :tao3k/kontinuum/server/scheduler-plane/pareto-kdt-governor
         :tao3k/kontinuum/server/scheduler-plane/mode-selector
         :tao3k/kontinuum/server/scheduler-plane/prefill-coalescer
-        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-bridge
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
         (only-in :tao3k/kontinuum/server/scheduler-plane/online-profile-tuner
                  preempt-low-priority-reqs-on-pressure!)

@@ -7,7 +7,7 @@
 ;;; (`t/yanxu/Server/idwr-sidecar-capability-boundary-test.ss`, `REQ-IDWR-108`).
 ;;;
 ;;; Proves on live 32 GB Apple M2 Pro (`42.66 GiB` dual-model hot):
-;;;   1. ALL 4 Native OS/Hardware Sidecar Domains respond via `native-sidecar-capabilities.ss`
+;;;   1. ALL 4 Native OS/Hardware Sidecar Domains respond via `sidecar-capabilities.ss`
 ;;;      with ONE generic `c-kont-idwr-sidecar-cap-query` (ZERO new per-component FFI!).
 ;;;   2. Live repo audit + HTTP `GET /v1/plas/sidecar/audit` confirms 4 Wave-4 prior C files
 ;;;      deleted (`-1,446L` gross -> `>4,500L` cumulative), `-10` per-component FFI removed,
@@ -21,7 +21,7 @@
 (import (only-in :clan/poo/object .@)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
-        :tao3k/kontinuum/server/idwr-mesh/native-sidecar-capabilities
+        :tao3k/kontinuum/server/idwr-mesh/sidecar-capabilities
         :tao3k/kontinuum/server/idwr-mesh/plas-serving-router
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway)
 

@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: :tao3k/kontinuum/server/actor-protocol/bitplane-fastweight-actor
-;;; Feature:   NativeActorServingSupervisorProtocol
+;;; Feature:   ActorServingSupervisorProtocol
 ;;;
 ;;; Native `:std/actor` (`spawn-actor` + eager `actor-local-state`) supervisor
 ;;; facade for the progressive bit-plane decoding, MoE interval pruning, and
@@ -20,7 +20,6 @@
         :std/interface
         :std/sync/atomic
         :std/sync/completion
-        (only-in :std/sync/mutex-guard with-owned-mutex-wait)
         :std/sync/threads
         (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/telemetry/objects
@@ -31,8 +30,8 @@
         :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop
         :tao3k/kontinuum/server/epistemic-plane/symbolic-fastweight-store
         :tao3k/kontinuum/server/actor-protocol/mcone-hole-actor
-        :tao3k/kontinuum/server/actor-protocol/native-actor-dispatch-pool
-        :tao3k/kontinuum/server/actor-protocol/native-serving-supervisor-runtime
+        :tao3k/kontinuum/server/actor-protocol/actor-dispatch-pool
+        :tao3k/kontinuum/server/actor-protocol/serving-supervisor-runtime
         :tao3k/kontinuum/server/actor-protocol/bitplane-fastweight-turn-exec)
 
 (export
@@ -54,6 +53,7 @@
   bitplane-fastweight-supervisor-stats
   bitplane-fastweight-supervisor-distill-observation!
   bitplane-fastweight-supervisor-trigger-dred-invalidation!
+  bitplane-fastweight-supervisor-obs-count
   wave-f-kernel-call
   execute-wave-f-turn-actor!
   serve-wave-f-turn-via-actor!
@@ -101,14 +101,6 @@
            (ledger    (make-lease-ledger lease-totals LeasePolicyBase. #f 'bitplane-fastweight-lease))
            (lg-if     (cast LeaseLedgerIface ledger))
            (pruner    (make-interval-moe-pruner-iface))
-           (dep-b     (make-atomic-fxbox 1))
-           (icm-b     (make-atomic-fxbox 0))
-           (ac-mu     (make-mutex 'bitplane-active-coalescers))
-           (ac-b      (box '()))
-           (obs-mu    (make-mutex 'bitplane-obs))
-           (obs-b     (box '()))
-           (turns-b   (make-atomic-fxbox 0))
-           (cls-b     (make-atomic-fxbox 0))
            (dpool     (make-serving-supervisor-dispatch-pool "bitplane-fastweight-worker"))
            (sup-box   (box #f))
            (sup-ready (make-completion 'bitplane-fastweight-sup-published))
@@ -161,14 +153,21 @@
                              closed-reply: (cons #f 'supervisor-closed)))
                          (loop))
                         (['trigger-dred cone-mask]
-                         (let* ((new-ep (fx+ (atomic-fxbox-fetch-add! dep-b 1 (memory-order acquire-release)) 1))
-                                (cm     (:- cone-mask :fixnum))
-                                (prev-m (atomic-fxbox-ref icm-b (memory-order acquire))))
-                           (atomic-fxbox-set! icm-b (fxior prev-m cm) (memory-order release))
+                         (let* ((new-ep
+                                  (let cas ()
+                                    (let* ((cur (:- (struct-atomic-ref wave-f-kernel-supervisor sp dred-epoch-slot acquire) :fixnum))
+                                           (nxt (fx+ cur 1)))
+                                      (if (fx= (:- (struct-atomic-cas! wave-f-kernel-supervisor sp dred-epoch-slot cur nxt acquire-release) :fixnum) cur)
+                                        nxt (cas)))))
+                                (cm (:- cone-mask :fixnum)))
+                           (let cas ()
+                             (let ((prev-m (:- (struct-atomic-ref wave-f-kernel-supervisor sp inv-cone-slot acquire) :fixnum)))
+                               (unless (fx= (:- (struct-atomic-cas! wave-f-kernel-supervisor sp inv-cone-slot prev-m (fxior prev-m cm) acquire-release) :fixnum) prev-m)
+                                 (cas))))
                            (epistemic-backbone-on-supersession! bb)
                            (using (fw fw-iface :- SymbolicFastWeightStoreIface)
                              (fw.invalidate-cone! new-ep cm))
-                           (let ((cs (with-owned-mutex-wait ac-mu (unbox ac-b))))
+                           (let ((cs (:- (struct-atomic-ref wave-f-kernel-supervisor sp active-coalescers-slot acquire) :list)))
                              (let ((aborted-n 0))
                                (for-each
                                  (lambda (c)
@@ -182,31 +181,31 @@
                         (['stats]
                          (let ((rc (using (fw fw-iface :- SymbolicFastWeightStoreIface)
                                      (fw.rule-count))))
-                           (--> `((dred-epoch       . ,(atomic-fxbox-ref dep-b (memory-order acquire)))
-                                  (inv-cone-mask    . ,(atomic-fxbox-ref icm-b (memory-order acquire)))
+                           (--> `((dred-epoch       . ,(:- (struct-atomic-ref wave-f-kernel-supervisor sp dred-epoch-slot acquire) :fixnum))
+                                  (inv-cone-mask    . ,(:- (struct-atomic-ref wave-f-kernel-supervisor sp inv-cone-slot acquire) :fixnum))
                                   (fastweight-rules . ,rc)
-                                  (turns-processed  . ,(atomic-fxbox-ref turns-b (memory-order acquire)))
+                                  (turns-processed  . ,(:- (struct-atomic-ref wave-f-kernel-supervisor sp turns-slot acquire) :fixnum))
                                   (dispatch-workers . ,(native-actor-dispatch-pool-worker-count dpool))
                                   (lease-conserved? . ,(lease-ledger-conserved? ledger)))))
                          (loop))
                         (['shutdown]
                          (native-actor-dispatch-pool-close! dpool)
-                         (atomic-fxbox-set! cls-b 1 (memory-order release))
+                         (struct-atomic-fx-set! wave-f-kernel-supervisor sp closed-slot 1 release)
                          (--> 'shutdown-ok))))))
               '() 'kontinuum-bitplane-fastweight-supervisor #f))
            (peer (LocalActor th))
            (sup  (make-wave-f-kernel-supervisor
                    peer th fw-iface fw-raw pruner lg-if ledger bb creg ms owns-m?
-                   dep-b icm-b ac-mu ac-b obs-mu obs-b turns-b cls-b dpool)))
+                   1 0 '() '() 0 0 dpool)))
       (set-box! sup-box sup)
       (completion-try-post! sup-ready #t)
       (completion-wait! ready-c)
       sup)))
 
 (def (wave-f-kernel-call (sup : wave-f-kernel-supervisor) msg (timeout-s : :real := 15.0))
-  (actor-call (:- (wave-f-kernel-supervisor-peer sup) Peer)
-              msg proto:/kontinuum-bitplane-fastweight
-              timeout: timeout-s))
+  (native-actor-direct-call (:- (wave-f-kernel-supervisor-peer sup) Peer)
+                            msg proto:/kontinuum-bitplane-fastweight
+                            timeout: timeout-s))
 
 (def (stop-wave-f-kernel-supervisor! (sup : wave-f-kernel-supervisor)) => :void
   (unless (wave-f-kernel-supervisor-closed? sup)
@@ -215,7 +214,7 @@
         (native-actor-dispatch-pool-close! (:- dpool native-actor-dispatch-pool))))
     (with-catch (lambda (_e) (void))
                 (lambda () (wave-f-kernel-call sup ['shutdown] 5.0)))
-    (atomic-fxbox-set! (wave-f-kernel-supervisor-closed-box sup) 1 (memory-order release))
+    (struct-atomic-fx-set! wave-f-kernel-supervisor sup closed-slot 1 release)
     (lease-ledger-close! (wave-f-kernel-supervisor-lease-ledger-raw sup))
     (when (wave-f-kernel-supervisor-owns-mcone-sup? sup)
       (stop-mcone-hole-supervisor! (wave-f-kernel-supervisor-mcone-sup sup))))
@@ -247,8 +246,8 @@
 (def (wave-f-supervisor-match-fastweight (sup : wave-f-kernel-supervisor)
                                          (prompt-str : :string) (regime-sym : :symbol := 'any))
   (using (sp sup :- wave-f-kernel-supervisor)
-    (let ((ep  (atomic-fxbox-ref sp.dred-epoch-box (memory-order acquire)))
-          (icm (atomic-fxbox-ref sp.inv-cone-box (memory-order acquire))))
+    (let ((ep  (:- (struct-atomic-ref wave-f-kernel-supervisor sp dred-epoch-slot acquire) :fixnum))
+          (icm (:- (struct-atomic-ref wave-f-kernel-supervisor sp inv-cone-slot acquire) :fixnum)))
       (using (fw sp.fw-store-iface :- SymbolicFastWeightStoreIface)
         (fw.match-prompt prompt-str regime-sym ep icm)))))
 
@@ -269,3 +268,5 @@
 (def bitplane-fastweight-supervisor-stats wave-f-kernel-supervisor-stats)
 (def bitplane-fastweight-supervisor-distill-observation! wave-f-supervisor-distill-observation!)
 (def bitplane-fastweight-supervisor-trigger-dred-invalidation! wave-f-supervisor-trigger-dred-invalidation!)
+(def (bitplane-fastweight-supervisor-obs-count (sup : wave-f-kernel-supervisor)) => :fixnum
+  (length (:- (struct-atomic-ref wave-f-kernel-supervisor sup obs-slot acquire) :list)))

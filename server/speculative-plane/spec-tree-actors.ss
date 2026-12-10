@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: Server.SpeculativePlane
-;;; Feature:   NativeActorServingPlaneProtocol
+;;; Feature:   ActorServingPlaneProtocol
 ;;;
 ;;; Native Gerbil-SMP `:std/actor` Parallel Sibling Branch Builders x 128-Byte
 ;;; Cache-Line-Isolated Inline MOP Atomics (`struct-atomic-*`) x Zero-Thread
@@ -11,8 +11,8 @@
 ;;; Verification (`server/speculative-plane/spec-tree-actors.ss`).
 ;;;
 ;;; Formal grounding:
-;;;   - Lean 4: `dev/proofs/lean/NativeActorServingPlaneProtocolSafety.lean`
-;;;   - Quint:  `dev/proofs/quint/native_actor_serving_plane_spec.qnt`
+;;;   - Lean 4: `dev/proofs/lean/ActorServingPlaneProtocolSafety.lean`
+;;;   - Quint:  `dev/proofs/quint/actor_serving_plane_spec.qnt`
 ;;;
 ;;; Typed AOT hot-path module: ZERO `Any`/`:t`, ZERO `(thread-sleep!`, ZERO condvars.
 

@@ -6,7 +6,7 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '("native-sidecar-capabilities"
+      '("sidecar-capabilities"
         "scheme-tensor-abi"
         "scheme-gguf-index"
         "scheme-expert-planner"

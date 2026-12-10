@@ -6,7 +6,7 @@
 ;;; Feature:   Declarative `Std.Testing` PBT, O(1) Complexity, Benchmark &
 ;;;            Adversarial Coherency Suite for the Unified Live Post-Bandwidth
 ;;;            Serving Spine (`post-bandwidth-bridge-state.ss`,
-;;;            `post-bandwidth-bridge-telemetry.ss`, `epistemic-live-bridge.ss`,
+;;;            `post-bandwidth-bridge-telemetry.ss`, `epistemic-bridge.ss`,
 ;;;            `post-bandwidth-live-pipeline.ss`, `epistemic-short-circuit-adapter.ss`).
 
 (import :std/test
@@ -21,8 +21,8 @@
         :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
         :tao3k/kontinuum/server/epistemic-plane/frontier-governance
         :tao3k/kontinuum/server/epistemic-plane/short-circuit-serving
-        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-bridge
-        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-pipeline)
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-pipeline)
 
 (export
   live-serving-spine-closure-spec-test

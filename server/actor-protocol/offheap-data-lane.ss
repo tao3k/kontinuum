@@ -496,25 +496,62 @@
 (def (m8-triple-overlap-wave-ns gpu-ns pcore-ns ecore-ns)
   (m8-triple-overlap-ns-pure gpu-ns pcore-ns ecore-ns))
 
-(def %m5b-mu (make-mutex 'm5b-page-buf))
-(def %m5b-sizes (make-hash-table-eqv))
+(defstruct %m5b-page-shard
+  ((head : :t)
+   (pad0 : :fixnum) (pad1 : :fixnum) (pad2 : :fixnum)
+   (pad3 : :fixnum) (pad4 : :fixnum) (pad5 : :fixnum)
+   (pad6 : :fixnum) (pad7 : :fixnum) (pad8 : :fixnum)
+   (pad9 : :fixnum) (pad10 : :fixnum) (pad11 : :fixnum)
+   (pad12 : :fixnum) (pad13 : :fixnum) (pad14 : :fixnum))
+  final: #t)
+
+(def +m5b-page-shards+ 16)
+(def %m5b-page-dir
+  (let ((v (make-vector +m5b-page-shards+ #f)))
+    (let lp ((i 0))
+      (when (fx< i +m5b-page-shards+)
+        (vector-set! v i (make-%m5b-page-shard '() 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0))
+        (lp (fx+ i 1))))
+    v))
+
+(def (%m5b-shard-for addr) => %m5b-page-shard
+  (let* ((h (bitwise-and (arithmetic-shift addr -12) #xffff))
+         (idx (fxand (fx+ h (fxarithmetic-shift-right h 4)) (fx- +m5b-page-shards+ 1))))
+    (:- (vector-ref %m5b-page-dir idx) %m5b-page-shard)))
+
+(def (%m5b-alist-pop addr (xs : :list))
+  (let lp ((cur xs) (rev '()))
+    (cond
+     ((null? cur) (values #f xs))
+     ((= (caar cur) addr)
+      (values (cdar cur) (append (reverse rev) (cdr cur))))
+     (else (lp (cdr cur) (cons (car cur) rev))))))
 
 (def (m5b-alloc-page-buf! want-bytes)
   (let ((out (make-u64vector 2 0)))
     (unless (fx= (still-arena-open "" want-bytes 2 out) 1)
       (error "m5b-alloc-page-buf! still-arena-open failed" want-bytes))
-    (let ((addr (u64vector-ref out 0))
-          (aligned (u64vector-ref out 1)))
-      (with-lock %m5b-mu (lambda () (hash-put! %m5b-sizes addr aligned)))
+    (let* ((addr (u64vector-ref out 0))
+           (aligned (u64vector-ref out 1))
+           (sh (%m5b-shard-for addr))
+           (entry (cons addr aligned)))
+      (let cas ()
+        (let ((cur (struct-atomic-ref %m5b-page-shard sh head relaxed)))
+          (unless (eq? (struct-atomic-cas! %m5b-page-shard sh head cur (cons entry cur) acquire-release) cur)
+            (cas))))
       (values addr aligned))))
 
 (def (m5b-free-page-buf! addr) => :void
   (when (> addr 0)
-    (let ((sz (with-lock %m5b-mu
-                (lambda ()
-                  (let ((v (hash-get %m5b-sizes addr)))
-                    (when v (hash-remove! %m5b-sizes addr))
-                    v)))))
+    (let* ((sh (%m5b-shard-for addr))
+           (sz (let cas ()
+                 (let ((cur (struct-atomic-ref %m5b-page-shard sh head acquire)))
+                   (let-values (((found rest) (%m5b-alist-pop addr (:- cur :list))))
+                     (if (not found)
+                       #f
+                       (if (eq? (struct-atomic-cas! %m5b-page-shard sh head cur rest acquire-release) cur)
+                         found
+                         (cas))))))))
       (when sz
         (still-arena-close addr sz "" 0))))
   (void))

@@ -28,7 +28,7 @@ package KontinuumIdwrStatelessNeonSidecar {
         attribute neonSidecarHeader : String  = "csrc/include/kont_idwr_neon_sidecar.h";
         attribute neonSidecarImpl   : String  = "csrc/core/idwr_neon_sidecar.c";
         attribute ffiFacade         : String  = "csrc/ffi-idwr-emmu.ss";
-        attribute auditModule       : String  = "server/idwr-mesh/native-sidecar-capabilities.ss";
+        attribute auditModule       : String  = "server/idwr-mesh/sidecar-capabilities.ss";
         attribute httpRoute         : String  = "GET /v1/plas/neon-sidecar/audit";
         attribute ffiBeforeWaveNine : Integer = 41;
         attribute ffiAfterWaveNine  : Integer = 18;

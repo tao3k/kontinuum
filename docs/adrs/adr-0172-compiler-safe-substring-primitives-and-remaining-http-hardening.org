@@ -62,7 +62,7 @@ live defects:
      zero-alloc ~char=?~ loops (no dependency on ~server/~).
    - Migrate all 8 remaining ~server/~ modules (~idwr-formal-oracles.ss~, ~idwr-mesh-actor.ss~,
      ~idwr-triplane-tx.ss~, ~dag-auto-merge.ss~, ~workflow-engine.ss~, ~mesh-predictive-stress.ss~,
-     ~mesh-wormhole-attractor.ss~, ~native-sidecar-capabilities.ss~) onto ~rc-string-contains?~.
+     ~mesh-wormhole-attractor.ss~, ~sidecar-capabilities.ss~) onto ~rc-string-contains?~.
 
 3. *Fail-Closed Tenant & Parameter Validation on Remaining ~server/delta-strata/~ Proof Routes*:
    - Harden ~proof-audit.ss~ (~compute-policy-swap-dirty-cone~ & ~dispatch-policy-proof-audit-route~)

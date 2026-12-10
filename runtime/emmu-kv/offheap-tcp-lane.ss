@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: `:tao3k/kontinuum/runtime/emmu-kv/offheap-tcp-lane`
-;;; Feature:   NativeActorOffheapLanePipelineProtocol
+;;; Feature:   ActorOffheapLanePipelineProtocol
 ;;;
 ;;; Pure-Scheme True-SMP Striped TCP + OpenSSL 3 Encrypt-then-MAC AEAD Bulk
 ;;; KV-Slab Client & Public Transport Facade:

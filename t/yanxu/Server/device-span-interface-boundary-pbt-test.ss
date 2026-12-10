@@ -106,8 +106,8 @@
         (check (and (member "epistemic-slot-slab" sched-library-roots) #t) => #t)
         (check (and (member "epistemic-bridge-state" sched-library-roots) #t) => #t)
         (check (and (member "epistemic-bridge-telemetry" sched-library-roots) #t) => #t)
-        (check (and (member "epistemic-live-bridge" sched-library-roots) #t) => #t)
-        (check (and (member "epistemic-live-pipeline" sched-library-roots) #t) => #t)))
+        (check (and (member "epistemic-bridge" sched-library-roots) #t) => #t)
+        (check (and (member "epistemic-pipeline" sched-library-roots) #t) => #t)))
 
     (test-case "Arbitrary vendor-neutral backend plugs into DeviceSpanSessionIface"
       (let* ((waves-b (box 0))

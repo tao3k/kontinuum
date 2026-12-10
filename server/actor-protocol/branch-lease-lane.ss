@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: server/actor-protocol
-;;; Feature:   NativeActorDataPlaneLifecycleProtocol
+;;; Feature:   ActorDataPlaneLifecycleProtocol
 ;;;
 ;;; Bi-Temporal Causal Merkle KV-Prefix Helpers & Wait-Free Branch Lease Table
 ;;; with 128B-Isolated Packed `(closed-bit | active-ops)` Inline Atomic

@@ -23,7 +23,6 @@
 
 (import (only-in :clan/poo/object .def .o .@ .call .has?)
         :std/sync/atomic
-        :std/sync/mutex-guard
         :gerbil-ascent/program/api
         :tao3k/kontinuum/server/actor-protocol/idwr-inline-router
         :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh)
@@ -72,16 +71,19 @@
 
     (limits 2048 16384 65536)))
 
-(def %dred-prog-mu  (make-mutex 'kont-idwr-ascent-dred))
-(def %dred-prog-box (make-atomic-box #f))
+(defstruct %ascent-prog-cache
+  ((dred-prog   : :t)
+   (cdcl-prog   : :t)
+   (tx-dag-prog : :t))
+  final: #t)
+
+(def %ascent-progs (make-%ascent-prog-cache #f #f #f))
 
 (def (%get-dred-memtree-program)
-  (or (atomic-box-ref %dred-prog-box (memory-order acquire))
-      (with-owned-mutex-wait %dred-prog-mu
-        (or (atomic-box-ref %dred-prog-box (memory-order relaxed))
-            (let ((prog (%make-dred-memtree-program)))
-              (atomic-box-set! %dred-prog-box prog (memory-order release))
-              prog)))))
+  (or (struct-atomic-ref %ascent-prog-cache %ascent-progs dred-prog acquire)
+      (let* ((prog (%make-dred-memtree-program))
+             (prev (struct-atomic-cas! %ascent-prog-cache %ascent-progs dred-prog #f prog acquire-release)))
+        (if (not prev) prog prev))))
 
 (def (%ascent-valid-u32? x) => :boolean
   (and (integer? x) (exact? x) (>= x 0) (<= x #xffffffff)))
@@ -181,66 +183,64 @@
 
     (limits 2048 16384 65536)))
 
-(def %cdcl-prog-mu  (make-mutex 'kont-idwr-ascent-cdcl))
-(def %cdcl-prog-box (make-atomic-box #f))
-
 (def (%get-cdcl-prune-program)
-  (or (atomic-box-ref %cdcl-prog-box (memory-order acquire))
-      (with-owned-mutex-wait %cdcl-prog-mu
-        (or (atomic-box-ref %cdcl-prog-box (memory-order relaxed))
-            (let ((prog (%make-cdcl-prune-program)))
-              (atomic-box-set! %cdcl-prog-box prog (memory-order release))
-              prog)))))
+  (or (struct-atomic-ref %ascent-prog-cache %ascent-progs cdcl-prog acquire)
+      (let* ((prog (%make-cdcl-prune-program))
+             (prev (struct-atomic-cas! %ascent-prog-cache %ascent-progs cdcl-prog #f prog acquire-release)))
+        (if (not prev) prog prev))))
 
-;; True-SMP wait-free-read / owned-mutex-write CDCL learned conflict-clause store (`ADR-0173`).
-;; Immutable snapshot list published via `atomic-box` (`acquire`/`release`) provides
-;; zero-allocation wait-free reads while serializing deduplicating writes safely.
-;; Layout: #(cdcl-clause-store write-mutex atomic-conflicts-box)
-(def (%cdcl-store-check! store)
-  (unless (and (vector? store) (fx= (vector-length store) 3)
-               (eq? (vector-ref store 0) 'cdcl-clause-store))
-    (error "expected cdcl-clause-store" store)))
+;; Lock-free wait-free-read / CAS-deduplicating CDCL learned conflict-clause store.
+;; Immutable snapshot list published via inline `struct-atomic-cas!` (`acquire-release`)
+;; provides zero-allocation wait-free reads and linearizable deduplicating writes with
+;; zero raw mutexes.
+(defstruct %cdcl-clause-store
+  ((conflicts-slot : :t))
+  final: #t)
 
-(def (make-cdcl-clause-store (initial-conflicts : :list := '()))
+(def (%cdcl-store-check! store) => %cdcl-clause-store
+  (unless (%cdcl-clause-store? store)
+    (error "expected cdcl-clause-store" store))
+  (:- store %cdcl-clause-store))
+
+(def (make-cdcl-clause-store (initial-conflicts : :list := '())) => %cdcl-clause-store
   (let ((dedup '()))
     (for-each (lambda (t) (unless (member t dedup) (set! dedup (cons t dedup))))
               initial-conflicts)
-    (vector 'cdcl-clause-store
-            (make-mutex 'kont-cdcl-store)
-            (make-atomic-box (reverse dedup)))))
+    (make-%cdcl-clause-store (reverse dedup))))
 
-(def (cdcl-store-learn! store tag)
-  (%cdcl-store-check! store)
-  (let ((mu (vector-ref store 1))
-        (bx (vector-ref store 2)))
-    (with-owned-mutex-wait mu
-      (let ((cur (atomic-box-ref bx (memory-order relaxed))))
-        (if (member tag cur)
-          #f
-          (begin
-            (atomic-box-set! bx (cons tag cur) (memory-order release))
-            #t))))))
+(def (cdcl-store-learn! store tag) => :boolean
+  (let ((st (%cdcl-store-check! store)))
+    (:- (let cas ()
+          (let ((cur (:- (struct-atomic-ref %cdcl-clause-store st conflicts-slot acquire) :list)))
+            (if (member tag cur)
+              #f
+              (if (eq? (struct-atomic-cas! %cdcl-clause-store st conflicts-slot cur (cons tag cur) acquire-release) cur)
+                #t
+                (cas)))))
+        :boolean)))
 
-(def (cdcl-store-learn-many! store (tags : :list))
-  (%cdcl-store-check! store)
-  (let ((mu (vector-ref store 1))
-        (bx (vector-ref store 2)))
-    (with-owned-mutex-wait mu
-      (let ((cur (atomic-box-ref bx (memory-order relaxed)))
-            (added 0))
-        (for-each
-          (lambda (tag)
-            (unless (member tag cur)
-              (set! cur (cons tag cur))
-              (set! added (fx+ added 1))))
-          tags)
-        (when (fx> added 0)
-          (atomic-box-set! bx cur (memory-order release)))
-        added))))
+(def (cdcl-store-learn-many! store (tags : :list)) => :fixnum
+  (let ((st (%cdcl-store-check! store)))
+    (:- (let cas ()
+          (let* ((cur   (:- (struct-atomic-ref %cdcl-clause-store st conflicts-slot acquire) :list))
+                 (next  cur)
+                 (added 0))
+            (for-each
+              (lambda (tag)
+                (unless (member tag next)
+                  (set! next (cons tag next))
+                  (set! added (fx+ added 1))))
+              tags)
+            (if (fx= added 0)
+              0
+              (if (eq? (struct-atomic-cas! %cdcl-clause-store st conflicts-slot cur next acquire-release) cur)
+                added
+                (cas)))))
+        :fixnum)))
 
-(def (cdcl-store-conflicts store)
-  (%cdcl-store-check! store)
-  (atomic-box-ref (vector-ref store 2) (memory-order acquire)))
+(def (cdcl-store-conflicts store) => :list
+  (let ((st (%cdcl-store-check! store)))
+    (:- (struct-atomic-ref %cdcl-clause-store st conflicts-slot acquire) :list)))
 
 (def (cdcl-store-count store) => :fixnum
   (length (cdcl-store-conflicts store)))
@@ -277,16 +277,11 @@
 
     (limits 2048 16384 65536)))
 
-(def %tx-dag-prog-mu  (make-mutex 'kont-idwr-ascent-tx-dag))
-(def %tx-dag-prog-box (make-atomic-box #f))
-
 (def (%get-tx-dag-conflict-program)
-  (or (atomic-box-ref %tx-dag-prog-box (memory-order acquire))
-      (with-owned-mutex-wait %tx-dag-prog-mu
-        (or (atomic-box-ref %tx-dag-prog-box (memory-order relaxed))
-            (let ((prog (%make-tx-dag-conflict-program)))
-              (atomic-box-set! %tx-dag-prog-box prog (memory-order release))
-              prog)))))
+  (or (struct-atomic-ref %ascent-prog-cache %ascent-progs tx-dag-prog acquire)
+      (let* ((prog (%make-tx-dag-conflict-program))
+             (prev (struct-atomic-cas! %ascent-prog-cache %ascent-progs tx-dag-prog #f prog acquire-release)))
+        (if (not prev) prog prev))))
 
 ;; Verify a multi-patch workspace transaction via live `:gerbil-ascent` Semi-Naive Datalog:
 ;;   - `patch-deps`: list of `(before-patch . after-patch)` ordering edges

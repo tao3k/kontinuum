@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: server/actor-protocol
-;;; Feature:   NativeActorRaceQuorumStreamProtocol
+;;; Feature:   ActorRaceQuorumStreamProtocol
 ;;;
 ;;; Zero-Thread Native `DirectReplyPeer` Distributed Tree-Race & CALM `k-of-n`
 ;;; Quorum Dispatcher (`server/actor-protocol/cluster-race-quorum-dispatch.ss`).
@@ -29,7 +29,7 @@
         :std/sync/threads
         :tao3k/kontinuum/runtime/concurrency/micro-stream
         :tao3k/kontinuum/runtime/concurrency/race-coordinator
-        :tao3k/kontinuum/server/actor-protocol/native-actor-dispatch-pool
+        :tao3k/kontinuum/server/actor-protocol/actor-dispatch-pool
         :tao3k/kontinuum/server/actor-protocol/engine-actor
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/cluster-placement)

@@ -24,8 +24,8 @@
     "epistemic-slot-slab"
     "epistemic-bridge-state"
     "epistemic-bridge-telemetry"
-    "epistemic-live-bridge"
-    "epistemic-live-pipeline"
-    "live-kbp-bilinear-decoder"
+    "epistemic-bridge"
+    "epistemic-pipeline"
+    "kbp-bilinear-decoder"
     "residency-wave-guard"
-    "live-substrate-wave-actuator"))
+    "substrate-wave-actuator"))

@@ -1,0 +1,55 @@
+#+TITLE: Native Gerbil-SMP Zero-Condvar Transport and Staging Actor Protocol Architecture
+#+SUBTITLE: Eliminating Condition Variables and Boxed Atomics Across server/actor-protocol/ via Inline-Atomic Treiber Staging, Native :std/actor Adaptive-Spin TX Writers, and Zero-Allocation Completion Rendezvous
+#+STARTUP: overview
+
+- Namespace: Server.ActorProtocol
+- Feature: ActorTransportStageProtocol
+- Requirements: REQ-NATSP-1..6
+- Lean 4 Proof (Unbounded Universal on `tao3k/lean-poo` `v4.34.0`): [[file:../../dev/proofs/lean/ActorTransportStageProtocolSafety.lean][ActorTransportStageProtocolSafety.lean]]
+- Quint Model (Bounded Multi-Actor Interleaving): [[file:../../dev/proofs/quint/actor_transport_stage_spec.qnt][actor_transport_stage_spec.qnt]]
+- SysML v2 Contract: [[file:../../dev/sysml/compiler/structural-context/actor-transport-stage-protocol.sysml][actor-transport-stage-protocol.sysml]]
+
+* 1. Architectural Motivation: Achieving Zero Condition Variables Across `server/actor-protocol/`
+
+A repo-wide synchronization audit of `server/actor-protocol/` (`65` files, `23,358` lines) revealed that only two modules still allocated raw `make-condition-variable` primitives and per-stream/per-channel mutexes on the hot data plane, while two companion fast lanes still spawned plain threads that bypassed Gerbil-SMP's adaptive `ActorState.inbox-seq` spin-wait:
+
+1. `server/actor-protocol/pd-slab-stage.ss`: allocated a `make-mutex` and `make-condition-variable` per KV-slab stream and blocked in a `%cv-wait-relock!` loop.
+2. `server/actor-protocol/ensemble-peer-tx.ss`: spawned a raw `make-thread` instead of a native `:std/actor`, held `tx-mu`/`tx-cv` across sleep/wake and close-drain transitions, and allocated seven separate `atomic-fxbox` heap wrappers per `peer-channel`.
+3. `server/actor-protocol/engine-fast-lanes.ss`: spawned `<aname>/kv` and `<aname>/ctrl` via plain `spawn/name` + `thread-receive`, leaving `actor-thread-state-acquire` `#f` and skipping Gerbil-SMP's 96-iteration adaptive SMP spin-before-park path in `mailbox-take-deadline!`.
+
+* 2. Native Gerbil-SMP Convergence Design
+
+** 2.1 Zero-Condvar Lock-Free Treiber Slab Staging (`pd-slab-stage.ss`)
+
+- `%pd-slab-entry` (`final: #t`) eliminates per-stream `mu` and `cv` completely.
+- `slabs-slot` is an inline MOP atomic slot holding either an open list of `#(block-idx plen payload)` tuples or the unique closed sentinel `%slab-closed`.
+- `pd-slab-stage-put-item!` increments global `live-count` / `live-bytes` once before its `slabs-slot` CAS loop:
+  - If `slabs-slot` is `%slab-closed`, it immediately rolls back `live-count` / `live-bytes` and invokes `%release-one-staged!` (zero buffer leaks and strictly non-negative `live-count` at every interleaving).
+  - If CAS succeeds, it atomically increments inline `count-slot` (`seq_cst`) and checks inline `expected-slot` (`seq_cst`); once `expected > 0` and `count >= expected`, it posts Gerbil-SMP's lock-free 4-state `Completion` (`ready-compl`).
+- `pd-slab-stage-take!` stores `expected-slot` (`seq_cst`), rechecks `count-slot` and `slabs-slot`, and if not yet ready awaits `(%completion-wait-deadline! e.ready-compl deadline %slab-timeout-tag)` (zero allocation, 32-iteration cross-core SMP spin before lazy park), then executes a single linearizable CAS swapping `slabs-slot -> %slab-closed` to steal the exact staged slab list.
+
+** 2.2 Native `:std/actor` Per-Peer TX Writer & 128B-Isolated `peer-channel` (`ensemble-peer-tx.ss` & `ensemble-host.ss`)
+
+- All seven hot atomic flags/counters on `peer-channel` become 128-byte cache-line-isolated inline MOP atomic slots (`tx-actor-slot`, `tx-sleeping-slot`, `abort-slot`, `closed-slot`, `tx-inflight-slot`, separated by padding from `waiter-live-slot`, `waiter-enq-slot`, `waiter-trim-slot`).
+- `spawn-channel-tx-actor!` spawns a genuine `:std/actor` via `spawn/actor`, initializing `ActorState` and publishing its thread handle into `tx-actor-slot`.
+- When `c.tx-q` is empty and open, the TX Actor drains any leftover wake tokens with `mailbox-take-nonblocking!`, stores `tx-sleeping-slot = 1` (`seq_cst`), rechecks `tx-q`/`closed-slot`/`abort-slot`, and parks via native `(mailbox-take-deadline! #f)` (96-iteration `inbox-seq` SMP spin before parking).
+- Producers in `enqueue-tx-item!` and `signal-channel-tx!` execute a single-winner `struct-atomic-cas! peer-channel c tx-sleeping-slot 1 0 sequentially-consistent`; only the single winner sends `'tx-wake` via `thread-send-fast!` (zero `tx-mu`, zero `tx-cv`, zero wake storms).
+- `close-data-channel!` awaits pre-close in-flight producers via a native `:std/sync/completion` (`c.inflight-done`) posted when `tx-inflight-slot` drops `1 -> 0` under `closed-slot == 1`, preserving exact-once graceful queue drain across concurrent double closes.
+
+** 2.3 Native Adaptive-Spin Companion Fast Lanes (`engine-fast-lanes.ss`)
+
+- `spawn-engine-kv-sink!` and `spawn-engine-ctrl-fast-lane!` run as native `spawn/actor` loops combining `(mailbox-take-deadline! #f)` with non-blocking burst drain via `(mailbox-take-nonblocking!)`, activating Gerbil-SMP's `ActorState.inbox-seq` adaptive spin on every inbound KV slab and Bit-30 control frame.
+
+* 3. Formal Verification Division (Zero Duplication)
+
+- *Gate 1 — Lean 4 (`tao3k/lean-poo` `v4.34.0`, `-DwarningAsError=true`)*: proves 4-tier native transport-stage `C3` precedence & `SlotSpec` composition, `RecordDescription` cold-slot framing, arbitrary-length hot-slot `Patch.frame` & `Obligation.stable`, `SharedCellRefinement` single-build/wait-free hit, `ComponentPublication.installChecked` permanence, unbounded Treiber slab-stage exact conservation & non-negative live accounting, and unbounded TX pre-close inflight fence & exact-once drain.
+- *Gate 2 — Quint*: verifies bounded fine-grained multi-Actor concurrent interleavings across `3` TX producers + `2` concurrent closers + native TX Actor (single-winner Dekker `1 -> 0` CAS wakeup, `inflight-done` completion fence, double-close graceful queue preservation) and `3` slab producers + consumer `take!` + purger (`4/4` adversarial tests + `2,000 × 50` random steps, `0` violations).
+- *Gate 3 — SysML v2*: `REQ-NATSP-1..6` strictly validated (`sysml -strict -no-record-cache -validate`, `0` errors).
+
+* 4. Measured 12-Core True-SMP Gains (`GAMBOPT=p12`)
+
+- *Zero-Condvar Treiber KV-Slab Staging + 16-Shard Index Striping (`pd-slab-stage.ss`, `16,384` slabs across `256` concurrent Producer/Consumer Actors × `16` waves)*: single-mutex index `444–527 ms` (`31k–37k slabs/s`) -> **`24–26 ms` (`624,013–674,325 slabs/s`, `18.3x–21.7x` speedup)**, `16,384/16,384` exact conservation, `live_delta=0`.
+- *Concurrent Disconnect-Purge Storm (`pd-slab-stage.ss`, `64` Producer Actors racing `8` Purger Actors with `slab-buffer-pool`)*: **`1,024/1,024` recycled (`0` leaks, `live_delta=0`)** in **`5–8 ms`**.
+- *Native `:std/actor` Per-Peer TX Coalescing Writers (`ensemble-peer-tx.ss`, `16` TX Writer Actors hammered by `128` Producer Actors + concurrent double graceful close, `65,536` frames)*: **`1,077,504–1,171,859 frames/s`** (`56–61 ms`), `26.2x–29.1x` batch coalescing (`2,255–2,501` writes for `65,536` frames), `99.76%–99.79%` zero-wakeup skip efficiency, **`0` orphans**.
+- *Abortive/Graceful Close Storm (`16` channels × `64` Producer Actors + `32` concurrent closers)*: **`6–17 ms`**, `0` open or non-empty channels, `0` deadlocks.
+- *Repo-Wide Sync Hygiene*: `0` `make-condition-variable` / `%cv-wait-relock!` calls across all `65` files (`23,358+` lines) of `server/actor-protocol/`, and `RAW_MUTEX_REPO_WIDE_19_TREES=0` preserved.

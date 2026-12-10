@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: server/actor-protocol
-;;; Feature:   NativeActorTransportWireDirectReplyProtocol
+;;; Feature:   ActorTransportWireDirectReplyProtocol
 ;;;
 ;;; Native Zero-Lock Symmetric Coalescing Gerbil `ActorHost` over
 ;;; `:std/ensemble/network` + `:std/actor/serde` (`server/actor-protocol/ensemble-host.ss`):
@@ -37,7 +37,7 @@
         :tao3k/kontinuum/server/actor-protocol/slab-buffer-pool
         :tao3k/kontinuum/server/actor-protocol/wire-frame-codec
         :tao3k/kontinuum/server/actor-protocol/fast-rpc-codec
-        :tao3k/kontinuum/server/actor-protocol/native-actor-dispatch-pool
+        :tao3k/kontinuum/server/actor-protocol/actor-dispatch-pool
         :tao3k/kontinuum/server/actor-protocol/ensemble-peer-tx
         :tao3k/kontinuum/server/actor-protocol/ensemble-peer-rx)
 

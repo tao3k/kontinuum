@@ -20,7 +20,7 @@ package KontinuumDelcLiveHotpathLowMemoryClosure {
              *     unconditionally release leases on normal end, abort unwind, duplicate end,
              *     or `shutdown-default-moe-strata!`, and record live decode co-activation
              *     edges & speculative lookahead into `MixedPrecisionExpertPool`.
-             * (3) RT-99: `server/scheduler-plane/live-kbp-bilinear-decoder.ss` eliminates
+             * (3) RT-99: `server/scheduler-plane/kbp-bilinear-decoder.ss` eliminates
              *     cross-request `cached-y0-box` fallback contamination (`'cache-miss` fail-closed),
              *     gates Plane-0 and Plane-1 admission through `HybridComputeOffloadRouter`
              *     floor budgets (`'budget-denied` fail-closed), and supports Stage-A2 in-place

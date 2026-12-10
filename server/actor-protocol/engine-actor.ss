@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: server/actor-protocol
-;;; Feature:   NativeActorDirectForwardDispatchProtocol
+;;; Feature:   ActorDirectForwardDispatchProtocol
 ;;;
 ;;; Native Gerbil Actor Distributed & Concurrent Protocol Core
 ;;; (`server/actor-protocol/engine-actor.ss`):
@@ -42,7 +42,7 @@
         :tao3k/kontinuum/server/actor-protocol/shm-slab-lane
         :tao3k/kontinuum/server/actor-protocol/expert-mesh-directory
         :tao3k/kontinuum/server/actor-protocol/engine-fast-lanes
-        :tao3k/kontinuum/server/actor-protocol/native-actor-dispatch-pool
+        :tao3k/kontinuum/server/actor-protocol/actor-dispatch-pool
         :tao3k/kontinuum/server/actor-protocol/pd-slab-stage
         :tao3k/kontinuum/server/actor-protocol/slab-buffer-pool
         :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor

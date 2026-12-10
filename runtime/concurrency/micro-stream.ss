@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: runtime/concurrency
-;;; Feature:   NativeActorRaceQuorumStreamProtocol
+;;; Feature:   ActorRaceQuorumStreamProtocol
 ;;;
 ;;; Zero-Condvar Lock-Free Batched Async Micro-Streaming & Fair Two-Queue Merger
 ;;; (`runtime/concurrency/micro-stream.ss`; Chase-Lev `WSDeque` pool modularized
@@ -13,8 +13,8 @@
 ;;;   - Upstream `:std/sync/concurrent` `LFQueue`, `ConcurrentTable`,
 ;;;     `:std/sync/completion` 4-state `%completion-wait-deadline!`, and
 ;;;     `:std/actor/interaction` `thread-send-fast!`.
-;;;   - `dev/proofs/lean/NativeActorRaceQuorumStreamProtocolSafety.lean` (lean-poo).
-;;;   - `dev/proofs/quint/native_actor_race_quorum_stream_spec.qnt`.
+;;;   - `dev/proofs/lean/ActorRaceQuorumStreamProtocolSafety.lean` (lean-poo).
+;;;   - `dev/proofs/quint/actor_race_quorum_stream_spec.qnt`.
 ;;;   - `dev/proofs/lean/TwoQueueReceiptMerge.lean` & `MicroStreamReceiptSafety.lean`.
 ;;;   - Zero `make-condition-variable`, zero `thread-sleep!`, zero `server/` or `csrc/` FFI.
 
