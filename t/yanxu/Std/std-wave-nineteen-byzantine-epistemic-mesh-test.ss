@@ -249,11 +249,11 @@
         (check (.@ dec proof-tag) => "lean4-proof-v1")
         ;; CLOS-MOP epoch-cached regime gate
         (let ((cache (make-byzantine-regime-cache)))
-          (check (clos-gen-cache-call-fast! cache PostBandwidthServingRegime. 40 500)
+          (check (clos-gen-cache-call-fast! cache EpistemicServingRegime. 40 500)
                  => 'admit-ecore-and-seed-l0)
           (check (clos-gen-cache-call-fast! cache ColdNoveltyServingRegime. 40 500)
                  => 'admit-ecore-background-only)
-          (check (clos-gen-cache-call-fast! cache PostBandwidthServingRegime. 999 500)
+          (check (clos-gen-cache-call-fast! cache EpistemicServingRegime. 999 500)
                  => 'clamp-anti-dos-preserve-vsync))
         ;; Native `:std/interface` `EpistemicStage`
         (let* ((sink (make-still-telemetry-sink 4 '(admitted rejected)))

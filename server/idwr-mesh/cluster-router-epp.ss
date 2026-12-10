@@ -94,7 +94,7 @@
     eager-poo-slot-materialization))
 
 (defmethod/tracked (engine-specialize (eng (prototype ClusterRouterEppEngine.))
-                                      (regime (prototype PostBandwidthServingRegime.)))
+                                      (regime (prototype EpistemicServingRegime.)))
   (list (cons 'mode 'native-sync-cluster-router-epp)
         (cons 'raw-mutex-sites 0)
         (cons 'default-owner-capacity +default-owner-map-capacity+)

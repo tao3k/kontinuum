@@ -361,7 +361,7 @@
                  '((seqlock-consistent? . #t) (prob-bp . 10001)))
                => #f)
         (let ((caps (engine-capabilities EpistemicDecisionPackStore.))
-              (spec-pb (engine-specialize EpistemicDecisionPackStore. PostBandwidthServingRegime.))
+              (spec-pb (engine-specialize EpistemicDecisionPackStore. EpistemicServingRegime.))
               (spec-cn (engine-specialize EpistemicDecisionPackStore. ColdNoveltyServingRegime.)))
           (check (and (memq 'seqlock-consistent-snapshot caps)
                       (memq 'dual-gen-ab-sidecar-fallback caps)

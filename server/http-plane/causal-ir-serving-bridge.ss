@@ -115,7 +115,7 @@
     eager-poo-slot-materialization))
 
 (defmethod/tracked (engine-specialize (eng (prototype CausalIrServingBridgeEngine.))
-                                      (regime (prototype PostBandwidthServingRegime.)))
+                                      (regime (prototype EpistemicServingRegime.)))
   (list (cons 'mode 'native-sync-causal-ir-serving-bridge)
         (cons 'raw-mutex-sites 0)
         (cons 'default-max-runtimes +cir-default-max-runtimes+)

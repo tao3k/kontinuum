@@ -501,7 +501,7 @@
     abnormal-teardown-drain))
 
 (defmethod/tracked (engine-specialize (eng (prototype SchedulerCoreEngine.))
-                                      (regime (prototype PostBandwidthServingRegime.)))
+                                      (regime (prototype EpistemicServingRegime.)))
   (list (cons 'mode 'native-mutex-guard-vsync-micro-quantum-scheduler)
         (cons 'vsync-min-slice-us 800)
         (cons 'vsync-max-slice-us 1500)

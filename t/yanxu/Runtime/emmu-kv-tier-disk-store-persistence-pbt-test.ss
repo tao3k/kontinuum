@@ -30,7 +30,7 @@
         :std/sync/atomic
         (only-in :tao3k/kontinuum/std/contracts/objects
                  engine-contract-admissible? engine-capabilities engine-specialize
-                 PostBandwidthServingRegime. ColdNoveltyServingRegime.)
+                 EpistemicServingRegime. ColdNoveltyServingRegime.)
         :tao3k/kontinuum/std/testing/types
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
@@ -464,7 +464,7 @@
                  (store-open? . #t) (lstat-nofollow? . #f)))
              => #f)
       (let ((caps (engine-capabilities EmmuKvTierDiskStoreEngine.))
-            (spec-pb (engine-specialize EmmuKvTierDiskStoreEngine. PostBandwidthServingRegime.))
+            (spec-pb (engine-specialize EmmuKvTierDiskStoreEngine. EpistemicServingRegime.))
             (spec-cn (engine-specialize EmmuKvTierDiskStoreEngine. ColdNoveltyServingRegime.)))
         (check (not (not (memq 'lstat-symlink-and-reserved-word-firewall caps))) => #t)
         (check (not (not (memq 'exact-disk-byte-budget-conservation caps))) => #t)

@@ -269,8 +269,8 @@
         (check (and (memq 'pure-scheme-poo-engine mtl-caps)
                     (memq 'metal-blind-actuator mtl-caps) #t) => #t))
       ;; 2-arg CLOS multi-dispatch over `(ExecutionEngineProto., ServingRegimeBase.)`.
-      (let ((spec-cpu (engine-specialize CpuExecutionEngineProto. PostBandwidthServingRegime.))
-            (spec-mtl (engine-specialize MetalExecutionEngineProto. PostBandwidthServingRegime.))
+      (let ((spec-cpu (engine-specialize CpuExecutionEngineProto. EpistemicServingRegime.))
+            (spec-mtl (engine-specialize MetalExecutionEngineProto. EpistemicServingRegime.))
             (spec-cld (engine-specialize MetalExecutionEngineProto. ColdNoveltyServingRegime.)))
         (check (cdr (assq 'dispatch spec-cpu)) => 'forced-first-cpu-deterministic)
         (check (cdr (assq 'dispatch spec-mtl)) => 'forced-first-metal-blind-actuator)

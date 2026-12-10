@@ -219,8 +219,8 @@
     (test-case "CLOS-MOP Regime Gate (`clos-gen-cache-call-fast!`) & 8-Worker True-SMP O(1) Revocation"
       ;; Sub-100ns cached CLOS regime gate
       (let ((rcache (make-cartridge-regime-cache)))
-        (check (clos-gen-cache-call-fast! rcache PostBandwidthServingRegime. 7 0) => #f)
-        (check (clos-gen-cache-call-fast! rcache PostBandwidthServingRegime. 7 1) => #t)
+        (check (clos-gen-cache-call-fast! rcache EpistemicServingRegime. 7 0) => #f)
+        (check (clos-gen-cache-call-fast! rcache EpistemicServingRegime. 7 1) => #t)
         (check (clos-gen-cache-call-fast! rcache RecurrentBarrierServingRegime. 7 1) => #f)
         (check (clos-gen-cache-call-fast! rcache RecurrentBarrierServingRegime. 7 2) => #t)
         (check (clos-gen-cache-call-fast! rcache RecurrentBarrierServingRegime. 0 1) => #t))

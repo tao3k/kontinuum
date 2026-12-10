@@ -85,7 +85,7 @@
     eager-poo-slot-materialization))
 
 (defmethod/tracked (engine-specialize (eng (prototype StateHandoffEngine.))
-                                      (regime (prototype PostBandwidthServingRegime.)))
+                                      (regime (prototype EpistemicServingRegime.)))
   (list (cons 'mode 'native-sync-state-handoff)
         (cons 'raw-mutex-sites 0)
         (cons 'default-max-entries +state-handoff-default-max-entries+)

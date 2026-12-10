@@ -574,7 +574,7 @@
 (defmethod/tracked (cartridge-regime-gate (regime (prototype ServingRegimeBase.)) namespace-id local-proofs)
   (and (fx>= namespace-id 0) (fx>= local-proofs 1)))
 
-(defmethod/tracked (cartridge-regime-gate (regime (prototype PostBandwidthServingRegime.)) namespace-id local-proofs)
+(defmethod/tracked (cartridge-regime-gate (regime (prototype EpistemicServingRegime.)) namespace-id local-proofs)
   ;; Post-bandwidth regime requires >= 1 verified local proof before L0 short-circuit.
   (and (fx>= namespace-id 0) (fx>= local-proofs 1)))
 
@@ -592,14 +592,14 @@
     (lambda (_gf _gen)
       ;; Probe canonical regime dispatch once per CLOS epoch; unknown/extended
       ;; regimes fall back to live `cartridge-regime-gate` CLOS generic.
-      (let ((pb-nat  (cartridge-regime-gate PostBandwidthServingRegime. 0 1))
-            (pb-for1 (cartridge-regime-gate PostBandwidthServingRegime. 1 1))
+      (let ((pb-nat  (cartridge-regime-gate EpistemicServingRegime. 0 1))
+            (pb-for1 (cartridge-regime-gate EpistemicServingRegime. 1 1))
             (rb-nat  (cartridge-regime-gate RecurrentBarrierServingRegime. 0 1))
             (rb-for1 (cartridge-regime-gate RecurrentBarrierServingRegime. 1 1))
             (rb-for2 (cartridge-regime-gate RecurrentBarrierServingRegime. 1 2)))
         (lambda (regime ns lproofs)
           (cond
-            ((eq? regime PostBandwidthServingRegime.)
+            ((eq? regime EpistemicServingRegime.)
              (if (fx= ns 0)
                (and (fx>= lproofs 1) pb-nat)
                (and (fx>= lproofs 1) pb-for1)))

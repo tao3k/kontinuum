@@ -209,7 +209,7 @@
                              reactive-config-lens-mixin: [EngineProtocolContract]
                              protocol-bundle-registry: [EngineProtocolContract]
                              serving-regime-base: [EngineProtocolContract]
-                             post-bandwidth-serving-regime: [EngineProtocolContract]
+                             epistemic-serving-regime: [EngineProtocolContract]
                              cold-novelty-serving-regime: [EngineProtocolContract]
                              recurrent-barrier-serving-regime: [EngineProtocolContract])
                      sealed: #t)]

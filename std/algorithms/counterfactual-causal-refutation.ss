@@ -621,7 +621,7 @@
     ((fx= remaining-doomed 0) 'lyapunov-converged-fast-pass)
     (else 'active-pre-exec-refutation)))
 
-(defmethod/tracked (cccr-regime-policy (r (prototype PostBandwidthServingRegime.)) remaining-doomed censorship-rejects)
+(defmethod/tracked (cccr-regime-policy (r (prototype EpistemicServingRegime.)) remaining-doomed censorship-rejects)
   (cond
     ((fx> censorship-rejects 0) 'strict-local-witness-quarantine)
     ((fx= remaining-doomed 0) 'zero-alloc-l1-bitset-converged)
@@ -642,10 +642,10 @@
              'verified-cold-novelty-pass))
           ((fx> censorship-rejects 0) 'strict-local-witness-quarantine)
           ((fx= remaining-doomed 0)
-           (if (eq? regime PostBandwidthServingRegime.)
+           (if (eq? regime EpistemicServingRegime.)
              'zero-alloc-l1-bitset-converged
              'lyapunov-converged-fast-pass))
-          ((eq? regime PostBandwidthServingRegime.) 'fast-still-bitset-pre-exec-gate)
+          ((eq? regime EpistemicServingRegime.) 'fast-still-bitset-pre-exec-gate)
           (else 'active-pre-exec-refutation))))))
 
 (defstruct cccr-refutation-stage
@@ -785,7 +785,7 @@
     graph-diff-byzantine-mesh-and-causal-ir-bridges))
 
 (defmethod/tracked (engine-specialize (eng (prototype CounterfactualCausalRefutationEngine.))
-                                      (regime (prototype PostBandwidthServingRegime.)))
+                                      (regime (prototype EpistemicServingRegime.)))
   '((strategy . l1-still-bitset-pre-exec-refutation-gate)
     (default-motif-cap . 4096) (refute-us . 80) (build-us . 12000)))
 

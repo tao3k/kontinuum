@@ -198,7 +198,7 @@
              (dag     `((active-branch . "main")
                         (branches . (("main" . ,(timeline-make-branch-rec "" 0 (list e1)))))))
              (caps    (engine-capabilities SessionTimelineEngine.))
-             (sp-pb   (engine-specialize SessionTimelineEngine. PostBandwidthServingRegime.))
+             (sp-pb   (engine-specialize SessionTimelineEngine. EpistemicServingRegime.))
              (sp-cn   (engine-specialize SessionTimelineEngine. ColdNoveltyServingRegime.))
              (out-ok  (.call SessionTimelinePipeline. run `((cut-entry . ,e1) (dag . ,dag))))
              (out-bad (.call SessionTimelinePipeline. run `((cut-entry . ,bad-e1) (dag . ,dag)))))

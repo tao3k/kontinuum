@@ -36,7 +36,7 @@
         :std/crypto/hmac
         (only-in :tao3k/kontinuum/std/contracts/objects
                  engine-contract-admissible? engine-capabilities engine-specialize
-                 PostBandwidthServingRegime. ColdNoveltyServingRegime.)
+                 EpistemicServingRegime. ColdNoveltyServingRegime.)
         (only-in :tao3k/kontinuum/std/ops/hash-ops crc32c-4lane-digest64)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u8-put-u32-be! u8-put-u64-be!)
@@ -419,7 +419,7 @@
             (check (not (not (memq 'per-connection-monotonic-anti-replay
                                    (engine-capabilities OffheapTcpLaneEngine.))))
                    => #t)
-            (let ((sp-pb (engine-specialize OffheapTcpLaneEngine. PostBandwidthServingRegime.))
+            (let ((sp-pb (engine-specialize OffheapTcpLaneEngine. EpistemicServingRegime.))
                   (sp-cn (engine-specialize OffheapTcpLaneEngine. ColdNoveltyServingRegime.)))
               (check (cdr (assq 'anti-replay? sp-pb)) => #t)
               (check (cdr (assq 'audit-crc32c? sp-cn)) => #t)))

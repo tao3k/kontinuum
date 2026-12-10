@@ -336,7 +336,7 @@
           (check (and (memq 'arm-fenced-seqlock-slab caps) #t) => #t)
           (check (and (memq 'knuth-backward-shift-directory caps) #t) => #t)
           (check (and (memq 'exact-once-probationary-graduation caps) #t) => #t))
-        (let ((pb (engine-specialize ShortCircuitEmmu. PostBandwidthServingRegime.))
+        (let ((pb (engine-specialize ShortCircuitEmmu. EpistemicServingRegime.))
               (cn (engine-specialize ShortCircuitEmmu. ColdNoveltyServingRegime.)))
           (check (cdr (assq 'strategy pb)) => 'lockfree-l0-morphism-tlb-short-circuit)
           (check (cdr (assq 'strategy cn)) => 'bypass-l0-l1-on-cold-novelty))))))

@@ -576,7 +576,7 @@
         ((fx= uncov 0) 'full-root-tcb-fast-convergence)
         (else 'active-inductive-tactic-refinement)))
 
-(defmethod/tracked (sev-regime-policy (r (prototype PostBandwidthServingRegime.)) uncov halted)
+(defmethod/tracked (sev-regime-policy (r (prototype EpistemicServingRegime.)) uncov halted)
   (cond ((fx> halted 0) 'sovereign-godelian-human-gate)
         ((fx= uncov 0) 'zero-alloc-l1-verifier-converged)
         (else 'fast-still-bitset-tactic-refinement)))
@@ -594,9 +594,9 @@
            (if (fx> uncov 0) 'conservative-pcc-anchored-refinement 'verified-cold-novelty-tcb))
           ((fx> halted 0) 'sovereign-godelian-human-gate)
           ((fx= uncov 0)
-           (if (eq? regime PostBandwidthServingRegime.)
+           (if (eq? regime EpistemicServingRegime.)
              'zero-alloc-l1-verifier-converged 'full-root-tcb-fast-convergence))
-          ((eq? regime PostBandwidthServingRegime.) 'fast-still-bitset-tactic-refinement)
+          ((eq? regime EpistemicServingRegime.) 'fast-still-bitset-tactic-refinement)
           (else 'active-inductive-tactic-refinement))))))
 
 (defstruct sev-verifier-stage
@@ -722,7 +722,7 @@
     cccr-byzantine-mesh-and-independent-pcc-bridges))
 
 (defmethod/tracked (engine-specialize (eng (prototype SelfEvolvingVerifierEngine.))
-                                      (regime (prototype PostBandwidthServingRegime.)))
+                                      (regime (prototype EpistemicServingRegime.)))
   '((strategy . l1-still-bitset-fast-oracle-refinement)
     (default-state-cap . 4096) (godelian-human-signed-required . #t)))
 

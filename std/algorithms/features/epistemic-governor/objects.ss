@@ -9,7 +9,7 @@
 
 (.def epistemic-governor-feature
   feature: 'epistemic-governor
-  implementation: 'post-bandwidth-vcv-nsr-framebank-elevator-governor
+  implementation: 'epistemic-vcv-nsr-framebank-elevator-governor
   (EpistemicGovernor. := EpistemicGovernor.)
   (epistemic-vcv := epistemic-vcv)
   (epistemic-nsr := epistemic-nsr)

@@ -15,7 +15,7 @@
                  engine-capabilities engine-capabilities$clos-generic
                  engine-specialize   engine-specialize$clos-generic
                  ServingRegimeBase.
-                 PostBandwidthServingRegime.
+                 EpistemicServingRegime.
                  ColdNoveltyServingRegime.
                  RecurrentBarrierServingRegime.)
         (only-in :tao3k/kontinuum/std/protocols/syntax defmethod/tracked)
@@ -167,14 +167,14 @@
 
 ;; 2-Arg CLOS-MOP Multi-Dispatch over `(ExecutionEngineProto., ServingRegimeBase.)`.
 (defmethod/tracked (engine-specialize (eng (prototype CpuExecutionEngineProto.))
-                                      (r (prototype PostBandwidthServingRegime.)))
+                                      (r (prototype EpistemicServingRegime.)))
   (list (cons 'backend 'cpu)
         (cons 'regime (.@ r regime-name))
         (cons 'dispatch 'forced-first-cpu-deterministic)
         (cons 'dram-bypass? #t)))
 
 (defmethod/tracked (engine-specialize (eng (prototype MetalExecutionEngineProto.))
-                                      (r (prototype PostBandwidthServingRegime.)))
+                                      (r (prototype EpistemicServingRegime.)))
   (list (cons 'backend 'metal)
         (cons 'regime (.@ r regime-name))
         (cons 'dispatch 'forced-first-metal-blind-actuator)

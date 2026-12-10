@@ -125,7 +125,7 @@
     ((##fx= island 0) 'dispatch-host-cpu)
     (else 'dispatch-vector-simd)))
 
-(defmethod/tracked (silicon-island-policy (r (prototype PostBandwidthServingRegime.)) island m4-safe?)
+(defmethod/tracked (silicon-island-policy (r (prototype EpistemicServingRegime.)) island m4-safe?)
   (if (not m4-safe?)
     'reject-slc-m4-violation
     (if (##fx= island 2) 'slc-cube-fused 'slc-vector-fused)))

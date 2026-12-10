@@ -257,7 +257,7 @@
           (check (.@ dec tokens-collapsed) => 16))
         ;; CLOS-MOP epoch-cached regime policy + engine protocol methods
         (let ((cache (make-graph-diff-regime-cache)))
-          (check (clos-gen-cache-call-fast! cache PostBandwidthServingRegime. 8 0)
+          (check (clos-gen-cache-call-fast! cache EpistemicServingRegime. 8 0)
                  => 'fast-still-wave-commit)
           (check (clos-gen-cache-call-fast! cache ColdNoveltyServingRegime. 8 2)
                  => 'escalate-symbolic-early)
@@ -270,7 +270,7 @@
                    GraphDiffMorphismEngine. '((batch-ops . 17) (tokens-per-op . 12) (retry-streak . 0)))
                  => #f)
           (check (pair? (engine-capabilities GraphDiffMorphismEngine.)) => #t)
-          (check (assq 'strategy (engine-specialize GraphDiffMorphismEngine. PostBandwidthServingRegime.))
+          (check (assq 'strategy (engine-specialize GraphDiffMorphismEngine. EpistemicServingRegime.))
                  => '(strategy . still-staged-confluent-wave-atomic-commit)))
         ;; Native `:std/interface` `EpistemicStage`
         (let* ((sink (make-still-telemetry-sink 4 '(committed-ops rejected-waves)))

@@ -12,7 +12,7 @@
         :std/sync/threads
         (only-in :tao3k/kontinuum/std/contracts/objects
                  engine-contract-admissible? engine-capabilities engine-specialize
-                 PostBandwidthServingRegime. ColdNoveltyServingRegime.)
+                 EpistemicServingRegime. ColdNoveltyServingRegime.)
         :tao3k/kontinuum/std/testing/types
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
@@ -264,7 +264,7 @@
 
     (test-case "M39e: ADR-0203 defmethod/tracked StillArenaEngine. CLOS-MOP"
       (let ((caps (engine-capabilities StillArenaEngine.))
-            (pb (engine-specialize StillArenaEngine. PostBandwidthServingRegime.))
+            (pb (engine-specialize StillArenaEngine. EpistemicServingRegime.))
             (cn (engine-specialize StillArenaEngine. ColdNoveltyServingRegime.)))
         (check (engine-contract-admissible?
                  StillArenaEngine.

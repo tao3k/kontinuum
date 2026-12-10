@@ -198,7 +198,7 @@
       ((##fx= island 2) 'dispatch-cold-cube-pingpong)
       (else 'dispatch-cold-vector-zero-swap))))
 
-(defmethod/tracked (lowmem-dispatch-policy (r (prototype PostBandwidthServingRegime.)) island flags)
+(defmethod/tracked (lowmem-dispatch-policy (r (prototype EpistemicServingRegime.)) island flags)
   (if (##fx= (##fxand flags 7) 7)
     (if (##fx= island 2) 'dispatch-slc-cube-fused 'dispatch-slc-vector-fused)
     'reject-slc-energy-envelope))
@@ -216,7 +216,7 @@
              (cond ((not (and m4? m5? lut?)) 'reject-cold-lowmem-guard)
                    ((##fx= island 2) 'dispatch-cold-cube-pingpong)
                    (else 'dispatch-cold-vector-zero-swap)))
-            ((eq? regime PostBandwidthServingRegime.)
+            ((eq? regime EpistemicServingRegime.)
              (if (##fx= (##fxand flags 7) 7)
                (if (##fx= island 2) 'dispatch-slc-cube-fused 'dispatch-slc-vector-fused)
                'reject-slc-energy-envelope))
@@ -358,7 +358,7 @@
     mcde-early-exit-esjs-tile-fusion-and-srt-residual-live-bridges))
 
 (defmethod/tracked (engine-specialize (eng (prototype SingleNodeLowmemEnergyEngine.))
-                                      (regime (prototype PostBandwidthServingRegime.)))
+                                      (regime (prototype EpistemicServingRegime.)))
   '((strategy . still-slab-poo-composed-lowmem-energy)
     (ram-cap-kib . 2097152) (tdp-cap-mw . 35000) (ram-floor-kib . 524288)))
 

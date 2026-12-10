@@ -301,14 +301,28 @@
               (when (%sub-contains? lc vendor)
                 (set! leaks (cons (string-append "VENDOR_LOCKED_HTTP_PLANE_FILENAME: " rel) leaks))))
             '("metal" "cuda" "rocm" "vulkan" "ascend")))))
-    ;; 9. Production Scheme planes MUST NOT carry legacy bandwidth-coupled filenames.
+    ;; 9. Production Scheme planes MUST NOT carry legacy serving filenames or code symbols.
     (for-each
       (lambda (sub)
         (%for-each-ss (string-append srcdir "/" sub) sub
-          (lambda (_full rel)
+          (lambda (full rel)
             (when (%sub-contains? (string-downcase rel) "bandwidth")
-              (set! leaks (cons (string-append "LEGACY_BANDWIDTH_PROD_FILENAME: " rel) leaks))))))
-      '("std" "runtime" "server" "compiler" "kernel" "models"))
+              (set! leaks (cons (string-append "LEGACY_BANDWIDTH_PROD_FILENAME: " rel) leaks)))
+            (call-with-input-file full
+              (lambda (p)
+                (let lp ((line-no 1))
+                  (let ((ln (read-line p)))
+                    (unless (eof-object? ln)
+                      (let ((cl (string-downcase (%strip-comment ln))))
+                        (when (or (%sub-contains? cl "post-bandwidth")
+                                  (%sub-contains? cl "postbandwidth")
+                                  (%sub-contains? cl "post_bandwidth"))
+                          (set! leaks
+                            (cons (string-append "LEGACY_BANDWIDTH_PROD_SYMBOL: "
+                                                 rel ":" (number->string line-no))
+                                  leaks))))
+                      (lp (+ line-no 1))))))))))
+      '("std" "runtime" "server" "compiler" "kernel" "models" "reasoning" "profiles"))
     (unless (null? leaks)
       (error "BUILD CONTRACT VIOLATION: Positive C-Actuator Allowlist breached!"
              (reverse leaks))))

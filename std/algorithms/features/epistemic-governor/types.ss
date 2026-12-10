@@ -10,5 +10,5 @@
     'std/algorithms/epistemic-governor-feature-scope
     'epistemic-governor
     'epistemic-governor
-    'post-bandwidth-vcv-nsr-framebank-elevator-governor
+    'epistemic-vcv-nsr-framebank-elevator-governor
     required-export-slot: 'EpistemicGovernor.))

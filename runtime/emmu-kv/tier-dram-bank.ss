@@ -785,7 +785,7 @@
     canonical-sliced-status-contracts))
 
 (defmethod/tracked (engine-specialize (eng (prototype EmmuKvTierDramBankEngine.))
-                                      (regime (prototype PostBandwidthServingRegime.)))
+                                      (regime (prototype EpistemicServingRegime.)))
   '((strategy . cow-dedup-reconvergent-dram-bank)
     (sliced-transfer? . #t)
     (pin-safe-slices? . #t)))

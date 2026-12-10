@@ -192,7 +192,7 @@
           (check (pair? (memq 'wait-free-atomic-telemetry-and-rr-cursor caps)) => #t)
           (check (pair? (memq 'exact-once-cas-four-state-lifecycle caps)) => #t)
           (check (pair? (memq 'torn-free-immutable-policy-snapshot caps)) => #t))
-        (let ((spec (engine-specialize ClusterRouterEppEngine. PostBandwidthServingRegime.)))
+        (let ((spec (engine-specialize ClusterRouterEppEngine. EpistemicServingRegime.)))
           (check (router-aref spec 'raw-mutex-sites -1) => 0)
           (check (router-aref spec 'native-sync-convergence? #f) => #t))
         (let ((tel (.call ClusterRouterEppTelemetryCollector. collect r)))

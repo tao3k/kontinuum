@@ -589,7 +589,7 @@
 
 (def DefaultSpanServingEngine.
   (.mix (.o feature-name:        'default-span-serving-engine
-            implementation-name: 'kontinuum-post-bandwidth-span-kernel-engine)
+            implementation-name: 'kontinuum-epistemic-span-kernel-engine)
         SpanServingEngineBase.))
 
 ;; ============================================================================

@@ -7,7 +7,7 @@
 ;;; Elevator & Sealed Local Policy Evolution (`std/algorithms/epistemic-governor.ss`).
 ;;;
 ;;; Formal Feature Name:        'epistemic-governor
-;;; Formal Implementation Name: 'post-bandwidth-vcv-nsr-framebank-elevator-governor
+;;; Formal Implementation Name: 'epistemic-vcv-nsr-framebank-elevator-governor
 ;;;
 ;;; Directly implements the machine-verified contracts of:
 ;;;   - `PostBandwidthEpistemicConvergenceSafety.lean` (VCV / NSR / EAS,
@@ -331,7 +331,7 @@
 
 (.def (EpistemicGovernor. self [AlgorithmEngineBase.])
   feature-name: 'epistemic-governor
-  implementation-name: 'post-bandwidth-vcv-nsr-framebank-elevator-governor
+  implementation-name: 'epistemic-vcv-nsr-framebank-elevator-governor
   zero-ulp-exact?: #t
   vcv: epistemic-vcv
   nsr: epistemic-nsr

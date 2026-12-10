@@ -352,9 +352,9 @@
            (fx= spe cpe)))))
 
 (.defmethod (engine-specialize (e (prototype CoherentServingLeaseEngine.))
-                               (r (prototype PostBandwidthServingRegime.)))
+                               (r (prototype EpistemicServingRegime.)))
   '((engine . coherent-serving-lease-governor)
-    (regime . post-bandwidth)
+    (regime . epistemic)
     (strategy . dual-mask-and-semantic-policy-epoch-gate)))
 
 (.defmethod (engine-specialize (e (prototype CoherentServingLeaseEngine.))

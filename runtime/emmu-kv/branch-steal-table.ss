@@ -532,7 +532,7 @@
     zero-closure-unwind-protect-locking))
 
 (defmethod/tracked (engine-specialize (eng (prototype BranchStealTableEngine.))
-                                      (regime (prototype PostBandwidthServingRegime.)))
+                                      (regime (prototype EpistemicServingRegime.)))
   '((strategy . single-winner-speculative-branch-steal)
     (enforce-gen-headroom? . #t)
     (detach-qsbr-pin-on-claim? . #t)))

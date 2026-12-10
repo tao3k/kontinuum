@@ -216,7 +216,7 @@
                '((branches . 2) (width . 4) (rem-cap . 16) (disk-prefix . (0 64 64))))
              => #f)
       (let ((caps (engine-capabilities SpeculativePipelineEngine.))
-            (pb   (engine-specialize SpeculativePipelineEngine. PostBandwidthServingRegime.))
+            (pb   (engine-specialize SpeculativePipelineEngine. EpistemicServingRegime.))
             (cn   (engine-specialize SpeculativePipelineEngine. ColdNoveltyServingRegime.))
             (snap ((.@ SpeculativePipelineTelemetryCollector. collect))))
         (check (pair? (memq 'drain-safe-post-egress-broker caps)) => #t)

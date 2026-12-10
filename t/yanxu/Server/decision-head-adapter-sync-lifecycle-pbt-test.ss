@@ -246,7 +246,7 @@
                                ("min_confidence" 0.8)))
              (bad-dreq   (hash ("state" "s") ("question" "q") ("options" '())))
              (caps       (engine-capabilities DecisionHeadAdapterEngine.))
-             (spec-pb    (engine-specialize DecisionHeadAdapterEngine. PostBandwidthServingRegime.))
+             (spec-pb    (engine-specialize DecisionHeadAdapterEngine. EpistemicServingRegime.))
              (spec-cn    (engine-specialize DecisionHeadAdapterEngine. ColdNoveltyServingRegime.))
              (out-ok     (.call DecisionHeadServingPipeline. run
                                 (list (cons 'decision-request valid-dreq)

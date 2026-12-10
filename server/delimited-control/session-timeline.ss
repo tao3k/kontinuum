@@ -89,7 +89,7 @@
     exact-once-atomic-store-close))
 
 (defmethod/tracked (engine-specialize (eng (prototype SessionTimelineEngine.))
-                                      (regime (prototype PostBandwidthServingRegime.)))
+                                      (regime (prototype EpistemicServingRegime.)))
   (list (cons 'mode 'native-sync-optimistic-cas-session-timeline)
         (cons 'raw-mutex-sites 0)
         (cons 'field-bound-seals? #t)

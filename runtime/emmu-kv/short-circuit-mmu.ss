@@ -554,7 +554,7 @@
     typed-lockfree-emmu-state))
 
 (defmethod/tracked (engine-specialize (eng (prototype ShortCircuitEmmu.))
-                                      (regime (prototype PostBandwidthServingRegime.)))
+                                      (regime (prototype EpistemicServingRegime.)))
   '((strategy . lockfree-l0-morphism-tlb-short-circuit)
     (tombstone-free-dir? . #t)
     (exact-once-graduation? . #t)))

@@ -349,9 +349,9 @@
            (fx= cpe bpe)))))
 
 (.defmethod (engine-specialize (e (prototype DecisionHeadUmaLeaseEngine.))
-                               (r (prototype PostBandwidthServingRegime.)))
+                               (r (prototype EpistemicServingRegime.)))
   '((engine . decision-head-uma-lease-governor)
-    (regime . post-bandwidth)
+    (regime . epistemic)
     (strategy . exclusive-uma-mount-lease-with-monotonic-prefix-anchor)))
 
 (.defmethod (engine-specialize (e (prototype DecisionHeadUmaLeaseEngine.))

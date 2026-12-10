@@ -88,7 +88,7 @@
     eager-poo-slot-materialization))
 
 (defmethod/tracked (engine-specialize (eng (prototype ClusterTrafficGovernanceEngine.))
-                                      (regime (prototype PostBandwidthServingRegime.)))
+                                      (regime (prototype EpistemicServingRegime.)))
   (list (cons 'mode 'native-sync-cluster-traffic-governance)
         (cons 'raw-mutex-sites 0)
         (cons 'token-unit-milli +traffic-governance-token-unit-milli+)

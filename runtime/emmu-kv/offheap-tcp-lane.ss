@@ -474,7 +474,7 @@
     zero-condvar-completion-broadcast-gates))
 
 (defmethod/tracked (engine-specialize (eng (prototype OffheapTcpLaneEngine.))
-                                      (regime (prototype PostBandwidthServingRegime.)))
+                                      (regime (prototype EpistemicServingRegime.)))
   '((strategy . striped-aead-bulk-kv-transfer)
     (anti-replay? . #t)
     (audit-crc32c? . #t)))

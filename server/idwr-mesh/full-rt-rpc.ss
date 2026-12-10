@@ -302,7 +302,7 @@
                                         (when (> plen 0)
                                           (subu8vector-move! out-u8 0 plen wave-buf (+ off 64)))
                                         (set-box! wave-pos (+ off need))))))))
-                             (use-pb? (or (string=? strat-nm "post-bandwidth")
+                             (use-pb? (or (string=? strat-nm "epistemic")
                                           (string=? strat-nm "forced-first")))
                              (tel-summary
                               (cond

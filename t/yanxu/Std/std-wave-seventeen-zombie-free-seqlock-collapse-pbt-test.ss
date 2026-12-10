@@ -211,7 +211,7 @@
                '((req-cone-mask . 7) (slot-cone-mask . 5) (dirty-mask . 0)
                  (slot-policy-epoch . 1) (cur-policy-epoch . 1)
                  (slot-world-epoch . 4) (max-cone-bit-epoch . 3))) => #f)
-      (check (cdr (assq 'strategy (engine-specialize EpistemicDecisionCollapseEngine. PostBandwidthServingRegime.)))
+      (check (cdr (assq 'strategy (engine-specialize EpistemicDecisionCollapseEngine. EpistemicServingRegime.)))
              => 'lockfree-seqlock-l0-before-metal)
       (check (cdr (assq 'strategy (engine-specialize EpistemicDecisionCollapseEngine. ColdNoveltyServingRegime.)))
              => 'zero-probe-bypass-to-l1-or-l3))

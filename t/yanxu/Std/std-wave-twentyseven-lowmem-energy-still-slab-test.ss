@@ -270,10 +270,10 @@
         (check (.@ pkt verdict) => "admitted")
         ;; CLOS-MOP pillar generics + 3-arg fast cache
         (check (keyless-fold-policy ColdNoveltyServingRegime. 4 #t) => 'cold-fold-pin-anchor)
-        (check (silicon-island-policy PostBandwidthServingRegime. 2 #t) => 'slc-cube-fused)
+        (check (silicon-island-policy EpistemicServingRegime. 2 #t) => 'slc-cube-fused)
         (check (pingpong-stream-policy ColdNoveltyServingRegime. #t #t) => 'cold-zero-swap-stream-advance)
         (check (clos-gen-cache-call-fast! cache ColdNoveltyServingRegime. 2 7) => 'dispatch-cold-cube-pingpong)
-        (check (clos-gen-cache-call-fast! cache PostBandwidthServingRegime. 1 7) => 'dispatch-slc-vector-fused)
+        (check (clos-gen-cache-call-fast! cache EpistemicServingRegime. 1 7) => 'dispatch-slc-vector-fused)
         (check (clos-gen-cache-call-fast! cache ServingRegimeBase. 1 3) => 'reject-unsafe-lut)
         ;; Native :std/interface EpistemicStage + TelemetrySinkIface
         (using (es (EpistemicStage stg) :- EpistemicStage)
@@ -287,7 +287,7 @@
           (check (fx>= (length ms) 5) => #t))
         ;; Engine protocol capabilities & specialization
         (check (pair? (engine-capabilities SingleNodeLowmemEnergyEngine.)) => #t)
-        (check (pair? (engine-specialize SingleNodeLowmemEnergyEngine. PostBandwidthServingRegime.)) => #t)))
+        (check (pair? (engine-specialize SingleNodeLowmemEnergyEngine. EpistemicServingRegime.)) => #t)))
 
     (test-case "5. 8-Worker True-SMP Concurrent Stress (Wait-Free + Attackers + Seqlock Writers)"
       (let* ((st (lowmem-store-create))

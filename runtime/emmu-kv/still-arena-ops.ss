@@ -423,7 +423,7 @@
     zero-ffi-still-heap-arena))
 
 (defmethod/tracked (engine-specialize (eng (prototype StillArenaEngine.))
-                                      (regime (prototype PostBandwidthServingRegime.)))
+                                      (regime (prototype EpistemicServingRegime.)))
   '((strategy . still-heap-zero-syscall-arena)
     (exact-once-close? . #t)
     (max-arena-bytes . #xFFFFC000)))

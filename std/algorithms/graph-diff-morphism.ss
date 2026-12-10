@@ -625,7 +625,7 @@
     ((and (fx>= batch-ops 1) (fx<= batch-ops +GDM-MAX-WAVE-OPS+)) 'admit-confluent-wave)
     (else 'reject-cardinality)))
 
-(defmethod/tracked (graph-diff-regime-policy (r (prototype PostBandwidthServingRegime.)) batch-ops retry-streak)
+(defmethod/tracked (graph-diff-regime-policy (r (prototype EpistemicServingRegime.)) batch-ops retry-streak)
   (cond
     ((fx> retry-streak +GDM-MAX-RETRIES+) 'fallback-symbolic)
     ((and (fx>= batch-ops 1) (fx<= batch-ops +GDM-MAX-WAVE-OPS+)) 'fast-still-wave-commit)
@@ -644,7 +644,7 @@
            (if (fx> retry-streak 1) 'escalate-symbolic-early 'admit-guarded-wave))
           ((fx> retry-streak +GDM-MAX-RETRIES+) 'fallback-symbolic)
           ((and (fx>= batch-ops 1) (fx<= batch-ops +GDM-MAX-WAVE-OPS+))
-           (if (eq? regime PostBandwidthServingRegime.)
+           (if (eq? regime EpistemicServingRegime.)
              'fast-still-wave-commit
              'admit-confluent-wave))
           (else 'reject-cardinality))))))
@@ -778,7 +778,7 @@
     collapse-mesh-and-reversible-continuation-bridges))
 
 (defmethod/tracked (engine-specialize (eng (prototype GraphDiffMorphismEngine.))
-                                      (regime (prototype PostBandwidthServingRegime.)))
+                                      (regime (prototype EpistemicServingRegime.)))
   '((strategy . still-staged-confluent-wave-atomic-commit)
     (max-wave-ops . 16) (min-tokens-per-op . 8) (max-retries . 2)))
 

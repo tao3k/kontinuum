@@ -253,7 +253,7 @@
       (check (.@ SchedulerServeRecordsProtocol. raw-mutex-sites) => 0)
       (check (.@ SchedulerServeRecordsProtocol. zero-ffi?) => #t)
       (let ((caps (engine-capabilities ServeRecordsEngine.))
-            (spec (engine-specialize ServeRecordsEngine. PostBandwidthServingRegime.))
+            (spec (engine-specialize ServeRecordsEngine. EpistemicServingRegime.))
             (col  ((.@ ServeRecordsTelemetryCollector. collect) '()))
             (res  (.call ServeRecordsPipeline. run '((lane . peer) (max-items . 16)))))
         (check (and (memq 'native-sync-owned-mutex-guard caps) #t) => #t)

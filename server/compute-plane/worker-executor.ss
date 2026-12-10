@@ -418,8 +418,8 @@
     exact-once-scheduler-shutdown))
 
 (defmethod/tracked (engine-specialize (eng (prototype ComputePlaneExecutorEngine.))
-                                      (regime (prototype PostBandwidthServingRegime.)))
-  (list (cons 'mode 'three-lane-post-bandwidth-actor-executor)
+                                      (regime (prototype EpistemicServingRegime.)))
+  (list (cons 'mode 'three-lane-epistemic-actor-executor)
         (cons 'atomic-policy-snapshot? #t)
         (cons 'io-drain-barrier? #t)
         (cons 'qsbr-safe-mem-drain? #t)))

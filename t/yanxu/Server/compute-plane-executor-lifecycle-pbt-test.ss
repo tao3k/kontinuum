@@ -202,7 +202,7 @@
              (_      (smp-exec-continuation-scheduler-close! sched))
              (r-closed (.call ComputePlaneAdmissionPipeline. run
                          (list (cons 'scheduler sched) (cons 'require-io-open? #t))))
-             (spec-pb (engine-specialize ComputePlaneExecutorEngine. PostBandwidthServingRegime.))
+             (spec-pb (engine-specialize ComputePlaneExecutorEngine. EpistemicServingRegime.))
              (spec-cn (engine-specialize ComputePlaneExecutorEngine. ColdNoveltyServingRegime.))
              (caps    (engine-capabilities ComputePlaneExecutorEngine.))
              (tel     ((.@ ComputePlaneExecutorTelemetryCollector. collect))))
@@ -215,7 +215,7 @@
              (not (engine-contract-admissible? ComputePlaneExecutorEngine. (list (cons 'scheduler sched))))
              (pair? (memq 'drain-safe-async-io-lane caps))
              (pair? (memq 'qsbr-preserving-mem-pressure-drain caps))
-             (eq? (cdr (assq 'mode spec-pb)) 'three-lane-post-bandwidth-actor-executor)
+             (eq? (cdr (assq 'mode spec-pb)) 'three-lane-epistemic-actor-executor)
              (eq? (cdr (assq 'mode spec-cn)) 'three-lane-cold-novelty-bounded-actor-executor)
              (hash-table? tel)
              (fx= (hash-get tel "pool_workers") w)))))

@@ -540,7 +540,7 @@
     std-ops-le-codec))
 
 (defmethod/tracked (engine-specialize (eng (prototype EpistemicDecisionPackStore.))
-                                      (regime (prototype PostBandwidthServingRegime.)))
+                                      (regime (prototype EpistemicServingRegime.)))
   '((strategy . cold-start-zero-gpu-ab-hydrate)
     (sidecar-fallback? . #t)
     (preserve-bit-epochs? . #t)))

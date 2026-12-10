@@ -263,11 +263,11 @@
           (check (.@ dec avoided-build-us) => 12000))
         ;; CLOS-MOP epoch-cached regime policy + engine protocol methods
         (let ((cache (make-cccr-regime-cache)))
-          (check (clos-gen-cache-call-fast! cache PostBandwidthServingRegime. 3 0)
+          (check (clos-gen-cache-call-fast! cache EpistemicServingRegime. 3 0)
                  => 'fast-still-bitset-pre-exec-gate)
-          (check (clos-gen-cache-call-fast! cache PostBandwidthServingRegime. 0 0)
+          (check (clos-gen-cache-call-fast! cache EpistemicServingRegime. 0 0)
                  => 'zero-alloc-l1-bitset-converged)
-          (check (clos-gen-cache-call-fast! cache PostBandwidthServingRegime. 0 1)
+          (check (clos-gen-cache-call-fast! cache EpistemicServingRegime. 0 1)
                  => 'strict-local-witness-quarantine)
           (check (clos-gen-cache-call-fast! cache ColdNoveltyServingRegime. 2 0)
                  => 'conservative-abstract-cone-audit)
@@ -280,7 +280,7 @@
                    '((motif-cap . 4096) (refute-us . 80) (build-us . 12000) (false-rejections . 1)))
                  => #f)
           (check (pair? (engine-capabilities CounterfactualCausalRefutationEngine.)) => #t)
-          (check (assq 'strategy (engine-specialize CounterfactualCausalRefutationEngine. PostBandwidthServingRegime.))
+          (check (assq 'strategy (engine-specialize CounterfactualCausalRefutationEngine. EpistemicServingRegime.))
                  => '(strategy . l1-still-bitset-pre-exec-refutation-gate)))
         ;; Native `:std/interface` `EpistemicStage`
         (let* ((sink (make-still-telemetry-sink 4 '(refutes admits)))

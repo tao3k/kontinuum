@@ -613,11 +613,11 @@
         ((not (##fx= (##fxand flags +ESJS-FLAG-STREAMS-EXCEED+) 0)) 'fused-no-allocate-stream)
         (else                                                       'fused-slc-resident-tile)))
 
-(defmethod/tracked (esjs-dispatch-policy (r (prototype PostBandwidthServingRegime.)) exec-us flags)
+(defmethod/tracked (esjs-dispatch-policy (r (prototype EpistemicServingRegime.)) exec-us flags)
   (cond ((not (##fx= (##fxand flags +ESJS-FLAG-MUTATES-FENCE+) 0))  'reject-defect-m2-fence)
         ((fx> exec-us +ESJS-VSYNC-MAX-US+)                          'reject-vsync-overrun)
-        ((not (##fx= (##fxand flags +ESJS-FLAG-STREAMS-EXCEED+) 0)) 'post-bandwidth-no-alloc-fused)
-        (else                                                       'post-bandwidth-l1-slc-fused)))
+        ((not (##fx= (##fxand flags +ESJS-FLAG-STREAMS-EXCEED+) 0)) 'epistemic-no-alloc-fused)
+        (else                                                       'epistemic-l1-slc-fused)))
 
 (defmethod/tracked (esjs-dispatch-policy (r (prototype ColdNoveltyServingRegime.)) exec-us flags)
   (if (or (not (##fx= (##fxand flags +ESJS-FLAG-MUTATES-FENCE+) 0))
@@ -637,9 +637,9 @@
             ((fx> exec-us +ESJS-VSYNC-MAX-US+)
              (if (eq? regime ColdNoveltyServingRegime.) 'reject-cold-unsafe 'reject-vsync-overrun))
             ((eq? regime ColdNoveltyServingRegime.) 'cold-novelty-certified-fusion)
-            (exceed? (if (eq? regime PostBandwidthServingRegime.)
-                       'post-bandwidth-no-alloc-fused 'fused-no-allocate-stream))
-            ((eq? regime PostBandwidthServingRegime.) 'post-bandwidth-l1-slc-fused)
+            (exceed? (if (eq? regime EpistemicServingRegime.)
+                       'epistemic-no-alloc-fused 'fused-no-allocate-stream))
+            ((eq? regime EpistemicServingRegime.) 'epistemic-l1-slc-fused)
             (else 'fused-slc-resident-tile)))))))
 
 (defstruct esjs-synthesis-stage
@@ -772,7 +772,7 @@
     reversible-continuation-self-evolving-verifier-and-srt-bridges))
 
 (defmethod/tracked (engine-specialize (eng (prototype EpistemicSiliconSynthesisEngine.))
-                                      (regime (prototype PostBandwidthServingRegime.)))
+                                      (regime (prototype EpistemicServingRegime.)))
   '((strategy . proof-carrying-fused-slc-resident-synthesis)
     (vsync-max-us . 1500) (slc-max-mib . 24) (effect-fence-required . #t)))
 

@@ -746,7 +746,7 @@
     lock-free-smp-io-staging-and-atomic-rename))
 
 (defmethod/tracked (engine-specialize (eng (prototype EmmuKvTierDiskStoreEngine.))
-                                      (regime (prototype PostBandwidthServingRegime.)))
+                                      (regime (prototype EpistemicServingRegime.)))
   '((strategy . sharded-merkle-disk-kv-warm-boot)
     (parallel-smp-io? . #t)
     (lstat-nofollow? . #t)))

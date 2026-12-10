@@ -59,7 +59,7 @@
 
   ;; Canonical Serving Regime Prototypes for Open Multi-Dispatch
   ServingRegimeBase.
-  PostBandwidthServingRegime.
+  EpistemicServingRegime.
   ColdNoveltyServingRegime.
   RecurrentBarrierServingRegime.
 
@@ -166,9 +166,9 @@
   dram-bypass-preferred?: #f
   recurrent-sync-enforced?: #f)
 
-(.def (PostBandwidthServingRegime. self [ServingRegimeBase.])
-  implementation-name: 'post-bandwidth-forced-first-serving-regime
-  regime-name: 'post-bandwidth
+(.def (EpistemicServingRegime. self [ServingRegimeBase.])
+  implementation-name: 'epistemic-forced-first-serving-regime
+  regime-name: 'epistemic
   dram-bypass-preferred?: #t
   recurrent-sync-enforced?: #t)
 
@@ -237,9 +237,9 @@
         (cons 'strategy 'standard-exact)))
 
 (.defmethod (engine-specialize (engine (prototype ContractProtocolMixin.))
-                               (regime (prototype PostBandwidthServingRegime.)))
+                               (regime (prototype EpistemicServingRegime.)))
   (list (cons 'engine (.@ engine feature-name))
-        (cons 'regime 'post-bandwidth)
+        (cons 'regime 'epistemic)
         (cons 'strategy 'forced-first-epistemic-bypass)))
 
 (.defmethod (engine-specialize (engine (prototype ContractProtocolMixin.))

@@ -526,7 +526,7 @@
   (if (and (fixnum? cost) (fixnum? rem) (fx> cost 0) (fx<= cost rem))
     'admit-ecore-local-verify 'clamp-anti-dos))
 
-(defmethod/tracked (byzantine-mesh-regime-gate (regime (prototype PostBandwidthServingRegime.)) cost rem)
+(defmethod/tracked (byzantine-mesh-regime-gate (regime (prototype EpistemicServingRegime.)) cost rem)
   (if (and (fixnum? cost) (fixnum? rem) (fx> cost 0) (fx<= cost rem))
     'admit-ecore-and-seed-l0 'clamp-anti-dos-preserve-vsync))
 
@@ -542,7 +542,7 @@
         (cond
           ((not (and (fixnum? cost) (fixnum? rem) (fx> cost 0) (fx<= cost rem)))
            (if (eq? regime ServingRegimeBase.) 'clamp-anti-dos 'clamp-anti-dos-preserve-vsync))
-          ((eq? regime PostBandwidthServingRegime.) 'admit-ecore-and-seed-l0)
+          ((eq? regime EpistemicServingRegime.) 'admit-ecore-and-seed-l0)
           ((eq? regime ColdNoveltyServingRegime.) 'admit-ecore-background-only)
           (else 'admit-ecore-local-verify))))))
 
@@ -675,7 +675,7 @@
     cartridge-and-bitemporal-collapse-bridges))
 
 (defmethod/tracked (engine-specialize (eng (prototype ByzantineEpistemicMeshEngine.))
-                                      (regime (prototype PostBandwidthServingRegime.)))
+                                      (regime (prototype EpistemicServingRegime.)))
   '((strategy . ecore-local-verify-and-l1-still-bitset-crdt)
     (zero-authority-votes-ignored? . #t) (max-verify-us . 500) (min-vsync-headroom-us . 4333)))
 

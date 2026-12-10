@@ -90,7 +90,7 @@
     eager-poo-slot-materialization))
 
 (defmethod/tracked (engine-specialize (eng (prototype MeshGatewayEngine.))
-                                      (regime (prototype PostBandwidthServingRegime.)))
+                                      (regime (prototype EpistemicServingRegime.)))
   (list (cons 'mode 'native-sync-mesh-gateway)
         (cons 'raw-mutex-sites 0)
         (cons 'off-lock-sse? #t)

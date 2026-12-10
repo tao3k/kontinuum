@@ -142,7 +142,7 @@
 ;;   - Optional zero-capture `Std.Telemetry` sink emission (`telemetry-sink:`).
 (def (run-pipeline-stages (stages : :list)
                           ctx
-                          regime: (regime PostBandwidthServingRegime.)
+                          regime: (regime EpistemicServingRegime.)
                           telemetry-sink: (sink #f))
   (let ((visited '()))
     (let ((run-body
@@ -271,7 +271,7 @@
                                    (PipelineStageIface-stage-name (cast PipelineStageIface s))
                                    (.@ s stage-name)))
                                (.@ %pself stage-list)))
-           run: (lambda (ctx regime: (regime PostBandwidthServingRegime.)
+           run: (lambda (ctx regime: (regime EpistemicServingRegime.)
                              telemetry-sink: (sink #f))
                   (run-pipeline-stages (.@ %pself stage-list) ctx
                                        regime: regime

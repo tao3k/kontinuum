@@ -16,7 +16,7 @@
         :std/sync/threads
         (only-in :tao3k/kontinuum/std/contracts/objects
                  engine-contract-admissible? engine-capabilities engine-specialize
-                 PostBandwidthServingRegime. ColdNoveltyServingRegime.)
+                 EpistemicServingRegime. ColdNoveltyServingRegime.)
         :tao3k/kontinuum/std/testing/types
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
@@ -429,7 +429,7 @@
                  (arena-open? . #t) (pin-safe-slices? . #t)))
              => #f)
       (let ((caps (engine-capabilities EmmuKvTierDramBankEngine.))
-            (pb   (engine-specialize EmmuKvTierDramBankEngine. PostBandwidthServingRegime.))
+            (pb   (engine-specialize EmmuKvTierDramBankEngine. EpistemicServingRegime.))
             (cn   (engine-specialize EmmuKvTierDramBankEngine. ColdNoveltyServingRegime.)))
         (check (and (memq 'single-bank-serialized-init caps) #t) => #t)
         (check (and (memq 'refcount-pinned-sliced-restore caps) #t) => #t)

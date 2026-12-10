@@ -667,7 +667,7 @@
     h20a-sink-tail-kv-compression))
 
 (defmethod/tracked (engine-specialize (eng (prototype DelcZeroTrustEnsembleEngine.))
-                                      (regime (prototype PostBandwidthServingRegime.)))
+                                      (regime (prototype EpistemicServingRegime.)))
   '((strategy . l1-284b-mtls-graft-plus-l2-sink-tail-paging)
     (require-aead? . #t)
     (enforce-burn-lease? . #t)))

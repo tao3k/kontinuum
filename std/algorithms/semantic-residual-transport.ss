@@ -639,9 +639,9 @@
         (entailed?    'zero-bit-entailment-collapse)
         (else         'bijective-residual-stream)))
 
-(defmethod/tracked (srt-transport-policy (r (prototype PostBandwidthServingRegime.)) entailed? rlos)
+(defmethod/tracked (srt-transport-policy (r (prototype EpistemicServingRegime.)) entailed? rlos)
   (cond ((fx> rlos 0) 'strict-bijection-quarantine)
-        (entailed?    'zero-bit-post-bandwidth-collapse)
+        (entailed?    'zero-bit-epistemic-collapse)
         (else         'l1-still-slab-residual-stream)))
 
 (defmethod/tracked (srt-transport-policy (r (prototype ColdNoveltyServingRegime.)) entailed? rlos)
@@ -656,9 +656,9 @@
           ((fx> rlos 0) 'strict-bijection-quarantine)
           ((eq? regime ColdNoveltyServingRegime.) 'cold-novelty-verified-residual)
           (entailed?
-           (if (eq? regime PostBandwidthServingRegime.)
-             'zero-bit-post-bandwidth-collapse 'zero-bit-entailment-collapse))
-          ((eq? regime PostBandwidthServingRegime.) 'l1-still-slab-residual-stream)
+           (if (eq? regime EpistemicServingRegime.)
+             'zero-bit-epistemic-collapse 'zero-bit-entailment-collapse))
+          ((eq? regime EpistemicServingRegime.) 'l1-still-slab-residual-stream)
           (else 'bijective-residual-stream))))))
 
 (defstruct srt-transport-stage
@@ -788,7 +788,7 @@
     byzantine-mesh-self-evolving-verifier-and-reversible-bridges))
 
 (defmethod/tracked (engine-specialize (eng (prototype SemanticResidualTransportEngine.))
-                                      (regime (prototype PostBandwidthServingRegime.)))
+                                      (regime (prototype EpistemicServingRegime.)))
   '((strategy . zero-bit-entailment-still-slab-transport)
     (default-lanes . 32) (bijection-witness-required . #t)))
 

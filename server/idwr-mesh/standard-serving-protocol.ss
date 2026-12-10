@@ -103,7 +103,7 @@
     eager-poo-slot-materialization))
 
 (defmethod/tracked (engine-specialize (eng (prototype StandardServingProtocolEngine.))
-                                      (regime (prototype PostBandwidthServingRegime.)))
+                                      (regime (prototype EpistemicServingRegime.)))
   (list (cons 'mode 'native-sync-standard-serving-protocol)
         (cons 'raw-mutex-sites 0)
         (cons 'default-max-responses +standard-default-max-responses+)

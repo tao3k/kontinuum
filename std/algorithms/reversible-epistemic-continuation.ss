@@ -596,7 +596,7 @@
     'surgical-cone-rewind
     'noop-empty-cone))
 
-(defmethod/tracked (reversible-rewind-policy-gate (regime (prototype PostBandwidthServingRegime.)) slab cone-mask)
+(defmethod/tracked (reversible-rewind-policy-gate (regime (prototype EpistemicServingRegime.)) slab cone-mask)
   (if (and (fixnum? cone-mask) (fx> cone-mask 0))
     'surgical-cone-rewind-and-preserve-clean-l0
     'noop-empty-cone))
@@ -618,7 +618,7 @@
       (lambda (regime slab cone-mask)
         (cond
           ((not (and (fixnum? cone-mask) (fx> cone-mask 0))) 'noop-empty-cone)
-          ((eq? regime PostBandwidthServingRegime.) 'surgical-cone-rewind-and-preserve-clean-l0)
+          ((eq? regime EpistemicServingRegime.) 'surgical-cone-rewind-and-preserve-clean-l0)
           ((eq? regime ColdNoveltyServingRegime.) 'surgical-cone-rewind-bypass-l0)
           ((eq? regime RecurrentBarrierServingRegime.) 'surgical-cone-rewind-and-epoch-fence)
           (else (reversible-rewind-policy-gate regime slab cone-mask)))))))
@@ -632,7 +632,7 @@
 
 (def (reversible-rewind-stage-create (name : :symbol)
                                      (slab : reversible-slab)
-                                     (regime PostBandwidthServingRegime.))
+                                     (regime EpistemicServingRegime.))
   (make-reversible-rewind-stage name slab regime (make-reversible-policy-cache)))
 
 (defmethod {stage-name reversible-rewind-stage}

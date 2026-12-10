@@ -28,7 +28,7 @@
                           reactive-config-lens-mixin: impl.ReactiveConfigLensMixin.
                           protocol-bundle-registry: impl.ProtocolBundleRegistry.
                           serving-regime-base: impl.ServingRegimeBase.
-                          post-bandwidth-serving-regime: impl.PostBandwidthServingRegime.
+                          epistemic-serving-regime: impl.EpistemicServingRegime.
                           cold-novelty-serving-regime: impl.ColdNoveltyServingRegime.
                           recurrent-barrier-serving-regime: impl.RecurrentBarrierServingRegime.)
           types: (.o positive-int: impl.PositiveInt

@@ -141,7 +141,7 @@
     strict-prefix-disk-hydration))
 
 (defmethod/tracked (engine-specialize (eng (prototype SpeculativePipelineEngine.))
-                                      (regime (prototype PostBandwidthServingRegime.)))
+                                      (regime (prototype EpistemicServingRegime.)))
   (list (cons 'mode 'four-tier-forced-first-vsync-speculative-pipeline)
         (cons 'vsync-max-tree-nodes 16)
         (cons 'vsync-max-slice-us 1500)

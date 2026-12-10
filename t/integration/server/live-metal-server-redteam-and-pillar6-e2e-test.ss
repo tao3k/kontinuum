@@ -212,7 +212,7 @@
         (check (engine-contract-admissible? DelcZeroTrustEnsembleEngine.
                  '((domain-tag . 101) (graft-wire-bytes . 280) (require-aead? . #t))) => #f)
         (check (pair? (engine-capabilities DelcZeroTrustEnsembleEngine.)) => #t)
-        (check (pair? (engine-specialize DelcZeroTrustEnsembleEngine. PostBandwidthServingRegime.)) => #t))
+        (check (pair? (engine-specialize DelcZeroTrustEnsembleEngine. EpistemicServingRegime.)) => #t))
       (displayln "PART_A_SERVER_REDTEAM_AND_PILLAR6_VERIFIED_OK"))
 
     (test-case "Part B: Live Metal OpenJEV-4B HTTP Server + Pillar 6 Telemetry + Persistent Suite"

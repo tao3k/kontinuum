@@ -275,7 +275,7 @@
                  => 'admit-cold-novelty-early-exit)
           (check (clos-gen-cache-call-fast! cache ColdNoveltyServingRegime. 6 +MCDE-FLAG-VSYNC-OK+)
                  => 'continue-recurrent-barrier)
-          (check (clos-gen-cache-call-fast! cache PostBandwidthServingRegime. 16 ok-flags)
+          (check (clos-gen-cache-call-fast! cache EpistemicServingRegime. 16 ok-flags)
                  => 'admit-slc-early-exit))
         ;; Native EpistemicStage + Still Telemetry Sink + TelemetryCollector
         (let* ((sink  (make-still-telemetry-sink 2 '(early fallback)))

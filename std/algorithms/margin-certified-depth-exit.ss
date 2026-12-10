@@ -628,7 +628,7 @@
       ((##fx< exit-layer +MCDE-DEFAULT-LAYERS+) 'admit-cold-novelty-early-exit)
       (else 'admit-cold-full-depth))))
 
-(defmethod/tracked (mcde-exit-policy (r (prototype PostBandwidthServingRegime.)) exit-layer flags)
+(defmethod/tracked (mcde-exit-policy (r (prototype EpistemicServingRegime.)) exit-layer flags)
   (let ((rec-ok?   (not (##fx= (##fxand flags +MCDE-FLAG-RECURRENT-SAFE+) 0)))
         (vsync-ok? (not (##fx= (##fxand flags +MCDE-FLAG-VSYNC-OK+) 0))))
     (if (and rec-ok? vsync-ok? (##fx< exit-layer +MCDE-DEFAULT-LAYERS+))
@@ -647,7 +647,7 @@
                    ((not rec-ok?) 'continue-recurrent-barrier)
                    ((##fx< exit-layer +MCDE-DEFAULT-LAYERS+) 'admit-cold-novelty-early-exit)
                    (else 'admit-cold-full-depth)))
-            ((eq? regime PostBandwidthServingRegime.)
+            ((eq? regime EpistemicServingRegime.)
              (if (and rec-ok? vsync-ok? (##fx< exit-layer +MCDE-DEFAULT-LAYERS+))
                'admit-slc-early-exit 'continue-verified-depth))
             ((not vsync-ok?) 'fallback-vsync-guard)
@@ -780,7 +780,7 @@
     esjs-prefix-fusion-sev-root-profile-and-srt-residual-bridges))
 
 (defmethod/tracked (engine-specialize (eng (prototype MarginCertifiedDepthExitEngine.))
-                                      (regime (prototype PostBandwidthServingRegime.)))
+                                      (regime (prototype EpistemicServingRegime.)))
   '((strategy . lipschitz-suffix-slab-early-exit)
     (check-max-us . 40) (vsync-max-us . 1500) (argmax-flips-bound . 0)))
 

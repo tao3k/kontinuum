@@ -631,7 +631,7 @@
     atomic-shutdown-fence))
 
 (defmethod/tracked (engine-specialize (eng (prototype FrontierGovernanceEngine.))
-                                      (regime (prototype PostBandwidthServingRegime.)))
+                                      (regime (prototype EpistemicServingRegime.)))
   (list (cons 'mode 'full-nine-engine-still-slab-frontier)
         (cons 'silicon-triple-epoch-fence? #t)
         (cons 'mcde-depth-exit-still-slab? #t)

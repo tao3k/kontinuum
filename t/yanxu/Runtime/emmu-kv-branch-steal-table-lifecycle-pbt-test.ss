@@ -23,7 +23,7 @@
 (import :std/test
         (only-in :tao3k/kontinuum/std/contracts/objects
                  engine-contract-admissible? engine-capabilities engine-specialize
-                 PostBandwidthServingRegime. ColdNoveltyServingRegime.)
+                 EpistemicServingRegime. ColdNoveltyServingRegime.)
         :tao3k/kontinuum/std/testing/types
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
@@ -336,7 +336,7 @@
                '((n-slots . 0) (race-epoch . 1) (table-open? . #t) (enforce-gen-headroom? . #t)))
              => #f)
       (let ((caps (engine-capabilities BranchStealTableEngine.))
-            (spec-pb (engine-specialize BranchStealTableEngine. PostBandwidthServingRegime.))
+            (spec-pb (engine-specialize BranchStealTableEngine. EpistemicServingRegime.))
             (spec-cn (engine-specialize BranchStealTableEngine. ColdNoveltyServingRegime.)))
         (check (and (memq 'two-step-generation-headroom-liveness caps) #t) => #t)
         (check (and (memq 'four-domain-qsbr-pin-conservation caps) #t) => #t)

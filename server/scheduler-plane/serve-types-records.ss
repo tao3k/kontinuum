@@ -102,7 +102,7 @@
     eager-poo-slot-materialization))
 
 (defmethod/tracked (engine-specialize (eng (prototype ServeRecordsEngine.))
-                                      (regime (prototype PostBandwidthServingRegime.)))
+                                      (regime (prototype EpistemicServingRegime.)))
   (list (cons 'mode 'native-sync-serve-records)
         (cons 'raw-mutex-sites 0)
         (cons 'default-ingress-registry-limit +serve-ingress-default-max-entries+)

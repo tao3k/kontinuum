@@ -227,7 +227,7 @@
   (test-case "Tracked CLOS-MOP Engine, TelemetryCollector, Metrics & Composed Pipeline"
     (let* ((r    (%make-mock-router))
            (caps (engine-capabilities ClusterTrafficGovernanceEngine.))
-           (spec (engine-specialize ClusterTrafficGovernanceEngine. PostBandwidthServingRegime.))
+           (spec (engine-specialize ClusterTrafficGovernanceEngine. EpistemicServingRegime.))
            (good-ctx `((router . ,r)
                        (header-name . "X-Router-Traffic-Lane")
                        (endpoint . "/admin/cluster/traffic/canary")

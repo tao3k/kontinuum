@@ -229,7 +229,7 @@
               (check (and (memq 'native-sync-owned-mutex-guard caps) #t) => #t)
               (check (and (memq 'exact-once-atomic-lifecycle-and-slot-release caps) #t) => #t)
               (check (and (memq 'bounded-fifo-runtime-registry caps) #t) => #t))
-            (let ((pb (engine-specialize CausalIrServingBridgeEngine. PostBandwidthServingRegime.))
+            (let ((pb (engine-specialize CausalIrServingBridgeEngine. EpistemicServingRegime.))
                   (cn (engine-specialize CausalIrServingBridgeEngine. ColdNoveltyServingRegime.)))
               (check (cdr (assq 'raw-mutex-sites pb)) => 0)
               (check (cdr (assq 'native-sync-convergence? pb)) => #t)

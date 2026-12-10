@@ -3,11 +3,10 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/tree-grammar-driver
-;;; Feature:   Unified Post-Bandwidth Tree-First `V ∪ J`, `R1` Structural Grammar
-;;;            Zero-DRAM Forced Strides, Campaign 2A CEGAR, & Campaign 2B Sparse MoE
-;;;            (ADR-0243 Campaigns 1–4 + ADR-0244 Campaigns 5–8).
+;;; Feature:   Unified Epistemic Tree-First `V ∪ J`, `R1` Structural Grammar
+;;;            Zero-DRAM Forced Strides, CEGAR, & Sparse MoE Driver.
 ;;;
-;;; Architecture (zero legacy bandwidth-bound paths):
+;;; Architecture (pure next-generation epistemic backbone):
 ;;;   1. `multi-branch-draft-pool`: bounded trigram `(p2, p1, cur) -> chain` +
 ;;;      top-3 multi-continuation bigram `(p1, cur) -> [branch1, branch2, branch3]`
 ;;;      context index seeded from prompt & multi-turn trajectory.
@@ -16,7 +15,7 @@
 ;;;      `<= 8`, pure-attention `<= 16`) fusing trigram/bigram spines, competing
 ;;;      bigram sibling forks, `StructuralGrammarOracleIface` soft closed-set
 ;;;      branches, and pluggable `SubMsDraftSlotIface` (`ShadowDraftMtpDriver.`).
-;;;   3. `PostBandwidthWaveDriver.` (`post-bandwidth-wave-session`): unifies:
+;;;   3. `EpistemicWaveDriver.` (`epistemic-wave-session`): unifies:
 ;;;      - Regime 1 (`R1` Hard-Certified): `|O(C)| == 1` zero-DRAM forced strides
 ;;;        coalesced via `gpu-prog-sync-forced-span!` (`run-lmhead = 1`);
 ;;;      - Regime 2 (`V ∪ J` Multi-Branch Tree): single-wave tree verification +
@@ -61,16 +60,16 @@
   ;; 2. True Multi-Branch Tree-First `V` Builder (`is_tree = 1`)
   jacobi-build-multibranch-tree-v!
 
-  ;; 3. Unified Post-Bandwidth Wave Session (`R1` + Tree `V ∪ J` + CEGAR + MoE Sparse)
-  (struct-out post-bandwidth-wave-session)
-  create-post-bandwidth-wave-session
+  ;; 3. Unified Epistemic Wave Session (`R1` + Tree `V ∪ J` + CEGAR + MoE Sparse)
+  (struct-out epistemic-wave-session)
+  create-epistemic-wave-session
   pb-session-reset!
   pb-session-seed-tokens!
   pb-session-attach-grammar!
   pb-session-flush!
   pb-session-step!
   pb-session-stats
-  PostBandwidthWaveDriver.)
+  EpistemicWaveDriver.)
 
 (def +mb-pool-max-branches+ 3)
 (def +mb-pool-max-chain+    6)
@@ -452,10 +451,10 @@
           (values n branches gram-n))))))))
 
 ;; ============================================================================
-;; 3. Unified Post-Bandwidth Wave Session (`R1` + Tree `V ∪ J` + CEGAR + Sparse MoE)
+;; 3. Unified Epistemic Wave Session (`R1` + Tree `V ∪ J` + CEGAR + Sparse MoE)
 ;; ============================================================================
 
-(defstruct post-bandwidth-wave-session
+(defstruct epistemic-wave-session
   ((jdrv              : jacobi-metal-driver)
    (mb-pool           : multi-branch-draft-pool)
    (grammar-opt       : :t)       ;; optional `StructuralGrammarOracleIface`
@@ -484,14 +483,14 @@
   transparent: #t
   final: #t)
 
-(def (create-post-bandwidth-wave-session (jdrv : jacobi-metal-driver)
-                                         grammar-opt:      (grammar-opt #f)
-                                         grammar-hard-r1?: (grammar-hard-r1? #f)
-                                         moe-sparse-opt:   (moe-sparse-opt #f)
-                                         cegar-opt:        (cegar-opt #f)
-                                         pool-cap:         (pool-cap : :fixnum := +mb-pool-default-cap+))
-  => post-bandwidth-wave-session
-  (make-post-bandwidth-wave-session
+(def (create-epistemic-wave-session (jdrv : jacobi-metal-driver)
+                                    grammar-opt:      (grammar-opt #f)
+                                    grammar-hard-r1?: (grammar-hard-r1? #f)
+                                    moe-sparse-opt:   (moe-sparse-opt #f)
+                                    cegar-opt:        (cegar-opt #f)
+                                    pool-cap:         (pool-cap : :fixnum := +mb-pool-default-cap+))
+  => epistemic-wave-session
+  (make-epistemic-wave-session
     jdrv
     (create-multi-branch-draft-pool pool-cap)
     (and grammar-opt (StructuralGrammarOracleIface? grammar-opt) grammar-opt)
@@ -506,16 +505,16 @@
     -1 -1 1
     0 0 0 0 0 0 0 0 0 0))
 
-(def (pb-session-attach-grammar! (sess : post-bandwidth-wave-session)
+(def (pb-session-attach-grammar! (sess : epistemic-wave-session)
                                  grammar-opt
                                  (hard-r1? : :boolean := #f)) => :void
-  (using (s sess :- post-bandwidth-wave-session)
+  (using (s sess :- epistemic-wave-session)
     (set! s.grammar-opt (and grammar-opt (StructuralGrammarOracleIface? grammar-opt) grammar-opt))
     (set! s.grammar-hard-r1? hard-r1?))
   (void))
 
-(def (pb-session-flush! (sess : post-bandwidth-wave-session)) => :fixnum
-  (using (s sess :- post-bandwidth-wave-session)
+(def (pb-session-flush! (sess : epistemic-wave-session)) => :fixnum
+  (using (s sess :- epistemic-wave-session)
     (if (and s.cegar-opt (cegar-live-has-pending-tail? s.cegar-opt))
       (let ((fl (cegar-canonical-flush-before-r1-or-wave! s.cegar-opt)))
         (when (fx> fl 0)
@@ -523,8 +522,8 @@
         fl)
       0)))
 
-(def (pb-session-reset! (sess : post-bandwidth-wave-session) (init-budget : :fixnum := 1)) => :void
-  (using (s sess :- post-bandwidth-wave-session)
+(def (pb-session-reset! (sess : epistemic-wave-session) (init-budget : :fixnum := 1)) => :void
+  (using (s sess :- epistemic-wave-session)
     (pb-session-flush! s)
     (jacobi-metal-driver-reset! s.jdrv init-budget)
     (mb-pool-reset! s.mb-pool)
@@ -546,8 +545,8 @@
     (set! s.g5-tail-flushes 0))
   (void))
 
-(def (pb-session-seed-tokens! (sess : post-bandwidth-wave-session) toks) => :fixnum
-  (using (s sess :- post-bandwidth-wave-session)
+(def (pb-session-seed-tokens! (sess : epistemic-wave-session) toks) => :fixnum
+  (using (s sess :- epistemic-wave-session)
     (let* ((vec (%any-seq->s32 toks))
            (n   (s32vector-length vec)))
       (jacobi-metal-seed-tokens! s.jdrv vec)
@@ -556,7 +555,7 @@
         (when (fx>= n 2) (set! s.prev1-tok (s32vector-ref vec (fx- n 2))))
         ins))))
 
-(def (%pb-record-emitted! (s : post-bandwidth-wave-session)
+(def (%pb-record-emitted! (s : epistemic-wave-session)
                           (cur-tok : :fixnum)
                           (out-accepted : :s32vector)
                           (n-acc : :fixnum)) => :void
@@ -583,15 +582,15 @@
          (set! s.prev1-tok (s32vector-ref out-accepted (fx- n-acc 2)))))))
   (void))
 
-;; Execute ONE unified post-bandwidth decode step (`R1` forced stride -> Multi-Branch
+;; Execute ONE unified epistemic decode step (`R1` forced stride -> Multi-Branch
 ;; Tree `V ∪ J` -> Pure-Prose Certified MoE Sparse / CEGAR Early-Exit).
 ;; Writes committed tokens into `out-accepted[0 .. n-acc-1]` and returns
 ;; `(values n-acc nan-inf regime-sym)`.
-(def (pb-session-step! (sess : post-bandwidth-wave-session)
+(def (pb-session-step! (sess : epistemic-wave-session)
                        (cur-tok : :fixnum)
                        (out-accepted : :s32vector)
                        (max-emit : :fixnum := 16))
-  (using (s sess :- post-bandwidth-wave-session)
+  (using (s sess :- epistemic-wave-session)
     (let* ((d       s.jdrv)
            (prog    (jacobi-metal-driver-prog d))
            (tenc    (jacobi-metal-driver-tenc d))
@@ -715,8 +714,8 @@
                          (set! s.total-tokens (fx+ s.total-tokens n-acc))
                          (values n-acc 0 (if (fx> br-cnt 0) 'tree-branch 'linear-wave)))))))))))))))
 
-(def (pb-session-stats (sess : post-bandwidth-wave-session)) => :list
-  (using (s sess :- post-bandwidth-wave-session)
+(def (pb-session-stats (sess : epistemic-wave-session)) => :list
+  (using (s sess :- epistemic-wave-session)
     `((total-waves         . ,s.total-waves)
       (total-tokens        . ,s.total-tokens)
       (tok-per-wave        . ,(fl/ (exact->inexact s.total-tokens)
@@ -734,13 +733,13 @@
       (moe-sparse          . ,(and s.moe-sparse-opt (moe-sparse-driver-stats s.moe-sparse-opt)))
       (cegar               . ,(and s.cegar-opt (cegar-live-stats s.cegar-opt))))))
 
-(.def (PostBandwidthWaveDriver. self [AlgorithmEngineBase.])
-  feature-name:        'decode-post-bandwidth-tree-grammar-cegar-moe-driver
+(.def (EpistemicWaveDriver. self [AlgorithmEngineBase.])
+  feature-name:        'decode-epistemic-tree-grammar-cegar-moe-driver
   implementation-name: 'unified-r1-forced-multibranch-tree-cegar-sparse-moe-engine
   zero-ulp-exact?:     #t
   create-pool:         create-multi-branch-draft-pool
   build-tree-v!:       jacobi-build-multibranch-tree-v!
-  create-session:      create-post-bandwidth-wave-session
+  create-session:      create-epistemic-wave-session
   seed-tokens!:        pb-session-seed-tokens!
   attach-grammar!:     pb-session-attach-grammar!
   step!:               pb-session-step!

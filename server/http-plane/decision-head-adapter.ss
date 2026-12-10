@@ -271,7 +271,7 @@
     vsync-paced-interruptible-chat-decode))
 
 (defmethod/tracked (engine-specialize (eng (prototype DecisionHeadAdapterEngine.))
-                                      (regime (prototype PostBandwidthServingRegime.)))
+                                      (regime (prototype EpistemicServingRegime.)))
   (list (cons 'mode 'lockfree-tier-zero-and-vsync-paced-decision-head)
         (cons 'vsync-min-slice-us 800)
         (cons 'vsync-max-slice-us 1500)

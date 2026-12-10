@@ -186,8 +186,8 @@
         (check (canonical-flush-plan-next-pos plan) => 21)
         (check (verify-canonical-flush-order (canonical-flush-plan-stages plan) 10) => #t))
       ;; POO descriptor identity
-      (check (.@ PostBandwidthWaveDriver. zero-ulp-exact?) => #t)
-      (check (.@ PostBandwidthWaveDriver. feature-name) => 'decode-post-bandwidth-tree-grammar-cegar-moe-driver))
+      (check (.@ EpistemicWaveDriver. zero-ulp-exact?) => #t)
+      (check (.@ EpistemicWaveDriver. feature-name) => 'decode-epistemic-tree-grammar-cegar-moe-driver))
 
     (test-case "6. Maximal-munch streaming LR boundary prevents premature R1 truncation of multi-token numbers"
       (let* ((reg (create-grammar-catalog-registry))

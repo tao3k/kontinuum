@@ -208,7 +208,7 @@
         (check (and (memq 'unwind-guaranteed-completion-waiters caps) #t) => #t)
         (check (and (memq 'credit-conserved-admission-rollback caps) #t) => #t)
         (check (and (memq 'unified-plain-and-general-vsync-admission caps) #t) => #t))
-      (let ((sp-pb (engine-specialize SchedulerCoreEngine. PostBandwidthServingRegime.))
+      (let ((sp-pb (engine-specialize SchedulerCoreEngine. EpistemicServingRegime.))
             (sp-cn (engine-specialize SchedulerCoreEngine. ColdNoveltyServingRegime.)))
         (check (cdr (assq 'vsync-max-slice-us sp-pb)) => 1500)
         (check (cdr (assq 'plain-lane-vsync-gated? sp-pb)) => #t)

@@ -294,7 +294,7 @@
                       (source-node-id . "node-src-a")
                       (admin-path . "/tmp/handoff_override.json")))
              (caps  (engine-capabilities StateHandoffEngine.))
-             (spec  (engine-specialize StateHandoffEngine. PostBandwidthServingRegime.))
+             (spec  (engine-specialize StateHandoffEngine. EpistemicServingRegime.))
              (tele  ((.ref StateHandoffTelemetryCollector. 'collect) `((gw . ,gw))))
              (res   (.call StateHandoffPipeline. run ctx))
              (out   (pipeline-outcome-value res)))

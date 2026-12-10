@@ -275,7 +275,7 @@
              (ok-ctx `((gw . ,gw) (obj . ,(%valid-req-obj 32)) (prompt . "hi") (prev-id . "") (cache-key . "")))
              (bad-ctx `((gw . ,gw) (obj . ,(%valid-req-obj 0)) (prompt . "hi") (prev-id . "") (cache-key . "")))
              (caps   (engine-capabilities StandardServingProtocolEngine.))
-             (spec1  (engine-specialize StandardServingProtocolEngine. PostBandwidthServingRegime.))
+             (spec1  (engine-specialize StandardServingProtocolEngine. EpistemicServingRegime.))
              (out-ok (.call StandardServingPipeline. run ok-ctx))
              (out-ng (.call StandardServingPipeline. run bad-ctx)))
         (check (.ref MeshStandardServingProtocol. 'native-sync-convergence?) => #t)

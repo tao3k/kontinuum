@@ -582,7 +582,7 @@
     zero-alloc-zero-fill-slab-buffer))
 
 (defmethod/tracked (engine-specialize (eng (prototype EmmuSlabArenaEngine.))
-                                      (regime (prototype PostBandwidthServingRegime.)))
+                                      (regime (prototype EpistemicServingRegime.)))
   '((strategy . persistent-pt-seg-cow-slab-arena)
     (atomic-cow? . #t)
     (ssm-sole-borrow? . #t)))

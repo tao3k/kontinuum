@@ -282,11 +282,11 @@
           (check (.@ pkt reward-hacks-blocked) => 1)
           (check (.@ pkt chain-digest-hex) => hex))
         ;; Std.Protocols CLOS-MOP fast cache dispatch
-        (check (clos-gen-cache-call-fast! cache PostBandwidthServingRegime. 2 0)
+        (check (clos-gen-cache-call-fast! cache EpistemicServingRegime. 2 0)
                => 'fast-still-bitset-tactic-refinement)
-        (check (clos-gen-cache-call-fast! cache PostBandwidthServingRegime. 0 0)
+        (check (clos-gen-cache-call-fast! cache EpistemicServingRegime. 0 0)
                => 'zero-alloc-l1-verifier-converged)
-        (check (clos-gen-cache-call-fast! cache PostBandwidthServingRegime. 1 1)
+        (check (clos-gen-cache-call-fast! cache EpistemicServingRegime. 1 1)
                => 'sovereign-godelian-human-gate)
         (check (clos-gen-cache-call-fast! cache ColdNoveltyServingRegime. 2 0)
                => 'conservative-pcc-anchored-refinement)
@@ -304,7 +304,7 @@
                                             '((state-cap . 4096) (root-epoch . 1) (unsound-admissions . 1)))
                => #f)
         (check (pair? (engine-capabilities SelfEvolvingVerifierEngine.)) => #t)
-        (check (pair? (engine-specialize SelfEvolvingVerifierEngine. PostBandwidthServingRegime.)) => #t)))
+        (check (pair? (engine-specialize SelfEvolvingVerifierEngine. EpistemicServingRegime.)) => #t)))
 
     (test-case "True-SMP 8-Worker Concurrent Seqlock & Monotonic Tactic Stress (`0` torn reads)"
       (let* ((st   (sev-store-create 512 1))

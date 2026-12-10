@@ -774,7 +774,7 @@
     lockfree-tier-zero-lookup))
 
 (defmethod/tracked (engine-specialize (eng (prototype EpistemicDecisionCollapseEngine.))
-                                      (regime (prototype PostBandwidthServingRegime.)))
+                                      (regime (prototype EpistemicServingRegime.)))
   '((strategy . lockfree-seqlock-l0-before-metal)
     (zero-gpu-l0? . #t)
     (per-bit-zombie-guard? . #t)))

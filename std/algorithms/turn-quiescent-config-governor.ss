@@ -477,7 +477,7 @@
            (fx<= gdn pcap)))))
 
 (.defmethod (engine-specialize (e (prototype TurnQuiescentConfigEngine.))
-                               (r (prototype PostBandwidthServingRegime.)))
+                               (r (prototype EpistemicServingRegime.)))
   '((engine . turn-quiescent-config-governor)
-    (regime . post-bandwidth)
+    (regime . epistemic)
     (strategy . quiescent-turn-boundary-and-watermark-gdn-shrink)))

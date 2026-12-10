@@ -12,7 +12,7 @@
         :std/sync/threads
         (only-in :tao3k/kontinuum/std/contracts/objects
                  engine-contract-admissible? engine-capabilities engine-specialize
-                 PostBandwidthServingRegime. ColdNoveltyServingRegime.)
+                 EpistemicServingRegime. ColdNoveltyServingRegime.)
         :tao3k/kontinuum/std/testing/types
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
@@ -377,7 +377,7 @@
               '((max-blocks . 64) (bytes-per-block . 4096) (arena-open? . #f)))
              => #f)
       (let ((caps (engine-capabilities EmmuSlabArenaEngine.))
-            (pb   (engine-specialize EmmuSlabArenaEngine. PostBandwidthServingRegime.))
+            (pb   (engine-specialize EmmuSlabArenaEngine. EpistemicServingRegime.))
             (cn   (engine-specialize EmmuSlabArenaEngine. ColdNoveltyServingRegime.)))
         (check (and (memq 'exact-once-atomic-arena-destroy caps)
                     (memq 'lock-atomic-cow-copy-rollback caps)
