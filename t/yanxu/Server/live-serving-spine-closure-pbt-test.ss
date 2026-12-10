@@ -6,7 +6,7 @@
 ;;; Feature:   Declarative `Std.Testing` PBT, O(1) Complexity, Benchmark &
 ;;;            Adversarial Coherency Suite for the Unified Live Post-Bandwidth
 ;;;            Serving Spine (`post-bandwidth-bridge-state.ss`,
-;;;            `post-bandwidth-bridge-telemetry.ss`, `post-bandwidth-live-bridge.ss`,
+;;;            `post-bandwidth-bridge-telemetry.ss`, `epistemic-live-bridge.ss`,
 ;;;            `post-bandwidth-live-pipeline.ss`, `epistemic-short-circuit-adapter.ss`).
 
 (import :std/test
@@ -21,8 +21,8 @@
         :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
         :tao3k/kontinuum/server/epistemic-plane/frontier-governance
         :tao3k/kontinuum/server/epistemic-plane/short-circuit-serving
-        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
-        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-pipeline)
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-bridge
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-pipeline)
 
 (export
   live-serving-spine-closure-spec-test
@@ -40,8 +40,8 @@
 
 (def (%make-booted-bridge tag)
   (let* ((dir (%mk-spine-tmp-dir tag))
-         (br  (post-bandwidth-live-bridge-create 64 28000 #f dir "spine-m" "spine-g" "spine-a")))
-    (post-bandwidth-boot-serving-plane! br 1)
+         (br  (epistemic-live-bridge-create 64 28000 #f dir "spine-m" "spine-g" "spine-a")))
+    (epistemic-boot-serving-plane! br 1)
     br))
 
 ;; ============================================================================
@@ -49,8 +49,8 @@
 ;; ============================================================================
 
 (define-algorithm-spec LiveServingSpineClosureSpec. [AlgorithmVerificationSpec.]
-  (engine: PostBandwidthLiveBridgeEngine.)
-  (feature: 'unified-live-post-bandwidth-serving-bridge)
+  (engine: EpistemicLiveBridgeEngine.)
+  (feature: 'unified-live-epistemic-serving-bridge)
 
   (properties
     (property "shared-slab-and-triple-epoch-monotonicity" (spec)
@@ -58,28 +58,28 @@
       (seed: 20260410)
       ((gdn-lim (gen-fixnum-range 4 12)))
       (let ((br (%make-booted-bridge "prop-epochs")))
-        (let-values (((w0 p0 r0) (post-bandwidth-bridge-epochs br)))
-          (and (post-bandwidth-bridge-unified-slabs? br)
+        (let-values (((w0 p0 r0) (epistemic-bridge-epochs br)))
+          (and (epistemic-bridge-unified-slabs? br)
                (fx>= w0 1) (fx>= p0 1) (fx>= r0 1)
-               (eq? (post-bandwidth-hot-reload-config! br #f +TQCE-PROJ-DFA+ gdn-lim) 'applied)
-               (let-values (((w1 p1 r1) (post-bandwidth-bridge-epochs br)))
+               (eq? (epistemic-hot-reload-config! br #f +TQCE-PROJ-DFA+ gdn-lim) 'applied)
+               (let-values (((w1 p1 r1) (epistemic-bridge-epochs br)))
                  (and (fx= w1 w0) (fx> p1 p0) (fx= r1 r0)
-                      (fx= (turn-config-fence-live-gen (post-bandwidth-live-bridge-config-fence br))
+                      (fx= (turn-config-fence-live-gen (epistemic-live-bridge-config-fence br))
                            (turn-config-fence-live-gen
                              (epistemic-serving-plane-config-fence
-                               (post-bandwidth-live-bridge-serving-plane br))))))))))
+                               (epistemic-live-bridge-serving-plane br))))))))))
 
     (property "closed-bridge-couples-frontier-and-rejects-all-admissions" (spec)
       (trials: 16)
       (seed: 20260411)
       ((ph (gen-fixnum-range 10 5000)))
       (let ((br (%make-booted-bridge "prop-close")))
-        (and (post-bandwidth-bridge-close! br)
-             (not (post-bandwidth-bridge-close! br))
-             (post-bandwidth-bridge-closed? br)
-             (frontier-governance-closed? (post-bandwidth-live-bridge-frontier br))
-             (fx= (post-bandwidth-install-short-circuit! br ph 1 1 (lambda (_x) "nope")) -1)
-             (eq? (post-bandwidth-hot-reload-config! br #f 1 8) 'bridge-closed)))))
+        (and (epistemic-bridge-close! br)
+             (not (epistemic-bridge-close! br))
+             (epistemic-bridge-closed? br)
+             (frontier-governance-closed? (epistemic-live-bridge-frontier br))
+             (fx= (epistemic-install-short-circuit! br ph 1 1 (lambda (_x) "nope")) -1)
+             (eq? (epistemic-hot-reload-config! br #f 1 8) 'bridge-closed)))))
 
   (complexity
     (law "wait-free-epochs-and-short-circuit-probe-O1" (spec)
@@ -89,7 +89,7 @@
         (let ((br (%make-booted-bridge "cplx")))
           (let lp ((i 0))
             (when (fx< i (fxmin n 48))
-              (post-bandwidth-install-short-circuit!
+              (epistemic-install-short-circuit!
                 br (fx+ 1000 i) 1 1 (lambda (_c) "ok") 1 1 -1 0 0)
               (lp (fx+ i 1))))
           br))
@@ -97,8 +97,8 @@
         (let lp ((k 0) (acc 0))
           (if (fx>= k 200)
             acc
-            (let-values (((w p r) (post-bandwidth-bridge-epochs br)))
-              (let ((ans (post-bandwidth-try-http-short-circuit-val! br 1000 1 1 #t "q" 0 #f 0)))
+            (let-values (((w p r) (epistemic-bridge-epochs br)))
+              (let ((ans (epistemic-try-http-short-circuit-val! br 1000 1 1 #t "q" 0 #f 0)))
                 (lp (fx+ k 1) (fx+ acc w p r (if (string? ans) 1 0))))))))))
 
   (benchmarks
@@ -109,7 +109,7 @@
       (setup: ()
         (let* ((br (%make-booted-bridge "bench"))
                (dst (##still-copy (make-u8vector 2048 0))))
-          (post-bandwidth-install-short-circuit!
+          (epistemic-install-short-circuit!
             br (epistemic-string-hash-unboxed "bench-prompt") 0 1
             (lambda (_c) "verified-fast-answer") 1 1 -1 0 0)
           (cons br dst)))
@@ -131,21 +131,21 @@
 
     (test-case "1. Zero Split-Brain Unified Still-Slab Ownership & Lockstep Config Reload"
       (let* ((br (%make-booted-bridge "unified"))
-             (sp (post-bandwidth-live-bridge-serving-plane br)))
-        (check (post-bandwidth-bridge-unified-slabs? br) => #t)
-        (check (eq? (post-bandwidth-live-bridge-effect-ledger br)
+             (sp (epistemic-live-bridge-serving-plane br)))
+        (check (epistemic-bridge-unified-slabs? br) => #t)
+        (check (eq? (epistemic-live-bridge-effect-ledger br)
                     (epistemic-serving-plane-effect-ledger sp)) => #t)
-        (check (eq? (post-bandwidth-live-bridge-handoff-firewall br)
+        (check (eq? (epistemic-live-bridge-handoff-firewall br)
                     (epistemic-serving-plane-handoff-firewall sp)) => #t)
-        (check (eq? (post-bandwidth-live-bridge-config-fence br)
+        (check (eq? (epistemic-live-bridge-config-fence br)
                     (epistemic-serving-plane-config-fence sp)) => #t)
         ;; Hot reload updates the single shared fence visible in both bridge & serving-plane
-        (check (post-bandwidth-hot-reload-config! br #f +TQCE-PROJ-DFA+ 6) => 'applied)
+        (check (epistemic-hot-reload-config! br #f +TQCE-PROJ-DFA+ 6) => 'applied)
         (check (turn-config-fence-live-gen (epistemic-serving-plane-config-fence sp)) => 2)
         (check (turn-config-fence-soft-limit (epistemic-serving-plane-config-fence sp)) => 6)
         ;; Health & metrics surface unified slab & frontier status
-        (let ((h (post-bandwidth-health-summary br))
-              (m (post-bandwidth-live-metrics-payload br)))
+        (let ((h (epistemic-health-summary br))
+              (m (epistemic-live-metrics-payload br)))
           (check (json-get h "unified_slabs_coherent") => #t)
           (check (json-get h "bridge_closed") => #f)
           (check (json-get h "frontier_all_engines_safe") => #t)
@@ -158,12 +158,12 @@
              (ph   (epistemic-string-hash-unboxed pr))
              (dst  (##still-copy (make-u8vector 2048 0)))
              (t0   (live-pipeline-telemetry-snapshot)))
-        (check (activate-post-bandwidth-live-governors-bundle!) => #t)
+        (check (activate-epistemic-live-governors-bundle!) => #t)
         (check (pair? (memq 'shared-still-slab-ownership
-                            (engine-capabilities PostBandwidthLiveBridgeEngine.))) => #t)
-        (check (cdr (assq 'strategy (engine-specialize PostBandwidthLiveBridgeEngine. ColdNoveltyServingRegime.)))
+                            (engine-capabilities EpistemicLiveBridgeEngine.))) => #t)
+        (check (cdr (assq 'strategy (engine-specialize EpistemicLiveBridgeEngine. ColdNoveltyServingRegime.)))
                => 'direct-l3-bypass-zero-cascade-tax)
-        (check (fx>= (post-bandwidth-install-short-circuit! br ph 0 1 (lambda (_c) "exact-l0-hit")) 0) => #t)
+        (check (fx>= (epistemic-install-short-circuit! br ph 0 1 (lambda (_c) "exact-l0-hit")) 0) => #t)
         ;; Normal PostBandwidth regime hits L0 via SRFI-226 short-circuit stage
         (let-values (((hit? st payload meta outcome)
                       (evaluate-epistemic-http-short-circuit-pipeline
@@ -199,13 +199,13 @@
 
     (test-case "3. Coupled Guarded Rewind -> Frontier Rewind Epoch, Silicon Fence & Stale L0 Rejection"
       (let* ((br  (%make-booted-bridge "rewind"))
-             (fg  (post-bandwidth-live-bridge-frontier br))
+             (fg  (epistemic-live-bridge-frontier br))
              (pr  "Prompt before tool rewind")
              (ph  (epistemic-string-hash-unboxed pr))
              (sc  (s64vector 2 3))
              (bi  (s64vector 1 5))
              (buf (make-s64vector 64 4)))
-        (check (fx>= (post-bandwidth-install-short-circuit! br ph 0 #b0001 (lambda (_c) "pre-rewind")) 0) => #t)
+        (check (fx>= (epistemic-install-short-circuit! br ph 0 #b0001 (lambda (_c) "pre-rewind")) 0) => #t)
         ;; Certify a silicon kernel before rewind (affine 2*(3*x+...) => scale=6, bias=8)
         (let-values (((ok-cert _cv slot gep rep ggep)
                       (frontier-certify-silicon-kernel!
@@ -215,9 +215,9 @@
             (check ex1 => #t)
             (check w1 => 8))
           ;; Stage & commit reversible tool effect on bit #b0010, then execute guarded rewind!
-          (check (post-bandwidth-stage-tool! br #b0010 #f) => #t)
-          (check (post-bandwidth-commit-tools! br 1 #t 20) => #t)
-          (check (post-bandwidth-guarded-rewind! br 20 0 #b0010) => #t)
+          (check (epistemic-stage-tool! br #b0010 #f) => #t)
+          (check (epistemic-commit-tools! br 1 #t 20) => #t)
+          (check (epistemic-guarded-rewind! br 20 0 #b0010) => #t)
           ;; Frontier rewindEpoch advanced and silicon synthesis fence closed!
           (check (fx> (frontier-rewind-epoch fg) rep) => #t)
           (let-values (((ex2 ev2 _w2) (frontier-execute-silicon-tile! fg slot buf gep rep ggep)))
@@ -232,12 +232,12 @@
 
     (test-case "4. Frontier Motif Refutation Blocks HTTP Short-Circuit & L2 Promotion"
       (let* ((br  (%make-booted-bridge "motif"))
-             (fg  (post-bandwidth-live-bridge-frontier br))
+             (fg  (epistemic-live-bridge-frontier br))
              (pr  "Motif-bound deterministic query")
              (ph  (epistemic-string-hash-unboxed pr))
              (dst (##still-copy (make-u8vector 2048 0)))
              (obj (hash ("epistemic_cone_mask" 1) ("motif_id" 77))))
-        (check (fx>= (post-bandwidth-install-short-circuit! br ph 0 1 (lambda (_c) "motif-ans") 1 1 -1 0 77) 0) => #t)
+        (check (fx>= (epistemic-install-short-circuit! br ph 0 1 (lambda (_c) "motif-ans") 1 1 -1 0 77) 0) => #t)
         ;; Admitted before refutation
         (let-values (((hit? st _p _m)
                       (evaluate-epistemic-http-short-circuit br "r-m0" "spine-m" #t pr #f 0.0 1 #f obj)))
@@ -256,7 +256,7 @@
           (check st => 'frontier-refuted-blocked))
         (check (evaluate-epistemic-http-short-circuit-into!
                  br dst "r-m3" "spine-m" #t #f pr #f 0.0 1 #f 1765200001 obj #f) => 0)
-        (check (post-bandwidth-install-short-circuit! br (fx+ ph 1) 0 1 (lambda (_c) "bad") 1 1 -1 0 77) => -1)
+        (check (epistemic-install-short-circuit! br (fx+ ph 1) 0 1 (lambda (_c) "bad") 1 1 -1 0 77) => -1)
         (let-values (((v _cnt _sl)
                       (observe-epistemic-l2-completion! br "Other motif prompt" #f 0.0 1 #f "ans" obj)))
           (check v => 'frontier-refuted-rejected))))
@@ -269,7 +269,7 @@
              (p-clean  "L2 prompt stable epochs"))
         ;; A. Capture callback before unrelated fact mutation -> worldEpoch drifts -> promotion rejected!
         (let ((cb-w (make-epistemic-l2-distill-callback p-world #f 0.0 1 #f #f br)))
-          (post-bandwidth-on-fact-mutation! br "fact-other-cone" #t)
+          (epistemic-on-fact-mutation! br "fact-other-cone" #t)
           (cb-w 'stop "stale-world-answer" #f)
           (cb-w 'stop "stale-world-answer" #f)
           (cb-w 'stop "stale-world-answer" #f)
@@ -278,7 +278,7 @@
             (check hit? => #f)))
         ;; B. Capture callback before semantic config reload -> policyEpoch drifts -> promotion rejected!
         (let ((cb-p (make-epistemic-l2-distill-callback p-policy #f 0.0 1 #f #f br)))
-          (check (post-bandwidth-hot-reload-config! br #f +TQCE-PROJ-DFA+ 8) => 'applied)
+          (check (epistemic-hot-reload-config! br #f +TQCE-PROJ-DFA+ 8) => 'applied)
           (cb-p 'stop "stale-policy-answer" #f)
           (cb-p 'stop "stale-policy-answer" #f)
           (cb-p 'stop "stale-policy-answer" #f)
@@ -287,9 +287,9 @@
             (check hit? => #f)))
         ;; C. Capture callback before guarded rewind -> rewindEpoch drifts -> promotion rejected!
         (let ((cb-r (make-epistemic-l2-distill-callback p-rewind #f 0.0 1 #f #f br)))
-          (check (post-bandwidth-stage-tool! br #b0001 #f) => #t)
-          (check (post-bandwidth-commit-tools! br 1 #t 10) => #t)
-          (check (post-bandwidth-guarded-rewind! br 10 0 #b0001) => #t)
+          (check (epistemic-stage-tool! br #b0001 #f) => #t)
+          (check (epistemic-commit-tools! br 1 #t 10) => #t)
+          (check (epistemic-guarded-rewind! br 10 0 #b0001) => #t)
           (cb-r 'stop "stale-rewind-answer" #f)
           (cb-r 'stop "stale-rewind-answer" #f)
           (cb-r 'stop "stale-rewind-answer" #f)
@@ -297,7 +297,7 @@
                         (evaluate-epistemic-http-short-circuit br "rr" "spine-m" #t p-rewind #f 0.0 1 #f #f)))
             (check hit? => #f)))
         ;; Metrics recorded stale epoch blocks, zero poisons promoted!
-        (let ((m (post-bandwidth-live-metrics-payload br)))
+        (let ((m (epistemic-live-metrics-payload br)))
           (check (fx>= (json-get m "l2_stale_epoch_blocks") 9) => #t)
           (check (json-get m "l2_auto_promotions") => 0))
         ;; D. Clean epochs promote cleanly on k=3!
@@ -305,7 +305,7 @@
           (cb-ok 'stop "fresh-verified-answer" #f)
           (cb-ok 'stop "fresh-verified-answer" #f)
           (cb-ok 'stop "fresh-verified-answer" #f)
-          (check (json-get (post-bandwidth-live-metrics-payload br) "l2_auto_promotions") => 1)
+          (check (json-get (epistemic-live-metrics-payload br) "l2_auto_promotions") => 1)
           (let-values (((hit? st _p _m)
                         (evaluate-epistemic-http-short-circuit br "rc" "spine-m" #t p-clean #f 0.0 1 #f #f)))
             (check hit? => #t)
@@ -315,9 +315,9 @@
       (let* ((br (%make-booted-bridge "close"))
              (pr "Epoch-fenced prompt")
              (ph (epistemic-string-hash-unboxed pr)))
-        (check (fx>= (post-bandwidth-install-short-circuit! br ph 0 1 (lambda (_c) "v1")) 0) => #t)
+        (check (fx>= (epistemic-install-short-circuit! br ph 0 1 (lambda (_c) "v1")) 0) => #t)
         ;; Advance world epoch via disjoint fact mutation; seal_world_epoch=2 rejects v1 slot (world-epoch=1)
-        (post-bandwidth-on-fact-mutation! br "other-fact" #t)
+        (epistemic-on-fact-mutation! br "other-fact" #t)
         (let-values (((hit? st _p _m)
                       (evaluate-epistemic-http-short-circuit
                         br "r-swe" "spine-m" #t pr #f 0.0 1 #f
@@ -330,17 +330,17 @@
           (with-catch
             (lambda (_e) (set! caught? #t))
             (lambda ()
-              (let ((br-ex (post-bandwidth-live-bridge-create 16 28000 #f (%mk-spine-tmp-dir "ex"))))
-                (post-bandwidth-boot-serving-plane! br-ex 1 (lambda (_r _g) (error "boom")))
+              (let ((br-ex (epistemic-live-bridge-create 16 28000 #f (%mk-spine-tmp-dir "ex"))))
+                (epistemic-boot-serving-plane! br-ex 1 (lambda (_r _g) (error "boom")))
                 ;; Even if hydrate has 0 entries so resolver isn't called, force an error via seal
-                (post-bandwidth-seal-and-persist! br-ex #t 1024 '() 'none)
-                (check (post-bandwidth-bridge-unified-slabs? br-ex) => #t)))))
+                (epistemic-seal-and-persist! br-ex #t 1024 '() 'none)
+                (check (epistemic-bridge-unified-slabs? br-ex) => #t)))))
         ;; Exact-once atomic close propagates to frontier and freezes all operations
-        (check (post-bandwidth-bridge-close! br) => #t)
-        (check (post-bandwidth-bridge-close! br) => #f)
-        (check (post-bandwidth-bridge-closed? br) => #t)
-        (check (frontier-governance-closed? (post-bandwidth-live-bridge-frontier br)) => #t)
-        (check (post-bandwidth-serving-online? br) => #f)
+        (check (epistemic-bridge-close! br) => #t)
+        (check (epistemic-bridge-close! br) => #f)
+        (check (epistemic-bridge-closed? br) => #t)
+        (check (frontier-governance-closed? (epistemic-live-bridge-frontier br)) => #t)
+        (check (epistemic-serving-online? br) => #f)
         (check (make-epistemic-l2-distill-callback pr #f 0.0 1 #f #f br) => #f)
         (let-values (((hit? st _p _m)
                       (evaluate-epistemic-http-short-circuit br "r-closed" "spine-m" #t pr #f 0.0 1 #f #f)))

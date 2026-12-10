@@ -60,7 +60,7 @@
         :tao3k/kontinuum/server/compute-plane/device-span-wave-actuator
         :tao3k/kontinuum/server/http-plane/decision-head-adapter
         :tao3k/kontinuum/server/http-plane/single-machine-residency-bootstrap
-        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-bridge
         :tao3k/kontinuum/server/scheduler-plane/scheduler-core
         :tao3k/kontinuum/server/compute-plane/worker-executor
         :tao3k/kontinuum/server/compute-plane/worker-pool
@@ -132,10 +132,10 @@
     (def ev-store (make-live-evidence-store))
     (def causal-bypass-hits (make-atomic-fxbox 0))
     ;; REQ-EZPR-5 Boot Barrier: hydrate durable epistemic slab & open short-circuit plane.
-    (let ((pb (default-post-bandwidth-live-bridge)))
-      (unless (post-bandwidth-serving-online? pb)
-        (post-bandwidth-boot-serving-plane! pb 1))
-      (post-bandwidth-sync-dynamic-config! pb))
+    (let ((br (default-epistemic-live-bridge)))
+      (unless (epistemic-serving-online? br)
+        (epistemic-boot-serving-plane! br 1))
+      (epistemic-sync-dynamic-config! br))
     (def (handle-health (_req : Request) (resp : ResponseHandler))
       => :void
       (let ((ep (evolution-engine-epoch-snapshot evo-engine)))
@@ -267,7 +267,7 @@
                     "canonical_entrypoint_contract_violation")
                   (let* ((_cfg-reloaded (let ((n (poll-serve-dynamic-config-throttled!)))
                                           (when (fx> n 0)
-                                            (post-bandwidth-sync-dynamic-config! (default-post-bandwidth-live-bridge)))
+                                            (epistemic-sync-dynamic-config! (default-epistemic-live-bridge)))
                                           n))
                          (live-prod-key (epoch->producer-key ep (dtype-name (c-kont-model-kv-dtype s.model))))
                          (scope (parse-kv-scope obj live-prod-key))

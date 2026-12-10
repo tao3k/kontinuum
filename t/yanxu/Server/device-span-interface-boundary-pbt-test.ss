@@ -26,7 +26,8 @@
         :tao3k/kontinuum/server/http-plane/causal-ir-serving-bridge
         :tao3k/kontinuum/server/http-plane/turn-span-compiler
         (rename-in (only-in :tao3k/kontinuum/server/http-plane/objects library-roots) (library-roots http-library-roots))
-        (rename-in (only-in :tao3k/kontinuum/server/compute-plane/objects library-roots) (library-roots comp-library-roots)))
+        (rename-in (only-in :tao3k/kontinuum/server/compute-plane/objects library-roots) (library-roots comp-library-roots))
+        (rename-in (only-in :tao3k/kontinuum/server/scheduler-plane/objects library-roots) (library-roots sched-library-roots)))
 
 (export device-span-interface-boundary-pbt-test)
 
@@ -100,7 +101,13 @@
         (check (and (member "device-span-wave-actuator" comp-library-roots) #t) => #t)
         (check (and (member "device-mcone-wave-driver" comp-library-roots) #t) => #t)
         (check (and (member "device-graph-span-bridge" comp-library-roots) #t) => #t)
-        (check (and (member "device-stratum-actuator" comp-library-roots) #t) => #t)))
+        (check (and (member "device-stratum-actuator" comp-library-roots) #t) => #t)
+        ;; Verify scheduler-plane zero-legacy epistemic spine manifests
+        (check (and (member "epistemic-slot-slab" sched-library-roots) #t) => #t)
+        (check (and (member "epistemic-bridge-state" sched-library-roots) #t) => #t)
+        (check (and (member "epistemic-bridge-telemetry" sched-library-roots) #t) => #t)
+        (check (and (member "epistemic-live-bridge" sched-library-roots) #t) => #t)
+        (check (and (member "epistemic-live-pipeline" sched-library-roots) #t) => #t)))
 
     (test-case "Arbitrary vendor-neutral backend plugs into DeviceSpanSessionIface"
       (let* ((waves-b (box 0))

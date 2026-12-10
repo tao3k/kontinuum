@@ -26,7 +26,7 @@
         :tao3k/kontinuum/server/continuation-plane/serving-effects
         :tao3k/kontinuum/server/continuation-plane/hole-dag-effects
         :tao3k/kontinuum/server/continuation-plane/bitplane-fastweight-effects
-        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-bridge
         :tao3k/kontinuum/server/scheduler-plane/live-kbp-bilinear-decoder
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
         :tao3k/kontinuum/server/scheduler-plane/live-substrate-wave-actuator
@@ -82,7 +82,7 @@
    (lane-b-peers       : :vector)                  ;; NCPU-sharded Lane-B distiller Peers
    (lane-b-threads     : :vector)
    (lane-b-rr-box      : :t)                       ;; atomic-fxbox lock-free Lane-B router
-   (bridge             : post-bandwidth-live-bridge)
+   (bridge             : epistemic-live-bridge)
    (owns-bridge?       : :boolean)
    (span-sup           : span-kernel-supervisor)
    (owns-span-sup?     : :boolean)
@@ -215,7 +215,7 @@
            (lvec  req.lease-vec-4d)
            (lkey  req.req-id))
       (let-values (((start-wep start-pep start-rep)
-                    (post-bandwidth-bridge-epochs sp.bridge)))
+                    (epistemic-bridge-epochs sp.bridge)))
         (let* ((ldec (using (lg lg-if :- LeaseLedgerIface)
                        (lg.acquire! lkey lvec #f '())))
                (lh   (and (lease-decision-admitted? ldec)
@@ -224,7 +224,7 @@
           (let* ((phash   (%conv-str-hash req.prompt-str))
                  (l0-ans  (if (or req.cold-bypass? (not req.spec-complete?))
                             #f
-                            (post-bandwidth-try-http-short-circuit-val!
+                            (epistemic-try-http-short-circuit-val!
                               sp.bridge phash 0 req.cone-mask #t req.prompt-str 0 #f 0)))
                  (l0-hit? (string? l0-ans))
                  (fw-hit  (if (or l0-hit? req.cold-bypass?)

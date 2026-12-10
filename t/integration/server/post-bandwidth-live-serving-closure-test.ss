@@ -30,7 +30,7 @@
         :tao3k/kontinuum/runtime/decode/engine
         :tao3k/kontinuum/runtime/decode/features/epistemic-orchestrator/engine
         :tao3k/kontinuum/server/epistemic-plane/epistemic-decode-bridge
-        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-bridge
         :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
         :tao3k/kontinuum/server/speculative-plane/draft-provider)
@@ -156,12 +156,12 @@
 
     (test-case "3. Live L2->L0 Self-Distillation (k=3) -> Zero-DRAM HTTP Hit -> Surgical Cone Revocation"
       (let* ((tdir (string-append "/tmp/kont-pb-closure-" (number->string (getpid))))
-             (br   (post-bandwidth-live-bridge-create 64 28000 #f tdir))
+             (br   (epistemic-live-bridge-create 64 28000 #f tdir))
              (req-obj (hash ("fact_ids" (list "fact-schema-alpha"))))
              (prompt  "Return canonical schema status for alpha")
              (answer  "{\"status\":\"ok\",\"code\":200}"))
-        (post-bandwidth-boot-serving-plane! br 1)
-        (check (post-bandwidth-serving-online? br) => #t)
+        (epistemic-boot-serving-plane! br 1)
+        (check (epistemic-serving-online? br) => #t)
         ;; Cold miss before k=3 deterministic observations
         (let-values (((hit0 _st0 _pay0 _m0)
                       (evaluate-epistemic-http-short-circuit
@@ -179,13 +179,13 @@
           (check st1 => 'l0-short-circuit)
           (check (hash-ref (hash-ref (car (hash-ref pay1 "choices")) "message") "content") => answer))
         ;; Unrelated fact mutation MUST NOT evict our clean cone!
-        (post-bandwidth-on-fact-mutation! br "fact-unrelated-beta" #t 0)
+        (epistemic-on-fact-mutation! br "fact-unrelated-beta" #t 0)
         (let-values (((hit2 _st2 _p2 _m2)
                       (evaluate-epistemic-http-short-circuit
                         br "req-5" "qwen4-35b" #t prompt "schema-v1" 0.0 1 #f req-obj)))
           (check hit2 => #t))
         ;; Intersecting fact mutation MUST surgically revoke L0 & fail closed!
-        (post-bandwidth-on-fact-mutation! br "fact-schema-alpha" #f 0)
+        (epistemic-on-fact-mutation! br "fact-schema-alpha" #f 0)
         (let-values (((hit3 st3 _p3 _m3)
                       (evaluate-epistemic-http-short-circuit
                         br "req-6" "qwen4-35b" #t prompt "schema-v1" 0.0 1 #f req-obj)))

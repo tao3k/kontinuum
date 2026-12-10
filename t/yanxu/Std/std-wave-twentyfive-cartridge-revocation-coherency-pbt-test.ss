@@ -24,7 +24,7 @@
         :tao3k/kontinuum/std/algorithms/epistemic-decision-collapse
         :tao3k/kontinuum/std/algorithms/epistemic-decision-packstore
         :tao3k/kontinuum/std/algorithms/proof-carrying-skill-cartridge
-        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-bridge
         :tao3k/kontinuum/server/http-plane/decision-collapse-coordinator)
 
 (export wave-twentyfive-cartridge-revocation-coherency-pbt-test
@@ -170,7 +170,7 @@
 (def wave-twentyfive-bridge-packstore-and-smp-seqlock-test
   (test-suite "Wave-25 M41b/M41c/M41d Bridge Coherency, Seqlock True-SMP & Zero-Any Std"
     (test-case "REQ-LCRC-3: PostBandwidthLiveBridge mutated reverify & semantic policy reload propagate to dc"
-      (let* ((br    (post-bandwidth-live-bridge-create))
+      (let* ((br    (epistemic-live-bridge-create))
              (dc    (epistemic-decision-collapse-create 64 0.75))
              (mu    (make-mutex 'w18-br-obs))
              (obsid (gensym 'w18-obs))
@@ -187,9 +187,9 @@
             (check (epistemic-decision-collapse-seal! dc kA mA 1 1 0 0.94 "A-old" #f #f) => #t)
             (check (epistemic-decision-collapse-seal! dc kB mB 1 1 1 0.95 "B-keep" #f #f) => #t)
             ;; 1. Retract + Mutated Reverify through live bridge -> ZERO zombie on A, B preserved!
-            (let-values (((bmask _inv _ep) (post-bandwidth-on-fact-mutation! br "node_alpha" #f)))
+            (let-values (((bmask _inv _ep) (epistemic-on-fact-mutation! br "node_alpha" #f)))
               (check (fx= bmask mA) => #t)
-              (check (post-bandwidth-reverify-cone! br bmask #t #t) => #t))
+              (check (epistemic-reverify-cone! br bmask #t #t) => #t))
             (let-values (((hA stA _w1 _p1 _t1 _l1 _c1 _we1 _pe1) (epistemic-decision-collapse-lookup! dc kA 0.5 #f mA))
                          ((hB stB _w2 _p2 tB _l2 _c2 _we2 _pe2) (epistemic-decision-collapse-lookup! dc kB 0.5 #f mB)))
               (check hA => #f)
@@ -199,7 +199,7 @@
               (check tB => "B-keep"))
             ;; 2. Semantic config hot-reload on live bridge -> policy-epoch propagates to dc!
             (let ((pe0 (epistemic-decision-collapse-policy-epoch dc)))
-              (check (post-bandwidth-hot-reload-config! br #f 1 32) => 'applied)
+              (check (epistemic-hot-reload-config! br #f 1 32) => 'applied)
               (check (fx> (epistemic-decision-collapse-policy-epoch dc) pe0) => #t)
               (let-values (((hB2 stB2 _w3 _p3 _t3 _l3 _c3 _we3 _pe3)
                             (epistemic-decision-collapse-lookup! dc kB 0.5 #f mB)))

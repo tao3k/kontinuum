@@ -7,7 +7,7 @@
 ;;;          cross-pillar verification suite for the unified eight-engine Still-Slab
 ;;;          `Server.epistemic-plane` Frontier Governance Coordinator
 ;;;          (`server/epistemic-plane/frontier-governance.ss`) and its live
-;;;          `PostBandwidthLiveServingPipeline.` stage (`LiveFrontierGovernanceStage.`).
+;;;          `EpistemicLiveServingPipeline.` stage (`LiveFrontierGovernanceStage.`).
 
 (import :std/test
         (only-in :clan/poo/object .@)
@@ -19,8 +19,8 @@
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/server/epistemic-plane/frontier-governance
-        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
-        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-pipeline)
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-bridge
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-pipeline)
 
 (export frontier-governance-cross-pillar-spec-test
         frontier-governance-cross-pillar-pbt-test)
@@ -216,16 +216,16 @@
           (check ev => 'reject-closed))
         (check (frontier-admit-semantic-residual! coord 0 10 0 1 1 4 8 64) => 'reject-closed)))
 
-    (test-case "LiveFrontierGovernanceStage. blocks refuted motifs & closed frontier in PostBandwidthLiveServingPipeline."
-      (let* ((br (post-bandwidth-live-bridge-create 16))
-             (fg (post-bandwidth-live-bridge-frontier br))
+    (test-case "LiveFrontierGovernanceStage. blocks refuted motifs & closed frontier in EpistemicLiveServingPipeline."
+      (let* ((br (epistemic-live-bridge-create 16))
+             (fg (epistemic-live-bridge-frontier br))
              (ph 777001)
              (ch 777002))
-        (post-bandwidth-boot-serving-plane! br)
-        (post-bandwidth-install-short-circuit!
+        (epistemic-boot-serving-plane! br)
+        (epistemic-install-short-circuit!
           br ph ch #b0010 (lambda (_ctx) "FRONTIER_LIVE_PIPELINE_OK") 9001 9001)
         ;; Clean request passes LiveConfigCoherencyGuardStage -> LiveFrontierGovernanceStage -> L0 short-circuit
-        (let ((out-ok (run-post-bandwidth-live-pipeline!
+        (let ((out-ok (run-epistemic-live-pipeline!
                         (list (cons 'bridge br)
                               (cons 'prompt-hash ph)
                               (cons 'ctx-hash ch)
@@ -242,7 +242,7 @@
           (check (pipeline-outcome-terminal-stage out-ok) => 'live-graduated-short-circuit))
         ;; Refute motif 404 -> LiveFrontierGovernanceStage blocks BEFORE short-circuit!
         (check (frontier-refute-and-quarantine! fg 404 #t #t #t #t) => 'refute-pre-execution)
-        (let ((out-blk (run-post-bandwidth-live-pipeline!
+        (let ((out-blk (run-epistemic-live-pipeline!
                          (list (cons 'bridge br)
                                (cons 'prompt-hash ph)
                                (cons 'ctx-hash ch)

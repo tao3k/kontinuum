@@ -24,7 +24,7 @@
         :tao3k/kontinuum/server/scheduler-plane/scheduler-credit
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
-        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-bridge
         :tao3k/kontinuum/server/epistemic-plane/fact-store
         :tao3k/kontinuum/server/epistemic-plane/sampler-config
         :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
@@ -224,7 +224,7 @@
             (check (slice-residency-distill-admissible? #t 0 #t) => #t)
             ;; Register a Lane-B observer and confirm callback skips observer under breaker OPEN
             (let ((obs-hits (make-atomic-fxbox 0))
-                  (br (default-post-bandwidth-live-bridge)))
+                  (br (default-epistemic-live-bridge)))
               (register-epistemic-lane-b-observer!
                 'rt165-probe
                 (lambda (_p _a _m _w _pe _re _o)

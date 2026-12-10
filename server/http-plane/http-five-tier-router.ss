@@ -30,7 +30,7 @@
         :tao3k/kontinuum/server/actor-protocol/span-serving-actor
         :tao3k/kontinuum/server/actor-protocol/mcone-hole-actor
         :tao3k/kontinuum/server/actor-protocol/live-serving-convergence-actor
-        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-bridge
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
         :tao3k/kontinuum/server/epistemic-plane/symbolic-fastweight-store
         "http-json.ss"
@@ -271,7 +271,7 @@
               (and (fx> n-holes 0) (not (residency-wave-budget-admit-gpu-wave? rbudget))))
         #f
         (let-values (((start-wep start-pep start-rep)
-                      (post-bandwidth-bridge-epochs (live-convergence-supervisor-bridge conv-sup))))
+                      (epistemic-bridge-epochs (live-convergence-supervisor-bridge conv-sup))))
           (let* ((mreg  (if (eq? regime-sym 'tool-call) MConeToolCallRegime. MConeCodingEditRegime.))
                  (dec-f (if (procedure? decode-piece-fn) decode-piece-fn (lambda (_t) "")))
                  (act   (or batched-actuator
@@ -359,7 +359,7 @@
           (not (residency-wave-budget-admit-gpu-wave? (residency-wave-guard-snapshot-budget))))
     #f
     (let-values (((start-wep start-pep start-rep)
-                  (post-bandwidth-bridge-epochs (live-convergence-supervisor-bridge conv-sup))))
+                  (epistemic-bridge-epochs (live-convergence-supervisor-bridge conv-sup))))
       (let* ((reg-sym (turn-span-plan-regime-name plan))
              (cmask   (turn-span-plan-cone-mask plan))
              (dec-f   (if (procedure? decode-piece-fn) decode-piece-fn (lambda (_t) ""))))
@@ -563,7 +563,7 @@
             (not (and (flfinite? temp) (fl= temp 0.0))))
       #f
       (let* ((rid (string-append "kont-0gpu-" (number->string (now-ms))))
-             (br  (default-post-bandwidth-live-bridge)))
+             (br  (default-epistemic-live-bridge)))
         (let-values (((hit? _st payload _meta)
                       (evaluate-epistemic-http-short-circuit
                         br rid model-name is-chat? pstr "" temp 1 #f obj)))

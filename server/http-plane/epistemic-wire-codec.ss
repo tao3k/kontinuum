@@ -93,7 +93,7 @@
 (def (%build-kont-meta-walist dram-avoided slot graduated? wep gen)
   (walist
     (list
-      (cons "post_bandwidth_short_circuit" #t)
+      (cons "epistemic_short_circuit" #t)
       (cons "tier"                         "l0-short-circuit")
       (cons "gpu_invoked"                  #f)
       (cons "dram_bytes_avoided"           dram-avoided)

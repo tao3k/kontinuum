@@ -32,7 +32,7 @@
         :tao3k/kontinuum/std/algorithms/epistemic-decision-collapse
         :tao3k/kontinuum/std/algorithms/epistemic-decision-packstore
         :tao3k/kontinuum/reasoning/temporal-causality/decision-head
-        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-bridge
         :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/http-plane/decision-head-adapter)
 
@@ -448,10 +448,10 @@
                             (check (hash-get dh "gpu_invoked") => #f)))
 
                         ;; 2E-5: Ceiling XXXV (`REQ-UDEP-1`) Unified Cross-Plane Bi-Temporal Fact Fence:
-                        ;; A SINGLE `post-bandwidth-on-fact-mutation!` on `PostBandwidthLiveBridge`
+                        ;; A SINGLE `epistemic-on-fact-mutation!` on `PostBandwidthLiveBridge`
                         ;; atomically fences Decision B's L0 slot via the registered observer!
-                        (let ((pb-br (default-post-bandwidth-live-bridge)))
-                          (post-bandwidth-on-fact-mutation! pb-br "cluster_b_storage_ok" #f)
+                        (let ((pb-br (default-epistemic-live-bridge)))
+                          (epistemic-on-fact-mutation! pb-br "cluster_b_storage_ok" #f)
                           (let-values (((st tx)
                                         (%http-post-raw
                                           (string-append base "/v1/completions")
@@ -465,7 +465,7 @@
                               (check (hash-get dh "gpu_invoked") => #t)
                               (check (hash-get dh "sealed_to_l0") => #f)))
                           ;; Reverify cone via bridge -> Decision B's sealed L0 entry immediately restores to 0-GPU L0 hit!
-                          (post-bandwidth-reverify-cone! pb-br (fact-id->cone-mask "cluster_b_storage_ok") #t)
+                          (epistemic-reverify-cone! pb-br (fact-id->cone-mask "cluster_b_storage_ok") #t)
                           (let-values (((st tx)
                                         (%http-post-raw
                                           (string-append base "/v1/completions")

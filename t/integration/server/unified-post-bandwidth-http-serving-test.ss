@@ -22,7 +22,7 @@
         :tao3k/kontinuum/std/algorithms/diamond-suffix-salvage
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
-        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-bridge
         :tao3k/kontinuum/server/speculative-plane/spec-tree-actors
         :tao3k/kontinuum/server/speculative-plane/draft-provider)
 
@@ -47,28 +47,28 @@
 
     (test-case "1. REQ-EZPR-5 Boot Barrier blocks pre-boot HTTP short-circuit & opens post-boot"
       (let* ((dir (make-temporary-file-name "kont-wave12-boot"))
-             (br  (post-bandwidth-live-bridge-create 32 35000 #f dir)))
-        (check (post-bandwidth-serving-online? br) => #f)
+             (br  (epistemic-live-bridge-create 32 35000 #f dir)))
+        (check (epistemic-serving-online? br) => #f)
         (let-values (((hit? status payload _meta)
                       (evaluate-epistemic-http-short-circuit
                         br "req-pre" "qwen-test" #t "deterministic prompt A" #f 0.0 1 #f #f)))
           (check hit? => #f)
           (check status => 'boot-barrier-not-ready)
           (check payload => #f))
-        (let ((boot (post-bandwidth-boot-serving-plane! br 1)))
-          (check (post-bandwidth-serving-online? br) => #t)
-          (let ((hs (post-bandwidth-health-summary br)))
+        (let ((boot (epistemic-boot-serving-plane! br 1)))
+          (check (epistemic-serving-online? br) => #t)
+          (let ((hs (epistemic-health-summary br)))
             (check (hash-ref hs "boot_barrier_online") => #t)
             (check (hash-ref hs "slab_generation") => 0)))))
 
     (test-case "2. Sealed OpenAI JSON short-circuit vs IntentOpen determinism firewall"
       (let* ((dir    (make-temporary-file-name "kont-wave12-openai"))
-             (br     (post-bandwidth-live-bridge-create 32 35000 #f dir))
+             (br     (epistemic-live-bridge-create 32 35000 #f dir))
              (prompt "Compute canonical VAT rate for SKU-42")
              (phash  (epistemic-string-hash-unboxed prompt))
              (cmask  (fact-id->cone-mask "fact:vat-rate-42")))
-        (post-bandwidth-boot-serving-plane! br 1)
-        (let ((slot (post-bandwidth-install-short-circuit!
+        (epistemic-boot-serving-plane! br 1)
+        (let ((slot (epistemic-install-short-circuit!
                       br phash 0 cmask (lambda (_ctx) "{\"vat\": 0.13}") 42 4201)))
           (check (fx>= slot 0) => #t))
         ;; SpecComplete greedy request hits L0 short-circuit directly (0 GPU, 0 B DRAM)
@@ -84,7 +84,7 @@
                    (c0   (car (hash-ref payload "choices")))
                    (msg  (hash-ref c0 "message")))
               (check (hash-ref msg "content") => "{\"vat\": 0.13}")
-              (check (hash-ref kont "post_bandwidth_short_circuit") => #t)
+              (check (hash-ref kont "epistemic_short_circuit") => #t)
               (check (hash-ref kont "gpu_invoked") => #f)
               (check (> (hash-ref kont "dram_bytes_avoided") 0) => #t))))
         ;; IntentOpen (temperature > 0) MUST bypass short-circuit cleanly
@@ -117,16 +117,16 @@
                            #f))))
         ;; Instance 1: cold boot, install morphism, seal & persist alternating A/B slab
         (let ((sealed-ep 1))
-          (let ((br1 (post-bandwidth-live-bridge-create 32 35000 #f dir)))
-            (post-bandwidth-boot-serving-plane! br1 1 resolver)
-            (post-bandwidth-install-short-circuit!
+          (let ((br1 (epistemic-live-bridge-create 32 35000 #f dir)))
+            (epistemic-boot-serving-plane! br1 1 resolver)
+            (epistemic-install-short-circuit!
               br1 phash 0 cmask (lambda (_ctx) "COMPLIANT_R77_SEALED") 77 7701)
-            (let ((sr (post-bandwidth-seal-and-persist! br1 #t 2048 '() 'none)))
+            (let ((sr (epistemic-seal-and-persist! br1 #t 2048 '() 'none)))
               (set! sealed-ep (.@ sr epoch))))
           ;; Instance 2: brand-new cold process bridge hydrated from PackStore -> Request #1 hits L0!
-          (let ((br2 (post-bandwidth-live-bridge-create 32 35000 #f dir)))
-            (post-bandwidth-boot-serving-plane! br2 sealed-ep resolver)
-            (let ((hs (post-bandwidth-health-summary br2)))
+          (let ((br2 (epistemic-live-bridge-create 32 35000 #f dir)))
+            (epistemic-boot-serving-plane! br2 sealed-ep resolver)
+            (let ((hs (epistemic-health-summary br2)))
               (check (hash-ref hs "boot_barrier_online") => #t)
               (check (fx> (hash-ref hs "slab_generation") 0) => #t))
             (let ((req-obj (hash ("fact_ids" (list "fact:rule-77")))))
@@ -142,19 +142,19 @@
     (test-case "4. Single Coherent Invalidation Fence (zero split-brain, zero clean-cone waste)"
       (let* ((dir  (make-temporary-file-name "kont-wave12-fence"))
              (lp   (lineage-pool-create 64 256))
-             (br   (post-bandwidth-live-bridge-create 32 35000 lp dir))
+             (br   (epistemic-live-bridge-create 32 35000 lp dir))
              (p1   "Quote live tariff for fact:alpha")
              (p2   "Quote stable rule for fact:compliance-beta-02")
              (m1   (fact-id->cone-mask "fact:alpha"))
              (m2   (fact-id->cone-mask "fact:compliance-beta-02")))
         (check (fx= (fxand m1 m2) 0) => #t)
-        (post-bandwidth-boot-serving-plane! br 1)
-        (post-bandwidth-install-short-circuit!
+        (epistemic-boot-serving-plane! br 1)
+        (epistemic-install-short-circuit!
           br (epistemic-string-hash-unboxed p1) 0 m1 (lambda (_) "ALPHA_V1") 101 1001)
-        (post-bandwidth-install-short-circuit!
+        (epistemic-install-short-circuit!
           br (epistemic-string-hash-unboxed p2) 0 m2 (lambda (_) "BETA_V1") 102 1002)
         ;; Retract fact:alpha -> revokes ONLY p1 slab/TLB + marks m1 dirty + quarantines lineage
-        (post-bandwidth-on-fact-mutation! br "fact:alpha" #f 9001)
+        (epistemic-on-fact-mutation! br "fact:alpha" #f 9001)
         (check (lineage-pool-quarantined? lp 9001) => #t)
         ;; p1 MUST fail closed with dirty-cone-reverify-required
         (let-values (((hit1? st1 _p1 _m1)
@@ -171,13 +171,13 @@
           (check (hash-ref (hash-ref (car (hash-ref p2pay "choices")) "message") "content")
                  => "BETA_V1"))
         ;; Surgical re-verification clears m1 dirty bit; slab slot was already revoked so miss -> re-install works!
-        (check (post-bandwidth-reverify-cone! br m1 #t) => #t)
+        (check (epistemic-reverify-cone! br m1 #t) => #t)
         (let-values (((hit1b? st1b _p _m)
                       (evaluate-epistemic-http-short-circuit
                         br "r-a2" "m" #t p1 #f 0.0 1 #f (hash ("fact_ids" (list "fact:alpha"))))))
           (check hit1b? => #f)
           (check st1b => 'l2-gpu-fallback))
-        (let ((met (post-bandwidth-live-metrics-payload br)))
+        (let ((met (epistemic-live-metrics-payload br)))
           (check (hash-ref met "defect_m9_clean_cone_wasted") => 0)
           (check (fx>= (hash-ref met "slab_revocations") 1) => #t)
           (check (fx>= (hash-ref met "dirty_cone_blocks") 1) => #t))))
@@ -186,7 +186,7 @@
       (reset-draft-provider-metrics!)
       (let* ((dir  (make-temporary-file-name "kont-wave12-spec"))
              (lp   (lineage-pool-create 64 512))
-             (br   (post-bandwidth-live-bridge-create 32 35000 lp dir))
+             (br   (epistemic-live-bridge-create 32 35000 lp dir))
              (hist (mk-s32-vec '(10 20 30 40 50 60 70 80)))
              (qbuf (mk-s32-vec '(10 20)))
              (n-thr 8)
@@ -219,7 +219,7 @@
               (check (vector-ref ok-vec i) => #t)
               (lp-c (fx+ i 1)))))
         (let ((tel (draft-provider-telemetry))
-              (met (post-bandwidth-live-metrics-payload br)))
+              (met (epistemic-live-metrics-payload br)))
           (check (hash-ref tel "lineage_scratch_waves") => (fx* n-thr iters))
           (check (fx> (hash-ref tel "m8_branch_waves") 0) => #t)
           (check (hash-ref met "defect_m8_cross_branch_leaks") => 0)

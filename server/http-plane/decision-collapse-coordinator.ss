@@ -5,7 +5,7 @@
 ;;; Ceiling XXXV Pure-Scheme Decision-Collapse Coordinator
 ;;; (`server/http-plane/decision-collapse-coordinator.ss`):
 ;;;   1. Cross-Plane Bi-Temporal Fact-Mutation Observer (`REQ-UDEP-1`):
-;;;      couples `PostBandwidthLiveBridge` `on-fact-mutation!` / `reverify-cone!`
+;;;      couples `EpistemicLiveBridge` `on-fact-mutation!` / `reverify-cone!`
 ;;;      directly to `epistemic-decision-collapse` using identical 52-bit cones.
 ;;;   2. Live Automatic Tier-1 -> Tier-2 Prefix-Anchored Escalation (`REQ-UDEP-2`):
 ;;;      when `win-p < min-conf` and `auto_escalate: #t`, immediately runs
@@ -28,7 +28,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/decision-head
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
-        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge)
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-bridge)
 
 (export
   +DCC-DEFAULT-ESCALATION-MAX-TOKENS+
@@ -55,7 +55,7 @@
                                                 (dc : epistemic-decision-collapse)
                                                 (closed-fn : :procedure)
                                                 (on-event-fn #f))
-  (post-bandwidth-register-fact-observer!
+  (epistemic-register-fact-observer!
     obs-id
     (lambda (op mask _fact-id _world-ep)
       (when (or (eq? op 'policy-bump)
@@ -83,7 +83,7 @@
   obs-id)
 
 (def (decision-collapse-detach-bridge-observer! (obs-id : :symbol))
-  (post-bandwidth-unregister-fact-observer! obs-id)
+  (epistemic-unregister-fact-observer! obs-id)
   (void))
 
 ;; 2. Build deterministic Tier-2 escalation chat wire continuing from M29 anchor.

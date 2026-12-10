@@ -25,7 +25,7 @@
         :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
         :tao3k/kontinuum/server/epistemic-plane/probationary-distiller
         :tao3k/kontinuum/server/epistemic-plane/short-circuit-serving
-        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge)
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-bridge)
 
 (export wave14-staged-wire-codec-and-autoseal-test)
 
@@ -134,13 +134,13 @@
 
     (test-case "Pillar A: 8-thread True-SMP zero-alloc wire-into! + tx-ring stress (0 misses, exact hits)"
       (let* ((dir    (%mk-tmp-dir "smp8"))
-             (br     (post-bandwidth-live-bridge-create 64 28000 #f dir "w14-m" "w14-g" "w14-a"))
+             (br     (epistemic-live-bridge-create 64 28000 #f dir "w14-m" "w14-g" "w14-a"))
              (prompt "Compute deterministic SLA verdict for host-m2")
              (phash  (epistemic-string-hash-unboxed prompt))
              (ans    "{\"status\":\"ok\",\"latency_ns\":650}"))
-        (post-bandwidth-boot-serving-plane! br 1)
-        (let ((slot (post-bandwidth-install-short-circuit! br phash 0 1 (lambda (_c) ans) 9101 9101))
-              (slab (epistemic-serving-plane-slab (post-bandwidth-live-bridge-serving-plane br))))
+        (epistemic-boot-serving-plane! br 1)
+        (let ((slot (epistemic-install-short-circuit! br phash 0 1 (lambda (_c) ans) 9101 9101))
+              (slab (epistemic-serving-plane-slab (epistemic-live-bridge-serving-plane br))))
           (let lp ((i 0))
             (when (fx< i 3)
               (gambit-emmu-slab-record-clean-hit! slab slot)
@@ -174,7 +174,7 @@
                                     (run (fx+ i 1)))))))
                           acc))))))
           (for-each thread-join! ths)
-          (let ((m (post-bandwidth-live-metrics-payload br)))
+          (let ((m (epistemic-live-metrics-payload br)))
             (check (atomic-fxbox-ref ok-box (memory-order acquire)) => (fx* n-threads iters))
             (check (atomic-fxbox-ref err-box (memory-order acquire)) => 0)
             (check (json-get m "http_short_circuit_hits") => (fx* n-threads iters))
@@ -183,11 +183,11 @@
 
     (test-case "Pillar B: Live L2 callback -> k>=3 distillation -> PackStore auto-seal -> cold-restart hydration"
       (let* ((dir (%mk-tmp-dir "autoseal"))
-             (br  (post-bandwidth-live-bridge-create 64 28000 #f dir "w14-m" "w14-g" "w14-a"))
+             (br  (epistemic-live-bridge-create 64 28000 #f dir "w14-m" "w14-g" "w14-a"))
              (p1  "Explain deterministic theorem Alpha")
              (p2  "Explain deterministic theorem Beta"))
-        (post-bandwidth-boot-serving-plane! br 1)
-        (check (post-bandwidth-set-auto-seal-every! br 2) => 2)
+        (epistemic-boot-serving-plane! br 1)
+        (check (epistemic-set-auto-seal-every! br 2) => 2)
         ;; Stochastic (temp > 0) returns `#f` callback; SpecComplete returns callback.
         (check (make-epistemic-l2-distill-callback p1 #f 0.7 1 #f #f br) => #f)
         (let ((cb1 (make-epistemic-l2-distill-callback p1 #f 0.0 1 #f #f br))
@@ -196,12 +196,12 @@
           ;; Non-stop / tool-call completions must be ignored safely.
           (cb1 'length "partial-cut" #f)
           (cb1 'stop "tool-json" '(("id" . "tc1")))
-          (check (json-get (post-bandwidth-live-metrics-payload br) "l2_auto_promotions") => 0)
+          (check (json-get (epistemic-live-metrics-payload br) "l2_auto_promotions") => 0)
           ;; 3 clean deterministic completions on p1 -> promote #1 (auto-seal waits for #2).
           (cb1 'stop "Theorem Alpha verified." #f)
           (cb1 'stop "Theorem Alpha verified." #f)
           (cb1 'stop "Theorem Alpha verified." #f)
-          (let ((m1 (post-bandwidth-live-metrics-payload br)))
+          (let ((m1 (epistemic-live-metrics-payload br)))
             (check (json-get m1 "l2_auto_promotions") => 1)
             (check (json-get m1 "probation_auto_seals") => 0))
           ;; Immediate L0 wire hit on p1!
@@ -216,39 +216,39 @@
           (cb2 'stop "Theorem Beta verified." #f)
           (cb2 'stop "Theorem Beta verified." #f)
           (cb2 'stop "Theorem Beta verified." #f)
-          (let ((m2 (post-bandwidth-live-metrics-payload br)))
+          (let ((m2 (epistemic-live-metrics-payload br)))
             (check (json-get m2 "l2_auto_promotions") => 2)
             (check (json-get m2 "probation_auto_seals") => 1)
             (check (fx>= (json-get m2 "slab_commits") 1) => #t)
             (check (fx>= (json-get m2 "epistemic_slab_generation") 1) => #t)))
         ;; Cold restart: brand-new bridge pointed at the same `dir` warm-hydrates `gen >= 1`!
-        (let* ((sealed-ep (.@ (epistemic-serving-plane-metrics (post-bandwidth-live-bridge-serving-plane br)) epoch))
+        (let* ((sealed-ep (.@ (epistemic-serving-plane-metrics (epistemic-live-bridge-serving-plane br)) epoch))
                (resolver  (lambda (_rid _gid) (lambda (_ctx) "HYDRATED_FROM_AUTOSEAL")))
-               (br-cold   (post-bandwidth-live-bridge-create 64 28000 #f dir "w14-m" "w14-g" "w14-a")))
-          (post-bandwidth-boot-serving-plane! br-cold sealed-ep resolver)
-          (let ((h (post-bandwidth-health-summary br-cold)))
+               (br-cold   (epistemic-live-bridge-create 64 28000 #f dir "w14-m" "w14-g" "w14-a")))
+          (epistemic-boot-serving-plane! br-cold sealed-ep resolver)
+          (let ((h (epistemic-health-summary br-cold)))
             (check (json-get h "boot_barrier_online") => #t)
             (check (fx>= (json-get h "slab_generation") 1) => #t)))))
 
     (test-case "Pillar C: Runtime.config POO hot-reload couples cleanly to Ceiling XXX TurnConfigFence"
       (let* ((dir  (%mk-tmp-dir "cfg"))
-             (br   (post-bandwidth-live-bridge-create 64 28000 #f dir "w14-m" "w14-g" "w14-a"))
+             (br   (epistemic-live-bridge-create 64 28000 #f dir "w14-m" "w14-g" "w14-a"))
              (rt   (make-dynamic-config-runtime))
-             (gen0 (json-get (post-bandwidth-live-metrics-payload br) "config_live_gen")))
-        (post-bandwidth-boot-serving-plane! br 1)
-        (check (post-bandwidth-attach-dynamic-config! br rt) => #t)
+             (gen0 (json-get (epistemic-live-metrics-payload br) "config_live_gen")))
+        (epistemic-boot-serving-plane! br 1)
+        (check (epistemic-attach-dynamic-config! br rt) => #t)
         ;; Disable fact projection live -> disables short-circuit AND advances TurnConfigFence.
         (dynamic-config-reload-json! rt 'serving
           (json->string (hash ("fact-projection-mode" "disabled")
                               ("bandwidth-cap-pct" 50))))
-        (check (post-bandwidth-sync-dynamic-config! br) => #t)
-        (let ((m1 (post-bandwidth-live-metrics-payload br)))
+        (check (epistemic-sync-dynamic-config! br) => #t)
+        (let ((m1 (epistemic-live-metrics-payload br)))
           (check (json-get m1 "short_circuit_enabled") => #f)
           (check (json-get m1 "config_fence_safe") => #t)
           (check (fx> (json-get m1 "config_live_gen") gen0) => #t))
         ;; Rollback -> restores short-circuit AND advances TurnConfigFence cleanly.
         (dynamic-config-rollback! rt 'serving)
-        (check (post-bandwidth-sync-dynamic-config! br) => #t)
-        (let ((m2 (post-bandwidth-live-metrics-payload br)))
+        (check (epistemic-sync-dynamic-config! br) => #t)
+        (let ((m2 (epistemic-live-metrics-payload br)))
           (check (json-get m2 "short_circuit_enabled") => #t)
           (check (json-get m2 "config_fence_safe") => #t))))))

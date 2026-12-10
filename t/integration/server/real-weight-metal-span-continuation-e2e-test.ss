@@ -30,7 +30,7 @@
         :tao3k/kontinuum/server/continuation-plane/hole-dag-effects
         :tao3k/kontinuum/server/actor-protocol/span-serving-actor
         :tao3k/kontinuum/server/actor-protocol/mcone-hole-actor
-        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-bridge
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
         :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
         :tao3k/kontinuum/server/http-plane/http-five-tier-router
@@ -149,15 +149,15 @@
                  (pspec  (make-floor-model-spec 'primary-gen 'primary 1800 400 128 2400))
                  (sp-sup (start-span-kernel-supervisor!))
                  (mc-sup (start-mcone-hole-supervisor!))
-                 (pb     (default-post-bandwidth-live-bridge))
+                 (pb     (default-epistemic-live-bridge))
                  (mh     #f))
             (unwind-protect
               (begin
                 (reset-residency-wave-guard-metrics!)
                 (reset-device-span-actuator-telemetry!)
                 (reset-http-five-tier-telemetry!)
-                (unless (post-bandwidth-serving-online? pb)
-                  (post-bandwidth-boot-serving-plane! pb 1))
+                (unless (epistemic-serving-online? pb)
+                  (epistemic-boot-serving-plane! pb 1))
                 (check (floor-admission-verdict-admitted? (floor-governor-admit-model! fg pspec)) => #t)
                 (track-switcher-register-track! sw 'primary-gen 'primary (lambda () #t) (lambda () #t) #f #t)
                 (residency-wave-guard-attach-floor-governor! fg 'primary-gen sw)

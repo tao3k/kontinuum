@@ -37,7 +37,7 @@
         :tao3k/kontinuum/server/actor-protocol/mcone-hole-actor
         :tao3k/kontinuum/server/actor-protocol/bitplane-fastweight-actor
         :tao3k/kontinuum/server/actor-protocol/live-serving-convergence-actor
-        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-bridge
         :tao3k/kontinuum/server/scheduler-plane/live-substrate-wave-actuator
         :tao3k/kontinuum/server/compute-plane/device-span-wave-actuator
         "http-json.ss"
@@ -538,7 +538,7 @@
           (telemetry-sink-record-slot! default-http-five-tier-telemetry-sink 11 1)
           (values #f plan summary))
         (let* ((_armed (ensure-http-live-convergence-armed!))
-               (br     (default-post-bandwidth-live-bridge))
+               (br     (default-epistemic-live-bridge))
                (csup   (default-http-live-convergence-supervisor))
                (reg    (turn-span-plan-regime-name plan))
                (cmask  (turn-span-plan-cone-mask plan))
@@ -749,7 +749,7 @@
         %http-live-conv-sup %http-live-conv-sup-mu
         (lambda (x) (and (live-convergence-supervisor? x) (not (live-convergence-supervisor-closed? x))))
         (lambda ()
-          (let* ((br    (default-post-bandwidth-live-bridge))
+          (let* ((br    (default-epistemic-live-bridge))
                  (sp    (default-http-span-kernel-supervisor))
                  (wf    (default-http-wave-f-supervisor))
                  (fresh (start-live-convergence-supervisor! br sp wf)))

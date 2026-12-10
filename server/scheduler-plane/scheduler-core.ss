@@ -35,7 +35,7 @@
         :tao3k/kontinuum/server/scheduler-plane/pareto-kdt-governor
         :tao3k/kontinuum/server/scheduler-plane/mode-selector
         :tao3k/kontinuum/server/scheduler-plane/prefill-coalescer
-        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-bridge
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
         (only-in :tao3k/kontinuum/server/scheduler-plane/online-profile-tuner
                  preempt-low-priority-reqs-on-pressure!)
@@ -434,8 +434,8 @@
                              (plvl    (memory-governor-pressure-code))
                              (hp-flag (wave-arbiter-vsync-pressure-flag gpu-us vcap-us plvl)))
                         (.call arb observe-vsync-cap-us! vcap-us)
-                        (post-bandwidth-scheduler-tick!
-                          (default-post-bandwidth-live-bridge) step-gpu-ms (length active) (length s.pending-reqs))
+                        (epistemic-scheduler-tick!
+                          (default-epistemic-live-bridge) step-gpu-ms (length active) (length s.pending-reqs))
                         (vsync-pre-wave-begin-frame!
                           (default-vsync-pre-wave-guard)
                           (if (or (pair? active) (pair? s.pending-reqs)) 1 0)

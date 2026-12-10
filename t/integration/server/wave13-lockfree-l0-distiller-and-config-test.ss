@@ -19,7 +19,7 @@
         :tao3k/kontinuum/runtime/config/dynamic-config
         :tao3k/kontinuum/server/epistemic-plane/short-circuit-serving
         :tao3k/kontinuum/server/epistemic-plane/probationary-distiller
-        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-bridge
         :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
         :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/http-plane/http-json)
@@ -46,16 +46,16 @@
 
     (test-case "1. Graduated-slot zero-seqlock-write quiescence & 8-thread 100% zero-retry L0 hits"
       (let* ((dir  (%mk-tmp-dir "grad-quiesce"))
-             (br   (post-bandwidth-live-bridge-create 64 28000 #f dir))
-             (_bt  (post-bandwidth-boot-serving-plane! br 1))
+             (br   (epistemic-live-bridge-create 64 28000 #f dir))
+             (_bt  (epistemic-boot-serving-plane! br 1))
              (pr   "Verify deterministic checksum for order 9981")
              (cdig "sha256:contract-w13-01")
              (ph   (epistemic-string-hash-unboxed pr))
              (ch   (epistemic-string-hash-unboxed cdig))
              (cm   (fact-id->cone-mask "fact:w13-clean-01"))
-             (slot (post-bandwidth-install-short-circuit!
+             (slot (epistemic-install-short-circuit!
                      br ph ch cm (lambda (_ctx) "{\"ok\":true}") 101 101))
-             (sp   (post-bandwidth-live-bridge-serving-plane br))
+             (sp   (epistemic-live-bridge-serving-plane br))
              (slab (epistemic-serving-plane-slab sp))
              (sbox (vector-ref (gambit-emmu-slab-seqlocks slab) slot)))
         ;; First 3 hits graduate the slot.
@@ -86,7 +86,7 @@
                                (let lp ((i 0))
                                  (when (fx< i iters)
                                    (let-values (((st ans _sl _ep _gn)
-                                                 (post-bandwidth-try-http-short-circuit-fast!
+                                                 (epistemic-try-http-short-circuit-fast!
                                                    br ph ch cm #t pr 0 #f)))
                                      (if (and (eq? st 'l0-short-circuit)
                                               (string=? ans "{\"ok\":true}"))
@@ -98,7 +98,7 @@
           (check (atomic-fxbox-ref hits-box (memory-order acquire)) => (* n-threads iters))
           (check (atomic-fxbox-ref miss-box (memory-order acquire)) => 0)
           ;; Check striped counters conserved every single hit.
-          (let* ((met  (post-bandwidth-live-metrics-payload br))
+          (let* ((met  (epistemic-live-metrics-payload br))
                  (hh   (hash-ref met "http_short_circuit_hits"))
                  (slab-st (gambit-emmu-slab-stats slab))
                  (sl-hits (cdr (assq 'l0-hits slab-st))))
@@ -113,8 +113,8 @@
 
     (test-case "2. Live L2 -> L0 probationary auto-distillation (k >= 3), drift reset & M9 cone purge"
       (let* ((dir  (%mk-tmp-dir "distiller"))
-             (br   (post-bandwidth-live-bridge-create 64 28000 #f dir))
-             (_bt  (post-bandwidth-boot-serving-plane! br 1))
+             (br   (epistemic-live-bridge-create 64 28000 #f dir))
+             (_bt  (epistemic-boot-serving-plane! br 1))
              (pr-a "Compute deterministic policy hash A")
              (pr-b "Compute deterministic policy hash B")
              (cdig "sha256:contract-w13-02")
@@ -147,7 +147,7 @@
         (let-values (((vb2 cb2 _sb2) (observe-epistemic-l2-completion! br pr-b cdig 0.0 1 #f "ans-b-final" obj-b)))
           (check vb2 => 'probation) (check cb2 => 2))
         ;; External fact mutation on fact:distill-alpha MUST purge pr-a candidate while preserving pr-b!
-        (post-bandwidth-on-fact-mutation! br "fact:distill-alpha" #f)
+        (epistemic-on-fact-mutation! br "fact:distill-alpha" #f)
         ;; Dirty cone rejects new observations until surgically re-verified.
         (let-values (((vd _cd _sd) (observe-epistemic-l2-completion! br pr-a cdig 0.0 1 #f "ans-v2" obj-a)))
           (check vd => 'dirty-cone-rejected))
@@ -167,7 +167,7 @@
             (check (json-get kont "gpu_invoked") => #f)
             (check (json-get (json-get ch0 "message") "content") => "ans-b-final")))
         ;; Re-verify fact:distill-alpha and verify 3 clean consistent runs promote it cleanly.
-        (check (post-bandwidth-reverify-cone! br (fact-id->cone-mask "fact:distill-alpha") #t) => #t)
+        (check (epistemic-reverify-cone! br (fact-id->cone-mask "fact:distill-alpha") #t) => #t)
         (observe-epistemic-l2-completion! br pr-a cdig 0.0 1 #f "ans-a-reverified" obj-a)
         (observe-epistemic-l2-completion! br pr-a cdig 0.0 1 #f "ans-a-reverified" obj-a)
         (let-values (((va3 ca3 sa3)
@@ -175,57 +175,57 @@
           (check va3 => 'promoted)
           (check ca3 => 3)
           (check (fx>= sa3 0) => #t))
-        (let ((met (post-bandwidth-live-metrics-payload br)))
+        (let ((met (epistemic-live-metrics-payload br)))
           (check (hash-ref met "l2_auto_promotions") => 2)
           (check (fx>= (hash-ref met "probation_cone_purges") 1) => #t)
           (check (hash-ref met "probation_drift_resets") => 1))))
 
     (test-case "3. Read-only ___PERM Byte DFA cartridge mount & M18 tool-effect forwarding"
       (let* ((dir  (%mk-tmp-dir "perm-dfa"))
-             (br   (post-bandwidth-live-bridge-create 64 28000 #f dir))
-             (_bt  (post-bandwidth-boot-serving-plane! br 1))
+             (br   (epistemic-live-bridge-create 64 28000 #f dir))
+             (_bt  (epistemic-boot-serving-plane! br 1))
              (dfa  (%make-ok-perm-dfa))
              (ph   (epistemic-string-hash-unboxed "grammar-gated-query"))
              (ch   (epistemic-string-hash-unboxed "sha256:dfa-contract"))
-             (_sl  (post-bandwidth-install-short-circuit!
+             (_sl  (epistemic-install-short-circuit!
                      br ph ch 0 (lambda (_ctx) "OK") 202 202)))
-        (post-bandwidth-mount-perm-dfa! br dfa)
+        (epistemic-mount-perm-dfa! br dfa)
         ;; Valid bytes "OK" pass the zero-copy ___PERM DFA gate into L0.
         (let-values (((st ans _sl _ep _gn)
-                      (post-bandwidth-try-http-short-circuit-fast!
+                      (epistemic-try-http-short-circuit-fast!
                         br ph ch 0 #t "q" 0 (u8vector 79 75))))
           (check st => 'l0-short-circuit)
           (check ans => "OK"))
         ;; Invalid bytes "NO" are rejected fail-closed before L0 dispatch.
         (let-values (((st ans _sl _ep _gn)
-                      (post-bandwidth-try-http-short-circuit-fast!
+                      (epistemic-try-http-short-circuit-fast!
                         br ph ch 0 #t "q" 0 (u8vector 78 79))))
           (check st => 'perm-dfa-rejected)
           (check ans => #f))
         ;; M18 tool-effect staging & guarded commit/rewind forwarded cleanly.
-        (check (post-bandwidth-stage-tool! br 1 #f) => #t)
-        (check (post-bandwidth-commit-tools! br 1 #t 1) => #t)
-        (let ((met (post-bandwidth-live-metrics-payload br)))
+        (check (epistemic-stage-tool! br 1 #f) => #t)
+        (check (epistemic-commit-tools! br 1 #t 1) => #t)
+        (let ((met (epistemic-live-metrics-payload br)))
           (check (hash-ref met "perm_dfa_mounted") => #t)
           (check (hash-ref met "effect_ledger_safe") => #t)
           (check (hash-ref met "handoff_safe") => #t))))
 
     (test-case "4. Live Runtime.config POO hot-reload & rollback closed-loop control"
       (let* ((dir  (%mk-tmp-dir "dyn-cfg"))
-             (br   (post-bandwidth-live-bridge-create 64 28000 #f dir))
-             (_bt  (post-bandwidth-boot-serving-plane! br 1))
+             (br   (epistemic-live-bridge-create 64 28000 #f dir))
+             (_bt  (epistemic-boot-serving-plane! br 1))
              (rt   (make-dynamic-config-runtime))
              (ph   (epistemic-string-hash-unboxed "config-loop-query"))
              (ch   (epistemic-string-hash-unboxed "sha256:cfg-contract"))
-             (_sl  (post-bandwidth-install-short-circuit!
+             (_sl  (epistemic-install-short-circuit!
                      br ph ch 0 (lambda (_ctx) "CACHED_CFG_OK") 303 303)))
         ;; Initial attach syncs default ServingConfigDomain (bandwidth-cap-pct=75 -> 22500 mW).
-        (check (post-bandwidth-attach-dynamic-config! br rt) => #t)
-        (check (post-bandwidth-live-bridge-thermal-cap-mw br) => 22500)
+        (check (epistemic-attach-dynamic-config! br rt) => #t)
+        (check (epistemic-live-bridge-thermal-cap-mw br) => 22500)
         ;; Repeat sync with unchanged generation is an O(1) no-op returning #f.
-        (check (post-bandwidth-sync-dynamic-config! br) => #f)
+        (check (epistemic-sync-dynamic-config! br) => #f)
         (let-values (((st ans _s _e _g)
-                      (post-bandwidth-try-http-short-circuit-fast! br ph ch 0 #t "q")))
+                      (epistemic-try-http-short-circuit-fast! br ph ch 0 #t "q")))
           (check st => 'l0-short-circuit)
           (check ans => "CACHED_CFG_OK"))
         ;; Live JSON hot-reload: throttle bandwidth-cap-pct to 40 (14800 mW), slice-us to 600,
@@ -234,10 +234,10 @@
           rt 'serving
           "{\"bandwidth-cap-pct\": 40, \"slice-us\": 600, \"fact-projection-mode\": \"disabled\", \"k-max\": 4}")
         ;; Scheduler tick automatically syncs the hot-reloaded generation with zero restart!
-        (post-bandwidth-scheduler-tick! br 0.8 2 1)
-        (check (post-bandwidth-live-bridge-thermal-cap-mw br) => 14800)
+        (epistemic-scheduler-tick! br 0.8 2 1)
+        (check (epistemic-live-bridge-thermal-cap-mw br) => 14800)
         (let-values (((st ans _s _e _g)
-                      (post-bandwidth-try-http-short-circuit-fast! br ph ch 0 #t "q")))
+                      (epistemic-try-http-short-circuit-fast! br ph ch 0 #t "q")))
           (check st => 'short-circuit-disabled)
           (check ans => #f))
         ;; O(1) rollback restores thermal-cap-mw=22500 & re-enables short-circuit;
@@ -245,21 +245,21 @@
         ;; flips (`dfa -> disabled -> dfa`), so the pre-reload epoch-1 slot fails closed
         ;; (`config-epoch-stale`) until re-installed under the restored policy epoch!
         (dynamic-config-rollback! rt 'serving)
-        (check (post-bandwidth-sync-dynamic-config! br) => #t)
-        (check (post-bandwidth-live-bridge-thermal-cap-mw br) => 22500)
+        (check (epistemic-sync-dynamic-config! br) => #t)
+        (check (epistemic-live-bridge-thermal-cap-mw br) => 22500)
         (let-values (((st ans _s _e _g)
-                      (post-bandwidth-try-http-short-circuit-fast! br ph ch 0 #t "q")))
+                      (epistemic-try-http-short-circuit-fast! br ph ch 0 #t "q")))
           (check st => 'config-epoch-stale)
           (check ans => #f))
-        (post-bandwidth-install-short-circuit!
+        (epistemic-install-short-circuit!
           br ph ch 0 (lambda (_ctx) "CACHED_CFG_OK") 303 303)
         (let-values (((st ans _s _e _g)
-                      (post-bandwidth-try-http-short-circuit-fast! br ph ch 0 #t "q")))
+                      (epistemic-try-http-short-circuit-fast! br ph ch 0 #t "q")))
           (check st => 'l0-short-circuit)
           (check ans => "CACHED_CFG_OK"))
         ;; Verify `/health` & `/metrics` telemetry + sealed 5-route contract remain intact.
-        (let ((h   (post-bandwidth-health-summary br))
-              (met (post-bandwidth-live-metrics-payload br)))
+        (let ((h   (epistemic-health-summary br))
+              (met (epistemic-live-metrics-payload br)))
           (check (hash-ref h "short_circuit_enabled") => #t)
           (check (fx>= (hash-ref h "dynamic_config_gen") 2) => #t)
           (check (hash-ref met "dynamic_config_syncs") => 3)

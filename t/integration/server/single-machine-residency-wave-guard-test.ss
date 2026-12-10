@@ -27,7 +27,7 @@
         :tao3k/kontinuum/server/epistemic-plane/mcone-hole-mop
         :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop
         :tao3k/kontinuum/server/epistemic-plane/symbolic-fastweight-store
-        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-bridge
         :tao3k/kontinuum/server/scheduler-plane/live-kbp-bilinear-decoder
         :tao3k/kontinuum/server/scheduler-plane/live-substrate-wave-actuator
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard

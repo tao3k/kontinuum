@@ -18,7 +18,7 @@
         :tao3k/kontinuum/std/algorithms/coherent-serving-lease-governor
         :tao3k/kontinuum/runtime/config/dynamic-config
         :tao3k/kontinuum/server/epistemic-plane/probationary-distiller
-        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-bridge
         :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/reasoning/temporal-causality/decision-head)
@@ -145,9 +145,9 @@
     (test-case "M29a: Live Runtime.config sync propagates semantic flips, purges distiller & preserves warm GDN shrink"
       (let* ((dir  (wf-tmp-dir "kont-w15-m29a"))
              (rt   (make-dynamic-config-runtime))
-             (br   (post-bandwidth-live-bridge-create 32 28000 #f dir))
-             (_bt  (post-bandwidth-boot-serving-plane! br 1))
-             (_att (post-bandwidth-attach-dynamic-config! br rt))
+             (br   (epistemic-live-bridge-create 32 28000 #f dir))
+             (_bt  (epistemic-boot-serving-plane! br 1))
+             (_att (epistemic-attach-dynamic-config! br rt))
              (pr-a "Canonical deterministic invoice hash A")
              (pr-b "Canonical deterministic invoice hash B")
              (cdig "sha256:w15-m29a")
@@ -157,7 +157,7 @@
              (obj-b (hash ("fact_ids" (list "fact:w15-b"))))
              (obj-bad-th (hash ("fact_ids" (list "fact:w15-b")) ("enable_thinking" #f))))
         ;; Install warm L0 morphism under policy-epoch 1 (enable-thinking = #t)
-        (check (fx>= (post-bandwidth-install-short-circuit!
+        (check (fx>= (epistemic-install-short-circuit!
                        br (epistemic-string-hash-unboxed pr-a)
                        (epistemic-string-hash-unboxed cdig)
                        cm-a (lambda (_) "INV_A_V1") 301 301)
@@ -174,14 +174,14 @@
                      ((v2 c2 _s2) (observe-epistemic-l2-completion! br pr-b cdig 0.0 1 #f "INV_B_V1" obj-b)))
           (check v1 => 'probation) (check c1 => 1)
           (check v2 => 'probation) (check c2 => 2))
-        (check (probationary-distiller-candidate-count (post-bandwidth-live-bridge-distiller br)) => 1)
+        (check (probationary-distiller-candidate-count (epistemic-live-bridge-distiller br)) => 1)
         ;; Resource-only Runtime.config override (gdn-snapshot-slots 8 -> 4):
         ;; MUST preserve policy-epoch == 1, warm L0 hit, AND warm distiller candidate!
         (dynamic-config-reload-json!
           rt 'serving
           "{\"gdn-snapshot-slots\": 4, \"enable-thinking\": true, \"fact-projection-mode\": \"dfa-constrained\"}")
-        (check (post-bandwidth-sync-dynamic-config! br) => #t)
-        (let ((m1 (post-bandwidth-live-metrics-payload br)))
+        (check (epistemic-sync-dynamic-config! br) => #t)
+        (let ((m1 (epistemic-live-metrics-payload br)))
           (check (hash-ref m1 "config_policy_epoch") => 1)
           (check (hash-ref m1 "config_gdn_soft_limit") => 4)
           (check (hash-ref m1 "probation_candidates") => 1))
@@ -194,8 +194,8 @@
         (dynamic-config-reload-json!
           rt 'serving
           "{\"gdn-snapshot-slots\": 4, \"enable-thinking\": false, \"fact-projection-mode\": \"decision-head\"}")
-        (check (post-bandwidth-sync-dynamic-config! br) => #t)
-        (let ((m2 (post-bandwidth-live-metrics-payload br)))
+        (check (epistemic-sync-dynamic-config! br) => #t)
+        (let ((m2 (epistemic-live-metrics-payload br)))
           (check (hash-ref m2 "config_policy_epoch") => 2)
           (check (hash-ref m2 "probation_candidates") => 0))
         (let-values (((hit2? st2 _p2 _m2)

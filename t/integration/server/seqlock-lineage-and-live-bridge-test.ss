@@ -16,7 +16,7 @@
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/std/algorithms/epistemic-tlb-slab
         :tao3k/kontinuum/server/scheduler-plane/epistemic-frame-scheduler
-        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge)
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-bridge)
 
 (export seqlock-lineage-and-live-bridge-test)
 
@@ -130,8 +130,8 @@
 
     (test-case "Live PostBandwidthLiveBridge: scheduler ticks, surgical fact mutation, Defect M9 & telemetry"
       (let* ((lpool (lineage-pool-create 32 512))
-             (br    (post-bandwidth-live-bridge-create 64 35000 lpool))
-             (fs    (post-bandwidth-live-bridge-frame-sched br))
+             (br    (epistemic-live-bridge-create 64 35000 lpool))
+             (fs    (epistemic-live-bridge-frame-sched br))
              (maskA (fact-id->cone-mask "fact-alpha-pricing"))
              (maskB (fact-id->cone-mask "fact-beta-inventory")))
         ;; Ensure distinct cone bits for disjoint test (fallback if rare collision)
@@ -146,17 +146,17 @@
         ;; Run 10 live scheduler ticks (triggers 120Hz FrameQuantumBank + Ceiling XVII + Long-Horizon)
         (let lp ((i 0))
           (when (< i 10)
-            (post-bandwidth-scheduler-tick! br 1.25 4 2)
+            (epistemic-scheduler-tick! br 1.25 4 2)
             (lp (+ i 1))))
 
         ;; Clean Cone A & Cone B both short-circuit in L0 TLB at world-epoch 1
-        (let ((vA0 (post-bandwidth-dispatch-request! br (mk-req 1101 maskA 1 4 #t 900 1024 4.0) 1))
-              (vB0 (post-bandwidth-dispatch-request! br (mk-req 1102 maskB 1 4 #t 900 1024 4.0) 1)))
+        (let ((vA0 (epistemic-dispatch-request! br (mk-req 1101 maskA 1 4 #t 900 1024 4.0) 1))
+              (vB0 (epistemic-dispatch-request! br (mk-req 1102 maskB 1 4 #t 900 1024 4.0) 1)))
           (check (epistemic-dispatch-verdict-route vA0) => 'l0-tlb-short-circuit)
           (check (epistemic-dispatch-verdict-route vB0) => 'l0-tlb-short-circuit))
 
         ;; Live bi-temporal fact mutation on Cone A ONLY (retraction valid? = #f)
-        (let-values (((m tlb-inv ep2) (post-bandwidth-on-fact-mutation! br "fact-alpha-pricing" #f 9001)))
+        (let-values (((m tlb-inv ep2) (epistemic-on-fact-mutation! br "fact-alpha-pricing" #f 9001)))
           (check m => maskA)
           (check (>= tlb-inv 1) => #t)
           (check ep2 => 2)
@@ -164,27 +164,27 @@
           (check (lineage-pool-quarantined? lpool 9001) => #t)
 
           ;; Cone A is now dirty -> Defect M9 blocks stale commit cleanly!
-          (let ((vA1 (post-bandwidth-dispatch-request! br (mk-req 1101 maskA 1 4 #t 900 1024 4.0) ep2)))
+          (let ((vA1 (epistemic-dispatch-request! br (mk-req 1101 maskA 1 4 #t 900 1024 4.0) ep2)))
             (check (epistemic-dispatch-verdict-route vA1) => 'dirty-cone-reverify-required))
 
           ;; Disjoint Cone B is STILL clean & hits L0 TLB at ep2 (`clean_cone_wasted == 0`)!
-          (let ((vB1 (post-bandwidth-dispatch-request! br (mk-req 1102 maskB 1 4 #t 900 1024 4.0) ep2)))
+          (let ((vB1 (epistemic-dispatch-request! br (mk-req 1102 maskB 1 4 #t 900 1024 4.0) ep2)))
             (check (epistemic-dispatch-verdict-route vB1) => 'l0-tlb-short-circuit))
 
           ;; Stale epoch-1 commit on Cone B is ALSO blocked by Defect M9 epoch fence!
-          (let ((vB-stale (post-bandwidth-dispatch-request! br (mk-req 1102 maskB 1 4 #t 900 1024 4.0) 1)))
+          (let ((vB-stale (epistemic-dispatch-request! br (mk-req 1102 maskB 1 4 #t 900 1024 4.0) 1)))
             (check (epistemic-dispatch-verdict-route vB-stale) => 'dirty-cone-reverify-required))
 
           ;; Surgical re-verification of Cone A restores commit eligibility!
-          (check (post-bandwidth-reverify-cone! br maskA #t) => #t)
+          (check (epistemic-reverify-cone! br maskA #t) => #t)
           (epistemic-scheduler-install-morphism! fs 1101 maskA 1 10 20 30 40 50 1 901 maskA #t (lambda () 'okA) 2 #t)
-          (let ((vA2 (post-bandwidth-dispatch-request! br (mk-req 1101 maskA 1 4 #t 900 1024 4.0) ep2)))
+          (let ((vA2 (epistemic-dispatch-request! br (mk-req 1101 maskA 1 4 #t 900 1024 4.0) ep2)))
             (check (epistemic-dispatch-verdict-route vA2) => 'l0-tlb-short-circuit)))
 
         ;; Verify JSON-ready `/metrics` telemetry payload covers Ceilings I-XXIV
-        (let ((m (post-bandwidth-live-metrics-payload br)))
+        (let ((m (epistemic-live-metrics-payload br)))
           (check (hash-table? m) => #t)
-          (check (hash-ref m "paradigm") => "post_bandwidth_epistemic_convergence")
+          (check (hash-ref m "paradigm") => "epistemic_serving_convergence")
           (check (hash-ref m "scheduler_ticks") => 10)
           (check (hash-ref m "fact_mutations_seen") => 1)
           (check (hash-ref m "dirty_cone_blocks") => 2)

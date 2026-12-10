@@ -23,7 +23,7 @@
         :tao3k/kontinuum/server/epistemic-plane/stratum-depth-exit-bridge
         :tao3k/kontinuum/server/epistemic-plane/epistemic-decode-bridge
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
-        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge)
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-bridge)
 
 (export frontier-depth-exit-vsync-closure-spec-test
         frontier-depth-exit-vsync-closure-pbt-test)
@@ -260,11 +260,11 @@
 (def frontier-depth-exit-vsync-closure-pbt-test
   (test-suite "Nine-Engine Frontier Depth-Exit & Yield-Outside-Lock VSync Closure"
     (test-case "Live bridge and layer-slice telemetry surface all nine engines and VSync"
-      (let* ((br   (post-bandwidth-live-bridge-create))
-             (fg   (post-bandwidth-live-bridge-frontier br)))
+      (let* ((br   (epistemic-live-bridge-create))
+             (fg   (epistemic-live-bridge-frontier br)))
         (let-values (((ok-ls st-ls sl-ls sb-ls)
                       (layer-slice-certify-mcde-early-exit! 24 5000 100 15 1200 fg -1)))
-          (let ((m-live (post-bandwidth-live-metrics-payload br))
+          (let ((m-live (epistemic-live-metrics-payload br))
                 (m-ls   (layer-slice-continuation-metrics)))
             (check ok-ls => #t)
             (check st-ls => 'certified-early-exit)

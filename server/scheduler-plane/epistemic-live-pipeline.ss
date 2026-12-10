@@ -2,11 +2,11 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-pipeline
+;;; Namespace: :tao3k/kontinuum/server/scheduler-plane/epistemic-live-pipeline
 ;;; Feature:   Unified `Std.{Types,Contracts,Telemetry,Pipelines}` Live Serving Pipeline
-;;;            composing live Post-Bandwidth still-slab governors (`TurnQuiescentConfigEngine.`,
+;;;            composing live epistemic still-slab governors (`TurnQuiescentConfigEngine.`,
 ;;;            `CoherentServingLeaseEngine.`, `DecisionHeadUmaLeaseEngine.`), the tracked
-;;;            `PostBandwidthLiveBridgeEngine.`, and the unified eight-engine Epistemic
+;;;            `EpistemicLiveBridgeEngine.`, and the unified eight-engine Epistemic
 ;;;            Frontier Governance plane (`FrontierGovernanceEngine.`) into SRFI-226
 ;;;            short-circuit serving with `Std.Telemetry` 128B sinks.
 
@@ -23,7 +23,7 @@
         :tao3k/kontinuum/std/algorithms/coherent-serving-lease-governor
         :tao3k/kontinuum/std/algorithms/decision-head-uma-lease-governor
         :tao3k/kontinuum/server/epistemic-plane/frontier-governance
-        "post-bandwidth-live-bridge.ss")
+        "epistemic-live-bridge.ss")
 
 (export
   ;; 1. `Std.Types` `StillSlabIface` + `:std/iter` Live Governor Fleet Audit
@@ -31,34 +31,34 @@
   live-bridge-still-slabs-audit
   ;; 2. `Std.Contracts` Reactive Config Causal-Cone, Tracked Bridge Engine & Bundle
   LiveServingConfigProto.
-  PostBandwidthLiveBridgeEngine.
+  EpistemicLiveBridgeEngine.
   live-config-semantic-cone-affected?
-  post-bandwidth-live-governors-bundle
-  activate-post-bandwidth-live-governors-bundle!
+  epistemic-live-governors-bundle
+  activate-epistemic-live-governors-bundle!
   ;; 3. `Std.Telemetry` 128B-Isolated Live Bridge Telemetry Sink & Collector
   default-live-bridge-telemetry-sink
-  PostBandwidthLiveTelemetryCollector.
+  EpistemicLiveTelemetryCollector.
   live-pipeline-telemetry-snapshot
   ;; 4. `Std.Pipelines` Composed SRFI-226 Live Serving Pipeline & Runner
   LiveConfigCoherencyGuardStage.
   LiveFrontierGovernanceStage.
   LiveGraduatedShortCircuitStage.
   LiveUmaAnchorAuditStage.
-  PostBandwidthLiveServingPipeline.
-  run-post-bandwidth-live-pipeline!)
+  EpistemicLiveServingPipeline.
+  run-epistemic-live-pipeline!)
 
 ;; ============================================================================
 ;; 1. `Std.Types` `StillSlabIface` + `:std/iter` Uniform Slab Audit
 ;; ============================================================================
 
-(def (live-bridge-still-slabs (br : post-bandwidth-live-bridge) (uma-lease #f))
-  (let ((base (list (cons 'turn-config-fence (post-bandwidth-live-bridge-config-fence br))
-                    (cons 'coherent-serving-lease (post-bandwidth-live-bridge-lease-slab br)))))
+(def (live-bridge-still-slabs (br : epistemic-live-bridge) (uma-lease #f))
+  (let ((base (list (cons 'turn-config-fence (epistemic-live-bridge-config-fence br))
+                    (cons 'coherent-serving-lease (epistemic-live-bridge-lease-slab br)))))
     (if (decision-head-uma-lease? uma-lease)
       (append base (list (cons 'decision-head-uma-lease (uma-lease-cell uma-lease))))
       base)))
 
-(def (live-bridge-still-slabs-audit (br : post-bandwidth-live-bridge) (uma-lease #f))
+(def (live-bridge-still-slabs-audit (br : epistemic-live-bridge) (uma-lease #f))
   (for/collect ((entry (live-bridge-still-slabs br uma-lease)))
     (let* ((name   (car entry))
            (slab   (cdr entry))
@@ -100,21 +100,21 @@
     (causal-cone-affected? deps mutated-keys)))
 
 ;; Tracked CLOS-MOP engine prototype for the unified live serving spine bridge.
-(.def (PostBandwidthLiveBridgeEngine. self [AlgorithmEngineBase.])
-  feature-name:        'unified-live-post-bandwidth-serving-bridge
+(.def (EpistemicLiveBridgeEngine. self [AlgorithmEngineBase.])
+  feature-name:        'unified-live-epistemic-serving-bridge
   implementation-name: 'shared-slab-triple-epoch-frontier-coupled-bridge
   zero-ulp-exact?:     #t
-  create:              post-bandwidth-live-bridge-create
-  close!:              post-bandwidth-bridge-close!
-  closed?:             post-bandwidth-bridge-closed?
-  epochs:              post-bandwidth-bridge-epochs
-  unified-slabs?:      post-bandwidth-bridge-unified-slabs?
-  short-circuit-fast!: post-bandwidth-try-http-short-circuit-fast!
-  observe-l2!:         post-bandwidth-observe-l2-completion!
-  guarded-rewind!:     post-bandwidth-guarded-rewind!
-  hot-reload!:         post-bandwidth-hot-reload-config!)
+  create:              epistemic-live-bridge-create
+  close!:              epistemic-bridge-close!
+  closed?:             epistemic-bridge-closed?
+  epochs:              epistemic-bridge-epochs
+  unified-slabs?:      epistemic-bridge-unified-slabs?
+  short-circuit-fast!: epistemic-try-http-short-circuit-fast!
+  observe-l2!:         epistemic-observe-l2-completion!
+  guarded-rewind!:     epistemic-guarded-rewind!
+  hot-reload!:         epistemic-hot-reload-config!)
 
-(defmethod/tracked (engine-capabilities (e (prototype PostBandwidthLiveBridgeEngine.)))
+(defmethod/tracked (engine-capabilities (e (prototype EpistemicLiveBridgeEngine.)))
   (qualifier policy-append)
   '(shared-still-slab-ownership
     coupled-guarded-rewind
@@ -122,32 +122,32 @@
     wait-free-triple-epoch-short-circuit
     atomic-frontier-coupled-shutdown))
 
-(defmethod/tracked (engine-contract-admissible? (e (prototype PostBandwidthLiveBridgeEngine.)) ctx)
+(defmethod/tracked (engine-contract-admissible? (e (prototype EpistemicLiveBridgeEngine.)) ctx)
   (qualifier (contract-and))
   (if (not (list? ctx))
     #t
     (let ((bp (assq 'bridge ctx)))
-      (if (and bp (post-bandwidth-live-bridge? (cdr bp)))
+      (if (and bp (epistemic-live-bridge? (cdr bp)))
         (let ((br (cdr bp)))
-          (and (not (post-bandwidth-bridge-closed? br))
-               (post-bandwidth-bridge-unified-slabs? br)))
+          (and (not (epistemic-bridge-closed? br))
+               (epistemic-bridge-unified-slabs? br)))
         #t))))
 
-(defmethod/tracked (engine-specialize (e (prototype PostBandwidthLiveBridgeEngine.))
-                                      (r (prototype PostBandwidthServingRegime.)))
-  '((engine . unified-live-post-bandwidth-serving-bridge)
-    (regime . post-bandwidth)
+(defmethod/tracked (engine-specialize (e (prototype EpistemicLiveBridgeEngine.))
+                                      (r (prototype ServingRegimeBase.)))
+  '((engine . unified-live-epistemic-serving-bridge)
+    (regime . epistemic-convergence)
     (strategy . zero-split-brain-frontier-fenced-l0-short-circuit)))
 
-(defmethod/tracked (engine-specialize (e (prototype PostBandwidthLiveBridgeEngine.))
+(defmethod/tracked (engine-specialize (e (prototype EpistemicLiveBridgeEngine.))
                                       (r (prototype ColdNoveltyServingRegime.)))
-  '((engine . unified-live-post-bandwidth-serving-bridge)
+  '((engine . unified-live-epistemic-serving-bridge)
     (regime . cold-novelty)
     (strategy . direct-l3-bypass-zero-cascade-tax)))
 
 ;; Protocol-guarded `.defmethod-bundle` extending `engine-extension-tags` across
 ;; the live still-slab governors, unified bridge, and frontier governance plane.
-(.defmethod-bundle post-bandwidth-live-governors-bundle +std-contract-protocol+
+(.defmethod-bundle epistemic-live-governors-bundle +std-contract-protocol+
   (.defmethod (engine-extension-tags (e (prototype TurnQuiescentConfigEngine.)))
     (qualifier policy-append)
     '(turn-quiescent-fence shadow-pareto-cas))
@@ -160,15 +160,15 @@
   (.defmethod (engine-extension-tags (e (prototype FrontierGovernanceEngine.)))
     (qualifier policy-append)
     '(eight-engine-still-slab-frontier triple-epoch-silicon-fence))
-  (.defmethod (engine-extension-tags (e (prototype PostBandwidthLiveBridgeEngine.)))
+  (.defmethod (engine-extension-tags (e (prototype EpistemicLiveBridgeEngine.)))
     (qualifier policy-append)
     '(shared-slab-bridge-plane epoch-captured-distiller)))
 
-(def (activate-post-bandwidth-live-governors-bundle!) => :boolean
+(def (activate-epistemic-live-governors-bundle!) => :boolean
   (and (activate-contract-bundle-once!
-         'post-bandwidth-live-governors-tags
+         'epistemic-live-governors-tags
          engine-extension-tags$clos-generic
-         post-bandwidth-live-governors-bundle)
+         epistemic-live-governors-bundle)
        #t))
 
 ;; ============================================================================
@@ -190,8 +190,8 @@
       live-frontier-guard-admits
       live-frontier-guard-rejects)))
 
-(.def (PostBandwidthLiveTelemetryCollector. self [ServingPlaneTelemetryMixin.])
-  feature-name:        'post-bandwidth-live-bridge-telemetry
+(.def (EpistemicLiveTelemetryCollector. self [ServingPlaneTelemetryMixin.])
+  feature-name:        'epistemic-live-bridge-telemetry
   implementation-name: 'still-slab-backed-live-bridge-governor-collector
   zero-ulp-exact?:     #t
   telemetry-sink:      default-live-bridge-telemetry-sink)
@@ -240,8 +240,8 @@
          (if (and fp (frontier-governance-coord? (cdr fp)))
            (cdr fp)
            (let ((bp (assq 'bridge ctx)))
-             (and bp (post-bandwidth-live-bridge? (cdr bp))
-                  (post-bandwidth-live-bridge-frontier (cdr bp))))))))
+             (and bp (epistemic-live-bridge? (cdr bp))
+                  (epistemic-live-bridge-frontier (cdr bp))))))))
 
 (define-pipeline-stage LiveFrontierGovernanceStage. (GuardStageMixin.)
   (feature: 'live-frontier-governance-guard-stage)
@@ -252,7 +252,7 @@
            (enriched (if (and fg (not (assq 'frontier ctx)))
                        (cons (cons 'frontier fg) ctx)
                        ctx))
-           (ok? (and (engine-contract-admissible? PostBandwidthLiveBridgeEngine. enriched)
+           (ok? (and (engine-contract-admissible? EpistemicLiveBridgeEngine. enriched)
                      (engine-contract-admissible? FrontierGovernanceEngine. enriched))))
       (unless ok?
         (%emit-slot! ctx 7 1))
@@ -281,9 +281,9 @@
         (begin
           (%emit-slot! ctx 4 1)
           (cons (cons 'short-circuit-status 'cold-novelty-bypass) ctx))
-        (if (post-bandwidth-live-bridge? br)
+        (if (epistemic-live-bridge? br)
           (let-values (((st ans slot ep gen)
-                        (post-bandwidth-try-http-short-circuit-fast! br ph ch rmask spec? q sep #f mid)))
+                        (epistemic-try-http-short-circuit-fast! br ph ch rmask spec? q sep #f mid)))
             (if (eq? st 'l0-short-circuit)
               (begin
                 (%emit-slot! ctx 3 1)
@@ -312,8 +312,8 @@
                          (uma-lease-safe? ul)))))
       (cons (cons 'uma-anchor-safe? ok?) (if (list? ctx) ctx '())))))
 
-(define-composed-pipeline PostBandwidthLiveServingPipeline.
-  (feature: 'post-bandwidth-live-serving-pipeline)
+(define-composed-pipeline EpistemicLiveServingPipeline.
+  (feature: 'epistemic-live-serving-pipeline)
   (implementation: 'config-guard-frontier-guard-l0-shortcircuit-uma-audit-srfi226-pipeline)
   (stages: LiveConfigCoherencyGuardStage.
            LiveFrontierGovernanceStage.
@@ -322,12 +322,12 @@
 
 ;; Execute the live pipeline under `Std.Telemetry`'s zero-capture SRFI-226 capability
 ;; and `Std.Pipelines`'s 2-arg regime dispatch (honoring `ColdNoveltyServingRegime.`).
-(def (run-post-bandwidth-live-pipeline! (ctx : :list)
-                                        (regime PostBandwidthServingRegime.)
-                                        (sink default-live-bridge-telemetry-sink))
+(def (run-epistemic-live-pipeline! (ctx : :list)
+                                   (regime ServingRegimeBase.)
+                                   (sink default-live-bridge-telemetry-sink))
   (with-telemetry-sink (tcap sink)
     (record-telemetry-slot! tcap 0 1)
-    (.call PostBandwidthLiveServingPipeline. run
+    (.call EpistemicLiveServingPipeline. run
            (cons (cons 'regime regime)
                  (cons (cons 'telemetry-cap tcap) ctx))
            regime: regime

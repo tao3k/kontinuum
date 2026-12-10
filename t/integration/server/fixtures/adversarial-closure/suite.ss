@@ -144,7 +144,7 @@
       (suite-export serving-convergence-closure-test))
     (fixture "post-bandwidth-zero-legacy"
       (requirement "REQ-DELC-48")
-      (domain "residency/features/wave-arbiter, scheduler-plane/scheduler-core, scheduler-plane/scheduler-admission, scheduler-plane/scheduler-wave-exec, scheduler-plane/scheduler-ingress-admit, scheduler-plane/post-bandwidth-live-bridge, http-plane/kontinuum-serve, http-plane/turn-span-compiler, http-plane/decision-head-eval, http-plane/decision-head-adapter, idwr-mesh/paged-multiturn-bank")
+      (domain "residency/features/wave-arbiter, scheduler-plane/scheduler-core, scheduler-plane/scheduler-admission, scheduler-plane/scheduler-wave-exec, scheduler-plane/scheduler-ingress-admit, scheduler-plane/epistemic-live-bridge, http-plane/kontinuum-serve, http-plane/turn-span-compiler, http-plane/decision-head-eval, http-plane/decision-head-adapter, idwr-mesh/paged-multiturn-bank")
       (lean-proof "dev/proofs/lean/PostBandwidthZeroLegacySafety.lean")
       (quint-spec "dev/proofs/quint/post_bandwidth_zero_legacy_spec.qnt")
       (case-file "t/integration/server/fixtures/adversarial-closure/cases/post-bandwidth-zero-legacy.ss")

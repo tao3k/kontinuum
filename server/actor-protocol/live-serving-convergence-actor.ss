@@ -27,7 +27,7 @@
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/lease/objects
         :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop
-        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-bridge
         :tao3k/kontinuum/server/actor-protocol/span-serving-actor
         :tao3k/kontinuum/server/actor-protocol/bitplane-fastweight-actor
         :tao3k/kontinuum/server/actor-protocol/native-actor-dispatch-pool
@@ -100,10 +100,10 @@
                                          (wave-f-sup-opt #f))
   => live-convergence-supervisor
   (let-values (((nshards nlb hw) (resolve-adaptive-serving-mesh-shards)))
-    (let* ((owns-br?  (not (post-bandwidth-live-bridge? bridge-opt)))
-           (br        (if owns-br? (post-bandwidth-live-bridge-create) (:- bridge-opt post-bandwidth-live-bridge)))
-           (_boot     (unless (post-bandwidth-serving-online? br)
-                        (post-bandwidth-boot-serving-plane! br 1)))
+    (let* ((owns-br?  (not (epistemic-live-bridge? bridge-opt)))
+           (br        (if owns-br? (epistemic-live-bridge-create) (:- bridge-opt epistemic-live-bridge)))
+           (_boot     (unless (epistemic-serving-online? br)
+                        (epistemic-boot-serving-plane! br 1)))
            (owns-sp?  (not (span-kernel-supervisor? span-sup-opt)))
            (sp-sup    (if owns-sp?
                         (start-span-kernel-supervisor! total-4d-vec: '(16777216 16777216 16777216 1048576))
@@ -143,7 +143,7 @@
                               (let loop ()
                                 (<- protocol: proto:/kontinuum-lane-b-distiller
                                   (['distill-obs reg-sym p-str o-str cmask s-wep s-pep s-rep]
-                                   (let-values (((c-wep c-pep c-rep) (post-bandwidth-bridge-epochs br)))
+                                   (let-values (((c-wep c-pep c-rep) (epistemic-bridge-epochs br)))
                                      (if (and (fx= s-wep c-wep) (fx= s-pep c-pep) (fx= s-rep c-rep))
                                        (let ((res (with-catch
                                                     (lambda (_e) (cons #f 'distill-error))
@@ -203,12 +203,12 @@
                                      (let* ((cmask (if (and (string? fid) (fx> (string-length fid) 0))
                                                      (fact-id->cone-mask (:- fid :string))
                                                      1))
-                                            (_br   (post-bandwidth-on-fact-mutation! br (:- fid :string) (and valid? #t))))
+                                            (_br   (epistemic-on-fact-mutation! br (:- fid :string) (and valid? #t))))
                                        (--> (cons cmask 'evicted)))
                                      (loop))
                                     (['causal-rewind]
                                      (let* ((all-mask #x000FFFFFFFFFFFFF)
-                                            (_br      (post-bandwidth-guarded-rewind! br 0 0 all-mask))
+                                            (_br      (epistemic-guarded-rewind! br 0 0 all-mask))
                                             (wfres    (wave-f-supervisor-trigger-dred-invalidation! wf-sup all-mask)))
                                        (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 9 1)
                                        (--> wfres))
@@ -217,14 +217,14 @@
                                      (let* ((tp   (:- target-pos :fixnum))
                                             (sf   (:- sse-flushed-pos :fixnum))
                                             (mask (:- rmask :fixnum))
-                                            (ok?  (post-bandwidth-guarded-rewind! br tp sf mask)))
+                                            (ok?  (epistemic-guarded-rewind! br tp sf mask)))
                                        (when ok?
                                          (wave-f-supervisor-trigger-dred-invalidation! wf-sup mask)
                                          (telemetry-sink-record-slot! default-live-convergence-telemetry-sink 9 1))
                                        (--> ok?))
                                      (loop))
                                     (['stats]
-                                     (let-values (((wep pep rep) (post-bandwidth-bridge-epochs br)))
+                                     (let-values (((wep pep rep) (epistemic-bridge-epochs br)))
                                        (--> `((turns-served       . ,(atomic-fxbox-ref turns-b (memory-order acquire)))
                                               (coordinator-shards . ,nshards)
                                               (lane-b-shards      . ,nlb)
@@ -258,7 +258,7 @@
                   ledger lg-if turns-b enq-b done-b stale-b admit-b cls-b dpool)))
       (set-box! sup-box sup)
       (completion-try-post! sup-ready #t)
-      (post-bandwidth-register-bridge-observer!
+      (epistemic-register-bridge-observer!
         br 'live-convergence-dred-sync
         (lambda (op mask _fact-id _wep)
           (unless (wave-f-kernel-supervisor-closed? wf-sup)
@@ -287,7 +287,7 @@
 
 (def (stop-live-convergence-supervisor! (sup : live-convergence-supervisor)) => :void
   (unless (live-convergence-supervisor-closed? sup)
-    (post-bandwidth-unregister-bridge-observer!
+    (epistemic-unregister-bridge-observer!
       (live-convergence-supervisor-bridge sup) 'live-convergence-dred-sync)
     ;; Step 1: Drain-Before-Stop on persistent turn dispatch pool FIRST
     ;; (prevents any in-flight turn from observing closed Lane-B/ledger/children).
@@ -323,7 +323,7 @@
     (when (live-convergence-supervisor-owns-span-sup? sup)
       (stop-span-kernel-supervisor! (live-convergence-supervisor-span-sup sup)))
     (when (live-convergence-supervisor-owns-bridge? sup)
-      (post-bandwidth-bridge-close! (live-convergence-supervisor-bridge sup))))
+      (epistemic-bridge-close! (live-convergence-supervisor-bridge sup))))
   (void))
 
 (def (live-convergence-supervisor-stats (sup : live-convergence-supervisor)) => :list

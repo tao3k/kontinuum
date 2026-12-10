@@ -65,7 +65,7 @@
         :tao3k/kontinuum/server/compute-plane/kernel-staging
         :tao3k/kontinuum/server/continuation-plane/continuation-vm
         :tao3k/kontinuum/server/compute-plane/worker-executor
-        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-bridge
         :tao3k/kontinuum/runtime/residency/overclock-telemetry
         (only-in :tao3k/kontinuum/server/compute-plane/batch-prep
                  smp-tokenize-waves-count
@@ -255,8 +255,8 @@
             ("external_linear_fallbacks" (c-kont-linear-mps-fallback-count))
             ("ensemble_actor" (current-ensemble-health-payload))
             ("decision_head" (current-decision-head-telemetry-payload))
-            ("post_bandwidth_boot_barrier"
-             (post-bandwidth-health-summary (default-post-bandwidth-live-bridge)))
+            ("epistemic_boot_barrier"
+             (epistemic-health-summary (default-epistemic-live-bridge)))
             ("dynamic_config"
              (build-dynamic-config-health-summary))
             ("structured_outputs_dfa" #t)
@@ -425,8 +425,8 @@
                                         (quotient (c-kont-engine-q2t-mmap-bytes s.engine) (* 1024 1024)))))
             ("peak_rss_kb" (host-process-peak-rss-kb))
             ("adr74_overclock" (current-overclock-telemetry-payload))
-            ("post_bandwidth_convergence"
-             (post-bandwidth-live-metrics-payload (default-post-bandwidth-live-bridge)))
+            ("epistemic_serving_convergence"
+             (epistemic-live-metrics-payload (default-epistemic-live-bridge)))
             ("residency_wave_guard" (residency-wave-guard-metrics-hash))
             ("http_five_tier" (http-five-tier-telemetry-hash))
             ("device_span_actuator" (device-span-actuator-telemetry-hash))
@@ -457,8 +457,8 @@
                            (default-continuation-registry) fid resp valid? sup auto-ab?)))
                  (when ci
                    (hash-put! resp "continuation_invalidation" ci)))
-               (post-bandwidth-on-fact-mutation!
-                 (default-post-bandwidth-live-bridge) fid valid?))
+               (epistemic-on-fact-mutation!
+                 (default-epistemic-live-bridge) fid valid?))
              resp)))))
 
 (def (apply-server-fact-updates! (st : server-state) (items : :list))

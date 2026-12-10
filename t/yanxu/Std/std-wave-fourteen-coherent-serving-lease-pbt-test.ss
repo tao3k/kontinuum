@@ -15,7 +15,7 @@
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
-        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-bridge
         :tao3k/kontinuum/server/speculative-plane/spec-tree-actors
         :tao3k/kontinuum/server/speculative-plane/draft-provider)
 
@@ -146,7 +146,7 @@
       (reset-draft-provider-metrics!)
       (let* ((dir  (w14-tmp-dir "kont-w14-m23a"))
              (lp   (lineage-pool-create 64 256))
-             (br   (post-bandwidth-live-bridge-create 32 35000 lp dir))
+             (br   (epistemic-live-bridge-create 32 35000 lp dir))
              (miss-q (mk-s32 '(991 992)))
              (warm-h (mk-s32 '(10 20 30 40 50 60)))
              (warm-q (mk-s32 '(10 20))))
@@ -157,19 +157,19 @@
                           (propose-lineage-tree-frontier-scratch! lp 555 miss-q 2 4 4 f br)))
               (check nb => 0)
               (check added => 0))))
-        (let ((met0 (post-bandwidth-live-metrics-payload br)))
+        (let ((met0 (epistemic-live-metrics-payload br)))
           (check (hash-ref met0 "spec_branches_active") => 0)
           (check (fx>= (hash-ref met0 "cold_miss_branch_releases") 25) => #t)
           (check (hash-ref met0 "defect_m8_cross_branch_leaks") => 0))
         ;; Verify delayed stale-epoch release NEVER clobbers a newer epoch's active wave
-        (let* ((ep1 (post-bandwidth-spec-branch-fork! br 3))
-               (_c1 (post-bandwidth-spec-branch-finish! br ep1 3 #t 1))
-               (ep2 (post-bandwidth-spec-branch-fork! br 3))
-               (_st (post-bandwidth-spec-branch-finish! br ep1 3 #f 1)))
+        (let* ((ep1 (epistemic-spec-branch-fork! br 3))
+               (_c1 (epistemic-spec-branch-finish! br ep1 3 #t 1))
+               (ep2 (epistemic-spec-branch-fork! br 3))
+               (_st (epistemic-spec-branch-finish! br ep1 3 #f 1)))
           (check (fx> ep2 ep1) => #t)
-          (check (hash-ref (post-bandwidth-live-metrics-payload br) "spec_branches_active") => 3)
-          (check (hash-ref (post-bandwidth-live-metrics-payload br) "stale_epoch_branch_noops") => 1)
-          (check (post-bandwidth-spec-branch-finish! br ep2 3 #t 2) => #t))
+          (check (hash-ref (epistemic-live-metrics-payload br) "spec_branches_active") => 3)
+          (check (hash-ref (epistemic-live-metrics-payload br) "stale_epoch_branch_noops") => 1)
+          (check (epistemic-spec-branch-finish! br ep2 3 #t 2) => #t))
         ;; Now install warm history and verify drafting succeeds immediately!
         (lineage-pool-append! lp 555 warm-h 6)
         (let ((f (create-spec-tree-frontier 20 16)))
@@ -177,29 +177,29 @@
                         (propose-lineage-tree-frontier-scratch! lp 555 warm-q 2 4 4 f br)))
             (check (fx>= nb 1) => #t)
             (check (fx>= added 2) => #t)))
-        (check (hash-ref (post-bandwidth-live-metrics-payload br) "spec_branches_active") => 0)))
+        (check (hash-ref (epistemic-live-metrics-payload br) "spec_branches_active") => 0)))
 
     (test-case "M23b: Dirty-cone/stale-epoch installs rejected & zero-mask serve catches dirty slot"
       (let* ((dir (w14-tmp-dir "kont-w14-m23b"))
-             (br  (post-bandwidth-live-bridge-create 32 35000 #f dir))
+             (br  (epistemic-live-bridge-create 32 35000 #f dir))
              (m1  (fact-id->cone-mask "fact:tariff-x"))
              (m2  (fact-id->cone-mask "fact:policy-y"))
              (p1  "Resolve tariff-x canonical quote")
              (p2  "Resolve policy-y canonical quote"))
         (check (fx= (fxand m1 m2) 0) => #t)
-        (post-bandwidth-boot-serving-plane! br 1)
+        (epistemic-boot-serving-plane! br 1)
         ;; Retract fact:tariff-x -> worldEpoch 1 -> 2, m1 dirty
-        (post-bandwidth-on-fact-mutation! br "fact:tariff-x" #f 1001)
+        (epistemic-on-fact-mutation! br "fact:tariff-x" #f 1001)
         ;; 1. Dirty-cone install MUST fail closed (slot == -1)
-        (check (post-bandwidth-install-short-circuit!
+        (check (epistemic-install-short-circuit!
                  br (epistemic-string-hash-unboxed p1) 0 m1 (lambda (_) "POISON") 11 1101 -1 2)
                => -1)
         ;; 2. Stale compile-world-epoch (1 != 2) on clean cone MUST fail closed (slot == -1)
-        (check (post-bandwidth-install-short-circuit!
+        (check (epistemic-install-short-circuit!
                  br (epistemic-string-hash-unboxed p2) 0 m2 (lambda (_) "STALE_EP") 12 1201 -1 1)
                => -1)
         ;; 3. Fresh install on clean cone m2 at epoch 2 succeeds
-        (let ((slot (post-bandwidth-install-short-circuit!
+        (let ((slot (epistemic-install-short-circuit!
                       br (epistemic-string-hash-unboxed p2) 0 m2 (lambda (_) "CLEAN_Y") 12 1201 -1 2)))
           (check (fx>= slot 0) => #t)
           ;; Zero-mask OpenAI request hits clean slot
@@ -210,28 +210,28 @@
             (check st => 'l0-short-circuit))
           ;; Now mark m2 dirty in world-drift directly (simulating concurrent/hydrated unrevoked slot)
           ;; and prove zero-mask OpenAI caller (req-obj = #f -> im = 0) STILL fails closed!
-          (world-drift-external-shift! (post-bandwidth-live-bridge-world-drift br) m2)
+          (world-drift-external-shift! (epistemic-live-bridge-world-drift br) m2)
           (let-values (((hit2? st2 _p2 _m2)
                         (evaluate-epistemic-http-short-circuit
                           br "req-y-dirty-zero-mask" "m" #t p2 #f 0.0 1 #f #f)))
             (check hit2? => #f)
             (check st2 => 'dirty-cone-reverify-required)))
-        (let ((met (post-bandwidth-live-metrics-payload br)))
+        (let ((met (epistemic-live-metrics-payload br)))
           (check (hash-ref met "blocked_dirty_installs") => 2)
           (check (hash-ref met "coherent_lease_safe") => #t))))
 
     (test-case "M23c/d: Semantic reload blocks stale L0, GDN reload keeps warm, constraints fail closed"
       (let* ((dir (w14-tmp-dir "kont-w14-m23c"))
-             (br  (post-bandwidth-live-bridge-create 32 35000 #f dir))
+             (br  (epistemic-live-bridge-create 32 35000 #f dir))
              (m   (fact-id->cone-mask "fact:vat-z"))
              (p   "Canonical VAT Z rate"))
-        (post-bandwidth-boot-serving-plane! br 1)
-        (check (fx>= (post-bandwidth-install-short-circuit!
+        (epistemic-boot-serving-plane! br 1)
+        (check (fx>= (epistemic-install-short-circuit!
                        br (epistemic-string-hash-unboxed p) 0 m (lambda (_) "VAT_Z_V1") 21 2101)
                      0)
                => #t)
         ;; 1. Resource-only GDN slot-limit reload (8 -> 4) keeps policy_epoch=1 & warm hit!
-        (check (post-bandwidth-hot-reload-config! br #t 1 4) => 'applied)
+        (check (epistemic-hot-reload-config! br #t 1 4) => 'applied)
         (let-values (((hit1? st1 _p1 _m1)
                       (evaluate-epistemic-http-short-circuit
                         br "r-gdn-warm" "m" #t p #f 0.0 1 #f #f)))
@@ -254,14 +254,14 @@
           (check h-th => #f)
           (check s-th => 'intent-open-gpu-fallback))
         ;; 3. Semantic config reload (enable-thinking #t -> #f) bumps policy_epoch -> 2 & rejects V1!
-        (check (post-bandwidth-hot-reload-config! br #f 1 4) => 'applied)
+        (check (epistemic-hot-reload-config! br #f 1 4) => 'applied)
         (let-values (((h-st s-st _pc _mc)
                       (evaluate-epistemic-http-short-circuit
                         br "r-cfg-stale" "m" #t p #f 0.0 1 #f (hash ("enable_thinking" #f)))))
           (check h-st => #f)
           (check s-st => 'config-epoch-stale))
         ;; 4. Re-installing under new policy_epoch=2 restores warm hits cleanly
-        (check (fx>= (post-bandwidth-install-short-circuit!
+        (check (fx>= (epistemic-install-short-circuit!
                        br (epistemic-string-hash-unboxed p) 0 m (lambda (_) "VAT_Z_V2") 22 2201)
                      0)
                => #t)
@@ -272,7 +272,7 @@
           (check s-v2 => 'l0-short-circuit)
           (check (hash-ref (hash-ref (car (hash-ref pay-v2 "choices")) "message") "content")
                  => "VAT_Z_V2"))
-        (let ((met (post-bandwidth-live-metrics-payload br)))
+        (let ((met (epistemic-live-metrics-payload br)))
           (check (hash-ref met "config_policy_epoch") => 2)
           (check (hash-ref met "blocked_config_stale") => 1)
           (check (hash-ref met "blocked_constraint_mismatches") => 3)

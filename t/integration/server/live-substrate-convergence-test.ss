@@ -23,7 +23,7 @@
         :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop
         :tao3k/kontinuum/server/epistemic-plane/symbolic-fastweight-store
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
-        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-bridge
         :tao3k/kontinuum/server/scheduler-plane/live-substrate-wave-actuator
         :tao3k/kontinuum/server/actor-protocol/bitplane-fastweight-actor
         :tao3k/kontinuum/server/actor-protocol/live-serving-convergence-actor
@@ -366,7 +366,7 @@
                   (check (sync-buffer-emitter-done-count raw2) => 1)))
               ;; 4c. Tier 1: Promote complete symbolic fast-weight via async Lane-B, then hit brand-new prompt with 0 GPU waves!
               (let ((br (live-convergence-supervisor-bridge sup)))
-                (let-values (((wep pep rep) (post-bandwidth-bridge-epochs br)))
+                (let-values (((wep pep rep) (epistemic-bridge-epochs br)))
                   (check (live-convergence-observe-completion-async!
                            sup 'coding-edit
                            "Rename handler alpha_fn in src/alpha.ss"
@@ -400,7 +400,7 @@
               (let* ((br (live-convergence-supervisor-bridge sup))
                      (p0 "Exact cached health query")
                      (h0 (epistemic-string-hash-unboxed p0)))
-                (post-bandwidth-install-short-circuit!
+                (epistemic-install-short-circuit!
                   br h0 0 8 (lambda (_c) "EXACT_L0_ANSWER") 777 777)
                 (let-values (((em0 raw0) (make-sync-buffer-span-emitter-iface)))
                   (let ((rc0 (serve-live-convergence-turn!
@@ -419,7 +419,7 @@
     (test-case "5. End-to-end HTTP `make-epistemic-l2-distill-callback` -> Lane-B auto-distills unseen prompt!"
       (reset-default-http-live-convergence-supervisor!)
       (reset-default-http-wave-f-supervisor!)
-      (reset-default-post-bandwidth-live-bridge!)
+      (reset-default-epistemic-live-bridge!)
       (unwind-protect
         (let* ((sup (default-http-live-convergence-supervisor))
                (br  (live-convergence-supervisor-bridge sup))
@@ -442,20 +442,20 @@
             (check (fastweight-match-result? hit) => #t)
             (check (fastweight-match-result-instantiated-text (:- hit fastweight-match-result))
                    => "(export omega_mod) ;; lib/omega.ss"))
-          ;; Case 7 inline: Direct `post-bandwidth-on-fact-mutation!` synchronously evicts fast-weight!
-          (post-bandwidth-on-fact-mutation! br "fact/service-refactor" #f)
+          ;; Case 7 inline: Direct `epistemic-on-fact-mutation!` synchronously evicts fast-weight!
+          (epistemic-on-fact-mutation! br "fact/service-refactor" #f)
           (check (try-match-openai-symbolic-fastweight
                    "Refactor module omega_mod in lib/omega.ss")
                  => #f))
         (begin
           (reset-default-http-live-convergence-supervisor!)
           (reset-default-http-wave-f-supervisor!)
-          (reset-default-post-bandwidth-live-bridge!))))
+          (reset-default-epistemic-live-bridge!))))
 
     (test-case "6. Adversarial mid-flight fact mutation rejects stale HTTP Lane-B observation (zero poisoning)"
       (reset-default-http-live-convergence-supervisor!)
       (reset-default-http-wave-f-supervisor!)
-      (reset-default-post-bandwidth-live-bridge!)
+      (reset-default-epistemic-live-bridge!)
       (unwind-protect
         (let* ((sup (default-http-live-convergence-supervisor))
                (br  (live-convergence-supervisor-bridge sup))
@@ -466,7 +466,7 @@
                (cb2 (make-epistemic-l2-distill-callback
                       "Patch widget bar_w in ui/bar.ss" "" 0.0 1 #f obj br)))
           ;; Mid-flight fact mutation advances worldEpoch E -> E+1 BEFORE completions arrive!
-          (post-bandwidth-on-fact-mutation! br "fact/stale-guard" #f)
+          (epistemic-on-fact-mutation! br "fact/stale-guard" #f)
           (cb1 'stop "(patch foo_w \"ui/foo.ss\")")
           (cb2 'stop "(patch bar_w \"ui/bar.ss\")")
           (let ((fl (live-convergence-flush-lane-b! sup)))
@@ -476,7 +476,7 @@
         (begin
           (reset-default-http-live-convergence-supervisor!)
           (reset-default-http-wave-f-supervisor!)
-          (reset-default-post-bandwidth-live-bridge!))))
+          (reset-default-epistemic-live-bridge!))))
 
     (test-case "7. Unified 19-collector Prometheus telemetry & Quint refinement mutant rejection"
       (let ((lines (build-std-telemetry-prometheus-metrics)))

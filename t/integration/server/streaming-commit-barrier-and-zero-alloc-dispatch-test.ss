@@ -22,7 +22,7 @@
         :tao3k/kontinuum/server/epistemic-plane/serving-regime-mop
         :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop
         :tao3k/kontinuum/server/epistemic-plane/symbolic-fastweight-store
-        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-bridge
         :tao3k/kontinuum/server/scheduler-plane/live-substrate-wave-actuator
         :tao3k/kontinuum/server/actor-protocol/bitplane-fastweight-actor
         :tao3k/kontinuum/server/actor-protocol/live-serving-convergence-actor
@@ -306,7 +306,7 @@
         (unwind-protect
           (begin
             (check (fx>= (live-convergence-lane-b-shard-count sup) 1) => #t)
-            (post-bandwidth-install-short-circuit!
+            (epistemic-install-short-circuit!
               br (epistemic-string-hash-unboxed "direct-l0-prompt") 0 1 (lambda (_c) "DIRECT_L0_OK") 11 11)
             (let-values (((dec-if dec-raw) (make-bilinear-kbp-progressive-decoder-iface w-msb w-lsb xvec 4 4 vocab 2560 2048))
                          ((em-if _em-raw) (make-sync-buffer-span-emitter-iface)))
@@ -323,7 +323,7 @@
                   (check (live-convergence-turn-receipt-refinement-ok? rcpt) => #t)
                   (check (live-convergence-turn-receipt-lease-conserved? rcpt) => #t))))
             ;; Feed 2 isomorphic clean completions through NCPU-sharded Lane-B, then 1 stale observation!
-            (let-values (((wep pep rep) (post-bandwidth-bridge-epochs br)))
+            (let-values (((wep pep rep) (epistemic-bridge-epochs br)))
               (check (live-convergence-observe-completion-async!
                        sup 'coding-edit "format file_a in repo" "FMT(file_a)" 2 wep pep rep) => #t)
               (check (live-convergence-observe-completion-async!

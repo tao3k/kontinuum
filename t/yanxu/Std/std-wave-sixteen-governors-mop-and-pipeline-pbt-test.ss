@@ -17,7 +17,7 @@
 ;;;      and `ProtocolBundleRegistry.` idempotent `.defmethod-bundle` activation.
 ;;;   4. `Std.Telemetry` 128B-isolated `still-telemetry-sink` + `telemetry-collect`
 ;;;      / `telemetry-prometheus-lines` integration.
-;;;   5. `Std.Pipelines` `PostBandwidthLiveServingPipeline.` SRFI-226 short-circuit
+;;;   5. `Std.Pipelines` `EpistemicLiveServingPipeline.` SRFI-226 short-circuit
 ;;;      escape (`0 B` DRAM), fail-closed guard blocking, and `ColdNoveltyServingRegime.`
 ;;;      zero-probe bypass.
 
@@ -42,8 +42,8 @@
         :tao3k/kontinuum/std/algorithms/features/coherent-serving-lease-governor/objects
         :tao3k/kontinuum/std/algorithms/features/decision-head-uma-lease-governor/types
         :tao3k/kontinuum/std/algorithms/features/decision-head-uma-lease-governor/objects
-        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
-        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-pipeline)
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-bridge
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-pipeline)
 
 (export wave-sixteen-governor-convergence-pbt-test
         wave-sixteen-live-pipeline-and-mop-test)
@@ -174,9 +174,9 @@
       (check (cdr (assq 'strategy (engine-specialize DecisionHeadUmaLeaseEngine. RecurrentBarrierServingRegime.)))
              => 'watermark-and-aba-fenced-gdn-anchor-reuse)
       ;; Idempotent bundle activation via `ProtocolBundleRegistry.`
-      (activate-post-bandwidth-live-governors-bundle!)
-      (check (activate-post-bandwidth-live-governors-bundle!) => #f)
-      (check (contract-bundle-activated? 'post-bandwidth-live-governors-tags) => #t)
+      (activate-epistemic-live-governors-bundle!)
+      (check (activate-epistemic-live-governors-bundle!) => #f)
+      (check (contract-bundle-activated? 'epistemic-live-governors-tags) => #t)
       (check (and (memq 'dual-mask-dirty-fence (engine-extension-tags CoherentServingLeaseEngine.)) #t) => #t)
       (check (and (memq 'watermark-aba-anchor (engine-extension-tags DecisionHeadUmaLeaseEngine.)) #t) => #t))
 
@@ -187,20 +187,20 @@
       (check (live-config-semantic-cone-affected? '(enable-thinking?)) => #t)
       (check (live-config-semantic-cone-affected? '(proj-mode)) => #t))
 
-    (test-case "PostBandwidthLiveServingPipeline. SRFI-226 short-circuit, guard block, cold-novelty bypass & Std.Telemetry"
-      (let* ((br (post-bandwidth-live-bridge-create))
+    (test-case "EpistemicLiveServingPipeline. SRFI-226 short-circuit, guard block, cold-novelty bypass & Std.Telemetry"
+      (let* ((br (epistemic-live-bridge-create))
              (ul (uma-lease-create))
              (ph 161601)
              (ch 161602))
-        (post-bandwidth-boot-serving-plane! br)
-        (post-bandwidth-install-short-circuit!
+        (epistemic-boot-serving-plane! br)
+        (epistemic-install-short-circuit!
           br ph ch #b0010 (lambda (_ctx) "W16_ZERO_DRAM_OK") 1601 1601)
         ;; 1. Uniform `StillSlabIface` + `:std/iter` audit across all 3 live slabs
         (let ((audit (live-bridge-still-slabs-audit br ul)))
           (check (length audit) => 3)
           (check (andmap (lambda (e) (cdr (assq 'cacheline-aligned? e))) audit) => #t))
         ;; 2. Clean PostBandwidthServingRegime -> SRFI-226 L0 short-circuit (`0 B` DRAM!)
-        (let* ((out (run-post-bandwidth-live-pipeline!
+        (let* ((out (run-epistemic-live-pipeline!
                       (list (cons 'bridge br)
                             (cons 'uma-lease ul)
                             (cons 'prompt-hash ph)
@@ -221,7 +221,7 @@
           (check (cdr (assq 'answer val)) => "W16_ZERO_DRAM_OK")
           (check (cdr (assq 'dram-bytes val)) => 0))
         ;; 3. Dirty-cone context -> CLOS `contract-and` guard rejects BEFORE short-circuit!
-        (let ((out (run-post-bandwidth-live-pipeline!
+        (let ((out (run-epistemic-live-pipeline!
                      (list (cons 'bridge br)
                            (cons 'uma-lease ul)
                            (cons 'prompt-hash ph)
@@ -238,7 +238,7 @@
           (check (pipeline-outcome-terminal-stage out) => 'live-config-coherency-guard)
           (check (pipeline-outcome-visited-stages out) => '(live-config-coherency-guard)))
         ;; 4. ColdNoveltyServingRegime -> 2-arg `stage-dispatch` zero-probe bypass!
-        (let ((out (run-post-bandwidth-live-pipeline!
+        (let ((out (run-epistemic-live-pipeline!
                      (list (cons 'bridge br)
                            (cons 'uma-lease ul)
                            (cons 'prompt-hash ph)
@@ -257,8 +257,8 @@
           (check (cdr (assq 'short-circuit-status (pipeline-outcome-value out))) => 'cold-novelty-bypass)
           (check (cdr (assq 'uma-anchor-safe? (pipeline-outcome-value out))) => #t))
         ;; 5. `Std.Telemetry` collector records runs + short-circuit hits cleanly
-        (let ((t-rows (telemetry-collect PostBandwidthLiveTelemetryCollector.))
-              (prom   (telemetry-prometheus-lines PostBandwidthLiveTelemetryCollector.)))
+        (let ((t-rows (telemetry-collect EpistemicLiveTelemetryCollector.))
+              (prom   (telemetry-prometheus-lines EpistemicLiveTelemetryCollector.)))
           (check (pair? t-rows) => #t)
           (check (pair? prom) => #t)
           (let-values (((c0 _s0 _mx0 _l0)

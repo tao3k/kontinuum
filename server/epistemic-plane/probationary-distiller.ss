@@ -17,7 +17,7 @@
 ;;;      under the Single Coherent Invalidation Fence (Defect M9).
 ;;;   2. **Live `Runtime.config` POO Hot-Reload Bridge (Zero-Restart)**:
 ;;;      Translates active `ServingConfigDomain.` POO prototypes (and rollbacks)
-;;;      into live `PostBandwidthLiveBridge` control knobs (`thermal-cap-mw`,
+;;;      into live `EpistemicLiveBridge` control knobs (`thermal-cap-mw`,
 ;;;      `short-circuit-enabled?`, `slice-us`, `k-threshold`) with O(1) gen checks.
 
 (import :std/sync/atomic
@@ -296,7 +296,7 @@
     (stale-rejects         . ,(atomic-fxbox-ref d.stale-rejects (memory-order acquire)))))
 
 ;; Pure declarative translation from a `Profiles.Config` `ServingConfigDomain.` POO
-;; prototype into live `PostBandwidthLiveBridge` control parameters (`0` FFI):
+;; prototype into live `EpistemicLiveBridge` control parameters (`0` FFI):
 ;;   - `bandwidth-cap-pct` in `[10, 100]` -> `thermal-cap-mw` in `[8200, 28000]` mW
 ;;   - `fact-projection-mode == 'disabled` -> disables L0 short-circuit live (`#f`)
 ;;   - `slice-us` in `[100, 1500]` -> live VSync frame slice target

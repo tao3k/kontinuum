@@ -22,9 +22,9 @@
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/std/algorithms/epistemic-decision-collapse
-        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
-        (only-in :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-bridge-state
-                 %pb-notify-fact-observers!)
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-bridge
+        (only-in :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge-state
+                 %epistemic-notify-fact-observers!)
         :tao3k/kontinuum/reasoning/temporal-causality/causal-ir-kernel
         :tao3k/kontinuum/reasoning/temporal-causality/causal-dag-planner
         :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank
@@ -195,7 +195,7 @@
                     ((fx= m 2) (void))))))
             ;; Fault inside callback must still release `mu`.
             (atomic-fxbox-set! mode 1 (memory-order release))
-            (with-catch void (lambda () (%pb-notify-fact-observers! 'policy-bump 0 "hpsc-fault" 1 #f)))
+            (with-catch void (lambda () (%epistemic-notify-fact-observers! 'policy-bump 0 "hpsc-fault" 1 #f)))
             ;; Re-acquiring `mu` directly proves zero lock leak on exception!
             (let ((reacquired? (with-owned-mutex-wait mu #t)))
               (check reacquired? => #t))
@@ -210,7 +210,7 @@
                      => 'reacquired-after-escape))
             ;; Normal observer dispatch succeeds cleanly afterwards.
             (atomic-fxbox-set! mode 2 (memory-order release))
-            (%pb-notify-fact-observers! 'policy-bump 0 "hpsc-ok" 2 #f)
+            (%epistemic-notify-fact-observers! 'policy-bump 0 "hpsc-ok" 2 #f)
             (check (fx>= (atomic-fxbox-ref hits (memory-order acquire)) 1) => #t))
           (decision-collapse-detach-bridge-observer! obs-id))))
 

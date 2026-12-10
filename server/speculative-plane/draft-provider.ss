@@ -27,7 +27,7 @@
         :tao3k/kontinuum/runtime/decode/speculative-draft-engine
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/server/scheduler-plane/serve-types
-        :tao3k/kontinuum/server/scheduler-plane/post-bandwidth-live-bridge
+        :tao3k/kontinuum/server/scheduler-plane/epistemic-live-bridge
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
         :tao3k/kontinuum/server/speculative-plane/spec-tree-actors)
 
@@ -206,7 +206,7 @@
                                              (br #f))
   (let* ((mw (fxmax 1 (fxmin 8 max-w)))
          (mb (fxmax 1 (fxmin 4 max-b)))
-         (bridge (if (post-bandwidth-live-bridge? br) br (default-post-bandwidth-live-bridge))))
+         (bridge (if (epistemic-live-bridge? br) br (default-epistemic-live-bridge))))
     (if (fx<= hlen 1)
       (values 0 0)
       (spec-draft-with-scratch-slot *default-spec-draft-coordinator*
@@ -217,7 +217,7 @@
           (dynamic-wind
             void
             (lambda ()
-              (set! m8-ep (post-bandwidth-spec-branch-fork! bridge mb))
+              (set! m8-ep (epistemic-spec-branch-fork! bridge mb))
               (spec-draft-record-metric! *default-spec-draft-coordinator* 'lineage-scratch-waves 1)
               (when (fx>= m8-ep 0)
                 (spec-draft-record-metric! *default-spec-draft-coordinator* 'isolation-branch-waves 1))
@@ -236,7 +236,7 @@
                   (blp (fx+ b 1)))))
             (lambda ()
               (when (fx>= m8-ep 0)
-                (post-bandwidth-spec-branch-finish! bridge m8-ep mb (fx> added 0) (fxmax 1 nb)))
+                (epistemic-spec-branch-finish! bridge m8-ep mb (fx> added 0) (fxmax 1 nb)))
               (void)))
           (values (if (fx> added 0) nb 0) added)))))))
 
