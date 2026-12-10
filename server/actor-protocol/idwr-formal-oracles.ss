@@ -20,7 +20,8 @@
 ;;;   4. Live Loopback TCP Binary `fast-rpc` `OP_IDWR_DECIDE` Transport Bridge
 ;;;      (`spawn-idwr-tcp-bridge!`, `idwr-tcp-send-frame`, `stop-idwr-tcp-bridge!`).
 
-(import :tao3k/kontinuum/server/actor-protocol/fast-rpc-wire
+(import :std/sync/atomic
+        :tao3k/kontinuum/server/actor-protocol/fast-rpc-wire
         :tao3k/kontinuum/server/actor-protocol/fast-rpc-encode
         :tao3k/kontinuum/server/actor-protocol/fast-rpc-decode
         :tao3k/kontinuum/server/actor-protocol/idwr-inline-router
@@ -65,14 +66,10 @@
 
 (def +idwr-tcp-max-frame-bytes+ 1048576)
 
-(def %oracle-tmp-mu (make-mutex 'kont-oracle-tmp-seq))
-(def %oracle-tmp-seq 0)
+(def %oracle-tmp-seq (make-atomic-fxbox 0))
 
 (def (%next-oracle-tmp-path (prefix : :string) (ci : :fixnum) (ext : :string)) => :string
-  (mutex-lock! %oracle-tmp-mu)
-  (let ((n (fx+ %oracle-tmp-seq 1)))
-    (set! %oracle-tmp-seq n)
-    (mutex-unlock! %oracle-tmp-mu)
+  (let ((n (fx+ 1 (atomic-fxbox+/fetch! %oracle-tmp-seq 1 (memory-order acquire-release)))))
     (string-append prefix "_" (number->string (##os-getpid)) "_"
                    (number->string n) "_" (number->string ci) ext)))
 

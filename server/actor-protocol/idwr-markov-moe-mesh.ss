@@ -13,6 +13,7 @@
 ;;;     LFU-Aging L1 pool before real Metal 3 AMX GPU waves execute on `bytesNoCopy` slots.
 
 (import (only-in :clan/poo/object .def .o .@ .call)
+        :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-u8vector)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/scheme-gguf-index
@@ -166,8 +167,7 @@
          (cons (car kv) (hash->list (cdr kv))))
        (hash->list outer)))
 
-(def %mj-tmp-mu (make-mutex 'kont-markov-journal-tmp))
-(def %mj-tmp-seq 0)
+(def %mj-tmp-seq (make-atomic-fxbox 0))
 
 (def (markov-predictor-save-journal! pred domain-tag path)
   (let* ((payload `((version     . 1)
@@ -177,11 +177,7 @@
                     (transitions . ,(%table-of-tables->alist (.@ pred trans-tables)))))
          (seal (%fnv64-string (%sexp->string payload)))
          (doc `(markov-journal (seal . ,seal) (payload . ,payload)))
-         (seq (begin (mutex-lock! %mj-tmp-mu)
-                     (let ((n (+ %mj-tmp-seq 1)))
-                       (set! %mj-tmp-seq n)
-                       (mutex-unlock! %mj-tmp-mu)
-                       n)))
+         (seq (fx+ 1 (atomic-fxbox+/fetch! %mj-tmp-seq 1 (memory-order acquire-release))))
          (tmp (string-append path ".mj." (number->string (##os-getpid)) "." (number->string seq) ".tmp"))
          (ok? #f))
     (try

@@ -14,6 +14,7 @@
         :std/sync/atomic
         :std/sync/completion
         :std/sync/concurrent
+        :std/sync/mutex-guard
         :std/sync/threads
         :std/ensemble/network
         :tao3k/kontinuum/std/algorithms/epistemic-fabric-governor
@@ -66,14 +67,6 @@
 (def +tx-coalesce-max-bytes+  262144)  ;; 256 KiB coalesced TLS write burst cap
 (def +tx-scratch-cap-bytes+   524288)  ;; 512 KiB actor-private reusable TX scratch
 
-(defrules %with-tx-mu ()
-  ((_ mu body ...)
-   (let ((__mu mu))
-     (mutex-lock! __mu)
-     (unwind-protect
-       (begin body ...)
-       (mutex-unlock! __mu)))))
-
 (defstruct peer-channel
   ((peer-did      : :string)
    (stream        : Stream)
@@ -109,8 +102,8 @@
   (not (fx= (atomic-fxbox-ref c.closed-b (memory-order acquire)) 0)))
 
 (def (signal-channel-tx! (c : peer-channel)) => :void
-  (%with-tx-mu c.tx-mu
-    (condition-variable-broadcast! c.tx-cv))
+  (with-owned-mutex-wait c.tx-mu
+    (%cv-broadcast! c.tx-cv))
   (void))
 
 ;; Drains queued TX items atomically and returns count recycled.
@@ -143,49 +136,48 @@
 
 (def (spawn-channel-tx-actor! (counters : :vector) (c : peer-channel)
                               on-ctrl-error! (data-lane? : :boolean := #f)) => :void
-  (spawn/name (list (if data-lane? 'kont-kv-tx 'kont-wire-tx) c.peer-did)
-    (lambda ()
-      (let ((tx-scratch (make-u8vector +tx-scratch-cap-bytes+)))
-        (dynamic-wind void
-          (lambda ()
-            (with-catch
-              (lambda (_e)
-                (if data-lane?
-                  (begin
-                    (atomic-fxbox-set! c.abort-b 1 (memory-order sequentially-consistent))
-                    (atomic-fxbox-set! c.closed-b 1 (memory-order sequentially-consistent))
-                    (signal-channel-tx! c))
-                  (on-ctrl-error! c))
-                (with-catch void (lambda () (Stream-close c.stream))))
+  (let ((tname (list (if data-lane? 'kont-kv-tx 'kont-wire-tx) c.peer-did)))
+    (thread-start!
+      (make-thread
+        (lambda ()
+          (let ((tx-scratch (make-u8vector +tx-scratch-cap-bytes+)))
+            (dynamic-wind void
               (lambda ()
-                (let loop ()
-                  (when (fx= (atomic-fxbox-ref c.abort-b (memory-order acquire)) 0)
-                    (let-values (((ok0? p0) (lf-queue-try-dequeue! c.tx-q)))
-                      (if ok0?
-                        (let drain ((acc (list p0)) (cnt 1) (tot (tx-item-framed-bytes p0)))
-                          (if (or (fx>= cnt +tx-coalesce-max-frames+) (fx>= tot +tx-coalesce-max-bytes+))
-                            (begin (%flush-tx-batch! counters c tx-scratch acc cnt tot) (loop))
-                            (let-values (((okn? pn) (lf-queue-try-dequeue! c.tx-q)))
-                              (if okn?
-                                (drain (cons pn acc) (fx+ cnt 1) (fx+ tot (tx-item-framed-bytes pn)))
-                                (begin (%flush-tx-batch! counters c tx-scratch acc cnt tot) (loop))))))
-                        (when (fx= (atomic-fxbox-ref c.closed-b (memory-order sequentially-consistent)) 0)
-                          (mutex-lock! c.tx-mu)
-                          (let ((unlocked? #f))
-                            (unwind-protect
-                              (begin
+                (with-catch
+                  (lambda (_e)
+                    (if data-lane?
+                      (begin
+                        (atomic-fxbox-set! c.abort-b 1 (memory-order sequentially-consistent))
+                        (atomic-fxbox-set! c.closed-b 1 (memory-order sequentially-consistent))
+                        (signal-channel-tx! c))
+                      (on-ctrl-error! c))
+                    (with-catch void (lambda () (Stream-close c.stream))))
+                  (lambda ()
+                    (let loop ()
+                      (when (fx= (atomic-fxbox-ref c.abort-b (memory-order acquire)) 0)
+                        (let-values (((ok0? p0) (lf-queue-try-dequeue! c.tx-q)))
+                          (if ok0?
+                            (let drain ((acc (list p0)) (cnt 1) (tot (tx-item-framed-bytes p0)))
+                              (if (or (fx>= cnt +tx-coalesce-max-frames+) (fx>= tot +tx-coalesce-max-bytes+))
+                                (begin (%flush-tx-batch! counters c tx-scratch acc cnt tot) (loop))
+                                (let-values (((okn? pn) (lf-queue-try-dequeue! c.tx-q)))
+                                  (if okn?
+                                    (drain (cons pn acc) (fx+ cnt 1) (fx+ tot (tx-item-framed-bytes pn)))
+                                    (begin (%flush-tx-batch! counters c tx-scratch acc cnt tot) (loop))))))
+                            (when (fx= (atomic-fxbox-ref c.closed-b (memory-order sequentially-consistent)) 0)
+                              (with-owned-mutex-wait c.tx-mu
                                 (atomic-fxbox-set! c.tx-sleeping 1 (memory-order sequentially-consistent))
-                                (if (and (lf-queue-empty? c.tx-q)
-                                         (fx= (atomic-fxbox-ref c.closed-b (memory-order sequentially-consistent)) 0)
-                                         (fx= (atomic-fxbox-ref c.abort-b (memory-order sequentially-consistent)) 0))
-                                  (begin (set! unlocked? #t) (mutex-unlock! c.tx-mu c.tx-cv))
-                                  (begin (set! unlocked? #t) (mutex-unlock! c.tx-mu))))
-                              (unless unlocked? (mutex-unlock! c.tx-mu))))
-                          (atomic-fxbox-set! c.tx-sleeping 0 (memory-order sequentially-consistent))
-                          (loop)))))))))
-          (lambda ()
-            (drain-and-recycle-tx-q! c)
-            (completion-try-post! c.tx-done #t))))))
+                                (when (and (lf-queue-empty? c.tx-q)
+                                           (fx= (atomic-fxbox-ref c.closed-b (memory-order sequentially-consistent)) 0)
+                                           (fx= (atomic-fxbox-ref c.abort-b (memory-order sequentially-consistent)) 0))
+                                  (%cv-wait-relock! c.tx-mu c.tx-cv)))
+                              (atomic-fxbox-set! c.tx-sleeping 0 (memory-order sequentially-consistent))
+                              (loop)))))))))
+              (lambda ()
+                (drain-and-recycle-tx-q! c)
+                (completion-try-post! c.tx-done #t)))))
+        tname
+        (make-detached-thread-group tname))))
   (void))
 
 ;; Atomic inflight reservation + post-enqueue closed recheck eliminates the
@@ -207,15 +199,15 @@
           (if (fx= (atomic-fxbox-ref c.tx-sleeping (memory-order sequentially-consistent)) 1)
             (begin
               (atomic-fxbox-fetch-add! (vector-ref counters 5) 1 (memory-order relaxed))
-              (%with-tx-mu c.tx-mu
-                (condition-variable-signal! c.tx-cv)))
+              (with-owned-mutex-wait c.tx-mu
+                (%cv-signal! c.tx-cv)))
             (atomic-fxbox-fetch-add! (vector-ref counters 6) 1 (memory-order relaxed)))
           (void))))
     (let ((prev (atomic-fxbox-fetch-add! c.tx-inflight -1 (memory-order acquire-release))))
       (when (and (fx= prev 1)
                  (fx= (atomic-fxbox-ref c.closed-b (memory-order acquire)) 1))
-        (%with-tx-mu c.tx-mu
-          (condition-variable-broadcast! c.tx-cv))))))
+        (with-owned-mutex-wait c.tx-mu
+          (%cv-broadcast! c.tx-cv))))))
 
 ;; Authenticated compact 284-byte graft TX enqueue coupled to optional `efg-store`.
 (def (enqueue-epistemic-graft-capsule! (counters : :vector) (c : peer-channel)
@@ -244,19 +236,11 @@
   (let ((first? (fx= (atomic-fxbox-swap! c.closed-b 1 (memory-order sequentially-consistent)) 0)))
     (signal-channel-tx! c)
     (when first?
-      (mutex-lock! c.tx-mu)
-      (let ((unlocked? #f))
-        (unwind-protect
-          (let wait-inflight ()
-            (if (fx> (atomic-fxbox-ref c.tx-inflight (memory-order acquire)) 0)
-              (begin
-                (set! unlocked? #t)
-                (mutex-unlock! c.tx-mu c.tx-cv)
-                (mutex-lock! c.tx-mu)
-                (set! unlocked? #f)
-                (wait-inflight))
-              (begin (set! unlocked? #t) (mutex-unlock! c.tx-mu))))
-          (unless unlocked? (mutex-unlock! c.tx-mu))))
+      (with-owned-mutex-wait c.tx-mu
+        (let wait-inflight ()
+          (when (fx> (atomic-fxbox-ref c.tx-inflight (memory-order acquire)) 0)
+            (%cv-wait-relock! c.tx-mu c.tx-cv)
+            (wait-inflight))))
       (unless abort? (with-catch void (lambda () (completion-wait! c.tx-done))))
       (with-catch void (lambda () (Writer-close c.writer)))
       (when abort? (with-catch void (lambda () (Connection-close (Stream-connection c.stream)))))

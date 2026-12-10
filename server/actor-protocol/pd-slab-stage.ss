@@ -107,7 +107,7 @@
          (cur (concurrent-table-ref %pd-slab-stage-ct k #f)))
     (if (%pd-slab-entry? cur)
       (:- cur %pd-slab-entry)
-      (:- (do-with-lock %pd-slab-index-mu
+      (:- (with-owned-mutex-wait %pd-slab-index-mu
             (let ((cur2 (concurrent-table-ref %pd-slab-stage-ct k #f)))
               (if (%pd-slab-entry? cur2)
                 (:- cur2 %pd-slab-entry)
@@ -121,7 +121,7 @@
           %pd-slab-entry))))
 
 (def (%drop-slab-entry-index! (k : :string) (e : %pd-slab-entry)) => :void
-  (do-with-lock %pd-slab-index-mu
+  (with-owned-mutex-wait %pd-slab-index-mu
     (when (eq? (hash-get %pd-slab-keys k) e)
       (hash-remove! %pd-slab-keys k)
       (concurrent-table-delete! %pd-slab-stage-ct k)))
@@ -138,7 +138,7 @@
   (let ((entry (%get-or-create-slab-entry! stage-id stream-id peer-did)))
     (using (e entry :- %pd-slab-entry)
       (let ((kept?
-             (:- (do-with-lock e.mu
+             (:- (with-owned-mutex-wait e.mu
                    (if e.closed?
                      #f
                      (begin
@@ -154,7 +154,7 @@
                        (when shm?
                          (atomic-fxbox-fetch-add! *pd-slab-shm-staged* 1 (memory-order relaxed)))
                        (when (and (fx> e.expected 0) (fx>= e.count e.expected))
-                         (condition-variable-broadcast! e.cv))
+                         (%cv-broadcast! e.cv))
                        #t)))
                  :boolean)))
         (unless kept? (%release-one-staged! stage-id payload))
@@ -172,7 +172,7 @@
     (set! e.count 0)
     (set! e.bytes 0)
     (set! e.closed? #t)
-    (condition-variable-broadcast! e.cv)
+    (%cv-broadcast! e.cv)
     (values sl cnt bts)))
 
 (def (pd-slab-stage-try-take-ready! (stage-id : :string) (stream-id : :fixnum) (expected : :fixnum))
@@ -181,7 +181,7 @@
       (values #f '() 0 0)
       (using (e cur :- %pd-slab-entry)
         (let-values (((ok? sl cnt bts)
-                      (do-with-lock e.mu
+                      (with-owned-mutex-wait e.mu
                         (if (or e.closed? (fx>= e.count expected))
                           (let-values (((s0 c0 b0) (%steal-slab-entry-locked! e)))
                             (values #t s0 c0 b0))
@@ -202,8 +202,7 @@
           (deadline (+ (%stage-now-s) (exact->inexact timeout-s))))
       (using (e entry :- %pd-slab-entry)
         (let-values (((sl cnt bts)
-                      (begin
-                        (mutex-lock! e.mu)
+                      (with-owned-mutex-wait e.mu
                         (when (and (fx= (string-length e.peer-did) 0) (fx> (string-length peer-did) 0))
                           (set! e.peer-did peer-did))
                         (set! e.expected expected)
@@ -211,12 +210,9 @@
                           (when (and (not e.closed?) (fx< e.count expected))
                             (let ((rem (- deadline (%stage-now-s))))
                               (when (> rem 0.0)
-                                (mutex-unlock! e.mu e.cv rem)
-                                (mutex-lock! e.mu)
+                                (%cv-wait-relock! e.mu e.cv rem)
                                 (lp)))))
-                        (let-values (((s0 c0 b0) (%steal-slab-entry-locked! e)))
-                          (mutex-unlock! e.mu)
-                          (values s0 c0 b0)))))
+                        (%steal-slab-entry-locked! e))))
           (when (fx> cnt 0)
             (atomic-fxbox-fetch-add! *pd-slab-live-count* (fx- 0 cnt) (memory-order relaxed))
             (atomic-fxbox-fetch-add! *pd-slab-live-bytes* (fx- 0 bts) (memory-order relaxed)))
@@ -225,7 +221,7 @@
 
 (def (%purge-slab-entries! pred) => :fixnum
   (let ((victims
-         (do-with-lock %pd-slab-index-mu
+         (with-owned-mutex-wait %pd-slab-index-mu
            (let ((acc '()))
              (hash-for-each
                (lambda (k v)
@@ -243,7 +239,7 @@
     (for-each
       (lambda (kv)
         (using (e (cdr kv) :- %pd-slab-entry)
-          (let-values (((sl cnt bts) (do-with-lock e.mu (%steal-slab-entry-locked! e))))
+          (let-values (((sl cnt bts) (with-owned-mutex-wait e.mu (%steal-slab-entry-locked! e))))
             (when (pair? sl) (pd-slab-stage-release-slabs! e.stage-id sl))
             (set! tot-c (fx+ tot-c cnt))
             (set! tot-b (fx+ tot-b bts)))))

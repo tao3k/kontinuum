@@ -9,7 +9,8 @@
 ;;;   of thick C orchestration (`idwr_emmu_*.c`, `idwr_openjev_session.c`,
 ;;;   `idwr_openjev_wave.c`) natively on the Gerbil/Gambit Scheme foundation!
 
-(import :std/crypto/digest)
+(import :std/crypto/digest
+        :std/sync/atomic)
 
 (export idwr-emmu-rt-open
         idwr-emmu-rt-close!
@@ -282,16 +283,10 @@
       (idwr-emmu-scope-publish! win (u8vector (u32vector-ref om 0)) q-tokens child-ghost segment-role: 2)
       (values win op om st))))
 
-(def %emmu-scope-atomic-seq-mu (make-mutex 'emmu-scope-atomic-write-seq))
-(def %emmu-scope-atomic-seq 0)
+(def %emmu-scope-atomic-seq (make-atomic-fxbox 0))
 
 (def (%emmu-scope-write-atomic! (cart-path : :string) form) => :void
-  (let* ((seq (begin
-                (mutex-lock! %emmu-scope-atomic-seq-mu)
-                (try
-                  (set! %emmu-scope-atomic-seq (fx+ %emmu-scope-atomic-seq 1))
-                  %emmu-scope-atomic-seq
-                  (finally (mutex-unlock! %emmu-scope-atomic-seq-mu)))))
+  (let* ((seq (fx+ 1 (atomic-fxbox+/fetch! %emmu-scope-atomic-seq 1 (memory-order acquire-release))))
          (tmp (string-append cart-path ".escope." (number->string (##os-getpid)) "."
                              (number->string seq) ".tmp"))
          (renamed? #f))

@@ -17,6 +17,7 @@
 ;;;      `:gerbil-ascent` CDCL conflict learning, and remote TCP `fast-rpc` evaluation.
 
 (import (only-in :clan/poo/object .@ .call)
+        :std/sync/atomic
         :tao3k/kontinuum/server/actor-protocol/idwr-inline-router
         :tao3k/kontinuum/server/actor-protocol/idwr-ascent-mesh
         :tao3k/kontinuum/server/actor-protocol/idwr-triplane-tx)
@@ -63,14 +64,10 @@
       (substring norm 0 (fx- n 1))
       norm)))
 
-(def %sp-tmp-seq-mu (make-mutex 'kont-sp-tmp-seq))
-(def %sp-tmp-seq 0)
+(def %sp-tmp-seq (make-atomic-fxbox 0))
 
 (def (%next-sp-tmp-suffix) => :string
-  (mutex-lock! %sp-tmp-seq-mu)
-  (let ((n (fx+ %sp-tmp-seq 1)))
-    (set! %sp-tmp-seq n)
-    (mutex-unlock! %sp-tmp-seq-mu)
+  (let ((n (fx+ 1 (atomic-fxbox+/fetch! %sp-tmp-seq 1 (memory-order acquire-release)))))
     (string-append ".sp." (number->string (##os-getpid)) "." (number->string n) ".tmp")))
 
 (def (%sp-read-file (path : :string))

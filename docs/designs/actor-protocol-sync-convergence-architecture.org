@@ -1,0 +1,86 @@
+#+TITLE: Actor-Protocol Plane Zero-Raw-Mutex Convergence Architecture
+#+AUTHOR: tao3k team and Contributors
+#+OPTIONS: toc:t num:t
+
+* Metadata
+- Namespace: server/actor-protocol
+- Feature: actor-protocol-sync-convergence
+- SysML v2 Contract: [[file:../../dev/sysml/compiler/structural-context/actor-protocol-sync-convergence.sysml][actor-protocol-sync-convergence.sysml]] (`REQ-APSC-1..6`)
+- Lean 4 Unbounded Proof (`tao3k/lean-poo`): [[file:../../dev/proofs/lean/ActorProtocolSyncConvergenceSafety.lean][ActorProtocolSyncConvergenceSafety.lean]]
+- Quint Bounded Multi-Actor Interleavings: [[file:../../dev/proofs/quint/actor_protocol_sync_convergence_spec.qnt][actor_protocol_sync_convergence_spec.qnt]]
+- Fast Zero-GPU PBT & Benchmark Suite: [[file:../../t/yanxu/Server/actor-protocol-sync-convergence-pbt-test.ss][actor-protocol-sync-convergence-pbt-test.ss]]
+
+* 1. Problem Statement & Real Defects Exposed Across `server/actor-protocol/`
+
+After achieving strictly zero raw `mutex-lock!` and `mutex-unlock!` across the entire
+foundational stack (`kernel/`, `models/`, `profiles/`, `runtime/`, `sdk/`, `std/`),
+`server/actor-protocol/` remained the most concurrency-sensitive plane with `61` raw
+mutex operations across `11` modules and six concrete correctness/liveness hazards:
+
+1. *Hand-Rolled Reply Cell, Unguarded Queue Lock & Nursery-Killable Persistent Actor (`idwr-mesh-actor.ss`)*:
+   `%make-reply-cell` allocated a raw mutex + condition-variable + 5-slot vector per RPC call;
+   `pop-next-item!`, `drain-compatible-decides!`, and `idwr-mesh-actor-call` used raw
+   `mutex-lock!`/`mutex-unlock!` without unwind protection; `start-idwr-mesh-actor!` spawned
+   the persistent Actor inside the caller's thread group (vulnerable to termination when an
+   enclosing `with-nursery` exits); and `%clang-tmp-mu` mutex-serialized temp-file nonces.
+2. *Unsynchronized Bare-`set!` Double-Checked Locking & Locked CDCL Reads (`idwr-ascent-mesh.ss`)*:
+   `%get-dred-memtree-program`, `%get-cdcl-prune-program`, and `%get-tx-dag-conflict-program`
+   performed unsynchronized bare-`set!` DCL reads/writes across True-SMP cores, while
+   `cdcl-store-conflicts` and `cdcl-store-count` acquired a raw mutex inside continuation-unsafe
+   `dynamic-wind` and copied the list on every read.
+3. *Custom Wrapper & Raw Dekker/Inflight-Drain Waits (`ensemble-peer-tx.ss`)*:
+   A local `%with-tx-mu` macro and manual raw `mutex-lock!`/`mutex-unlock!` wait loops duplicated
+   owned-mutex condvar semantics already provided natively by `:std/sync/mutex-guard`.
+4. *Continuation-Escape Deadlock on Drained Scheduler Jobs (`semantic-repair-actor.ss`)*:
+   Three scheduler wakeup sites used raw `mutex-lock!`/`mutex-unlock!`, and
+   `drain-scheduler-exclusive!` / `drain-scheduler-wave-quantum-one!` wrapped job thunks only in
+   `with-catch` — if a thunk escaped via `call/cc` or a delimited prompt abort without raising an
+   exception, its `:std/sync/completion` remained unresolved forever.
+5. *Unguarded Timed Condvar Wait Leak (`pd-slab-stage.ss`)*:
+   `pd-slab-stage-take!` held `e.mu` across a manual `mutex-unlock! e.mu e.cv rem` / `mutex-lock!`
+   loop with zero unwind protection, risking permanent lock abandonment on async interrupt or
+   escape.
+6. *Six Raw-Mutex Temp-File Nonce Counters*:
+   `idwr-actor-amb.ss`, `idwr-nested-triplane.ss`, `idwr-formal-oracles.ss`,
+   `idwr-scheme-emmu-scope.ss`, `idwr-triplane-tx.ss`, and `idwr-markov-moe-mesh.ss` each held a
+   global mutex solely to increment a monotonic fixnum sequence counter.
+
+* 2. Post-Bandwidth Native Gerbil-SMP Convergence Architecture
+
+All `11` modules converge directly onto Gerbil-SMP native `:std/sync/{atomic,completion,mutex-guard,threads}`
+with zero custom SMP wrapper layer:
+
+- *Tier 1 — Wait-Free Atomic Publication & Counters (`:std/sync/atomic`)*:
+  - `idwr-ascent-mesh.ss`: `atomic-box` (`acquire`/`release`) for all three lazy DCL Ascent
+    Datalog programs and for the immutable `cdcl-clause-store` snapshot list, making
+    `cdcl-store-conflicts` and `cdcl-store-count` wait-free `O(1)` zero-allocation reads.
+  - All seven temp-file nonce generators across `server/actor-protocol/`: wait-free
+    `atomic-fxbox+/fetch!` (`acquire-release`) bijective sequence counters.
+- *Tier 2 — Lock-Free One-Shot Completion (`:std/sync/completion`)*:
+  - `idwr-mesh-actor.ss`: replaces `%make-reply-cell` with native `make-completion` /
+    `completion-try-post!` / `completion-try-error!` / `completion-wait!`, plus `unwind-protect`
+    orphan-waiter error drain on worker exit.
+  - `semantic-repair-actor.ss`: wraps drained exclusive and wave thunks with `unwind-protect`
+    fallback `completion-try-post!` so `call/cc` escape always wakes waiting Actors.
+- *Tier 3 — Async-Interrupt- & Escape-Safe Owned Mutex/Condvar Guard (`:std/sync/mutex-guard` + `:std/sync/threads`)*:
+  - `idwr-mesh-actor.ss`, `ensemble-peer-tx.ss`, `idwr-ascent-mesh.ss`,
+    `semantic-repair-actor.ss`, and `pd-slab-stage.ss` converge every mutex/condvar transition onto
+    `with-owned-mutex-wait`, `%cv-wait-relock!`, `%cv-signal!`, and `%cv-broadcast!`, and use
+    `make-detached-thread-group` for session-persistent Actors so caller `with-nursery` exit
+    cannot terminate shared Actor workers.
+
+* 3. Formal Verification Division of Labor (Zero Duplication)
+
+- *Lean 4 on `tao3k/lean-poo` (`ActorProtocolSyncConvergenceSafety.lean`)*:
+  Unbounded universal proofs importing `LeanPoo.Prototype.{SlotSpec,C3,RecordDescription,SharedCellRefinement}`,
+  `LeanPoo.Proof.{Patch,Invalidation}`, and `LeanPoo.Functional.ComponentPublication` (four-tier C3
+  precedence, typed record frames, arbitrary-length hot-slot `Patch.frame` & `Obligation.stable`,
+  unbounded `SharedCellRefinement` single-build DCL refinement, unbounded CDCL `List.Nodup`
+  monotonicity & fail-closed purity, `ComponentPublication.installChecked` permanence, coalescing
+  batch scope/domain homogeneity & count conservation, global `Nat` nonce injectivity, and
+  compositional plane-wide zero-raw-mutex closure).
+- *Quint (`actor_protocol_sync_convergence_spec.qnt`)*:
+  Strictly bounded fine-grained multi-actor concurrent interleavings (caller `with-nursery` exit vs
+  detached persistent mesh Actor, worker fault & stop-drain completion wakeup, repair thunk `call/cc`
+  escape unwind, timed slab-stage condvar escape + peer purge + late-arrival slab conservation, and
+  concurrent DCL/CDCL writer faults vs wait-free `acquire` readers).

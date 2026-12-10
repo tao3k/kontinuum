@@ -23,6 +23,11 @@
 ;;;        feed directly into `AscentCdclCriticEngine.` -> `:gerbil-ascent` CDCL backjumping!
 
 (import (only-in :clan/poo/object .call)
+        :std/error
+        :std/sync/atomic
+        :std/sync/completion
+        :std/sync/mutex-guard
+        :std/sync/threads
         :tao3k/kontinuum/server/actor-protocol/idwr-inline-router
         :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
         :tao3k/kontinuum/server/actor-protocol/idwr-ascent-mesh
@@ -35,36 +40,18 @@
         make-clang-syntax-verifier-engine)
 
 ;;; =========================================================================
-;;; 1. Lightweight True-SMP Promise / Reply Channel & Queue Helpers
+;;; 1. Native Lock-Free One-Shot Completion Reply & Owned-Guard Queue Helpers
 ;;; =========================================================================
 (def (%make-reply-cell)
-  ;; #(mutex condvar ready? ok? value)
-  (vector (make-mutex 'idwr-reply) (make-condition-variable 'idwr-reply-cv) #f #f #f))
+  (make-completion 'idwr-reply))
 
 (def (%reply-deliver! cell ok? val)
-  (let ((mu (vector-ref cell 0))
-        (cv (vector-ref cell 1)))
-    (mutex-lock! mu)
-    (vector-set! cell 3 ok?)
-    (vector-set! cell 4 val)
-    (vector-set! cell 2 #t)
-    (condition-variable-broadcast! cv)
-    (mutex-unlock! mu)))
+  (if ok?
+    (completion-try-post! cell val)
+    (completion-try-error! cell val)))
 
 (def (%reply-await! cell)
-  (let ((mu (vector-ref cell 0))
-        (cv (vector-ref cell 1)))
-    (mutex-lock! mu)
-    (let lp ()
-      (if (vector-ref cell 2)
-        (let ((ok? (vector-ref cell 3))
-              (val (vector-ref cell 4)))
-          (mutex-unlock! mu)
-          (if ok? val (raise val)))
-        (begin
-          (mutex-unlock! mu cv)
-          (mutex-lock! mu)
-          (lp))))))
+  (completion-wait! cell))
 
 (def (%concat-s32-list (vecs : :list)) => :s32vector
   (let* ((tot (let lp ((xs vecs) (acc 0))
@@ -118,18 +105,17 @@
          (t-rejs  (box 0)))
 
     (def (pop-next-item!)
-      (mutex-lock! mu)
-      (let lp ()
-        (let ((q (unbox q-box)))
-          (if (pair? q)
-            (begin
+      (with-owned-mutex-wait mu
+        (let lp ()
+          (let ((q (unbox q-box)))
+            (cond
+             ((pair? q)
               (set-box! q-box (cdr q))
-              (mutex-unlock! mu)
               (car q))
-            (begin
-              (mutex-unlock! mu cv)
-              (mutex-lock! mu)
-              (lp))))))
+             ((not (unbox run-box)) #f)
+             (else
+              (%cv-wait-relock! mu cv)
+              (lp)))))))
 
     ;; Drain additional compatible `'decide` requests (strictly same scope-id & same weaver-domain!).
     (def (drain-compatible-decides! first-item)
@@ -138,19 +124,18 @@
              (dom0  (cadr args0)))
         (when (and (> cwait 0.0) (fx> max-m 1))
           (thread-sleep! cwait))
-        (mutex-lock! mu)
-        (let lp ((rem (unbox q-box)) (batch (list first-item)) (kept '()) (cnt 1))
-          (if (or (null? rem) (fx>= cnt max-m))
-            (begin
-              (set-box! q-box (append (reverse kept) rem))
-              (mutex-unlock! mu)
-              (reverse batch))
-            (let ((it (car rem)))
-              (if (and (eq? (car it) 'decide)
-                       (equal? (car (cadr it)) sid0)
-                       (fx= (cadr (cadr it)) dom0))
-                (lp (cdr rem) (cons it batch) kept (fx+ cnt 1))
-                (lp (cdr rem) batch (cons it kept) cnt)))))))
+        (with-owned-mutex-wait mu
+          (let lp ((rem (unbox q-box)) (batch (list first-item)) (kept '()) (cnt 1))
+            (if (or (null? rem) (fx>= cnt max-m))
+              (begin
+                (set-box! q-box (append (reverse kept) rem))
+                (reverse batch))
+              (let ((it (car rem)))
+                (if (and (eq? (car it) 'decide)
+                         (equal? (car (cadr it)) sid0)
+                         (fx= (cadr (cadr it)) dom0))
+                  (lp (cdr rem) (cons it batch) kept (fx+ cnt 1))
+                  (lp (cdr rem) batch (cons it kept) cnt))))))))
 
     (def (dispatch-decide-batch! batch)
       (let* ((m-cnt (length batch))
@@ -318,31 +303,52 @@
 
     (let ((th (make-thread
                 (lambda ()
-                  (let loop ()
-                    (when (unbox run-box)
-                      (let ((item (pop-next-item!)))
-                        (if (eq? (car item) 'decide)
-                          (dispatch-decide-batch! (drain-compatible-decides! item))
-                          (handle-single! (car item) (cadr item) (caddr item)))
-                        (loop)))))
-                (list 'kont-idwr-mesh-actor aname))))
+                  (unwind-protect
+                    (let loop ()
+                      (when (unbox run-box)
+                        (let ((item (pop-next-item!)))
+                          (when item
+                            (if (eq? (car item) 'decide)
+                              (dispatch-decide-batch! (drain-compatible-decides! item))
+                              (handle-single! (car item) (cadr item) (caddr item)))
+                            (loop)))))
+                    (let ((orphans
+                           (with-owned-mutex-wait mu
+                             (set-box! run-box #f)
+                             (let ((rem (unbox q-box)))
+                               (set-box! q-box '())
+                               (%cv-broadcast! cv)
+                               rem))))
+                      (for-each
+                        (lambda (it)
+                          (%reply-deliver! (caddr it) #f (Error "idwr-mesh-actor-stopped")))
+                        orphans))))
+                (list 'kont-idwr-mesh-actor aname)
+                (make-detached-thread-group (list 'kont-idwr-mesh-actor aname)))))
       (thread-start! th)
       (vector mu cv q-box th run-box))))
 
 (def (idwr-mesh-actor-call hdl (op : :symbol) . args)
-  (let ((mu   (vector-ref hdl 0))
-        (cv   (vector-ref hdl 1))
-        (qbox (vector-ref hdl 2))
-        (cell (%make-reply-cell)))
-    (mutex-lock! mu)
-    (set-box! qbox (append (unbox qbox) (list (list op args cell))))
-    (condition-variable-signal! cv)
-    (mutex-unlock! mu)
-    (%reply-await! cell)))
+  (let ((mu      (vector-ref hdl 0))
+        (cv      (vector-ref hdl 1))
+        (qbox    (vector-ref hdl 2))
+        (run-box (vector-ref hdl 4))
+        (cell    (%make-reply-cell)))
+    (let ((enqueued?
+           (with-owned-mutex-wait mu
+             (if (unbox run-box)
+               (begin
+                 (set-box! qbox (append (unbox qbox) (list (list op args cell))))
+                 (%cv-signal! cv)
+                 #t)
+               #f))))
+      (unless enqueued?
+        (%reply-deliver! cell #f (Error "idwr-mesh-actor-stopped")))
+      (%reply-await! cell))))
 
 (def (stop-idwr-mesh-actor! hdl)
   (let ((res (idwr-mesh-actor-call hdl 'stop)))
-    (thread-join! (vector-ref hdl 3))
+    (with-catch void (lambda () (thread-join! (vector-ref hdl 3))))
     res))
 
 ;;; =========================================================================
@@ -367,14 +373,10 @@
     ((%str-contains? err "expected ")             'syntax-error)
     (else                                         'compiler-error)))
 
-(def %clang-tmp-mu (make-mutex 'kont-clang-tmp-seq))
-(def %clang-tmp-seq 0)
+(def %clang-tmp-seq (make-atomic-fxbox 0))
 
 (def (%next-clang-tmp-path (prefix : :string) (ci : :fixnum)) => :string
-  (mutex-lock! %clang-tmp-mu)
-  (let ((n (fx+ %clang-tmp-seq 1)))
-    (set! %clang-tmp-seq n)
-    (mutex-unlock! %clang-tmp-mu)
+  (let ((n (fx+ 1 (atomic-fxbox+/fetch! %clang-tmp-seq 1 (memory-order acquire-release)))))
     (string-append prefix "_" (number->string (##os-getpid)) "_"
                    (number->string n) "_" (number->string ci) ".c")))
 

@@ -23,6 +23,7 @@
 ;;;      (`:gerbil-ascent` CDCL conflict learning) under `REQ-IDWR-17`.
 
 (import (only-in :clan/poo/object .def .o .@ .call .has?)
+        :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-string)
         :tao3k/kontinuum/server/actor-protocol/fast-rpc-wire
         :tao3k/kontinuum/server/actor-protocol/fast-rpc-encode
@@ -65,14 +66,10 @@
           (begin (close-input-port p) (list->string (reverse acc)))
           (lp (cons ch acc)))))))
 
-(def %tx-tmp-seq-mu (make-mutex 'kont-tx-tmp-seq))
-(def %tx-tmp-seq 0)
+(def %tx-tmp-seq (make-atomic-fxbox 0))
 
 (def (%next-tx-tmp-suffix) => :string
-  (mutex-lock! %tx-tmp-seq-mu)
-  (let ((n (fx+ %tx-tmp-seq 1)))
-    (set! %tx-tmp-seq n)
-    (mutex-unlock! %tx-tmp-seq-mu)
+  (let ((n (fx+ 1 (atomic-fxbox+/fetch! %tx-tmp-seq 1 (memory-order acquire-release)))))
     (string-append ".tx." (number->string (##os-getpid)) "." (number->string n) ".tmp")))
 
 (def (%write-file-atomic! (path : :string) (content : :string))

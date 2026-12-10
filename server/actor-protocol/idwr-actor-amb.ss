@@ -21,6 +21,7 @@
 ;;;      S-expression persistence feeding `:gerbil-ascent` transitive DRed compilation.
 
 (import (only-in :clan/poo/object .o .@ .call .has?)
+        :std/sync/atomic
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-string)
         :tao3k/kontinuum/server/actor-protocol/fast-rpc-wire
         :tao3k/kontinuum/server/actor-protocol/fast-rpc-encode
@@ -306,17 +307,10 @@
 (def (%payload->canonical-str payload)
   (call-with-output-string (lambda (p) (write payload p))))
 
-(def %memtree-tmp-mtx (make-mutex 'kont-memtree-journal-tmp))
-(def %memtree-tmp-seq 0)
+(def %memtree-tmp-seq (make-atomic-fxbox 0))
 
 (def (%next-memtree-tmp-path path)
-  (mutex-lock! %memtree-tmp-mtx)
-  (let ((seq (dynamic-wind
-               (lambda () (void))
-               (lambda ()
-                 (set! %memtree-tmp-seq (+ %memtree-tmp-seq 1))
-                 %memtree-tmp-seq)
-               (lambda () (mutex-unlock! %memtree-tmp-mtx)))))
+  (let ((seq (fx+ 1 (atomic-fxbox+/fetch! %memtree-tmp-seq 1 (memory-order acquire-release)))))
     (string-append path ".mt."
                    (number->string (##os-getpid)) "."
                    (number->string seq) ".tmp")))

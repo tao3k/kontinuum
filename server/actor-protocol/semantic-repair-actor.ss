@@ -28,6 +28,7 @@
 
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/control
+        :std/error
         :std/sync/atomic
         :std/sync/completion
         :std/sync/mutex-guard
@@ -83,9 +84,8 @@
   => :void
   (using (s st :- server-state)
     (fx-counter-add! (%sched-aux-queues-active-vm (%get-sched-aux st)) -1)
-    (mutex-lock! s.q-mutex)
-    (condition-variable-broadcast! s.q-cv)
-    (mutex-unlock! s.q-mutex))
+    (with-owned-mutex-wait s.q-mutex
+      (%cv-broadcast! s.q-cv)))
   (void))
 
 (def (has-active-vm-programs? (st : server-state))
@@ -117,9 +117,11 @@
               (fx-counter-add! ax.excl-cnt -1)
               (let ((thunk (car job))
                     (compl (cdr job)))
-                (with-catch
-                  (lambda (e) (completion-try-post! compl (cons 'err e)))
-                  (lambda () (completion-try-post! compl (cons 'ok (thunk))))))
+                (unwind-protect
+                  (with-catch
+                    (lambda (e) (completion-try-post! compl (cons 'err e)))
+                    (lambda () (completion-try-post! compl (cons 'ok (thunk)))))
+                  (completion-try-post! compl (cons 'err (Error "scheduler-exclusive-job-aborted")))))
               (lp)))))))
   (void))
 
@@ -138,9 +140,11 @@
               (fx-counter-add! ax.wave-cnt -1)
               (let ((thunk (car job))
                     (compl (cdr job)))
-                (with-catch
-                  (lambda (e) (completion-try-post! compl (cons 'err e)))
-                  (lambda () (completion-try-post! compl (cons 'ok (thunk))))))
+                (unwind-protect
+                  (with-catch
+                    (lambda (e) (completion-try-post! compl (cons 'err e)))
+                    (lambda () (completion-try-post! compl (cons 'ok (thunk)))))
+                  (completion-try-post! compl (cons 'err (Error "scheduler-wave-job-aborted")))))
               #t)))))))
 
 (def (enqueue-scheduler-exclusive! (st : server-state) (thunk : :procedure))
@@ -150,9 +154,8 @@
       (lfq-enqueue! (%sched-aux-queues-excl-q ax) (cons thunk compl))
       (fx-counter-add! (%sched-aux-queues-excl-cnt ax) 1)
       (atomic-fxbox-set! s.sweep-needed? 1 (memory-order release))
-      (mutex-lock! s.q-mutex)
-      (condition-variable-signal! s.q-cv)
-      (mutex-unlock! s.q-mutex)
+      (with-owned-mutex-wait s.q-mutex
+        (%cv-signal! s.q-cv))
       (let ((res (completion-wait! compl)))
         (if (eq? (car res) 'ok)
           (cdr res)
@@ -164,9 +167,8 @@
           (ax    (%get-sched-aux st)))
       (lfq-enqueue! (%sched-aux-queues-wave-q ax) (cons thunk compl))
       (fx-counter-add! (%sched-aux-queues-wave-cnt ax) 1)
-      (mutex-lock! s.q-mutex)
-      (condition-variable-signal! s.q-cv)
-      (mutex-unlock! s.q-mutex)
+      (with-owned-mutex-wait s.q-mutex
+        (%cv-signal! s.q-cv))
       (let ((res (completion-wait! compl)))
         (if (eq? (car res) 'ok)
           (cdr res)
