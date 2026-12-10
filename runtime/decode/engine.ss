@@ -228,6 +228,9 @@
          (rsnp-fn  (lambda () (.call actuator .recur-snapshot!)))
          (rrst-fn  (lambda () (.call actuator .recur-restore!)))
          (rrpl-fn  (lambda (na) (.call actuator .recur-replay! na)))
+         (rrst-rpl-raw (.@ actuator .recur-restore-and-replay!))
+         (rrst-rpl-fn (and (procedure? rrst-rpl-raw)
+                           (lambda (na) (.call actuator .recur-restore-and-replay! na))))
          (s32-prefix->list
            (lambda (v n)
              (let lp ((i 0) (acc '()))
@@ -252,7 +255,7 @@
        (let-values (((na nanf)
                      (.call EmmuKvLinearChain. .verify-on-actuator!
                        emmu-st toks-s32 lin-pars #f n 0 (exact->inexact temp) seed out-s32 meta4
-                       fwd-fn cmp-fn spos-fn pos-fn hrec-fn rsnp-fn rrst-fn rrpl-fn raw-step pref-sn?)))
+                       fwd-fn cmp-fn spos-fn pos-fn hrec-fn rsnp-fn rrst-fn rrpl-fn raw-step pref-sn? rrst-rpl-fn)))
          (when (and mtp-advance-fn (> na 0) (= nanf 0))
            (mtp-advance-fn na (- na 1) (s32-prefix->list out-s32 na)))
          (values na nanf)))
@@ -261,7 +264,7 @@
        (let-values (((na nanf)
                      (.call kvp .verify-on-actuator!
                        emmu-st toks-s32 pars-s32 masks-u64-opt n akb (exact->inexact temp) seed out-s32 meta4
-                       fwd-fn cmp-fn spos-fn pos-fn hrec-fn rsnp-fn rrst-fn rrpl-fn raw-step pref-sn?)))
+                       fwd-fn cmp-fn spos-fn pos-fn hrec-fn rsnp-fn rrst-fn rrpl-fn raw-step pref-sn? rrst-rpl-fn)))
          (when (and mtp-advance-fn (> na 0) (= nanf 0))
            (let ((lslot (let ((sl (emmu-kv-tree-state-acc-nodes emmu-st)))
                           (if (and sl (> na 0)) (u32vector-ref sl (- na 1)) (- na 1)))))

@@ -87,7 +87,11 @@
    ;; Seam 3 (`Lean 4 Thm 21`): Immortal 60-bit Negative Fingerprint `noneOf` Table
    ;; survives ALL `k-max` milestone seals & dead-branch excisions (`dead_reads == 0`).
    (immortal-bans     : :t)
-   (noneof-hits       : :fixnum))
+   (noneof-hits       : :fixnum)
+   (dag-version       : :fixnum)
+   (cached-dag-ver    : :fixnum)
+   (cached-dag-target : :fixnum)
+   (cached-dag-res    : :t))
   final: #t)
 
 (defstruct lineage-governed-plan-report
@@ -126,7 +130,7 @@
                           (cons 'cred_bp 10000)
                           (cons 'tag 'root))))
     (make-causal-lineage-session rt es (list root-entry) 1 0 9000 0 0 1000
-                                 (make-hash-table-eqv) 0)))
+                                 (make-hash-table-eqv) 0 1 0 0 #f)))
 
 ;; ============================================================================
 ;; Seam 2 & Seam 3 Helpers (`Lean 4 Thm 20 & 21`)
@@ -195,21 +199,30 @@
 
 ;; Invoke real embedded `:gerbil-ascent` Stratified Semi-Naive Datalog Lineage DAG Oracle!
 (def (causal-lineage-verify-dag (sess : causal-lineage-session) (rollback-target : :fixnum := 0))
-  (let ((entries
-         (map (lambda (g)
-                (let ((gen (cdr (assq 'generation g)))
-                      (par (cdr (assq 'parent g)))
-                      (ok? (cdr (assq 'invariant_ok g))))
-                  (hash ("generation" gen)
-                        ("policy_name" (format "causal-gen-%a" gen))
-                        ("parent_policy_name" (if (fx< par 0) "root" (format "causal-gen-%a" par)))
-                        ("parity_pct" (if ok? 100 0))
-                        ("drift_ppm" (if ok? 0 999)))))
-              (causal-lineage-session-generations sess))))
-    (ascent-verify-lineage-dag
-      entries
-      (causal-lineage-session-active-gen sess)
-      rollback-target: rollback-target)))
+  (using (s sess :- causal-lineage-session)
+    (if (and s.cached-dag-res
+             (fx= s.cached-dag-ver s.dag-version)
+             (fx= s.cached-dag-target rollback-target))
+      s.cached-dag-res
+      (let* ((entries
+              (map (lambda (g)
+                     (let ((gen (cdr (assq 'generation g)))
+                           (par (cdr (assq 'parent g)))
+                           (ok? (cdr (assq 'invariant_ok g))))
+                       (hash ("generation" gen)
+                             ("policy_name" (format "causal-gen-%a" gen))
+                             ("parent_policy_name" (if (fx< par 0) "root" (format "causal-gen-%a" par)))
+                             ("parity_pct" (if ok? 100 0))
+                             ("drift_ppm" (if ok? 0 999)))))
+                   s.generations))
+             (res (ascent-verify-lineage-dag
+                    entries
+                    s.active-gen
+                    rollback-target: rollback-target)))
+        (set! s.cached-dag-ver s.dag-version)
+        (set! s.cached-dag-target rollback-target)
+        (set! s.cached-dag-res res)
+        res))))
 
 (def (%ascent-dag-valid? res)
   (and (pair? res) (let ((p (assq 'valid? res))) (and p (eq? (cdr p) #t)))))
@@ -236,6 +249,7 @@
                         (cons 'tag tag))))
       (set! s.next-gen (fx+ g 1))
       (set! s.generations (append s.generations (list entry)))
+      (set! s.dag-version (fx+ s.dag-version 1))
       (when inv-ok?
         (set! s.active-gen g))
       g)))

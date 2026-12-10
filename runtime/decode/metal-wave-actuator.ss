@@ -227,6 +227,7 @@
         .recur-snapshot!:  (lambda () (gpu-prog-recur-snapshot! prog))
         .recur-restore!:   (lambda () (gpu-prog-recur-restore! prog))
         .recur-replay!:    (lambda (na) (gpu-prog-recur-replay! prog na))
+        .recur-restore-and-replay!: (lambda (na) (gpu-prog-recur-restore-and-replay! prog na))
         .step!:            (lambda (tok temp seed meta4)
                              (let ((rc (gpu-prog-run-step! prog tenc tok temp seed meta4 #f)))
                                (let ((p (and (unbox prn-on?) (unbox prn-box))))

@@ -1,0 +1,89 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0240: Single-Authority DecodeEngine Epistemic Wave-Execution & Pareto Roofline Batch Governor
+#+PROPERTY: ARTIFACT_CLASS adr
+#+OPTIONS: toc:2
+
+* ADR-0240: Single-Authority DecodeEngine Epistemic Wave-Execution & Pareto Roofline Batch Governor :adr:architecture:decode:
+:PROPERTIES:
+:ID: kont-adr-0240-decode-epistemic-wave-governor
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:SDD_STATUS: accepted
+:SYSML_PACKAGE: KontinuumDelcEpistemicWaveGovernor
+:LEAN_PROOF: dev/proofs/lean/EpistemicWaveGovernorSafety.lean
+:QUINT_SPEC: dev/proofs/quint/epistemic_wave_governor_spec.qnt
+:END:
+
+** 1. Context & Empirical Hardware Diagnosis
+
+Profiling real Apple Silicon Metal multi-turn serving (=OpenJEV-4B Q4_0=, 483 graph
+operations, 48 hybrid GDN recurrent state buffers) exposed five coupled runtime
+overhead ceilings that previously prevented speculative wave amplification
+(=tok/wave = 3.11=) from exceeding single-token memory-roofline decode speed
+(=52 tok/s= aggregate vs. =55 tok/s= single-token):
+
+1. *Arbitrary Non-Canonical Batch Tape Misses*: Submitting arbitrary draft batch
+   sizes (=B in 2..31=) triggered ~100--179 ms cold dispatch-tape encoding and
+   pipeline-state compilation stalls on every newly encountered integer =B=.
+2. *Unmemoized Graph-Wide Tile Solving*: =graph-dispatch-spec.ss= re-solved tile
+   dispatch plans across all 483 ops per uncached =B= (~18.2 ms Scheme overhead),
+   despite models having only ~6 distinct =(op-kind, dtype, N, K)= layer shapes.
+3. *Cold-Spike Outlier Poisoning & Unfenced Wave Cost Inversion*: Proposing
+   wide batches (=B=16/32=, 70--119 ms) on low-acceptance waves ran slower per
+   accepted token than =B=1= (17.8 ms), while blending one-time cold compile
+   spikes into latency EWMAs permanently suppressed speculative drafting on
+   later structured turns.
+4. *Dual Blocking CBs on Recurrent Partial Accept & Linear-Chain Conflation*:
+   =device-program.ss= executed separate synchronous =recur-restore!= and
+   un-cached =recur-replay!= command buffers on every partial accept, while
+   =EmmuKvLinearChain.= conflated =force-linear-chain= with physical =has-rec?=,
+   imposing phantom recurrent snapshots on non-recurrent attention models.
+5. *Redundant Ascent Lineage DAG Re-Evaluation*: =causal-lineage-bridge.ss=
+   re-executed a full stratified Ascent Datalog fixpoint (~830 ms/call) on every
+   unchanged =causal-lineage-session-summary= query.
+
+** 2. Decision
+
+Establish =runtime/decode/epistemic-wave-governor.ss= mounted under Yuanxu Feature
+=(decode +epistemic-wave-governor)= (=DecodeEpistemicWaveGovernorContract=,
+=EpistemicWaveGovernorCoordinator.=) on native Gerbil Actor and =:std/sync= with
+strict =RUNTIME_IMPORTS_SERVER = 0=, repository-wide zero raw mutexes, zero C/FFI,
+and zero =Any=:
+
+1. *Canonical Pareto Batch Lattice Quantizer*: Quantizes arbitrary draft lengths
+   strictly downward onto ={1, 2, 4, 8, 16, 32}= (=B* <= 1 + draftLen=),
+   eliminating non-canonical tape-cache misses with zero dummy padding and exact
+   0-ULP greedy parity.
+2. *Exact Integer Yield/Cost Break-Even Governor*: Uses cross-multiplied exact
+   integer yield comparisons (=expectedTokensBp(B) * latUs(ref) > expectedTokensBp(ref) * latUs(B)=),
+   cold-compile bucket exemption, winsorized latency EWMA (capped at =2x= prior
+   latency), turn-boundary acceptance re-arm (=epistemic-wave-governor-begin-turn!=),
+   monotonic epoch fencing, and exact-once atomic close latches.
+3. *Revision-Fenced Wait-Free Shape-Plan Memoization*: =shape-plan-memo= mounted
+   in =runtime/decode/graph-dispatch-spec.ss= caches tile plans in acquire/release
+   immutable hash snapshots invalidated atomically on accelerator profile revision
+   bumps (=flush-graph-dispatch-spec-cache!=).
+4. *Fused Single-CB Cached Recurrent Restore+Replay & Orthogonal Recurrence Separation*:
+   =gpu-prog-recur-restore-and-replay!= in =runtime/decode/device-program.ss=
+   fuses restore blits and prefix recurrence dispatches into one cached command
+   buffer with in-place =pos0= patching; =runtime/emmu-kv/{objects,tree}.ss=
+   separates =force-chain?= from physical =has-rec?=.
+5. *Generation-Versioned Ascent Lineage DAG Verification Cache*:
+   =reasoning/lineage/causal-lineage-bridge.ss= stamps cached Ascent results with
+   monotonic =dag-version= bumped on every =%record-lineage-gen!=, serving
+   unchanged summary queries in constant time with proven oracle equivalence.
+
+** 3. Formal & Live Hardware Verification
+
+- *SysML v2*: Modular package =dev/sysml/compiler/structural-context/delc-backbone/epistemic-wave-governor.sysml= (=81 LOC=, =REQ-DELC-47=, =REQ-DECODE-EPISTEMIC-WAVE-GOVERNOR-SINGLE-AUTHORITY=), =KontinuumDelcEpistemicWaveGovernor::Audit() = true=, =KontinuumDelcGraphKvEpistemicBackbone::Audit() = true=.
+- *Lean 4*: =dev/proofs/lean/EpistemicWaveGovernorSafety.lean= (=774 LOC=), *111/111* standalone zero-import theorems under =-DwarningAsError=true= (=0= =sorry=/=axiom=/=admit=/=private=, =0= digits in public identifiers).
+- *Quint*: =dev/proofs/quint/epistemic_wave_governor_spec.qnt= (=617 LOC=), *3/3* unit suites + *100,000 x 60* Rust =invAll= simulation (=0= violations).
+- *Live Apple Silicon Metal (=OpenJEV-4B Q4_0=, 5-Turn Real Conversation)*:
+  - Turn 1 cold prefill =begin_ms=: =2256 ms -> 1366 ms= (*1.65x faster*)
+  - Turn 1 decode =dec_ms=: =1709 ms -> 1088 ms= (*1.57x faster*)
+  - Turn 2 decode =dec_ms=: =1160 ms -> 576 ms= (*2.01x faster*, *97 tok/s* decode = *1.76x* above 1-token roofline)
+  - 5-turn aggregate =decode_tok_s=: =52 -> 61 tok/s= (surpasses 1-token =55 tok/s= ceiling across all 5 turns including cold Turn 1 and prose Turn 4)
+  - 5-turn total =wall_ms=: =8771 ms -> 7575 ms= (=e2e 30 -> 34 tok/s=, *2.00x* vs cold 1-token =17 tok/s=, =turn5_0ulp_exact=true=).

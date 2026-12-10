@@ -86,7 +86,7 @@
   .verify-on-actuator!:
    (lambda (st toks-s32 parents-s32 ascent-masks-u64 n akb temp seed out-acc-s32 meta4
                fwd-fn cmp-fn spos-fn pos-fn hrec-fn rsnp-fn rrst-fn rrpl-fn step-fn
-               (prefer-snap? #t))
+               (prefer-snap? #t) (rrst-rpl-fn #f))
      (let* ((eff-akb (if (and (= akb 0)
                               (.@ self enable-causal-experts)
                               (> (.@ self default-expert-budget) 0))
@@ -94,10 +94,11 @@
                        akb))
             (use-masks (and (.@ self enable-ascent-cert) ascent-masks-u64))
             (cap-n     (min n (.@ self max-nodes)))
-            (eff-hrec  (if (.@ self force-linear-chain) (lambda () #t) hrec-fn)))
+            (force-ch? (and (.@ self force-linear-chain) #t)))
        (emmu-kv-verify-tree-on-actuator!
          st toks-s32 parents-s32 use-masks cap-n eff-akb temp seed out-acc-s32 meta4
-         fwd-fn cmp-fn spos-fn pos-fn eff-hrec rsnp-fn rrst-fn rrpl-fn step-fn prefer-snap?)))
+         fwd-fn cmp-fn spos-fn pos-fn hrec-fn rsnp-fn rrst-fn rrpl-fn step-fn
+         prefer-snap? force-ch? rrst-rpl-fn)))
 
   .self-draft-on-actuator!:
    (lambda (st start-tok draft-n draft-topk eos-tok

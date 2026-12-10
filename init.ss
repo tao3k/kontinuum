@@ -93,7 +93,8 @@
     (fiber-scheduler)
     (batch-coalescer)
     (decode
-      +speculative-draft)
+      +speculative-draft
+      +epistemic-wave-governor)
     (emmu-kv
       +kv-planner
       +strata-residency

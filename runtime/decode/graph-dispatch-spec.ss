@@ -12,7 +12,8 @@
 ;;; dimensions, ZERO FFI, ZERO vendor syntax.
 
 (import :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
-        "platform-profile.ss")
+        "platform-profile.ss"
+        "epistemic-wave-governor.ss")
 
 (export
   plan-name
@@ -31,7 +32,9 @@
   spec-moe-gu-sx-name
   spec-moe-dn-sx-name
   spec-moe-gu-camx-name
-  spec-moe-dn-camx-name)
+  spec-moe-dn-camx-name
+  flush-graph-dispatch-spec-cache!
+  graph-dispatch-spec-cache-stats)
 
 (def (plan-name p) (car p))
 (def (plan-rpt  p) (cadr p))
@@ -45,12 +48,25 @@
              (tile-dispatch-plan-grid-y sol)
              (tile-dispatch-plan-tg-threads sol))))
 
+(def %graph-dispatch-spec-memo (create-shape-plan-memo 'graph-dispatch-spec-memo))
+
+(def (flush-graph-dispatch-spec-cache!)
+  (flush-tile-dispatch-cache!)
+  (shape-plan-memo-bump-rev! %graph-dispatch-spec-memo))
+
+(def (graph-dispatch-spec-cache-stats)
+  (shape-plan-memo-stats %graph-dispatch-spec-memo))
+
 (def (%solve-wire-op op-kind dtype-or-id B N K sxhalf? profile)
-  (%plan->tuple
-    (solve-tile-dispatch-plan
-      (or profile (active-accelerator-profile))
-      op-kind (ggml-wire-dtype->symbol dtype-or-id)
-      B N K sxhalf? #t)))
+  (let* ((prof (or profile (active-accelerator-profile)))
+         (dt   (ggml-wire-dtype->symbol dtype-or-id))
+         (key  (list prof op-kind dt B N K (if sxhalf? #t #f))))
+    (shape-plan-memo-get-or-solve!
+      %graph-dispatch-spec-memo
+      key
+      (lambda ()
+        (%plan->tuple
+          (solve-tile-dispatch-plan prof op-kind dt B N K sxhalf? #t))))))
 
 (def (spec-qmm-plan dtype-or-id (eff-B : :fixnum) (sxhalf? #t)
                     (N : :fixnum := 1024) (K : :fixnum := 1024) (profile #f))

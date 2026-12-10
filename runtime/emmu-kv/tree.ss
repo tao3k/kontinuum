@@ -259,7 +259,9 @@
                                        forward-plan-fn compact-kv-fn set-pos-fn pos-fn
                                        has-recur-fn recur-snap-fn recur-restore-fn
                                        recur-replay-fn step-fn
-                                       (prefer-snap? #t))
+                                       (prefer-snap? #t)
+                                       (force-chain? #f)
+                                       (recur-restore-replay-fn #f))
   (if (or (fx<= n-nodes 1) (> temp 1e-4))
     (let-values (((nxt nanf) (step-fn (s32vector-ref toks-s32 0) temp seed)))
       (if (or (fx< nxt 0) (fx> nanf 0))
@@ -270,11 +272,9 @@
     (let* ((saved-pos (pos-fn))
            (has-rec?  (has-recur-fn))
            (ok?       (emmu-kv-stage-tree! st saved-pos toks-s32 pars-s32 n-nodes
-                                           ascent-masks-opt has-rec?)))
+                                           ascent-masks-opt (or force-chain? has-rec?))))
       (if (not ok?)
         (values 0 1)
-        ;; ADR-0168: Profile-driven snap-vs-readonly recurrent policy (`prefer-snap?` comes
-        ;; from `profile-prefer-snap-over-ro-gdn?` on the active hardware profile!).
         (let ((ro-gdn? (and (not prefer-snap?) has-rec? (fx<= (emmu-kv-tree-state-eff-n st) 8))))
           (when (and has-rec? (not ro-gdn?)) (recur-snap-fn))
           (let* ((eff-n (emmu-kv-tree-state-eff-n st))
@@ -294,13 +294,17 @@
                 (when (emmu-kv-commit-result-needs-compact? res)
                   (compact-kv-fn (emmu-kv-tree-state-plan-u8 st)))
                 (set-pos-fn (emmu-kv-commit-result-new-spine-len res))
-                ;; ADR-0094 zero-rollback rank-k commit (`ro-gdn?` commits exact prefix 0..n_acc-1
-                ;; onto untouched S_0 for ANY 1 <= n_acc <= eff-n; B>8 replays on partial accept).
                 (when (and has-rec? (or ro-gdn? (fx< n-acc eff-n)))
-                  (recur-restore-fn)
-                  (set-pos-fn saved-pos)
-                  (recur-replay-fn n-acc)
-                  (set-pos-fn (emmu-kv-commit-result-new-spine-len res)))
+                  (if (procedure? recur-restore-replay-fn)
+                    (begin
+                      (set-pos-fn saved-pos)
+                      (recur-restore-replay-fn n-acc)
+                      (set-pos-fn (emmu-kv-commit-result-new-spine-len res)))
+                    (begin
+                      (recur-restore-fn)
+                      (set-pos-fn saved-pos)
+                      (recur-replay-fn n-acc)
+                      (set-pos-fn (emmu-kv-commit-result-new-spine-len res)))))
                 (values n-acc 0)))))))))
 
 ;; Pure-Scheme reduced-K self-draft loop over the stateless actuator (zero C control loop!).

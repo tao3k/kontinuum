@@ -24,6 +24,7 @@
         :tao3k/kontinuum/models/mtl-graph/registry
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/runtime/decode/device-program
+        :tao3k/kontinuum/runtime/decode/epistemic-wave-governor
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
         :tao3k/kontinuum/runtime/decode/metal-wave-actuator
         :tao3k/kontinuum/runtime/decode/engine
@@ -100,7 +101,7 @@
    shadow-coord (session-id : :string) (tenant-id : :string)
    (domain-tag : :string) (policy-seal : :string)
    (shadow-demotions : :fixnum) (shadow-resumes : :fixnum)
-   (compositional-resumes : :fixnum) (anchor-advances : :fixnum))
+   (compositional-resumes : :fixnum) (anchor-advances : :fixnum) wave-gov)
   final: #t)
 
 (def (%mg-live-locked? (mh : metal-graph-span-handle)) => :boolean
@@ -306,7 +307,8 @@
                            (if (list? ct-nt) ct-nt '()) (if (list? ct-th) ct-th '()) (:- bl-nt :fixnum)
                            '() 0 0 0 0 0.0 0 0 0 0 (make-atomic-fxbox 0) hid
                            (make-atomic-box (and (residency-circuit-breaker? cb) cb))
-                           sc sid-s tenant-id domain-tag policy-seal 0 0 0 0))))
+                           sc sid-s tenant-id domain-tag policy-seal 0 0 0 0
+                           (create-epistemic-wave-governor 'metal-graph-wave-governor)))))
             (when (residency-circuit-breaker? cb)
               (circuit-breaker-register-evict-hook!
                 (:- cb residency-breaker) hid
@@ -330,6 +332,8 @@
             (set! mh.sess #f)))
         (when (metal-shadow-anchor-coordinator? mh.shadow-coord)
           (with-catch void (lambda () (.call mh.shadow-coord .retire-session! mh.session-id))))
+        (when (epistemic-wave-governor? mh.wave-gov)
+          (epistemic-wave-governor-close! mh.wave-gov))
         (telemetry-sink-record-slot! default-metal-span-actuator-telemetry-sink 8 1))))
   (void))
 
@@ -499,7 +503,8 @@
                          mh.session-id eff-tid eff-dt eff-ps
                          (car cap-args) (cadr cap-args) (caddr cap-args)
                          block-specs-opt 0))))
-            (:- ok? :boolean)))))))
+            (when ok? (epistemic-wave-governor-begin-turn! mh.wave-gov))
+        (:- ok? :boolean)))))))
 
 (def (metal-graph-span-begin-turn-wire! (h : metal-graph-span-handle) (wire : :string) (enable-thinking? : :boolean := #f)) => :boolean
   (%mg-begin-turn-wire-core! h wire enable-thinking? #f 0 #f #f #f))
@@ -574,6 +579,7 @@
                                      (%mg-trec! 11 1) (%mg-trec! 12 saved) (when (fx> dlen 0) (%mg-trec! 9 dlen))
                                      (values #t (or ev-d? (%mg-drain-pending-evict-locked! mh)))))))))))))
           (when ev-demote? (%mg-demote-shadow-off-lock! mh))
+          (when ok? (epistemic-wave-governor-begin-turn! mh.wave-gov))
           (:- ok? :boolean))))))
 
 (def (metal-graph-span-prompt-tokens (h : metal-graph-span-handle)) => :list (metal-graph-span-handle-prompt-toks h))
@@ -648,63 +654,67 @@
                                        (cur-p   (:- ((decode-backend-pos-fn bk)) :fixnum))
                                        (max-s   (:- ((decode-backend-max-seq-fn bk)) :fixnum))
                                        (seq-rem (fxmax 0 (fx- max-s 1 cur-p)))
-                                       (raw-dn  (fxmin dn (fxmin (residency-wave-budget-max-gamma budget) (fxmin 31 seq-rem))))
-                                       (eff-dn  (cond ((and (fx>= raw-dn 8) (fx<= raw-dn 10)) 7)
-                                                      ((and (fx>= raw-dn 16) (fx<= raw-dn 26)) 15)
-                                                      (else raw-dn)))
+                                       (mgam    (residency-wave-budget-max-gamma budget))
                                        (seed    mh.step-seed))
                                   (set! mh.step-seed (fx+ seed 1))
-                                  (cond
-                                   ((fx<= seq-rem 0)
-                                    (values ev-d? (vector 0 (car mh.eos-ids) 0 #f 0)))
-                                   ((fx= eff-dn 0)
-                                    (let* ((res  (residency-wave-guard-execute!
-                                                   (lambda ()
-                                                     (let-values (((nt nanf) ((decode-backend-step-fn bk) mh.pending-tok 0.0 seed)))
-                                                       (cons nt nanf)))
-                                                   (lambda (_deny) (%mg-trec! 7 1) (cons -1 1))
-                                                   mh.fg-opt mh.track-id))
-                                           (nt   (:- (car res) :fixnum))
-                                           (nanf (:- (cdr res) :fixnum)))
-                                      (if (or (fx< nt 0) (not (fx= nanf 0)))
-                                        (begin (%mg-trec! 10 1) (values ev-d? (vector 0 -1 0 #f 0)))
-                                        (begin
-                                          (set! mh.live-kv-rev (cons mh.pending-tok mh.live-kv-rev))
-                                          (set! mh.live-kv-len (fx+ mh.live-kv-len 1))
-                                          (set! mh.pending-tok nt)
-                                          (%mg-trec! 1 1) (%mg-trec! 2 1)
-                                          (values ev-d? (vector 0 nt 220 #f mh.wave-bytes))))))
-                                   (else
-                                    (let* ((batch-n (fx+ 1 eff-dn))
-                                           (tin     (%mg-ensure-toks-in! mh batch-n)))
-                                      (s32vector-set! tin 0 mh.pending-tok)
-                                      (let cp ((i 0 :- :fixnum))
-                                        (when (fx< i eff-dn)
-                                          (s32vector-set! tin (fx+ i 1) (s32vector-ref (:- draft-s32 :s32vector) i))
-                                          (cp (fx+ i 1))))
-                                      (let* ((res  (residency-wave-guard-execute!
-                                                     (lambda ()
-                                                       (let-values (((na nanf)
-                                                                     ((decode-backend-verify-batch-fn bk)
-                                                                      tin batch-n 0.0 seed mh.toks-out)))
-                                                         (cons na nanf)))
-                                                     (lambda (_deny) (%mg-trec! 7 1) (cons 0 1))
-                                                     mh.fg-opt mh.track-id))
-                                             (na   (:- (car res) :fixnum))
-                                             (nanf (:- (cdr res) :fixnum)))
-                                        (if (or (fx<= na 0) (not (fx= nanf 0)))
-                                          (begin (%mg-trec! 10 1) (values ev-d? (vector 0 -1 0 #f 0)))
-                                          (let* ((acc-draft (fxmax 0 (fxmin eff-dn (fx- na 1))))
-                                                 (bonus-tok (s32vector-ref mh.toks-out acc-draft)))
-                                            (let rec ((i 0 :- :fixnum))
-                                              (when (fx< i na)
-                                                (set! mh.live-kv-rev (cons (s32vector-ref tin i) mh.live-kv-rev))
-                                                (rec (fx+ i 1))))
-                                            (set! mh.live-kv-len (fx+ mh.live-kv-len na))
-                                            (set! mh.pending-tok bonus-tok)
-                                            (%mg-trec! 1 1) (%mg-trec! 2 na) (%mg-trec! 3 eff-dn)
-                                            (when (fx> acc-draft 0) (%mg-trec! 4 acc-draft))
-                                            (values ev-d? (vector acc-draft bonus-tok (if (fx> acc-draft 0) 60 220) #f mh.wave-bytes)))))))))))))))))
+                                  (if (fx<= seq-rem 0)
+                                    (values ev-d? (vector 0 (car mh.eos-ids) 0 #f 0))
+                                    (let-values (((chosen-b cap-ep)
+                                                  (epistemic-wave-governor-select-batch!
+                                                    mh.wave-gov dn mgam seq-rem 32)))
+                                      (let ((eff-dn (fxmax 0 (fx- chosen-b 1)))
+                                            (tw0    (time->seconds (current-time))))
+                                        (if (fx= eff-dn 0)
+                                          (let* ((res  (residency-wave-guard-execute!
+                                                         (lambda ()
+                                                           (let-values (((nt nanf) ((decode-backend-step-fn bk) mh.pending-tok 0.0 seed)))
+                                                             (cons nt nanf)))
+                                                         (lambda (_deny) (%mg-trec! 7 1) (cons -1 1))
+                                                         mh.fg-opt mh.track-id))
+                                                 (nt   (:- (car res) :fixnum))
+                                                 (nanf (:- (cdr res) :fixnum))
+                                                 (wus  (inexact->exact (round (* (- (time->seconds (current-time)) tw0) 1000000.0)))))
+                                            (if (or (fx< nt 0) (not (fx= nanf 0)))
+                                              (begin (%mg-trec! 10 1) (values ev-d? (vector 0 -1 0 #f 0)))
+                                              (begin
+                                                (epistemic-wave-governor-observe-wave! mh.wave-gov cap-ep 1 0 wus)
+                                                (set! mh.live-kv-rev (cons mh.pending-tok mh.live-kv-rev))
+                                                (set! mh.live-kv-len (fx+ mh.live-kv-len 1))
+                                                (set! mh.pending-tok nt)
+                                                (%mg-trec! 1 1) (%mg-trec! 2 1)
+                                                (values ev-d? (vector 0 nt 220 #f mh.wave-bytes)))))
+                                          (let* ((batch-n chosen-b)
+                                                 (tin     (%mg-ensure-toks-in! mh batch-n)))
+                                            (s32vector-set! tin 0 mh.pending-tok)
+                                            (let cp ((i 0 :- :fixnum))
+                                              (when (fx< i eff-dn)
+                                                (s32vector-set! tin (fx+ i 1) (s32vector-ref (:- draft-s32 :s32vector) i))
+                                                (cp (fx+ i 1))))
+                                            (let* ((res  (residency-wave-guard-execute!
+                                                           (lambda ()
+                                                             (let-values (((na nanf)
+                                                                           ((decode-backend-verify-batch-fn bk)
+                                                                            tin batch-n 0.0 seed mh.toks-out)))
+                                                               (cons na nanf)))
+                                                           (lambda (_deny) (%mg-trec! 7 1) (cons 0 1))
+                                                           mh.fg-opt mh.track-id))
+                                                   (na   (:- (car res) :fixnum))
+                                                   (nanf (:- (cdr res) :fixnum))
+                                                   (wus  (inexact->exact (round (* (- (time->seconds (current-time)) tw0) 1000000.0)))))
+                                              (if (or (fx<= na 0) (not (fx= nanf 0)))
+                                                (begin (%mg-trec! 10 1) (values ev-d? (vector 0 -1 0 #f 0)))
+                                                (let* ((acc-draft (fxmax 0 (fxmin eff-dn (fx- na 1))))
+                                                       (bonus-tok (s32vector-ref mh.toks-out acc-draft)))
+                                                  (epistemic-wave-governor-observe-wave! mh.wave-gov cap-ep batch-n acc-draft wus)
+                                                  (let rec ((i 0 :- :fixnum))
+                                                    (when (fx< i na)
+                                                      (set! mh.live-kv-rev (cons (s32vector-ref tin i) mh.live-kv-rev))
+                                                      (rec (fx+ i 1))))
+                                                  (set! mh.live-kv-len (fx+ mh.live-kv-len na))
+                                                  (set! mh.pending-tok bonus-tok)
+                                                  (%mg-trec! 1 1) (%mg-trec! 2 na) (%mg-trec! 3 eff-dn)
+                                                  (when (fx> acc-draft 0) (%mg-trec! 4 acc-draft))
+                                                  (values ev-d? (vector acc-draft bonus-tok (if (fx> acc-draft 0) 60 220) #f mh.wave-bytes)))))))))))))))))))
         (when ev-demote? (%mg-demote-shadow-off-lock! mh))
         out-vec))))
 

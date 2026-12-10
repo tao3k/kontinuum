@@ -28,4 +28,5 @@
         resolve-decode-strategy
         estimate-decode-roofline
         run-decode-lossless-parity-check))
-  features: '(speculative-draft))
+  features: '(speculative-draft
+              epistemic-wave-governor))
