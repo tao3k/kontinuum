@@ -24,6 +24,7 @@
         :tao3k/kontinuum/runtime/residency/active-dram-fabric
         :tao3k/kontinuum/runtime/residency/dram-compositional-frame-fabric
         :tao3k/kontinuum/runtime/residency/dram-tier-cascade-coordinator
+        :tao3k/kontinuum/runtime/residency/metal-shadow-anchor-bridge
         :tao3k/kontinuum/runtime/residency/hybrid-compute-offload-router
         :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
         :tao3k/kontinuum/runtime/residency-guard/dual-track-residency-plan
@@ -59,7 +60,8 @@
    (primary-admitted? : :boolean)
    (primary-reason  : :symbol)
    (aux-admitted?   : :boolean)
-   (aux-reason      : :symbol))
+   (aux-reason      : :symbol)
+   shadow-anchor-coord)
   final: #t)
 
 (def (%file-size-bytes-safe (p : :string)) => :integer
@@ -82,7 +84,7 @@
   (let-values (((fg reason host-tot host-avail host-pres)
                 (make-host-probed-memory-floor-governor requested-budget-mib)))
     (if (not (memory-floor-gov? fg))
-      (make-single-machine-residency-binding #f #f #f #f #f #f #f #f #f #f host-tot host-avail host-pres #f reason #f 'unmounted)
+      (make-single-machine-residency-binding #f #f #f #f #f #f #f #f #f #f host-tot host-avail host-pres #f reason #f 'unmounted #f)
       (let* ((eff-fl   (memory-floor-gov-effective-floor-mib fg))
              (mmap-mib (fxmax 64 (quotient (+ (max 0 mmap-bytes) (* 1024 1024) -1) (* 1024 1024))))
              (pri-spec (derive-streaming-model-floor-spec
@@ -109,7 +111,11 @@
              (tc0      (make-dram-tier-cascade-coordinator
                          floor-budget-bytes: kv-b
                          bank-bytes: (max 65536 (quotient kv-b 8))
-                         arbitrator: arb0)))
+                         arbitrator: arb0))
+             (sc0      (make-metal-shadow-anchor-coordinator
+                         comp-fabric: cf0
+                         tier-cascade: tc0
+                         floor-budget-bytes: kv-b)))
         (when (and ok? (procedure? evict-slices-fn))
           (floor-governor-register-model-actuator! fg 'primary-gen evict-slices-fn: evict-slices-fn))
         (when ok?
@@ -130,10 +136,11 @@
         (memory-governor-attach-dram-fabric! df0)
         (memory-governor-attach-compositional-fabric! cf0)
         (memory-governor-attach-tier-cascade! tc0)
+        (memory-governor-attach-shadow-anchor-coord! sc0)
         (delc-session-attach-floor-governor! fg 'delc-session)
         (make-single-machine-residency-binding
           fg sw #f #f arb0 cmp0 df0 cf0 tc0 #f host-tot host-avail host-pres ok?
-          (floor-admission-verdict-reason verdict) #f 'unmounted)))))
+          (floor-admission-verdict-reason verdict) #f 'unmounted sc0)))))
 
 ;; Attach a C4-linearized `:clan/poo` `ResidencyStratum.` lazy expert loader AND
 ;; the unified low-memory killer stack (`MixedPrecisionExpertPool`,
@@ -254,13 +261,18 @@
           (cmp (single-machine-residency-binding-kv-compactor binding))
           (df  (single-machine-residency-binding-dram-fabric binding))
           (cf  (single-machine-residency-binding-comp-fabric binding))
-          (tc  (single-machine-residency-binding-tier-cascade binding)))
+          (tc  (single-machine-residency-binding-tier-cascade binding))
+          (sc  (single-machine-residency-binding-shadow-anchor-coord binding)))
       (moe-strata-attach-low-memory-stack! #f #f #f)
+      (memory-governor-attach-shadow-anchor-coord! #f)
       (memory-governor-attach-tier-cascade! #f)
       (memory-governor-attach-compositional-fabric! #f)
       (memory-governor-attach-dram-fabric! #f)
       (memory-governor-attach-kv-compactor! #f)
       (memory-governor-attach-arbitrator! #f)
+      (when sc
+        (with-catch void (lambda () (.call sc .close!)))
+        (set! (single-machine-residency-binding-shadow-anchor-coord binding) #f))
       (when tc
         (with-catch void (lambda () (.call tc .close!)))
         (set! (single-machine-residency-binding-tier-cascade binding) #f))

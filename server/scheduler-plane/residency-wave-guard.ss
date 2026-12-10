@@ -163,9 +163,11 @@
   (let ((cur (residency-wave-guard-circuit-breaker)))
     (if (residency-circuit-breaker? cur)
       (:- cur residency-breaker)
-      (let ((cb (make-host-probed-residency-circuit-breaker display-hz)))
-        (atomic-box-set! %rwg-breaker-box cb (memory-order release))
-        cb))))
+      (let* ((fresh (make-host-probed-residency-circuit-breaker display-hz))
+             (prev  (atomic-box-compare-and-swap! %rwg-breaker-box #f fresh (memory-order acquire-release))))
+        (if (residency-circuit-breaker? prev)
+          (:- prev residency-breaker)
+          fresh)))))
 
 (def (residency-wave-guard-track-switcher)
   (atomic-box-ref %rwg-track-sw-box (memory-order acquire)))
@@ -371,11 +373,14 @@
         (on-deny (if (eq? (residency-wave-budget-pressure budget) 'critical)
                    'residency-pressure-critical
                    'track-hibernated-or-switching)))
-      (let-values (((cb-ok? is-probe? cb-rsn _cb-bud)
+      (let-values (((cb-ok? is-probe? cb-rsn _cb-bud cb-ep)
                     (if (residency-circuit-breaker? cb)
-                      (circuit-breaker-try-enter-wave!
-                        (:- cb residency-breaker) #f #f base-vsync-us)
-                      (values #t #f 'admitted #f))))
+                      (let-values (((ok? pr? rsn bud)
+                                    (circuit-breaker-try-enter-wave!
+                                      (:- cb residency-breaker) #f #f base-vsync-us)))
+                        (values ok? pr? rsn bud
+                                (if ok? (circuit-breaker-wave-epoch (:- cb residency-breaker)) 0)))
+                      (values #t #f 'admitted #f 0))))
         (if (not cb-ok?)
           (begin
             (telemetry-sink-record-slot! default-residency-wave-guard-telemetry-sink 2 1)
@@ -397,8 +402,9 @@
               (floor-governor-release-wave-borrow! (:- fg memory-floor-gov) 'model tid))
             (if (not still-act?)
               (begin
-                (when (residency-circuit-breaker? cb)
-                  (circuit-breaker-exit-wave! (:- cb residency-breaker) is-probe? 0 #t))
+                ;; RT-119: Never credit a hibernated/unexecuted wave as a clean GPU probe!
+                (when (and is-probe? (residency-circuit-breaker? cb))
+                  (circuit-breaker-abort-probe! (:- cb residency-breaker) cb-ep))
                 (telemetry-sink-record-slot! default-residency-wave-guard-telemetry-sink 3 1)
                 (on-deny 'track-hibernated-or-switching))
               (let ((t0 (%now-us))
@@ -427,13 +433,14 @@
                                             ((and (not raised?) (fx<= wc-raw 0)) 0)
                                             ((fx> wc-raw 1) (fxquotient dt-clean wc-raw))
                                             (else dt-clean))))
-                           (when (residency-circuit-breaker? cb)
-                             (circuit-breaker-exit-wave!
-                               (:- cb residency-breaker) is-probe? rep-us (not raised?)))
+                           ;; Release `'model` wave-borrow BEFORE circuit-breaker exit hooks run!
                            (when need-borrow?
                              (floor-governor-release-wave-borrow! (:- fg memory-floor-gov) 'model tid)
                              (atomic-fxbox-fetch-add! %rwg-active-borrows-b -1 (memory-order acquire-release))
-                             (telemetry-sink-record-slot! default-residency-wave-guard-telemetry-sink 1 1)))
+                             (telemetry-sink-record-slot! default-residency-wave-guard-telemetry-sink 1 1))
+                           (when (residency-circuit-breaker? cb)
+                             (circuit-breaker-exit-wave!
+                               (:- cb residency-breaker) is-probe? rep-us (not raised?) #f cb-ep)))
                          (with-exception-handler
                            (let ((prev (current-exception-handler)))
                              (lambda (e)

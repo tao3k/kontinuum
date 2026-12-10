@@ -115,9 +115,16 @@
       (case-file "t/integration/server/fixtures/adversarial-closure/cases/active-dram-fabric.ss")
       (suite-export active-dram-fabric-test))
     (fixture "compositional-shadow-dram"
-      (requirement "REQ-DELC-39")
+      (requirement "REQ-DELC-40")
       (domain "residency/dram-compositional-frame-fabric, residency/dram-tier-cascade-coordinator, emmu-kv/tier-dram-bank, kv-tiering-plane/kv-slice-worker, kv-tiering-plane/kv-offload, kv-tiering-plane/kv-tiering, kv-tiering-plane/kv-disk-store, kv-tiering-plane/memory-governor, http-plane/single-machine-residency-bootstrap")
       (lean-proof "dev/proofs/lean/CompositionalShadowDramSafety.lean")
       (quint-spec "dev/proofs/quint/compositional_shadow_dram_spec.qnt")
       (case-file "t/integration/server/fixtures/adversarial-closure/cases/compositional-shadow-dram.ss")
-      (suite-export compositional-shadow-dram-test))))
+      (suite-export compositional-shadow-dram-test))
+    (fixture "metal-shadow-anchor-convergence"
+      (requirement "REQ-DELC-43")
+      (domain "residency/metal-shadow-anchor-bridge, residency-guard/adaptive-circuit-breaker, scheduler-plane/residency-wave-guard, http-plane/metal-graph-span-bridge, http-plane/metal-span-wave-actuator, kv-tiering-plane/memory-governor, http-plane/single-machine-residency-bootstrap")
+      (lean-proof "dev/proofs/lean/MetalShadowAnchorSafety.lean")
+      (quint-spec "dev/proofs/quint/metal_shadow_anchor_spec.qnt")
+      (case-file "t/integration/server/fixtures/adversarial-closure/cases/metal-shadow-anchor-convergence.ss")
+      (suite-export metal-shadow-anchor-convergence-test))))

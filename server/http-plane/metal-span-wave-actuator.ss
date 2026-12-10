@@ -269,47 +269,53 @@
   (void))
 
 ;; Flush R1 DFA-forced tokens (`sync-s32[0..sync-n-1]`) into `seq` with
-;; `logits-mode = 0` (no lm_head matmul!), advancing `cur-pos` by `sync-n`
-;; and updating `pending-tok` to `sync-s32[sync-n - 1]`.
+;; `logits-mode = 0` (no lm_head matmul!), chunked strictly by `ms.max-batch`
+;; (`RT-121c`), advancing `cur-pos` by `sync-n` and updating `pending-tok`.
 (def (%session-flush-sync-span! (sess : metal-span-session)
                                 (sync-s32 : :s32vector)
                                 (sync-n : :fixnum)) => :boolean
   (using (ms sess :- metal-span-session)
-    (if (fx<= sync-n 0)
-      #t
-      (let ((need-end (fx+ ms.cur-pos sync-n)))
-        (if (fx>= need-end ms.max-seq-len)
-          #f
-          (let* ((rc (residency-wave-guard-execute!
-                       (lambda ()
-                         (%session-run-quantum!
-                           sess
-                           (lambda ()
-                             (c-kont-batch-reset ms.bctx)
-                             (c-kont-batch-push-unmasked ms.bctx ms.base-seq ms.cur-pos ms.pending-tok)
-                             (let lp ((i 0 :- :fixnum))
-                               (when (fx< i (fx- sync-n 1))
-                                 (c-kont-batch-push-unmasked
-                                   ms.bctx ms.base-seq
-                                   (fx+ ms.cur-pos 1 i)
-                                   (s32vector-ref sync-s32 i))
-                                 (lp (fx+ i 1))))
-                             (%session-exec-bctx! sess 0))))
-                       (lambda (_deny)
-                         (telemetry-sink-record-slot! default-metal-span-actuator-telemetry-sink 7 1)
-                         -99)
-                       ms.fg-opt ms.track-id)))
-            (if (fx= (:- rc :fixnum) sync-n)
-              (begin
-                (let dlp ((i 0 :- :fixnum))
-                  (when (fx< i sync-n)
-                    (%session-advance-dfa! ms (s32vector-ref sync-s32 i))
-                    (dlp (fx+ i 1))))
-                (set! ms.cur-pos (fx+ ms.cur-pos sync-n))
-                (set! ms.pending-tok (s32vector-ref sync-s32 (fx- sync-n 1)))
-                (telemetry-sink-record-slot! default-metal-span-actuator-telemetry-sink 5 sync-n)
-                #t)
-              #f)))))))
+    (let ((eff-n (fxmin (fxmax 0 sync-n) (s32vector-length sync-s32))))
+      (if (fx<= eff-n 0)
+        #t
+        (let ((need-end (fx+ ms.cur-pos eff-n))
+              (chunk    (fxmax 1 ms.max-batch)))
+          (if (fx>= need-end ms.max-seq-len)
+            #f
+            (let lp-c ((off 0 :- :fixnum)) => :boolean
+              (if (fx>= off eff-n)
+                #t
+                (let* ((cnt (fxmin chunk (fx- eff-n off)))
+                       (rc  (residency-wave-guard-execute!
+                              (lambda ()
+                                (%session-run-quantum!
+                                  sess
+                                  (lambda ()
+                                    (c-kont-batch-reset ms.bctx)
+                                    (c-kont-batch-push-unmasked ms.bctx ms.base-seq ms.cur-pos ms.pending-tok)
+                                    (let lp ((i 0 :- :fixnum))
+                                      (when (fx< i (fx- cnt 1))
+                                        (c-kont-batch-push-unmasked
+                                          ms.bctx ms.base-seq
+                                          (fx+ ms.cur-pos 1 i)
+                                          (s32vector-ref sync-s32 (fx+ off i)))
+                                        (lp (fx+ i 1))))
+                                    (%session-exec-bctx! sess 0))))
+                              (lambda (_deny)
+                                (telemetry-sink-record-slot! default-metal-span-actuator-telemetry-sink 7 1)
+                                -99)
+                              ms.fg-opt ms.track-id)))
+                  (if (fx= (:- rc :fixnum) cnt)
+                    (begin
+                      (let dlp ((i 0 :- :fixnum))
+                        (when (fx< i cnt)
+                          (%session-advance-dfa! ms (s32vector-ref sync-s32 (fx+ off i)))
+                          (dlp (fx+ i 1))))
+                      (set! ms.cur-pos (fx+ ms.cur-pos cnt))
+                      (set! ms.pending-tok (s32vector-ref sync-s32 (fx+ off cnt -1)))
+                      (telemetry-sink-record-slot! default-metal-span-actuator-telemetry-sink 5 cnt)
+                      (lp-c (fx+ off cnt)))
+                    #f))))))))))
 
 ;; ============================================================================
 ;; 3. Plane-3 `WaveActuatorIface` & `BatchedWaveActuatorIface` Implementations
@@ -318,13 +324,17 @@
 (def (%metal-exec-coalesced-wave! (self : metal-span-session)
                                   sync-s32 sync-n draft-s32 draft-n _mcde-ok?)
   (using (ms self :- metal-span-session)
-    (if (or (not (fx= (atomic-fxbox-ref ms.closed-b (memory-order acquire)) 0))
-            (not ms.base-seq))
+    (if (not (fx= (atomic-fxbox-ref ms.closed-b (memory-order acquire)) 0))
       (vector 0 -1 0 #f 0)
       (with-owned-mutex-wait ms.sess-mu
-        (let* ((sn     (fxmax 0 (:- sync-n :fixnum)))
-               (dn     (fxmax 0 (:- draft-n :fixnum)))
-               (budget (residency-wave-guard-snapshot-budget 8 (fxmax 1 dn) 12000 ms.fg-opt ms.track-id)))
+        ;; RT-121a: Re-verify closed & base-seq INSIDE `ms.sess-mu` (zero UAF TOCTOU!)
+        (if (or (not (fx= (atomic-fxbox-ref ms.closed-b (memory-order acquire)) 0))
+                (not ms.base-seq))
+          (vector 0 -1 0 #f 0)
+          (let* ((sn     (fxmax 0 (:- sync-n :fixnum)))
+                 (dn     (fxmax 0 (:- draft-n :fixnum)))
+                 ;; RT-121b: Pass `#f` for holes/vsync so concave hardware breaker caps govern!
+                 (budget (residency-wave-guard-snapshot-budget #f (fxmax 1 dn) #f ms.fg-opt ms.track-id)))
           (if (not (residency-wave-budget-admit-gpu-wave? budget))
             (begin
               (telemetry-sink-record-slot! default-metal-span-actuator-telemetry-sink 7 1)
@@ -385,7 +395,7 @@
                           (telemetry-sink-record-slot! default-metal-span-actuator-telemetry-sink 3 eff-dn))
                         (when (fx> acc-draft 0)
                           (telemetry-sink-record-slot! default-metal-span-actuator-telemetry-sink 4 acc-draft))
-                        (vector acc-draft bonus-tok (if (fx> acc-draft 0) 60 220) #f ms.wave-bytes)))))))))))))
+                        (vector acc-draft bonus-tok (if (fx> acc-draft 0) 60 220) #f ms.wave-bytes))))))))))))))
 
 (def (%session-ensure-hole-cursor! (ms : metal-span-session) (hid : :fixnum))
   (let ((existing (hash-get ms.hole-cursors hid)))
@@ -407,13 +417,23 @@
   (using (ms self :- metal-span-session)
     (let ((bn (fxmax 0 (:- batch-n :fixnum))))
       (if (or (fx<= bn 0)
-              (not (fx= (atomic-fxbox-ref ms.closed-b (memory-order acquire)) 0))
-              (not ms.base-seq))
+              (not (fx= (atomic-fxbox-ref ms.closed-b (memory-order acquire)) 0)))
         (vector (make-vector bn (vector 0 -1 0 #f 1000 200 100)) 0)
         (with-owned-mutex-wait ms.sess-mu
-          (let* ((budget (residency-wave-guard-snapshot-budget bn 8 12000 ms.fg-opt ms.track-id))
-                 (cap-h  (fxmin bn (fxmin (residency-wave-budget-max-holes budget)
-                                          (u32vector-length ms.out-cnts))))
+          ;; RT-121a/c: Re-verify closed/base-seq inside lock & bound `cap-h` by input vector lengths!
+          (if (or (not (fx= (atomic-fxbox-ref ms.closed-b (memory-order acquire)) 0))
+                  (not ms.base-seq)
+                  (not (s32vector? hole-ids))
+                  (not (s32vector? draft-lens))
+                  (not (vector? draft-vecs)))
+            (vector (make-vector bn (vector 0 -1 0 #f 1000 200 100)) 0)
+            (let* ((budget (residency-wave-guard-snapshot-budget bn #f #f ms.fg-opt ms.track-id))
+                   (cap-h  (fxmin bn
+                                  (fxmin (residency-wave-budget-max-holes budget)
+                                         (fxmin (u32vector-length ms.out-cnts)
+                                                (fxmin (s32vector-length (:- hole-ids :s32vector))
+                                                       (fxmin (s32vector-length (:- draft-lens :s32vector))
+                                                              (vector-length (:- draft-vecs :vector))))))))
                  (cap-g  (fxmin (residency-wave-budget-max-gamma budget)
                                 (fxmax 0 (fx- ms.out-stride 1)))))
             (if (or (not (residency-wave-budget-admit-gpu-wave? budget))
@@ -487,7 +507,7 @@
                         (telemetry-sink-record-slot! default-metal-span-actuator-telemetry-sink 6 cap-h)
                         (when (fx> tot-acc 0)
                           (telemetry-sink-record-slot! default-metal-span-actuator-telemetry-sink 4 tot-acc))
-                        (vector out-vec ms.wave-bytes)))))))))))))
+                        (vector out-vec ms.wave-bytes))))))))))))))
 
 (implement WaveActuatorIface metal-span-session
   (exec-coalesced-wave! %metal-exec-coalesced-wave!))
@@ -517,24 +537,28 @@
     (using (ms sess :- metal-span-session)
       (when (fx= (atomic-fxbox-swap! ms.closed-b 1 (memory-order acquire-release)) 0)
         (let ((rel-cnt 0))
-          (with-catch
-            void
-            (lambda ()
-              (%session-run-quantum!
-                ms
-                (lambda ()
-                  (hash-for-each
-                    (lambda (_k hc)
-                      (when (and (metal-hole-cursor? hc) (metal-hole-cursor-seq hc))
-                        (emmu-seq-release-all! (metal-hole-cursor-seq hc))
-                        (set! (metal-hole-cursor-seq hc) #f)
-                        (set! rel-cnt (fx+ rel-cnt 1))))
-                    ms.hole-cursors)
-                  (when ms.base-seq
-                    (emmu-seq-release-all! ms.base-seq)
-                    (set! ms.base-seq #f)
-                    (set! rel-cnt (fx+ rel-cnt 1)))
-                  #t))))
+          ;; RT-121a: Acquire `ms.sess-mu` so NO in-flight GPU wave can race
+          ;; `emmu-seq-release-all!` on `ms.base-seq` or `ms.hole-cursors`!
+          (with-owned-mutex-wait ms.sess-mu
+            (with-catch
+              void
+              (lambda ()
+                (%session-run-quantum!
+                  ms
+                  (lambda ()
+                    (hash-for-each
+                      (lambda (_k hc)
+                        (when (and (metal-hole-cursor? hc) (metal-hole-cursor-seq hc))
+                          (emmu-seq-release-all! (metal-hole-cursor-seq hc))
+                          (set! (metal-hole-cursor-seq hc) #f)
+                          (set! rel-cnt (fx+ rel-cnt 1))))
+                      ms.hole-cursors)
+                    (hash-clear! ms.hole-cursors)
+                    (when ms.base-seq
+                      (emmu-seq-release-all! ms.base-seq)
+                      (set! ms.base-seq #f)
+                      (set! rel-cnt (fx+ rel-cnt 1)))
+                    #t)))))
           (when (fx> rel-cnt 0)
             (telemetry-sink-record-slot! default-metal-span-actuator-telemetry-sink 8 rel-cnt))
           (when (and ms.vm-registered? (server-state? ms.server-opt))
@@ -552,7 +576,7 @@
                                      (cdfa-opt #f)
                                      (fg-opt #f)
                                      (track-id : :symbol := 'primary-gen))
-  (let ((budget (residency-wave-guard-snapshot-budget 8 8 12000 fg-opt track-id)))
+  (let ((budget (residency-wave-guard-snapshot-budget #f #f #f fg-opt track-id)))
     (if (not (residency-wave-budget-admit-gpu-wave? budget))
       (begin
         (telemetry-sink-record-slot! default-metal-span-actuator-telemetry-sink 7 1)

@@ -71,6 +71,8 @@
   circuit-breaker-refresh-host-telemetry!
   circuit-breaker-snapshot-budget
   circuit-breaker-try-enter-wave!
+  circuit-breaker-wave-epoch
+  circuit-breaker-abort-probe!
   circuit-breaker-exit-wave!
   circuit-breaker-register-evict-hook!
   circuit-breaker-unregister-evict-hook!
@@ -318,6 +320,8 @@
    (probe-ok-streak      : :fixnum)
    (ewma-wave-us         : :fixnum)
    (baseline-wave-us     : :fixnum)   ;; self-calibrated healthy wave latency floor (us)
+   (wave-epoch           : :fixnum)   ;; monotonic epoch fencing stale pre-trip / post-reset exits
+   (active-probe-epoch   : :fixnum)   ;; 0 when no probe active; exact epoch of the live HALF_OPEN probe
    probe-in-flight-b                  ;; atomic-fxbox (0 or 1 — strict single-probe CAS!)
    (evict-hooks          : :list))    ;; list of `(cons id thunk)` run OUTSIDE lock on trip
   id: tao3k/kontinuum#residency-circuit-breaker
@@ -366,6 +370,7 @@
           (if (eq? st0 'open) (fx+ (%cb-now-us) (fx* (fxmax 1 base-cool) 1000)) 0)
           (if (eq? st0 'open) 1 0) (if (eq? st0 'open) 1 0)
           0 0 0 0 0 0 0 0
+          1 0
           (make-atomic-fxbox 0) '())))))
 
 (def (make-host-probed-residency-circuit-breaker (display-hz : :fixnum := 60))
@@ -403,12 +408,20 @@
       (set! c.total-trips (fx+ c.total-trips 1))
       (set! c.open-until-us (fx+ now-us (fx* cool-ms 1000)))
       (set! c.probe-ok-streak 0)
+      (set! c.wave-epoch (fx+ c.wave-epoch 1))
+      (set! c.active-probe-epoch 0)
+      (atomic-fxbox-set! c.probe-in-flight-b 0 (memory-order release))
       (if was-open? '() c.evict-hooks))))
 
 (def (circuit-breaker-state (cb : residency-breaker)) => :symbol
   (:- (with-owned-mutex-wait (residency-breaker-mu cb)
         (residency-breaker-state cb))
       :symbol))
+
+(def (circuit-breaker-wave-epoch (cb : residency-breaker)) => :fixnum
+  (:- (with-owned-mutex-wait (residency-breaker-mu cb)
+        (residency-breaker-wave-epoch cb))
+      :fixnum))
 
 (def (circuit-breaker-watermarks (cb : residency-breaker))
   (using (c cb :- residency-breaker)
@@ -509,6 +522,15 @@
 (def (circuit-breaker-refresh-host-telemetry! (cb : residency-breaker)) => :symbol
   (circuit-breaker-ingest-telemetry! cb (host-os-detailed-memory-telemetry)))
 
+(def (%cb-recovery-eligible? (c : residency-breaker) (now-us : :fixnum)) => :boolean
+  (and (eq? (residency-breaker-state c) 'open)
+       (fx>= now-us (residency-breaker-open-until-us c))
+       (fx>= (residency-breaker-last-avail-mib c) (residency-breaker-r-recover-mib c))
+       (fx= (residency-breaker-last-swapout-rate c) 0)
+       (fx= (residency-breaker-last-pageout-rate c) 0)
+       (fx< (residency-breaker-last-burn-rate c) (residency-breaker-burn-trip-mib-s c))
+       (not (residency-breaker-last-kernel-crit? c))))
+
 (def (circuit-breaker-snapshot-budget (cb : residency-breaker)
                                       (req-holes-opt #f)
                                       (req-gamma-opt #f)
@@ -517,29 +539,17 @@
   (let ((now-us (if (fixnum? now-us-opt) (:- now-us-opt :fixnum) (%cb-now-us))))
     (:- (with-owned-mutex-wait (residency-breaker-mu cb)
           (using (c cb :- residency-breaker)
-            ;; Check hysteresis recovery eligibility (`OPEN -> HALF_OPEN` preview)
-            (when (and (eq? c.state 'open)
-                       (fx>= now-us c.open-until-us)
-                       (fx>= c.last-avail-mib c.r-recover-mib)
-                       (fx= c.last-swapout-rate 0)
-                       (fx= c.last-pageout-rate 0)
-                       (not c.last-kernel-crit?))
-              (set! c.state 'half-open)
-              (set! c.probe-ok-streak 0))
-            (let-values (((hw-h hw-g hw-v)
-                          (adaptive-derive-hardware-wave-caps
-                            c.total-ram-mib c.pcores c.display-hz c.ewma-wave-us c.unified-memory? c.baseline-wave-us)))
-              (let ((bh (if (and (fixnum? req-holes-opt) (fx> req-holes-opt 0)) (fxmin hw-h req-holes-opt) hw-h))
-                    (bg (if (and (fixnum? req-gamma-opt) (fx> req-gamma-opt 0)) (fxmin hw-g req-gamma-opt) hw-g))
-                    (bv (if (and (fixnum? req-vsync-opt) (fx>= req-vsync-opt 0)) (fxmin hw-v req-vsync-opt) hw-v)))
-                (adaptive-compute-breaker-budget
-                  c.state c.last-avail-mib c.r-trip-mib c.r-warn-mib bh bg bv)))))
+            (let ((eff-st (if (%cb-recovery-eligible? cb now-us) 'half-open c.state)))
+              (let-values (((hw-h hw-g hw-v)
+                            (adaptive-derive-hardware-wave-caps
+                              c.total-ram-mib c.pcores c.display-hz c.ewma-wave-us c.unified-memory? c.baseline-wave-us)))
+                (let ((bh (if (and (fixnum? req-holes-opt) (fx> req-holes-opt 0)) (fxmin hw-h req-holes-opt) hw-h))
+                      (bg (if (and (fixnum? req-gamma-opt) (fx> req-gamma-opt 0)) (fxmin hw-g req-gamma-opt) hw-g))
+                      (bv (if (and (fixnum? req-vsync-opt) (fx>= req-vsync-opt 0)) (fxmin hw-v req-vsync-opt) hw-v)))
+                  (adaptive-compute-breaker-budget
+                    eff-st c.last-avail-mib c.r-trip-mib c.r-warn-mib bh bg bv))))))
         adaptive-breaker-budget)))
 
-;; Atomic GPU wave entry gate:
-;;   - Returns `(values admitted? is-probe? reason budget)`
-;;   - `OPEN`: unconditionally `#f` (increments `total-open-denials`).
-;;   - `HALF_OPEN`: atomic CAS `probe-in-flight: 0 -> 1` admits AT MOST ONE probe wave!
 (def (circuit-breaker-try-enter-wave! (cb : residency-breaker)
                                       (req-holes-opt #f)
                                       (req-gamma-opt #f)
@@ -548,13 +558,7 @@
   (let ((now-us (if (fixnum? now-us-opt) (:- now-us-opt :fixnum) (%cb-now-us))))
     (with-owned-mutex-wait (residency-breaker-mu cb)
       (using (c cb :- residency-breaker)
-        ;; Hysteresis-gated `OPEN -> HALF_OPEN` transition
-        (when (and (eq? c.state 'open)
-                   (fx>= now-us c.open-until-us)
-                   (fx>= c.last-avail-mib c.r-recover-mib)
-                   (fx= c.last-swapout-rate 0)
-                   (fx= c.last-pageout-rate 0)
-                   (not c.last-kernel-crit?))
+        (when (%cb-recovery-eligible? cb now-us)
           (set! c.state 'half-open)
           (set! c.probe-ok-streak 0))
         (let-values (((hw-h hw-g hw-v)
@@ -572,6 +576,8 @@
               ((half-open)
                (if (fx= (atomic-fxbox-compare-and-swap! c.probe-in-flight-b 0 1 (memory-order acquire-release)) 0)
                  (begin
+                   (set! c.wave-epoch (fx+ c.wave-epoch 1))
+                   (set! c.active-probe-epoch c.wave-epoch)
                    (set! c.total-probes (fx+ c.total-probes 1))
                    (values #t #t 'half-open-probe bud))
                  (begin
@@ -581,84 +587,110 @@
               (else
                (values #t #f 'admitted bud)))))))))
 
-;; Exact-once wave completion / exception unwind handler:
-;;   - Releases `probe-in-flight` if `is-probe?`
-;;   - Updates EWMA wave latency, checks SLO & fault limits
+;; RT-119: Cancel a HALF_OPEN probe that was denied before executing on GPU
+;; (e.g. track hibernated/switching) WITHOUT crediting `probe-ok-streak`!
+(def (circuit-breaker-abort-probe! (cb : residency-breaker)
+                                   (wave-epoch-opt #f)) => :symbol
+  (:- (with-owned-mutex-wait (residency-breaker-mu cb)
+        (using (c cb :- residency-breaker)
+          (when (and (fx> c.active-probe-epoch 0)
+                     (or (not (fixnum? wave-epoch-opt))
+                         (fx= (:- wave-epoch-opt :fixnum) c.active-probe-epoch)))
+            (set! c.active-probe-epoch 0)
+            (atomic-fxbox-set! c.probe-in-flight-b 0 (memory-order release)))
+          c.state))
+      :symbol))
+
+;; Exact-once epoch-fenced wave completion / exception unwind handler (`RT-118`):
+;;   - Ignores stale probes whose epoch no longer matches `active-probe-epoch`
+;;     (never clobbers a newer live probe or re-trips a freshly reset breaker!)
+;;   - Ignores stale normal waves from prior epochs or when breaker is already `'open`
 ;;   - Closes `HALF_OPEN -> CLOSED` after `probe-ok-target` clean probes, or re-trips `OPEN`!
 (def (circuit-breaker-exit-wave! (cb : residency-breaker)
                                  (is-probe? : :boolean)
                                  (wave-us : :fixnum)
                                  (ok? : :boolean)
-                                 (now-us-opt #f)) => :symbol
+                                 (now-us-opt #f)
+                                 (wave-epoch-opt #f)) => :symbol
   (let ((now-us (if (fixnum? now-us-opt) (:- now-us-opt :fixnum) (%cb-now-us))))
     (let-values (((new-st hooks)
                   (with-owned-mutex-wait (residency-breaker-mu cb)
                     (using (c cb :- residency-breaker)
-                      (when is-probe?
-                        (atomic-fxbox-set! c.probe-in-flight-b 0 (memory-order release)))
-                      ;; Update self-calibrated baseline floor & integer EWMA wave latency
-                      ;; Ignore sub-2ms metadata/prefix-restore blits when calibrating GPU
-                      ;; compute wave baseline so a 0.3ms KV rewind never makes a healthy
-                      ;; 60ms Metal GEMM wave look thermally throttled!
-                      (when (and ok? (fx>= wave-us 2000))
-                        (set! c.baseline-wave-us
-                              (if (fx= c.baseline-wave-us 0)
-                                wave-us
-                                (fxmin c.baseline-wave-us wave-us)))
-                        (set! c.ewma-wave-us
-                              (if (fx= c.ewma-wave-us 0)
-                                wave-us
-                                (fxquotient (fx+ (fx* c.ewma-wave-us 3) wave-us) 4))))
-                      ;; Self-calibrated anomaly SLO: `max(slo_floor_us, slo_mult * baseline_wave_us)`
-                      ;; so healthy 50-150ms LLM Metal waves NEVER false-trip, while genuine
-                      ;; GPU thermal stalls or Metal command-queue hangs trip immediately!
-                      (let* ((ref-base (if (fx> c.baseline-wave-us 0) c.baseline-wave-us c.ewma-wave-us))
-                             (slo-cap  (fxmax c.slo-floor-us (fx* ref-base c.slo-breach-mult)))
-                             (slow?    (and (fx> slo-cap 0) (fx> wave-us slo-cap))))
-                        (cond
-                          (is-probe?
-                           (let ((clean? (and ok?
-                                              (not slow?)
-                                              (eq? c.state 'half-open)
-                                              (fx>= c.last-avail-mib c.r-recover-mib)
-                                              (fx= c.last-swapout-rate 0)
-                                              (not c.last-kernel-crit?))))
-                             (if clean?
-                               (let ((ns (fx+ c.probe-ok-streak 1)))
-                                 (if (fx>= ns c.probe-ok-target)
-                                   (begin
-                                     (set! c.state (if (fx>= c.last-avail-mib c.r-warn-mib) 'closed 'degraded))
-                                     (set! c.trip-reason 'none)
-                                     (set! c.trip-count 0)
-                                     (set! c.consec-faults 0)
-                                     (set! c.consec-slow-waves 0)
-                                     (set! c.probe-ok-streak 0)
-                                     (set! c.total-recoveries (fx+ c.total-recoveries 1))
-                                     (values c.state '()))
-                                   (begin
-                                     (set! c.probe-ok-streak ns)
-                                     (values 'half-open '()))))
-                               (let ((hk (%cb-trip-locked! cb (if ok? 'probe-slo-breach 'probe-fault) now-us)))
-                                 (values 'open hk)))))
-                          ((not ok?)
-                           (let ((nf (fx+ c.consec-faults 1)))
-                             (set! c.consec-faults nf)
-                             (if (fx>= nf c.fault-trip-limit)
-                               (let ((hk (%cb-trip-locked! cb 'wave-fault now-us)))
-                                 (values 'open hk))
-                               (values c.state '()))))
-                          (slow?
-                           (set! c.consec-faults 0)
-                           (let ((ns (fx+ c.consec-slow-waves 1)))
-                             (set! c.consec-slow-waves ns)
-                             (if (fx>= ns c.slow-trip-limit)
-                               (let ((hk (%cb-trip-locked! cb 'latency-slo now-us)))
-                                 (values 'open hk))
-                               (values c.state '()))))
-                          (else
-                           (set! c.consec-faults 0)
-                           (set! c.consec-slow-waves 0)
-                           (values c.state '()))))))))
+                      (cond
+                        ;; RT-118a: Stale probe fence (wrong epoch or post-reset/trip)
+                        ((and is-probe?
+                              (or (fx= c.active-probe-epoch 0)
+                                  (and (fixnum? wave-epoch-opt)
+                                       (not (fx= (:- wave-epoch-opt :fixnum) c.active-probe-epoch)))))
+                         (values c.state '()))
+                        ;; RT-118c: Stale pre-trip normal wave fence
+                        ((and (not is-probe?)
+                              (or (eq? c.state 'open)
+                                  (and (fixnum? wave-epoch-opt)
+                                       (not (fx= (:- wave-epoch-opt :fixnum) c.wave-epoch)))))
+                         (values c.state '()))
+                        (else
+                         (when is-probe?
+                           (set! c.active-probe-epoch 0)
+                           (atomic-fxbox-set! c.probe-in-flight-b 0 (memory-order release)))
+                         (when (and ok? (fx>= wave-us 2000))
+                           (set! c.baseline-wave-us
+                                 (if (fx= c.baseline-wave-us 0)
+                                   wave-us
+                                   (fxmin c.baseline-wave-us wave-us)))
+                           (set! c.ewma-wave-us
+                                 (if (fx= c.ewma-wave-us 0)
+                                   wave-us
+                                   (fxquotient (fx+ (fx* c.ewma-wave-us 3) wave-us) 4))))
+                         (let* ((ref-base (if (fx> c.baseline-wave-us 0) c.baseline-wave-us c.ewma-wave-us))
+                                (slo-cap  (fxmax c.slo-floor-us (fx* ref-base c.slo-breach-mult)))
+                                (slow?    (and (fx> slo-cap 0) (fx> wave-us slo-cap))))
+                           (cond
+                             (is-probe?
+                              (let ((clean? (and ok?
+                                                 (not slow?)
+                                                 (eq? c.state 'half-open)
+                                                 (fx>= c.last-avail-mib c.r-recover-mib)
+                                                 (fx= c.last-swapout-rate 0)
+                                                 (fx= c.last-pageout-rate 0)
+                                                 (fx< c.last-burn-rate c.burn-trip-mib-s)
+                                                 (not c.last-kernel-crit?))))
+                                (if clean?
+                                  (let ((ns (fx+ c.probe-ok-streak 1)))
+                                    (if (fx>= ns c.probe-ok-target)
+                                      (begin
+                                        (set! c.state (if (fx>= c.last-avail-mib c.r-warn-mib) 'closed 'degraded))
+                                        (set! c.trip-reason 'none)
+                                        (set! c.trip-count 0)
+                                        (set! c.consec-faults 0)
+                                        (set! c.consec-slow-waves 0)
+                                        (set! c.probe-ok-streak 0)
+                                        (set! c.total-recoveries (fx+ c.total-recoveries 1))
+                                        (values c.state '()))
+                                      (begin
+                                        (set! c.probe-ok-streak ns)
+                                        (values 'half-open '()))))
+                                  (let ((hk (%cb-trip-locked! cb (if ok? 'probe-slo-breach 'probe-fault) now-us)))
+                                    (values 'open hk)))))
+                             ((not ok?)
+                              (let ((nf (fx+ c.consec-faults 1)))
+                                (set! c.consec-faults nf)
+                                (if (fx>= nf c.fault-trip-limit)
+                                  (let ((hk (%cb-trip-locked! cb 'wave-fault now-us)))
+                                    (values 'open hk))
+                                  (values c.state '()))))
+                             (slow?
+                              (set! c.consec-faults 0)
+                              (let ((ns (fx+ c.consec-slow-waves 1)))
+                                (set! c.consec-slow-waves ns)
+                                (if (fx>= ns c.slow-trip-limit)
+                                  (let ((hk (%cb-trip-locked! cb 'latency-slo now-us)))
+                                    (values 'open hk))
+                                  (values c.state '()))))
+                             (else
+                              (set! c.consec-faults 0)
+                              (set! c.consec-slow-waves 0)
+                              (values c.state '()))))))))))
       (when (pair? hooks)
         (%cb-run-evict-hooks! hooks))
       (:- new-st :symbol))))
@@ -677,6 +709,8 @@
                              (avail-mib-opt #f)) => :void
   (with-owned-mutex-wait (residency-breaker-mu cb)
     (using (c cb :- residency-breaker)
+      (set! c.wave-epoch (fx+ c.wave-epoch 1))
+      (set! c.active-probe-epoch 0)
       (atomic-fxbox-set! c.probe-in-flight-b 0 (memory-order release))
       (set! c.state 'closed)
       (set! c.trip-reason 'none)

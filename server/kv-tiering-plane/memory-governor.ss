@@ -60,6 +60,8 @@
         memory-governor-compositional-fabric
         memory-governor-attach-tier-cascade!
         memory-governor-tier-cascade
+        memory-governor-attach-shadow-anchor-coord!
+        memory-governor-shadow-anchor-coord
         memory-governor-compact-cold-kv!
         memory-governor-rehydrate-cold-kv
         memory-governor-run-low-memory-arbitrage!
@@ -91,6 +93,7 @@
 (def %gov-dram-fabric  (make-atomic-box #f))
 (def %gov-comp-fabric  (make-atomic-box #f))
 (def %gov-tier-cascade (make-atomic-box #f))
+(def %gov-shadow-anchor (make-atomic-box #f))
 
 (def (reset-memory-governor!) => :void
   (memory-governor-reset-policy-state!)
@@ -100,6 +103,7 @@
   (atomic-box-set! %gov-dram-fabric #f (memory-order release))
   (atomic-box-set! %gov-comp-fabric #f (memory-order release))
   (atomic-box-set! %gov-tier-cascade #f (memory-order release))
+  (atomic-box-set! %gov-shadow-anchor #f (memory-order release))
   (kv-offload-set-dram-floor-cap-bytes! 0)
   (kv-disk-set-floor-pressure-fn! #f)
   (void))
@@ -221,6 +225,13 @@
 
 (def (memory-governor-tier-cascade)
   (atomic-box-ref %gov-tier-cascade (memory-order acquire)))
+
+(def (memory-governor-attach-shadow-anchor-coord! sc) => :boolean
+  (atomic-box-set! %gov-shadow-anchor sc (memory-order release))
+  #t)
+
+(def (memory-governor-shadow-anchor-coord)
+  (atomic-box-ref %gov-shadow-anchor (memory-order acquire)))
 
 ;; Live cold-KV sub-bit compaction (`RT-97`, `RT-100`): enforces attention-sink
 ;; protection (`token-pos < sink-count`) and selects 3.0-bit TurboQuant QJL (soft)
@@ -753,6 +764,9 @@
               ("tier_cascade_attached" (if (atomic-box-ref %gov-tier-cascade (memory-order acquire)) #t #f))
               ("tier_cascade" (let ((tc (atomic-box-ref %gov-tier-cascade (memory-order acquire))))
                                 (and tc (with-catch (lambda (_e) #f) (lambda () (.call tc .snapshot))))))
+              ("shadow_anchor_attached" (if (atomic-box-ref %gov-shadow-anchor (memory-order acquire)) #t #f))
+              ("shadow_anchor" (let ((sc (atomic-box-ref %gov-shadow-anchor (memory-order acquire))))
+                                 (and sc (with-catch (lambda (_e) #f) (lambda () (.call sc .snapshot))))))
               ("soft_triggers" (atomic-fxbox-ref %gov-soft-triggers (memory-order acquire)))
               ("hard_triggers" (atomic-fxbox-ref %gov-hard-triggers (memory-order acquire)))
               ("critical_triggers" (atomic-fxbox-ref %gov-crit-triggers (memory-order acquire)))

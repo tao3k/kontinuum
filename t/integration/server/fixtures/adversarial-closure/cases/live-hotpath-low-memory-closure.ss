@@ -16,6 +16,7 @@
 
 (import :std/test
         (only-in :clan/poo/object .call .@)
+        :tao3k/kontinuum/runtime/emmu-kv/host-os-probe
         :tao3k/kontinuum/runtime/residency/mixed-precision-expert-pool
         :tao3k/kontinuum/runtime/residency/cross-plane-memory-arbitrage
         :tao3k/kontinuum/runtime/residency/cold-kv-subbit-compactor
@@ -63,6 +64,7 @@
 
     (test-case "RT-97 & RT-100: Dense-model bootstrap wires live sink-protected ColdKvSubbitCompactor + verified rehydration"
       (reset-memory-governor!)
+      (host-os-set-memory-probe-override! (lambda () (values 32768 20480 'nominal)))
       (let ((bind (bootstrap-single-machine-residency! (* 2048 1048576) 256 32 4 4096 #f)))
         (try
           (check (single-machine-residency-binding-primary-admitted? bind) => #t)
@@ -131,7 +133,8 @@
             (shutdown-single-machine-residency! bind)
             (check (memory-governor-arbitrator) => #f)
             (check (memory-governor-kv-compactor) => #f)
-            (reset-memory-governor!)))))
+            (reset-memory-governor!)
+            (host-os-set-memory-probe-override! #f)))))
 
     (test-case "RT-98 & RT-103: Live MoE wave CPU-NEON leases release exact-once on end, unwind, duplicate end & shutdown"
       (let* ((tbl (install-live-moe-strata-cache! 4 8 2 1048576))

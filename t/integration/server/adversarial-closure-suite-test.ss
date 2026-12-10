@@ -25,7 +25,8 @@
         ./fixtures/adversarial-closure/cases/hybrid-offload-bitplane-and-hadamard-subbit
         ./fixtures/adversarial-closure/cases/live-hotpath-low-memory-closure
         ./fixtures/adversarial-closure/cases/active-dram-fabric
-        ./fixtures/adversarial-closure/cases/compositional-shadow-dram)
+        ./fixtures/adversarial-closure/cases/compositional-shadow-dram
+        ./fixtures/adversarial-closure/cases/metal-shadow-anchor-convergence)
 
 (export adversarial-closure-suite-test)
 
@@ -65,7 +66,9 @@
     (cons 'active-dram-fabric-test
           active-dram-fabric-test)
     (cons 'compositional-shadow-dram-test
-          compositional-shadow-dram-test)))
+          compositional-shadow-dram-test)
+    (cons 'metal-shadow-anchor-convergence-test
+          metal-shadow-anchor-convergence-test)))
 
 (def (%field-ref fields key)
   (let ((entry (assq key fields)))
