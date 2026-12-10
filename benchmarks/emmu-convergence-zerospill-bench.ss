@@ -7,7 +7,7 @@
 ;;;   x Zero-Spill Paired-AMX x Compact FP16 Activation Pipe x Autonomous Single-CB
 ;;;   VPT Migration x Open N-Bank Disjoint Mega-Wave Ring (`16L x 128E, 4096 tok`).
 
-(import :tao3k/kontinuum/runtime/emmu/convergence-zerospill-wave)
+(import :tao3k/kontinuum/runtime/emmu-kv/convergence-zerospill-wave)
 
 (export main)
 

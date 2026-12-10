@@ -20,7 +20,7 @@
 ;;;      Lipschitz inter-layer coupling drift envelope (`'exact-single-layer`,
 ;;;      `'weak-coupling-direct`, `'reanchor-required`).
 
-(import :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
+(import :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         (only-in :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
                  fnv64-string)
         :tao3k/kontinuum/runtime/residency/gdn-cartridge-row-quant-codec

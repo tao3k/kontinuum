@@ -27,7 +27,7 @@
 (import
  :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime 
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
-        :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline)
+        :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline)
 
 (export +i8mm-mode-f32-exact+
         +i8mm-mode-scalar+

@@ -18,7 +18,7 @@
         :tao3k/kontinuum/std/protocols/objects
         "./execution-engine.ss"
         "./plan-policy.ss"
-        "./metal-evaluator.ss"
+        "./device-evaluator.ss"
         "./bpe-tokenizer.ss")
 
 (export InferenceExecutionCoordinator.

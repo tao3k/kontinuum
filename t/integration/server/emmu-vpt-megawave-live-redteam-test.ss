@@ -20,8 +20,8 @@
 (import :std/test
         :clan/poo/object
         :tao3k/kontinuum/init
-        :tao3k/kontinuum/runtime/emmu/vpt-megawave
-        :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline)
+        :tao3k/kontinuum/runtime/emmu-kv/vpt-megawave
+        :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline)
 
 (export emmu-vpt-megawave-redteam-test)
 
@@ -51,7 +51,7 @@
   (test-suite "ADR-0110 Live Metal 3 VPT Mega-Wave Bridge (+vpt-megawave) Red-Team"
 
     (test-case "1. Explicit Yuanxu Runtime.emmu +vpt-megawave DI & live caps"
-      (let* ((em (.get Runtime emmu))
+      (let* ((em (.get Runtime emmu-kv))
              (mw (.get em vpt-megawave)))
         (check (object? mw) => #t)
         (check (.ref mw 'feature) => 'vpt-megawave)

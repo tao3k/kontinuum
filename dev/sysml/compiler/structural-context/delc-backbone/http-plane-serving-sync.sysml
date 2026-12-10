@@ -9,7 +9,7 @@ package KontinuumDelcHttpPlaneServingSync {
     private import ScalarValues::*;
 
     requirement def <'REQ-DELC-42'> SingleAuthorityHttpPlaneServingSyncRequirement {
-        doc /* `runtime/emmu/` (`Emmu`, `runtime/emmu/serving-lifecycle-governor.ss`)
+        doc /* `runtime/emmu-kv/` (`Emmu`, `runtime/emmu-kv/serving-lifecycle-governor.ss`)
              * mounted under Yuanxu Feature `(emmu +serving-lifecycle-governor)`
              * (`ServingLifecycleGovernorCoordinator.`, `EmmuServingLifecycleContract`)
              * is the sole authoritative serving-lifecycle synchronization governor for

@@ -6,8 +6,8 @@
 ;;;   EMMU Tamper-Evident FIPS 180-4 SHA-256 Hash-Chained Operational Audit
 ;;;   Trail & Async-Signal-Safe POSIX SIGHUP Zero-Downtime Policy Hot-Reload.
 
-(import :tao3k/kontinuum/runtime/emmu/observability-quota-drain
-        :tao3k/kontinuum/runtime/emmu/audit-chain-policy-reload
+(import :tao3k/kontinuum/runtime/emmu-kv/observability-quota-drain
+        :tao3k/kontinuum/runtime/emmu-kv/audit-chain-policy-reload
         :tao3k/kontinuum/server/http-plane/emmu-observability-quota-serving
         :tao3k/kontinuum/server/http-plane/emmu-audit-policy-serving
         :tao3k/kontinuum/server/http-plane/emmu-unified-serving-plane

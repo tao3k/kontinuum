@@ -345,8 +345,9 @@
       '("server" "runtime"))
     ;; 11. Portable plane sovereignty (`REQ-DELC-63/65/68`):
     ;;     - `server/http-plane/` MUST NOT import vendor/model-specific `models/qwen/` directly.
-    ;;     - Portable `runtime/{decode,emmu,residency,inference-engine,evolution}` and
+    ;;     - Portable `runtime/{decode,emmu-kv,residency,inference-engine,evolution}` and
     ;;       `server/idwr-mesh/features` MUST NOT carry vendor-locked filenames (outside `platforms/`).
+    ;;     - `runtime/emmu` duplicate root MUST NOT exist (`runtime/emmu-kv` is the sole authoritative EMMU root).
     ;;     - `runtime/residency*` MUST NOT hardcode `36864` or `24576` wave-cap step cliffs.
     ;;     - `dev/proofs/`, `dev/sysml/`, `t/integration/server/fixtures/` MUST NOT carry `zero-legacy` filenames.
     (%for-each-ss (string-append srcdir "/server/http-plane") "server/http-plane"
@@ -371,8 +372,17 @@
                     (when (%sub-contains? lc vendor)
                       (set! leaks (cons (string-append "VENDOR_LOCKED_PORTABLE_FILENAME: " rel) leaks))))
                   '("metal" "cuda" "rocm" "vulkan" "ascend" "darwin")))))))
-      '("runtime/decode" "runtime/emmu" "runtime/residency" "runtime/inference-engine" "runtime/evolution"
+      '("runtime/decode" "runtime/emmu-kv" "runtime/residency" "runtime/inference-engine" "runtime/evolution"
         "server/idwr-mesh/features"))
+    (for-each
+      (lambda (retired)
+        (when (file-exists? (string-append srcdir "/" retired))
+          (set! leaks (cons (string-append "DUPLICATE_RUNTIME_ROOT_VIOLATION: " retired) leaks))))
+      '("runtime/emmu"
+        "runtime/residency-guard"
+        "runtime/thread-scheduler"
+        "runtime/fiber-scheduler"
+        "runtime/wave-pipeline"))
     (for-each
       (lambda (sub)
         (%for-each-ss (string-append srcdir "/" sub) sub
@@ -388,7 +398,7 @@
                                        (%sub-contains? cl "24576")))
                           (set! leaks (cons (string-append "HARDWARE_MAGIC_STEP_CLIFF: " rel ":" (number->string line-no)) leaks))))
                       (lp (+ line-no 1))))))))))
-      '("runtime/residency" "runtime/residency-guard"))
+      '("runtime/residency"))
     (letrec ((scan-debt
               (lambda (dir rel-prefix)
                 (when (and (file-exists? dir) (eq? (file-type dir) 'directory))

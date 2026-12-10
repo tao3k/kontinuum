@@ -49,14 +49,14 @@
                  lease-ledger-free-vector
                  lease-ledger-leased-vector
                  lease-ledger-close!)
-        (only-in :tao3k/kontinuum/runtime/residency-guard/types
+        (only-in :tao3k/kontinuum/runtime/residency/features/residency-guard/types
                  ResidencyGuardScopeType)
-        (only-in :tao3k/kontinuum/runtime/residency-guard/interface
+        (only-in :tao3k/kontinuum/runtime/residency/features/residency-guard/interface
                  ResidencyGuard)
-        (only-in :tao3k/kontinuum/runtime/residency-guard/objects
+        (only-in :tao3k/kontinuum/runtime/residency/features/residency-guard/objects
                  DesktopUnifiedMemoryPolicy.
                  make-residency-lease-ledger)
-        (only-in :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
+        (only-in :tao3k/kontinuum/runtime/residency/features/residency-guard/memory-floor-governor
                  SingleMachineFiveGigFloorPolicy.
                  SingleMachineCoResidencyFloorPolicy.
                  make-floor-model-spec

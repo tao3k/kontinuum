@@ -14,7 +14,7 @@
 
 (import :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
-        :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank)
+        :tao3k/kontinuum/runtime/emmu-kv/resumable-silicon-bank)
 
 (def (now-ms) (* (time->seconds (current-time)) 1000.0))
 

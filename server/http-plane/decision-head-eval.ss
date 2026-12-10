@@ -21,7 +21,7 @@
         :tao3k/kontinuum/server/http-plane/features/decision-stream/objects
         :tao3k/kontinuum/server/http-plane/features/escalation-stream/objects
         :tao3k/kontinuum/runtime/emmu-kv/delc-graph-session
-        (only-in :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
+        (only-in :tao3k/kontinuum/runtime/residency/features/residency-guard/memory-floor-governor
                  memory-floor-gov?
                  floor-governor-acquire-wave-borrow!
                  floor-governor-release-wave-borrow!)

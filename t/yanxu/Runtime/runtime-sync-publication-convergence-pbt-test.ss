@@ -12,7 +12,7 @@
 ;;;     read latency (`runtime/substrate-bridge/substrate-bridge.ss`).
 ;;;   - Wait-free monotonic `atomic-fxbox` temp-file sequence allocation and
 ;;;     atomic dual-slot poison-immune checkpoint rotation
-;;;     (`runtime/emmu/durable-checkpoint-codec.ss`, `durable-streaming-checkpoint.ss`).
+;;;     (`runtime/emmu-kv/durable-checkpoint-codec.ss`, `durable-streaming-checkpoint.ss`).
 ;;;   - Native `:std/sync/mutex-guard` (`with-owned-mutex-wait`) exception and
 ;;;     non-local `call/cc` continuation-escape lock release with zero deadlock
 ;;;     (`runtime/recurrent-state/objects.ss` and EMMU registries).
@@ -29,8 +29,8 @@
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/recurrent-state/objects
-        :tao3k/kontinuum/runtime/emmu/durable-checkpoint-codec
-        :tao3k/kontinuum/runtime/emmu/durable-streaming-checkpoint)
+        :tao3k/kontinuum/runtime/emmu-kv/durable-checkpoint-codec
+        :tao3k/kontinuum/runtime/emmu-kv/durable-streaming-checkpoint)
 
 (def (%make-temp-dir tag)
   (let ((d (string-append "/tmp/kont-rspc-" tag "-"

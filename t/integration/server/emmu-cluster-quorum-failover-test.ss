@@ -10,11 +10,11 @@
 
 (import :std/test
         (only-in :clan/poo/object .ref)
-        :tao3k/kontinuum/runtime/emmu/cluster-quorum-failover
-        :tao3k/kontinuum/runtime/emmu/distributed-handoff-mesh
-        :tao3k/kontinuum/runtime/emmu/graceful-drain-checkpoint
-        :tao3k/kontinuum/runtime/emmu/audit-chain-policy-reload
-        :tao3k/kontinuum/runtime/emmu/features/cluster-quorum-failover/types
+        :tao3k/kontinuum/runtime/emmu-kv/cluster-quorum-failover
+        :tao3k/kontinuum/runtime/emmu-kv/distributed-handoff-mesh
+        :tao3k/kontinuum/runtime/emmu-kv/graceful-drain-checkpoint
+        :tao3k/kontinuum/runtime/emmu-kv/audit-chain-policy-reload
+        :tao3k/kontinuum/runtime/emmu-kv/features/cluster-quorum-failover/types
         :tao3k/kontinuum/server/idwr-mesh/protocol-registry
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
         :tao3k/kontinuum/server/http-plane/emmu-distributed-handoff-serving

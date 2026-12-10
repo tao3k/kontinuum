@@ -24,7 +24,7 @@
 
 (import (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
                  make-completion-fifo-gate with-completion-fifo-gate)
-        :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
+        :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/gdn-chunk-wave-compiler
         :tao3k/kontinuum/runtime/residency/latent-thought-graft-bridge
         :tao3k/kontinuum/server/continuation-plane/effect-handlers

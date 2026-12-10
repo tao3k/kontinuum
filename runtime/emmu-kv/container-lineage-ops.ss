@@ -10,7 +10,8 @@
 ;;; Uses native Gerbil Standard Library (`:std/vector/u8vector`, `:std/os/pid`,
 ;;; `subf32vector-move!`) with ZERO C FFI and ZERO legacy wrappers.
 
-(import :std/sync/atomic
+(import (only-in :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe czw-cap-mask e2e-cap-mask tpr-cap-mask erw-cap-mask)
+        :std/sync/atomic
         :std/sync/mutex-guard
         :std/vector/u8vector
         (only-in :std/encoding/json string->json current-json-read-options make-JSONReadOptions)
@@ -667,17 +668,7 @@
 (def (vpt-megawave-cap-mask)
   (cond-expand (darwin 15) (else 3)))
 
-(def (czw-cap-mask)
-  (cond-expand (darwin 31) (else 17)))
-
-(def (e2e-cap-mask)
-  (cond-expand (darwin 15) (else 13)))
-
-(def (tpr-cap-mask)
-  (cond-expand (darwin 15) (else 10)))
-
-(def (erw-cap-mask)
-  (cond-expand (darwin 31) (else 13)))
+;; czw/e2e/tpr/erw-cap-mask imported from runtime/substrate-bridge/host-os-probe
 
 (def (cgw-cap-mask)
   (cond-expand (darwin 31) (else 24)))

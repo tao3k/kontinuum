@@ -17,15 +17,15 @@
 
 (import :clan/poo/object
         (only-in :tao3k/kontinuum/std/ops/tensor-ops rmsnorm-rows-f32)
-        :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
+        :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/heterogeneous-wave-graph
         :tao3k/kontinuum/runtime/wave-compiler/vocab-wave-compiler
         :tao3k/kontinuum/runtime/wave-compiler/gdn-chunk-wave-compiler
-        :tao3k/kontinuum/runtime/emmu/wave-executor
-        :tao3k/kontinuum/runtime/emmu/half-precision-kv-executor
-        :tao3k/kontinuum/runtime/emmu/int-matmul-kv-executor
-        :tao3k/kontinuum/runtime/emmu/mixed-kv-tier-executor
-        :tao3k/kontinuum/runtime/emmu/async-overlap-orchestrator
+        :tao3k/kontinuum/runtime/emmu-kv/wave-executor
+        :tao3k/kontinuum/runtime/emmu-kv/half-precision-kv-executor
+        :tao3k/kontinuum/runtime/emmu-kv/int-matmul-kv-executor
+        :tao3k/kontinuum/runtime/emmu-kv/mixed-kv-tier-executor
+        :tao3k/kontinuum/runtime/emmu-kv/async-overlap-orchestrator
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
         :tao3k/kontinuum/runtime/residency/emmu-slab-demotion-governor

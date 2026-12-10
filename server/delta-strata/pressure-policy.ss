@@ -17,12 +17,12 @@
 ;;; Strictly ZERO new C / Metal / CUDA lines; re-exported by `delta-strata-sse-bridge.ss`.
 
 (import :clan/poo/object
-        :tao3k/kontinuum/runtime/residency-guard/objects
+        :tao3k/kontinuum/runtime/residency/features/residency-guard/objects
         (only-in :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
                  host-hw-ram-mb
                  host-hw-available-ram-bytes
                  host-hw-vm-pressure-level)
-        (only-in :tao3k/kontinuum/runtime/emmu-kv/host-os-probe
+        (only-in :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
                  host-os-process-rss-bytes)
         :tao3k/kontinuum/server/continuation-plane/effect-handlers)
 

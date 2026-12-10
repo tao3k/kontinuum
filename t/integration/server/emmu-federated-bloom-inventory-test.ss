@@ -8,9 +8,9 @@
 
 (import :std/test
         :clan/poo/object
-        :tao3k/kontinuum/runtime/emmu/federated-bloom-inventory
-        :tao3k/kontinuum/runtime/emmu/topology-governor
-        :tao3k/kontinuum/runtime/emmu/audit-chain-policy-reload
+        :tao3k/kontinuum/runtime/emmu-kv/federated-bloom-inventory
+        :tao3k/kontinuum/runtime/emmu-kv/topology-governor
+        :tao3k/kontinuum/runtime/emmu-kv/audit-chain-policy-reload
         :tao3k/kontinuum/server/idwr-mesh/protocol-registry
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
         :tao3k/kontinuum/server/delta-strata/dag-sealing

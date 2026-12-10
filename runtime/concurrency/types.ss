@@ -56,6 +56,10 @@
                oneshot-cell-promote!: [(.cc Function. inputs: [ConcurrencyAnyType] outputs: [Bool])]
                call-with-control-barrier: [(.cc Function. inputs: [ConcurrencyProcedureType] outputs: [ConcurrencyAnyType])]
                actor-coordination: [Object optional: #t]
-               adaptive-actor-plan: [Object optional: #t])
+               adaptive-actor-plan: [Object optional: #t]
+               actor-worker-pool: [Object optional: #t]
+               thread-scenarios: [Object optional: #t]
+               event-latch: [Object optional: #t]
+               topic-directory: [Object optional: #t])
        identity: 'concurrency/scope
        sealed: #t))

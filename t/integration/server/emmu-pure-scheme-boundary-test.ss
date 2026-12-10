@@ -11,13 +11,13 @@
         (only-in :std/encoding/hex hex-encode)
         :clan/poo/object
         :tao3k/kontinuum/init
-        :tao3k/kontinuum/runtime/emmu/distributed-protocol-bridge
-        :tao3k/kontinuum/runtime/emmu/distributed-handoff-mesh
-        :tao3k/kontinuum/runtime/emmu/cluster-quorum-failover
-        :tao3k/kontinuum/runtime/emmu/federated-quorum-reconciler
-        :tao3k/kontinuum/runtime/emmu/topology-governor
-        :tao3k/kontinuum/runtime/emmu/federated-bloom-inventory
-        :tao3k/kontinuum/runtime/emmu/features/scheme-pure-boundary/objects)
+        :tao3k/kontinuum/runtime/emmu-kv/distributed-protocol-bridge
+        :tao3k/kontinuum/runtime/emmu-kv/distributed-handoff-mesh
+        :tao3k/kontinuum/runtime/emmu-kv/cluster-quorum-failover
+        :tao3k/kontinuum/runtime/emmu-kv/federated-quorum-reconciler
+        :tao3k/kontinuum/runtime/emmu-kv/topology-governor
+        :tao3k/kontinuum/runtime/emmu-kv/federated-bloom-inventory
+        :tao3k/kontinuum/runtime/emmu-kv/features/scheme-pure-boundary/objects)
 
 (export emmu-pure-scheme-boundary-test)
 
@@ -25,7 +25,7 @@
   (test-suite "ADR-0153 Pure Gerbil-Scheme Boundary & Distributed EMMU De-C Cutover"
 
     (test-case "Yuanxu DI Runtime.emmu +scheme-pure-boundary contract & telemetry"
-      (let* ((em (.get Runtime emmu))
+      (let* ((em (.get Runtime emmu-kv))
              (sb (.ref em 'scheme-pure-boundary))
              (tel ((.get sb scheme-pure-boundary-telemetry))))
         (check (object? sb) => #t)

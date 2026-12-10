@@ -9,13 +9,13 @@
 ;;; Strictly ZERO `server/` imports (`RUNTIME_IMPORTS_SERVER=0`) and ZERO new
 ;;; C / Metal / CUDA lines (`C_METAL_CUDA_FILES_CHANGED=0`).
 ;;; Bridges read-only hardware capability inspection from upstream `ADR-0111`
-;;; (`runtime/emmu/tiered-pyramid-ring.ss`) alongside pure co-governance rules for:
+;;; (`runtime/emmu-kv/tiered-pyramid-ring.ss`) alongside pure co-governance rules for:
 ;;;   - `ADR-0111` (`REQ-EMMUTPR-1`): `audit_exact` lock & `plvl >= 2` -> ring concurrency 1
 ;;;   - `REQ-IDWR-67`: CBF dual-model co-residency headroom barrier & Lyapunov contraction clamp
 ;;;   - `REQ-IDWR-68`: 16 KiB OS page-aligned `.kbp` 5D bit-plane zero-recompute upgrade
 ;;;   - `ADR-0120..0123`: 7 pairwise-disjoint SRFI-226 algebraic effects + 4 pressure effects
 
-(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+(import (only-in :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe tpr-cap-mask)
         (only-in :tao3k/kontinuum/runtime/residency/gdn-cartridge-row-quant-codec
                  gdn-u32-low)
         (only-in :tao3k/kontinuum/runtime/residency/subspace-vocab-wavefront
@@ -76,7 +76,7 @@
 
 ;; Live read-only capability query into upstream `ADR-0111` (`kont_substrate_tpr_caps`).
 ;; Imports `csrc/ffi-tiered-pyramid-ring` directly to avoid sibling type-signature bug F7
-;; in `runtime/emmu/tiered-pyramid-ring.ss:64-65` without touching `runtime/emmu/*`.
+;; in `runtime/emmu-kv/tiered-pyramid-ring.ss:64-65` without touching `runtime/emmu-kv/*`.
 (def (probe-live-tiered-pyramid-ring-caps)
   (let* ((raw    (with-catch (lambda (_) 0) (lambda () (tpr-cap-mask))))
          (mask   (if (integer? raw) raw 0))

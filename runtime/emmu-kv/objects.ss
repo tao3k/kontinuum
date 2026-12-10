@@ -11,13 +11,15 @@
 ;;; (`EmmuKvLinearChain.`, `EmmuKvBranchingTree.`, `EmmuKvCausalGovernedTree.`)
 ;;; override ONLY delta slots with ZERO duplicated control-plane logic!
 
-(import (only-in :clan/poo/object .def .@ .call .+)
+(import (only-in :clan/poo/object .def .o .@ .call .+)
         (only-in :clan/poo/type define-type Record String Bool validate)
         (only-in :clan/poo/number Integer)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
+        :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/emmu-kv/types
         :tao3k/kontinuum/runtime/emmu-kv/contract
-        :tao3k/kontinuum/runtime/emmu-kv/tree)
+        :tao3k/kontinuum/runtime/emmu-kv/tree
+        :tao3k/kontinuum/runtime/emmu-kv/wave-executor)
 
 (export
   +emmu-kv-max-nodes+
@@ -49,7 +51,25 @@
   emmu-kv-stage-tree!
   emmu-kv-commit-greedy-path!
   emmu-kv-verify-tree-on-actuator!
-  emmu-kv-self-draft-on-actuator!)
+  emmu-kv-self-draft-on-actuator!
+  tier-cow-parent
+  tier-fast-elided
+  tier-fast-q4
+  tier-mid-q8
+  tier-slow-fp16
+  substrate-has-emmu-super32-attn?
+  substrate-has-emmu-strat-gdn-wy?
+  substrate-has-emmu-batched-super32?
+  substrate-has-emmu-neon-strat-codec?
+  substrate-has-emmu-fused-pipeline?
+  substrate-has-emmu-fp16-kv-2d?
+  substrate-has-emmu-int8-i8mm-kv?
+  substrate-has-emmu-mixed-kv-1024x?
+  substrate-has-emmu-tier-migrate-overlap?
+  substrate-has-emmu-merkle-hybrid?
+  substrate-has-emmu-spec-tree-i8mm-gdn?
+  substrate-has-emmu-metal-async-ffn?
+  EmmuKvBaseScope.)
 
 (define-type EmmuKvPolicyContract
   (Record
@@ -183,3 +203,31 @@
   policy-name:             "delc-superposition-jtms"
   uses-1d-radix-prefix?:   #f
   drift-tau-safe-bp:       500)
+
+(def tier-cow-parent  +emmu-tier-cow-parent+)
+(def tier-fast-elided +emmu-tier-fast-elided+)
+(def tier-fast-q4     +emmu-tier-fast-q4+)
+(def tier-mid-q8      +emmu-tier-mid-q8+)
+(def tier-slow-fp16   +emmu-tier-slow-fp16+)
+
+(def EmmuKvBaseScope.
+  (.o (audit-c-scheme-boundary := audit-c-scheme-boundary)
+      (assert-c-scheme-boundary! := assert-c-scheme-boundary!)
+      (make-emmu-kv-tree := make-emmu-kv-tree)
+      (tier-cow-parent := tier-cow-parent)
+      (tier-fast-elided := tier-fast-elided)
+      (tier-fast-q4 := tier-fast-q4)
+      (tier-mid-q8 := tier-mid-q8)
+      (tier-slow-fp16 := tier-slow-fp16)
+      (substrate-has-emmu-super32-attn? := substrate-has-emmu-super32-attn?)
+      (substrate-has-emmu-strat-gdn-wy? := substrate-has-emmu-strat-gdn-wy?)
+      (substrate-has-emmu-batched-super32? := substrate-has-emmu-batched-super32?)
+      (substrate-has-emmu-neon-strat-codec? := substrate-has-emmu-neon-strat-codec?)
+      (substrate-has-emmu-fused-pipeline? := substrate-has-emmu-fused-pipeline?)
+      (substrate-has-emmu-fp16-kv-2d? := substrate-has-emmu-fp16-kv-2d?)
+      (substrate-has-emmu-int8-i8mm-kv? := substrate-has-emmu-int8-i8mm-kv?)
+      (substrate-has-emmu-mixed-kv-1024x? := substrate-has-emmu-mixed-kv-1024x?)
+      (substrate-has-emmu-tier-migrate-overlap? := substrate-has-emmu-tier-migrate-overlap?)
+      (substrate-has-emmu-merkle-hybrid? := substrate-has-emmu-merkle-hybrid?)
+      (substrate-has-emmu-spec-tree-i8mm-gdn? := substrate-has-emmu-spec-tree-i8mm-gdn?)
+      (substrate-has-emmu-metal-async-ffn? := substrate-has-emmu-metal-async-ffn?)))

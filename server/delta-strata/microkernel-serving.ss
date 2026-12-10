@@ -6,7 +6,7 @@
 ;;; Q6_K Sparse LM-Head Async-Wave Scorer (`ADR-0126`, `REQ-SERV-1..5`).
 ;;;
 ;;; Strictly ZERO new C / Metal / CUDA lines (`C_METAL_CUDA_FILES_CHANGED=0`),
-;;; zero edits to sibling directories (`runtime/emmu/*`, `server/idwr-mesh/*`,
+;;; zero edits to sibling directories (`runtime/emmu-kv/*`, `server/idwr-mesh/*`,
 ;;; `server/http-plane/emmu-unified-serving-plane.ss`).
 ;;;
 ;;; Closes post-rebase audit findings (`498fa921`):

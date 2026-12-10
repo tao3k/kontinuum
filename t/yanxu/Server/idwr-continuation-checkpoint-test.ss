@@ -18,7 +18,7 @@
 ;;;        the remaining 16 tokens + `16x` Cold `PLE` (`16 + 16 = 32/32` tokens,
 ;;;        `32x` Cold `PLE`, `nan = 0`, `REQ-IDWR-32 = #t`).
 
-(import :tao3k/kontinuum/server/actor-protocol/idwr-desktop-session
+(import :tao3k/kontinuum/server/idwr-mesh/desktop-session
         :tao3k/kontinuum/server/delimited-control/control-plane
         :tao3k/kontinuum/server/delimited-control/checkpoint)
 

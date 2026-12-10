@@ -28,7 +28,7 @@
         :std/sync/threads
         (only-in :clan/poo/object .@ .call)
         :tao3k/kontinuum/runtime/residency/serving-convergence-coordinator
-        :tao3k/kontinuum/runtime/residency-guard/adaptive-circuit-breaker
+        :tao3k/kontinuum/runtime/residency/features/residency-guard/adaptive-circuit-breaker
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-scope
         :tao3k/kontinuum/server/scheduler-plane/serve-record-defs

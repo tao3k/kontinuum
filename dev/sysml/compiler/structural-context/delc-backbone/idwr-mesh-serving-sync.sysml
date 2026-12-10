@@ -12,7 +12,7 @@ package KontinuumDelcIdwrMeshServingSync {
         doc /* `runtime/emmu-kv/` (`EmmuKv`, `runtime/emmu-kv/mesh-serving-sync-governor.ss`)
              * mounted under Yuanxu Feature `(emmu-kv +mesh-serving-sync-governor)`
              * (`MeshServingSyncGovernorCoordinator.`, `MeshServingSyncContract`)
-             * reusing `runtime/emmu/serving-lifecycle-governor.ss` is the sole authoritative
+             * reusing `runtime/emmu-kv/serving-lifecycle-governor.ss` is the sole authoritative
              * mesh-serving synchronization governor for `server/idwr-mesh/` directly on native
              * Gerbil Actor and `:std/sync` (`atomic`, `mutex-guard`), completing total
              * repository-wide zero-raw-mutex closure across all twenty-one modules in

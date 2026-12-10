@@ -8,8 +8,8 @@
 ;;;   ARM64 I8MM Active-Subspace Q6_K Sparse LM-Head x Surgical CEGAR Clean-Slot Freeze.
 
 (import :std/test
-        :tao3k/kontinuum/runtime/emmu/convergence-zerospill-wave
-        :tao3k/kontinuum/runtime/emmu/unified-end-to-end-wave)
+        :tao3k/kontinuum/runtime/emmu-kv/convergence-zerospill-wave
+        :tao3k/kontinuum/runtime/emmu-kv/unified-end-to-end-wave)
 
 (export emmu-unified-e2e-redteam-test)
 

@@ -6,12 +6,12 @@
 ;;;   Pure Gerbil-Scheme Distributed EMMU Control & Compute Plane vs Prior
 ;;;   FFI-Marshaled C11 Baseline (`Runtime.emmu +scheme-pure-boundary`).
 
-(import :tao3k/kontinuum/runtime/emmu/distributed-protocol-bridge
-        :tao3k/kontinuum/runtime/emmu/distributed-handoff-mesh
-        :tao3k/kontinuum/runtime/emmu/cluster-quorum-failover
-        :tao3k/kontinuum/runtime/emmu/federated-quorum-reconciler
-        :tao3k/kontinuum/runtime/emmu/topology-governor
-        :tao3k/kontinuum/runtime/emmu/federated-bloom-inventory)
+(import :tao3k/kontinuum/runtime/emmu-kv/distributed-protocol-bridge
+        :tao3k/kontinuum/runtime/emmu-kv/distributed-handoff-mesh
+        :tao3k/kontinuum/runtime/emmu-kv/cluster-quorum-failover
+        :tao3k/kontinuum/runtime/emmu-kv/federated-quorum-reconciler
+        :tao3k/kontinuum/runtime/emmu-kv/topology-governor
+        :tao3k/kontinuum/runtime/emmu-kv/federated-bloom-inventory)
 
 (def (%now-us)
   (inexact->exact (round (* (time->seconds (current-time)) 1000000.0))))

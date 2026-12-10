@@ -8,7 +8,7 @@
 ;;;   on `Qwen4-35B-A3B` & `Gemma-4-26B-A4B-it` / `Gemma-4-31B-it` shapes.
 
 (import :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
-        :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
+        :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/wave-plan-compiler)
 
 (export main)

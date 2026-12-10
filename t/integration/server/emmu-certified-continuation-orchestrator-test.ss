@@ -7,11 +7,11 @@
 ;;;   Native Certified Delimited-Continuation Distributed EMMU Effect Orchestration.
 
 (import :std/test
-        :tao3k/kontinuum/runtime/emmu/federated-bloom-inventory
-        :tao3k/kontinuum/runtime/emmu/durable-checkpoint-codec
-        :tao3k/kontinuum/runtime/emmu/graceful-drain-checkpoint
-        :tao3k/kontinuum/runtime/emmu/observability-quota-drain
-        :tao3k/kontinuum/runtime/emmu/audit-chain-policy-reload
+        :tao3k/kontinuum/runtime/emmu-kv/federated-bloom-inventory
+        :tao3k/kontinuum/runtime/emmu-kv/durable-checkpoint-codec
+        :tao3k/kontinuum/runtime/emmu-kv/graceful-drain-checkpoint
+        :tao3k/kontinuum/runtime/emmu-kv/observability-quota-drain
+        :tao3k/kontinuum/runtime/emmu-kv/audit-chain-policy-reload
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
         :tao3k/kontinuum/server/http-plane/emmu-certified-continuation-orchestrator)
 

@@ -9,9 +9,9 @@
 ;;;   (`Runtime.emmu +graceful-drain-checkpoint`).
 
 (import :std/test
-        :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank
-        :tao3k/kontinuum/runtime/emmu/durable-streaming-checkpoint
-        :tao3k/kontinuum/runtime/emmu/graceful-drain-checkpoint
+        :tao3k/kontinuum/runtime/emmu-kv/resumable-silicon-bank
+        :tao3k/kontinuum/runtime/emmu-kv/durable-streaming-checkpoint
+        :tao3k/kontinuum/runtime/emmu-kv/graceful-drain-checkpoint
         :tao3k/kontinuum/server/http-plane/emmu-resumable-silicon-serving
         :tao3k/kontinuum/server/http-plane/emmu-durable-checkpoint-serving
         :tao3k/kontinuum/server/http-plane/emmu-graceful-drain-serving

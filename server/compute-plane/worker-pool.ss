@@ -12,7 +12,7 @@
 ;;; existing compute-plane callers plus the speculative draft staging helper.
 ;;; Zero raw unguarded mutexes.
 
-(import :tao3k/kontinuum/runtime/thread-scheduler/actor-worker-pool
+(import :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/server/actor-protocol/silicon-concurrency)

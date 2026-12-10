@@ -6,8 +6,8 @@
 ;;;   Scheme-First AOT-Compiled 256-bit Merkle Prefix Bloom Filter (8 x u32 fixnum),
 ;;;   Gossip Anti-Entropy, Bounded Replica Prewarm & Live 3-Node Loopback TCP.
 
-(import :tao3k/kontinuum/runtime/emmu/federated-bloom-inventory
-        :tao3k/kontinuum/runtime/emmu/audit-chain-policy-reload
+(import :tao3k/kontinuum/runtime/emmu-kv/federated-bloom-inventory
+        :tao3k/kontinuum/runtime/emmu-kv/audit-chain-policy-reload
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
         :tao3k/kontinuum/server/delta-strata/dag-sealing
         :tao3k/kontinuum/server/delta-strata/cartridge-plane

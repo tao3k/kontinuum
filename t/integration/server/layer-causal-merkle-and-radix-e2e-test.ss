@@ -42,7 +42,7 @@
         :std/os/pid
         :std/misc/ports
         :clan/poo/object
-        :tao3k/kontinuum/runtime/emmu/merkle-hybrid-graph
+        :tao3k/kontinuum/runtime/emmu-kv/merkle-hybrid-graph
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
         :tao3k/kontinuum/runtime/residency/policy-merkle-prefix

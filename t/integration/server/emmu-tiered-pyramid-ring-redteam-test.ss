@@ -19,7 +19,7 @@
 (import :std/test
         :clan/poo/object
         :tao3k/kontinuum/init
-        :tao3k/kontinuum/runtime/emmu/tiered-pyramid-ring)
+        :tao3k/kontinuum/runtime/emmu-kv/tiered-pyramid-ring)
 
 (export emmu-tiered-pyramid-ring-redteam-test)
 
@@ -33,7 +33,7 @@
   (test-suite "ADR-0111 Live Tiered Q4_K/Q2_EMMU Pyramidal Mega-Wave Ring (+tiered-pyramid-ring)"
 
     (test-case "1. Explicit Yuanxu Runtime.emmu +tiered-pyramid-ring DI & live caps"
-      (let* ((em (.get Runtime emmu))
+      (let* ((em (.get Runtime emmu-kv))
              (tr (.get em tiered-pyramid-ring)))
         (check (object? tr) => #t)
         (check (.ref tr 'feature) => 'tiered-pyramid-ring)

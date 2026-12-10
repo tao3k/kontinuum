@@ -15,7 +15,7 @@
 ;;;          to `OpenJEV-4B` and gating every synthesized action through Tier-0 (`Lean 4 Thm 16`).
 
 (import :std/format
-        :tao3k/kontinuum/runtime/emmu/serving-lifecycle-governor
+        :tao3k/kontinuum/runtime/emmu-kv/serving-lifecycle-governor
         :tao3k/kontinuum/reasoning/temporal-causality/causal-ir-kernel
         :tao3k/kontinuum/reasoning/temporal-causality/causal-dag-planner
         :tao3k/kontinuum/reasoning/temporal-causality/causal-abduction-loop

@@ -6,7 +6,7 @@
 ;;; for ADR-0118 (Pressure-Resumable Resident Dual-Substrate Silicon Bank).
 
 (import :std/test
-        :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank
+        :tao3k/kontinuum/runtime/emmu-kv/resumable-silicon-bank
         :tao3k/kontinuum/server/delta-strata/dag-sealing
         :tao3k/kontinuum/server/delta-strata/cartridge-plane
         :tao3k/kontinuum/server/delta-strata/trap-syscall

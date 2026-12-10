@@ -20,7 +20,7 @@
 (import (only-in :clan/poo/object .cc .def .mix .o)
         (only-in :clan/poo/type define-type Type. Record Function. Symbol String Bool Object Exactly element?)
         (only-in :clan/poo/number Integer)
-        :tao3k/kontinuum/runtime/emmu/serving-lifecycle-governor
+        :tao3k/kontinuum/runtime/emmu-kv/serving-lifecycle-governor
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/std/algorithms/epistemic-decision-collapse
         :tao3k/kontinuum/std/algorithms/epistemic-decision-packstore

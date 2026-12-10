@@ -41,5 +41,7 @@
         call-with-control-barrier))
   features: '(actor-coordination
               adaptive-actor-plan
+              actor-worker-pool
+              thread-scenarios
               event-latch
               topic-directory))

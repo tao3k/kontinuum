@@ -20,7 +20,7 @@
         :tao3k/kontinuum/server/http-plane/features/decision-stream/objects
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
         :tao3k/kontinuum/runtime/emmu-kv/delc-graph-session
-        (only-in :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
+        (only-in :tao3k/kontinuum/runtime/residency/features/residency-guard/memory-floor-governor
                  memory-floor-gov?
                  floor-model-spec?
                  floor-model-spec-model-id

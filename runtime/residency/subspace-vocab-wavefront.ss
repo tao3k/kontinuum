@@ -21,7 +21,7 @@
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/std/ops/tensor-ops rmsnorm-rows-f32)
-        :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
+        :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/vocab-wave-compiler
         (only-in :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
                  apply-composed-sparse-vocab-deltas-batch-f32!))

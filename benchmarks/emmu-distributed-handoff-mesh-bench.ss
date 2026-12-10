@@ -6,8 +6,8 @@
 ;;;   EMMU Distributed json-proto Multi-Node Handoff Mesh, Anti-Split-Brain
 ;;;   Epoch Fencing & Live Dual-Node TCP Failover Closure.
 
-(import :tao3k/kontinuum/runtime/emmu/distributed-protocol-bridge
-        :tao3k/kontinuum/runtime/emmu/distributed-handoff-mesh
+(import :tao3k/kontinuum/runtime/emmu-kv/distributed-protocol-bridge
+        :tao3k/kontinuum/runtime/emmu-kv/distributed-handoff-mesh
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
         :tao3k/kontinuum/server/http-plane/emmu-distributed-handoff-serving
         :tao3k/kontinuum/server/delta-strata/cartridge-plane

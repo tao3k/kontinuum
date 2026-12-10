@@ -12,10 +12,10 @@
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/reasoning/evidence/store
         :tao3k/kontinuum/reasoning/lineage/lineage-registry
-        :tao3k/kontinuum/runtime/emmu/graceful-drain-checkpoint
-        :tao3k/kontinuum/runtime/emmu/observability-quota-drain
-        :tao3k/kontinuum/runtime/emmu/audit-chain-policy-reload
-        :tao3k/kontinuum/runtime/emmu/distributed-handoff-mesh)
+        :tao3k/kontinuum/runtime/emmu-kv/graceful-drain-checkpoint
+        :tao3k/kontinuum/runtime/emmu-kv/observability-quota-drain
+        :tao3k/kontinuum/runtime/emmu-kv/audit-chain-policy-reload
+        :tao3k/kontinuum/runtime/emmu-kv/distributed-handoff-mesh)
 
 (export bitemporal-evidence-lineage-audit-mesh-quota-test)
 

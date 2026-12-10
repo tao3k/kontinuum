@@ -8,10 +8,10 @@
 
 (import :std/test
         :clan/poo/object
-        :tao3k/kontinuum/runtime/emmu/federated-quorum-reconciler
-        :tao3k/kontinuum/runtime/emmu/features/federated-quorum-reconciler/types
-        :tao3k/kontinuum/runtime/emmu/distributed-handoff-mesh
-        :tao3k/kontinuum/runtime/emmu/audit-chain-policy-reload
+        :tao3k/kontinuum/runtime/emmu-kv/federated-quorum-reconciler
+        :tao3k/kontinuum/runtime/emmu-kv/features/federated-quorum-reconciler/types
+        :tao3k/kontinuum/runtime/emmu-kv/distributed-handoff-mesh
+        :tao3k/kontinuum/runtime/emmu-kv/audit-chain-policy-reload
         :tao3k/kontinuum/server/http-plane/emmu-distributed-handoff-serving
         :tao3k/kontinuum/server/http-plane/emmu-cluster-quorum-serving
         :tao3k/kontinuum/server/http-plane/emmu-federated-reconciler-serving

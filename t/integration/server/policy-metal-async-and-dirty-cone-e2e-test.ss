@@ -25,9 +25,9 @@
 (import :std/test
         :std/os/pid
         :clan/poo/object
-        :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
-        :tao3k/kontinuum/runtime/emmu/merkle-hybrid-graph
-        :tao3k/kontinuum/runtime/emmu/device-async-ffn
+        :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
+        :tao3k/kontinuum/runtime/emmu-kv/merkle-hybrid-graph
+        :tao3k/kontinuum/runtime/emmu-kv/device-async-ffn
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
         :tao3k/kontinuum/runtime/residency/policy-merkle-prefix
         :tao3k/kontinuum/runtime/residency/policy-device-async-bridge

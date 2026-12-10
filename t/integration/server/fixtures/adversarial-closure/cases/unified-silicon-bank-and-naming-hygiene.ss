@@ -4,8 +4,8 @@
 ;;;
 ;;; Red-Blue Adversarial Closure Fixture for UnifiedSiliconBankAndNamingHygiene (`REQ-DELC-71`).
 
-(import :tao3k/kontinuum/runtime/emmu/features/silicon-bank-governor/objects
-        :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank)
+(import :tao3k/kontinuum/runtime/emmu-kv/features/silicon-bank-governor/objects
+        :tao3k/kontinuum/runtime/emmu-kv/resumable-silicon-bank)
 
 (def (assert! cond msg)
   (unless cond (error "ASSERTION FAILED" msg)))

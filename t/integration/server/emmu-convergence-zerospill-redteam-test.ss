@@ -8,7 +8,7 @@
 ;;;   (`Runtime.emmu +convergence-zerospill-wave`).
 
 (import :std/test
-        :tao3k/kontinuum/runtime/emmu/convergence-zerospill-wave)
+        :tao3k/kontinuum/runtime/emmu-kv/convergence-zerospill-wave)
 
 (export emmu-convergence-zerospill-redteam-test)
 

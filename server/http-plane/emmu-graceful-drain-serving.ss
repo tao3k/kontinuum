@@ -16,9 +16,9 @@
 
 (import (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
                  make-completion-fifo-gate with-completion-fifo-gate)
-        :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank
-        :tao3k/kontinuum/runtime/emmu/durable-streaming-checkpoint
-        :tao3k/kontinuum/runtime/emmu/graceful-drain-checkpoint
+        :tao3k/kontinuum/runtime/emmu-kv/resumable-silicon-bank
+        :tao3k/kontinuum/runtime/emmu-kv/durable-streaming-checkpoint
+        :tao3k/kontinuum/runtime/emmu-kv/graceful-drain-checkpoint
         :tao3k/kontinuum/server/http-plane/emmu-resumable-silicon-serving
         :tao3k/kontinuum/server/http-plane/emmu-durable-checkpoint-serving
         (only-in :tao3k/kontinuum/server/http-plane/route-contract

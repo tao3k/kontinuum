@@ -14,7 +14,7 @@
 ;;;     Turn 3: Headroom relaxes -> Automatic up-shift back to `Qwen4-35B` `600 MiB`
 ;;;             1-CB 32-token high-speed prompt (`> 50+ E2E tok/s` in `~850 MiB` RSS).
 
-(import :tao3k/kontinuum/server/actor-protocol/idwr-desktop-session)
+(import :tao3k/kontinuum/server/idwr-mesh/desktop-session)
 
 (def (must cond msg . args)
   (unless cond (apply error (cons (string-append "ASSERT-FAIL: " msg) args))))

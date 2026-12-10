@@ -89,10 +89,9 @@
       +think-trap)
     (concurrency
       +actor-coordination
-      +adaptive-actor-plan)
-    (thread-scheduler
-      +actor-worker-pool)
-    (fiber-scheduler)
+      +adaptive-actor-plan
+      +actor-worker-pool
+      +thread-scenarios)
     (batch-coalescer)
     (decode
       +speculative-draft
@@ -143,20 +142,7 @@
       +subspace-head-bank
       +branch-lease-lane
       +slab-buffer-pool
-      +epoch-ledger)
-    (recurrent-state)
-    (inference-engine
-      +execution-policy)
-    (config
-      +governed-reload)
-    (evolution
-      +probationary-distiller)
-    (epistemic-attention)
-    (oopp-prefill)
-    (residency-guard)
-    (substrate-bridge)
-    (wave-pipeline)
-    (emmu
+      +epoch-ledger
       +super-warp
       +strat-gdn
       +pipeline
@@ -194,13 +180,27 @@
       +residual-state
       +fault-elevator
       +federated-fabric
-      +serving-lifecycle-governor)
+      +serving-lifecycle-governor
+      +silicon-bank-governor)
+    (recurrent-state)
+    (inference-engine
+      +execution-policy)
+    (config
+      +governed-reload)
+    (evolution
+      +probationary-distiller)
+    (epistemic-attention)
+    (oopp-prefill)
+    (residency
+      +residency-guard)
+    (substrate-bridge)
     (wave-compiler
       +int-matmul
       +heterogeneous-glu
       +mixed-quant
       +vocab-head
-      +gdn-chunk)
+      +gdn-chunk
+      +dynamic-pipeline)
 
   ;; ── Typed Structural Parser, POO Contracts & Ascent Incremental Planner ──
   :load-modules "./compiler"

@@ -6,9 +6,9 @@
 ;;;   Durable Checkpoint Full De-C, Minimal-POSIX Syscall Slimming &
 ;;;   Native Certified Delimited-Continuation Distributed EMMU Effect Orchestration.
 
-(import :tao3k/kontinuum/runtime/emmu/durable-checkpoint-codec
-        :tao3k/kontinuum/runtime/emmu/graceful-drain-checkpoint
-        :tao3k/kontinuum/runtime/emmu/federated-bloom-inventory
+(import :tao3k/kontinuum/runtime/emmu-kv/durable-checkpoint-codec
+        :tao3k/kontinuum/runtime/emmu-kv/graceful-drain-checkpoint
+        :tao3k/kontinuum/runtime/emmu-kv/federated-bloom-inventory
         :tao3k/kontinuum/server/http-plane/emmu-certified-continuation-orchestrator)
 
 (export main)

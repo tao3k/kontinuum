@@ -14,10 +14,10 @@
 
 (import (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-proto
                  proto-protocol-bridge-role-path?)
-        :tao3k/kontinuum/runtime/emmu/federated-bloom-inventory
-        :tao3k/kontinuum/runtime/emmu/topology-governor
-        :tao3k/kontinuum/runtime/emmu/distributed-protocol-bridge
-        :tao3k/kontinuum/runtime/emmu/serving-lifecycle-governor
+        :tao3k/kontinuum/runtime/emmu-kv/federated-bloom-inventory
+        :tao3k/kontinuum/runtime/emmu-kv/topology-governor
+        :tao3k/kontinuum/runtime/emmu-kv/distributed-protocol-bridge
+        :tao3k/kontinuum/runtime/emmu-kv/serving-lifecycle-governor
         :tao3k/kontinuum/server/http-plane/emmu-audit-policy-serving
         :tao3k/kontinuum/server/http-plane/emmu-distributed-protocol-serving
         :tao3k/kontinuum/server/http-plane/emmu-topology-governor-serving

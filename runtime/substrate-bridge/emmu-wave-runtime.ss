@@ -14,7 +14,7 @@
 
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
-        :tao3k/kontinuum/runtime/emmu-kv/host-os-probe
+        :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
         :tao3k/kontinuum/runtime/emmu-kv/byte-dfa
         :tao3k/kontinuum/runtime/emmu-kv/simd-kernels
         :tao3k/kontinuum/runtime/emmu-kv/emmu-attention-kernels
@@ -54,36 +54,6 @@
         model-has-mtp-head
         model-attach-synthetic-mtp-head!)
 
-;; OS Hardware RAM / Pressure / QoS / UMA Probes backed by pure-Scheme `host-os-probe` (0 FFI)
-(def (host-live-avail-ram)
-  (let ((buf (make-u64vector 12 0)))
-    (host-os-telemetry-u64! buf)
-    (u64vector-ref buf 5)))
-
-(def (host-live-os-pressure! (out-u32-2 : :u32vector))
-  (let ((buf (make-u64vector 12 0)))
-    (host-os-telemetry-u64! buf)
-    (let* ((total-b (* (u64vector-ref buf 4) 1048576))
-           (avail-b (u64vector-ref buf 5))
-           (lvl (u64vector-ref buf 6))
-           (pct (if (> total-b 0) (inexact->exact (floor (* 100.0 (/ avail-b total-b)))) 50)))
-      (u32vector-set! out-u32-2 0 lvl)
-      (u32vector-set! out-u32-2 1 (fxmax 0 (fxmin 100 pct)))
-      1)))
-
-(def (host-apply-tdp-qos-self! (lane : :fixnum))
-  (host-os-silicon-lane-qos lane))
-
-(def (host-probe-uma-headroom! (out-u32-3 : :u32vector))
-  (let ((buf (make-u64vector 12 0)))
-    (host-os-telemetry-u64! buf)
-    (let ((total-mb (u64vector-ref buf 4))
-          (avail-mb (quotient (u64vector-ref buf 5) 1048576))
-          (lvl (u64vector-ref buf 6)))
-      (u32vector-set! out-u32-3 0 avail-mb)
-      (u32vector-set! out-u32-3 1 total-mb)
-      (u32vector-set! out-u32-3 2 lvl)
-      0)))
 
 ;; Pure-Scheme engine batch-row sampler: copies batch logits via FFI and
 ;; runs `runtime/emmu-kv/logits-sampler.ss` with zero C sampler code.

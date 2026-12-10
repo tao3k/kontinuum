@@ -14,12 +14,12 @@
 (import
  :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime 
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
-        :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
-        :tao3k/kontinuum/runtime/emmu/wave-executor
-        :tao3k/kontinuum/runtime/emmu/int-matmul-kv-executor
-        :tao3k/kontinuum/runtime/emmu/mixed-kv-tier-executor
-        :tao3k/kontinuum/runtime/emmu/merkle-hybrid-graph
-        :tao3k/kontinuum/runtime/emmu/spec-tree-verify)
+        :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
+        :tao3k/kontinuum/runtime/emmu-kv/wave-executor
+        :tao3k/kontinuum/runtime/emmu-kv/int-matmul-kv-executor
+        :tao3k/kontinuum/runtime/emmu-kv/mixed-kv-tier-executor
+        :tao3k/kontinuum/runtime/emmu-kv/merkle-hybrid-graph
+        :tao3k/kontinuum/runtime/emmu-kv/spec-tree-verify)
 
 (export main)
 

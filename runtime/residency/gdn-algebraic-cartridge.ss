@@ -23,7 +23,7 @@
 ;;;     modular aliasing) + IEEE-754 bit-level FNV-64 `content_seal` (`422` on 1-bit flip)
 ;;;     + `commit?: #f` `0-ULP` readonly mount guard + ~4x `Q8_0` row-symmetric codec.
 
-(import :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
+(import :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/gdn-chunk-wave-compiler
         (only-in :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
                  fnv64-string)

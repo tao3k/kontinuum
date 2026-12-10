@@ -81,17 +81,17 @@
         (only-in :tao3k/kontinuum/std/testing/interface Testing)
         (only-in :tao3k/kontinuum/std/algorithms/types StdAlgorithmsScopeType)
         (only-in :tao3k/kontinuum/std/algorithms/interface Algorithms)
-        (only-in :tao3k/kontinuum/runtime/residency-guard/types
+        (only-in :tao3k/kontinuum/runtime/residency/features/residency-guard/types
                  PlatformHeadroomPolicyRecord
                  ResidencyGuardScopeType)
-        (only-in :tao3k/kontinuum/runtime/residency-guard/objects
+        (only-in :tao3k/kontinuum/runtime/residency/features/residency-guard/objects
                  PlatformHeadroomPolicyContract
                  DesktopUnifiedMemoryPolicy.
                  DedicatedVramServerPolicy.
                  EdgeConstrainedMemoryPolicy.
                  make-residency-lease-ledger
                  make-residency-telemetry-collector)
-        (only-in :tao3k/kontinuum/runtime/residency-guard/interface ResidencyGuard)
+        (only-in :tao3k/kontinuum/runtime/residency/features/residency-guard/interface ResidencyGuard)
         (only-in :tao3k/kontinuum/runtime/inference-engine/types InferenceEngineScopeType)
         (only-in :tao3k/kontinuum/runtime/inference-engine/interface InferenceEngine)
         (only-in :tao3k/kontinuum/runtime/decode/types DecodeEngineScopeType)

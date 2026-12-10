@@ -20,11 +20,11 @@
 
 (import :tao3k/kontinuum/server/continuation-plane/effect-syntax
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
-        :tao3k/kontinuum/runtime/emmu/topology-governor
-        :tao3k/kontinuum/runtime/emmu/federated-quorum-reconciler
-        :tao3k/kontinuum/runtime/emmu/cluster-quorum-failover
-        :tao3k/kontinuum/runtime/emmu/federated-bloom-inventory
-        :tao3k/kontinuum/runtime/emmu/durable-checkpoint-codec)
+        :tao3k/kontinuum/runtime/emmu-kv/topology-governor
+        :tao3k/kontinuum/runtime/emmu-kv/federated-quorum-reconciler
+        :tao3k/kontinuum/runtime/emmu-kv/cluster-quorum-failover
+        :tao3k/kontinuum/runtime/emmu-kv/federated-bloom-inventory
+        :tao3k/kontinuum/runtime/emmu-kv/durable-checkpoint-codec)
 
 (export +emmu-certified-schema-epoch+
         emmu-certified-tail-manifest

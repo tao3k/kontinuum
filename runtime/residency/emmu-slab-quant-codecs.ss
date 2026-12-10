@@ -15,9 +15,9 @@
 ;;;   - `Q8_0 -> Mixed Q8/Q4` via real C11 Seqlock `migrate-emmu-block-tier!` (`0` scratch)
 ;;;     or single-block `O(bt*hd)` scratch + real C11 `quantize-emmu-q4-kv-slab!` (`demote-int8->mixed-q4`)
 
-(import :tao3k/kontinuum/runtime/emmu/int-matmul-kv-executor
-        :tao3k/kontinuum/runtime/emmu/mixed-kv-tier-executor
-        :tao3k/kontinuum/runtime/emmu/async-overlap-orchestrator
+(import :tao3k/kontinuum/runtime/emmu-kv/int-matmul-kv-executor
+        :tao3k/kontinuum/runtime/emmu-kv/mixed-kv-tier-executor
+        :tao3k/kontinuum/runtime/emmu-kv/async-overlap-orchestrator
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors)
 
 (export slab-block-is-anchor?

@@ -7,7 +7,7 @@
 ;;;
 ;;; Mounted under Yuanxu Feature `(emmu-kv +mesh-serving-sync-governor)`.
 ;;; Pure Gerbil Scheme built directly on native Gerbil Actor and `:std/sync`
-;;; (`atomic`, `mutex-guard`), reusing `runtime/emmu/serving-lifecycle-governor.ss`
+;;; (`atomic`, `mutex-guard`), reusing `runtime/emmu-kv/serving-lifecycle-governor.ss`
 ;;; with zero C/FFI, zero `Any`, and strict `RUNTIME_IMPORTS_SERVER = 0`.
 ;;;
 ;;; Unifies synchronization across all twenty-one `server/idwr-mesh/` modules:
@@ -27,7 +27,7 @@
         (only-in :clan/poo/object .cc .def)
         (only-in :clan/poo/type Record Bool Symbol Exactly)
         (only-in :clan/poo/number Integer)
-        (only-in :tao3k/kontinuum/runtime/emmu/serving-lifecycle-governor
+        (only-in :tao3k/kontinuum/runtime/emmu-kv/serving-lifecycle-governor
                  serving-singleton-cell
                  serving-singleton-cell?
                  create-serving-singleton-cell

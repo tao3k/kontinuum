@@ -7,7 +7,7 @@
 ;;;
 ;;; Strictly ZERO new C / Metal / CUDA lines; ZERO `server/` imports (`RUNTIME_IMPORTS_SERVER=0`).
 ;;; Unifies three independent runtime primitives under one collision-immune contract:
-;;;   1. `runtime/emmu/spec-tree-verify.ss` (`ADR-0106`): real C11 speculative draft tree
+;;;   1. `runtime/emmu-kv/spec-tree-verify.ss` (`ADR-0106`): real C11 speculative draft tree
 ;;;      prefix verification (`K in [1, 16]`) + `Q8_0` ARM64 I8MM `8x2` GDN recurrence.
 ;;;   2. `runtime/epistemic-attention/objects.ss` (`REQ-EMMU-57`, `ATTN-2`): O(1) zero-mask
 ;;;      `IntensionalPredicateAttention.` over Euler-tour DFS intervals `[dfs-in, dfs-out]`
@@ -16,8 +16,8 @@
 ;;;      `(domain_tag, policy_seal)` binding + `commit?: #f` zero-rollback readonly abort path
 ;;;      preserving `state-i8-u8` and `state-scales` literally bit-identically (`0-ULP`).
 
-(import :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
-        :tao3k/kontinuum/runtime/emmu/spec-tree-verify
+(import :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
+        :tao3k/kontinuum/runtime/emmu-kv/spec-tree-verify
         :tao3k/kontinuum/runtime/epistemic-attention/objects
         :tao3k/kontinuum/runtime/residency/policy-merkle-prefix)
 

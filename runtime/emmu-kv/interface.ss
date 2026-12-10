@@ -15,7 +15,10 @@
   identity: 'emmu-kv
   tags: '(kontinuum
           kontinuum.layer.runtime
+          kontinuum.cap.emmu
           kontinuum.cap.emmu-kv-tree
+          kontinuum.cap.super-warp
+          kontinuum.cap.stratified-gdn
           kontinuum.cap.actuator-boundary
           kontinuum.assurance.zero-c-shader-boundary)
   core:
@@ -25,7 +28,24 @@
       (export-impl-slots impl.
         audit-c-scheme-boundary
         assert-c-scheme-boundary!
-        make-emmu-kv-tree))
+        make-emmu-kv-tree
+        tier-cow-parent
+        tier-fast-elided
+        tier-fast-q4
+        tier-mid-q8
+        tier-slow-fp16
+        substrate-has-emmu-super32-attn?
+        substrate-has-emmu-strat-gdn-wy?
+        substrate-has-emmu-batched-super32?
+        substrate-has-emmu-neon-strat-codec?
+        substrate-has-emmu-fused-pipeline?
+        substrate-has-emmu-fp16-kv-2d?
+        substrate-has-emmu-int8-i8mm-kv?
+        substrate-has-emmu-mixed-kv-1024x?
+        substrate-has-emmu-tier-migrate-overlap?
+        substrate-has-emmu-merkle-hybrid?
+        substrate-has-emmu-spec-tree-i8mm-gdn?
+        substrate-has-emmu-metal-async-ffn?))
   features: '(kv-planner
               strata-residency
               fabric-session
@@ -47,4 +67,43 @@
               subspace-head-bank
               branch-lease-lane
               slab-buffer-pool
-              epoch-ledger))
+              epoch-ledger
+              super-warp
+              strat-gdn
+              pipeline
+              half-precision-kv
+              int-matmul-kv
+              mixed-kv-tier
+              async-overlap
+              merkle-hybrid
+              spec-tree-verify
+              device-async-ffn
+              batched-tree-emmu
+              vpt-megawave
+              tiered-pyramid-ring
+              convergence-zerospill-wave
+              unified-end-to-end-wave
+              adaptive-serving-wave
+              graded-sparse-serving
+              ctx-governed-wave
+              escape-residency-wave
+              resumable-silicon-bank
+              streaming-silicon-fabric
+              durable-streaming-checkpoint
+              graceful-drain-checkpoint
+              observability-quota-drain
+              audit-chain-policy-reload
+              distributed-protocol-bridge
+              distributed-handoff-mesh
+              cluster-quorum-failover
+              federated-quorum-reconciler
+              manifest-converged-topology
+              federated-bloom-inventory
+              scheme-pure-boundary
+              epistemic-tlb
+              upward-compiler
+              residual-state
+              fault-elevator
+              federated-fabric
+              serving-lifecycle-governor
+              silicon-bank-governor))

@@ -23,7 +23,7 @@
 ;;;      ONLY after a surviving branch passes every oracle.
 ;;;   5. Composable IoC HTTP route `POST /v1/wavefront/subspace-plan`.
 
-(import :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
+(import :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/vocab-wave-compiler
         :tao3k/kontinuum/runtime/wave-compiler/gdn-chunk-wave-compiler
         :tao3k/kontinuum/runtime/residency/subspace-vocab-wavefront

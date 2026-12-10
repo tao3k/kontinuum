@@ -9,8 +9,8 @@
 
 (import :std/test
         (only-in :clan/poo/object .ref)
-        :tao3k/kontinuum/runtime/emmu/distributed-protocol-bridge
-        :tao3k/kontinuum/runtime/emmu/distributed-handoff-mesh
+        :tao3k/kontinuum/runtime/emmu-kv/distributed-protocol-bridge
+        :tao3k/kontinuum/runtime/emmu-kv/distributed-handoff-mesh
         :tao3k/kontinuum/server/idwr-mesh/protocol-registry
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
         :tao3k/kontinuum/server/http-plane/emmu-distributed-handoff-serving

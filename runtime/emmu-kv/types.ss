@@ -31,6 +31,7 @@
   (struct-out emmu-kv-tree-state)
   (struct-out emmu-kv-commit-result)
   EmmuKvTreeStateType
+  EmmuKvProcedureType
   EmmuKvScopeType)
 
 (def +emmu-kv-max-nodes+       64)
@@ -87,16 +88,39 @@
 (define-type (EmmuKvTreeStateType @ Type.)
   .element?: emmu-kv-tree-state?)
 
+(define-type (EmmuKvProcedureType @ Type.)
+  identity: 'emmu-kv/procedure
+  .element?: procedure?)
+
 (define-type EmmuKvScopeType
   (.cc (Record
         audit-c-scheme-boundary:   [(.cc Function. inputs: [] optional: [String] outputs: [(List String)])]
         assert-c-scheme-boundary!: [(.cc Function. inputs: [] optional: [String] outputs: [Bool])]
         make-emmu-kv-tree:         [(.cc Function. inputs: [Integer] outputs: [EmmuKvTreeStateType])]
+        tier-cow-parent:                      [Integer optional: #t]
+        tier-fast-elided:                     [Integer optional: #t]
+        tier-fast-q4:                         [Integer optional: #t]
+        tier-mid-q8:                          [Integer optional: #t]
+        tier-slow-fp16:                       [Integer optional: #t]
+        substrate-has-emmu-super32-attn?:     [EmmuKvProcedureType optional: #t]
+        substrate-has-emmu-strat-gdn-wy?:     [EmmuKvProcedureType optional: #t]
+        substrate-has-emmu-batched-super32?:  [EmmuKvProcedureType optional: #t]
+        substrate-has-emmu-neon-strat-codec?: [EmmuKvProcedureType optional: #t]
+        substrate-has-emmu-fused-pipeline?:   [EmmuKvProcedureType optional: #t]
+        substrate-has-emmu-fp16-kv-2d?:       [EmmuKvProcedureType optional: #t]
+        substrate-has-emmu-int8-i8mm-kv?:     [EmmuKvProcedureType optional: #t]
+        substrate-has-emmu-mixed-kv-1024x?:   [EmmuKvProcedureType optional: #t]
+        substrate-has-emmu-tier-migrate-overlap?: [EmmuKvProcedureType optional: #t]
+        substrate-has-emmu-merkle-hybrid?:    [EmmuKvProcedureType optional: #t]
+        substrate-has-emmu-spec-tree-i8mm-gdn?: [EmmuKvProcedureType optional: #t]
+        substrate-has-emmu-metal-async-ffn?:  [EmmuKvProcedureType optional: #t]
         kv-planner:                  [Object optional: #t]
         strata-residency:            [Object optional: #t]
         fabric-session:              [Object optional: #t]
         mesh-serving-sync-governor:  [Object optional: #t]
+        dram-residency:              [Object optional: #t]
         short-circuit-serving:       [Object optional: #t]
+        lockfree-arena-directory:    [Object optional: #t]
         gguf-tensor-index:           [Object optional: #t]
         bitplane-pager:              [Object optional: #t]
         predictive-pager:            [Object optional: #t]
@@ -111,6 +135,45 @@
         subspace-head-bank:          [Object optional: #t]
         branch-lease-lane:           [Object optional: #t]
         slab-buffer-pool:            [Object optional: #t]
-        epoch-ledger:                [Object optional: #t])
+        epoch-ledger:                [Object optional: #t]
+        super-warp:                  [Object optional: #t]
+        strat-gdn:                   [Object optional: #t]
+        pipeline:                    [Object optional: #t]
+        half-precision-kv:           [Object optional: #t]
+        int-matmul-kv:               [Object optional: #t]
+        mixed-kv-tier:               [Object optional: #t]
+        async-overlap:               [Object optional: #t]
+        merkle-hybrid:               [Object optional: #t]
+        spec-tree-verify:            [Object optional: #t]
+        device-async-ffn:            [Object optional: #t]
+        batched-tree-emmu:           [Object optional: #t]
+        vpt-megawave:                [Object optional: #t]
+        tiered-pyramid-ring:         [Object optional: #t]
+        convergence-zerospill-wave:  [Object optional: #t]
+        unified-end-to-end-wave:     [Object optional: #t]
+        adaptive-serving-wave:       [Object optional: #t]
+        graded-sparse-serving:       [Object optional: #t]
+        ctx-governed-wave:           [Object optional: #t]
+        escape-residency-wave:       [Object optional: #t]
+        resumable-silicon-bank:      [Object optional: #t]
+        streaming-silicon-fabric:    [Object optional: #t]
+        durable-streaming-checkpoint:[Object optional: #t]
+        graceful-drain-checkpoint:   [Object optional: #t]
+        observability-quota-drain:   [Object optional: #t]
+        audit-chain-policy-reload:   [Object optional: #t]
+        distributed-protocol-bridge: [Object optional: #t]
+        distributed-handoff-mesh:    [Object optional: #t]
+        cluster-quorum-failover:     [Object optional: #t]
+        federated-quorum-reconciler: [Object optional: #t]
+        manifest-converged-topology: [Object optional: #t]
+        federated-bloom-inventory:   [Object optional: #t]
+        scheme-pure-boundary:        [Object optional: #t]
+        epistemic-tlb:               [Object optional: #t]
+        upward-compiler:             [Object optional: #t]
+        residual-state:              [Object optional: #t]
+        fault-elevator:              [Object optional: #t]
+        federated-fabric:            [Object optional: #t]
+        serving-lifecycle-governor:  [Object optional: #t]
+        silicon-bank-governor:       [Object optional: #t])
        identity: 'emmu-kv/scope
        sealed: #t))

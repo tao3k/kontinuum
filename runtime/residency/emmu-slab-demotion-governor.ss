@@ -23,7 +23,7 @@
 
 (import :clan/poo/object
         :std/sync/mutex-guard
-        :tao3k/kontinuum/runtime/emmu/async-overlap-orchestrator
+        :tao3k/kontinuum/runtime/emmu-kv/async-overlap-orchestrator
         :tao3k/kontinuum/runtime/residency/emmu-slab-quant-codecs)
 
 (export +slab-tier-ranks+

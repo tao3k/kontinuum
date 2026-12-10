@@ -8,7 +8,7 @@
 
 (import :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/concurrency/atomic
-        :tao3k/kontinuum/runtime/thread-scheduler/actor-worker-pool
+        :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
         (only-in :tao3k/kontinuum/models/oracles/spec-batch-oracles

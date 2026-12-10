@@ -16,7 +16,7 @@
 
 (import :std/test
         (only-in :clan/poo/object .call .@)
-        :tao3k/kontinuum/runtime/emmu-kv/host-os-probe
+        :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
         :tao3k/kontinuum/runtime/residency/mixed-precision-expert-pool
         :tao3k/kontinuum/runtime/residency/cross-plane-memory-arbitrage
         :tao3k/kontinuum/runtime/residency/cold-kv-subbit-compactor

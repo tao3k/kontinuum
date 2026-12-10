@@ -8,9 +8,9 @@
 
 (import :std/test
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
-        :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
-        :tao3k/kontinuum/runtime/emmu/pipeline-compiler
-        :tao3k/kontinuum/runtime/emmu/int-matmul-kv-executor)
+        :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
+        :tao3k/kontinuum/runtime/emmu-kv/pipeline-compiler
+        :tao3k/kontinuum/runtime/emmu-kv/int-matmul-kv-executor)
 
 (export emmu-int8-i8mm-kv-redteam-test)
 

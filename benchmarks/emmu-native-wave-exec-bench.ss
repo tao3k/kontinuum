@@ -8,9 +8,9 @@
 ;;;   KV skip) + EMMU 5-Tier Stratified Chunked-WY GDN (`Qwen4-35B-A3B` 32H).
 
 (import :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
-        :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
+        :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/gdn-chunk-wave-compiler
-        :tao3k/kontinuum/runtime/emmu/wave-executor)
+        :tao3k/kontinuum/runtime/emmu-kv/wave-executor)
 
 (export main)
 

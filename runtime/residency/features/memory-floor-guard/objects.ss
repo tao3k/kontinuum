@@ -15,10 +15,10 @@
 ;;; `portable_residency_convergence_spec.qnt` 1:1.
 
 (import (only-in :clan/poo/object .o .@ object?)
-        :tao3k/kontinuum/runtime/residency-guard/adaptive-circuit-breaker
-        :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
-        :tao3k/kontinuum/runtime/residency-guard/dual-track-residency-plan
-        :tao3k/kontinuum/runtime/residency-guard/single-active-track-switcher
+        :tao3k/kontinuum/runtime/residency/features/residency-guard/adaptive-circuit-breaker
+        :tao3k/kontinuum/runtime/residency/features/residency-guard/memory-floor-governor
+        :tao3k/kontinuum/runtime/residency/features/residency-guard/dual-track-residency-plan
+        :tao3k/kontinuum/runtime/residency/features/residency-guard/single-active-track-switcher
         "types.ss")
 
 (export

@@ -7,9 +7,9 @@
 ;;;   Per-Node Circuit Breaker, Idempotent Two-Phase Handoff & Automatic
 ;;;   3-Node Loopback TCP Failover Orchestration.
 
-(import :tao3k/kontinuum/runtime/emmu/cluster-quorum-failover
-        :tao3k/kontinuum/runtime/emmu/distributed-handoff-mesh
-        :tao3k/kontinuum/runtime/emmu/graceful-drain-checkpoint
+(import :tao3k/kontinuum/runtime/emmu-kv/cluster-quorum-failover
+        :tao3k/kontinuum/runtime/emmu-kv/distributed-handoff-mesh
+        :tao3k/kontinuum/runtime/emmu-kv/graceful-drain-checkpoint
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
         :tao3k/kontinuum/server/http-plane/emmu-distributed-handoff-serving
         :tao3k/kontinuum/server/http-plane/emmu-cluster-quorum-serving

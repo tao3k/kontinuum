@@ -9,7 +9,7 @@
 ;;;   (Qwen4 / Gemma-4 4K..16K history + Seqlock Memo-Tree + NEON CopySpec).
 
 (import :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
-        :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
+        :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/server/speculative-plane/spec-wave-cascade)
 
 (export main)

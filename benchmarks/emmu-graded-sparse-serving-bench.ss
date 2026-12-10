@@ -6,9 +6,9 @@
 ;;; & Online Integer EMA Self-Calibrating E2E Serving Roofline Benchmark
 ;;; (`benchmarks/emmu-graded-sparse-serving-bench.ss`, `ADR-0115`).
 
-(import :tao3k/kontinuum/runtime/emmu/convergence-zerospill-wave
-        :tao3k/kontinuum/runtime/emmu/unified-end-to-end-wave
-        :tao3k/kontinuum/runtime/emmu/graded-sparse-serving)
+(import :tao3k/kontinuum/runtime/emmu-kv/convergence-zerospill-wave
+        :tao3k/kontinuum/runtime/emmu-kv/unified-end-to-end-wave
+        :tao3k/kontinuum/runtime/emmu-kv/graded-sparse-serving)
 
 (export main)
 

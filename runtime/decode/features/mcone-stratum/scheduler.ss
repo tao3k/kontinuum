@@ -26,9 +26,12 @@
 
 (import (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/telemetry/objects
+        (only-in :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
+                 parse-template-into-hole-dag)
         "types.ss")
 
 (export
+  (import: "types.ss")
   ;; Policy constructors
   make-strict-sequential-policy
   make-spec-parallelizable-policy
@@ -37,6 +40,7 @@
   ;; Dependency derivation & pure template dependency-annotation splitter
   derive-cone-dependency-edges
   extract-stratified-hole-template-deps
+  parse-stratified-hole-template
 
   ;; Reachability, certification & topological stratum compiler
   compute-dag-reachability
@@ -627,3 +631,14 @@
   certify-independence:        certify-mcone-stratum-independence
   admit-launch?:               mcone-stratum-admit-parallel-launch?
   beats-sequential?:           mcone-stratum-beats-sequential?)
+
+;; Parses a template with optional dependency annotations (`{{HOLE:name:contract}}`
+;; or `{{HOLE:name:contract:deps=h0,h1}}`), extracts dependency edges, and lowers
+;; the cleaned template via `parse-template-into-hole-dag`.
+(def (parse-stratified-hole-template (template : :string)
+                                     (regime-name : :symbol := 'coding-edit)
+                                     (dred-epoch : :fixnum := 1)
+                                     (max-hole-toks : :fixnum := 64))
+  (let-values (((clean-tpl edges) (extract-stratified-hole-template-deps template)))
+    (values (parse-template-into-hole-dag clean-tpl regime-name dred-epoch max-hole-toks)
+            edges)))

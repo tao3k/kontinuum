@@ -18,8 +18,8 @@
 ;;;          - Branch C (`qwen-40L+PLE`): hot-swaps (`reclaimed >= 400 MiB`), survives
 ;;;            to full 16 tokens + `16x` Cold `PLE` (`11.52 GB` Shard-2, `active_big == 1`).
 
-(import :tao3k/kontinuum/server/actor-protocol/idwr-desktop-session
-        :tao3k/kontinuum/server/actor-protocol/idwr-delimited-control
+(import :tao3k/kontinuum/server/idwr-mesh/desktop-session
+        :tao3k/kontinuum/server/delimited-control/control-plane
         :tao3k/kontinuum/server/delimited-control/resilient-search)
 
 (def (must cond msg . args)

@@ -11,7 +11,7 @@
 ;;;        Tiered Q4_K/Q2_EMMU Pyramidal x `0-ULP` Merkle (`50% / 75% / 87.5%`) x
 ;;;        Open `N=2`-Bank Disjoint Async Ring (`kont_metal_vpt_execute_megawave_ring`).
 
-(import :tao3k/kontinuum/runtime/emmu/tiered-pyramid-ring
+(import :tao3k/kontinuum/runtime/emmu-kv/tiered-pyramid-ring
         (only-in :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime host-hw-ram-mb host-hw-available-ram-bytes))
 
 (def (fmt2 x)

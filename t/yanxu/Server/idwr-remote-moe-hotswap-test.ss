@@ -10,7 +10,7 @@
 ;;;     proving strict unload-before-load memory reclamation & clean Worker shutdown!
 
 (import :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/server/actor-protocol/idwr-remote-moe-worker)
+        :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker)
 
 (def (must cond msg . args)
   (unless cond (apply error (cons (string-append "ASSERT-FAIL: " msg) args))))

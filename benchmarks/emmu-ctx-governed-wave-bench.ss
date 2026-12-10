@@ -8,8 +8,8 @@
 
 (import :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
-        :tao3k/kontinuum/runtime/emmu/convergence-zerospill-wave
-        :tao3k/kontinuum/runtime/emmu/ctx-governed-wave)
+        :tao3k/kontinuum/runtime/emmu-kv/convergence-zerospill-wave
+        :tao3k/kontinuum/runtime/emmu-kv/ctx-governed-wave)
 
 (export main)
 

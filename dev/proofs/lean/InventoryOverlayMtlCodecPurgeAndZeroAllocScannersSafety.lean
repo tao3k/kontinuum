@@ -39,7 +39,7 @@ def directStaticCallee : RoleBucket → StaticCallee
   | .inventory => .inventoryDirect
   | .protocol  => .protocolDirect
 
-/-- Control-plane bucket subset projected by `runtime/emmu/topology-governor.ss`. -/
+/-- Control-plane bucket subset projected by `runtime/emmu-kv/topology-governor.ss`. -/
 def isControlBucket : RoleBucket → Bool
   | .quorum    => true
   | .reconcile => true

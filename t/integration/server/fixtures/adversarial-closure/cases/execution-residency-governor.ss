@@ -98,7 +98,7 @@
                  emmu-arena-create-native
                  emmu-arena-free-native!
                  emmu-arena-closed-native?)
-        (only-in :tao3k/kontinuum/server/epistemic-plane/mcone-stratum-scheduler
+        (only-in :tao3k/kontinuum/runtime/decode/features/mcone-stratum/scheduler
                  make-spec-parallelizable-policy)
         (only-in :tao3k/kontinuum/runtime/decode/features/mcone-stratum/driver
                  make-closure-stratum-wave-actuator-iface

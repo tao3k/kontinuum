@@ -10,7 +10,7 @@
 ;;; optional adaptive `0-ULP` Pillar 1 (`ExactBitplaneLmHeadPruner.`) dispatch.
 
 (import (only-in :clan/poo/object .o .@ .call)
-        (only-in :tao3k/kontinuum/runtime/emmu-kv/host-os-probe host-os-telemetry-u64!)
+        (only-in :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe host-os-telemetry-u64!)
         :tao3k/kontinuum/std/algorithms/spherical-cone-gumbel
         :tao3k/kontinuum/runtime/emmu-kv/shortlist
         (only-in :tao3k/kontinuum/runtime/residency/features/execution-residency/governor

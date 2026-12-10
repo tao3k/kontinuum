@@ -8,10 +8,10 @@
 
 (import :std/test
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
-        :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
-        :tao3k/kontinuum/runtime/emmu/int-matmul-kv-executor
-        :tao3k/kontinuum/runtime/emmu/mixed-kv-tier-executor
-        :tao3k/kontinuum/runtime/emmu/async-overlap-orchestrator)
+        :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
+        :tao3k/kontinuum/runtime/emmu-kv/int-matmul-kv-executor
+        :tao3k/kontinuum/runtime/emmu-kv/mixed-kv-tier-executor
+        :tao3k/kontinuum/runtime/emmu-kv/async-overlap-orchestrator)
 
 (export emmu-async-overlap-tier-migrate-redteam-test)
 

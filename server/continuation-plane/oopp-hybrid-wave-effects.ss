@@ -29,11 +29,11 @@
 ;;;   - `'epistemic/ttt-escalate`
 
 (import (only-in :tao3k/kontinuum/std/ops/tensor-ops rmsnorm-rows-f32)
-        :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
+        :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/heterogeneous-wave-graph
         :tao3k/kontinuum/runtime/wave-compiler/vocab-wave-compiler
         :tao3k/kontinuum/runtime/wave-compiler/gdn-chunk-wave-compiler
-        :tao3k/kontinuum/runtime/emmu/wave-executor
+        :tao3k/kontinuum/runtime/emmu-kv/wave-executor
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
         :tao3k/kontinuum/server/continuation-plane/effect-handlers

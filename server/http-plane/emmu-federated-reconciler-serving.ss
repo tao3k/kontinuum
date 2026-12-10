@@ -12,12 +12,12 @@
 ;;;   - `POST /v1/protocols/reconcile/split-brain`
 ;;;   - `POST /v1/protocols/reconcile/stream-reattach`
 
-(import :tao3k/kontinuum/runtime/emmu/federated-quorum-reconciler
-        :tao3k/kontinuum/runtime/emmu/cluster-quorum-failover
-        :tao3k/kontinuum/runtime/emmu/distributed-handoff-mesh
-        :tao3k/kontinuum/runtime/emmu/distributed-protocol-bridge
-        :tao3k/kontinuum/runtime/emmu/audit-chain-policy-reload
-        :tao3k/kontinuum/runtime/emmu/serving-lifecycle-governor
+(import :tao3k/kontinuum/runtime/emmu-kv/federated-quorum-reconciler
+        :tao3k/kontinuum/runtime/emmu-kv/cluster-quorum-failover
+        :tao3k/kontinuum/runtime/emmu-kv/distributed-handoff-mesh
+        :tao3k/kontinuum/runtime/emmu-kv/distributed-protocol-bridge
+        :tao3k/kontinuum/runtime/emmu-kv/audit-chain-policy-reload
+        :tao3k/kontinuum/runtime/emmu-kv/serving-lifecycle-governor
         :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/http-plane/emmu-audit-policy-serving
         :tao3k/kontinuum/server/http-plane/emmu-distributed-protocol-serving

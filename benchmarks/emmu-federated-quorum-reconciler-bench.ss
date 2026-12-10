@@ -7,8 +7,8 @@
 ;;;   Post-Partition Split-Brain Reconciliation & Live SSE Stream Transparent Re-Attach
 ;;;   (`Runtime.emmu +federated-quorum-reconciler`).
 
-(import :tao3k/kontinuum/runtime/emmu/federated-quorum-reconciler
-        :tao3k/kontinuum/runtime/emmu/distributed-handoff-mesh
+(import :tao3k/kontinuum/runtime/emmu-kv/federated-quorum-reconciler
+        :tao3k/kontinuum/runtime/emmu-kv/distributed-handoff-mesh
         :tao3k/kontinuum/server/http-plane/emmu-distributed-handoff-serving
         :tao3k/kontinuum/server/http-plane/emmu-cluster-quorum-serving
         :tao3k/kontinuum/server/http-plane/emmu-federated-reconciler-serving

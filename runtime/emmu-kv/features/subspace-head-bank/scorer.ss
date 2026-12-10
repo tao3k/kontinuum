@@ -7,7 +7,13 @@
 
 (import :std/sync/atomic
         :std/sync/mutex-guard
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
+        :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
+        :tao3k/kontinuum/runtime/emmu-kv/simd-kernels
+        :tao3k/kontinuum/runtime/emmu-kv/emmu-attention-kernels
+        :tao3k/kontinuum/runtime/emmu-kv/wave-engine
+        :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
+        :tao3k/kontinuum/runtime/emmu-kv/spec-orchestrator
+        :tao3k/kontinuum/runtime/emmu-kv/logits-sampler
         :tao3k/kontinuum/runtime/residency/microkernel-serving-governor
         :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy
         "./bank.ss")

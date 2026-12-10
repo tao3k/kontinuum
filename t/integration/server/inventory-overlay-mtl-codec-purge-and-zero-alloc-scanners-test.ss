@@ -27,7 +27,7 @@
         :tao3k/kontinuum/runtime/residency/serving-manifest-proto
         (only-in :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy
                  validate-http-request-target strict-idwr-emmu-route-allowed?)
-        (only-in :tao3k/kontinuum/runtime/emmu/topology-governor
+        (only-in :tao3k/kontinuum/runtime/emmu-kv/topology-governor
                  emmu-distributed-control-routes-manifest
                  emmu-distributed-control-primary-route?
                  emmu-distributed-control-path-group)

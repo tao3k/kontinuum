@@ -18,8 +18,8 @@
 ;;;     4. Unbypassable Commit Barrier (`with-idwr-commit-barrier`):
 ;;;        Structurally rejects speculative fork across a committed side-effect mark!
 
-(import :tao3k/kontinuum/server/actor-protocol/idwr-desktop-session
-        :tao3k/kontinuum/server/actor-protocol/idwr-delimited-control)
+(import :tao3k/kontinuum/server/idwr-mesh/desktop-session
+        :tao3k/kontinuum/server/delimited-control/control-plane)
 
 (def (must cond msg . args)
   (unless cond (apply error (cons (string-append "ASSERT-FAIL: " msg) args))))

@@ -9,10 +9,10 @@
 (import :std/test
         :std/sync/threads
         :std/sync/mutex-guard
-        :tao3k/kontinuum/runtime/emmu-kv/host-os-probe
-        :tao3k/kontinuum/runtime/residency-guard/objects
-        :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
-        :tao3k/kontinuum/runtime/residency-guard/dual-track-residency-plan
+        :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
+        :tao3k/kontinuum/runtime/residency/features/residency-guard/objects
+        :tao3k/kontinuum/runtime/residency/features/residency-guard/memory-floor-governor
+        :tao3k/kontinuum/runtime/residency/features/residency-guard/dual-track-residency-plan
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/http-plane/decision-head-runtime
         :tao3k/kontinuum/server/http-plane/single-machine-residency-bootstrap)

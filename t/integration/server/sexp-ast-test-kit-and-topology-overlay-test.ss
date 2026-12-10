@@ -14,7 +14,7 @@
 ;;;     and 4-module AST topological order in `dev/build-kontinuum.ss`.
 ;;;   - REQ-JPROTO-44: 4-hop `ADR-0148` `protocol-bridge-topology-overlay.json`
 ;;;     via `extra-bridge-role-buckets`, 13-route single-source projection in
-;;;     `runtime/emmu/topology-governor.ss`, zero duplicate `/v1/protocols/`
+;;;     `runtime/emmu-kv/topology-governor.ss`, zero duplicate `/v1/protocols/`
 ;;;     literals or fallback branches across all 3 server hot-path files, and
 ;;;     live loopback TCP verification (`port: 0`).
 ;;;   - REQ-JPROTO-45: 59 canonical zero-digit JSON prototypes (`17 + 6 + 36`),
@@ -25,7 +25,7 @@
         :tao3k/kontinuum/runtime/residency/serving-manifest-verify
         :tao3k/kontinuum/runtime/residency/serving-manifest-index
         :tao3k/kontinuum/runtime/residency/serving-manifest-proto
-        :tao3k/kontinuum/runtime/emmu/topology-governor
+        :tao3k/kontinuum/runtime/emmu-kv/topology-governor
         :tao3k/kontinuum/server/delta-strata/cartridge-plane
         :tao3k/kontinuum/server/delta-strata/lookahead-plane
         :tao3k/kontinuum/server/delta-strata/trap-syscall

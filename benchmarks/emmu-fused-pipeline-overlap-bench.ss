@@ -9,8 +9,8 @@
 ;;;   2. Asynchronous Dual-Engine CPU-EMMU / GPU-VPT Overlap Wave vs Serial Execution.
 
 (import :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
-        :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
-        :tao3k/kontinuum/runtime/emmu/pipeline-compiler)
+        :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
+        :tao3k/kontinuum/runtime/emmu-kv/pipeline-compiler)
 
 (export main)
 

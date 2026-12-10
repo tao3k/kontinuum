@@ -28,4 +28,5 @@
               heterogeneous-glu
               mixed-quant
               vocab-head
-              gdn-chunk))
+              gdn-chunk
+              dynamic-pipeline))

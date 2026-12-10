@@ -8,9 +8,9 @@
 ;;;   `Gemma-4-26B-A4B-it` 16Q/8KV, 8K ctx, 16/256 kept = 256x compound DRAM cut).
 
 (import :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
-        :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
-        :tao3k/kontinuum/runtime/emmu/pipeline-compiler
-        :tao3k/kontinuum/runtime/emmu/half-precision-kv-executor)
+        :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
+        :tao3k/kontinuum/runtime/emmu-kv/pipeline-compiler
+        :tao3k/kontinuum/runtime/emmu-kv/half-precision-kv-executor)
 
 (export main)
 

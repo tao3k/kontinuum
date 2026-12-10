@@ -19,14 +19,14 @@
 
 (import (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-verify
                  %has-prefix?)
-        :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank
-        :tao3k/kontinuum/runtime/emmu/durable-streaming-checkpoint
-        :tao3k/kontinuum/runtime/emmu/graceful-drain-checkpoint
-        :tao3k/kontinuum/runtime/emmu/observability-quota-drain
-        :tao3k/kontinuum/runtime/emmu/audit-chain-policy-reload
-        :tao3k/kontinuum/runtime/emmu/distributed-protocol-bridge
-        :tao3k/kontinuum/runtime/emmu/distributed-handoff-mesh
-        :tao3k/kontinuum/runtime/emmu/serving-lifecycle-governor
+        :tao3k/kontinuum/runtime/emmu-kv/resumable-silicon-bank
+        :tao3k/kontinuum/runtime/emmu-kv/durable-streaming-checkpoint
+        :tao3k/kontinuum/runtime/emmu-kv/graceful-drain-checkpoint
+        :tao3k/kontinuum/runtime/emmu-kv/observability-quota-drain
+        :tao3k/kontinuum/runtime/emmu-kv/audit-chain-policy-reload
+        :tao3k/kontinuum/runtime/emmu-kv/distributed-protocol-bridge
+        :tao3k/kontinuum/runtime/emmu-kv/distributed-handoff-mesh
+        :tao3k/kontinuum/runtime/emmu-kv/serving-lifecycle-governor
         :tao3k/kontinuum/server/idwr-mesh/protocol-registry
         :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/http-plane/emmu-graceful-drain-serving

@@ -22,11 +22,11 @@
                  %has-prefix?)
         (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-proto
                  proto-protocol-bridge-classify-path)
-        :tao3k/kontinuum/runtime/emmu/adaptive-serving-wave
-        :tao3k/kontinuum/runtime/emmu/unified-end-to-end-wave
-        :tao3k/kontinuum/runtime/emmu/graded-sparse-serving
-        :tao3k/kontinuum/runtime/emmu/ctx-governed-wave
-        :tao3k/kontinuum/runtime/emmu/escape-residency-wave
+        :tao3k/kontinuum/runtime/emmu-kv/adaptive-serving-wave
+        :tao3k/kontinuum/runtime/emmu-kv/unified-end-to-end-wave
+        :tao3k/kontinuum/runtime/emmu-kv/graded-sparse-serving
+        :tao3k/kontinuum/runtime/emmu-kv/ctx-governed-wave
+        :tao3k/kontinuum/runtime/emmu-kv/escape-residency-wave
         :tao3k/kontinuum/server/http-plane/emmu-resumable-silicon-serving
         :tao3k/kontinuum/server/http-plane/emmu-streaming-silicon-serving
         :tao3k/kontinuum/server/http-plane/emmu-durable-checkpoint-serving

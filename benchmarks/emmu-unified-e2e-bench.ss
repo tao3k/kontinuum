@@ -10,8 +10,8 @@
 ;;;     + ARM64 I8MM Active-Subspace Q6_K Sparse LM-Head (V=16,384 -> |U|=256, 64x cut)
 ;;;     + Async CPU||GPU Wave Overlap + Surgical CEGAR Margin Gate.
 
-(import :tao3k/kontinuum/runtime/emmu/convergence-zerospill-wave
-        :tao3k/kontinuum/runtime/emmu/unified-end-to-end-wave)
+(import :tao3k/kontinuum/runtime/emmu-kv/convergence-zerospill-wave
+        :tao3k/kontinuum/runtime/emmu-kv/unified-end-to-end-wave)
 
 (export main)
 

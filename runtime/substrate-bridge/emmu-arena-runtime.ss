@@ -11,7 +11,7 @@
 ;;; queries (`runtime/inference-engine/bpe-tokenizer`) into `runtime/emmu-kv/`.
 
 (import :tao3k/kontinuum/runtime/emmu-kv/still-arena-ops
-        :tao3k/kontinuum/runtime/emmu-kv/host-os-probe
+        :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
         :tao3k/kontinuum/runtime/inference-engine/bpe-tokenizer
         :tao3k/kontinuum/runtime/emmu-kv/shm-slab-engine
         :tao3k/kontinuum/runtime/emmu-kv/gambit-emmu-slab
@@ -153,21 +153,4 @@
 (def emmu-bitset-allows? vocab-bitset-allows?)
 (def emmu-bitset-apply-and-argmax-f32 vocab-bitset-apply-and-argmax-f32)
 
-;; Host OS telemetry accessors (pure-Scheme cached `host-os-probe`, 0 FFI)
-(def (%host-tel idx)
-  (let ((buf (make-u64vector 12 0)))
-    (host-os-telemetry-u64! buf)
-    (u64vector-ref buf idx)))
 
-(def (host-backend-kind)            (%host-tel 0))
-(def (host-hw-pcore-count)          (%host-tel 1))
-(def (host-hw-ecore-count)          (%host-tel 2))
-(def (host-hw-total-cores)          (%host-tel 3))
-(def (host-hw-ram-mb)               (%host-tel 4))
-(def (host-hw-available-ram-bytes)  (%host-tel 5))
-(def (host-hw-vm-pressure-level)    (%host-tel 6))
-(def (host-hw-cacheline-bytes)      (%host-tel 7))
-(def (host-hw-l2-cache-kb)          (%host-tel 8))
-(def (host-process-rss-kb)          (%host-tel 9))
-(def (host-process-peak-rss-kb)     (%host-tel 10))
-(def (host-process-majflt)          (%host-tel 11))

@@ -7,11 +7,11 @@
 
 (import :std/test
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
-        :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
-        :tao3k/kontinuum/runtime/emmu/int-matmul-kv-executor
-        :tao3k/kontinuum/runtime/emmu/mixed-kv-tier-executor
-        :tao3k/kontinuum/runtime/emmu/spec-tree-verify
-        :tao3k/kontinuum/runtime/emmu/batched-tree-emmu)
+        :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
+        :tao3k/kontinuum/runtime/emmu-kv/int-matmul-kv-executor
+        :tao3k/kontinuum/runtime/emmu-kv/mixed-kv-tier-executor
+        :tao3k/kontinuum/runtime/emmu-kv/spec-tree-verify
+        :tao3k/kontinuum/runtime/emmu-kv/batched-tree-emmu)
 
 (export emmu-batched-tree-8q-redteam-test)
 

@@ -19,7 +19,7 @@
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
         :std/sync/atomic
         :tao3k/kontinuum/runtime/decode/speculative-draft-engine
-        :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
+        :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
         :tao3k/kontinuum/server/actor-protocol/offheap-data-lane

@@ -17,12 +17,12 @@
 ;;;   - `POST /v1/protocols/negotiate`    (Plane-1 fail-closed cap negotiation & dispatch)
 ;;;   - `POST /v1/routing/cache-affinity` (K8s GIE EPP / SGLang drain-aware affinity probe)
 
-(import :tao3k/kontinuum/runtime/emmu/durable-streaming-checkpoint
-        :tao3k/kontinuum/runtime/emmu/graceful-drain-checkpoint
-        :tao3k/kontinuum/runtime/emmu/observability-quota-drain
-        :tao3k/kontinuum/runtime/emmu/audit-chain-policy-reload
-        :tao3k/kontinuum/runtime/emmu/distributed-protocol-bridge
-        :tao3k/kontinuum/runtime/emmu/serving-lifecycle-governor
+(import :tao3k/kontinuum/runtime/emmu-kv/durable-streaming-checkpoint
+        :tao3k/kontinuum/runtime/emmu-kv/graceful-drain-checkpoint
+        :tao3k/kontinuum/runtime/emmu-kv/observability-quota-drain
+        :tao3k/kontinuum/runtime/emmu-kv/audit-chain-policy-reload
+        :tao3k/kontinuum/runtime/emmu-kv/distributed-protocol-bridge
+        :tao3k/kontinuum/runtime/emmu-kv/serving-lifecycle-governor
         :tao3k/kontinuum/server/idwr-mesh/protocol-registry
         :tao3k/kontinuum/server/http-plane/emmu-durable-checkpoint-serving
         :tao3k/kontinuum/server/http-plane/emmu-graceful-drain-serving

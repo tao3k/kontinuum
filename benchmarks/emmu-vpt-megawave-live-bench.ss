@@ -14,9 +14,9 @@
 ;;;            Online GPU `W_router` ExFold (`0 B` offline table) + `18 MiB < 24 MiB` SLC Pinning
 ;;;     2. Live 2-Bank Async Metal 3 Overlap || 4 E-Core TDP-Paced `ATTN-3` Stage-0!
 
-(import :tao3k/kontinuum/runtime/emmu/vpt-megawave
+(import :tao3k/kontinuum/runtime/emmu-kv/vpt-megawave
         (only-in :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime host-hw-ram-mb host-hw-available-ram-bytes)
-        :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline)
+        :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline)
 
 (def (fmt1 x)
   (let* ((v (inexact->exact (round (* x 10.0))))

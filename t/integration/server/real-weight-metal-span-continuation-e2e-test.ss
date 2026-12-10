@@ -21,9 +21,9 @@
         :std/sync/atomic
         :std/sync/threads
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
-        :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
-        :tao3k/kontinuum/runtime/residency-guard/single-active-track-switcher
-        :tao3k/kontinuum/runtime/residency-guard/adaptive-circuit-breaker
+        :tao3k/kontinuum/runtime/residency/features/residency-guard/memory-floor-governor
+        :tao3k/kontinuum/runtime/residency/features/residency-guard/single-active-track-switcher
+        :tao3k/kontinuum/runtime/residency/features/residency-guard/adaptive-circuit-breaker
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
         :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
         :tao3k/kontinuum/server/continuation-plane/serving-effects

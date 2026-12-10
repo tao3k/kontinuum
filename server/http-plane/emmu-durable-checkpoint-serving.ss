@@ -14,9 +14,9 @@
 ;;;   - `POST /v1/emmu/sessions/durable-stream/rehydrate`
 ;;;   - `GET  /v1/emmu/sessions/durable-stream/telemetry`
 
-(import :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank
-        :tao3k/kontinuum/runtime/emmu/durable-streaming-checkpoint
-        :tao3k/kontinuum/runtime/emmu/serving-lifecycle-governor
+(import :tao3k/kontinuum/runtime/emmu-kv/resumable-silicon-bank
+        :tao3k/kontinuum/runtime/emmu-kv/durable-streaming-checkpoint
+        :tao3k/kontinuum/runtime/emmu-kv/serving-lifecycle-governor
         :tao3k/kontinuum/server/http-plane/emmu-resumable-silicon-serving
         (only-in :tao3k/kontinuum/server/http-plane/route-contract
                  +rc-max-u32+ +rc-max-ts-ms+ rc-opt-exact-int rc-any-invalid?)

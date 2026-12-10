@@ -22,8 +22,8 @@
         :tao3k/kontinuum/std/algorithms/epistemic-fabric-governor
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/profiles/inference/qwen-moe
-        :tao3k/kontinuum/runtime/residency-guard/types
-        :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
+        :tao3k/kontinuum/runtime/residency/features/residency-guard/types
+        :tao3k/kontinuum/runtime/residency/features/residency-guard/memory-floor-governor
         :tao3k/kontinuum/runtime/emmu-kv/delc-graph-session
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-scope
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/lineage-pool

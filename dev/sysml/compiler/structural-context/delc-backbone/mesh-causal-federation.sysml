@@ -19,13 +19,13 @@ package KontinuumDelcMeshCausalFederation {
              * (3) RT-48: `reasoning/lineage/lineage-registry.ss` enforces disk-first atomic persistence
              *     with rollback on I/O failure, dispatches `on-activate` off-lock, gates auto-evolution
              *     champions against guard parity/drift/NaN/RAM invariants, and eliminates all raw mutexes.
-             * (4) RT-49: `runtime/emmu/audit-chain-policy-reload.ss` fails closed on missing rotated
+             * (4) RT-49: `runtime/emmu-kv/audit-chain-policy-reload.ss` fails closed on missing rotated
              *     archive `.1` and forged tail hash (constant-time SHA-256), moves SIGHUP latch to
              *     lock-free SRFI-230 atomic-fxbox, and executes SIGHUP reload atomically in one lock.
-             * (5) RT-50: `runtime/emmu/distributed-handoff-mesh.ss` enforces cross-tenant session
+             * (5) RT-50: `runtime/emmu-kv/distributed-handoff-mesh.ss` enforces cross-tenant session
              *     isolation on `accept!` and `register-owned!`, monotonic fencing epochs, and monotonic
              *     hop-count overrides (`max rec-hops override`).
-             * (6) RT-51: `runtime/emmu/observability-quota-drain.ss` fails closed (`400 'reject-invalid`)
+             * (6) RT-51: `runtime/emmu-kv/observability-quota-drain.ss` fails closed (`400 'reject-invalid`)
              *     on negative/non-exact `req-bytes`/`req-tokens`, moves OS signal latch to lock-free
              *     SRFI-230 atomic-fxbox, and re-checks drain/signal state inside `ctrl.mu`. */
     }

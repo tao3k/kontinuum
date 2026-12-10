@@ -9,8 +9,8 @@
 
 (import :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
-        :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank
-        :tao3k/kontinuum/runtime/emmu/streaming-silicon-fabric
+        :tao3k/kontinuum/runtime/emmu-kv/resumable-silicon-bank
+        :tao3k/kontinuum/runtime/emmu-kv/streaming-silicon-fabric
         :tao3k/kontinuum/server/http-plane/emmu-resumable-silicon-serving
         :tao3k/kontinuum/server/http-plane/emmu-streaming-silicon-serving
         :tao3k/kontinuum/server/http-plane/emmu-unified-serving-plane

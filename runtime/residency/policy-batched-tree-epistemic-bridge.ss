@@ -9,7 +9,7 @@
 ;;; Strictly ZERO new C / Metal / CUDA lines; ZERO `server/` imports (`RUNTIME_IMPORTS_SERVER=0`).
 ;;; Unifies two upstream real-hardware capabilities under collision-immune 64-bit
 ;;; `(domain_tag, policy_seal)` contracts:
-;;;   1. `ADR-0108` (`runtime/emmu/batched-tree-emmu.ss`):
+;;;   1. `ADR-0108` (`runtime/emmu-kv/batched-tree-emmu.ss`):
 ;;;        - `execute-policy-sealed-batched-tree-8q-gqa!`: checks every request's exact
 ;;;          64-bit `(domain_tag, policy_seal)` BEFORE constructing C11 `u32` domains
 ;;;          (blocks `d` vs `d + k * 2^32` aliasing with `403`, `out_mutated: #f`),
@@ -25,10 +25,10 @@
 ;;;          and 8-octant monotone OOPP-2 adaptive survival summary.
 
 (import (only-in :clan/poo/object .@ .cc)
-        :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
-        :tao3k/kontinuum/runtime/emmu/mixed-kv-tier-executor
-        :tao3k/kontinuum/runtime/emmu/spec-tree-verify
-        :tao3k/kontinuum/runtime/emmu/batched-tree-emmu
+        :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
+        :tao3k/kontinuum/runtime/emmu-kv/mixed-kv-tier-executor
+        :tao3k/kontinuum/runtime/emmu-kv/spec-tree-verify
+        :tao3k/kontinuum/runtime/emmu-kv/batched-tree-emmu
         :tao3k/kontinuum/runtime/oopp-prefill/objects
         :tao3k/kontinuum/runtime/epistemic-attention/objects
         :tao3k/kontinuum/runtime/residency/policy-spec-tree-bridge)

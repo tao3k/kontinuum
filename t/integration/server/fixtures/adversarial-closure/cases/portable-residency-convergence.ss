@@ -16,7 +16,7 @@
 
 (import (only-in :clan/poo/object .@)
         :tao3k/kontinuum/runtime/residency/interface
-        :tao3k/kontinuum/runtime/residency-guard/adaptive-circuit-breaker
+        :tao3k/kontinuum/runtime/residency/features/residency-guard/adaptive-circuit-breaker
         :tao3k/kontinuum/runtime/residency/features/memory-floor-guard/types
         :tao3k/kontinuum/runtime/residency/features/memory-floor-guard/objects
         :tao3k/kontinuum/kernel/tile-schedule/tile-engine-contract

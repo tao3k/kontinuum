@@ -13,13 +13,13 @@
 (import :std/test
         :std/misc/ports
         (only-in :clan/poo/object .call .cc .o)
-        :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
-        :tao3k/kontinuum/runtime/emmu/int-matmul-kv-executor
-        :tao3k/kontinuum/runtime/emmu/mixed-kv-tier-executor
-        :tao3k/kontinuum/runtime/emmu/spec-tree-verify
-        :tao3k/kontinuum/runtime/emmu/batched-tree-emmu
-        :tao3k/kontinuum/runtime/emmu/merkle-hybrid-graph
-        :tao3k/kontinuum/runtime/emmu/device-async-ffn
+        :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
+        :tao3k/kontinuum/runtime/emmu-kv/int-matmul-kv-executor
+        :tao3k/kontinuum/runtime/emmu-kv/mixed-kv-tier-executor
+        :tao3k/kontinuum/runtime/emmu-kv/spec-tree-verify
+        :tao3k/kontinuum/runtime/emmu-kv/batched-tree-emmu
+        :tao3k/kontinuum/runtime/emmu-kv/merkle-hybrid-graph
+        :tao3k/kontinuum/runtime/emmu-kv/device-async-ffn
         :tao3k/kontinuum/runtime/oopp-prefill/objects
         :tao3k/kontinuum/runtime/residency/quantized-delta-strata
         :tao3k/kontinuum/runtime/residency/policy-device-async-bridge

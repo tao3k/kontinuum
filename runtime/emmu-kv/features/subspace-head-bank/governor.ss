@@ -7,9 +7,9 @@
 ;;; (`runtime/emmu-kv/features/subspace-head-bank/governor.ss`).
 
 (import :std/sync/mutex-guard
-        :tao3k/kontinuum/runtime/emmu/unified-end-to-end-wave
-        :tao3k/kontinuum/runtime/emmu/graded-sparse-serving
-        :tao3k/kontinuum/runtime/emmu/ctx-governed-wave
+        :tao3k/kontinuum/runtime/emmu-kv/unified-end-to-end-wave
+        :tao3k/kontinuum/runtime/emmu-kv/graded-sparse-serving
+        :tao3k/kontinuum/runtime/emmu-kv/ctx-governed-wave
         :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy
         :tao3k/kontinuum/runtime/residency/head-bank-budget-policy
         "./bank.ss"

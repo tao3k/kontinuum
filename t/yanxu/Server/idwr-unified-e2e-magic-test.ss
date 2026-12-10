@@ -11,7 +11,7 @@
 ;;;     Stage 5: Full-Depth 30L `Gemma-4-26B` & 40L `Qwen4-35B` Zero-Copy 1-CB Metal 3 AMX!
 
 (import :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/server/actor-protocol/idwr-remote-moe-worker)
+        :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker)
 
 (def (must cond msg . args)
   (unless cond (apply error (cons (string-append "ASSERT-FAIL: " msg) args))))

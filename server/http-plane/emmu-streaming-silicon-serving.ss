@@ -14,9 +14,9 @@
 ;;;   - `POST /v1/emmu/sessions/streaming-fabric/reap`
 ;;;   - `GET  /v1/emmu/sessions/streaming-fabric/telemetry`
 
-(import :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank
-        :tao3k/kontinuum/runtime/emmu/streaming-silicon-fabric
-        :tao3k/kontinuum/runtime/emmu/serving-lifecycle-governor
+(import :tao3k/kontinuum/runtime/emmu-kv/resumable-silicon-bank
+        :tao3k/kontinuum/runtime/emmu-kv/streaming-silicon-fabric
+        :tao3k/kontinuum/runtime/emmu-kv/serving-lifecycle-governor
         :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/http-plane/emmu-resumable-silicon-serving
         :tao3k/kontinuum/server/delta-strata/dag-sealing)

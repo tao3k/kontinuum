@@ -9,11 +9,11 @@
 ;;; Strictly ZERO `server/` imports (`RUNTIME_IMPORTS_SERVER=0`) and ZERO new
 ;;; C / Metal / CUDA lines (`C_METAL_CUDA_FILES_CHANGED=0`).
 ;;; Queries Lever-E `csrc/ffi-*` capability functions directly (`tpr-cap-mask`,
-;;; `czw-cap-mask`, `e2e-cap-mask`) without importing legacy `runtime/emmu/*`
+;;; `czw-cap-mask`, `e2e-cap-mask`) without importing legacy `runtime/emmu-kv/*`
 ;;; wrappers affected by Audit F7* (`superwave-unify.ss:71`, `vpt-megawave.ss:66`,
 ;;; `tiered-pyramid-ring.ss:64`).
 
-(import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
+(import (only-in :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe tpr-cap-mask czw-cap-mask e2e-cap-mask)
         (only-in :tao3k/kontinuum/runtime/residency/epistemic-microkernel-policy
                  +microkernel-os-page-bytes-16k+
                  +microkernel-default-cbf-floor-mb+

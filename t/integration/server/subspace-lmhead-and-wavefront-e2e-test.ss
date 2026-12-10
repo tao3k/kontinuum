@@ -19,7 +19,7 @@
 ;;;   6. Composable IoC HTTP route `POST /v1/wavefront/subspace-plan` (single & union modes).
 
 (import :std/test
-        :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
+        :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/vocab-wave-compiler
         :tao3k/kontinuum/runtime/wave-compiler/gdn-chunk-wave-compiler
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors

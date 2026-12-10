@@ -28,7 +28,7 @@
         :tao3k/kontinuum/runtime/residency/cross-plane-memory-arbitrage
         :tao3k/kontinuum/runtime/residency/hybrid-compute-offload-router
         :tao3k/kontinuum/runtime/residency/fabric-residency-governor
-        :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
+        :tao3k/kontinuum/runtime/residency/features/residency-guard/memory-floor-governor
         :tao3k/kontinuum/server/continuation-plane/effect-handlers)
 
 (export +strata-cold+ +strata-warm+ +strata-hot+

@@ -21,7 +21,7 @@ package RuntimeSyncPublicationConvergence {
   }
 
   requirement def WaitFreeCheckpointTempSeqReq {
-    doc /* REQ-RSPC-2: `runtime/emmu/durable-checkpoint-codec.ss` MUST allocate
+    doc /* REQ-RSPC-2: `runtime/emmu-kv/durable-checkpoint-codec.ss` MUST allocate
            `.dsc.<pid>.<seq>.tmp` sequence numbers via lock-free `:std/sync/atomic`
            (`atomic-fxbox+/fetch!` with acquire-release ordering), eliminating
            `%dsc-tmp-mu` while guaranteeing strictly positive, globally injective

@@ -4,15 +4,7 @@
 
 (import (only-in :clan/poo/object .def .o)
         "types.ss"
-        (prefix-in "objects.ss" impl.)
-        (rename-in "./features/causal-operator/interface.ss"
-                   (Feature CausalOperatorFeature))
-        (rename-in "./features/route-dispatch/interface.ss"
-                   (Feature RouteDispatchFeature))
-        (rename-in "./features/decision-stream/interface.ss"
-                   (Feature DecisionStreamFeature))
-        (rename-in "./features/escalation-stream/interface.ss"
-                   (Feature EscalationStreamFeature)))
+        (prefix-in "objects.ss" impl.))
 (export HttpPlane)
 
 (.def HttpPlane
@@ -23,7 +15,7 @@
             exports: (.o name: impl.module-name
                          runtime-plane: impl.module-runtime-plane
                          library-roots: impl.library-roots))
-  features: (.o causal-operator: CausalOperatorFeature
-                route-dispatch:  RouteDispatchFeature
-                decision-stream:   DecisionStreamFeature
-                escalation-stream: EscalationStreamFeature))
+  features: '(causal-operator
+              route-dispatch
+              decision-stream
+              escalation-stream))

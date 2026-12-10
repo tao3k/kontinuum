@@ -38,9 +38,9 @@
         :tao3k/kontinuum/runtime/wave-compiler/mixed-quant-layer-graph
         :tao3k/kontinuum/runtime/wave-compiler/vocab-wave-compiler
         :tao3k/kontinuum/runtime/wave-compiler/gdn-chunk-wave-compiler
-        :tao3k/kontinuum/runtime/emmu/wave-executor
-        :tao3k/kontinuum/runtime/emmu/pipeline-compiler
-        :tao3k/kontinuum/runtime/emmu/half-precision-kv-executor
+        :tao3k/kontinuum/runtime/emmu-kv/wave-executor
+        :tao3k/kontinuum/runtime/emmu-kv/pipeline-compiler
+        :tao3k/kontinuum/runtime/emmu-kv/half-precision-kv-executor
         :tao3k/kontinuum/reasoning/temporal-causality/objects
         :tao3k/kontinuum/server/scheduler-plane/mode-selector)
 

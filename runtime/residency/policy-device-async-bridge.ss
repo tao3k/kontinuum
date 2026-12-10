@@ -7,7 +7,7 @@
 ;;;
 ;;; Strictly ZERO new C / Metal / CUDA lines; ZERO `server/` imports (`RUNTIME_IMPORTS_SERVER=0`).
 ;;; Unifies three independent runtime primitives under one collision-immune contract:
-;;;   1. `runtime/emmu/device-async-ffn.ss` (`ADR-0107`): real Apple Silicon UMA async
+;;;   1. `runtime/emmu-kv/device-async-ffn.ss` (`ADR-0107`): real Apple Silicon UMA async
 ;;;      Metal `MPSMatrixMultiplication` Fused GLU/FFN (`SiLU` / `GeGLU`) dual-slot pool.
 ;;;   2. `runtime/oopp-prefill/objects.ss` (`REQ-EMMU-58..59`): parameterized
 ;;;      `OoppSuperwaveHeteroPolicy.` + `plan-oopp-hetero-pingpong` slot-disjointness
@@ -19,11 +19,11 @@
 (import (only-in :clan/poo/object .@ .call)
         :std/sync/atomic
         :std/sync/mutex-guard
-        :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
-        :tao3k/kontinuum/runtime/emmu/merkle-hybrid-graph
-        :tao3k/kontinuum/runtime/emmu/device-async-ffn
+        :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
+        :tao3k/kontinuum/runtime/emmu-kv/merkle-hybrid-graph
+        :tao3k/kontinuum/runtime/emmu-kv/device-async-ffn
         :tao3k/kontinuum/runtime/oopp-prefill/objects
-        :tao3k/kontinuum/runtime/residency-guard/objects
+        :tao3k/kontinuum/runtime/residency/features/residency-guard/objects
         (only-in :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
                  apply-composed-deltas-batch-f32!))
 

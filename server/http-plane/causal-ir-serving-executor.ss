@@ -18,7 +18,7 @@
                  with-completion-fifo-gate)
         :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
-        (only-in :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
+        (only-in :tao3k/kontinuum/runtime/residency/features/residency-guard/memory-floor-governor
                  memory-floor-gov?
                  floor-governor-aux-track-binding)
         (only-in :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard

@@ -10,7 +10,7 @@
         :std/sync/atomic
         (only-in :clan/poo/object .def .call .mix)
         (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-u8vector-range)
-        :tao3k/kontinuum/runtime/emmu-kv/host-os-probe
+        :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
         :tao3k/kontinuum/runtime/emmu-kv/lazy-overclock
         :tao3k/kontinuum/runtime/emmu-kv/lazy-expert-hot-reload
         :tao3k/kontinuum/runtime/emmu-kv/lazy-model-extents
@@ -18,8 +18,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/moe-strata-engine
         :tao3k/kontinuum/runtime/residency/expert-mixin
         :tao3k/kontinuum/runtime/residency/stratum-lazy-loader
-        :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
-        :tao3k/kontinuum/runtime/residency-guard/single-active-track-switcher)
+        :tao3k/kontinuum/runtime/residency/features/residency-guard/memory-floor-governor
+        :tao3k/kontinuum/runtime/residency/features/residency-guard/single-active-track-switcher)
 
 (export lazy-expert-hot-reload-and-single-active-switch-test)
 

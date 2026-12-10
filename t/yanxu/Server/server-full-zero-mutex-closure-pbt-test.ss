@@ -18,7 +18,7 @@
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/std/contracts/objects
-        :tao3k/kontinuum/runtime/emmu/serving-lifecycle-governor
+        :tao3k/kontinuum/runtime/emmu-kv/serving-lifecycle-governor
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
         :tao3k/kontinuum/profiles/inference/concurrency-core
         :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
@@ -187,9 +187,9 @@
         (smp-exec-continuation-scheduler-close! sched)
         (check (smp-exec-continuation-scheduler-closed? sched) => #t))
       ;; Epistemic-plane trace recorder (AtomicBox CLH FIFO gate)
-      (let ((tr (make-wave-f-trace-recorder-empty)))
-        (check (wave-f-trace-recorder? tr) => #t)
-        (check (null? (wave-f-trace-recorder-events tr)) => #t))
+      (let ((tr (make-bitplane-trace-recorder-empty)))
+        (check (bitplane-trace-recorder? tr) => #t)
+        (check (null? (bitplane-trace-recorder-events tr)) => #t))
       ;; Scheduler-plane mode selector across concurrent Actors
       (reset-mode-selector-stats!)
       (let* ((n 8)

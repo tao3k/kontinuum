@@ -9,7 +9,7 @@
 ;;;   binary TCP `fast-rpc`, keeping Coordinator OS process at 0 MB GPU weights!
 
 (import :tao3k/kontinuum/server/actor-protocol/idwr-inline-router
-        :tao3k/kontinuum/server/actor-protocol/idwr-remote-moe-worker)
+        :tao3k/kontinuum/server/idwr-mesh/remote-moe-worker)
 
 (def (%resolve rel)
   (let lp ((ps '("" "../../../")))

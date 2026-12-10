@@ -13,9 +13,9 @@
 ;;;   - `POST /v1/emmu/sessions/silicon-bank/reap`
 ;;;   - `GET  /v1/emmu/sessions/silicon-bank/telemetry`
 
-(import :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank
-        :tao3k/kontinuum/runtime/emmu/escape-residency-wave
-        :tao3k/kontinuum/runtime/emmu/serving-lifecycle-governor
+(import :tao3k/kontinuum/runtime/emmu-kv/resumable-silicon-bank
+        :tao3k/kontinuum/runtime/emmu-kv/escape-residency-wave
+        :tao3k/kontinuum/runtime/emmu-kv/serving-lifecycle-governor
         :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/delta-strata/dag-sealing)
 

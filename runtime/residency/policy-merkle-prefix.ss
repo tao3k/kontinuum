@@ -22,7 +22,7 @@
 ;;;     cohort, and remaps physical slot ranges to be globally disjoint across cohorts
 ;;;     — recovering prefix sharing INSIDE each cohort with ZERO cross-policy aliasing!
 
-(import :tao3k/kontinuum/runtime/emmu/merkle-hybrid-graph
+(import :tao3k/kontinuum/runtime/emmu-kv/merkle-hybrid-graph
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle)
 
 (export derive-policy-merkle-domain-u32

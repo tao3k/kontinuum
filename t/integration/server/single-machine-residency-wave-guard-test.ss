@@ -17,11 +17,11 @@
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/runtime/concurrency/control
-        :tao3k/kontinuum/runtime/emmu-kv/host-os-probe
-        :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
-        :tao3k/kontinuum/runtime/residency-guard/dual-track-residency-plan
-        :tao3k/kontinuum/runtime/residency-guard/single-active-track-switcher
-        :tao3k/kontinuum/runtime/residency-guard/adaptive-circuit-breaker
+        :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
+        :tao3k/kontinuum/runtime/residency/features/residency-guard/memory-floor-governor
+        :tao3k/kontinuum/runtime/residency/features/residency-guard/dual-track-residency-plan
+        :tao3k/kontinuum/runtime/residency/features/residency-guard/single-active-track-switcher
+        :tao3k/kontinuum/runtime/residency/features/residency-guard/adaptive-circuit-breaker
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
         :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine

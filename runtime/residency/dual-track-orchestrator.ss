@@ -29,10 +29,10 @@
         :clan/poo/object
         (only-in :clan/poo/mop .defgeneric prototype)
         (only-in :tao3k/kontinuum/std/protocols/objects defmethod/tracked)
-        :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
-        :tao3k/kontinuum/runtime/residency-guard/adaptive-circuit-breaker
-        :tao3k/kontinuum/runtime/residency-guard/dual-track-residency-plan
-        :tao3k/kontinuum/runtime/residency-guard/single-active-track-switcher
+        :tao3k/kontinuum/runtime/residency/features/residency-guard/memory-floor-governor
+        :tao3k/kontinuum/runtime/residency/features/residency-guard/adaptive-circuit-breaker
+        :tao3k/kontinuum/runtime/residency/features/residency-guard/dual-track-residency-plan
+        :tao3k/kontinuum/runtime/residency/features/residency-guard/single-active-track-switcher
         "device-shadow-anchor-bridge.ss")
 
 (export DualTrackOrchestratorPolicy.

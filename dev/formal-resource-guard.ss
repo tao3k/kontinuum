@@ -19,7 +19,7 @@
         (rename-in (only-in :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
                             host-hw-ram-mb)
                    (host-hw-ram-mb c-kont-hw-ram-mb))
-        (rename-in (only-in :tao3k/kontinuum/runtime/emmu-kv/host-os-probe
+        (rename-in (only-in :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
                             host-os-process-rss-bytes)
                    (host-os-process-rss-bytes c-kont-substrate-process-rss-bytes)))
 

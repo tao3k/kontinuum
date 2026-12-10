@@ -8,8 +8,8 @@
 ;;;   loopback TCP/HTTP1.1 (`strict-sse?: #t`), real Metal 3 Q4_K MoE + ARM64
 ;;;   I8MM Q6_K Head dual-substrate handles, and pure-C11 FIPS 180-4 SHA-256.
 
-(import :tao3k/kontinuum/runtime/emmu/resumable-silicon-bank
-        :tao3k/kontinuum/runtime/emmu/durable-streaming-checkpoint
+(import :tao3k/kontinuum/runtime/emmu-kv/resumable-silicon-bank
+        :tao3k/kontinuum/runtime/emmu-kv/durable-streaming-checkpoint
         :tao3k/kontinuum/server/http-plane/emmu-resumable-silicon-serving
         :tao3k/kontinuum/server/http-plane/emmu-durable-checkpoint-serving
         :tao3k/kontinuum/server/http-plane/emmu-unified-serving-plane

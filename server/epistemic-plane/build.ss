@@ -8,7 +8,6 @@
   (.o spec:
       '("dag-compiler"
         "dfa-tools"
-        "mcone-stratum-scheduler"
         "bitplane-fastweight-mop"
         "multi-choice"
         "probationary-distiller"

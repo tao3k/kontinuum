@@ -17,7 +17,7 @@
 ;;;      (`'exact-single-layer`, `'weak-coupling-direct`, `'reanchor-required`).
 
 (import :std/test
-        :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
+        :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/gdn-chunk-wave-compiler
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
         (prefix-in :tao3k/kontinuum/runtime/residency/gdn-cartridge-row-quant-codec q8c-)

@@ -102,7 +102,7 @@
 
   ;; Verify HttpPlane features mounted
   (let ((feats (.@ HttpPlane features)))
-    (%assert! (and (.@ feats causal-operator) (.@ feats route-dispatch))
+    (%assert! (and (memq 'causal-operator feats) (memq 'route-dispatch feats))
               "HttpPlane mounts causal-operator and route-dispatch"))
 
   ;; Verify P2 formal naming normalization in live runtime

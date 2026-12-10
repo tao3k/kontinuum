@@ -35,7 +35,8 @@
         :tao3k/kontinuum/profiles/inference/types
         :tao3k/kontinuum/profiles/inference/configs
         :tao3k/kontinuum/profiles/inference/concurrency-core
-        :tao3k/kontinuum/runtime/emmu/types
+        :tao3k/kontinuum/runtime/emmu-kv/types
+        :tao3k/kontinuum/runtime/emmu-kv/objects
         (only-in :tao3k/kontinuum/server/delimited-control/features/http-sse/types
                  FeatureContract)
         :tao3k/kontinuum/server/http-plane/epistemic-wire-codec
@@ -341,14 +342,8 @@
       (check (element? ProfileBundleConfigType ProfileBundle.) => #t)
       ;; Negative rejection: malformed objects MUST fail native Record contracts.
       (check (element? SpeculationProfileConfigType (.o id: 'bad max-w: -1)) => #f)
-      (check (element? EmmuScopeType (.o library: 'wrong-lib)) => #f)
-      (check (element? EmmuScopeType
-               (.o library: 'tao3k/kontinuum/runtime/emmu/interface
-                   substrate-has-emmu-super32-attn?: (lambda () #t)
-                   substrate-has-emmu-strat-gdn-wy?: (lambda () #t)
-                   substrate-has-emmu-batched-super32?: (lambda () #t)
-                   substrate-has-emmu-fused-pipeline?: (lambda () #t)))
-             => #t)
+      (check (element? EmmuKvScopeType (.o library: 'wrong-lib)) => #f)
+      (check (element? EmmuKvScopeType EmmuKvBaseScope.) => #t)
       (check (element? FeatureContract (.o http-sse: (.o requirement-id: "REQ-HTTP-SSE"))) => #t)
       (check (element? FeatureContract (.o http-sse: (.o requirement-id: 42))) => #f))
 

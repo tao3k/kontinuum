@@ -7,7 +7,7 @@ package KontinuumDelcEmmuFederatedFabric {
 
     requirement def <'REQ-DELC-33'> SingleAuthorityEmmuFederatedFabricRequirement {
         doc /* Single-Authority EMMU Federated Fabric & Total Zero-Raw-Mutex Runtime Tree Closure:
-             * (1) `runtime/emmu/federated-fabric.ss` mounted via Yuanxu Feature `(emmu +federated-fabric)`
+             * (1) `runtime/emmu-kv/federated-fabric.ss` mounted via Yuanxu Feature `(emmu +federated-fabric)`
              *     (`EmmuFederatedFabricCoordinator.`, `EmmuFederatedFabricFeatureContract`) together with
              *     `runtime/substrate-bridge/substrate-bridge.ss` and `runtime/recurrent-state/objects.ss`
              *     completes total native Gerbil Actor and `:std/sync` convergence across the ENTIRE

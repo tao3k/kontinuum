@@ -8,9 +8,9 @@
 
 (import :std/test
         :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
-        :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline
+        :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/gdn-chunk-wave-compiler
-        :tao3k/kontinuum/runtime/emmu/wave-executor
+        :tao3k/kontinuum/runtime/emmu-kv/wave-executor
         :tao3k/kontinuum/server/speculative-plane/spec-batch)
 
 (export emmu-native-wave-exec-test)
