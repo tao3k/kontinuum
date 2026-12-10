@@ -58,6 +58,8 @@
    (mt-slot-id        : :fixnum)
    (mt-slot-epoch     : :fixnum)
    (mt-pf-toks        : :list)
+   (eph-tail-nt       : :fixnum)
+   (eph-tail-th       : :fixnum)
    (prefix-hits       : :fixnum)
    (prefix-saved      : :fixnum)
    (prefix-evictions  : :fixnum)
@@ -74,7 +76,7 @@
                                 (atomic-fxbox-fetch-add! %full-rt-hook-seq-b 1 (memory-order relaxed)))))))
     (make-full-rt-worker-ctx
       #f 0 #f #f (make-mutex 'full-rt-worker-ctx)
-      '() 0 -1 0 '() -1 0 '() 0 0 0 0 (make-atomic-fxbox 0) hid #f)))
+      '() 0 -1 0 '() -1 0 '() -1 -1 0 0 0 0 (make-atomic-fxbox 0) hid #f)))
 
 (def (full-rt-worker-active? st)
   (and (full-rt-worker-ctx? st) (not (not (full-rt-worker-ctx-rt st)))))
@@ -112,6 +114,9 @@
     (set! (full-rt-worker-ctx-prefix-pf-toks st) '())
     (set! (full-rt-worker-ctx-mt-slot-id st) -1)
     (set! (full-rt-worker-ctx-mt-pf-toks st) '())
+    (when (not count-evict?)
+      (set! (full-rt-worker-ctx-eph-tail-nt st) -1)
+      (set! (full-rt-worker-ctx-eph-tail-th st) -1))
     (when count-evict?
       (set! (full-rt-worker-ctx-live-kv-rev st) '())
       (set! (full-rt-worker-ctx-live-kv-len st) 0)
@@ -203,7 +208,15 @@
              (think?    (and (current-enable-thinking?) #t))
              (pids      (model-session-encode-chat-tokens rt turns-str think?))
              (n-pids    (length pids))
-             (eph-tail  (:- (model-session-ephemeral-tail-len rt think?) :fixnum))
+             (eph-tail  (if think?
+                          (let ((v (full-rt-worker-ctx-eph-tail-th w)))
+                            (if (fx>= v 0) v
+                              (let ((c (:- (model-session-ephemeral-tail-len rt #t) :fixnum)))
+                                (set! (full-rt-worker-ctx-eph-tail-th w) c) c)))
+                          (let ((v (full-rt-worker-ctx-eph-tail-nt w)))
+                            (if (fx>= v 0) v
+                              (let ((c (:- (model-session-ephemeral-tail-len rt #f) :fixnum)))
+                                (set! (full-rt-worker-ctx-eph-tail-nt w) c) c)))))
              (new-anc   (fxmax 0 (fxmin (fx- n-pids 1) (fx- n-pids eph-tail))))
              (nominal?  (eq? (residency-wave-budget-pressure budget) 'nominal))
              (has-rec?  (and (gpu-prog-has-recurrent? prog) #t))
@@ -266,7 +279,7 @@
                                (cons (:- tot :fixnum) (:- sv :fixnum))))
                            (begin
                              (full-rt-worker-release-prefix-locked! w #f)
-                             (set-box! wbox (fxmax 1 (fxquotient (fx+ (fxmax 0 (fx- n-pids 1)) 7) 8)))
+                             (set-box! wbox (fxmax 1 (fxquotient (fx+ (fxmax 0 (fx- n-pids 1)) 31) 32)))
                              (let-values (((tot sv) (model-session-continue-encoded-with-anchor! rt pids 0 new-anc snap-mt!)))
                                (cons (:- tot :fixnum) (:- sv :fixnum)))))))
                       (mt-sl?
@@ -276,20 +289,20 @@
                                        (full-rt-worker-ctx-mt-slot-epoch w))))
                          (if (fx= (:- rc :fixnum) 0)
                            (let ((dpf (fxmax 0 (fx- n-pids mt-len 1))))
-                             (set-box! wbox (if (fx<= dpf 0) 0 (fxquotient (fx+ dpf 7) 8)))
+                             (set-box! wbox (if (fx<= dpf 0) 0 (fxquotient (fx+ dpf 31) 32)))
                              (let-values (((tot sv)
                                            (model-session-continue-encoded-with-anchor!
                                              rt pids mt-len new-anc (and (fx> new-anc mt-len) snap-mt!))))
                                (cons (:- tot :fixnum) (:- sv :fixnum))))
                            (begin
                              (full-rt-worker-release-prefix-locked! w #f)
-                             (set-box! wbox (fxmax 1 (fxquotient (fx+ (fxmax 0 (fx- n-pids 1)) 7) 8)))
+                             (set-box! wbox (fxmax 1 (fxquotient (fx+ (fxmax 0 (fx- n-pids 1)) 31) 32)))
                              (let-values (((tot sv) (model-session-continue-encoded-with-anchor! rt pids 0 new-anc snap-mt!)))
                                (cons (:- tot :fixnum) (:- sv :fixnum)))))))
                       ((or live-ex? gqa-rw?)
                        (when gqa-rw? (gpu-prog-set-pos! prog live-lcp))
                        (let ((dpf (fxmax 0 (fx- n-pids live-lcp 1))))
-                         (set-box! wbox (if (fx<= dpf 0) 0 (fxquotient (fx+ dpf 7) 8)))
+                         (set-box! wbox (if (fx<= dpf 0) 0 (fxquotient (fx+ dpf 31) 32)))
                          (let-values (((tot sv)
                                        (model-session-continue-encoded-with-anchor!
                                          rt pids live-lcp new-anc (and (fx> new-anc live-lcp) snap-mt!))))
@@ -301,19 +314,19 @@
                                        (full-rt-worker-ctx-prefix-slot-epoch w))))
                          (if (fx= (:- rc :fixnum) 0)
                            (let ((dpf (fxmax 0 (fx- n-pids clen 1))))
-                             (set-box! wbox (if (fx<= dpf 0) 0 (fxquotient (fx+ dpf 7) 8)))
+                             (set-box! wbox (if (fx<= dpf 0) 0 (fxquotient (fx+ dpf 31) 32)))
                              (let-values (((tot sv)
                                            (model-session-continue-encoded-with-anchor!
                                              rt pids clen new-anc (and (fx> new-anc clen) snap-mt!))))
                                (cons (:- tot :fixnum) (:- sv :fixnum))))
                            (begin
                              (full-rt-worker-release-prefix-locked! w #f)
-                             (set-box! wbox (fxmax 1 (fxquotient (fx+ (fxmax 0 (fx- n-pids 1)) 7) 8)))
+                             (set-box! wbox (fxmax 1 (fxquotient (fx+ (fxmax 0 (fx- n-pids 1)) 31) 32)))
                              (let-values (((tot sv) (model-session-continue-encoded-with-anchor! rt pids 0 new-anc snap-mt!)))
                                (cons (:- tot :fixnum) (:- sv :fixnum)))))))
                       (else
                        (full-rt-worker-release-prefix-locked! w #f)
-                       (set-box! wbox (fxmax 1 (fxquotient (fx+ (fxmax 0 (fx- n-pids 1)) 7) 8)))
+                       (set-box! wbox (fxmax 1 (fxquotient (fx+ (fxmax 0 (fx- n-pids 1)) 31) 32)))
                        (let-values (((tot sv) (model-session-continue-encoded-with-anchor! rt pids 0 new-anc snap-mt!)))
                          (cons (:- tot :fixnum) (:- sv :fixnum)))))))
                 (lambda (_deny) (cons -99 0))
@@ -474,8 +487,11 @@
             (let* ((cur-p   (:- ((decode-backend-pos-fn a.bk)) :fixnum))
                    (max-s   (:- ((decode-backend-max-seq-fn a.bk)) :fixnum))
                    (seq-rem (fxmax 0 (fx- max-s 1 cur-p)))
-                   (raw-dn  (fxmin dn (fxmin (residency-wave-budget-max-gamma budget) (fxmin 15 seq-rem))))
-                   (eff-dn  (if (and (fx>= raw-dn 8) (fx<= raw-dn 10)) 7 raw-dn))
+                   (raw-dn  (fxmin dn (fxmin (residency-wave-budget-max-gamma budget) (fxmin 31 seq-rem))))
+                   (eff-dn  (cond
+                              ((and (fx>= raw-dn 8) (fx<= raw-dn 10)) 7)
+                              ((and (fx>= raw-dn 16) (fx<= raw-dn 26)) 15)
+                              (else raw-dn)))
                    (sd      a.step-seed))
               (set! a.step-seed (fx+ sd 1))
               (cond

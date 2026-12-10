@@ -417,8 +417,13 @@
                      (graph-tape-encoder-pos0-patches enc)))))
       ;; 7: GQA_ATTN — record `pos0+1` patch offset (word 4 of slot 4 -> base+176+16)
       ((7)
-       (let ((rec-idx (graph-tape-encoder-tape-len enc)))
-         (%emit-tg! enc (%pso enc 1 "mg_gqa_attn_b") u0 B 1 128 1 1
+       (let* ((rec-idx (graph-tape-encoder-tape-len enc))
+              (vp      (case u2
+                         ((128) (%pso enc 1 "mg_gqa_attn_d128_b"))
+                         ((256) (%pso enc 1 "mg_gqa_attn_d256_b"))
+                         ((512) (%pso enc 1 "mg_gqa_attn_d512_b"))
+                         (else #f))))
+         (%emit-tg! enc (or vp (%pso enc 1 "mg_gqa_attn_b")) u0 B 1 (if vp 256 128) 1 1
                     `((0 ,(%h-scratch b0)) (1 ,(%h-scratch b1))
                       (2 ,(%h-scratch b2)) (3 ,(%h-scratch b3)) (5 ,(%rt-slot enc 1)))
                     `((4 ,u0 ,u1 ,u2 0 ,(+ pos0 1) ,u3 ,u4 ,f0)))

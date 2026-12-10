@@ -43,6 +43,7 @@
   metal-graph-span-begin-turn!
   metal-graph-span-begin-turn-wire!
   metal-graph-span-begin-turn-messages!
+  metal-graph-span-continue-user-turn!
   metal-graph-span-last-begin-stats
   metal-graph-span-evict-prefix-cache!
   metal-graph-span-prefix-cache-stats
@@ -53,7 +54,8 @@
   metal-graph-span-eos-ids
   metal-graph-span-decode-piece-fn
   run-metal-graph-sequential-baseline!
-  run-metal-graph-sequential-baseline-wire!)
+  run-metal-graph-sequential-baseline-wire!
+  run-metal-graph-sequential-baseline-encoded!)
 
 ;; ============================================================================
 ;; 1. Single-Authority Real Apple Silicon Metal Graph Session Handle
@@ -88,6 +90,11 @@
    (mt-slot-id           : :fixnum)
    (mt-slot-epoch        : :fixnum)
    (mt-pf-toks           : :list)
+   (eph-tail-nt          : :fixnum)
+   (eph-tail-th          : :fixnum)
+   (close-toks-nt        : :list)
+   (close-toks-th        : :list)
+   (bos-len              : :fixnum)
    (live-kv-rev          : :list)     ;; exact tokens committed in GPU KV+GDN `[0..gpu-prog-pos-1]` reversed
    (live-kv-len          : :fixnum)   ;; MUST match `(gpu-prog-pos prog)` for live LCP reuse
    (last-begin-ntok      : :fixnum)
@@ -245,13 +252,18 @@
                                         (number->string
                                           (atomic-fxbox-fetch-add! %mg-hook-seq-b 1 (memory-order relaxed))))))
                  (cb   (residency-wave-guard-circuit-breaker))
-                 (mh   (make-metal-graph-span-handle
-                         sess prog tenc bk (if (pair? eoss) eoss '(-1)) wb
-                         fg-opt track-id 0 1 '()
-                         (make-s32vector 64 0) (make-s32vector 64 -1) (make-u8vector 256 0)
-                         (make-mutex 'metal-graph-span-handle)
-                         (make-atomic-fxbox 0)
-                         -1 0 '() '() "" #f -1 0 '() '() 0 0 0 0 0.0 0 0 0 0 (make-atomic-fxbox 0) hid (and (residency-circuit-breaker? cb) cb))))
+                 (mh   (let-values (((et-nt ct-nt bl-nt) (model-session-turn-boundary-tokens sess #f))
+                                    ((et-th ct-th _bl)   (model-session-turn-boundary-tokens sess #t)))
+                         (make-metal-graph-span-handle
+                           sess prog tenc bk (if (pair? eoss) eoss '(-1)) wb
+                           fg-opt track-id 0 1 '()
+                           (make-s32vector 64 0) (make-s32vector 64 -1) (make-u8vector 256 0)
+                           (make-mutex 'metal-graph-span-handle)
+                           (make-atomic-fxbox 0)
+                           -1 0 '() '() "" #f -1 0 '()
+                           (:- et-nt :fixnum) (:- et-th :fixnum)
+                           (if (list? ct-nt) ct-nt '()) (if (list? ct-th) ct-th '()) (:- bl-nt :fixnum)
+                           '() 0 0 0 0 0.0 0 0 0 0 (make-atomic-fxbox 0) hid (and (residency-circuit-breaker? cb) cb)))))
             (when (residency-circuit-breaker? cb)
               (circuit-breaker-register-evict-hook!
                 (:- cb residency-breaker) hid
@@ -316,7 +328,7 @@
                                  mh.prefix-full-toks
                                  (model-session-encode-chat-tokens mh.sess wire enable-thinking?)))
                    (n-pids     (length pids))
-                   (eph-tail   (:- (model-session-ephemeral-tail-len mh.sess enable-thinking?) :fixnum))
+                   (eph-tail   (if enable-thinking? mh.eph-tail-th mh.eph-tail-nt))
                    (new-anc    (fxmax 0 (fxmin (fx- n-pids 1) (fx- n-pids eph-tail))))
                    (nominal?   (eq? (residency-wave-budget-pressure budget) 'nominal))
                    (has-rec?   (and (gpu-prog-has-recurrent? mh.prog) #t))
@@ -365,80 +377,33 @@
                    (res
                     (residency-wave-guard-execute!
                       (lambda ()
-                        (let ((pool (model-session-gdn-pool mh.sess)))
+                        (let ((pool (model-session-gdn-pool mh.sess))
+                              (run-cold!
+                                (lambda ()
+                                  (%mg-release-prefix-slot-locked! mh #f)
+                                  (set-box! waves-box (fxmax 1 (fxquotient (fx+ (fxmax 0 (fx- n-pids 1)) 31) 32)))
+                                  (let-values (((tot sv) (model-session-continue-encoded-with-anchor! mh.sess pids 0 new-anc snap-mt!)))
+                                    (cons (:- tot :fixnum) (:- sv :fixnum)))))
+                              (run-from!
+                                (lambda (pos snap?)
+                                  (let ((dpf (fxmax 0 (fx- n-pids pos 1))))
+                                    (set-box! waves-box (if (fx<= dpf 0) 0 (fxquotient (fx+ dpf 31) 32)))
+                                    (let-values (((tot sv) (model-session-continue-encoded-with-anchor! mh.sess pids pos (if snap? new-anc pos) (and snap? snap-mt!))))
+                                      (cons (:- tot :fixnum) (:- sv :fixnum)))))))
                           (cond
                             (exact-slot?
-                             (let-values (((rc _rp _re _rt)
-                                           (gdn-pool-restore-slot-async!
-                                             pool mh.prefix-slot-id 0 mh.prefix-slot-epoch)))
-                               (if (fx= (:- rc :fixnum) 0)
-                                 (begin
-                                   (set-box! waves-box 0)
-                                   (let-values (((tot sv)
-                                                 (model-session-continue-encoded-with-anchor!
-                                                   mh.sess pids clen clen #f)))
-                                     (cons (:- tot :fixnum) (:- sv :fixnum))))
-                                 (begin
-                                   (%mg-release-prefix-slot-locked! mh #f)
-                                   (set-box! waves-box (fxmax 1 (fxquotient (fx+ (fxmax 0 (fx- n-pids 1)) 7) 8)))
-                                   (let-values (((tot sv)
-                                                 (model-session-continue-encoded-with-anchor!
-                                                   mh.sess pids 0 new-anc snap-mt!)))
-                                     (cons (:- tot :fixnum) (:- sv :fixnum)))))))
+                             (let-values (((rc _rp _re _rt) (gdn-pool-restore-slot-async! pool mh.prefix-slot-id 0 mh.prefix-slot-epoch)))
+                               (if (fx= (:- rc :fixnum) 0) (run-from! clen #f) (run-cold!))))
                             (mt-slot?
-                             (let-values (((rc _rp _re _rt)
-                                           (gdn-pool-restore-slot-async!
-                                             pool mh.mt-slot-id 0 mh.mt-slot-epoch)))
-                               (if (fx= (:- rc :fixnum) 0)
-                                 (let ((dpf (fxmax 0 (fx- n-pids mt-len 1))))
-                                   (set-box! waves-box (if (fx<= dpf 0) 0 (fxquotient (fx+ dpf 7) 8)))
-                                   (let-values (((tot sv)
-                                                 (model-session-continue-encoded-with-anchor!
-                                                   mh.sess pids mt-len new-anc
-                                                   (and (fx> new-anc mt-len) snap-mt!))))
-                                     (cons (:- tot :fixnum) (:- sv :fixnum))))
-                                 (begin
-                                   (%mg-release-prefix-slot-locked! mh #f)
-                                   (set-box! waves-box (fxmax 1 (fxquotient (fx+ (fxmax 0 (fx- n-pids 1)) 7) 8)))
-                                   (let-values (((tot sv)
-                                                 (model-session-continue-encoded-with-anchor!
-                                                   mh.sess pids 0 new-anc snap-mt!)))
-                                     (cons (:- tot :fixnum) (:- sv :fixnum)))))))
+                             (let-values (((rc _rp _re _rt) (gdn-pool-restore-slot-async! pool mh.mt-slot-id 0 mh.mt-slot-epoch)))
+                               (if (fx= (:- rc :fixnum) 0) (run-from! mt-len (fx> new-anc mt-len)) (run-cold!))))
                             ((or live-exact? gqa-rewind?)
                              (when gqa-rewind? (gpu-prog-set-pos! mh.prog live-lcp))
-                             (let ((dpf (fxmax 0 (fx- n-pids live-lcp 1))))
-                               (set-box! waves-box (if (fx<= dpf 0) 0 (fxquotient (fx+ dpf 7) 8)))
-                               (let-values (((tot sv)
-                                             (model-session-continue-encoded-with-anchor!
-                                               mh.sess pids live-lcp new-anc
-                                               (and (fx> new-anc live-lcp) snap-mt!))))
-                                 (cons (:- tot :fixnum) (:- sv :fixnum)))))
+                             (run-from! live-lcp (fx> new-anc live-lcp)))
                             (slot-pfx?
-                             (let-values (((rc _rp _re _rt)
-                                           (gdn-pool-restore-slot-async!
-                                             pool mh.prefix-slot-id 0 mh.prefix-slot-epoch)))
-                               (if (fx= (:- rc :fixnum) 0)
-                                 (let ((dpf (fxmax 0 (fx- n-pids clen 1))))
-                                   (set-box! waves-box (if (fx<= dpf 0) 0 (fxquotient (fx+ dpf 7) 8)))
-                                   (let-values (((tot sv)
-                                                 (model-session-continue-encoded-with-anchor!
-                                                   mh.sess pids clen new-anc
-                                                   (and (fx> new-anc clen) snap-mt!))))
-                                     (cons (:- tot :fixnum) (:- sv :fixnum))))
-                                 (begin
-                                   (%mg-release-prefix-slot-locked! mh #f)
-                                   (set-box! waves-box (fxmax 1 (fxquotient (fx+ (fxmax 0 (fx- n-pids 1)) 7) 8)))
-                                   (let-values (((tot sv)
-                                                 (model-session-continue-encoded-with-anchor!
-                                                   mh.sess pids 0 new-anc snap-mt!)))
-                                     (cons (:- tot :fixnum) (:- sv :fixnum)))))))
-                            (else
-                             (%mg-release-prefix-slot-locked! mh #f)
-                             (set-box! waves-box (fxmax 1 (fxquotient (fx+ (fxmax 0 (fx- n-pids 1)) 7) 8)))
-                             (let-values (((tot sv)
-                                           (model-session-continue-encoded-with-anchor!
-                                             mh.sess pids 0 new-anc snap-mt!)))
-                               (cons (:- tot :fixnum) (:- sv :fixnum)))))))
+                             (let-values (((rc _rp _re _rt) (gdn-pool-restore-slot-async! pool mh.prefix-slot-id 0 mh.prefix-slot-epoch)))
+                               (if (fx= (:- rc :fixnum) 0) (run-from! clen (fx> new-anc clen)) (run-cold!))))
+                            (else (run-cold!)))))
                       (lambda (_deny)
                         (telemetry-sink-record-slot! default-metal-span-actuator-telemetry-sink 7 1)
                         (cons -99 0))
@@ -519,14 +484,83 @@
                (lp (cdr xs) (cons (string-append "\x01;" role "\x02;" txt) parts)))))))
     (metal-graph-span-begin-turn-wire! h wire enable-thinking?)))
 
-(def (metal-graph-span-prompt-tokens (h : metal-graph-span-handle)) => :list
-  (metal-graph-span-handle-prompt-toks h))
+;; Continuation-Native Live-Cursor Multi-Turn Append: appends ONLY the role boundary
+;; + new `user-text` directly onto the ALREADY-LIVE GPU KV+GDN cursor (ZERO reset,
+;; ZERO GDN restore blit, ZERO re-prefill of the previous assistant reply `A_{t-1}`!).
+(def (metal-graph-span-continue-user-turn! (h : metal-graph-span-handle)
+                                           (user-text : :string)
+                                           (enable-thinking? : :boolean := #f)) => :boolean
+  (using (mh h :- metal-graph-span-handle)
+    (if (or (not (fx= (atomic-fxbox-ref mh.closed-b (memory-order acquire)) 0))
+            (not mh.sess)
+            (fx<= mh.live-kv-len 0))
+      (metal-graph-span-begin-turn! h user-text enable-thinking?)
+      (:- (with-owned-mutex-wait mh.turn-mu
+            (%mg-drain-pending-evict-locked! mh)
+            (let ((budget (residency-wave-guard-snapshot-budget #f #f #f mh.fg-opt mh.track-id))
+                  (cur-pos (:- (gpu-prog-pos mh.prog) :fixnum)))
+              (cond
+                ((not (residency-wave-budget-admit-gpu-wave? budget))
+                 (telemetry-sink-record-slot! default-metal-span-actuator-telemetry-sink 7 1)
+                 #f)
+                ((not (fx= cur-pos mh.live-kv-len)) #f)
+                (else
+                 (let* ((t0       (time->seconds (current-time)))
+                        (ctoks    (if enable-thinking? mh.close-toks-th mh.close-toks-nt))
+                        (u-enc    (model-session-encode-chat-tokens
+                                    mh.sess (string-append "\x01;user\x02;" user-text) enable-thinking?))
+                        (u-delta  (if (and (fx> mh.bos-len 0) (pair? u-enc)) (cdr u-enc) u-enc))
+                        (is-eos?  (and (memv mh.pending-tok mh.eos-ids) #t))
+                        (delta    (if is-eos?
+                                    (append ctoks u-delta)
+                                    (cons mh.pending-tok (append ctoks u-delta))))
+                        (dlen     (length delta))
+                        (pf-cnt   (fxmax 0 (fx- dlen 1)))
+                        (pf-delta (%mg-list-take delta pf-cnt))
+                        (last-tok (:- (list-ref delta pf-cnt) :fixnum))
+                        (wbox     (box (if (fx<= pf-cnt 0) 0 (fxquotient (fx+ pf-cnt 31) 32))))
+                        (ok?      (residency-wave-guard-execute!
+                                    (lambda ()
+                                      (when (fx> pf-cnt 0)
+                                        (model-session-forward-hidden! mh.sess pf-delta 32))
+                                      #t)
+                                    (lambda (_d)
+                                      (telemetry-sink-record-slot! default-metal-span-actuator-telemetry-sink 7 1)
+                                      #f)
+                                    mh.fg-opt mh.track-id #f wbox))
+                        (beg-ms   (* (- (time->seconds (current-time)) t0) 1000.0)))
+                   (if (not ok?)
+                     #f
+                     (let* ((saved   mh.live-kv-len)
+                            (new-rev (let lp ((xs pf-delta) (acc mh.live-kv-rev :- :list)) => :list
+                                       (if (null? xs) acc (lp (cdr xs) (cons (car xs) acc)))))
+                            (new-len (fx+ saved pf-cnt))
+                            (tot     (fx+ new-len 1))
+                            (full-p  (append (reverse new-rev) (list last-tok))))
+                       (set! mh.live-kv-rev new-rev)
+                       (set! mh.live-kv-len new-len)
+                       (set! mh.pending-tok last-tok)
+                       (set! mh.prompt-toks full-p)
+                       (set! mh.step-seed 1)
+                       (set! mh.prefix-full-toks full-p)
+                       (set! mh.prefix-wire "")
+                       (set! mh.last-begin-ntok tot)
+                       (set! mh.last-begin-saved saved)
+                       (set! mh.last-begin-delta dlen)
+                       (set! mh.last-begin-ms beg-ms)
+                       (set! mh.prefix-hits (fx+ mh.prefix-hits 1))
+                       (set! mh.prefix-tokens-saved (fx+ mh.prefix-tokens-saved saved))
+                       (telemetry-sink-record-slot! default-metal-span-actuator-telemetry-sink 11 1)
+                       (telemetry-sink-record-slot! default-metal-span-actuator-telemetry-sink 12 saved)
+                       (when (fx> dlen 0)
+                         (telemetry-sink-record-slot! default-metal-span-actuator-telemetry-sink 9 dlen))
+                       (%mg-drain-pending-evict-locked! mh)
+                       #t)))))))
+          :boolean))))
 
-(def (metal-graph-span-first-tok (h : metal-graph-span-handle)) => :fixnum
-  (metal-graph-span-handle-pending-tok h))
-
-(def (metal-graph-span-eos-ids (h : metal-graph-span-handle)) => :list
-  (metal-graph-span-handle-eos-ids h))
+(def (metal-graph-span-prompt-tokens (h : metal-graph-span-handle)) => :list (metal-graph-span-handle-prompt-toks h))
+(def (metal-graph-span-first-tok (h : metal-graph-span-handle)) => :fixnum (metal-graph-span-handle-pending-tok h))
+(def (metal-graph-span-eos-ids (h : metal-graph-span-handle)) => :list (metal-graph-span-handle-eos-ids h))
 
 (def (metal-graph-span-decode-piece-fn (h : metal-graph-span-handle)) => :procedure
   (using (mh h :- metal-graph-span-handle)
@@ -595,11 +629,14 @@
                        (max-s   (:- ((decode-backend-max-seq-fn bk)) :fixnum))
                        (seq-rem (fxmax 0 (fx- max-s 1 cur-p)))
                        (raw-dn  (fxmin dn (fxmin (residency-wave-budget-max-gamma budget)
-                                                 (fxmin 15 seq-rem))))
-                       ;; Apple Silicon Metal 8-row SIMD/GDN tile alignment: avoid the B=9..11
-                       ;; anti-tile cliff (2-tile latency for ~1 tile of tokens) by snapping
-                       ;; [8..10] down to 7 (exact 1-tile B=8) while allowing [11..15] (2-tile B=12..16).
-                       (eff-dn  (if (and (fx>= raw-dn 8) (fx<= raw-dn 10)) 7 raw-dn))
+                                                 (fxmin 31 seq-rem))))
+                       ;; Apple Silicon measured Pareto tile alignment (`openjev-4b` Q4_0):
+                       ;; snap anti-tile cliffs [8..10]->7 (B=8) and [16..26]->15 (B=16, 213 tok/s),
+                       ;; unlocking [27..31] (B=28..32, 248 tok/s) when full horizon is confident!
+                       (eff-dn  (cond
+                                  ((and (fx>= raw-dn 8) (fx<= raw-dn 10)) 7)
+                                  ((and (fx>= raw-dn 16) (fx<= raw-dn 26)) 15)
+                                  (else raw-dn)))
                        (seed    mh.step-seed))
                   (set! mh.step-seed (fx+ seed 1))
                   (cond
@@ -699,61 +736,56 @@
               (telemetry-sink-record-slot! default-metal-span-actuator-telemetry-sink 6 cap-h)
               (vector out-vec mh.wave-bytes))))))))
 
-(implement WaveActuatorIface metal-graph-span-handle
-  (exec-coalesced-wave! %mg-exec-coalesced-wave!))
-
-(implement BatchedWaveActuatorIface metal-graph-span-handle
-  (exec-batched-mcone-wave! %mg-exec-batched-mcone-wave!))
-
-(def (metal-graph-span-wave-actuator (h : metal-graph-span-handle))
-  (WaveActuatorIface h))
-
-(def (metal-graph-span-batched-actuator (h : metal-graph-span-handle))
-  (BatchedWaveActuatorIface h))
+(implement WaveActuatorIface metal-graph-span-handle (exec-coalesced-wave! %mg-exec-coalesced-wave!))
+(implement BatchedWaveActuatorIface metal-graph-span-handle (exec-batched-mcone-wave! %mg-exec-batched-mcone-wave!))
+(def (metal-graph-span-wave-actuator (h : metal-graph-span-handle)) (WaveActuatorIface h))
+(def (metal-graph-span-batched-actuator (h : metal-graph-span-handle)) (BatchedWaveActuatorIface h))
 
 ;; ============================================================================
 ;; 3. Reference 1-Token Sequential Greedy Baseline on Real Metal Graph
 ;; ============================================================================
 
-;; Executes strict 1-token-at-a-time greedy Metal decoding on `h` for raw `turns-wire`
-;; and returns `(values output-text token-ids-list decode-waves decode-ms total-ms)`.
-(def (run-metal-graph-sequential-baseline-wire! (h : metal-graph-span-handle)
-                                                (turns-wire : :string)
-                                                (max-tokens : :fixnum)
-                                                (enable-thinking? : :boolean := #f))
+(def (%run-mg-seq-loop! (h : metal-graph-span-handle) (max-tokens : :fixnum) (t0 : :flonum))
+  (using (mh h :- metal-graph-span-handle)
+    (let* ((bk      (:- mh.backend decode-backend))
+           (step-fn (decode-backend-step-fn bk))
+           (dec-fn  (metal-graph-span-decode-piece-fn h))
+           (eoss    mh.eos-ids)
+           (t-dec0  (time->seconds (current-time))))
+      (let lp ((step 0 :- :fixnum) (in-tok mh.pending-tok :- :fixnum) (ids-rev '()) (parts-rev '()))
+        (if (fx>= step max-tokens)
+          (values (apply string-append (reverse parts-rev)) (reverse ids-rev) step
+                  (* (- (time->seconds (current-time)) t-dec0) 1000.0)
+                  (* (- (time->seconds (current-time)) t0) 1000.0))
+          (let-values (((nt nanf) (step-fn in-tok 0.0 (fx+ 1 step))))
+            (when (and (fx>= nt 0) (fx= nanf 0))
+              (set! mh.live-kv-rev (cons in-tok mh.live-kv-rev))
+              (set! mh.live-kv-len (fx+ mh.live-kv-len 1)))
+            (if (or (fx< nt 0) (not (fx= nanf 0)) (and (memv nt eoss) #t))
+              (values (apply string-append (reverse parts-rev)) (reverse ids-rev) (fx+ step 1)
+                      (* (- (time->seconds (current-time)) t-dec0) 1000.0)
+                      (* (- (time->seconds (current-time)) t0) 1000.0))
+              (lp (fx+ step 1) nt (cons nt ids-rev) (cons (dec-fn nt) parts-rev)))))))))
+
+(def (run-metal-graph-sequential-baseline-encoded! (h : metal-graph-span-handle)
+                                                   (pids : :list)
+                                                   (max-tokens : :fixnum))
+  (let ((t0 (time->seconds (current-time))))
+    (using (mh h :- metal-graph-span-handle)
+      (with-owned-mutex-wait mh.turn-mu
+        (%mg-release-prefix-slot-locked! mh #t)
+        (let ((nt (:- (model-session-begin-chat-with-encoded-tokens! mh.sess pids) :fixnum)))
+          (when (fx<= nt 0) (error "run-metal-graph-sequential-baseline-encoded!: prefill failed"))
+          (set! mh.pending-tok (:- (model-session-next-input-tok mh.sess) :fixnum))
+          (set! mh.live-kv-rev (%mg-list-take-rev pids (fx- (length pids) 1)))
+          (set! mh.live-kv-len (fx- (length pids) 1)))))
+    (%run-mg-seq-loop! h max-tokens t0)))
+
+(def (run-metal-graph-sequential-baseline-wire! (h : metal-graph-span-handle) (turns-wire : :string) (max-tokens : :fixnum) (enable-thinking? : :boolean := #f))
   (let ((t0 (time->seconds (current-time))))
     (unless (metal-graph-span-begin-turn-wire! h turns-wire enable-thinking?)
       (error "run-metal-graph-sequential-baseline-wire!: begin-turn failed"))
-    (using (mh h :- metal-graph-span-handle)
-      (let* ((bk      (:- mh.backend decode-backend))
-             (step-fn (decode-backend-step-fn bk))
-             (dec-fn  (metal-graph-span-decode-piece-fn h))
-             (eoss    mh.eos-ids)
-             (t-dec0  (time->seconds (current-time))))
-        (let lp ((step 0 :- :fixnum)
-                 (in-tok mh.pending-tok :- :fixnum)
-                 (ids-rev '())
-                 (parts-rev '()))
-          (if (fx>= step max-tokens)
-            (values (apply string-append (reverse parts-rev))
-                    (reverse ids-rev)
-                    step
-                    (* (- (time->seconds (current-time)) t-dec0) 1000.0)
-                    (* (- (time->seconds (current-time)) t0) 1000.0))
-            (let-values (((nt nanf) (step-fn in-tok 0.0 (fx+ 1 step))))
-              (when (and (fx>= nt 0) (fx= nanf 0))
-                (set! mh.live-kv-rev (cons in-tok mh.live-kv-rev))
-                (set! mh.live-kv-len (fx+ mh.live-kv-len 1)))
-              (if (or (fx< nt 0) (not (fx= nanf 0)) (and (memv nt eoss) #t))
-                (values (apply string-append (reverse parts-rev))
-                        (reverse ids-rev)
-                        (fx+ step 1)
-                        (* (- (time->seconds (current-time)) t-dec0) 1000.0)
-                        (* (- (time->seconds (current-time)) t0) 1000.0))
-                (lp (fx+ step 1) nt (cons nt ids-rev) (cons (dec-fn nt) parts-rev))))))))))
+    (%run-mg-seq-loop! h max-tokens t0)))
 
-(def (run-metal-graph-sequential-baseline! (h : metal-graph-span-handle)
-                                           (user-text : :string)
-                                           (max-tokens : :fixnum)
-                                           (enable-thinking? : :boolean := #f))
+(def (run-metal-graph-sequential-baseline! (h : metal-graph-span-handle) (user-text : :string) (max-tokens : :fixnum) (enable-thinking? : :boolean := #f))
   (run-metal-graph-sequential-baseline-wire! h (string-append "\x01;user\x02;" user-text) max-tokens enable-thinking?))

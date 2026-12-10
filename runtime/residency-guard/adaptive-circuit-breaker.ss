@@ -181,9 +181,8 @@
          (holes  (fxmax 2 (fxmin 16 (fxmin pc mem-h))))
          ;; Apple Silicon 8-row SIMD tile-aligned gamma: self-calibrated relative to
          ;; observed healthy `baseline-wave-us` WITH a physical thermal-stall floor
-         ;; (`120ms`/`200ms`) so fast 1-token / prefix-restore waves never falsely
-         ;; throttle healthy 60ms coalesced Metal verification waves!
-         (base-g (if (fx>= total-ram-mib 24576) 15 7))
+         ;; (`120ms`/`200ms`). On >= 24 GiB unified/discrete hosts unlock B=32 (`31`)!
+         (base-g (if (fx>= total-ram-mib 24576) 31 7))
          (gamma  (cond
                    ((and (fx> baseline-wave-us 0)
                          (fx> ewma-wave-us (fxmax 200000 (fx* baseline-wave-us 4)))) 3)

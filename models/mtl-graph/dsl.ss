@@ -112,6 +112,7 @@
   model-session-begin-chat-with-encoded-prefix!
   model-session-continue-encoded-from-lcp!
   model-session-ephemeral-tail-len
+  model-session-turn-boundary-tokens
   model-session-continue-encoded-with-anchor!
   model-session-inject-tokens!
   model-session-attach-gdn-pool!
@@ -418,8 +419,8 @@
                (mtp  (and (> (vector-length sess) 13) (vector-ref sess 13)))
                (mtp-pf (and mtp (> (vector-length mtp) 5) (vector-ref mtp 5)))
                (tenc (and (> (vector-length sess) 14) (vector-ref sess 14)))
-               (chunk-env (or (string->number (getenv "KONT_CHUNK_PREFILL" "8")) 8))
-               (chunk-sz  (max 1 (min 8 (if (> chunk-env 0) chunk-env 1))))
+               (chunk-env (or (string->number (getenv "KONT_CHUNK_PREFILL" "32")) 32))
+               (chunk-sz  (max 1 (min 32 (if (> chunk-env 0) chunk-env 1))))
                (n-pf (- n 1)))
           (vector-set! sess 12 pids)
           ;; Reset MTP & seed EMMU-KV lineage shortlist BEFORE warming its Prompt KV!
@@ -509,7 +510,7 @@
 ;; starting at the current `gpu-prog-pos` WITHOUT running `+mg-op-lm-head-argmax+` and
 ;; WITHOUT injecting any discarded sampled token. Leaves the exact post-RMSNorm hidden
 ;; state of the final token in `b-h[last-row]` and returns `(values hbuf last-row hdim)`.
-(def (model-session-forward-hidden! sess tok-ids (chunk-sz 8))
+(def (model-session-forward-hidden! sess tok-ids (chunk-sz 32))
   (let* ((g     (vector-ref sess 2))
          (tenc  (vector-ref sess 14))
          (nops  (gpu-prog-op-count g))
@@ -579,13 +580,32 @@
 
 ;; Unified 2-phase prefill/continuation supporting pre-think monotonic multi-turn
 ;; GDN+KV anchor snapshotting (`start-pos <= anchor-len <= n - 1`).
+;; Model-agnostic chat-template boundary probe: returns `(values eph-tail-len close-toks bos-len)`
+;; with ZERO hardcoded token IDs (works identically across Qwen35/Qwen4, Gemma-4, and ChatML).
+(def (model-session-turn-boundary-tokens sess (enable-thinking? #f))
+  (let* ((a    (model-session-encode-chat-tokens sess "" enable-thinking?))
+         (b    (model-session-encode-chat-tokens sess "\x01;assistant\x02;" enable-thinking?))
+         (u    (model-session-encode-chat-tokens sess "\x01;user\x02;x" enable-thinking?))
+         (la   (length a))
+         (lb   (length b))
+         (bos? (and (> la 0) (> lb la) (pair? u) (= (car a) (car u))
+                    (not (= (car a) (list-ref b (- lb la))))))
+         (blen (if bos? 1 0))
+         (lcp  (let lp ((xs a) (ys b) (k 0))
+                 (if (or (null? xs) (null? ys) (not (= (car xs) (car ys))))
+                   k (lp (cdr xs) (cdr ys) (+ k 1)))))
+         (eph  (max 0 (- la lcp)))
+         (cend (max lcp (- lb (- la blen))))
+         (ctok (let drop ((xs b) (i 0))
+                 (if (or (>= i lcp) (null? xs))
+                   (let tk ((c xs) (k (- cend lcp)) (acc '()))
+                     (if (or (<= k 0) (null? c)) (reverse acc) (tk (cdr c) (- k 1) (cons (car c) acc))))
+                   (drop (cdr xs) (+ i 1))))))
+    (values eph ctok blen)))
+
 (def (model-session-ephemeral-tail-len sess (enable-thinking? #f))
-  (let* ((a (model-session-encode-chat-tokens sess "" enable-thinking?))
-         (b (model-session-encode-chat-tokens sess "\x01;assistant\x02;" enable-thinking?))
-         (lcp (let lp ((xs a) (ys b) (k 0))
-                (if (or (null? xs) (null? ys) (not (= (car xs) (car ys))))
-                  k (lp (cdr xs) (cdr ys) (+ k 1))))))
-    (max 0 (- (length a) lcp))))
+  (let-values (((eph _ct _bl) (model-session-turn-boundary-tokens sess enable-thinking?)))
+    eph))
 
 (def (model-session-continue-encoded-with-anchor! sess pids start-pos anchor-len (snap-hook #f))
   (let* ((g (vector-ref sess 2))

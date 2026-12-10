@@ -21,6 +21,7 @@
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/lease/objects
         :tao3k/kontinuum/std/algorithms/suffix-automaton
+        :tao3k/kontinuum/std/algorithms/ngram-engram
         :tao3k/kontinuum/std/algorithms/latent-micro-propagator
         :tao3k/kontinuum/runtime/emmu-kv/byte-dfa
         :tao3k/kontinuum/runtime/decode/post-bandwidth-orchestrator
@@ -186,29 +187,133 @@
   (SpanOracleIface
     (make-byte-dfa-span-oracle ops dfa tok vocab-size start-state start-state eos-id (make-s32vector 2 0))))
 
-;; --- Concrete `final: #t` SpanDrafter Implementations ---
+;; --- Concrete `final: #t` Confidence-Gated Adaptive SpanDrafter ---
+;; Combines:
+;;   1. Online zero-regret confidence-gated horizon & min-n-gram backoff
+;;      (eliminates 3-5x GDN rollback waste on open prose turns while unlocking
+;;      full B=16..32 on sustained code/structured matches);
+;;   2. Zero-GPU-cost Diamond Hot-Suffix Salvage (grafts remaining rejected tail
+;;      immediately after a 1..2 token edit/insertion);
+;;   3. Optional session-persistent L2 N-Gram Engram fallback (cheap B=2 probes
+;;      on repeated >=3-gram domain phrases).
 
 (defstruct suffix-automaton-span-drafter
   (sd
-   (max-gamma  : :fixnum)
-   (drafted-b  : :t)
-   (accepted-b : :t))
+   (max-gamma   : :fixnum)
+   (drafted-b   : :t)
+   (accepted-b  : :t)
+   (hits        : :fixnum)
+   (miss-streak : :fixnum)
+   (last-draft  : :s32vector)
+   (last-dn     : :fixnum)
+   (salvage-vec : :s32vector)
+   (salvage-len : :fixnum)
+   engram-opt
+   (ctx-ring    : :s32vector)
+   (ctx-len     : :fixnum)
+   (eng-toks    : :u32vector)
+   (eng-scores  : :u16vector))
   final: #t)
+
+(def (%sad-effective-bounds (hits : :fixnum) (streak : :fixnum) (lim : :fixnum))
+  (cond
+    ((and (fx= hits 0) (fx>= streak 2)) (values 5 (fxmin lim 4)))
+    ((and (fx= hits 0) (fx= streak 1))  (values 4 (fxmin lim 4)))
+    ((fx= hits 0)                       (values 3 (fxmin lim 7)))
+    ((fx>= streak 2)                    (values 4 (fxmin lim 4)))
+    ((fx= streak 1)                     (values 3 (fxmin lim 7)))
+    ((fx= hits 1)                       (values 2 (fxmin lim 15)))
+    (else                               (values 2 (fxmin lim 31)))))
+
+(def (%sad-try-salvage! (d : suffix-automaton-span-drafter) (out-s32 : :s32vector) (lim : :fixnum)) => :fixnum
+  (let ((slen (suffix-automaton-span-drafter-salvage-len d))
+        (clen (suffix-automaton-span-drafter-ctx-len d)))
+    (if (or (fx< slen 2) (fx<= clen 0) (fx<= lim 0))
+      0
+      (let* ((svec (suffix-automaton-span-drafter-salvage-vec d))
+             (ltok (s32vector-ref (suffix-automaton-span-drafter-ctx-ring d) (fx- clen 1)))
+             (scan-lim (fxmin 3 (fx- slen 1))))
+        (let lp ((k 0 :- :fixnum))
+          => :fixnum
+          (cond
+            ((fx>= k scan-lim) 0)
+            ((fx= (s32vector-ref svec k) ltok)
+             (let ((cnt (fxmin (fxmin lim 15) (fx- slen (fx+ k 1)))))
+               (do ((i 0 (fx+ i 1))) ((fx>= i cnt))
+                 (s32vector-set! out-s32 i (s32vector-ref svec (fx+ k 1 i))))
+               (set! (suffix-automaton-span-drafter-salvage-len d) 0)
+               cnt))
+            (else (lp (fx+ k 1)))))))))
 
 (def (%sad-draft! (self : suffix-automaton-span-drafter) _ctx-s32 _ctx-len (out-s32 : :s32vector) (cap : :fixnum)) => :fixnum
   (using (d self :- suffix-automaton-span-drafter)
-    (let ((lim (fxmin cap d.max-gamma)))
+    (let ((lim (fxmin cap (fxmin d.max-gamma (s32vector-length out-s32)))))
       (if (fx<= lim 0)
         0
-        (:- (suffix-drafter-propose-into! d.sd lim out-s32 0 0) :fixnum)))))
+        (let-values (((min-n eff-cap) (%sad-effective-bounds d.hits d.miss-streak lim)))
+          (let* ((n1 (:- (suffix-drafter-propose-into! d.sd eff-cap out-s32 0 min-n) :fixnum))
+                 (n  (if (fx> n1 0)
+                       n1
+                       (let ((ns (%sad-try-salvage! self out-s32 eff-cap)))
+                         (if (fx> ns 0)
+                           ns
+                           (if (and (engram-table? d.engram-opt) (fx>= d.ctx-len 4) (fx< d.miss-streak 2))
+                             (let ((nf (:- (engram-query-into!
+                                             (:- d.engram-opt engram-table)
+                                             d.ctx-ring d.ctx-len d.eng-toks d.eng-scores 1)
+                                           :fixnum)))
+                               (if (and (fx> nf 0) (fx>= (u16vector-ref d.eng-scores 0) 940))
+                                 (begin (s32vector-set! out-s32 0 (u32vector-ref d.eng-toks 0)) 1)
+                                 0))
+                             0))))))
+            (let ((rec-n (fxmin n (s32vector-length d.last-draft))))
+              (do ((i 0 (fx+ i 1))) ((fx>= i rec-n))
+                (s32vector-set! d.last-draft i (s32vector-ref out-s32 i)))
+              (set! d.last-dn rec-n))
+            n))))))
 
 (def (%sad-ingest! (self : suffix-automaton-span-drafter) (tok : :fixnum)) => :void
-  (suffix-drafter-ingest! (suffix-automaton-span-drafter-sd self) tok)
+  (using (d self :- suffix-automaton-span-drafter)
+    (suffix-drafter-ingest! d.sd tok)
+    (when (and (engram-table? d.engram-opt) (fx>= d.ctx-len 3))
+      (let ((et (:- d.engram-opt engram-table)))
+        (engram-insert! et d.ctx-ring (fx- d.ctx-len 3) 3 tok 895 0)
+        (when (fx>= d.ctx-len 4)
+          (engram-insert! et d.ctx-ring (fx- d.ctx-len 4) 4 tok 940 0))))
+    (if (fx< d.ctx-len 8)
+      (begin
+        (s32vector-set! d.ctx-ring d.ctx-len tok)
+        (set! d.ctx-len (fx+ d.ctx-len 1)))
+      (begin
+        (do ((i 0 (fx+ i 1))) ((fx>= i 7))
+          (s32vector-set! d.ctx-ring i (s32vector-ref d.ctx-ring (fx+ i 1))))
+        (s32vector-set! d.ctx-ring 7 tok))))
   (void))
 
 (def (%sad-record-accept! (self : suffix-automaton-span-drafter) (drafted : :fixnum) (accepted : :fixnum)) => :void
-  (atomic-fxbox-fetch-add! (suffix-automaton-span-drafter-drafted-b self) (fxmax 0 drafted) (memory-order relaxed))
-  (atomic-fxbox-fetch-add! (suffix-automaton-span-drafter-accepted-b self) (fxmax 0 accepted) (memory-order relaxed))
+  (using (d self :- suffix-automaton-span-drafter)
+    (atomic-fxbox-fetch-add! d.drafted-b (fxmax 0 drafted) (memory-order relaxed))
+    (atomic-fxbox-fetch-add! d.accepted-b (fxmax 0 accepted) (memory-order relaxed))
+    (when (fx> drafted 0)
+      (cond
+        ((or (fx>= accepted 6) (and (fx>= accepted 3) (fx>= (fx* accepted 2) drafted)))
+         (set! d.hits (fxmin 4 (fx+ d.hits 1)))
+         (set! d.miss-streak 0))
+        ((and (fx>= drafted 8) (fx<= accepted 2))
+         (set! d.hits (fxmax 0 (fx- d.hits 1)))
+         (set! d.miss-streak (fx+ d.miss-streak 1)))
+        ((fx= accepted 0)
+         (set! d.miss-streak (fx+ d.miss-streak 1)))
+        (else
+         (set! d.miss-streak (fxmax 0 (fx- d.miss-streak 1)))))
+      ;; Capture rejected draft tail for zero-cost Diamond Hot-Suffix Salvage!
+      (let ((rem (fx- d.last-dn accepted)))
+        (if (fx>= rem 3)
+          (let ((cap (fxmin rem (s32vector-length d.salvage-vec))))
+            (do ((i 0 (fx+ i 1))) ((fx>= i cap))
+              (s32vector-set! d.salvage-vec i (s32vector-ref d.last-draft (fx+ accepted i))))
+            (set! d.salvage-len cap))
+          (set! d.salvage-len 0)))))
   (void))
 
 (implement SpanDrafterIface suffix-automaton-span-drafter
@@ -217,13 +322,15 @@
   (record-accept! %sad-record-accept!)
   (drafter-kind   (lambda (_self) 'suffix-automaton)))
 
-(def (make-suffix-automaton-span-drafter-iface (sd #f) (max-gamma : :fixnum := 32))
+(def (make-suffix-automaton-span-drafter-iface (sd #f) (max-gamma : :fixnum := 32) (engram-opt #f))
   (SpanDrafterIface
     (make-suffix-automaton-span-drafter
       (or sd (make-suffix-drafter 2 8 8192))
       (fxmax 1 (fxmin 64 max-gamma))
       (make-atomic-fxbox 0)
-      (make-atomic-fxbox 0))))
+      (make-atomic-fxbox 0)
+      0 0 (make-s32vector 32 0) 0 (make-s32vector 32 0) 0
+      engram-opt (make-s32vector 8 0) 0 (make-u32vector 4 0) (make-u16vector 4 0))))
 
 (defstruct closed-set-l2-span-drafter
   (ranker-core
@@ -440,7 +547,7 @@
             r1-forced-enabled?:  #t
             r2-draft-enabled?:   #t
             mcde-enabled?:       #t
-            default-draft-gamma: 12
+            default-draft-gamma: 15
             default-vsync-us:    1400)
         ServingRegimeBase.))
 
@@ -531,8 +638,9 @@
 
 ;; Open CLOS drafter selector dispatched on the concrete ServingRegime prototype.
 (defmethod/tracked (select-span-drafter (reg (prototype CodingEditRegime.)) oracle-ctx)
-  (let ((sd (and (list? oracle-ctx) (let ((p (assq 'suffix-drafter oracle-ctx))) (and p (cdr p))))))
-    (make-suffix-automaton-span-drafter-iface sd 32)))
+  (let ((sd (and (list? oracle-ctx) (let ((p (assq 'suffix-drafter oracle-ctx))) (and p (cdr p)))))
+        (eg (and (list? oracle-ctx) (let ((p (assq 'engram-table oracle-ctx))) (and p (cdr p))))))
+    (make-suffix-automaton-span-drafter-iface sd 32 eg)))
 
 (defmethod/tracked (select-span-drafter (reg (prototype ToolCallRegime.)) oracle-ctx)
   (let ((rk (and (list? oracle-ctx) (let ((p (assq 'l2-ranker oracle-ctx))) (and p (cdr p)))))
@@ -540,8 +648,9 @@
     (make-closed-set-l2-span-drafter-iface rk (if (flonum? tp) tp 0.0) 42)))
 
 (defmethod/tracked (select-span-drafter (reg (prototype OpenReasoningRegime.)) oracle-ctx)
-  (let ((sd (and (list? oracle-ctx) (let ((p (assq 'suffix-drafter oracle-ctx))) (and p (cdr p))))))
-    (make-suffix-automaton-span-drafter-iface sd 12)))
+  (let ((sd (and (list? oracle-ctx) (let ((p (assq 'suffix-drafter oracle-ctx))) (and p (cdr p)))))
+        (eg (and (list? oracle-ctx) (let ((p (assq 'engram-table oracle-ctx))) (and p (cdr p))))))
+    (make-suffix-automaton-span-drafter-iface sd 16 eg)))
 
 (defmethod/tracked (select-span-drafter (reg (prototype ColdNoveltyRegime.)) _oracle-ctx)
   (make-bypass-span-drafter-iface))

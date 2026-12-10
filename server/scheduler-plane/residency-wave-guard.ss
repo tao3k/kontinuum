@@ -282,7 +282,7 @@
          (bg-arg (and (fixnum? base-gamma) (fx> base-gamma 0) base-gamma))
          (bv-arg (and (fixnum? base-vsync-us) (fx>= base-vsync-us 0) base-vsync-us))
          (bh     (or bh-arg (if (residency-circuit-breaker? cb) 16 8)))
-         (bg     (or bg-arg (if (residency-circuit-breaker? cb) 15 8)))
+         (bg     (or bg-arg (if (residency-circuit-breaker? cb) 31 8)))
          (bv     (or bv-arg (if (residency-circuit-breaker? cb) 50000 12000)))
          (fg     (if (memory-floor-gov? fg-opt) fg-opt (residency-wave-guard-floor-governor)))
          (sw     (residency-wave-guard-track-switcher))

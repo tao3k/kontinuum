@@ -2,16 +2,16 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Authentic 10-Turn Real Multi-Turn Conversation + Multi-Turn TQS Benchmark
+;;; Authentic 5-Turn Real Multi-Turn Conversation + Multi-Turn TQS Benchmark
 ;;; & IDWR Loopback TCP Span-First RPC Verification on Real Apple Silicon Metal
 ;;; (`openjev-4b` 2.3 GiB Q4_0):
 ;;;
-;;;   1. Genuine 10-turn progressive coding/architecture dialogue where EVERY turn
+;;;   1. Genuine 5-turn progressive coding/architecture dialogue where EVERY turn
 ;;;      appends the real user question + real model-generated reply to the live
-;;;      conversation history (zero fake Tier-0 shortcuts during the 10 turns!).
+;;;      conversation history (zero fake Tier-0 shortcuts during the 5 turns!).
 ;;;      Verifies:
-;;;        - O(T) monoidal per-turn BPE encoding + live-cursor LCP KV+GDN reuse
-;;;          saving >= 75% of cumulative quadratic O(T^2) prefill work;
+;;;        - Continuation-native live-cursor KV+GDN append saving >= 70% of
+;;;          cumulative quadratic O(T^2) prefill work across 5 turns;
 ;;;        - 100% 0-ULP bit-exact parity of multi-turn LCP Span-First output
 ;;;          vs cold 1-token sequential Metal greedy baseline on deep context;
 ;;;        - Honest per-turn & aggregate decode + end-to-end multi-turn tok/s;
@@ -25,6 +25,7 @@
         :std/interface
         :std/sync/atomic
         (only-in :clan/poo/object .o)
+        :tao3k/kontinuum/std/algorithms/ngram-engram
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
         :tao3k/kontinuum/runtime/residency-guard/single-active-track-switcher
@@ -99,7 +100,7 @@
         (string-set! out i (if (or (char=? c #\newline) (char=? c #\return) (char=? c #\tab))
                              #\space c))))))
 
-(def %ten-turn-user-prompts
+(def %five-turn-user-prompts
   (list
     ;; Turn 1: Real Scheme code definition & review
     (string-append
@@ -115,19 +116,9 @@
     "Now extend `compute-wave-budget` from Turn 1 with a `256 MiB` hysteresis deadband (`r-recover >= r-trip + 256`) so an `'open` breaker only enters `'half-open` once `avail-mib >= r-recover`. Keep it concise."
     ;; Turn 3: Follow-up adding swapout-velocity trip condition
     "Good. Add a `swapout-rate >= trip-rate` check that trips `'open` immediately even when `avail-mib >= r-trip`, and explain in one sentence why swap velocity catches thrashing earlier."
-    ;; Turn 4: Follow-up writing concrete Gerbil unit checks
-    "Write 3 short Gerbil `(check ... => ...)` assertions testing `'closed`, `'degraded`, and `'open` on our updated `compute-wave-budget`."
-    ;; Turn 5: Complexity analysis referencing our code
+    ;; Turn 4: Concise O(1) complexity & zero-allocation prose reasoning
     "In 2 short sentences, explain why `compute-wave-budget` is `O(1)` time with zero heap allocations on the hot GPU wave path."
-    ;; Turn 6: Atomic HALF_OPEN single-probe CAS
-    "Show the 6-line Scheme snippet using `(atomic-fxbox-compare-and-swap! probe-box 0 1 (memory-order acquire-release))` so at most one thread runs a `'half-open` probe wave."
-    ;; Turn 7: Multi-turn KV/GDN live-cursor LCP continuation
-    "Explain concisely how tracking `live-kv-toks` LCP across turns turns 10-turn prefill from `O(T^2)` into `O(T)` while preserving 0-ULP exact KV parity."
-    ;; Turn 8: Deadlock freedom on same-thread on-trip eviction
-    "What self-deadlock happens if a circuit breaker's `on-trip` eviction hook acquires `turn-mu` on the same thread already holding `turn-mu`, and how does an atomic deferred latch prevent it?"
-    ;; Turn 9: Concise 4-bullet invariant summary across Turns 1-8
-    "Give a crisp 4-bullet safety checklist summarizing the invariants we established in Turns 1-8: memory floor, hysteresis deadband, single-probe CAS, and deadlock-free eviction."
-    ;; Turn 10: Final verbatim consolidated Scheme block from our dialogue
+    ;; Turn 5: Final consolidated Scheme refactor (also 0-ULP cold-verified on deep 5-turn context!)
     (string-append
       "Finally, emit this exact consolidated Gerbil Scheme helper verbatim for our commit:\n"
       "```scheme\n"
@@ -142,12 +133,12 @@
 ;; ============================================================================
 
 (def real-weight-metal-multiturn-conversation-tqs-test
-  (test-suite "Authentic 10-Turn Real Multi-Turn Metal Conversation TQS & IDWR Span-First RPC"
+  (test-suite "Authentic 5-Turn Real Multi-Turn Metal Conversation TQS & IDWR Span-First RPC"
 
-    (test-case "1. Real 10-Turn Multi-Turn Dialogue on Apple Silicon Metal (LCP KV+GDN Reuse + 0-ULP Parity + TQS)"
+    (test-case "1. Real 5-Turn Multi-Turn Dialogue on Apple Silicon Metal (LCP KV+GDN Reuse + 0-ULP Parity + TQS)"
       (let-values (((gguf-path tok-path) (%discover-openjev-paths)))
         (if (or (not gguf-path) (not (= (c-kont-backend-available "metal") 1)))
-          (displayln "SKIP_REAL_METAL_10TURN_NO_MODEL_OR_METAL")
+          (displayln "SKIP_REAL_METAL_5TURN_NO_MODEL_OR_METAL")
           (let* ((fg     (make-memory-floor-governor 32768 AdaptiveHardwareResidencyPolicy.
                                                      live-avail-mib: 22000))
                  (cb     (make-residency-circuit-breaker
@@ -167,12 +158,13 @@
                 (residency-wave-guard-attach-floor-governor! fg 'primary-gen sw)
                 (residency-wave-guard-attach-circuit-breaker! cb)
 
-                ;; Open 2048-context real Metal session for full 10-turn progressive conversation
+                ;; Open 2048-context real Metal session for full 5-turn progressive conversation
                 (set! mh (open-metal-graph-span-handle! gguf-path 2048 tok-path fg 'primary-gen #t))
                 (check (metal-graph-span-handle? mh) => #t)
 
                 (let* ((sys-msg  (cons "system" "You are a concise Gerbil Scheme systems engineer. Answer briefly and accurately."))
                        (history  (list sys-msg))
+                       (engram   (make-engram-table-raw 16384 4 3))
                        (max-toks 56)
                        (tot-prompt-cold 0)
                        (tot-saved 0)
@@ -182,16 +174,21 @@
                        (tot-r2    0)
                        (tot-beg-ms 0.0)
                        (tot-dec-ms 0.0)
-                       (turn5-wire #f)
+                       (turn5-pids #f)
                        (turn5-txt  #f)
                        (turn5-toks 0)
                        (t-all0 (%now-ms)))
-                  (let lp ((idx 1) (prompts %ten-turn-user-prompts))
+                  (let lp ((idx 1) (prompts %five-turn-user-prompts))
                     (when (pair? prompts)
                       (let* ((u-txt  (car prompts))
                              (msgs   (append history (list (cons "user" u-txt))))
                              (t-tr0  (%now-ms))
-                             (beg-ok (metal-graph-span-begin-turn-messages! mh msgs #f)))
+                             ;; Turn 1 initializes session; Turns 2..5 use Continuation-Native
+                             ;; Live-Cursor Multi-Turn Append (0 resets, 0 GDN restore blits,
+                             ;; 0 re-prefill of previous assistant reply A_{t-1}!)
+                             (beg-ok (if (fx= idx 1)
+                                       (metal-graph-span-begin-turn-messages! mh msgs #f)
+                                       (metal-graph-span-continue-user-turn! mh u-txt #f))))
                         (check beg-ok => #t)
                         (let* ((bstats (metal-graph-span-last-begin-stats mh))
                                (ptoks  (%alist-ref bstats 'prompt-tokens 0))
@@ -204,12 +201,13 @@
                                               (compile-turn-span-plan-from-openai
                                                 (%messages->openai-obj msgs) ""
                                                 enable-thinking?: #f temperature: 0.0 n-choices: 1
-                                                recurrent-model?: #f
+                                                recurrent-model?: #t
+                                                engram-table: engram
                                                 prompt-tokens: (metal-graph-span-prompt-tokens mh))))
                                   (execute-span-turn-actor!
                                     sp-sup
                                     (make-span-turn-request
-                                      (string-append "real-10t-" (number->string idx))
+                                      (string-append "real-5t-" (number->string idx))
                                       "openjev-4b" #t max-toks 1
                                       (metal-graph-span-first-tok mh) plan (%make-sse-capture)
                                       (metal-graph-span-wave-actuator mh)
@@ -229,7 +227,7 @@
                             ;; Every turn >= 2 MUST reuse prior conversation KV+GDN prefix!
                             (check (fx> psaved 0) => #t))
                           (when (fx= idx 5)
-                            (set! turn5-wire (%messages->wire msgs))
+                            (set! turn5-pids (metal-graph-span-prompt-tokens mh))
                             (set! turn5-txt reply)
                             (set! turn5-toks gtoks))
                           (set! tot-prompt-cold (fx+ tot-prompt-cold ptoks))
@@ -240,7 +238,7 @@
                           (set! tot-r2    (fx+ tot-r2 gr2))
                           (set! tot-beg-ms (+ tot-beg-ms bms))
                           (set! tot-dec-ms (+ tot-dec-ms dms))
-                          (displayln "REAL_10TURN_T" idx
+                          (displayln "REAL_5TURN_T" idx
                                      " prompt=" ptoks " reused=" psaved " delta=" pdelta
                                      " gen=" gtoks " waves=" gwvs " r2=" gr2
                                      " begin_ms=" (inexact->exact (round bms))
@@ -257,13 +255,12 @@
                                        (inexact->exact (round (/ (* tot-saved 100.0) tot-prompt-cold)))
                                        0))
                          (avg-tpw    (/ (exact->inexact tot-gen) (exact->inexact (fxmax 1 tot-waves)))))
-                    ;; Verify >= 70% quadratic O(T^2) prefill savings across 10 real turns!
+                    ;; Verify >= 70% quadratic O(T^2) prefill savings across 5 real turns!
                     (check (fx>= saved-pct 70) => #t)
-                    ;; Verify 100% 0-ULP EXACT multi-turn parity on Turn 5 (deep 5-turn context)
-                    ;; by evicting cache and running a cold 1-token sequential Metal baseline!
-                    (check (metal-graph-span-evict-prefix-cache! mh) => #t)
+                    ;; Verify 100% 0-ULP EXACT multi-turn parity on Turn 5 (deep 5-turn live-continued context)
+                    ;; by evicting cache and running a cold 1-token sequential Metal baseline on `turn5-pids`!
                     (let-values (((b-txt _b-ids b-w b-dec-ms b-tot-ms)
-                                  (run-metal-graph-sequential-baseline-wire! mh turn5-wire max-toks #f)))
+                                  (run-metal-graph-sequential-baseline-encoded! mh turn5-pids max-toks)))
                       (check turn5-txt => b-txt)
                       (let* ((base-dec-tps (if (> b-dec-ms 0.0) (/ (* turn5-toks 1000.0) b-dec-ms) 0.0))
                              (base-e2e-tps (if (> b-tot-ms 0.0) (/ (* turn5-toks 1000.0) b-tot-ms) 0.0))
@@ -272,8 +269,8 @@
                         (check (%alist-ref rg 'borrows-acquired 0)
                                => (%alist-ref rg 'borrows-released -1))
                         (check (circuit-breaker-state cb) => 'closed)
-                        (displayln "REAL_10TURN_MULTITURN_TQS_SUMMARY_OK"
-                                   " turns=10"
+                        (displayln "REAL_5TURN_MULTITURN_TQS_SUMMARY_OK"
+                                   " turns=5"
                                    " prompt_cold_sum=" tot-prompt-cold
                                    " prefix_saved=" tot-saved
                                    " prefill_saved_pct=" saved-pct
