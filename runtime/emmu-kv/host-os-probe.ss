@@ -21,11 +21,41 @@
         (only-in :std/os/pid getpid)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-trim str-find-sub str-prefix?))
 
-(export host-os-telemetry-u64!
+(export (struct-out host-memory-telemetry)
+        host-os-telemetry-u64!
         host-os-process-rss-bytes
         host-os-silicon-lane-qos
         host-os-set-memory-probe-override!
+        host-os-set-detailed-probe-override!
+        host-os-detailed-memory-telemetry
         host-os-memory-headroom-snapshot)
+
+;; Sealed cross-platform physical memory, compressor, swap-velocity & hardware
+;; topology record (zero `Any`, zero FFI).
+(defstruct host-memory-telemetry
+  ((total-ram-mib          : :fixnum)
+   (zero-swap-avail-mib    : :fixnum)
+   (effective-avail-mib    : :fixnum)
+   (wired-mib              : :fixnum)
+   (compressor-mib         : :fixnum)
+   (file-backed-mib        : :fixnum)
+   (anon-mib               : :fixnum)
+   (swap-total-mib         : :fixnum)
+   (swap-used-mib          : :fixnum)
+   (kernel-pressure-level  : :fixnum)   ;; 0=nominal, 1=warn, 2=critical
+   (kernel-free-pct        : :fixnum)   ;; 0..100
+   (gpu-working-set-cap-mib : :fixnum)  ;; probed or XNU IOGPU physics cap
+   (swapout-pages-per-s    : :fixnum)
+   (pageout-pages-per-s    : :fixnum)
+   (decompress-pages-per-s : :fixnum)
+   (avail-burn-mib-per-s   : :fixnum)
+   (ncpu                   : :fixnum)
+   (pcores                 : :fixnum)
+   (ecores                 : :fixnum)
+   (unified-memory?        : :boolean))
+  id: tao3k/kontinuum#host-memory-telemetry
+  transparent: #t
+  final: #t)
 
 (def +macos?+ (file-exists? "/System/Library/Frameworks/Metal.framework"))
 (def +linux?+ (and (not +macos?+) (file-exists? "/proc/meminfo")))
@@ -140,87 +170,250 @@
                       (else (vector 0 4 4 4 0 4 0 (* 4096 1048576) 64 4096 (* 1024 1024) 0 32768 0)))))
         %static-topo)))
 
-;; Dynamic telemetry cache (200ms TTL): `#(avail-b pres rss-kb peak-kb majflt)`
-(def %dyn-mu      (make-mutex 'host-os-dyn))
-(def %dyn-ts      0.0)
-(def %dyn-cache   #f)
-(def %dyn-peak-kb 0)
+;; Dynamic telemetry cache (200ms TTL):
+;;   %dyn-cache: `#(avail-b pres rss-kb peak-kb majflt)`
+;;   %det-cache: `host-memory-telemetry`
+(def %dyn-mu         (make-mutex 'host-os-dyn))
+(def %dyn-ts         0.0)
+(def %dyn-cache      #f)
+(def %det-cache      #f)
+(def %dyn-peak-kb    0)
+(def %prev-sample-ts 0.0)
+(def %prev-swapouts  -1)
+(def %prev-pageouts  -1)
+(def %prev-decomp    -1)
+(def %prev-avail-mib -1)
 
-(def (%probe-dyn-macos page-b mem-b)
+(def (%parse-swap-field-mib s key)
+  (let ((idx (str-find-sub s key)))
+    (if (not idx)
+      0
+      (let* ((sub (substring s (fx+ idx (string-length key)) (string-length s)))
+             (n   (%parse-first-int sub 0)))
+        n))))
+
+(def (%compute-rate cur prev dt)
+  (if (or (< prev 0) (<= dt 0.01) (<= cur prev))
+    0
+    (inexact->exact (floor (/ (exact->inexact (- cur prev)) dt)))))
+
+(def (%xnu-gpu-cap-mib ram-mb iogpu-limit)
+  (cond
+    ((> iogpu-limit 0) (min ram-mb iogpu-limit))
+    ((<= ram-mb 36864) (quotient (* ram-mb 2) 3))
+    (else              (quotient (* ram-mb 3) 4))))
+
+(def (%probe-dyn-macos st page-b mem-b now-ts)
   (let* ((pid (getpid))
+         (ram-mb (quotient mem-b 1048576))
          (cmd (list "/bin/sh" "-c"
                     (string-append
                       "vm_stat 2>/dev/null; echo ---PRES---; "
                       "sysctl -n kern.memorystatus_vm_pressure_level 2>/dev/null || echo 0; "
+                      "echo ---SWAP---; sysctl -n vm.swapusage 2>/dev/null || echo ''; "
+                      "echo ---IOGPU---; sysctl -n iogpu.wired_limit_mb 2>/dev/null || echo 0; "
+                      "echo ---MPRES---; memory_pressure -Q 2>/dev/null || echo ''; "
                       "echo ---PS---; ps -o rss= -p " (number->string pid) " 2>/dev/null || echo 0")))
          (txt (%run-cmd-str cmd))
          (ls  (%split-lines txt))
-         (free-p 0) (inact-p 0) (spec-p 0) (purg-p 0) (majflt 0)
-         (pres-raw 0) (rss-kb 0) (sec 'vm))
+         (free-p 0) (act-p 0) (inact-p 0) (spec-p 0) (wired-p 0) (purg-p 0)
+         (file-p 0) (anon-p 0) (comp-occ-p 0)
+         (majflt 0) (pageouts 0) (swapouts 0) (decomp 0)
+         (pres-raw 0) (swap-tot 0) (swap-used 0) (iogpu-mb 0) (kfree-pct -1)
+         (rss-kb 0) (sec 'vm))
     (for-each
       (lambda (ln)
         (cond
-          ((string=? ln "---PRES---") (set! sec 'pres))
-          ((string=? ln "---PS---")   (set! sec 'ps))
+          ((string=? ln "---PRES---")  (set! sec 'pres))
+          ((string=? ln "---SWAP---")  (set! sec 'swap))
+          ((string=? ln "---IOGPU---") (set! sec 'iogpu))
+          ((string=? ln "---MPRES---") (set! sec 'mpres))
+          ((string=? ln "---PS---")    (set! sec 'ps))
           ((eq? sec 'vm)
            (cond
-             ((str-prefix? "Pages free:" ln)        (set! free-p  (%parse-first-int ln 0)))
-             ((str-prefix? "Pages inactive:" ln)    (set! inact-p (%parse-first-int ln 0)))
-             ((str-prefix? "Pages speculative:" ln) (set! spec-p  (%parse-first-int ln 0)))
-             ((str-prefix? "Pages purgeable:" ln)   (set! purg-p  (%parse-first-int ln 0)))
-             ((str-prefix? "Pageins:" ln)           (set! majflt  (%parse-first-int ln 0)))))
+             ((str-prefix? "Pages free:" ln)                   (set! free-p     (%parse-first-int ln 0)))
+             ((str-prefix? "Pages active:" ln)                 (set! act-p      (%parse-first-int ln 0)))
+             ((str-prefix? "Pages inactive:" ln)               (set! inact-p    (%parse-first-int ln 0)))
+             ((str-prefix? "Pages speculative:" ln)            (set! spec-p     (%parse-first-int ln 0)))
+             ((str-prefix? "Pages wired down:" ln)             (set! wired-p    (%parse-first-int ln 0)))
+             ((str-prefix? "Pages purgeable:" ln)              (set! purg-p     (%parse-first-int ln 0)))
+             ((str-prefix? "File-backed pages:" ln)            (set! file-p     (%parse-first-int ln 0)))
+             ((str-prefix? "Anonymous pages:" ln)              (set! anon-p     (%parse-first-int ln 0)))
+             ((str-prefix? "Pages occupied by compressor:" ln) (set! comp-occ-p (%parse-first-int ln 0)))
+             ((str-prefix? "Decompressions:" ln)               (set! decomp     (%parse-first-int ln 0)))
+             ((str-prefix? "Pageins:" ln)                      (set! majflt     (%parse-first-int ln 0)))
+             ((str-prefix? "Pageouts:" ln)                     (set! pageouts   (%parse-first-int ln 0)))
+             ((str-prefix? "Swapouts:" ln)                     (set! swapouts   (%parse-first-int ln 0)))))
           ((eq? sec 'pres)
            (let ((v (%parse-int-or ln -1))) (when (>= v 0) (set! pres-raw v))))
+          ((eq? sec 'swap)
+           (when (str-find-sub ln "total")
+             (set! swap-tot  (%parse-swap-field-mib ln "total"))
+             (set! swap-used (%parse-swap-field-mib ln "used"))))
+          ((eq? sec 'iogpu)
+           (let ((v (%parse-int-or ln 0))) (when (> v 0) (set! iogpu-mb v))))
+          ((eq? sec 'mpres)
+           (when (str-find-sub ln "free percentage:")
+             (set! kfree-pct (min 100 (max 0 (%parse-first-int ln -1))))))
           ((eq? sec 'ps)
            (let ((v (%parse-int-or ln 0))) (when (> v 0) (set! rss-kb v))))))
       ls)
-    ;; RT-66b: Fail closed on vm_stat probe failure (0 avail, critical=2) rather than
-    ;; hallucinating 50% available RAM as nominal.
-    (let* ((avail-raw (* (+ free-p inact-p spec-p purg-p) page-b))
-           (probe-ok? (> avail-raw 0))
-           (avail-b   (if probe-ok? avail-raw 0))
-           (pres      (cond ((not probe-ok?) 2)
-                            ((>= pres-raw 4) 2)
-                            ((>= pres-raw 2) 1)
-                            (else 0))))
+    ;; Exact Mach VM physics (fixes phantom-free overcount of dirty anonymous inactive pages!):
+    ;;   zero-swap instant headroom = (free + speculative + purgeable + file-backed) * page_b
+    ;;   When swapout/pageout rate == 0 and compressor has headroom, kernel compressor cushion
+    ;;   is bounded by min(kernel_free_pct * H / 100, zero_swap + safe_compressible_cushion).
+    (let* ((probe-ok?   (> (+ free-p act-p inact-p file-p wired-p) 0))
+           (pg->mib     (lambda (pg) (quotient (* pg page-b) 1048576)))
+           (zero-sw-mib (if probe-ok? (min ram-mb (pg->mib (+ free-p spec-p purg-p file-p))) 0))
+           (wired-mib   (pg->mib wired-p))
+           (comp-mib    (pg->mib comp-occ-p))
+           (file-mib    (pg->mib file-p))
+           (anon-mib    (pg->mib anon-p))
+           (inact-mib   (pg->mib inact-p))
+           (dt          (if (> %prev-sample-ts 0.0) (- now-ts %prev-sample-ts) 0.0))
+           (sw-rate     (%compute-rate swapouts %prev-swapouts dt))
+           (po-rate     (%compute-rate pageouts %prev-pageouts dt))
+           (dc-rate     (%compute-rate decomp   %prev-decomp   dt))
+           (inact-anon  (max 0 (- inact-mib file-mib)))
+           (comp-room   (max 0 (- (quotient ram-mb 4) comp-mib)))
+           (comp-cush   (if (or (> sw-rate 0) (> po-rate 0) (>= pres-raw 2))
+                          0
+                          (min (quotient inact-anon 4) comp-room)))
+           (k-avail-mib (if (>= kfree-pct 0)
+                          (quotient (* ram-mb kfree-pct) 100)
+                          (+ zero-sw-mib comp-cush)))
+           (eff-mib     (if (not probe-ok?)
+                          0
+                          (min ram-mb (min k-avail-mib (+ zero-sw-mib comp-cush)))))
+           (burn-rate   (if (and (>= %prev-avail-mib 0) (> dt 0.01) (< eff-mib %prev-avail-mib))
+                          (inexact->exact (floor (/ (exact->inexact (- %prev-avail-mib eff-mib)) dt)))
+                          0))
+           (eff-kfree   (if (>= kfree-pct 0)
+                          kfree-pct
+                          (if (> ram-mb 0) (quotient (* eff-mib 100) ram-mb) 0)))
+           (pres        (cond ((not probe-ok?) 2)
+                              ((>= pres-raw 4) 2)
+                              ((>= pres-raw 2) 1)
+                              (else 0)))
+           (gpu-cap     (%xnu-gpu-cap-mib ram-mb iogpu-mb))
+           (avail-b     (* eff-mib 1048576)))
+      (set! %prev-sample-ts now-ts)
+      (set! %prev-swapouts  swapouts)
+      (set! %prev-pageouts  pageouts)
+      (set! %prev-decomp    decomp)
+      (set! %prev-avail-mib eff-mib)
       (when (> rss-kb %dyn-peak-kb) (set! %dyn-peak-kb rss-kb))
-      (vector avail-b pres rss-kb (max rss-kb %dyn-peak-kb) majflt))))
+      (values
+        (vector avail-b pres rss-kb (max rss-kb %dyn-peak-kb) majflt)
+        (make-host-memory-telemetry
+          ram-mb zero-sw-mib eff-mib wired-mib comp-mib file-mib anon-mib
+          swap-tot swap-used pres eff-kfree gpu-cap
+          sw-rate po-rate dc-rate burn-rate
+          (vector-ref st 1) (vector-ref st 3) (vector-ref st 4) #t)))))
 
-(def (%probe-dyn-linux page-b mem-b)
-  (let* ((mem-txt (%read-file-str "/proc/meminfo"))
-         (avail-kb (let lp ((ls (%split-lines mem-txt)))
-                     (cond
-                       ((null? ls) 0)
-                       ((str-prefix? "MemAvailable:" (car ls)) (%parse-first-int (car ls) 0))
-                       (else (lp (cdr ls))))))
-         (statm   (%split-ws (%read-file-str "/proc/self/statm")))
-         (rss-pg  (if (and (pair? statm) (pair? (cdr statm))) (%parse-int-or (cadr statm) 0) 0))
-         (rss-kb  (quotient (* rss-pg page-b) 1024))
+(def (%probe-dyn-linux st page-b mem-b now-ts)
+  (let* ((ram-mb  (quotient mem-b 1048576))
+         (mem-txt (%read-file-str "/proc/meminfo"))
+         (avail-kb 0) (buf-kb 0) (cache-kb 0) (sw-tot-kb 0) (sw-free-kb 0) (anon-kb 0)
+         (_ (for-each
+              (lambda (ln)
+                (cond
+                  ((str-prefix? "MemAvailable:" ln) (set! avail-kb   (%parse-first-int ln 0)))
+                  ((str-prefix? "Buffers:" ln)      (set! buf-kb     (%parse-first-int ln 0)))
+                  ((str-prefix? "Cached:" ln)       (set! cache-kb   (%parse-first-int ln 0)))
+                  ((str-prefix? "SwapTotal:" ln)    (set! sw-tot-kb  (%parse-first-int ln 0)))
+                  ((str-prefix? "SwapFree:" ln)     (set! sw-free-kb (%parse-first-int ln 0)))
+                  ((str-prefix? "AnonPages:" ln)    (set! anon-kb    (%parse-first-int ln 0)))))
+              (%split-lines mem-txt)))
+         (vm-txt (%read-file-str "/proc/vmstat"))
+         (pswpout 0) (pgmaj 0)
+         (_2 (for-each
+               (lambda (ln)
+                 (cond
+                   ((str-prefix? "pswpout " ln)    (set! pswpout (%parse-first-int ln 0)))
+                   ((str-prefix? "pgmajfault " ln) (set! pgmaj   (%parse-first-int ln 0)))))
+               (%split-lines vm-txt)))
+         (statm     (%split-ws (%read-file-str "/proc/self/statm")))
+         (rss-pg    (if (and (pair? statm) (pair? (cdr statm))) (%parse-int-or (cadr statm) 0) 0))
+         (rss-kb    (quotient (* rss-pg page-b) 1024))
          (probe-ok? (> avail-kb 0))
-         (avail-b (if probe-ok? (* avail-kb 1024) 0))
-         (pres    (if probe-ok? 0 2)))
+         (eff-mib   (if probe-ok? (min ram-mb (quotient avail-kb 1024)) 0))
+         (avail-b   (if probe-ok? (* avail-kb 1024) 0))
+         (dt        (if (> %prev-sample-ts 0.0) (- now-ts %prev-sample-ts) 0.0))
+         (sw-rate   (%compute-rate pswpout %prev-swapouts dt))
+         (po-rate   (%compute-rate pgmaj   %prev-pageouts dt))
+         (burn-rate (if (and (>= %prev-avail-mib 0) (> dt 0.01) (< eff-mib %prev-avail-mib))
+                      (inexact->exact (floor (/ (exact->inexact (- %prev-avail-mib eff-mib)) dt)))
+                      0))
+         (kfree-pct (if (> ram-mb 0) (quotient (* eff-mib 100) ram-mb) 0))
+         (pres      (if probe-ok? 0 2)))
+    (set! %prev-sample-ts now-ts)
+    (set! %prev-swapouts  pswpout)
+    (set! %prev-pageouts  pgmaj)
+    (set! %prev-avail-mib eff-mib)
     (when (> rss-kb %dyn-peak-kb) (set! %dyn-peak-kb rss-kb))
-    (vector avail-b pres rss-kb (max rss-kb %dyn-peak-kb) 0)))
+    (values
+      (vector avail-b pres rss-kb (max rss-kb %dyn-peak-kb) pgmaj)
+      (make-host-memory-telemetry
+        ram-mb eff-mib eff-mib 0 0 (quotient (+ buf-kb cache-kb) 1024) (quotient anon-kb 1024)
+        (quotient sw-tot-kb 1024) (quotient (max 0 (- sw-tot-kb sw-free-kb)) 1024)
+        pres kfree-pct (quotient (* ram-mb 85) 100)
+        sw-rate po-rate 0 burn-rate
+        (vector-ref st 1) (vector-ref st 3) (vector-ref st 4) #f))))
 
-(def (%get-dyn-telemetry page-b mem-b)
+(def (%get-dyn-telemetry-pair st page-b mem-b)
   (let ((now (time->seconds (current-time))))
     (with-owned-mutex-wait %dyn-mu
-      (when (or (not %dyn-cache) (> (- now %dyn-ts) 0.2))
-        (set! %dyn-cache
-              (cond (+macos?+ (%probe-dyn-macos page-b mem-b))
-                    (+linux?+ (%probe-dyn-linux page-b mem-b))
-                    ;; Fail-closed unknown-OS fallback: 0 avail, critical=2.
-                    (else (vector 0 2 32768 32768 0))))
-        (set! %dyn-ts now))
-      %dyn-cache)))
+      (when (or (not %dyn-cache) (not %det-cache) (> (- now %dyn-ts) 0.2))
+        (let-values (((dyn det)
+                      (cond (+macos?+ (%probe-dyn-macos st page-b mem-b now))
+                            (+linux?+ (%probe-dyn-linux st page-b mem-b now))
+                            ;; Fail-closed unknown-OS fallback: 0 avail, critical=2.
+                            (else
+                             (values
+                               (vector 0 2 32768 32768 0)
+                               (make-host-memory-telemetry
+                                 0 0 0 0 0 0 0 0 0 2 0 0 0 0 0 0
+                                 (vector-ref st 1) (vector-ref st 3) (vector-ref st 4) #f))))))
+          (set! %dyn-cache dyn)
+          (set! %det-cache det)
+          (set! %dyn-ts now)))
+      (values %dyn-cache %det-cache))))
 
-;; Optional deterministic probe override for single-machine headroom tests:
-;; `(fn)` returns `(values total-ram-mib avail-ram-mib pressure-sym)` or `#f`.
+;; Optional deterministic probe overrides for multi-machine & swap-cliff tests:
+;;   - `%mem-probe-override-box`: `(fn) -> (values total-ram-mib avail-ram-mib pressure-sym)`
+;;   - `%det-probe-override-box`: `(fn) -> host-memory-telemetry`
 (def %mem-probe-override-box (make-atomic-box #f))
+(def %det-probe-override-box (make-atomic-box #f))
 
 (def (host-os-set-memory-probe-override! fn) => :void
   (atomic-box-set! %mem-probe-override-box (and (procedure? fn) fn) 'release)
   (void))
+
+(def (host-os-set-detailed-probe-override! fn) => :void
+  (atomic-box-set! %det-probe-override-box (and (procedure? fn) fn) 'release)
+  (void))
+
+;; Full physical memory, compressor, swap-velocity, GPU cap & CPU topology telemetry.
+(def (host-os-detailed-memory-telemetry) => host-memory-telemetry
+  (let ((dov (atomic-box-ref %det-probe-override-box 'acquire)))
+    (if (procedure? dov)
+      (:- (dov) host-memory-telemetry)
+      (let ((mov (atomic-box-ref %mem-probe-override-box 'acquire)))
+        (if (procedure? mov)
+          (let-values (((tot avail p-sym) (mov)))
+            (let* ((st    (%get-static-topo))
+                   (lvl   (cond ((eq? p-sym 'critical) 2) ((eq? p-sym 'warn) 1) (else 0)))
+                   (pct   (if (> tot 0) (quotient (* avail 100) tot) 0))
+                   (gcap  (%xnu-gpu-cap-mib tot 0)))
+              (make-host-memory-telemetry
+                tot avail avail 0 0 0 0 0 0 lvl pct gcap 0 0 0 0
+                (vector-ref st 1) (vector-ref st 3) (vector-ref st 4) +macos?+)))
+          (let* ((st     (%get-static-topo))
+                 (mem-b  (vector-ref st 7))
+                 (page-b (vector-ref st 9)))
+            (let-values (((_dyn det) (%get-dyn-telemetry-pair st page-b mem-b)))
+              (:- det host-memory-telemetry))))))))
 
 ;; Real cross-platform host memory headroom snapshot returning
 ;; `(values total-ram-mib live-avail-mib pressure-sym)` (`'nominal | 'warn | 'critical`).
@@ -250,29 +443,29 @@
       (let* ((st     (%get-static-topo))
              (mem-b  (vector-ref st 7))
              (page-b (vector-ref st 9))
-             (ram-mb (quotient mem-b 1048576))
-             (dyn    (%get-dyn-telemetry page-b mem-b)))
-        (u64vector-set! outv 0  (vector-ref st 0))                    ;; backend-kind
-        (u64vector-set! outv 1  (vector-ref st 3))                    ;; pcore
-        (u64vector-set! outv 2  (vector-ref st 4))                    ;; ecore
-        (u64vector-set! outv 3  (vector-ref st 1))                    ;; total-cores
-        (u64vector-set! outv 4  ram-mb)                               ;; ram-mb
-        (u64vector-set! outv 5  (vector-ref dyn 0))                   ;; avail-ram-bytes
-        (u64vector-set! outv 6  (vector-ref dyn 1))                   ;; vm-pressure
-        (u64vector-set! outv 7  (vector-ref st 8))                    ;; cacheline-bytes
-        (u64vector-set! outv 8  (quotient (vector-ref st 10) 1024))   ;; p-l2-kb
-        (u64vector-set! outv 9  (vector-ref dyn 2))                   ;; rss-kb
-        (u64vector-set! outv 10 (vector-ref dyn 3))                   ;; peak-rss-kb
-        (u64vector-set! outv 11 (vector-ref dyn 4))                   ;; majflt
-        (when (fx>= n 19)
-          (u64vector-set! outv 12 (vector-ref st 2))                  ;; phys-cpus
-          (u64vector-set! outv 13 (vector-ref st 5))                  ;; p-cpus-per-l2
-          (u64vector-set! outv 14 (vector-ref st 6))                  ;; e-cpus-per-l2
-          (u64vector-set! outv 15 page-b)                             ;; page-bytes
-          (u64vector-set! outv 16 (vector-ref st 11))                 ;; e-l2-bytes
-          (u64vector-set! outv 17 (vector-ref st 12))                 ;; p-l1d-bytes
-          (u64vector-set! outv 18 (vector-ref st 13)))                ;; e-l1d-bytes
-        1))))
+             (ram-mb (quotient mem-b 1048576)))
+        (let-values (((dyn _det) (%get-dyn-telemetry-pair st page-b mem-b)))
+          (u64vector-set! outv 0  (vector-ref st 0))                    ;; backend-kind
+          (u64vector-set! outv 1  (vector-ref st 3))                    ;; pcore
+          (u64vector-set! outv 2  (vector-ref st 4))                    ;; ecore
+          (u64vector-set! outv 3  (vector-ref st 1))                    ;; total-cores
+          (u64vector-set! outv 4  ram-mb)                               ;; ram-mb
+          (u64vector-set! outv 5  (vector-ref dyn 0))                   ;; avail-ram-bytes
+          (u64vector-set! outv 6  (vector-ref dyn 1))                   ;; vm-pressure
+          (u64vector-set! outv 7  (vector-ref st 8))                    ;; cacheline-bytes
+          (u64vector-set! outv 8  (quotient (vector-ref st 10) 1024))   ;; p-l2-kb
+          (u64vector-set! outv 9  (vector-ref dyn 2))                   ;; rss-kb
+          (u64vector-set! outv 10 (vector-ref dyn 3))                   ;; peak-rss-kb
+          (u64vector-set! outv 11 (vector-ref dyn 4))                   ;; majflt
+          (when (fx>= n 19)
+            (u64vector-set! outv 12 (vector-ref st 2))                  ;; phys-cpus
+            (u64vector-set! outv 13 (vector-ref st 5))                  ;; p-cpus-per-l2
+            (u64vector-set! outv 14 (vector-ref st 6))                  ;; e-cpus-per-l2
+            (u64vector-set! outv 15 page-b)                             ;; page-bytes
+            (u64vector-set! outv 16 (vector-ref st 11))                 ;; e-l2-bytes
+            (u64vector-set! outv 17 (vector-ref st 12))                 ;; p-l1d-bytes
+            (u64vector-set! outv 18 (vector-ref st 13)))                ;; e-l1d-bytes
+          1)))))
 
 (def (host-os-process-rss-bytes (pid : :fixnum))
   (if (fx<= pid 0)

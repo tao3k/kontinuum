@@ -74,7 +74,8 @@
 ;;   0=sessions-opened       1=waves-executed       2=tokens-verified
 ;;   3=drafts-proposed       4=drafts-accepted      5=sync-tokens-flushed
 ;;   6=mcone-holes-batched   7=residency-denials    8=cow-slabs-released
-;;   9=prefill-tokens       10=wave-errors
+;;   9=prefill-tokens       10=wave-errors         11=prefix-anchor-hits
+;;  12=prefix-tokens-saved  13=prefix-evictions
 (def default-metal-span-actuator-telemetry-sink
   (make-still-telemetry-sink
     16
@@ -88,7 +89,10 @@
       metal-span-residency-denials
       metal-span-cow-slabs-released
       metal-span-prefill-tokens
-      metal-span-wave-errors)))
+      metal-span-wave-errors
+      metal-span-prefix-anchor-hits
+      metal-span-prefix-tokens-saved
+      metal-span-prefix-evictions)))
 
 (.def (MetalSpanActuatorCollector. self [ServingPlaneTelemetryMixin.])
   feature-name:        'real-weight-metal-span-actuator-telemetry
@@ -124,7 +128,10 @@
       (residency-denials       . ,(%ms-slot 7))
       (cow-slabs-released      . ,(%ms-slot 8))
       (prefill-tokens          . ,(%ms-slot 9))
-      (wave-errors             . ,(%ms-slot 10)))))
+      (wave-errors             . ,(%ms-slot 10))
+      (prefix-anchor-hits      . ,(%ms-slot 11))
+      (prefix-tokens-saved     . ,(%ms-slot 12))
+      (prefix-evictions        . ,(%ms-slot 13)))))
 
 (def (metal-span-actuator-telemetry-hash)
   (let ((s (metal-span-actuator-telemetry-snapshot)))
@@ -140,7 +147,10 @@
           ("residency_denials"     (cdr (assq 'residency-denials s)))
           ("cow_slabs_released"    (cdr (assq 'cow-slabs-released s)))
           ("prefill_tokens"        (cdr (assq 'prefill-tokens s)))
-          ("wave_errors"           (cdr (assq 'wave-errors s))))))
+          ("wave_errors"           (cdr (assq 'wave-errors s)))
+          ("prefix_anchor_hits"    (cdr (assq 'prefix-anchor-hits s)))
+          ("prefix_tokens_saved"   (cdr (assq 'prefix-tokens-saved s)))
+          ("prefix_evictions"      (cdr (assq 'prefix-evictions s))))))
 
 ;; ============================================================================
 ;; 2. Real-Weight Metal Span & M-Cone Session Record

@@ -110,7 +110,10 @@
       (let* ((pct (.@ policy min-os-reserve-pct))
              (flr (.@ policy min-os-reserve-floor-mib))
              (pct-mib (quotient (+ (* total-ram-mib pct) 99) 100)))
-        (max flr pct-mib))))
+        (max flr pct-mib)))
+  .reserve-feasible?:
+    (lambda (_policy total-ram-mib os-rsv)
+      (>= (* os-rsv 100) (* total-ram-mib 25))))
 
 ;; Extend `Std.Lease` `contract-and` admission to enforce role attribution,
 ;; auxiliary-model cap, warn-pressure aux-blocking, and live-RAM headroom on
@@ -303,10 +306,10 @@
   => residency-admission-state
   (unless (and (> total-ram-mib 0) (element? PlatformHeadroomPolicyContract policy))
     (error "make-residency-guard-state: invalid RAM or policy" total-ram-mib policy))
-  (let* ((res-mib (.call PlatformHeadroomPolicy. .compute-os-reserve-mib policy total-ram-mib))
+  (let* ((res-mib (.call policy .compute-os-reserve-mib policy total-ram-mib))
          (budget (- total-ram-mib res-mib))
          (eff-aux (min (or aux-cap (.@ policy default-aux-cap-mib)) budget)))
-    (unless (and (> budget 0) (>= (* res-mib 100) (* total-ram-mib 25)))
+    (unless (and (> budget 0) (.call policy .reserve-feasible? policy total-ram-mib res-mib))
       (error "make-residency-guard-state: insufficient OS headroom" total-ram-mib res-mib))
     (make-residency-admission-state
       (.@ policy platform-kind) total-ram-mib res-mib eff-aux 0 0 0 'nominal)))
@@ -315,10 +318,10 @@
                                   (policy DesktopUnifiedMemoryPolicy.))
   (unless (and (> total-ram-mib 0) (element? PlatformHeadroomPolicyContract policy))
     (error "make-residency-lease-ledger: invalid RAM or policy" total-ram-mib policy))
-  (let* ((res-mib (.call PlatformHeadroomPolicy. .compute-os-reserve-mib policy total-ram-mib))
+  (let* ((res-mib (.call policy .compute-os-reserve-mib policy total-ram-mib))
          (budget  (- total-ram-mib res-mib))
          (_       (unless (and (> budget 0)
-                               (>= (* res-mib 100) (* total-ram-mib 25))
+                               (.call policy .reserve-feasible? policy total-ram-mib res-mib)
                                (= (.@ policy max-active-primaries) 1))
                     (error "make-residency-lease-ledger: insufficient OS headroom or invalid mutex"
                            total-ram-mib res-mib policy)))

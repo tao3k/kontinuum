@@ -10,7 +10,8 @@
         (prefix-in "objects.ss" impl.)
         (prefix-in "memory-floor-governor.ss" floor.)
         (prefix-in "dual-track-residency-plan.ss" plan.)
-        (prefix-in "single-active-track-switcher.ss" switcher.))
+        (prefix-in "single-active-track-switcher.ss" switcher.)
+        (prefix-in "adaptive-circuit-breaker.ss" breaker.))
 
 (export ResidencyGuard)
 
@@ -53,6 +54,14 @@
           track-switcher-activate!: switcher.track-switcher-activate!
           track-switcher-hibernate-active!: switcher.track-switcher-hibernate-active!
           track-switcher-telemetry: switcher.track-switcher-telemetry
+          adaptive-os-reserve-mib: breaker.adaptive-os-reserve-mib
+          adaptive-gpu-working-set-cap-mib: breaker.adaptive-gpu-working-set-cap-mib
+          adaptive-watermarks-mib: breaker.adaptive-watermarks-mib
+          make-residency-circuit-breaker: breaker.make-residency-circuit-breaker
+          make-host-probed-residency-circuit-breaker: breaker.make-host-probed-residency-circuit-breaker
+          circuit-breaker-state: breaker.circuit-breaker-state
+          circuit-breaker-snapshot-budget: breaker.circuit-breaker-snapshot-budget
+          circuit-breaker-metrics: breaker.circuit-breaker-metrics
           prototypes: (.o base-policy: impl.PlatformHeadroomPolicy.
                           desktop-unified: impl.DesktopUnifiedMemoryPolicy.
                           server-discrete-vram: impl.DedicatedVramServerPolicy.
@@ -60,6 +69,8 @@
                           memory-floor-policy: floor.MemoryFloorPolicy.
                           five-gib-floor: floor.SingleMachineFiveGigFloorPolicy.
                           co-residency-floor: floor.SingleMachineCoResidencyFloorPolicy.
+                          adaptive-hardware: breaker.AdaptiveHardwareResidencyPolicy.
+                          adaptive-server: breaker.AdaptiveServerResidencyPolicy.
                           tdp-envelope: impl.TdpPowerEnvelopePolicy.
                           desktop-tdp-efficiency: impl.DesktopEfficiencyTdpPolicy.
                           guard: impl.PlatformResidencyGuard.

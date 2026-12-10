@@ -34,6 +34,7 @@
         :tao3k/kontinuum/runtime/concurrency/control
         :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
         :tao3k/kontinuum/runtime/residency-guard/single-active-track-switcher
+        :tao3k/kontinuum/runtime/residency-guard/adaptive-circuit-breaker
         :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/epistemic-plane/serving-regime-mop
         :tao3k/kontinuum/server/epistemic-plane/mcone-hole-mop
@@ -45,9 +46,12 @@
   residency-wave-guard-compute-budget
   residency-wave-guard-snapshot-budget
 
-  ;; 2. Single-Authority Floor-Governor & Track-Switcher Binding & RAII Wave-Borrow Gate
+  ;; 2. Single-Authority Floor-Governor, Circuit Breaker & Track-Switcher Binding
   residency-wave-guard-attach-floor-governor!
   residency-wave-guard-floor-governor
+  residency-wave-guard-attach-circuit-breaker!
+  residency-wave-guard-circuit-breaker
+  residency-wave-guard-ensure-host-circuit-breaker!
   residency-wave-guard-track-switcher
   residency-wave-guard-track-id
   residency-wave-guard-execute!
@@ -71,6 +75,7 @@
 ;; ============================================================================
 
 (def %rwg-floor-gov-box     (make-atomic-box #f))
+(def %rwg-breaker-box       (make-atomic-box #f))
 (def %rwg-track-sw-box      (make-atomic-box #f))
 (def %rwg-track-id-box      (make-atomic-box 'primary-gen))
 (def %rwg-reclaim-latch-b   (make-atomic-fxbox 0))
@@ -81,7 +86,7 @@
 ;;   0=borrows-acquired  1=borrows-released  2=denials-pressure
 ;;   3=denials-hibernated  4=vsync-yields  5=reclaim-triggers
 ;;   6=warn-throttled-waves  7=zero-gpu-pressure-saves  8=wave-exceptions
-;;   9=plane1-shed-under-pressure
+;;   9=plane1-shed-under-pressure  10=breaker-open-denials  11=breaker-half-open-probes
 (def default-residency-wave-guard-telemetry-sink
   (make-still-telemetry-sink
     16
@@ -94,7 +99,9 @@
       residency-guard-warn-throttled-waves
       residency-guard-zero-gpu-pressure-saves
       residency-guard-wave-exceptions
-      residency-guard-plane1-shed-under-pressure)))
+      residency-guard-plane1-shed-under-pressure
+      residency-guard-breaker-open-denials
+      residency-guard-breaker-half-open-probes)))
 
 (.def (ResidencyWaveGuardCollector. self [ServingPlaneTelemetryMixin.])
   feature-name:        'single-machine-residency-wave-guard
@@ -137,6 +144,28 @@
   (or (atomic-box-ref %rwg-floor-gov-box (memory-order acquire))
       (memory-governor-floor-governor)
       (floor-governor-process-default)))
+
+(def (residency-wave-guard-attach-circuit-breaker! cb) => :boolean
+  (cond
+    ((not cb)
+     (atomic-box-set! %rwg-breaker-box #f (memory-order release))
+     #t)
+    ((residency-circuit-breaker? cb)
+     (atomic-box-set! %rwg-breaker-box cb (memory-order release))
+     #t)
+    (else #f)))
+
+(def (residency-wave-guard-circuit-breaker)
+  (atomic-box-ref %rwg-breaker-box (memory-order acquire)))
+
+(def (residency-wave-guard-ensure-host-circuit-breaker! (display-hz : :fixnum := 60))
+  => residency-breaker
+  (let ((cur (residency-wave-guard-circuit-breaker)))
+    (if (residency-circuit-breaker? cur)
+      (:- cur residency-breaker)
+      (let ((cb (make-host-probed-residency-circuit-breaker display-hz)))
+        (atomic-box-set! %rwg-breaker-box cb (memory-order release))
+        cb))))
 
 (def (residency-wave-guard-track-switcher)
   (atomic-box-ref %rwg-track-sw-box (memory-order acquire)))
@@ -197,39 +226,90 @@
         ((eq? (track-switcher-active-track swc) tid) fg-state)
         (else 'hibernated)))))
 
+;; Intersect a floor-governor `residency-wave-budget` with an attached
+;; `residency-circuit-breaker` so circuit-breaker state (`'open` / `'half-open` /
+;; `'degraded` / `'closed`) AND hardware-derived caps govern every wave!
+(def (%rwg-intersect-with-breaker (bud : residency-wave-budget) cb
+                                  (req-holes-opt #f) (req-gamma-opt #f) (req-vsync-opt #f))
+  => residency-wave-budget
+  (if (not (residency-circuit-breaker? cb))
+    bud
+    (let ((cb-b (circuit-breaker-snapshot-budget
+                  (:- cb residency-breaker)
+                  req-holes-opt req-gamma-opt req-vsync-opt)))
+      (using ((b bud :- residency-wave-budget)
+              (c cb-b :- adaptive-breaker-budget))
+        (cond
+          ((or (not b.admit-gpu-wave?) (not c.admit-gpu-wave?) (eq? c.state 'open))
+           (make-residency-wave-budget
+             #f 'critical b.track-state 0 0 0 #f #f #t))
+          ((eq? c.state 'half-open)
+           (make-residency-wave-budget
+             #t 'warn b.track-state
+             (fxmin b.max-holes c.max-holes)
+             (fxmin b.max-gamma c.max-gamma)
+             (fxmin b.vsync-cap-us c.vsync-cap-us)
+             #f #f #t))
+          ((eq? c.state 'degraded)
+           (make-residency-wave-budget
+             #t 'warn b.track-state
+             (fxmin b.max-holes c.max-holes)
+             (fxmin b.max-gamma c.max-gamma)
+             (fxmin b.vsync-cap-us c.vsync-cap-us)
+             #f (and b.allow-plane1-lsb? c.allow-plane1-lsb?) #t))
+          (else
+           ;; Breaker `'closed`: when caller did not pin explicit caps, adopt
+           ;; hardware-derived caps directly (eliminates static 8/8/12000)!
+           (make-residency-wave-budget
+             #t b.pressure b.track-state
+             (if (and (eq? b.pressure 'nominal) (not req-holes-opt)) c.max-holes (fxmin b.max-holes c.max-holes))
+             (if (and (eq? b.pressure 'nominal) (not req-gamma-opt)) c.max-gamma (fxmin b.max-gamma c.max-gamma))
+             (if (and (eq? b.pressure 'nominal) (not req-vsync-opt)) c.vsync-cap-us (fxmin b.vsync-cap-us c.vsync-cap-us))
+             (and b.allow-lane-b? c.allow-lane-b?)
+             (and b.allow-plane1-lsb? c.allow-plane1-lsb?)
+             (or b.yield-on-exceed? c.yield-on-exceed?))))))))
+
 ;; Live single-authority probe combining `memory-governor`, `MemoryFloorGovernor`,
-;; AND `SingleActiveTrackSwitcher` (closes primary-track hibernate visibility gap!).
-(def (residency-wave-guard-snapshot-budget (base-holes : :fixnum := 8)
-                                           (base-gamma : :fixnum := 8)
-                                           (base-vsync-us : :fixnum := 12000)
+;; `SingleActiveTrackSwitcher`, AND `ResidencyCircuitBreaker`!
+(def (residency-wave-guard-snapshot-budget (base-holes #f)
+                                           (base-gamma #f)
+                                           (base-vsync-us #f)
                                            (fg-opt #f)
                                            (track-opt #f))
   => residency-wave-budget
-  (let* ((fg     (if (memory-floor-gov? fg-opt) fg-opt (residency-wave-guard-floor-governor)))
+  (let* ((cb     (residency-wave-guard-circuit-breaker))
+         (bh-arg (and (fixnum? base-holes) (fx> base-holes 0) base-holes))
+         (bg-arg (and (fixnum? base-gamma) (fx> base-gamma 0) base-gamma))
+         (bv-arg (and (fixnum? base-vsync-us) (fx>= base-vsync-us 0) base-vsync-us))
+         (bh     (or bh-arg (if (residency-circuit-breaker? cb) 16 8)))
+         (bg     (or bg-arg (if (residency-circuit-breaker? cb) 15 8)))
+         (bv     (or bv-arg (if (residency-circuit-breaker? cb) 50000 12000)))
+         (fg     (if (memory-floor-gov? fg-opt) fg-opt (residency-wave-guard-floor-governor)))
          (sw     (residency-wave-guard-track-switcher))
          (tid    (if (symbol? track-opt) (:- track-opt :symbol) (residency-wave-guard-track-id)))
          (mg-lvl (memory-governor-pressure-code))
          (mg-ok? (memory-governor-admit-allowed?))
          (mg-p   (cond ((or (not mg-ok?) (fx>= mg-lvl 3)) 'critical)
                        ((fx= mg-lvl 2) 'warn)
-                       (else 'nominal))))
-    (if (not (memory-floor-gov? fg))
-      (residency-wave-guard-compute-budget mg-p 1 0 (%rwg-switcher-track-state sw tid 'unbound)
-                                           base-holes base-gamma base-vsync-us)
-      (let* ((fg-gov  (:- fg memory-floor-gov))
-             (closed? (floor-governor-closed? fg-gov))
-             (tst     (if closed? 'closed (floor-governor-model-state fg-gov tid)))
-             (base-ts (if (eq? tst 'unmounted) 'unbound tst))
-             (eff-ts  (%rwg-switcher-track-state sw tid base-ts))
-             (lav     (:- (unbox (memory-floor-gov-live-avail-box fg-gov)) :fixnum))
-             (os-rsv  (memory-floor-gov-os-reserve-mib fg-gov))
-             (fg-p    (let ((p (unbox (memory-floor-gov-pressure-box fg-gov))))
-                        (if (symbol? p) (:- p :symbol) 'nominal)))
-             (comb-p  (cond ((or (eq? mg-p 'critical) (eq? fg-p 'critical) closed?) 'critical)
-                            ((or (eq? mg-p 'warn) (eq? fg-p 'warn)) 'warn)
-                            (else 'nominal))))
-        (residency-wave-guard-compute-budget
-          comb-p lav os-rsv eff-ts base-holes base-gamma base-vsync-us)))))
+                       (else 'nominal)))
+         (raw-b
+          (if (not (memory-floor-gov? fg))
+            (residency-wave-guard-compute-budget mg-p 1 0 (%rwg-switcher-track-state sw tid 'unbound)
+                                                 bh bg bv)
+            (let* ((fg-gov  (:- fg memory-floor-gov))
+                   (closed? (floor-governor-closed? fg-gov))
+                   (tst     (if closed? 'closed (floor-governor-model-state fg-gov tid)))
+                   (base-ts (if (eq? tst 'unmounted) 'unbound tst))
+                   (eff-ts  (%rwg-switcher-track-state sw tid base-ts))
+                   (lav     (:- (unbox (memory-floor-gov-live-avail-box fg-gov)) :fixnum))
+                   (os-rsv  (memory-floor-gov-os-reserve-mib fg-gov))
+                   (fg-p    (let ((p (unbox (memory-floor-gov-pressure-box fg-gov))))
+                              (if (symbol? p) (:- p :symbol) 'nominal)))
+                   (comb-p  (cond ((or (eq? mg-p 'critical) (eq? fg-p 'critical) closed?) 'critical)
+                                  ((or (eq? mg-p 'warn) (eq? fg-p 'warn)) 'warn)
+                                  (else 'nominal))))
+              (residency-wave-guard-compute-budget comb-p lav os-rsv eff-ts bh bg bv)))))
+    (%rwg-intersect-with-breaker raw-b cb bh-arg bg-arg bv-arg)))
 
 ;; ============================================================================
 ;; 3. Single-Flight CAS Reclaim Trigger & RAII Borrow-Fenced GPU Wave Executor
@@ -270,66 +350,91 @@
                                     (on-deny : :procedure)
                                     (fg-opt #f)
                                     (track-opt #f)
-                                    (base-vsync-us : :fixnum := 12000))
+                                    (base-vsync-us #f))
   (let* ((fg     (if (memory-floor-gov? fg-opt) fg-opt (residency-wave-guard-floor-governor)))
+         (cb     (residency-wave-guard-circuit-breaker))
          (tid    (if (symbol? track-opt) (:- track-opt :symbol) (residency-wave-guard-track-id)))
-         (budget (residency-wave-guard-snapshot-budget 8 8 base-vsync-us fg tid)))
+         (budget (residency-wave-guard-snapshot-budget #f #f base-vsync-us fg tid)))
     (if (not (residency-wave-budget-admit-gpu-wave? budget))
       (begin
         (if (or (eq? (residency-wave-budget-track-state budget) 'active)
                 (eq? (residency-wave-budget-track-state budget) 'unbound))
-          (telemetry-sink-record-slot! default-residency-wave-guard-telemetry-sink 2 1)
+          (begin
+            (telemetry-sink-record-slot! default-residency-wave-guard-telemetry-sink 2 1)
+            (when (and (residency-circuit-breaker? cb)
+                       (eq? (circuit-breaker-state (:- cb residency-breaker)) 'open))
+              (telemetry-sink-record-slot! default-residency-wave-guard-telemetry-sink 10 1)))
           (telemetry-sink-record-slot! default-residency-wave-guard-telemetry-sink 3 1))
         (when (memory-floor-gov? fg)
           (%trigger-single-flight-reclaim! (:- fg memory-floor-gov) #t))
         (on-deny (if (eq? (residency-wave-budget-pressure budget) 'critical)
                    'residency-pressure-critical
                    'track-hibernated-or-switching)))
-      (let* ((need-borrow? (and (memory-floor-gov? fg)
-                                (eq? (residency-wave-budget-track-state budget) 'active)))
-             (borrowed?    (if need-borrow?
-                             (floor-governor-acquire-wave-borrow! (:- fg memory-floor-gov) 'model tid)
-                             #t))
-             ;; Zero-TOCTOU acquire-then-reverify fence against concurrent track switch!
-             (sw           (residency-wave-guard-track-switcher))
-             (still-act?   (if (and borrowed? need-borrow? (track-switch-coordinator? sw))
-                             (eq? (%rwg-switcher-track-state sw tid 'active) 'active)
-                             borrowed?)))
-        (when (and borrowed? need-borrow? (not still-act?))
-          (floor-governor-release-wave-borrow! (:- fg memory-floor-gov) 'model tid))
-        (if (not still-act?)
+      (let-values (((cb-ok? is-probe? cb-rsn _cb-bud)
+                    (if (residency-circuit-breaker? cb)
+                      (circuit-breaker-try-enter-wave!
+                        (:- cb residency-breaker) #f #f base-vsync-us)
+                      (values #t #f 'admitted #f))))
+        (if (not cb-ok?)
           (begin
-            (telemetry-sink-record-slot! default-residency-wave-guard-telemetry-sink 3 1)
-            (on-deny 'track-hibernated-or-switching))
-          (let ((t0 (%now-us))
-                (warn? (eq? (residency-wave-budget-pressure budget) 'warn))
-                (raised? #f))
-            (when need-borrow?
-              (atomic-fxbox-fetch-add! %rwg-active-borrows-b 1 (memory-order acquire-release))
-              (telemetry-sink-record-slot! default-residency-wave-guard-telemetry-sink 0 1))
-            (when warn?
-              (telemetry-sink-record-slot! default-residency-wave-guard-telemetry-sink 6 1))
-            (let ((res
-                   (with-cleanup-fast
-                     (when need-borrow?
-                       (floor-governor-release-wave-borrow! (:- fg memory-floor-gov) 'model tid)
-                       (atomic-fxbox-fetch-add! %rwg-active-borrows-b -1 (memory-order acquire-release))
-                       (telemetry-sink-record-slot! default-residency-wave-guard-telemetry-sink 1 1))
-                     (with-exception-handler
-                       (let ((prev (current-exception-handler)))
-                         (lambda (e)
-                           (set! raised? #t)
-                           (telemetry-sink-record-slot! default-residency-wave-guard-telemetry-sink 8 1)
-                           (prev e)))
-                       wave-thunk))))
-              (let ((dt-us (fxmax 0 (fx- (%now-us) t0))))
-                (atomic-fxbox-set! %rwg-last-wave-us-b dt-us (memory-order release))
-                (when (and (not raised?)
-                           (residency-wave-budget-yield-on-exceed? budget)
-                           (fx>= dt-us (residency-wave-budget-vsync-cap-us budget)))
-                  (telemetry-sink-record-slot! default-residency-wave-guard-telemetry-sink 4 1)
-                  (thread-yield!)))
-              res)))))))
+            (telemetry-sink-record-slot! default-residency-wave-guard-telemetry-sink 2 1)
+            (telemetry-sink-record-slot! default-residency-wave-guard-telemetry-sink 10 1)
+            (when (memory-floor-gov? fg)
+              (%trigger-single-flight-reclaim! (:- fg memory-floor-gov) #t))
+            (on-deny cb-rsn))
+          (let* ((need-borrow? (and (memory-floor-gov? fg)
+                                    (eq? (residency-wave-budget-track-state budget) 'active)))
+                 (borrowed?    (if need-borrow?
+                                 (floor-governor-acquire-wave-borrow! (:- fg memory-floor-gov) 'model tid)
+                                 #t))
+                 ;; Zero-TOCTOU acquire-then-reverify fence against concurrent track switch!
+                 (sw           (residency-wave-guard-track-switcher))
+                 (still-act?   (if (and borrowed? need-borrow? (track-switch-coordinator? sw))
+                                 (eq? (%rwg-switcher-track-state sw tid 'active) 'active)
+                                 borrowed?)))
+            (when (and borrowed? need-borrow? (not still-act?))
+              (floor-governor-release-wave-borrow! (:- fg memory-floor-gov) 'model tid))
+            (if (not still-act?)
+              (begin
+                (when (residency-circuit-breaker? cb)
+                  (circuit-breaker-exit-wave! (:- cb residency-breaker) is-probe? 0 #t))
+                (telemetry-sink-record-slot! default-residency-wave-guard-telemetry-sink 3 1)
+                (on-deny 'track-hibernated-or-switching))
+              (let ((t0 (%now-us))
+                    (warn? (eq? (residency-wave-budget-pressure budget) 'warn))
+                    (raised? #f))
+                (when is-probe?
+                  (telemetry-sink-record-slot! default-residency-wave-guard-telemetry-sink 11 1))
+                (when need-borrow?
+                  (atomic-fxbox-fetch-add! %rwg-active-borrows-b 1 (memory-order acquire-release))
+                  (telemetry-sink-record-slot! default-residency-wave-guard-telemetry-sink 0 1))
+                (when warn?
+                  (telemetry-sink-record-slot! default-residency-wave-guard-telemetry-sink 6 1))
+                (let ((res
+                       (with-cleanup-fast
+                         (let ((dt-clean (fxmax 0 (fx- (%now-us) t0))))
+                           (when (residency-circuit-breaker? cb)
+                             (circuit-breaker-exit-wave!
+                               (:- cb residency-breaker) is-probe? dt-clean (not raised?)))
+                           (when need-borrow?
+                             (floor-governor-release-wave-borrow! (:- fg memory-floor-gov) 'model tid)
+                             (atomic-fxbox-fetch-add! %rwg-active-borrows-b -1 (memory-order acquire-release))
+                             (telemetry-sink-record-slot! default-residency-wave-guard-telemetry-sink 1 1)))
+                         (with-exception-handler
+                           (let ((prev (current-exception-handler)))
+                             (lambda (e)
+                               (set! raised? #t)
+                               (telemetry-sink-record-slot! default-residency-wave-guard-telemetry-sink 8 1)
+                               (prev e)))
+                           wave-thunk))))
+                  (let ((dt-us (fxmax 0 (fx- (%now-us) t0))))
+                    (atomic-fxbox-set! %rwg-last-wave-us-b dt-us (memory-order release))
+                    (when (and (not raised?)
+                               (residency-wave-budget-yield-on-exceed? budget)
+                               (fx>= dt-us (residency-wave-budget-vsync-cap-us budget)))
+                      (telemetry-sink-record-slot! default-residency-wave-guard-telemetry-sink 4 1)
+                      (thread-yield!)))
+                  res)))))))))
 
 ;; ============================================================================
 ;; 4. Guarded Real-Weight Actuator & Progressive `.kbp` Decoder Adapters
@@ -344,7 +449,7 @@
 (def (%rwg-exec-wave! (self : residency-guarded-wave-actuator)
                       sync-s32 sync-n draft-s32 draft-n mcde-ok?)
   (using (g self :- residency-guarded-wave-actuator)
-    (let* ((budget (residency-wave-guard-snapshot-budget 8 (:- draft-n :fixnum) 12000 g.fg-opt g.track))
+    (let* ((budget (residency-wave-guard-snapshot-budget #f (:- draft-n :fixnum) #f g.fg-opt g.track))
            (eff-dn (fxmin (:- draft-n :fixnum) (residency-wave-budget-max-gamma budget))))
       (residency-wave-guard-execute!
         (lambda ()
@@ -404,7 +509,7 @@
 
 (def (%rwg-upgrade-lsb! (self : residency-guarded-kbp-decoder) reqs)
   (using (g self :- residency-guarded-kbp-decoder)
-    (let ((budget (residency-wave-guard-snapshot-budget 8 8 12000 g.fg-opt g.track)))
+    (let ((budget (residency-wave-guard-snapshot-budget #f #f #f g.fg-opt g.track)))
       (if (not (residency-wave-budget-allow-plane1-lsb? budget))
         (begin
           (telemetry-sink-record-slot! default-residency-wave-guard-telemetry-sink 9 1)
@@ -441,8 +546,20 @@
 ;; ============================================================================
 
 (def (residency-wave-guard-metrics) => :list
-  (let ((b (residency-wave-guard-snapshot-budget)))
+  (let* ((b   (residency-wave-guard-snapshot-budget))
+         (cb  (residency-wave-guard-circuit-breaker))
+         (cbm (and (residency-circuit-breaker? cb)
+                   (circuit-breaker-metrics (:- cb residency-breaker)))))
     `((bound?                    . ,(if (memory-floor-gov? (residency-wave-guard-floor-governor)) #t #f))
+      (breaker-bound?            . ,(if cbm #t #f))
+      (breaker-state             . ,(if cbm (cdr (assq 'state cbm)) 'unbound))
+      (breaker-trip-reason       . ,(if cbm (cdr (assq 'trip-reason cbm)) 'none))
+      (breaker-r-trip-mib        . ,(if cbm (cdr (assq 'r-trip-mib cbm)) 0))
+      (breaker-r-recover-mib     . ,(if cbm (cdr (assq 'r-recover-mib cbm)) 0))
+      (breaker-r-warn-mib        . ,(if cbm (cdr (assq 'r-warn-mib cbm)) 0))
+      (breaker-gpu-cap-mib       . ,(if cbm (cdr (assq 'gpu-cap-mib cbm)) 0))
+      (breaker-ewma-wave-us      . ,(if cbm (cdr (assq 'ewma-wave-us cbm)) 0))
+      (breaker-total-trips       . ,(if cbm (cdr (assq 'total-trips cbm)) 0))
       (track-id                  . ,(residency-wave-guard-track-id))
       (track-state               . ,(residency-wave-budget-track-state b))
       (pressure                  . ,(residency-wave-budget-pressure b))
@@ -458,11 +575,22 @@
       (warn-throttled-waves      . ,(%rwg-slot 6))
       (zero-gpu-pressure-saves   . ,(%rwg-slot 7))
       (wave-exceptions           . ,(%rwg-slot 8))
-      (plane1-shed-under-pressure . ,(%rwg-slot 9)))))
+      (plane1-shed-under-pressure . ,(%rwg-slot 9))
+      (breaker-open-denials      . ,(%rwg-slot 10))
+      (breaker-half-open-probes  . ,(%rwg-slot 11)))))
 
 (def (residency-wave-guard-metrics-hash)
   (let ((m (residency-wave-guard-metrics)))
     (hash ("bound"                       (cdr (assq 'bound? m)))
+          ("breaker_bound"               (cdr (assq 'breaker-bound? m)))
+          ("breaker_state"               (symbol->string (cdr (assq 'breaker-state m))))
+          ("breaker_trip_reason"         (symbol->string (cdr (assq 'breaker-trip-reason m))))
+          ("breaker_r_trip_mib"          (cdr (assq 'breaker-r-trip-mib m)))
+          ("breaker_r_recover_mib"       (cdr (assq 'breaker-r-recover-mib m)))
+          ("breaker_r_warn_mib"          (cdr (assq 'breaker-r-warn-mib m)))
+          ("breaker_gpu_cap_mib"         (cdr (assq 'breaker-gpu-cap-mib m)))
+          ("breaker_ewma_wave_us"        (cdr (assq 'breaker-ewma-wave-us m)))
+          ("breaker_total_trips"         (cdr (assq 'breaker-total-trips m)))
           ("track_id"                    (symbol->string (cdr (assq 'track-id m))))
           ("track_state"                 (symbol->string (cdr (assq 'track-state m))))
           ("pressure"                    (symbol->string (cdr (assq 'pressure m))))
@@ -478,4 +606,6 @@
           ("warn_throttled_waves"        (cdr (assq 'warn-throttled-waves m)))
           ("zero_gpu_pressure_saves"     (cdr (assq 'zero-gpu-pressure-saves m)))
           ("wave_exceptions"             (cdr (assq 'wave-exceptions m)))
-          ("plane1_shed_under_pressure"  (cdr (assq 'plane1-shed-under-pressure m))))))
+          ("plane1_shed_under_pressure"  (cdr (assq 'plane1-shed-under-pressure m)))
+          ("breaker_open_denials"        (cdr (assq 'breaker-open-denials m)))
+          ("breaker_half_open_probes"    (cdr (assq 'breaker-half-open-probes m))))))

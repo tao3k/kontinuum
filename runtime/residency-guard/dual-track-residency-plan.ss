@@ -46,7 +46,7 @@
   (let* ((thr (.@ planner five-gib-threshold-mib))
          (five-pol SingleMachineFiveGigFloorPolicy.)
          (co-pol   SingleMachineCoResidencyFloorPolicy.)
-         (os-rsv-co (.call PlatformHeadroomPolicy. .compute-os-reserve-mib co-pol host-total-mib))
+         (os-rsv-co (.call co-pol .compute-os-reserve-mib co-pol host-total-mib))
          (host-cap  (fxmax 0 (fx- host-total-mib os-rsv-co))))
     (cond
       ((and (fx> requested-budget-mib 0) (fx<= requested-budget-mib thr))
@@ -107,7 +107,7 @@
     (if (fx<= host-tot 0)
       (values #f 'host-ram-probe-failed 0 0 'critical)
       (let-values (((policy eff-floor) (select-single-machine-floor-policy planner host-tot requested-budget-mib)))
-        (let* ((os-rsv   (.call PlatformHeadroomPolicy. .compute-os-reserve-mib policy host-tot))
+        (let* ((os-rsv   (.call policy .compute-os-reserve-mib policy host-tot))
                (host-cap (fx- host-tot os-rsv))
                (min-scr  (.@ policy min-working-scratch-mib)))
           (if (or (fx<= host-cap min-scr) (fx<= eff-floor min-scr))

@@ -17,9 +17,11 @@
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/runtime/concurrency/control
+        :tao3k/kontinuum/runtime/emmu-kv/host-os-probe
         :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
         :tao3k/kontinuum/runtime/residency-guard/dual-track-residency-plan
         :tao3k/kontinuum/runtime/residency-guard/single-active-track-switcher
+        :tao3k/kontinuum/runtime/residency-guard/adaptive-circuit-breaker
         :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/epistemic-plane/serving-regime-mop
         :tao3k/kontinuum/server/epistemic-plane/mcone-hole-mop
@@ -346,6 +348,30 @@
           (memory-governor-attach-floor-governor! fg)
           (let* ((ncpu  (fxmax 2 (##current-vm-processor-count)))
                  (use-after-hib-b (make-atomic-fxbox 0))
+                 (done-workers-b  (make-atomic-fxbox 0))
+                 (chaos-started-b (make-atomic-fxbox 0))
+                 ;; Start chaos oscillator first and keep oscillating while workers run
+                 (chaos-thread
+                  (spawn
+                    (lambda ()
+                      (floor-governor-update-live-telemetry! fg 2048 'critical)
+                      (atomic-fxbox-set! chaos-started-b 1 (memory-order release))
+                      (let loop ((k 0))
+                        (when (or (fx< k 120)
+                                  (fx< (atomic-fxbox-ref done-workers-b (memory-order acquire)) ncpu))
+                          (case (fxmodulo k 4)
+                            ((0) (floor-governor-update-live-telemetry! fg 22000 'nominal))
+                            ((1) (floor-governor-update-live-telemetry! fg 12000 'warn))
+                            ((2) (floor-governor-update-live-telemetry! fg 2048  'critical))
+                            (else (floor-governor-update-live-telemetry! fg 22000 'nominal)))
+                          (thread-yield!)
+                          (when (fx< k 4000)
+                            (loop (fx+ k 1))))))))
+                 (_wait
+                  (let spin ()
+                    (when (fx= (atomic-fxbox-ref chaos-started-b (memory-order acquire)) 0)
+                      (thread-yield!)
+                      (spin))))
                  (gpu-workers
                   (let lp ((i 0) (acc '()))
                     (if (fx>= i ncpu) acc
@@ -369,20 +395,9 @@
                                               'ok)
                                             (lambda (_r) 'denied)
                                             fg 'primary-gen)))
-                                      (loop (fx+ k 1))))))
-                              acc))))))
-                 (chaos-thread
-                  (spawn
-                    (lambda ()
-                      (let loop ((k 0))
-                        (when (fx< k 120)
-                          (case (fxmodulo k 4)
-                            ((0) (floor-governor-update-live-telemetry! fg 22000 'nominal))
-                            ((1) (floor-governor-update-live-telemetry! fg 12000 'warn))
-                            ((2) (floor-governor-update-live-telemetry! fg 2048  'critical))
-                            (else (floor-governor-update-live-telemetry! fg 22000 'nominal)))
-                          (thread-yield!)
-                          (loop (fx+ k 1))))))))
+                                      (loop (fx+ k 1))))
+                                  (atomic-fxbox-fetch-add! done-workers-b 1 (memory-order release))))
+                              acc)))))))
             (for-each thread-join! gpu-workers)
             (thread-join! chaos-thread)
             ;; Restore nominal & verify ZERO use-after-hibernate and EXACT borrow conservation!
@@ -394,4 +409,133 @@
               (check (cdr (assq 'borrows-acquired m)) => (cdr (assq 'borrows-released m)))
               (check (fx> (cdr (assq 'borrows-acquired m)) 0) => #t)
               (check (fx> (cdr (assq 'denials-pressure m)) 0) => #t)
-              (check (hash-get (floor-governor-snapshot fg) "conserved") => #t))))))))
+              (check (hash-get (floor-governor-snapshot fg) "conserved") => #t))))))
+
+    (test-case "5. Scientific concave sublinear residency sizing across 8 GiB -> 192 GiB hosts & live OS probe"
+      ;; Heterogeneous machine scaling: zero hardcoded 8 GiB crash, strictly monotonic, strict hysteresis!
+      (let ((prev-ros 0))
+        (for-each
+          (lambda (h-mib)
+            (let ((ros  (adaptive-os-reserve-mib h-mib #t))
+                  (gcap (adaptive-gpu-working-set-cap-mib h-mib #t 0))
+                  (ceil (adaptive-safe-model-ceiling-mib h-mib #t 0)))
+              (let-values (((rt rr rw) (adaptive-watermarks-mib h-mib #t)))
+                ;; Positive usable capacity even on 8 GiB Air (legacy 8192 MiB floor crashed with 0 MiB!)
+                (check (fx> (fx- h-mib ros) (fxquotient (fx* 55 h-mib) 100)) => #t)
+                (check (fx>= ros prev-ros) => #t)
+                (check (fx<= (fx+ ceil ros) h-mib) => #t)
+                (check (fx> gcap 0) => #t)
+                ;; Strict non-oscillating hysteresis deadband: r_trip + 256 <= r_recover <= r_warn < H
+                (check (fx<= (fx+ rt 256) rr) => #t)
+                (check (fx<= rr rw) => #t)
+                (check (fx< rw h-mib) => #t)
+                (set! prev-ros ros))))
+          '(8192 16384 24576 32768 65536 131072 196608)))
+      ;; AdaptiveHardwareResidencyPolicy. constructs feasible MemoryFloorGovernor on 8 GiB, 32 GiB & 128 GiB!
+      (for-each
+        (lambda (h-mib)
+          (let ((g (make-memory-floor-governor h-mib AdaptiveHardwareResidencyPolicy.
+                                               live-avail-mib: (fxquotient (fx* h-mib 7) 10))))
+            (check (memory-floor-governor? g) => #t)
+            (check (fx> (memory-floor-gov-effective-floor-mib g) 2048) => #t)
+            (floor-governor-close! g)))
+        '(8192 32768 131072))
+      ;; Hardware-derived wave caps adapt to display Hz & EWMA latency (zero hardcoded 8/8/12000!)
+      (let-values (((h60 g60 v60) (adaptive-derive-hardware-wave-caps 32768 8 60 4000 #t))
+                   ((h120 g120 v120) (adaptive-derive-hardware-wave-caps 32768 8 120 4000 #t))
+                   ((hs gs vs) (adaptive-derive-hardware-wave-caps 131072 16 0 4000 #f)))
+        (check (fx> v60 v120) => #t)
+        (check (fx> vs v60) => #t)
+        (check (fx>= hs h60) => #t)
+        (check (fx> g60 0) => #t))
+      ;; Live real host probe returns valid Mach VM / Linux physical telemetry
+      (let ((ht (host-os-detailed-memory-telemetry)))
+        (check (host-memory-telemetry? ht) => #t)
+        (check (fx> (host-memory-telemetry-total-ram-mib ht) 0) => #t)
+        (check (fx<= (host-memory-telemetry-zero-swap-avail-mib ht)
+                     (host-memory-telemetry-total-ram-mib ht)) => #t)
+        (check (fx> (host-memory-telemetry-gpu-working-set-cap-mib ht) 0) => #t)))
+
+    (test-case "6. Multi-level 4-state circuit breaker: swap/latency/fault trips, hysteresis, and NCPU half-open single-probe CAS"
+      (let* ((cb      (make-residency-circuit-breaker
+                        32768 unified?: #t pcores: 8 display-hz: 60
+                        init-avail-mib: 16000 base-cooldown-ms: 100 max-cooldown-ms: 1600
+                        probe-ok-target: 2 fault-trip-limit: 2 slow-trip-limit: 3))
+             (evicts  (make-atomic-fxbox 0)))
+        (let-values (((rt rr rw _gcap) (circuit-breaker-watermarks cb)))
+          (circuit-breaker-register-evict-hook!
+            cb 'test-prefix-evict
+            (lambda () (atomic-fxbox-fetch-add! evicts 1 (memory-order release))))
+          ;; 6a. CLOSED -> DEGRADED proportional AIMD scaling between r_trip and r_warn
+          (let ((mid (fxquotient (fx+ rt rw) 2)))
+            (check (circuit-breaker-ingest-telemetry! cb mid 0 0 0 #f 1000000) => 'degraded)
+            (let ((bd (circuit-breaker-snapshot-budget cb #f #f #f 1000000)))
+              (check (adaptive-breaker-budget-state bd) => 'degraded)
+              (check (adaptive-breaker-budget-admit-gpu-wave? bd) => #t)
+              (check (adaptive-breaker-budget-allow-lane-b? bd) => #f)
+              (check (fx< (adaptive-breaker-budget-headroom-scale-pct bd) 100) => #t)))
+          ;; 6b. Swapout velocity spike trips OPEN even when avail > r_warn, firing evict hook!
+          (check (circuit-breaker-ingest-telemetry! cb (fx+ rw 2000) 128 0 0 #f 2000000) => 'open)
+          (check (atomic-fxbox-ref evicts (memory-order acquire)) => 1)
+          (let-values (((ok? _p rsn _b) (circuit-breaker-try-enter-wave! cb #f #f #f 2050000)))
+            (check ok? => #f)
+            (check rsn => 'circuit-breaker-open))
+          ;; 6c. Hysteresis blocks recovery when avail is inside [r_trip, r_recover) even after cooldown!
+          (circuit-breaker-ingest-telemetry! cb (fx- rr 100) 0 0 0 #f 2200000)
+          (let-values (((ok? _p _rsn _b) (circuit-breaker-try-enter-wave! cb #f #f #f 2500000)))
+            (check ok? => #f)
+            (check (circuit-breaker-state cb) => 'open))
+          ;; 6d. NCPU concurrent thundering-herd race in HALF_OPEN admits EXACTLY 1 probe wave!
+          (circuit-breaker-ingest-telemetry! cb (fx+ rw 3000) 0 0 0 #f 2600000)
+          (let* ((ncpu     (fxmax 2 (##current-vm-processor-count)))
+                 (admitted (make-atomic-fxbox 0))
+                 (denied   (make-atomic-fxbox 0))
+                 (probe-ok (make-atomic-fxbox 0))
+                 (threads
+                  (let lp ((i 0) (acc '()))
+                    (if (fx>= i ncpu) acc
+                      (lp (fx+ i 1)
+                          (cons
+                            (spawn
+                              (lambda ()
+                                (let-values (((ok? is-p? _r bud)
+                                              (circuit-breaker-try-enter-wave! cb #f #f #f 2700000)))
+                                  (if ok?
+                                    (begin
+                                      (atomic-fxbox-fetch-add! admitted 1 (memory-order acquire-release))
+                                      (when (and is-p?
+                                                 (fx<= (adaptive-breaker-budget-max-holes bud) 1)
+                                                 (fx<= (adaptive-breaker-budget-max-gamma bud) 1))
+                                        (atomic-fxbox-fetch-add! probe-ok 1 (memory-order relaxed))))
+                                    (atomic-fxbox-fetch-add! denied 1 (memory-order acquire-release))))))
+                            acc))))))
+            (for-each thread-join! threads)
+            ;; Strict single-probe guarantee under NCPU thundering herd!
+            (check (atomic-fxbox-ref admitted (memory-order acquire)) => 1)
+            (check (atomic-fxbox-ref probe-ok (memory-order acquire)) => 1)
+            (check (atomic-fxbox-ref denied (memory-order acquire)) => (fx- ncpu 1)))
+          ;; 6e. Complete 1st probe clean -> stays HALF_OPEN; 2nd clean probe -> CLOSED!
+          (check (circuit-breaker-exit-wave! cb #t 3500 #t 2710000) => 'half-open)
+          (let-values (((ok2? is-p2? _r2 _b2) (circuit-breaker-try-enter-wave! cb #f #f #f 2720000)))
+            (check ok2? => #t)
+            (check is-p2? => #t))
+          (check (circuit-breaker-exit-wave! cb #t 3200 #t 2730000) => 'closed)
+          ;; 6f. Consecutive wave faults trip OPEN; failed half-open probe re-trips with backoff!
+          (check (circuit-breaker-exit-wave! cb #f 2000 #f 3000000) => 'closed)
+          (check (circuit-breaker-exit-wave! cb #f 2000 #f 3010000) => 'open)
+          (let-values (((ok3? is-p3? _r3 _b3) (circuit-breaker-try-enter-wave! cb #f #f #f 3200000)))
+            (check ok3? => #t)
+            (check is-p3? => #t))
+          (check (circuit-breaker-exit-wave! cb #t 90000 #f 3250000) => 'open)
+          ;; 6g. Self-calibrated latency-anomaly SLO trip (> max(250ms, 4x baseline) x slow-trip-limit)
+          (circuit-breaker-reset! cb 22000)
+          (check (circuit-breaker-exit-wave! cb #f 60000 #t 3300000) => 'closed)
+          (check (circuit-breaker-exit-wave! cb #f 300000 #t 3310000) => 'closed)
+          (check (circuit-breaker-exit-wave! cb #f 300000 #t 3320000) => 'closed)
+          (check (circuit-breaker-exit-wave! cb #f 300000 #t 3330000) => 'open)
+          (let ((cm (circuit-breaker-metrics cb)))
+            (check (cdr (assq 'trip-reason cm)) => 'latency-slo)
+            (check (cdr (assq 'baseline-wave-us cm)) => 60000)
+            (check (cdr (assq 'probe-in-flight cm)) => 0)
+            (check (fx>= (cdr (assq 'total-trips cm)) 4) => #t)
+            (check (fx>= (cdr (assq 'total-recoveries cm)) 1) => #t)))))))

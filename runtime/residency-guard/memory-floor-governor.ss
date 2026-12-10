@@ -122,7 +122,7 @@
   => memory-floor-gov
   (unless (and (fx> total-ram-mib 0) (element? PlatformHeadroomPolicyContract policy))
     (error "make-memory-floor-governor: invalid RAM or policy" total-ram-mib policy))
-  (let* ((os-rsv    (.call PlatformHeadroomPolicy. .compute-os-reserve-mib policy total-ram-mib))
+  (let* ((os-rsv    (.call policy .compute-os-reserve-mib policy total-ram-mib))
          (host-cap  (fx- total-ram-mib os-rsv))
          (cfg-floor (or floor-override (.@ policy memory-floor-mib)))
          (eff-floor (fxmin host-cap cfg-floor))
@@ -132,7 +132,7 @@
          (aux-cap   (fxmin (.@ policy default-aux-cap-mib) eff-floor))
          (floor-rsv (fx- total-ram-mib eff-floor)))
     (unless (and (fx> host-cap 0)
-                 (>= (* os-rsv 100) (* total-ram-mib 25))
+                 (.call policy .reserve-feasible? policy total-ram-mib os-rsv)
                  (fx> eff-floor min-scr)
                  (fx> max-pin 0)
                  (= (.@ policy max-active-primaries) 1))

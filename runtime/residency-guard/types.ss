@@ -38,6 +38,8 @@
                memory-floor-policy: [PlatformHeadroomPolicyRecord]
                five-gib-floor: [PlatformHeadroomPolicyRecord]
                co-residency-floor: [PlatformHeadroomPolicyRecord]
+               adaptive-hardware: [PlatformHeadroomPolicyRecord]
+               adaptive-server: [PlatformHeadroomPolicyRecord]
                tdp-envelope: [Object]
                desktop-tdp-efficiency: [Object]
                guard: [Object]
@@ -80,6 +82,14 @@
                track-switcher-activate!: [(.cc Function. inputs: [StructRecordType Symbol] outputs: [Object])]
                track-switcher-hibernate-active!: [(.cc Function. inputs: [StructRecordType] outputs: [Object])]
                track-switcher-telemetry: [(.cc Function. inputs: [StructRecordType] outputs: [Object])]
+               adaptive-os-reserve-mib: [(.cc Function. inputs: [Integer] optional: [Bool] outputs: [Integer])]
+               adaptive-gpu-working-set-cap-mib: [(.cc Function. inputs: [Integer] optional: [Bool Integer] outputs: [Integer])]
+               adaptive-watermarks-mib: [(.cc Function. inputs: [Integer] optional: [Bool] outputs: [Object])]
+               make-residency-circuit-breaker: [(.cc Function. inputs: [Integer] outputs: [StructRecordType])]
+               make-host-probed-residency-circuit-breaker: [(.cc Function. inputs: [] optional: [Integer] outputs: [StructRecordType])]
+               circuit-breaker-state: [(.cc Function. inputs: [StructRecordType] outputs: [Symbol])]
+               circuit-breaker-snapshot-budget: [(.cc Function. inputs: [StructRecordType] outputs: [StructRecordType])]
+               circuit-breaker-metrics: [(.cc Function. inputs: [StructRecordType] outputs: [Object])]
                prototypes: [ResidencyGuardPrototypesType]
                contracts: [ResidencyGuardContractsType])
        identity: 'kontinuum.residency-guard.exports

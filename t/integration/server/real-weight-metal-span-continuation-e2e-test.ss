@@ -23,6 +23,7 @@
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
         :tao3k/kontinuum/runtime/residency-guard/single-active-track-switcher
+        :tao3k/kontinuum/runtime/residency-guard/adaptive-circuit-breaker
         :tao3k/kontinuum/server/epistemic-plane/serving-regime-mop
         :tao3k/kontinuum/server/epistemic-plane/mcone-hole-mop
         :tao3k/kontinuum/server/continuation-plane/serving-effects
@@ -138,8 +139,12 @@
       (let-values (((gguf-path tok-path) (%discover-openjev-paths)))
         (if (or (not gguf-path) (not (= (c-kont-backend-available "metal") 1)))
           (displayln "SKIP_REAL_METAL_SPAN_E2E_NO_MODEL_OR_METAL")
-          (let* ((fg     (make-memory-floor-governor 32768 SingleMachineFiveGigFloorPolicy.
+          (let* ((fg     (make-memory-floor-governor 32768 AdaptiveHardwareResidencyPolicy.
                                                      live-avail-mib: 22000))
+                 (cb     (make-residency-circuit-breaker
+                           32768 unified?: #t pcores: 8 display-hz: 60
+                           init-avail-mib: 22000 base-cooldown-ms: 50 max-cooldown-ms: 400
+                           probe-ok-target: 1))
                  (sw     (make-single-active-track-switcher fg))
                  (pspec  (make-floor-model-spec 'primary-gen 'primary 1800 400 128 2400))
                  (sp-sup (start-span-kernel-supervisor!))
@@ -156,6 +161,7 @@
                 (check (floor-admission-verdict-admitted? (floor-governor-admit-model! fg pspec)) => #t)
                 (track-switcher-register-track! sw 'primary-gen 'primary (lambda () #t) (lambda () #t) #f #t)
                 (residency-wave-guard-attach-floor-governor! fg 'primary-gen sw)
+                (residency-wave-guard-attach-circuit-breaker! cb)
 
                 (set! mh (open-metal-graph-span-handle! gguf-path 1024 tok-path fg 'primary-gen #t))
                 (check (metal-graph-span-handle? mh) => #t)
@@ -252,7 +258,7 @@
                         (when (fx< k 3)
                           (observe-epistemic-l2-completion! pb code-prompt "" 0.0 1 #f span-txt #f)
                           (lp-dist (fx+ k 1))))
-                      ;; 4a. `'warn` (`11000 MiB`, above 10159 MiB OS reserve): throttles gamma <= 2, still 0-ULP exact!
+                      ;; 4a. `'warn` (`11000 MiB`, above adaptive OS reserve): throttles gamma <= 2, still 0-ULP exact!
                       (floor-governor-update-live-telemetry! fg 11000 'warn)
                       (check (metal-graph-span-begin-turn! mh code-prompt #f) => #t)
                       (let ((warn-rcpt
@@ -273,8 +279,14 @@
                                      2300000000 0 36 0 10.0 2.0 0.5))))))
                         (check (span-turn-receipt-output-text warn-rcpt) => base-txt)
                         (check (> (%alist-ref (residency-wave-guard-metrics) 'warn-throttled-waves 0) 0) => #t))
-                      ;; 4b. `'critical` (`4000 MiB`): Metal begin-turn FAILS CLOSED, Tier 0 RESCUES!
-                      (floor-governor-update-live-telemetry! fg 4000)
+                      ;; 4b. Circuit-Breaker Swapout-Velocity Trip (`OPEN`): auto-evicts GPU KV/GDN prefix anchor,
+                      ;; blocks Metal fail-closed, AND Tier-0 zero-GPU rescues cleanly!
+                      (floor-governor-update-live-telemetry! fg 22000 'nominal)
+                      (check (metal-graph-span-begin-turn! mh code-prompt #f) => #t)
+                      (check (%alist-ref (metal-graph-span-prefix-cache-stats mh) 'cached? #f) => #t)
+                      (check (circuit-breaker-ingest-telemetry! cb 18000 128 0 0 #f) => 'open)
+                      (check (%alist-ref (metal-graph-span-prefix-cache-stats mh) 'cached? #t) => #f)
+                      (check (>= (%alist-ref (metal-graph-span-prefix-cache-stats mh) 'evictions 0) 1) => #t)
                       (check (metal-graph-span-begin-turn! mh code-prompt #f) => #f)
                       (let ((rescued-json #f))
                         (let ((ok0? (serve-openai-zero-gpu-under-pressure-core!
@@ -289,17 +301,22 @@
                           (check ok0? => #t)
                           (check (hash-table? rescued-json) => #t)
                           (check (> (%alist-ref (residency-wave-guard-metrics) 'zero-gpu-pressure-saves 0) 0) => #t)))
+                      ;; Recover circuit breaker cleanly before hibernation check
+                      (circuit-breaker-reset! cb 22000)
                       ;; 4c. Hibernated `'primary-gen` track -> FAILS CLOSED!
                       (floor-governor-update-live-telemetry! fg 22000)
                       (let-values (((_h-ok _h-r) (track-switcher-hibernate-active! sw)))
                         (check (metal-graph-span-begin-turn! mh code-prompt #f) => #f))
                       (track-switcher-activate! sw 'primary-gen)
 
-                      ;; ── Test 5: Real Metal Multi-Turn Effective Chat/Coding TQS (Mixed Tier 0 + Tier 3) ──
+                      ;; ── Test 5: Real Metal Zero-Reset GPU KV+GDN Prefix Reuse & Multi-Turn Effective TQS ──
+                      ;; Warm the GPU KV+GDN prefix anchor once before timing warm multi-turn reuse!
+                      (check (metal-graph-span-begin-turn! mh code-prompt #f) => #t)
                       (let* ((t-mix0 (%now-ms))
                              (mix-toks 0)
-                             (mix-waves 0))
-                        ;; 2 warm Tier-3 real-Metal coding-edit turns + 6 distilled Tier-0 follow-ups
+                             (mix-waves 0)
+                             (hits-before (%alist-ref (metal-graph-span-prefix-cache-stats mh) 'hits 0)))
+                        ;; 2 warm Tier-3 real-Metal coding-edit turns (zero-reset KV/GDN prefix reuse!) + 6 Tier-0
                         (let ((t3-warm-ms 0.0)
                               (t3-warm-toks 0)
                               (t3-warm-waves 0))
@@ -324,16 +341,24 @@
                                               #f #f #f (metal-graph-span-eos-ids mh) '()
                                               2300000000 0 36 0 10.0 2.0 0.5)))))
                                    (dtw (- (%now-ms) tw0)))
+                              ;; Verify zero-reset GPU prefix reuse preserves 100% 0-ULP EXACT output!
+                              (check (span-turn-receipt-output-text r) => base-txt)
                               (set! t3-warm-ms (+ t3-warm-ms dtw))
                               (set! t3-warm-toks (fx+ t3-warm-toks (span-turn-receipt-total-tokens r)))
                               (set! t3-warm-waves (fx+ t3-warm-waves (span-turn-receipt-gpu-waves r)))
                               (set! mix-toks (fx+ mix-toks (span-turn-receipt-total-tokens r)))
                               (set! mix-waves (fx+ mix-waves (span-turn-receipt-gpu-waves r))))
                             (lp-t3 (fx+ k 1))))
-                        (displayln "REAL_METAL_TIER3_WARM_DECODE_OK"
-                                   " tokens=" t3-warm-toks " waves=" t3-warm-waves
-                                   " decode_ms=" (inexact->exact (round t3-warm-ms))
-                                   " warm_tier3_tok_s=" (inexact->exact (round (if (> t3-warm-ms 0.0) (/ (* t3-warm-toks 1000.0) t3-warm-ms) 0.0)))))
+                        (let* ((pstats (metal-graph-span-prefix-cache-stats mh))
+                               (hits-delta (fx- (%alist-ref pstats 'hits 0) hits-before))
+                               (toks-saved (%alist-ref pstats 'tokens-saved 0)))
+                          (check (fx>= hits-delta 2) => #t)
+                          (check (fx> toks-saved 0) => #t)
+                          (displayln "REAL_METAL_PREFIX_REUSE_AND_WARM_DECODE_OK"
+                                     " prefix_hits=" hits-delta " prefix_tokens_saved=" toks-saved
+                                     " tokens=" t3-warm-toks " waves=" t3-warm-waves
+                                     " decode_ms=" (inexact->exact (round t3-warm-ms))
+                                     " warm_tier3_tok_s=" (inexact->exact (round (if (> t3-warm-ms 0.0) (/ (* t3-warm-toks 1000.0) t3-warm-ms) 0.0))))))
                         (let lp-t0 ((k 0))
                           (when (fx< k 6)
                             (let-values (((hit? _st _pl _meta)
@@ -358,6 +383,7 @@
                                      " effective_tqs_tok_s=" (inexact->exact (round eff-tqs))
                                      " amplification_x=" (/ (exact->inexact mix-toks) (exact->inexact (fxmax 1 mix-waves))))))))))
               (begin
+                (residency-wave-guard-attach-circuit-breaker! #f)
                 (residency-wave-guard-attach-floor-governor! #f)
                 (when mh (close-metal-graph-span-handle! mh))
                 (stop-span-kernel-supervisor! sp-sup)
