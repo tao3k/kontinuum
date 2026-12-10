@@ -10,10 +10,10 @@
 ;;;   so Gambit's copying GC heap never bloats (+0 MiB movable heap, ~15–22 MiB per
 ;;;   model reclaimed cleanly on close). ZERO C tokenizer FFI!
 
-(import (only-in :clan/poo/object .def .o .@)
-        :std/sync/mutex-guard
+(import (only-in :clan/poo/object .def .o .@ .ref)
         :tao3k/kontinuum/std/ops/byte-codec-ops
-        :tao3k/kontinuum/std/ops/binary-cursor-ops)
+        :tao3k/kontinuum/std/ops/binary-cursor-ops
+        :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor)
 
 (export
   GgufBpeTokenizer.
@@ -37,6 +37,7 @@
   role:        'pure-scheme-bpe-tokenizer
   source-path: ""
   tok-box:     #f
+  closed-gate: #f
   vocab-size:  0
   eos-id:      -1)
 
@@ -341,66 +342,36 @@
 ;;; 5. Ref-Counted Shared Cache & Public API (Reclaims Still-Objects on Close!)
 ;;; ============================================================================
 
-(def *gguf-bpe-cache-mutex* (make-mutex 'gguf-bpe-cache))
-(def *gguf-bpe-cache*       (make-hash-table)) ;; path -> (box (cons refcnt tbl))
-(def *gguf-bpe-cache-hits*  0)
-(def *gguf-bpe-cache-loads* 0)
+(def *gguf-bpe-cache* (create-mesh-refcount-cache 'gguf-bpe-cache))
 
 (def (acquire-gguf-bpe-tables p-path)
-  (let ((hit (with-owned-mutex-wait *gguf-bpe-cache-mutex*
-               (let ((cell (hash-get *gguf-bpe-cache* p-path)))
-                 (if cell
-                   (let ((p (unbox cell)))
-                     (set-box! cell (cons (+ (car p) 1) (cdr p)))
-                     (set! *gguf-bpe-cache-hits* (+ *gguf-bpe-cache-hits* 1))
-                     (cdr p))
-                   #f)))))
-    (or hit
-        (let ((loaded (load-gguf-bpe-tables p-path)))
-          (##gc)
-          (with-owned-mutex-wait *gguf-bpe-cache-mutex*
-            (let ((existing (hash-get *gguf-bpe-cache* p-path)))
-              (if existing
-                (let ((p (unbox existing)))
-                  (set-box! existing (cons (+ (car p) 1) (cdr p)))
-                  (set! *gguf-bpe-cache-hits* (+ *gguf-bpe-cache-hits* 1))
-                  (cdr p))
-                (begin
-                  (hash-put! *gguf-bpe-cache* p-path (box (cons 1 loaded)))
-                  (set! *gguf-bpe-cache-loads* (+ *gguf-bpe-cache-loads* 1))
-                  loaded))))))))
+  (mesh-refcount-cache-acquire!
+    *gguf-bpe-cache*
+    p-path
+    (lambda () (load-gguf-bpe-tables p-path))
+    after-load-fn: (lambda () (##gc))))
 
 (def (release-gguf-bpe-tables! p-path)
-  (let ((evicted?
-         (with-owned-mutex-wait *gguf-bpe-cache-mutex*
-           (let ((cell (hash-get *gguf-bpe-cache* p-path)))
-             (if cell
-               (let* ((p (unbox cell))
-                      (rc (- (car p) 1)))
-                 (if (<= rc 0)
-                   (begin
-                     (set-box! cell (cons 0 #f))
-                     (hash-remove! *gguf-bpe-cache* p-path)
-                     #t)
-                   (begin
-                     (set-box! cell (cons rc (cdr p)))
-                     #f)))
-               #f)))))
-    (when evicted? (##gc))))
+  (mesh-refcount-cache-release!
+    *gguf-bpe-cache*
+    p-path
+    on-evict-fn: (lambda () (##gc)))
+  (void))
 
 (def (gguf-tok-cache-stats)
-  (with-owned-mutex-wait *gguf-bpe-cache-mutex*
-    `((entries . ,(hash-length *gguf-bpe-cache*))
-      (loads   . ,*gguf-bpe-cache-loads*)
-      (hits    . ,*gguf-bpe-cache-hits*))))
+  (mesh-refcount-cache-stats *gguf-bpe-cache*))
 
 (def (open-gguf-bpe-tokenizer p-path)
-  (let ((tbl (acquire-gguf-bpe-tables p-path)))
-    (.o (:: @ GgufBpeTokenizer.)
-      source-path: p-path
-      tok-box:     (box tbl)
-      vocab-size:  (vector-ref tbl 0)
-      eos-id:      (vector-ref tbl 1))))
+  (let* ((tbl (acquire-gguf-bpe-tables p-path))
+         (tok (.o (:: @ GgufBpeTokenizer.)
+                source-path: p-path
+                tok-box:     (box tbl)
+                closed-gate: (create-mesh-oneshot-gate)
+                vocab-size:  (vector-ref tbl 0)
+                eos-id:      (vector-ref tbl 1))))
+    (for-each (lambda (s) (.ref tok s))
+              '(source-path tok-box closed-gate vocab-size eos-id))
+    tok))
 
 (def (gguf-tok-vocab-size tok) (.@ tok vocab-size))
 (def (gguf-tok-eos-id tok) (.@ tok eos-id))
@@ -427,7 +398,9 @@
           (decode-byte-level-string (utf8->string (vector-ref tbl 2) off (fx+ off tl))))))))
 
 (def (gguf-tok-close! tok)
-  (let ((tbl (unbox (.@ tok tok-box))))
-    (when tbl
+  (let ((gate (.@ tok closed-gate)))
+    (when (if (mesh-oneshot-gate? gate)
+            (mesh-oneshot-gate-try-close! gate)
+            (and (unbox (.@ tok tok-box)) #t))
       (set-box! (.@ tok tok-box) #f)
       (release-gguf-bpe-tables! (.@ tok source-path)))))

@@ -15,9 +15,9 @@
 (export ControlPlaneProtocolBase.)
 
 (import (only-in :clan/poo/object .def .o .@ .ref .+ .call)
-        :std/sync/mutex-guard
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
-        :tao3k/kontinuum/profiles/inference/json-proto-codec)
+        :tao3k/kontinuum/profiles/inference/json-proto-codec
+        :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor)
 
 (.def (ControlPlaneProtocolBase. self)
   cache-engine: 'emmu-cache
@@ -58,9 +58,9 @@
   decode-req: (lambda (req-contract body (src "http-request"))
                 (json-proto-decode req-contract body source: src))
 
-  ;; Router mutex guard shared by all control-plane modules.
+  ;; Router owned-mutex guard shared by all control-plane modules.
   with-lock: (lambda (r thunk)
-               (with-owned-mutex-wait (.@ r mtx) (thunk)))
+               (mesh-with-owned-lock (.@ r mtx) thunk))
 
   ;; Standard HTTP status-line helper.
   status-line: (lambda (code)

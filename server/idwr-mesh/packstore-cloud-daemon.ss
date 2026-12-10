@@ -23,8 +23,8 @@
         packstore-cloud-daemon-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@)
-        :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
+        :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
         :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-cache
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle)
@@ -174,8 +174,8 @@
       (if (not dom)
         (cons "403 Forbidden"
               (list->hash-table '(("ok" . #f) ("error" . "invalid_or_missing_tenant_domain"))))
-        (let* ((res (with-owned-mutex-wait (.@ gw gpu-mutex)
-                      (cloud-daemon-retract-lazy! gw sid dom)))
+        (let* ((res (mesh-with-owned-lock (.@ gw gpu-mutex)
+                      (lambda () (cloud-daemon-retract-lazy! gw sid dom))))
                (st  (cdr (assoc 'status res))))
           (if (cdr (assoc 'ok res))
             (cons "200 OK"
@@ -196,8 +196,8 @@
     (let* ((obj (http-json-parse body))
            (def-t (unbox (.@ (.@ gw lifecycle) auto-compact-thresh-box)))
            (th  (http-json-extract-int obj "threshold" (if (> def-t 0) def-t 1)))
-           (res (with-owned-mutex-wait (.@ gw gpu-mutex)
-                  (cloud-daemon-maybe-auto-compact! gw th))))
+           (res (mesh-with-owned-lock (.@ gw gpu-mutex)
+                  (lambda () (cloud-daemon-maybe-auto-compact! gw th)))))
       (cons (if (cdr (assoc 'ok res)) "200 OK" "500 Internal Server Error")
             (list->hash-table
               `(("ok"               . ,(cdr (assoc 'ok res)))

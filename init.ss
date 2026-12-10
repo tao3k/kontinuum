@@ -97,7 +97,8 @@
     (emmu-kv
       +kv-planner
       +strata-residency
-      +fabric-session)
+      +fabric-session
+      +mesh-serving-sync-governor)
     (recurrent-state)
     (inference-engine
       +execution-policy)

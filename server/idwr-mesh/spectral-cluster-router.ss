@@ -40,8 +40,8 @@
         spectral-cluster-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@)
-        :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
+        :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
         :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
         :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront
@@ -312,9 +312,10 @@
 
 (def (spectral-cluster-bidirectional-transfer! gw dom-a-prompt dom-b-prompt dom-c-prompt
                                                session-prefix tenant-dom)
-  (with-owned-mutex-wait (.@ gw gpu-mutex)
-    (let* ((dom   (if (> tenant-dom 0) tenant-dom 1001))
-                      (ec    (.@ gw emmu-cache))
+  (mesh-with-owned-lock (.@ gw gpu-mutex)
+    (lambda ()
+      (let* ((dom   (if (> tenant-dom 0) tenant-dom 1001))
+             (ec    (.@ gw emmu-cache))
                       (cr    (.@ gw cluster-router))
                       (qslot (.@ gw qwen-slot))
                       (gslot (.@ gw gemma-slot)))
@@ -451,7 +452,7 @@
                            (resident-mb                 . ,(%alist-ref mem 'resident-mb))
                            (mtl-alloc-mb                . ,(%alist-ref mem 'mtl-alloc-mb))
                            (darwin-headroom-mb          . ,(%alist-ref mem 'darwin-headroom-mb))
-                           (nan-inf                     . ,nan-tot)))))))))
+                           (nan-inf                     . ,nan-tot))))))))))
 
 (def (spectral-cluster-telemetry-alist cr)
   (let ((st (.@ cr stats)))

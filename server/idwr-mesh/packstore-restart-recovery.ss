@@ -27,9 +27,9 @@
         packstore-restart-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@)
-        :std/sync/mutex-guard
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode-safe hex-decode-safe)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
+        :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
         :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-cache
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/ascent-cluster-governance
@@ -347,8 +347,8 @@
                 (list->hash-table
                   '(("ok"    . #f)
                     ("error" . "manifest_path_traversal_rejected")))))
-        (let ((res (with-owned-mutex-wait (.@ gw gpu-mutex)
-                     (packstore-checkpoint-paged-bank! gw manifest-path: mp))))
+        (let ((res (mesh-with-owned-lock (.@ gw gpu-mutex)
+                     (lambda () (packstore-checkpoint-paged-bank! gw manifest-path: mp)))))
           (cons "200 OK"
                 (http-json-encode
                   (list->hash-table
@@ -378,8 +378,8 @@
                   '(("ok"                  . #f)
                     ("error"               . "manifest_path_traversal_rejected")
                     ("rehydrated_clusters" . 0)))))
-        (let ((res (with-owned-mutex-wait (.@ gw gpu-mutex)
-                     (packstore-rehydrate-paged-bank! gw manifest-path: mp allow-fallback?: af?))))
+        (let ((res (mesh-with-owned-lock (.@ gw gpu-mutex)
+                     (lambda () (packstore-rehydrate-paged-bank! gw manifest-path: mp allow-fallback?: af?)))))
           (if (%alist-ref res 'ok)
             (cons "200 OK"
                   (http-json-encode

@@ -27,8 +27,8 @@
 
 (import (only-in :clan/poo/object .def .o .@)
         :std/encoding/json
-        :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
+        :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle)
 
@@ -112,13 +112,13 @@
 
 (def (audit-trail-configure! gw path max-bytes: (p-max-bytes 0))
   (let* ((lc   (.@ gw lifecycle))
-         (mtx  (.@ lc mtx))
          (p    (if (and (string? path) (> (string-length path) 0)) path #f))
          (maxb (if (and (integer? p-max-bytes) (> p-max-bytes 0)) p-max-bytes 0)))
-    (with-owned-mutex-wait mtx
-      (set-box! (.@ lc audit-log-path-box) p)
-      (set-box! (.@ lc audit-max-bytes-box) maxb)
-      (%resume-chain-state-locked! lc p))
+    (mesh-with-owned-lock (.@ lc mtx)
+      (lambda ()
+        (set-box! (.@ lc audit-log-path-box) p)
+        (set-box! (.@ lc audit-max-bytes-box) maxb)
+        (%resume-chain-state-locked! lc p)))
     #t))
 
 (def (%maybe-rotate-locked! lc path)
@@ -147,46 +147,46 @@
              (dom-i    (if (integer? dom) dom 0))
              (det-s    (if (string? detail) detail ""))
              (engine-s "emmu-cache"))
-        (with-owned-mutex-wait mtx
-          (with-exception-catcher
-            (lambda (_e)
-              (set-box! (.@ lc audit-errors-box)
-                        (+ (unbox (.@ lc audit-errors-box)) 1))
-              #f)
-            (lambda ()
-              (%maybe-rotate-locked! lc path)
-              (let* ((seq   (+ (unbox (.@ lc audit-seq-box)) 1))
-                     (prev  (unbox (.@ lc audit-last-hash-box)))
-                     (canon (%audit-canonical-payload
-                              seq prev ts event status route-s mask-s dom-i det-s ver engine-s))
-                     (ehash (audit-sha256-hex canon))
-                     (line  (json->string
-                              (list->hash-table
-                                `(("seq"            . ,seq)
-                                  ("prev_hash"      . ,prev)
-                                  ("entry_hash"     . ,ehash)
-                                  ("ts_ms"          . ,ts)
-                                  ("event"          . ,event)
-                                  ("status"         . ,status)
-                                  ("route"          . ,route-s)
-                                  ("token_mask"     . ,mask-s)
-                                  ("tenant_domain"  . ,dom-i)
-                                  ("detail"         . ,det-s)
-                                  ("policy_version" . ,ver)
-                                  ("cache_engine"   . ,engine-s))))))
-                (let ((p (open-output-file (list path: path append: #t create: 'maybe))))
-                  (dynamic-wind
-                    (lambda () #f)
-                    (lambda ()
-                      (display line p)
-                      (newline p)
-                      (force-output p))
-                    (lambda () (close-port p))))
-                (set-box! (.@ lc audit-seq-box) seq)
-                (set-box! (.@ lc audit-last-hash-box) ehash)
-                (set-box! (.@ lc audit-events-box)
-                          (+ (unbox (.@ lc audit-events-box)) 1))
-                #t))))))))
+        (mesh-with-owned-lock mtx
+          (lambda ()
+            (with-exception-catcher
+              (lambda (_e)
+                (set-box! (.@ lc audit-errors-box)
+                          (+ (unbox (.@ lc audit-errors-box)) 1))
+                #f)
+              (lambda ()
+                (%maybe-rotate-locked! lc path)
+                (let* ((seq   (+ (unbox (.@ lc audit-seq-box)) 1))
+                       (prev  (unbox (.@ lc audit-last-hash-box)))
+                       (canon (%audit-canonical-payload
+                                seq prev ts event status route-s mask-s dom-i det-s ver engine-s))
+                       (ehash (audit-sha256-hex canon))
+                       (line  (json->string
+                                (list->hash-table
+                                  `(("seq"            . ,seq)
+                                    ("prev_hash"      . ,prev)
+                                    ("entry_hash"     . ,ehash)
+                                    ("ts_ms"          . ,ts)
+                                    ("event"          . ,event)
+                                    ("status"         . ,status)
+                                    ("route"          . ,route-s)
+                                    ("token_mask"     . ,mask-s)
+                                    ("tenant_domain"  . ,dom-i)
+                                    ("detail"         . ,det-s)
+                                    ("policy_version" . ,ver)
+                                    ("cache_engine"   . ,engine-s))))))
+                  (let ((p (open-output-file (list path: path append: #t create: 'maybe))))
+                    (unwind-protect
+                      (begin
+                        (display line p)
+                        (newline p)
+                        (force-output p))
+                      (close-port p)))
+                  (set-box! (.@ lc audit-seq-box) seq)
+                  (set-box! (.@ lc audit-last-hash-box) ehash)
+                  (set-box! (.@ lc audit-events-box)
+                            (+ (unbox (.@ lc audit-events-box)) 1))
+                  #t)))))))))
 
 (def (%take-tail xs n)
   (let ((len (length xs)))
@@ -199,13 +199,14 @@
   (let* ((lc    (.@ gw lifecycle))
          (path  (unbox (.@ lc audit-log-path-box)))
          (lim   (min 100 (max 1 (if (integer? limit) limit 20))))
-         (lines (with-owned-mutex-wait (.@ lc mtx)
-                  (if path
-                    (%take-tail
-                      (append (%read-all-lines (%audit-rotated-path path))
-                              (%read-all-lines path))
-                      lim)
-                    '()))))
+         (lines (mesh-with-owned-lock (.@ lc mtx)
+                  (lambda ()
+                    (if path
+                      (%take-tail
+                        (append (%read-all-lines (%audit-rotated-path path))
+                                (%read-all-lines path))
+                        lim)
+                      '())))))
     (let lp ((cur lines) (acc '()))
       (if (null? cur)
         (reverse acc)
@@ -276,25 +277,27 @@
     (if (not path)
       `((ok . #t) (verified . #t) (status . 200) (files-checked . 0) (total-entries . 0)
         (rotations . 0) (head-seq . 0) (head-hash . ,AUDIT-GENESIS-HASH) (genesis-ok . 1))
-      (let* ((snap (with-owned-mutex-wait mtx
-                     (let* ((rot    (%audit-rotated-path path))
-                            (has-r  (file-exists? rot))
-                            (has-a  (file-exists? path))
-                            (rlines (if has-r (map (lambda (l) (cons rot l)) (%read-all-lines rot)) '()))
-                            (alines (if has-a (map (lambda (l) (cons path l)) (%read-all-lines path)) '())))
-                       (list (+ (if has-r 1 0) (if has-a 1 0))
-                             (unbox (.@ lc audit-rotations-box))
-                             (append rlines alines)))))
+      (let* ((snap (mesh-with-owned-lock mtx
+                     (lambda ()
+                       (let* ((rot    (%audit-rotated-path path))
+                              (has-r  (file-exists? rot))
+                              (has-a  (file-exists? path))
+                              (rlines (if has-r (map (lambda (l) (cons rot l)) (%read-all-lines rot)) '()))
+                              (alines (if has-a (map (lambda (l) (cons path l)) (%read-all-lines path)) '())))
+                         (list (+ (if has-r 1 0) (if has-a 1 0))
+                               (unbox (.@ lc audit-rotations-box))
+                               (append rlines alines))))))
              (fchk (car snap))
              (rots (cadr snap))
              (tgs  (caddr snap))
              (res  (%verify-tagged-lines tgs)))
         (unless (cdr (assoc 'verified res))
-          (with-owned-mutex-wait mtx
-            (set-box! (.@ lc audit-tamper-box) (+ (unbox (.@ lc audit-tamper-box)) 1))))
+          (mesh-with-owned-lock mtx
+            (lambda ()
+              (set-box! (.@ lc audit-tamper-box) (+ (unbox (.@ lc audit-tamper-box)) 1)))))
         (append res `((files-checked . ,fchk) (rotations . ,rots)))))))
 
-;; Native `with-owned-mutex-wait` per-token token-bucket rate limiter with hot-reload burst credit.
+;; Owned-mutex per-token token-bucket rate limiter with hot-reload burst credit.
 (def (ratelimit-check-token! gw tok rpm burst)
   (if (<= rpm 0)
     '((ok . #t))
@@ -304,32 +307,33 @@
            (cap     (exact->inexact (max 1 (if (> burst 0) burst rpm))))
            (rate-s  (/ (exact->inexact rpm) 60.0))
            (now     (time->seconds (current-time))))
-      (with-owned-mutex-wait mtx
-        (let* ((st       (hash-get buckets tok))
-               (cur-toks (if st
-                           (let* ((prev-t   (vector-ref st 0))
-                                  (prev-ts  (vector-ref st 1))
-                                  (prev-cap (vector-ref st 2))
-                                  (dt       (max 0.0 (- now prev-ts)))
-                                  (bonus    (if (> cap prev-cap) (- cap prev-cap) 0.0))
-                                  (refilled (+ prev-t bonus (* dt rate-s))))
-                             (min cap refilled))
-                           cap)))
-          (if (>= cur-toks 1.0)
-            (begin
-              (hash-put! buckets tok (vector (- cur-toks 1.0) now cap))
-              `((ok               . #t)
-                (rate-limit-rpm   . ,rpm)
-                (rate-limit-burst . ,(inexact->exact (round cap)))))
-            (let ((retry-sec (max 1 (inexact->exact (ceiling (/ (- 1.0 cur-toks) rate-s))))))
-              (hash-put! buckets tok (vector cur-toks now cap))
-              (set-box! (.@ lc rate-429-box) (+ (unbox (.@ lc rate-429-box)) 1))
-              `((ok               . #f)
-                (status           . 429)
-                (error            . "tenant_rate_limit_exceeded")
-                (retry-after      . ,retry-sec)
-                (rate-limit-rpm   . ,rpm)
-                (rate-limit-burst . ,(inexact->exact (round cap)))))))))))
+      (mesh-with-owned-lock mtx
+        (lambda ()
+          (let* ((st       (hash-get buckets tok))
+                 (cur-toks (if st
+                             (let* ((prev-t   (vector-ref st 0))
+                                    (prev-ts  (vector-ref st 1))
+                                    (prev-cap (vector-ref st 2))
+                                    (dt       (max 0.0 (- now prev-ts)))
+                                    (bonus    (if (> cap prev-cap) (- cap prev-cap) 0.0))
+                                    (refilled (+ prev-t bonus (* dt rate-s))))
+                               (min cap refilled))
+                             cap)))
+            (if (>= cur-toks 1.0)
+              (begin
+                (hash-put! buckets tok (vector (- cur-toks 1.0) now cap))
+                `((ok               . #t)
+                  (rate-limit-rpm   . ,rpm)
+                  (rate-limit-burst . ,(inexact->exact (round cap)))))
+              (let ((retry-sec (max 1 (inexact->exact (ceiling (/ (- 1.0 cur-toks) rate-s))))))
+                (hash-put! buckets tok (vector cur-toks now cap))
+                (set-box! (.@ lc rate-429-box) (+ (unbox (.@ lc rate-429-box)) 1))
+                `((ok               . #f)
+                  (status           . 429)
+                  (error            . "tenant_rate_limit_exceeded")
+                  (retry-after      . ,retry-sec)
+                  (rate-limit-rpm   . ,rpm)
+                  (rate-limit-burst . ,(inexact->exact (round cap))))))))))))
 
 (def (ratelimit-audit-try-http-route! gw rl)
   (cond

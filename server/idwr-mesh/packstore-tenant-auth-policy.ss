@@ -22,8 +22,8 @@
 
 (import (only-in :clan/poo/object .def .o .@)
         :std/encoding/json
-        :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
+        :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/ascent-cluster-governance
         :tao3k/kontinuum/server/idwr-mesh/ascent-tenant-health-governance
@@ -149,42 +149,46 @@
          (raw     (%read-file-string path))
          (cur-ver (unbox (.@ lc auth-policy-version-box)))
          (parsed  (and raw (%parse-and-validate-policy-json raw cur-ver)))
-         (res     (with-owned-mutex-wait mtx
-                    (if (not parsed)
-                      (begin
-                        (set-box! (.@ lc auth-policy-rejects-box)
-                                  (+ (unbox (.@ lc auth-policy-rejects-box)) 1))
-                        `((ok             . #f)
-                          (status         . 409)
-                          (error          . "policy_reload_invalid")
-                          (policy-version . ,(unbox (.@ lc auth-policy-version-box)))
-                          (policy-active  . ,(if (unbox (.@ lc auth-policy-box)) 1 0))
-                          (reloads        . ,(unbox (.@ lc auth-policy-reloads-box)))
-                          (reload-rejects . ,(unbox (.@ lc auth-policy-rejects-box)))))
-                      (let* ((expl?   (let ((p (assoc 'explicit-version? parsed))) (and p (cdr p))))
-                             (new-ver (if expl?
-                                        (cdr (assoc 'version parsed))
-                                        (+ (unbox (.@ lc auth-policy-version-box)) 1)))
-                             (committed (if expl?
-                                          parsed
-                                          (cons (cons 'version new-ver) (cdr parsed)))))
-                        (set-box! (.@ lc auth-policy-box) committed)
-                        (set-box! (.@ lc auth-policy-path-box) path)
-                        (set-box! (.@ lc auth-policy-version-box) new-ver)
-                        (when (or (eq? p-src 'http) (eq? p-src 'sighup))
-                          (set-box! (.@ lc auth-policy-reloads-box)
-                                    (+ (unbox (.@ lc auth-policy-reloads-box)) 1)))
-                        (when (eq? p-src 'sighup)
-                          (set-box! (.@ lc auth-policy-sighup-box)
-                                    (+ (unbox (.@ lc auth-policy-sighup-box)) 1)))
-                        `((ok             . #t)
-                          (status         . 200)
-                          (policy-version . ,new-ver)
-                          (token-count    . ,(cdr (assoc 'token-count committed)))
-                          (reloads        . ,(unbox (.@ lc auth-policy-reloads-box)))
-                          (sighup-reloads . ,(unbox (.@ lc auth-policy-sighup-box)))
-                          (reload-rejects . ,(unbox (.@ lc auth-policy-rejects-box)))
-                          (source         . ,p-src)))))))
+         (expl?    (and parsed (let ((p (assoc 'explicit-version? parsed))) (and p (cdr p)))))
+         (auto?    (and parsed (not expl?)))
+         (cand-ver (and parsed (cdr (assoc 'version parsed))))
+         (res      (mesh-monotonic-policy-commit!
+                     mtx
+                     (.@ lc auth-policy-version-box)
+                     cand-ver
+                     (lambda (live-ver)
+                       (let* ((new-ver   (if expl? cand-ver (+ live-ver 1)))
+                              (committed (if expl?
+                                           parsed
+                                           (cons (cons 'version new-ver) (cdr parsed)))))
+                         (set-box! (.@ lc auth-policy-box) committed)
+                         (set-box! (.@ lc auth-policy-path-box) path)
+                         (set-box! (.@ lc auth-policy-version-box) new-ver)
+                         (when (or (eq? p-src 'http) (eq? p-src 'sighup))
+                           (set-box! (.@ lc auth-policy-reloads-box)
+                                     (+ (unbox (.@ lc auth-policy-reloads-box)) 1)))
+                         (when (eq? p-src 'sighup)
+                           (set-box! (.@ lc auth-policy-sighup-box)
+                                     (+ (unbox (.@ lc auth-policy-sighup-box)) 1)))
+                         `((ok             . #t)
+                           (status         . 200)
+                           (policy-version . ,new-ver)
+                           (token-count    . ,(cdr (assoc 'token-count committed)))
+                           (reloads        . ,(unbox (.@ lc auth-policy-reloads-box)))
+                           (sighup-reloads . ,(unbox (.@ lc auth-policy-sighup-box)))
+                           (reload-rejects . ,(unbox (.@ lc auth-policy-rejects-box)))
+                           (source         . ,p-src))))
+                     (lambda (live-ver)
+                       (set-box! (.@ lc auth-policy-rejects-box)
+                                 (+ (unbox (.@ lc auth-policy-rejects-box)) 1))
+                       `((ok             . #f)
+                         (status         . 409)
+                         (error          . ,(if parsed "policy_version_rollback_rejected" "policy_reload_invalid"))
+                         (policy-version . ,live-ver)
+                         (policy-active  . ,(if (unbox (.@ lc auth-policy-box)) 1 0))
+                         (reloads        . ,(unbox (.@ lc auth-policy-reloads-box)))
+                         (reload-rejects . ,(unbox (.@ lc auth-policy-rejects-box)))))
+                     auto-advance?: auto?)))
     (when (or (eq? p-src 'http) (eq? p-src 'sighup))
       (let ((ok? (cdr (assoc 'ok res)))
             (rt  (if (eq? p-src 'sighup) "SIGHUP /v1/8d/admin/reload-policy"
@@ -204,11 +208,12 @@
     #f))
 
 (def (%inc-box-locked! lc box-sym)
-  (with-owned-mutex-wait (.@ lc mtx)
-    (let ((b (case box-sym
-               ((auth-401) (.@ lc auth-401-box))
-               (else       (.@ lc auth-403-box)))))
-      (set-box! b (+ (unbox b) 1)))))
+  (mesh-with-owned-lock (.@ lc mtx)
+    (lambda ()
+      (let ((b (case box-sym
+                 ((auth-401) (.@ lc auth-401-box))
+                 (else       (.@ lc auth-403-box)))))
+        (set-box! b (+ (unbox b) 1))))))
 
 ;; Delegate HTTP-supplied `policy_path` traversal check to shared `cluster-safe-fs-path?` (`F23` / ADR-0181).
 (def (%safe-http-policy-path? p)

@@ -29,8 +29,7 @@
 ;;;        (`priority_load_shed`), and invalid bounds fail closed (`400`).
 
 (import :gerbil-ascent/program/api
-        :std/sync/atomic
-        :std/sync/mutex-guard)
+        :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor)
 
 (export ascent-verify-traffic-canary-plan
         ascent-verify-traffic-admission
@@ -99,16 +98,12 @@
 
     (limits 4096 32768 131072)))
 
-(def %traffic-canary-prog-mu (make-mutex 'ascent-traffic-canary-prog))
-(def %traffic-canary-prog-box (make-atomic-box #f))
+(def %traffic-canary-prog-cell (create-serving-singleton-cell 'ascent-traffic-canary-prog 0))
 
 (def (%get-traffic-canary-program)
-  (or (atomic-box-ref %traffic-canary-prog-box (memory-order acquire))
-      (with-owned-mutex-wait %traffic-canary-prog-mu
-        (or (atomic-box-ref %traffic-canary-prog-box (memory-order acquire))
-            (let ((p (%make-traffic-canary-program)))
-              (atomic-box-set! %traffic-canary-prog-box p (memory-order release))
-              p)))))
+  (mesh-program-singleton-get-or-compile!
+    %traffic-canary-prog-cell
+    %make-traffic-canary-program))
 
 ;; ============================================================================
 ;; 2. Compiled Stratified Datalog Kernel: Priority & Fairness Admission
@@ -163,16 +158,12 @@
 
     (limits 4096 32768 131072)))
 
-(def %traffic-admit-prog-mu (make-mutex 'ascent-traffic-admit-prog))
-(def %traffic-admit-prog-box (make-atomic-box #f))
+(def %traffic-admit-prog-cell (create-serving-singleton-cell 'ascent-traffic-admit-prog 0))
 
 (def (%get-traffic-admission-program)
-  (or (atomic-box-ref %traffic-admit-prog-box (memory-order acquire))
-      (with-owned-mutex-wait %traffic-admit-prog-mu
-        (or (atomic-box-ref %traffic-admit-prog-box (memory-order acquire))
-            (let ((p (%make-traffic-admission-program)))
-              (atomic-box-set! %traffic-admit-prog-box p (memory-order release))
-              p)))))
+  (mesh-program-singleton-get-or-compile!
+    %traffic-admit-prog-cell
+    %make-traffic-admission-program))
 
 ;; ============================================================================
 ;; 3. Helpers & Public Pure-Scheme Ascent Cross-Oracles

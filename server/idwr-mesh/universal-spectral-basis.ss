@@ -24,8 +24,8 @@
         universal-spectral-serve-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@)
-        :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
+        :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
         :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
         :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront
@@ -173,9 +173,10 @@
       (set-box! (.@ ub basis-box) #f))))
 
 (def (universal-basis-transfer! gw qwen-prompt gemma-prompt session-id tenant-dom)
-  (with-owned-mutex-wait (.@ gw gpu-mutex)
-    (let*-values
-        (((qemb qw qh) (%encode-embed-wave (.@ gw qwen-slot)  qwen-prompt))
+  (mesh-with-owned-lock (.@ gw gpu-mutex)
+    (lambda ()
+      (let*-values
+          (((qemb qw qh) (%encode-embed-wave (.@ gw qwen-slot)  qwen-prompt))
                     ((gemb gw-n gh) (%encode-embed-wave (.@ gw gemma-slot) gemma-prompt))
                     ((qfold) (%fold-wave-to-universal qemb qw qh UB-DIM 0))
                     ((gfold) (%fold-wave-to-universal gemb gw-n gh UB-DIM 1))
@@ -241,7 +242,7 @@
                      (transfer-valid . ,(if valid? 1 0))
                      (h-spine-hex . ,(%alist-ref ec-res 'h-spine-hex))
                      (emmu-epoch . ,(%alist-ref ec-res 'epoch-gen))
-                     (nan-inf . ,nan-tot))))))
+                     (nan-inf . ,nan-tot)))))))
 
 (def (universal-basis-telemetry-alist ub)
   (let ((st (.@ ub stats)))

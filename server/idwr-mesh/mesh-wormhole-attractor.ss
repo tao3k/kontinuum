@@ -25,8 +25,8 @@
         unified-8d-wormhole-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@)
-        :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
+        :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
         :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
         :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront
         :tao3k/kontinuum/server/idwr-mesh/depth-width-wavefront
@@ -90,9 +90,10 @@
               )))
 
 (def (wormhole-bifurcate-route! gw model-str prompt-text session-id tenant-dom)
-  (with-owned-mutex-wait (.@ gw gpu-mutex)
-    (let* ((is-gemma? (%str-has? (string-downcase model-str) "gemma"))
-                      (slot      (if is-gemma? (.@ gw gemma-slot) (.@ gw qwen-slot)))
+  (mesh-with-owned-lock (.@ gw gpu-mutex)
+    (lambda ()
+      (let* ((is-gemma? (%str-has? (string-downcase model-str) "gemma"))
+             (slot      (if is-gemma? (.@ gw gemma-slot) (.@ gw qwen-slot)))
                       (wave      (.@ slot wave))
                       (k-max     (.@ slot k-max))
                       (H         (.@ slot hidden-dim))
@@ -214,7 +215,7 @@
                      (vector-set! gw-st 11 resm)
                      (append `((ok . #t) (status . 200) (model . ,(.@ slot id))
                                (phys-mb . ,phys) (mtl-mb . ,mtl))
-                             branch-res))))))
+                             branch-res)))))))
 
 (def (wormhole-telemetry-alist wh)
   (let ((st (.@ wh stats)))

@@ -31,8 +31,7 @@
 ;;;      `finally` orphan temp-file cleanup.
 
 (import :gerbil-ascent/program/api
-        :std/sync/atomic
-        :std/sync/mutex-guard)
+        :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor)
 
 (export ascent-verify-cluster-rollout-drain
         ascent-verify-cluster-snapshot
@@ -214,26 +213,19 @@
 
     (limits 4096 32768 131072)))
 
-;; Native `:std/sync/atomic` + `:std/sync/mutex-guard` compiled program singletons
-(def %ascent-cluster-mtx (make-mutex 'kont-ascent-cluster-gov))
-(def %rollout-drain-prog-box (make-atomic-box #f))
-(def %snapshot-prog-box (make-atomic-box #f))
+;; Wait-free acquire/release compiled program singletons
+(def %rollout-drain-prog-cell (create-serving-singleton-cell 'kont-ascent-cluster-rollout-drain 0))
+(def %snapshot-prog-cell      (create-serving-singleton-cell 'kont-ascent-cluster-snapshot 0))
 
 (def (%get-rollout-drain-program)
-  (or (atomic-box-ref %rollout-drain-prog-box (memory-order acquire))
-      (with-owned-mutex-wait %ascent-cluster-mtx
-        (or (atomic-box-ref %rollout-drain-prog-box (memory-order acquire))
-            (let ((compiled (%make-cluster-rollout-drain-program)))
-              (atomic-box-set! %rollout-drain-prog-box compiled (memory-order release))
-              compiled)))))
+  (mesh-program-singleton-get-or-compile!
+    %rollout-drain-prog-cell
+    %make-cluster-rollout-drain-program))
 
 (def (%get-snapshot-program)
-  (or (atomic-box-ref %snapshot-prog-box (memory-order acquire))
-      (with-owned-mutex-wait %ascent-cluster-mtx
-        (or (atomic-box-ref %snapshot-prog-box (memory-order acquire))
-            (let ((compiled (%make-cluster-snapshot-program)))
-              (atomic-box-set! %snapshot-prog-box compiled (memory-order release))
-              compiled)))))
+  (mesh-program-singleton-get-or-compile!
+    %snapshot-prog-cell
+    %make-cluster-snapshot-program))
 
 (def (%dedup-exact-ints xs)
   (let ((seen (make-hash-table)))
@@ -492,10 +484,10 @@
                            (lp (fx+ i 1) (fx+ i 1))))
                      (else (lp (fx+ i 1) seg))))))))))
 
-(def %atomic-fs-seq (make-atomic-fxbox 0))
+(def %atomic-fs-seq (create-mesh-atomic-seq 'kont-cluster-atomic-fs 0))
 
 (def (%next-atomic-tmp-path path tag)
-  (let ((seq (fx+ (atomic-fxbox-fetch-add! %atomic-fs-seq 1 (memory-order acquire-release)) 1))
+  (let ((seq (mesh-atomic-seq-next! %atomic-fs-seq))
         (pid (with-exception-catcher (lambda (_e) 0) (lambda () (##os-getpid)))))
     (string-append path "." tag "." (number->string pid) "." (number->string seq) ".tmp")))
 
