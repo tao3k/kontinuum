@@ -29,7 +29,8 @@
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/fast-rpc-codec
         :tao3k/kontinuum/server/actor-protocol/expert-mesh-directory
-        :tao3k/kontinuum/server/actor-protocol/shm-slab-lane)
+        :tao3k/kontinuum/server/actor-protocol/shm-slab-lane
+        :tao3k/kontinuum/server/actor-protocol/native-serving-supervisor-runtime)
 
 (export ClusterResidencyMeshBridgeProto.
         make-cluster-residency-mesh-bridge
@@ -417,34 +418,35 @@
     sent))
 
 ;; Spawn an mTLS gossip receiver actor registering `actor-name` on `ehost` and
-;; funneling verified proposals into `inbox` (`FederatedEvolutionShadowSafety.lean` Thms 1–3).
+;; funneling verified proposals into `inbox` using native `spawn-actor`,
+;; event-driven `mailbox-take-deadline! #f` + `mailbox-take-nonblocking!` burst
+;; draining, and immediate `thread-send-fast!` stop sentinel (zero 50ms poll sleep).
 (def (spawn-federated-strategy-gossip-actor! (ehost : ensemble-actor-host)
                                              (actor-name : :string)
                                              (inbox : federated-strategy-inbox)
                                              (on-ingested! #f))
-  (let* ((ah     (ensemble-host-actor-host ehost))
-         (ready  (make-completion 'fed-strat-gossip-ready))
-         (stop-b (make-atomic-fxbox 0))
-         (th     (spawn/name 'kont-fed-strat-gossip
-                   (lambda ()
-                     (parameterize ((current-actor-host ah))
-                       (ActorHost-register! ah actor-name)
-                       (completion-try-post! ready #t)
-                       (let lp ()
-                         (when (fx= (atomic-fxbox-ref stop-b (memory-order acquire)) 0)
-                           (let ((msg (thread-receive 0.05 #f)))
-                             (when (and msg (raw-slab-message? msg)
-                                        (string=? (raw-slab-tag msg) "evo-strategy-v1"))
-                               (let ((prop (%json-bytes->proposal (raw-slab-bytes msg))))
-                                 (when prop
-                                   (let ((ok? (inbox-ingest-proposal! inbox prop)))
-                                     (when (procedure? on-ingested!) (on-ingested! prop ok?))))))
-                             (lp)))))))))
-    (completion-wait! ready)
-    (vector th stop-b)))
+  (let* ((ah  (ensemble-host-actor-host ehost))
+         (act (spawn-native-event-burst-actor!
+                'kont-fed-strat-gossip
+                (lambda (msg)
+                  (when (and msg (raw-slab-message? msg)
+                             (string=? (raw-slab-tag msg) "evo-strategy-v1"))
+                    (let ((prop (%json-bytes->proposal (raw-slab-bytes msg))))
+                      (when prop
+                        (let ((ok? (inbox-ingest-proposal! inbox prop)))
+                          (when (procedure? on-ingested!) (on-ingested! prop ok?)))))))
+                actor-host: ah
+                register-name: actor-name)))
+    (vector (native-event-burst-actor-thread act)
+            (native-event-burst-actor-stop-flag act)
+            act)))
 
 (def (stop-federated-strategy-gossip-actor! hdl) => :void
-  (when (and (vector? hdl) (fx>= (vector-length hdl) 2))
+  (cond
+   ((and (vector? hdl) (fx>= (vector-length hdl) 3)
+         (native-event-burst-actor? (vector-ref hdl 2)))
+    (stop-native-event-burst-actor! (:- (vector-ref hdl 2) native-event-burst-actor)))
+   ((and (vector? hdl) (fx>= (vector-length hdl) 2))
     (atomic-fxbox-set! (vector-ref hdl 1) 1 (memory-order release))
-    (with-catch void (lambda () (thread-join! (vector-ref hdl 0)))))
+    (with-catch void (lambda () (thread-join! (vector-ref hdl 0))))))
   (void))
