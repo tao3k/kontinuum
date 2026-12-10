@@ -33,7 +33,8 @@
         "platform-profile.ss"
         "metal-wave-actuator.ss"
         "causal-spec.ss"
-        "continuation-batch.ss")
+        "continuation-batch.ss"
+        "shadow-draft-mtp-driver.ss")
 
 (export
   ;; POO + json-proto Decode Strategy Prototypes & Registry
@@ -61,6 +62,8 @@
   decode-engine-strategy
   decode-engine-attach-l2-propagator!
   decode-engine-l2-propagator
+  decode-engine-attach-shadow-driver!
+  decode-engine-shadow-driver
   decode-engine-reset!
   decode-engine-run!)
 
@@ -353,6 +356,17 @@
 (def decode-engine-strategy %decode-engine-strategy)
 (def decode-engine-l2-propagator %decode-engine-l2-prop)
 
+(def +engine-shadow-driver-table+ (make-hash-table-eq weak-keys: #t))
+
+(def (decode-engine-attach-shadow-driver! (eng : %decode-engine) drv)
+  (if drv
+    (hash-put! +engine-shadow-driver-table+ eng drv)
+    (hash-remove! +engine-shadow-driver-table+ eng))
+  eng)
+
+(def (decode-engine-shadow-driver (eng : %decode-engine))
+  (hash-get +engine-shadow-driver-table+ eng))
+
 (def (decode-engine-attach-l2-propagator! (eng : %decode-engine) prop)
   (set! (%decode-engine-l2-prop eng) prop)
   eng)
@@ -387,6 +401,8 @@
       (suffix-drafter-ingest-list! sd prompt-toks))
     (when l2p
       (latent-propagator-reset! l2p prompt-toks))
+    (let ((sdrv (decode-engine-shadow-driver eng)))
+      (when sdrv (shadow-draft-driver-reset! sdrv prompt-toks)))
     (set! (%decode-engine-gamma eng)
           (min (.@ strat max-gamma) (max 0 (.@ strat init-gamma))))
     (set! (%decode-engine-suffix-miss-streak eng) 0)
@@ -469,13 +485,18 @@
                                 '())))
                     (if (pair? sal)
                       (values sal #f)
-                      ;; Tier-2D: Embedding-Free P-Core L2 Latent Micro-Propagator (`0.0 GB/s` DRAM)
-                      ;; Only consulted once hidden-state RLS sketches exist (never bypasses suffix backoff!).
-                      (let ((l2p (%decode-engine-l2-prop eng)))
-                        (values (if (and l2p (latent-propagator-state-has-prev-sketch? l2p))
-                                  (latent-propagator-propose l2p (min cap-gamma 4) 0.0 0)
-                                  '())
-                                #f)))))))))))))
+                      ;; Wait-free double-buffered shadow draft head + L2 micro-propagator
+                      (let* ((sdrv (decode-engine-shadow-driver eng))
+                             (sh-xs (if sdrv
+                                      (shadow-draft-driver-propose-spine sdrv cur-tok (min cap-gamma 4))
+                                      '())))
+                        (if (pair? sh-xs)
+                          (values sh-xs #f)
+                          (let ((l2p (%decode-engine-l2-prop eng)))
+                            (values (if (and l2p (latent-propagator-state-has-prev-sketch? l2p))
+                                      (latent-propagator-propose l2p (min cap-gamma 4) 0.0 0)
+                                      '())
+                                    #f)))))))))))))))
 
 ;; Graft a linear token chain onto root `0` inside `(toks-in, pars-in)` deduplicating shared prefix.
 (def (%graft-tree-branch! toks-in pars-in cur-n cap xs)
@@ -593,18 +614,29 @@
                  ;; as parallel root branches inside ONE single EMMU-KV verify wave (including
                  ;; non-PLE GDN via Zero-Blit Tree-WY GDN up to 8 nodes!).
                  (graft-cap (if (and rec? (not lin-only?)) (min (+ 1 cap-g) 8) (+ 1 cap-g)))
-                 (tree-n1 (if (and (not lin-only?) use-tree? (> cap-g 0)
-                                   (or (> tree-n0 1) (pair? sal-xs))
-                                   (.@ strat enable-mtp?) (decode-backend-mtp-draft-fn bk))
-                            (let* ((rem-room (- graft-cap tree-n0))
-                                   (mtp-xs   (if (> rem-room 0)
-                                               ((decode-backend-mtp-draft-fn bk) cur (min 8 rem-room))
-                                               '())))
-                              (%graft-tree-branch! toks-in pars-in tree-n0 graft-cap mtp-xs))
-                            tree-n0))
-                 (tree-n  (if (and (not lin-only?) use-tree? (> cap-g 0) (pair? sal-xs) (< tree-n1 graft-cap))
-                            (%graft-tree-branch! toks-in pars-in tree-n1 graft-cap sal-xs)
-                            tree-n1))
+                 (sdrv      (decode-engine-shadow-driver eng))
+                 (tree-n
+                   (if (and sdrv (not lin-only?) use-tree? (> cap-g 0) (= tree-n0 1))
+                     (let* ((mtp-xs (if (and (.@ strat enable-mtp?) (decode-backend-mtp-draft-fn bk))
+                                      ((decode-backend-mtp-draft-fn bk) cur (min 8 cap-g))
+                                      '()))
+                            (sec    (if (pair? sal-xs) (list sal-xs) '())))
+                       (let-values (((tn _u)
+                                     (shadow-draft-driver-shape-tree!
+                                       sdrv cur mtp-xs sec graft-cap toks-in pars-in)))
+                         tn))
+                     (let ((tree-n1 (if (and (not lin-only?) use-tree? (> cap-g 0)
+                                             (or (> tree-n0 1) (pair? sal-xs))
+                                             (.@ strat enable-mtp?) (decode-backend-mtp-draft-fn bk))
+                                      (let* ((rem-room (- graft-cap tree-n0))
+                                             (mtp-xs   (if (> rem-room 0)
+                                                         ((decode-backend-mtp-draft-fn bk) cur (min 8 rem-room))
+                                                         '())))
+                                        (%graft-tree-branch! toks-in pars-in tree-n0 graft-cap mtp-xs))
+                                      tree-n0)))
+                       (if (and (not lin-only?) use-tree? (> cap-g 0) (pair? sal-xs) (< tree-n1 graft-cap))
+                         (%graft-tree-branch! toks-in pars-in tree-n1 graft-cap sal-xs)
+                         tree-n1))))
                  (from-suffix? (> tree-n0 1)))
             (let-values (((draft lin-suf?) (if (> tree-n 1)
                                              (values '() from-suffix?)
@@ -615,6 +647,7 @@
                    (B             (+ 1 dlen)))
             (if (= B 1)
               ;; Fast B=1 path (zero batch overhead when no draft or stochastic temp)
+              (let ((wt0 (%now-ms)))
               (let-values (((nxt nanf) (step-fn cur temp (+ seed waves))))
                 (if (or (< nxt 0) (> nanf 0))
                   (let* ((dt (max 0.001 (- (%now-ms) t0)))
@@ -630,7 +663,10 @@
                       (when on-wave-end-fn (on-wave-end-fn))
                       (suffix-drafter-ingest! sd nxt)
                       (let ((l2p (%decode-engine-l2-prop eng)))
-                        (when l2p (latent-propagator-observe-verified! l2p nxt #f 0))))
+                        (when l2p (latent-propagator-observe-verified! l2p nxt #f 0)))
+                      (when sdrv
+                        (shadow-draft-driver-observe-wave!
+                          sdrv (list nxt) (max 0.001 (- (%now-ms) wt0)) 0)))
                     (if stop?
                       (let* ((dt (max 0.001 (- (%now-ms) t0)))
                              (w1 (+ waves 1))
@@ -639,9 +675,9 @@
                         (make-decode-telemetry
                          (.@ strat name) (.@ strat lossless?) emitted w1 d-prop d-acc
                          (+ full-acc 1) rollbacks (%decode-engine-gamma eng) avg-a dt tps))
-                      (lp nxt (+ emitted 1) (+ waves 1) d-prop d-acc (+ full-acc 1) rollbacks)))))
+                      (lp nxt (+ emitted 1) (+ waves 1) d-prop d-acc (+ full-acc 1) rollbacks))))))
               ;; Speculative Batched / Causal Tree Verification path (`2 <= B <= max-batch`)
-              (begin
+              (let ((wt0 (%now-ms)))
                 (unless (> tree-n 1)
                   (s32vector-set! toks-in 0 cur)
                   (s32vector-set! pars-in 0 -1)
@@ -710,6 +746,12 @@
                                 (da1 (+ d-acc (- n-acc 1)))
                                 (fa1 (if (= n-acc B) (+ full-acc 1) full-acc))
                                 (rb1 (if (< n-acc B) (+ rollbacks 1) rollbacks)))
+                            (when sdrv
+                              (let ((acc-xs (let cp ((k 0) (a '()))
+                                              (if (>= k n-acc) (reverse a)
+                                                (cp (+ k 1) (cons (s32vector-ref toks-out k) a))))))
+                                (shadow-draft-driver-observe-wave!
+                                  sdrv acc-xs (max 0.001 (- (%now-ms) wt0)) (max 0 (- n-acc 1)))))
                             (when on-wave-end-fn (on-wave-end-fn))
                             (if hit-eos?
                               (let* ((dt (max 0.001 (- (%now-ms) t0)))
