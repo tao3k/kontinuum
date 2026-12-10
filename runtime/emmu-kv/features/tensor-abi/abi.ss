@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; REQ-IDWR-102 Wave 1.1 + Wave 2 + Wave 3:
+;;; Runtime EMMU-KV Tensor ABI & Platform Hardware Catalog (`runtime/emmu-kv/features/tensor-abi/abi.ss`):
 ;;;   1. AOT Scheme Safetensors JSON Header Parser & OpenJev-4B Zero-String C-ABI Loader
 ;;;      (eliminates hand-rolled C `strstr`/`strchr`/`snprintf` in `idwr_openjev_head.c`).
 ;;;   2. AOT Scheme HuggingFace `qwen4_moe` `config.json` POO Contract Parser -> Pure Wire ABI
@@ -10,13 +10,17 @@
 ;;;   3. Declarative POO Hardware Platform Catalog (`protocols/platform-hardware-catalog.json`)
 ;;;      (replaces static C string catalog & `str_eq_ci` in `platform_catalog.c`/`registry.c`).
 
-(import :std/encoding/json
+(import :std/interface
+        "types.ss"
+         :std/encoding/json
         :std/vector/u8vector
         (only-in :clan/poo/object .o .ref .slot? .+)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine)
 
-(export OpenJevHeadContract
+(export (import: "types.ss")
+        make-tensor-abi-iface
+         OpenJevHeadContract
         QwenModelConfigContract
         PlatformBackendEntryContract
         PlatformHardwareCatalogContract
@@ -38,7 +42,7 @@
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
 
 ;; ============================================================================
-;; 1. Wave 1.1: OpenJev-4B Safetensors JSON Parser -> Pure-Numeric C ABI
+;; 1. OpenJev-4B Safetensors JSON Parser -> Pure-Numeric Wire ABI
 ;; ============================================================================
 
 (def OpenJevHeadContract
@@ -141,7 +145,7 @@
         +openjev-tensor-specs+)
       (values data-base spans))))
 
-;; Pure-Scheme F32 Safetensors span verification (`REQ-IDWR-113`: ZERO OpenJev C FFI!).
+;; Pure-Scheme F32 Safetensors span verification with zero native C parser FFI.
 ;; Verifies exact file bounds and reads finite F32 probes via `:std/vector/u8vector`.
 (def (openjev-head-verify-f32-spans (path : :string))
   (let-values (((data-base spans) (openjev-head-extract-spans path)))
@@ -166,7 +170,7 @@
       (values data-base spans sum))))
 
 ;; ============================================================================
-;; 2. Wave 2: HuggingFace `qwen4_moe` `config.json` POO Contract -> Pure Wire ABI
+;; 2. HuggingFace `qwen4_moe` `config.json` POO Contract -> Pure Wire ABI
 ;; ============================================================================
 
 (def QwenModelConfigContract
@@ -358,7 +362,7 @@
       (catch (_e) (values #f out6)))))
 
 ;; ============================================================================
-;; 3. Wave 3: Declarative POO Hardware Platform Catalog (replaces `platform_catalog.c`)
+;; 3. Declarative POO Hardware Platform Catalog (replaces `platform_catalog.c`)
 ;; ============================================================================
 
 (def PlatformBackendEntryContract
@@ -429,3 +433,41 @@
 
 (def (platform-backend-os-mask (name : :string))
   (let ((e (platform-catalog-find name))) (if e (.ref e 'os_mask) 0)))
+
+(defstruct tensor-abi-adapter () final: #t)
+
+(defmethod {safetensors-read-header tensor-abi-adapter}
+  (lambda (_self path) (safetensors-read-header path)))
+
+(defmethod {openjev-extract-spans tensor-abi-adapter}
+  (lambda (_self path) (openjev-head-extract-spans path)))
+
+(defmethod {openjev-verify-f32-spans tensor-abi-adapter}
+  (lambda (_self path) (openjev-head-verify-f32-spans path)))
+
+(defmethod {qwen-config-parse->wire tensor-abi-adapter}
+  (lambda (_self json-text) (qwen-config-parse->wire json-text)))
+
+(defmethod {qwen-config-validate-via-wire tensor-abi-adapter}
+  (lambda (_self json-text) (qwen-config-validate-via-wire json-text)))
+
+(defmethod {platform-catalog-find tensor-abi-adapter}
+  (lambda (_self name) (platform-catalog-find name)))
+
+(defmethod {platform-backend-id-from-name tensor-abi-adapter}
+  (lambda (_self name) (platform-backend-id-from-name name)))
+
+(defmethod {platform-backend-vendor tensor-abi-adapter}
+  (lambda (_self name) (platform-backend-vendor name)))
+
+(defmethod {platform-backend-runtime-api tensor-abi-adapter}
+  (lambda (_self name) (platform-backend-runtime-api name)))
+
+(defmethod {platform-backend-device-class tensor-abi-adapter}
+  (lambda (_self name) (platform-backend-device-class name)))
+
+(defmethod {platform-backend-os-mask tensor-abi-adapter}
+  (lambda (_self name) (platform-backend-os-mask name)))
+
+(def (make-tensor-abi-iface)
+  (TensorAbiIface (make-tensor-abi-adapter)))

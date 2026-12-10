@@ -29,7 +29,7 @@
         :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
         :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront
-        :tao3k/kontinuum/server/idwr-mesh/spectral-basis
+        :tao3k/kontinuum/runtime/emmu-kv/features/spectral-basis/basis
         :tao3k/kontinuum/server/idwr-mesh/mesh-runtime
         :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-cache
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router)

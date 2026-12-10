@@ -47,5 +47,7 @@
               kbp-bilinear-decoder
               epistemic-slot-slab
               epistemic-frame-scheduler
+              dense-router
+              expert-planner
               execution-residency
               device-slab))

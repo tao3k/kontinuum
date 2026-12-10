@@ -2,9 +2,9 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; REQ-IDWR-102: AOT-Compiled Scheme MoE Expert Core Planner, Calibration-Free
+;;; AOT-Compiled Scheme MoE Expert Core Planner, Calibration-Free
 ;;; Analytic L2-LDA Alignment & Spine Hysteresis LFU Ring
-;;; (`server/idwr-mesh/scheme-expert-planner.ss`).
+;;; (`runtime/decode/features/expert-planner/planner.ss`).
 ;;;
 ;;; Moves MoE expert planning, reuse-first cold-tail pruning, analytic L2-LDA
 ;;; variance-preserving weight scaling, and Spine AnchorFloor/Hysteresis admission
@@ -12,10 +12,14 @@
 ;;; AOT-compiled Gambit-C Scheme over flat `u32vector`/`f32vector` buffers so C
 ;;; stays a razor-thin `mmap` + Metal/NEON actuator.
 
-(import (only-in :clan/poo/object .o .ref .+)
+(import :std/interface
+        "types.ss"
+         (only-in :clan/poo/object .o .ref .+)
         :tao3k/kontinuum/profiles/inference/json-proto-codec)
 
-(export ExpertPlannerPolicyContract
+(export (import: "types.ss")
+        make-expert-planner-iface
+         ExpertPlannerPolicyContract
         +default-expert-planner-policy+
         +align-none+
         +align-l1-naive+
@@ -525,3 +529,32 @@
   (values (spine-ring-epoch sr)
           (spine-ring-migrations-proposed sr)
           (spine-ring-hysteresis-skips sr)))
+
+(defstruct expert-planner-adapter () final: #t)
+
+(defmethod {plan-wavefront-all! expert-planner-adapter}
+  (lambda (_self total-layers wave-tokens spine-eids-per-layer eids-in wts-in)
+    (scheme-plan-moe-wavefront-all! total-layers wave-tokens spine-eids-per-layer eids-in wts-in)))
+
+(defmethod {make-spine-ring expert-planner-adapter}
+  (lambda (_self n-layers initial-eids-per-layer)
+    (make-scheme-spine-ring n-layers initial-eids-per-layer)))
+
+(defmethod {spine-ring-layer-eids expert-planner-adapter}
+  (lambda (_self sr layer)
+    (scheme-spine-ring-layer-eids sr layer)))
+
+(defmethod {spine-ring-record-wave! expert-planner-adapter}
+  (lambda (_self sr layer eids count)
+    (scheme-spine-ring-record-wave! sr layer eids count)))
+
+(defmethod {spine-ring-propose-migration! expert-planner-adapter}
+  (lambda (_self sr layer candidate-eid emergency?)
+    (scheme-spine-ring-propose-migration! sr layer candidate-eid emergency?)))
+
+(defmethod {spine-ring-stats expert-planner-adapter}
+  (lambda (_self sr)
+    (scheme-spine-ring-stats sr)))
+
+(def (make-expert-planner-iface)
+  (ExpertPlannerIface (make-expert-planner-adapter)))

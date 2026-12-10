@@ -102,6 +102,8 @@
         compute-dag-installer:     [Object optional: #t]
         kbp-bilinear-decoder:      [Object optional: #t]
         epistemic-slot-slab:       [Object optional: #t]
-        epistemic-frame-scheduler: [Object optional: #t])
+        epistemic-frame-scheduler: [Object optional: #t]
+        dense-router:              [Object optional: #t]
+        expert-planner:            [Object optional: #t])
        identity: 'decode-engine/scope
        sealed: #t))

@@ -31,7 +31,7 @@
         :tao3k/kontinuum/server/idwr-mesh/spine-lda-wavefront
         :tao3k/kontinuum/server/idwr-mesh/depth-width-wavefront
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
-        :tao3k/kontinuum/server/idwr-mesh/zerocopy-dense-router
+        :tao3k/kontinuum/runtime/decode/features/dense-router/router
         :tao3k/kontinuum/server/idwr-mesh/cegar-microslice-cbf
         :tao3k/kontinuum/server/idwr-mesh/mesh-runtime
         :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-cache

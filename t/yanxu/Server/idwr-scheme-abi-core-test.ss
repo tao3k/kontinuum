@@ -15,9 +15,9 @@
 
 (import :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
-        :tao3k/kontinuum/server/idwr-mesh/scheme-tensor-abi
+        :tao3k/kontinuum/runtime/emmu-kv/features/tensor-abi/abi
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire
-        :tao3k/kontinuum/server/idwr-mesh/scheme-expert-planner
+        :tao3k/kontinuum/runtime/decode/features/expert-planner/planner
         :tao3k/kontinuum/server/idwr-mesh/scheme-core-schedulers)
 
 (def +openjev-path+ ".cache/models/openjev-4b/decision_head.safetensors")

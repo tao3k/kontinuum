@@ -16,9 +16,9 @@
         :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
-        :tao3k/kontinuum/server/idwr-mesh/zerocopy-dense-router
+        :tao3k/kontinuum/runtime/decode/features/dense-router/router
         :tao3k/kontinuum/runtime/emmu-kv/features/bitplane-pager/pager
-        :tao3k/kontinuum/server/idwr-mesh/predictive-pager)
+        :tao3k/kontinuum/runtime/emmu-kv/features/predictive-pager/pager)
 
 (def (alist-ref a k)
   (let ((p (assoc k a))) (if p (cdr p) (error "missing key" k))))

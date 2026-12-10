@@ -34,4 +34,7 @@
               short-circuit-serving
               lockfree-arena-directory
               gguf-tensor-index
-              bitplane-pager))
+              bitplane-pager
+              predictive-pager
+              spectral-basis
+              tensor-abi))

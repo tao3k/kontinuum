@@ -98,6 +98,9 @@
         mesh-serving-sync-governor:  [Object optional: #t]
         short-circuit-serving:       [Object optional: #t]
         gguf-tensor-index:           [Object optional: #t]
-        bitplane-pager:              [Object optional: #t])
+        bitplane-pager:              [Object optional: #t]
+        predictive-pager:            [Object optional: #t]
+        spectral-basis:              [Object optional: #t]
+        tensor-abi:                  [Object optional: #t])
        identity: 'emmu-kv/scope
        sealed: #t))

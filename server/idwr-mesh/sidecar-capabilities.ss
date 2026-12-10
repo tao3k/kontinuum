@@ -618,7 +618,7 @@
   (let* ((ffi-txt   (%read-file-text (string-append repo-root "/csrc/ffi-idwr-emmu.ss")))
          (tok-txt   (%read-file-text (string-append repo-root "/server/idwr-mesh/gguf-tokenizer.ss")))
          (idx-txt   (%read-file-text (string-append repo-root "/runtime/emmu-kv/features/gguf-tensor-index/parser.ss")))
-         (tab-txt   (%read-file-text (string-append repo-root "/server/idwr-mesh/scheme-tensor-abi.ss")))
+         (tab-txt   (%read-file-text (string-append repo-root "/runtime/emmu-kv/features/tensor-abi/abi.ss")))
          (tot-ffi   (%count-ffi-fns ffi-txt))
          (tok-ffi   (%count-substring ffi-txt "(c-kont-idwr-tok-"))
          (zero-abi? (and (not (%string-contains? ffi-txt "\"kont_abi.h\""))

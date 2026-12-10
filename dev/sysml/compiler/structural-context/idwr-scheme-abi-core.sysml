@@ -40,15 +40,15 @@ package KontinuumIdwrSchemeAbiCore {
     }
 
     part def AotSchemeTensorAndGgufLayer {
-        attribute safetensorsModule : String = "server/idwr-mesh/scheme-tensor-abi.ss";
+        attribute safetensorsModule : String = "runtime/emmu-kv/features/tensor-abi/abi.ss";
         attribute ggufIndexModule   : String = "runtime/emmu-kv/features/gguf-tensor-index/parser.ss";
-        attribute taxonomyJson      : String = "server/idwr-mesh/protocols/gguf-tensor-taxonomy.json";
-        attribute platformJson      : String = "server/idwr-mesh/protocols/platform-hardware-catalog.json";
+        attribute taxonomyJson      : String = "runtime/emmu-kv/features/gguf-tensor-index/protocols/gguf-tensor-taxonomy.json";
+        attribute platformJson      : String = "runtime/emmu-kv/features/tensor-abi/protocols/platform-hardware-catalog.json";
         attribute zeroCStringScan   : Boolean = true;
     }
 
     part def AotSchemeExpertAndFiberSchedulerLayer {
-        attribute expertPlannerModule : String = "server/idwr-mesh/scheme-expert-planner.ss";
+        attribute expertPlannerModule : String = "runtime/decode/features/expert-planner/planner.ss";
         attribute schedulersModule    : String = "server/idwr-mesh/scheme-core-schedulers.ss";
         attribute l2LdaAnalyticAlign  : Boolean = true;
         attribute fiberParallelBeam2  : Boolean = true;

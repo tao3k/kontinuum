@@ -3,19 +3,23 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Feature Namespace: Zero-Copy Layer-Streaming Dense Skeleton + Real GGUF
-;;; F32 NEON Router & Shared-Expert FFN (`server/idwr-mesh/zerocopy-dense-router.ss`,
-;;; `REQ-IDWR-66` -> `REQ-IDWR-114`: 100% Pure-Scheme layer orchestration, Softmax,
+;;; F32 NEON Router & Shared-Expert FFN (`runtime/decode/features/dense-router/router.ss`):
+;;; Pure-Scheme layer orchestration, Softmax,
 ;;; Top-K, SwiGLU, and RMSNorm over stateless `c-kont-idwr-neon-file-quant-matmul`;
 ;;; ZERO opaque `kont_idwr_zc_dense_router_t` C struct or open/close FFI!).
 
-(export ZeroCopyDenseRouter.
+(export (import: "types.ss")
+        make-dense-router-iface
+         ZeroCopyDenseRouter.
         open-zerocopy-dense-router!
         open-zerocopy-dense-router-from-index!
         close-zerocopy-dense-router!
         run-zerocopy-dense-router-all!
         idwr-zc-dense-router-admitted?)
 
-(import (only-in :clan/poo/object .def .o .@)
+(import :std/interface
+        "types.ss"
+        (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire)
 
@@ -272,3 +276,24 @@
          anon-bytes total-dense-mb peak-layer-dense-mb dense-compression-x
          real-router-layers real-shexp-executed full-model-working-set-mb
          max-active-big total-nan-inf)))
+
+(defstruct dense-router-adapter () final: #t)
+
+(defmethod {open-from-index! dense-router-adapter}
+  (lambda (_self gidx model-id layers)
+    (open-zerocopy-dense-router-from-index! gidx model-id layers)))
+
+(defmethod {open! dense-router-adapter}
+  (lambda (_self gguf-path model-id layers)
+    (open-zerocopy-dense-router! gguf-path model-id layers)))
+
+(defmethod {close! dense-router-adapter}
+  (lambda (_self dr)
+    (close-zerocopy-dense-router! dr)))
+
+(defmethod {run-all! dense-router-adapter}
+  (lambda (_self dr emb-wave-f32 wave-tokens k-max)
+    (run-zerocopy-dense-router-all! dr emb-wave-f32 wave-tokens k-max)))
+
+(def (make-dense-router-iface)
+  (DenseRouterIface (make-dense-router-adapter)))

@@ -5,10 +5,12 @@
 ;;; Feature Namespace: 8D Manifold Holographic Spectral Deduplication —
 ;;; 100% Scheme-Owned Spectral Bank (`vr-f32` + `coeffs-f32` in Scheme!)
 ;;; driven over the stateless Domain-4 ARM64 NEON sidecar
-;;; (`server/idwr-mesh/spectral-basis.ss`, `REQ-IDWR-70` / `REQ-IDWR-111` / `REQ-IDWR-114`:
+;;; (`runtime/emmu-kv/features/spectral-basis/basis.ss`:
 ;;; ZERO C `kont_idwr_spectral_bank_t` struct, ZERO C `open`/`close` FFI!).
 
-(export SpectralBank.
+(export (import: "types.ss")
+        make-spectral-basis-iface
+         SpectralBank.
         build-spectral-bank!
         build-spectral-bank-from-index!
         build-spectral-bank-from-context!
@@ -18,7 +20,9 @@
         spectral-orthogonal-upgrade!
         spectral-8d-contract-admitted?)
 
-(import (only-in :clan/poo/object .def .o .@)
+(import :std/interface
+        "types.ss"
+        (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/features/gguf-tensor-index/wire)
 
@@ -313,3 +317,38 @@
       manifold-cos-milli manifold-recomp-ops upgraded-parity-ppm
       dirty-slots wave-tokens nan-inf)
      1))
+
+(defstruct spectral-basis-adapter () final: #t)
+
+(defmethod {build-from-index! spectral-basis-adapter}
+  (lambda (_self gidx router-tensor exps-tensor r-k n-experts rpe)
+    (build-spectral-bank-from-index! gidx router-tensor exps-tensor r-k n-experts rpe)))
+
+(defmethod {build! spectral-basis-adapter}
+  (lambda (_self gguf-path router-tensor exps-tensor r-k n-experts rpe)
+    (build-spectral-bank! gguf-path router-tensor exps-tensor r-k n-experts rpe)))
+
+(defmethod {build-from-context! spectral-basis-adapter}
+  (lambda (_self gguf-path exps-tensor ctx-x-f32 n-ctx-tokens r-k n-experts rpe)
+    (build-spectral-bank-from-context! gguf-path exps-tensor ctx-x-f32 n-ctx-tokens r-k n-experts rpe)))
+
+(defmethod {build-basis-only! spectral-basis-adapter}
+  (lambda (_self ctx-x-f32 n-ctx-tokens h-dim r-k)
+    (build-spectral-basis-only! ctx-x-f32 n-ctx-tokens h-dim r-k)))
+
+(defmethod {close! spectral-basis-adapter}
+  (lambda (_self sb)
+    (close-spectral-bank! sb)))
+
+(defmethod {manifold-forward! spectral-basis-adapter}
+  (lambda (_self sb expert-idx x-f32 wave-tokens)
+    (spectral-manifold-forward! sb expert-idx x-f32 wave-tokens)))
+
+(defmethod {orthogonal-upgrade! spectral-basis-adapter}
+  (lambda (_self sb gguf-path exps-tensor expert-idx x-f32 z-f32
+                 dirty-mask-u32 wave-tokens io-y-f32)
+    (spectral-orthogonal-upgrade! sb gguf-path exps-tensor expert-idx x-f32 z-f32
+                                  dirty-mask-u32 wave-tokens io-y-f32)))
+
+(def (make-spectral-basis-iface)
+  (SpectralBasisIface (make-spectral-basis-adapter)))

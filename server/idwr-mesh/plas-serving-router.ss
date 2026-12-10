@@ -43,7 +43,7 @@
         :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
         :tao3k/kontinuum/server/idwr-mesh/sidecar-capabilities
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
-        :tao3k/kontinuum/server/idwr-mesh/scheme-expert-planner
+        :tao3k/kontinuum/runtime/decode/features/expert-planner/planner
         :tao3k/kontinuum/server/idwr-mesh/scheme-wavefront-runtime
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
         :tao3k/kontinuum/server/idwr-mesh/plas-epistemic-wavefront

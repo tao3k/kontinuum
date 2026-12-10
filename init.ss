@@ -112,7 +112,9 @@
       +compute-dag-installer
       +kbp-bilinear-decoder
       +epistemic-slot-slab
-      +epistemic-frame-scheduler)
+      +epistemic-frame-scheduler
+      +dense-router
+      +expert-planner)
     (emmu-kv
       +kv-planner
       +strata-residency
@@ -120,7 +122,10 @@
       +mesh-serving-sync-governor
       +short-circuit-serving
       +gguf-tensor-index
-      +bitplane-pager)
+      +bitplane-pager
+      +predictive-pager
+      +spectral-basis
+      +tensor-abi)
     (recurrent-state)
     (inference-engine
       +execution-policy)

@@ -19,7 +19,7 @@
 
 (import (only-in :clan/poo/object .def .o .@)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/server/idwr-mesh/scheme-expert-planner)
+        :tao3k/kontinuum/runtime/decode/features/expert-planner/planner)
 
 (def +hw-super-layers+ 8)
 (def +hw-super-strata+ 48)

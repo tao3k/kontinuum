@@ -481,6 +481,26 @@ package 'Kontinuum' {
         doc /* `runtime/decode/features/epistemic-frame-scheduler/` (`types.ss`, `scheduler.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(decode +epistemic-frame-scheduler)` (`epistemic-request-desc`, `epistemic-dispatch-verdict`, `epistemic-frame-scheduler`, `EpistemicFrameSchedulerIface`, `DecodeEpistemicFrameSchedulerFeatureContract`) is the sole authoritative runtime owner for Symbolic-First routing, L0 epistemic TLB short-circuiting, 120Hz `FrameQuantumBank` admission, fault-elevator ticking, sealed policy evolution, and SLC quota guards with strict `RUNTIME_IMPORTS_SERVER = 0`. Callers import directly from the runtime feature with zero server forwarding shim. */
     }
 
+    requirement <'REQ-EMMU-KV-PREDICTIVE-PAGER-SINGLE-AUTHORITY'> 'singleAuthorityEmmuKvPredictivePagerContract' : 'KontinuumInvariant' {
+        doc /* `runtime/emmu-kv/features/predictive-pager/` (`types.ss`, `pager.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(emmu-kv +predictive-pager)` (`PredictivePager.`, `PredictivePagerIface`, `EmmuKvPredictivePagerFeatureContract`) is the sole authoritative runtime owner for actor-driven predictive lookahead paging (`F_RDADVISE` / `MADV_WILLNEED`), proactive cold-page eviction, residency auditing, and sparse Plane-1 Top-K residual refinement with strict `RUNTIME_IMPORTS_SERVER = 0`. Callers import directly from the runtime feature with zero server forwarding shim. */
+    }
+
+    requirement <'REQ-EMMU-KV-SPECTRAL-BASIS-SINGLE-AUTHORITY'> 'singleAuthorityEmmuKvSpectralBasisContract' : 'KontinuumInvariant' {
+        doc /* `runtime/emmu-kv/features/spectral-basis/` (`types.ss`, `basis.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(emmu-kv +spectral-basis)` (`SpectralBank.`, `SpectralBasisIface`, `EmmuKvSpectralBasisFeatureContract`) is the sole authoritative runtime owner for Scheme-owned orthonormal spectral manifold banks, quotient coefficient projection, manifold forward inference, and sparse orthogonal residual upgrades with strict `RUNTIME_IMPORTS_SERVER = 0`. Callers import directly from the runtime feature with zero server forwarding shim. */
+    }
+
+    requirement <'REQ-EMMU-KV-TENSOR-ABI-SINGLE-AUTHORITY'> 'singleAuthorityEmmuKvTensorAbiContract' : 'KontinuumInvariant' {
+        doc /* `runtime/emmu-kv/features/tensor-abi/` (`types.ss`, `abi.ss`, `objects.ss`, `interface.ss`, `protocols/platform-hardware-catalog.json`) mounted via Yuanxu Feature `(emmu-kv +tensor-abi)` (`OpenJevHeadContract`, `QwenModelConfigContract`, `PlatformHardwareCatalogContract`, `TensorAbiIface`, `EmmuKvTensorAbiFeatureContract`) is the sole authoritative runtime owner for Safetensors header parsing, model config wire serialization, and the declarative hardware platform catalog with strict `RUNTIME_IMPORTS_SERVER = 0`. Callers import directly from the runtime feature with zero server forwarding shim. */
+    }
+
+    requirement <'REQ-DECODE-DENSE-ROUTER-SINGLE-AUTHORITY'> 'singleAuthorityDecodeDenseRouterContract' : 'KontinuumInvariant' {
+        doc /* `runtime/decode/features/dense-router/` (`types.ss`, `router.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(decode +dense-router)` (`ZeroCopyDenseRouter.`, `DenseRouterIface`, `DecodeDenseRouterFeatureContract`) is the sole authoritative runtime owner for zero-copy layer-streaming dense skeleton routing, softmax Top-K selection, SwiGLU shared-expert FFN, and RMSNorm orchestration with strict `RUNTIME_IMPORTS_SERVER = 0`. Callers import directly from the runtime feature with zero server forwarding shim. */
+    }
+
+    requirement <'REQ-DECODE-EXPERT-PLANNER-SINGLE-AUTHORITY'> 'singleAuthorityDecodeExpertPlannerContract' : 'KontinuumInvariant' {
+        doc /* `runtime/decode/features/expert-planner/` (`types.ss`, `planner.ss`, `objects.ss`, `interface.ss`) mounted via Yuanxu Feature `(decode +expert-planner)` (`ExpertPlannerPolicyContract`, `ExpertPlannerIface`, `DecodeExpertPlannerFeatureContract`) is the sole authoritative runtime owner for AOT Scheme MoE expert wavefront planning, analytic L2-LDA variance-preserving weight alignment, and Spine AnchorFloor/Hysteresis LFU migration rings with strict `RUNTIME_IMPORTS_SERVER = 0`. Callers import directly from the runtime feature with zero server forwarding shim. */
+    }
+
     part 'placements' {
         part 'rootSelection' { doc /* init.ss + config.ss + build.ss + gerbil.pkg */ }
         part 'profiles' { doc /* profiles/inference/ (Mount: Profiles) */ }

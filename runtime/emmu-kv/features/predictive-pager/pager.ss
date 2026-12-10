@@ -5,18 +5,22 @@
 ;;; Feature Namespace: Scheme-Foundation Epistemic Predictive Lookahead Pager
 ;;; (`F_RDADVISE` / `MADV_WILLNEED` Lookahead via Gerbil Actors + `MADV_FREE`/
 ;;; `MADV_DONTNEED` Eviction + XNU `mincore()`) & Bit-Plane Progressive Top-K
-;;; Candidate Refinement (`server/idwr-mesh/predictive-pager.ss`, `REQ-IDWR-69` -> `REQ-IDWR-107`).
+;;; Candidate Refinement (`runtime/emmu-kv/features/predictive-pager/pager.ss`).
 ;;;   Architecture: Gerbil/Gambit Scheme + native `:std/actor` (`spawn-actor` +
 ;;;   `Completion` settlement) drive 100% of distinct-expert selection, lookahead window
 ;;;   scheduling, residency telemetry, and proactive cold-page eviction; C exists
 ;;;   strictly as a stateless atomic syscall sidecar (`csrc/core/idwr_os_sidecar.c`).
 
-(export PredictivePager.
+(export (import: "types.ss")
+        make-predictive-pager-iface
+         PredictivePager.
         predictive-pager-benchmark!
         bitplane-topk-refine!
         predictive-5d-contract-admitted?)
 
-(import :gerbil/runtime/thread
+(import :std/interface
+        "types.ss"
+        :gerbil/runtime/thread
         :std/actor
         :std/sync/completion
         :std/sync/threads
@@ -201,7 +205,7 @@
             (ulp (+ L 1))))))))
 
 ;; Pure-Scheme Top-K candidate selection + Stateless Domain-4 ARM64 NEON
-;; Sparse Plane-1 residual refinement (`REQ-IDWR-114`: ZERO `idwr_predictive_pager.c`!).
+;; Sparse Plane-1 residual refinement over stateless native kernels.
 (def (bitplane-topk-refine! bp x-f32 wave-tokens row-start row-count topk-cand
                             n-threads: (n-threads (default-bitplane-worker-threads)))
   (let* ((bx   (.@ bp handle-box))
@@ -325,3 +329,26 @@
       topk-p1-saving-pct plane0-recomp-ops exact-argmax-matched
       full-wave-tokens top1-parity-ppm nan-inf)
      1))
+
+(defstruct predictive-pager-adapter () final: #t)
+
+(defmethod {benchmark! predictive-pager-adapter}
+  (lambda (_self pager eids-u32 total-layers wave-tokens k-max)
+    (predictive-pager-benchmark! pager eids-u32 total-layers wave-tokens k-max)))
+
+(defmethod {topk-refine! predictive-pager-adapter}
+  (lambda (_self bp x-f32 wave-tokens row-start row-count topk-cand)
+    (bitplane-topk-refine! bp x-f32 wave-tokens row-start row-count topk-cand)))
+
+(defmethod {contract-admitted? predictive-pager-adapter}
+  (lambda (_self anon-bytes lookahead-layers mincore-after-pct
+                 evicted-pages topk-p1-saving-pct plane0-recomp-ops
+                 exact-argmax-matched full-wave-tokens
+                 top1-parity-ppm nan-inf)
+    (predictive-5d-contract-admitted? anon-bytes lookahead-layers mincore-after-pct
+                                      evicted-pages topk-p1-saving-pct plane0-recomp-ops
+                                      exact-argmax-matched full-wave-tokens
+                                      top1-parity-ppm nan-inf)))
+
+(def (make-predictive-pager-iface)
+  (PredictivePagerIface (make-predictive-pager-adapter)))

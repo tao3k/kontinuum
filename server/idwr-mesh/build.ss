@@ -7,8 +7,6 @@
   defbuild-script:
   (.o spec:
       '("sidecar-capabilities"
-        "scheme-tensor-abi"
-        "scheme-expert-planner"
         "scheme-core-schedulers"
         "scheme-pingpong-lfu"
         "scheme-wavefront-runtime"
@@ -30,10 +28,7 @@
         "plas-serving-router"
         "zerocopy-head-and-breath"
         "epistemic-pipeline"
-        "zerocopy-dense-router"
         "cegar-microslice-cbf"
-        "predictive-pager"
-        "spectral-basis"
         "mesh-runtime"
         "mesh-emmu-cache"
         "mesh-emmu-feedback"

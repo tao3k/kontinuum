@@ -42,7 +42,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
         :tao3k/kontinuum/std/algorithms/content-packstore
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/server/idwr-mesh/spectral-basis)
+        :tao3k/kontinuum/runtime/emmu-kv/features/spectral-basis/basis)
 
 (def EMMU-CACHE-N-HEADS 24)
 (def EMMU-CACHE-SEAM-ELEMS 64)

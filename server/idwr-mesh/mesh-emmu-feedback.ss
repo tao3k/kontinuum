@@ -37,7 +37,7 @@
         :tao3k/kontinuum/std/algorithms/interval-pruner
         :tao3k/kontinuum/std/algorithms/content-packstore
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
-        :tao3k/kontinuum/server/idwr-mesh/spectral-basis
+        :tao3k/kontinuum/runtime/emmu-kv/features/spectral-basis/basis
         :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-cache)
 
 (def EFB-N-HEADS 24)

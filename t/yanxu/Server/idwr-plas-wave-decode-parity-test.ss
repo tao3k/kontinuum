@@ -23,7 +23,7 @@
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/mesh-gateway
         :tao3k/kontinuum/server/idwr-mesh/scheme-pingpong-lfu
-        :tao3k/kontinuum/server/idwr-mesh/predictive-pager
+        :tao3k/kontinuum/runtime/emmu-kv/features/predictive-pager/pager
         :tao3k/kontinuum/server/idwr-mesh/plas-serving-router)
 
 (def +qwen-gguf+  ".cache/models/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf")
