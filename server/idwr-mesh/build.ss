@@ -15,6 +15,8 @@
         "scheme-wavefront-runtime"
         "spine-lda-wavefront"
         "epoch-burst-decoder"
+        "full-rt-span-bridge"
+        "full-rt-rpc"
         "remote-moe-worker"
         "desktop-session"
         "gguf-tokenizer"

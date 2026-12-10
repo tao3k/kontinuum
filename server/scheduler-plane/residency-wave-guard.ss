@@ -350,7 +350,8 @@
                                     (on-deny : :procedure)
                                     (fg-opt #f)
                                     (track-opt #f)
-                                    (base-vsync-us #f))
+                                    (base-vsync-us #f)
+                                    (wave-count-opt 1))
   (let* ((fg     (if (memory-floor-gov? fg-opt) fg-opt (residency-wave-guard-floor-governor)))
          (cb     (residency-wave-guard-circuit-breaker))
          (tid    (if (symbol? track-opt) (:- track-opt :symbol) (residency-wave-guard-track-id)))
@@ -412,10 +413,23 @@
                   (telemetry-sink-record-slot! default-residency-wave-guard-telemetry-sink 6 1))
                 (let ((res
                        (with-cleanup-fast
-                         (let ((dt-clean (fxmax 0 (fx- (%now-us) t0))))
+                         (let* ((dt-clean (fxmax 0 (fx- (%now-us) t0)))
+                                (wc-raw   (cond
+                                            ((box? wave-count-opt)
+                                             (let ((v (unbox wave-count-opt)))
+                                               (if (fixnum? v) (:- v :fixnum) 1)))
+                                            ((fixnum? wave-count-opt) (:- wave-count-opt :fixnum))
+                                            (else 1)))
+                                ;; Amortize multi-chunk prefill by actual GPU wave count so
+                                ;; N sequential prefill waves report true per-wave Metal latency
+                                ;; (while wc == 0 metadata/prefix blits never pollute compute EWMA!).
+                                (rep-us   (cond
+                                            ((and (not raised?) (fx<= wc-raw 0)) 0)
+                                            ((fx> wc-raw 1) (fxquotient dt-clean wc-raw))
+                                            (else dt-clean))))
                            (when (residency-circuit-breaker? cb)
                              (circuit-breaker-exit-wave!
-                               (:- cb residency-breaker) is-probe? dt-clean (not raised?)))
+                               (:- cb residency-breaker) is-probe? rep-us (not raised?)))
                            (when need-borrow?
                              (floor-governor-release-wave-borrow! (:- fg memory-floor-gov) 'model tid)
                              (atomic-fxbox-fetch-add! %rwg-active-borrows-b -1 (memory-order acquire-release))

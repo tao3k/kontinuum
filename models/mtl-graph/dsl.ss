@@ -107,7 +107,12 @@
   current-enable-thinking?
   model-session-begin-chat!
   model-session-begin-chat-ex!
+  model-session-begin-chat-with-encoded-tokens!
   model-session-begin-chat-with-prefix!
+  model-session-begin-chat-with-encoded-prefix!
+  model-session-continue-encoded-from-lcp!
+  model-session-ephemeral-tail-len
+  model-session-continue-encoded-with-anchor!
   model-session-inject-tokens!
   model-session-attach-gdn-pool!
   model-session-gdn-pool
@@ -394,16 +399,12 @@
         (let-values (((c-buf c-len) (if clean (clean raw-buf raw-len) (values raw-buf raw-len))))
           (%mg-utf8-flush! pend plen c-buf c-len 0 out-u8))))))
 
-(def (model-session-begin-chat! sess turns-wire)
+(def (model-session-begin-chat-with-encoded-tokens! sess ids-list)
   (model-session-reset! sess)
   (let* ((g        (vector-ref sess 2))
-         (tok      (vector-ref sess 3))
-         (enc-fn   (vector-ref sess 4))
          (max-seq  (gpu-prog-max-seq g))
          (cap      (max 64 (- max-seq 64)))
-         (turns    (mg-parse-turns-wire turns-wire))
-         (ids-list (enc-fn tok turns))
-         (n        (min cap (length ids-list))))
+         (n        (min cap (if (list? ids-list) (length ids-list) 0))))
     (if (<= n 0)
       -3
       (let ((s32 (make-s32vector n 0)))
@@ -459,6 +460,13 @@
                 (vector-set! sess 9 #f)
                 n)
               -4)))))))
+
+(def (model-session-begin-chat! sess turns-wire)
+  (let* ((tok      (vector-ref sess 3))
+         (enc-fn   (vector-ref sess 4))
+         (turns    (mg-parse-turns-wire turns-wire))
+         (ids-list (enc-fn tok turns)))
+    (model-session-begin-chat-with-encoded-tokens! sess ids-list)))
 
 ;; Locate the final post-RMSNorm hidden-state buffer (`b-h`) feeding `+mg-op-lm-head-argmax+`.
 (def (%session-lmhead-hidden-info sess)
@@ -569,40 +577,67 @@
   (parameterize ((current-enable-thinking? enable-thinking?))
     (model-session-begin-chat! sess turns-wire)))
 
-;; M29: Zero-reset chat continuation from an already-restored M15 prefix anchor.
-;; Assumes the caller restored `prefix-toks` into live GPU state (`gpu-prog-pos == clen`).
-;; If the encoded chat prompt starts with `prefix-toks`, forwards ONLY the remaining
-;; suffix tokens `prompt-toks[clen..n-2]` without calling `model-session-reset!` and
-;; primes `sess[7] = last-tok`. Returns `(values total-prompt-toks saved-toks)`.
-(def (model-session-begin-chat-with-prefix! sess prefix-toks turns-wire (enable-thinking? #t))
-  (let* ((g     (vector-ref sess 2))
-         (pids  (model-session-encode-chat-tokens sess turns-wire enable-thinking?))
-         (n     (length pids))
-         (clen  (if (list? prefix-toks) (length prefix-toks) 0))
-         (match?
-          (and (> clen 0) (< clen n) (= (gpu-prog-pos g) clen)
-               (let lp ((a prefix-toks) (b pids))
-                 (cond ((null? a) #t)
-                       ((null? b) #f)
-                       ((= (car a) (car b)) (lp (cdr a) (cdr b)))
-                       (else #f))))))
-    (if (not match?)
-      (let ((tot (model-session-begin-chat-ex! sess turns-wire enable-thinking?)))
-        (values tot 0))
-      (let* ((suffix (let drop ((xs pids) (k clen))
-                       (if (<= k 0) xs (drop (cdr xs) (- k 1)))))
-             (slen   (length suffix))
-             (pf-cnt (- slen 1)))
+;; Unified 2-phase prefill/continuation supporting pre-think monotonic multi-turn
+;; GDN+KV anchor snapshotting (`start-pos <= anchor-len <= n - 1`).
+(def (model-session-ephemeral-tail-len sess (enable-thinking? #f))
+  (let* ((a (model-session-encode-chat-tokens sess "" enable-thinking?))
+         (b (model-session-encode-chat-tokens sess "\x01;assistant\x02;" enable-thinking?))
+         (lcp (let lp ((xs a) (ys b) (k 0))
+                (if (or (null? xs) (null? ys) (not (= (car xs) (car ys))))
+                  k (lp (cdr xs) (cdr ys) (+ k 1))))))
+    (max 0 (- (length a) lcp))))
+
+(def (model-session-continue-encoded-with-anchor! sess pids start-pos anchor-len (snap-hook #f))
+  (let* ((g (vector-ref sess 2))
+         (n (if (list? pids) (length pids) 0)))
+    (if (<= n 0)
+      (values -3 0)
+      (let* ((st  (if (and (> start-pos 0) (< start-pos n) (= (gpu-prog-pos g) start-pos))
+                    start-pos 0))
+             (anc (max st (min (- n 1) anchor-len)))
+             (take-range
+               (lambda (xs lo hi)
+                 (let drop ((cur xs) (i 0))
+                   (if (or (>= i lo) (null? cur))
+                     (let tk ((c cur) (k (- hi lo)) (acc '()))
+                       (if (or (<= k 0) (null? c)) (reverse acc) (tk (cdr c) (- k 1) (cons (car c) acc))))
+                     (drop (cdr cur) (+ i 1)))))))
+        (when (= st 0)
+          (model-session-reset! sess)
+          (let ((mtp (and (> (vector-length sess) 13) (vector-ref sess 13))))
+            (when mtp ((vector-ref mtp 2) pids))))
+        (when (> anc st)
+          (model-session-forward-hidden! sess (take-range pids st anc)))
+        (when (and snap-hook (= (gpu-prog-pos g) anc))
+          (snap-hook))
+        (when (> (- n 1) anc)
+          (model-session-forward-hidden! sess (take-range pids anc (- n 1))))
         (vector-set! sess 12 pids)
-        (when (> pf-cnt 0)
-          (let ((pf-toks (let take ((xs suffix) (k pf-cnt) (acc '()))
-                           (if (<= k 0) (reverse acc) (take (cdr xs) (- k 1) (cons (car xs) acc))))))
-            (model-session-forward-hidden! sess pf-toks)))
-        (vector-set! sess 7 (list-ref suffix (- slen 1)))
+        (vector-set! sess 7 (list-ref pids (- n 1)))
         (vector-set! sess 8 #t)
         (vector-set! sess 9 #f)
         (u32vector-set! (vector-ref sess 11) 0 0)
-        (values n clen)))))
+        (values n st)))))
+
+(def (model-session-continue-encoded-from-lcp! sess pids lcp)
+  (let ((n (if (list? pids) (length pids) 0)))
+    (model-session-continue-encoded-with-anchor! sess pids lcp (max 0 (- n 1)) #f)))
+
+(def (model-session-begin-chat-with-encoded-prefix! sess prefix-toks pids)
+  (let* ((n     (if (list? pids) (length pids) 0))
+         (clen  (if (list? prefix-toks) (length prefix-toks) 0))
+         (match?
+          (and (> clen 0) (< clen n)
+               (let lp ((a prefix-toks) (b pids))
+                 (cond ((null? a) #t) ((null? b) #f)
+                       ((= (car a) (car b)) (lp (cdr a) (cdr b)))
+                       (else #f))))))
+    (model-session-continue-encoded-with-anchor!
+      sess pids (if match? clen 0) (max 0 (- n 1)) #f)))
+
+(def (model-session-begin-chat-with-prefix! sess prefix-toks turns-wire (enable-thinking? #t))
+  (let ((pids (model-session-encode-chat-tokens sess turns-wire enable-thinking?)))
+    (model-session-begin-chat-with-encoded-prefix! sess prefix-toks pids)))
 
 ;; Append forced tokens (e.g., clean `</think>\n\n` or ChatML role-boundary delta)
 ;; directly into live Metal KV+GDN state WITHOUT resetting prefix memory!

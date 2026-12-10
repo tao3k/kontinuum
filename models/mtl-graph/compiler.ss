@@ -10,7 +10,8 @@
 ;;; single-command-buffer Metal execution plan, plus its Scheme chat template.
 ;;; Zero per-model C/ObjC code and zero duplicated per-version graph loops!
 
-(import (only-in :clan/poo/object .@ .+ .call)
+(import :std/sync/mutex-guard
+        (only-in :clan/poo/object .@ .+ .call)
         (only-in :clan/poo/type validate)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-pipeline-objects
                  active-graph-pipeline-profile)
@@ -54,7 +55,24 @@
                    (ids (mg-tok-encode-list tok (%replace-space-spm seg))))
               (lp end (append (reverse ids) acc)))))))))
 
+;; Thread-safe bounded monoidal per-turn token cache (O(1) repeat-turn lookup,
+;; eliminates O(T^2) BPE re-encoding across 10+ turn conversations while preserving
+;; 100% bit-identical token sequences).
+(def (%make-turn-token-cache (cap : :fixnum := 64))
+  (let ((mu (make-mutex 'mtl-turn-token-cache))
+        (ht (make-hash-table)))
+    (lambda (key thunk)
+      (let ((hit (with-owned-mutex-wait mu (hash-get ht key))))
+        (or hit
+            (let ((val (thunk)))
+              (with-owned-mutex-wait mu
+                (when (fx>= (hash-length ht) cap)
+                  (hash-clear! ht))
+                (hash-put! ht key val))
+              val))))))
+
 (def (%make-turn-encoder tmpl-kind t-toks bos-id)
+  (let ((tcache (%make-turn-token-cache 64)))
   (cond
    ((string=? tmpl-kind "gemma4-turn")
     ;; template-tokens: [turn_start=105, turn_end=106, chan_start=100, chan_end=101, nl=107]
@@ -67,21 +85,25 @@
         (let ((acc (list bos-id)))
           (for-each
             (lambda (rc)
-              (let ((role (car rc)) (content (cdr rc)))
-                (set! acc (cons t-st acc))
-                (if (string=? role "assistant")
-                  (begin
-                    (set! acc (append (reverse (%spm-encode-text tok "model\n" nl)) acc))
-                    (set! acc (cons c-st acc))
-                    (set! acc (append (reverse (%spm-encode-text tok "thought\n" nl)) acc))
-                    (set! acc (cons c-en acc))
-                    (set! acc (append (reverse (%spm-encode-text tok content nl)) acc)))
-                  (begin
-                    (set! acc (append (reverse (%spm-encode-text tok role nl)) acc))
-                    (set! acc (cons nl acc))
-                    (set! acc (append (reverse (%spm-encode-text tok content nl)) acc))))
-                (set! acc (cons t-en acc))
-                (set! acc (cons nl acc))))
+              (let* ((role (car rc)) (content (cdr rc))
+                     (seg-rev
+                      (tcache (string-append "g4:" role "\x00;" content)
+                        (lambda ()
+                          (let ((s (list t-st)))
+                            (if (string=? role "assistant")
+                              (begin
+                                (set! s (append (reverse (%spm-encode-text tok "model\n" nl)) s))
+                                (set! s (cons c-st s))
+                                (set! s (append (reverse (%spm-encode-text tok "thought\n" nl)) s))
+                                (set! s (cons c-en s))
+                                (set! s (append (reverse (%spm-encode-text tok content nl)) s)))
+                              (begin
+                                (set! s (append (reverse (%spm-encode-text tok role nl)) s))
+                                (set! s (cons nl s))
+                                (set! s (append (reverse (%spm-encode-text tok content nl)) s))))
+                            (set! s (cons t-en s))
+                            (cons nl s))))))
+                (set! acc (append seg-rev acc))))
             turns)
           (set! acc (cons t-st acc))
           (set! acc (append (reverse (%spm-encode-text tok "model\n" nl)) acc))
@@ -99,12 +121,16 @@
         (let ((acc '()))
           (for-each
             (lambda (rc)
-              (set! acc (cons im-s acc))
-              (set! acc (append (reverse (mg-tok-encode-list tok (car rc))) acc))
-              (set! acc (append (reverse (mg-tok-encode-list tok "\n")) acc))
-              (set! acc (append (reverse (mg-tok-encode-list tok (cdr rc))) acc))
-              (set! acc (cons im-e acc))
-              (set! acc (append (reverse (mg-tok-encode-list tok "\n")) acc)))
+              (let ((seg-rev
+                     (tcache (string-append "q4:" (car rc) "\x00;" (cdr rc))
+                       (lambda ()
+                         (let ((s (list im-s)))
+                           (set! s (append (reverse (mg-tok-encode-list tok (car rc))) s))
+                           (set! s (append (reverse (mg-tok-encode-list tok "\n")) s))
+                           (set! s (append (reverse (mg-tok-encode-list tok (cdr rc))) s))
+                           (set! s (cons im-e s))
+                           (append (reverse (mg-tok-encode-list tok "\n")) s))))))
+                (set! acc (append seg-rev acc))))
             turns)
           (set! acc (cons im-s acc))
           (set! acc (append (reverse (mg-tok-encode-list tok "assistant\n")) acc))
@@ -122,11 +148,17 @@
       (let ((acc '()))
         (for-each
           (lambda (rc)
-            (let ((s (string-append "<|im_start|>" (car rc) "\n" (cdr rc) "<|im_end|>\n")))
-              (set! acc (append (reverse (mg-tok-encode-list tok s)) acc))))
+            (let ((seg-rev
+                   (tcache (string-append "cm:" (car rc) "\x00;" (cdr rc))
+                     (lambda ()
+                       (reverse (mg-tok-encode-list tok
+                                  (string-append "<|im_start|>" (car rc) "\n" (cdr rc) "<|im_end|>\n")))))))
+              (set! acc (append seg-rev acc))))
           turns)
-        (set! acc (append (reverse (mg-tok-encode-list tok "<|im_start|>assistant\n")) acc))
-        (reverse acc))))))
+        (let ((sfx-rev (tcache "cm:__assistant_sfx__"
+                         (lambda () (reverse (mg-tok-encode-list tok "<|im_start|>assistant\n"))))))
+          (set! acc (append sfx-rev acc)))
+        (reverse acc)))))))
 
 ;; -------------------------------------------------------------------------
 ;; 2. Composable Subgraph Emitters (HC / PLE / Attention / FFN)

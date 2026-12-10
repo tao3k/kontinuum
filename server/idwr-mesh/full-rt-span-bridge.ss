@@ -1,0 +1,587 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Namespace: :tao3k/kontinuum/server/idwr-mesh/full-rt-span-bridge
+;;; Feature:   Worker-side Span-First `'fast-abort` Continuation Streaming,
+;;;            Zero-Reset Live-Cursor LCP KV+GDN Prefix Reuse, and Deadlock-Free
+;;;            Adaptive Residency Circuit-Breaker Eviction for `full-rt-rpc`.
+;;;
+;;; Strictly ZERO direct C/FFI imports, ZERO `Any`, ZERO `ObjectContract.`,
+;;; ZERO raw `mutex-lock!`, ZERO `thread-sleep!`.
+
+(import :std/interface
+        :std/sync/atomic
+        :std/sync/mutex-guard
+        :tao3k/kontinuum/std/algorithms/suffix-automaton
+        :tao3k/kontinuum/models/mtl-graph/registry
+        :tao3k/kontinuum/models/mtl-graph/dsl
+        :tao3k/kontinuum/runtime/decode/device-program
+        :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
+        :tao3k/kontinuum/runtime/decode/metal-wave-actuator
+        :tao3k/kontinuum/runtime/decode/engine
+        :tao3k/kontinuum/runtime/residency-guard/adaptive-circuit-breaker
+        :tao3k/kontinuum/server/epistemic-plane/serving-regime-mop
+        :tao3k/kontinuum/server/continuation-plane/serving-effects
+        :tao3k/kontinuum/server/actor-protocol/span-serving-actor
+        :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard)
+
+(export
+  (struct-out full-rt-worker-ctx)
+  make-full-rt-worker-state
+  full-rt-worker-active?
+  full-rt-worker-close!
+  full-rt-worker-evict-prefix-cache!
+  full-rt-worker-prefix-stats
+  full-rt-worker-release-prefix-locked!
+  full-rt-worker-drain-evict-locked!
+  full-rt-worker-begin-chat-lcp-locked!
+  full-rt-worker-run-span-first-stream!)
+
+;; ============================================================================
+;; 1. Single-Authority Worker Context & Zero-Reset LCP KV+GDN Prefix Reuse
+;; ============================================================================
+
+(def %full-rt-hook-seq-b (make-atomic-fxbox 0))
+
+(defstruct full-rt-worker-ctx
+  (rt
+   (active-slot       : :fixnum)
+   backend
+   span-sup
+   (mu                : :mutex)
+   (live-kv-rev       : :list)
+   (live-kv-len       : :fixnum)
+   (prefix-slot-id    : :fixnum)
+   (prefix-slot-epoch : :fixnum)
+   (prefix-pf-toks    : :list)
+   (mt-slot-id        : :fixnum)
+   (mt-slot-epoch     : :fixnum)
+   (mt-pf-toks        : :list)
+   (prefix-hits       : :fixnum)
+   (prefix-saved      : :fixnum)
+   (prefix-evictions  : :fixnum)
+   (prefix-evict-ack  : :fixnum)
+   prefix-evict-req-b
+   (evict-hook-id     : :symbol)
+   evict-cb-opt)
+  final: #t)
+
+(def (make-full-rt-worker-state)
+  (let ((hid (string->symbol
+               (string-append "idwr-prefix-"
+                              (number->string
+                                (atomic-fxbox-fetch-add! %full-rt-hook-seq-b 1 (memory-order relaxed)))))))
+    (make-full-rt-worker-ctx
+      #f 0 #f #f (make-mutex 'full-rt-worker-ctx)
+      '() 0 -1 0 '() -1 0 '() 0 0 0 0 (make-atomic-fxbox 0) hid #f)))
+
+(def (full-rt-worker-active? st)
+  (and (full-rt-worker-ctx? st) (not (not (full-rt-worker-ctx-rt st)))))
+
+(def (%frt-lcp-len (a : :list) (b : :list) (lim : :fixnum)) => :fixnum
+  (let lp ((xs a) (ys b) (k 0 :- :fixnum))
+    => :fixnum
+    (if (or (fx>= k lim) (null? xs) (null? ys))
+      k
+      (if (fx= (:- (car xs) :fixnum) (:- (car ys) :fixnum))
+        (lp (cdr xs) (cdr ys) (fx+ k 1))
+        k))))
+
+(def (%frt-take-rev (xs : :list) (k : :fixnum)) => :list
+  (let lp ((cur xs) (n k) (acc '() :- :list))
+    => :list
+    (if (or (fx<= n 0) (null? cur)) acc (lp (cdr cur) (fx- n 1) (cons (car cur) acc)))))
+
+(def (%frt-prefix? (pref : :list) (xs : :list)) => :boolean
+  (let lp ((a pref) (b xs))
+    => :boolean
+    (cond ((null? a) #t) ((null? b) #f)
+          ((fx= (:- (car a) :fixnum) (:- (car b) :fixnum)) (lp (cdr a) (cdr b)))
+          (else #f))))
+
+(def (full-rt-worker-release-prefix-locked! (st : full-rt-worker-ctx) (count-evict? : :boolean)) => :boolean
+  (let* ((sid  (full-rt-worker-ctx-prefix-slot-id st))
+         (msid (full-rt-worker-ctx-mt-slot-id st))
+         (had? (or (fx>= sid 0) (fx>= msid 0) (fx> (full-rt-worker-ctx-live-kv-len st) 0))))
+    (when (full-rt-worker-ctx-rt st)
+      (let ((pool (model-session-gdn-pool (full-rt-worker-ctx-rt st))))
+        (when (fx>= sid 0) (with-catch void (lambda () (gdn-pool-release-slot! pool sid))))
+        (when (fx>= msid 0) (with-catch void (lambda () (gdn-pool-release-slot! pool msid))))))
+    (set! (full-rt-worker-ctx-prefix-slot-id st) -1)
+    (set! (full-rt-worker-ctx-prefix-pf-toks st) '())
+    (set! (full-rt-worker-ctx-mt-slot-id st) -1)
+    (set! (full-rt-worker-ctx-mt-pf-toks st) '())
+    (when count-evict?
+      (set! (full-rt-worker-ctx-live-kv-rev st) '())
+      (set! (full-rt-worker-ctx-live-kv-len st) 0)
+      (when (full-rt-worker-ctx-rt st)
+        (with-catch void (lambda () (model-session-reset! (full-rt-worker-ctx-rt st))))))
+    (when (and had? count-evict?)
+      (set! (full-rt-worker-ctx-prefix-evictions st)
+            (fx+ (full-rt-worker-ctx-prefix-evictions st) 1)))
+    had?))
+
+(def (full-rt-worker-drain-evict-locked! (st : full-rt-worker-ctx)) => :void
+  (let ((req (:- (atomic-fxbox-ref (full-rt-worker-ctx-prefix-evict-req-b st) (memory-order acquire)) :fixnum)))
+    (when (not (fx= req (full-rt-worker-ctx-prefix-evict-ack st)))
+      (set! (full-rt-worker-ctx-prefix-evict-ack st) req)
+      (full-rt-worker-release-prefix-locked! st #t)))
+  (void))
+
+;; Deadlock-free physical prefix-cache eviction callable synchronously from
+;; circuit-breaker `on-trip` hooks (defers via SRFI-230 atomic latch if same thread holds `mu`).
+(def (full-rt-worker-evict-prefix-cache! (st : full-rt-worker-ctx)) => :boolean
+  (using (w st :- full-rt-worker-ctx)
+    (atomic-fxbox-fetch-add! w.prefix-evict-req-b 1 (memory-order acquire-release))
+    (if (eq? (mutex-state w.mu) (current-thread))
+      #t
+      (:- (with-owned-mutex-wait w.mu
+            (let ((had? (or (fx>= w.prefix-slot-id 0) (fx>= w.mt-slot-id 0) (fx> w.live-kv-len 0))))
+              (full-rt-worker-drain-evict-locked! w)
+              had?))
+          :boolean))))
+
+(def (full-rt-worker-prefix-stats (st : full-rt-worker-ctx)) => :list
+  (using (w st :- full-rt-worker-ctx)
+    (:- (with-owned-mutex-wait w.mu
+          (full-rt-worker-drain-evict-locked! w)
+          `((cached?      . ,(or (fx>= w.prefix-slot-id 0) (fx>= w.mt-slot-id 0) (fx> w.live-kv-len 0)))
+            (live-kv-len  . ,w.live-kv-len)
+            (slot-id      . ,w.prefix-slot-id)
+            (mt-slot-id   . ,w.mt-slot-id)
+            (hits         . ,w.prefix-hits)
+            (tokens-saved . ,w.prefix-saved)
+            (evictions    . ,w.prefix-evictions)))
+        :list)))
+
+(def (%frt-sync-breaker-hook-locked! (w : full-rt-worker-ctx)) => :void
+  (let ((cur-cb (or (residency-wave-guard-circuit-breaker)
+                    (residency-wave-guard-ensure-host-circuit-breaker! 60))))
+    (when (and (residency-circuit-breaker? cur-cb)
+               (not (eq? cur-cb (full-rt-worker-ctx-evict-cb-opt w))))
+      (when (residency-circuit-breaker? (full-rt-worker-ctx-evict-cb-opt w))
+        (circuit-breaker-unregister-evict-hook!
+          (:- (full-rt-worker-ctx-evict-cb-opt w) residency-breaker)
+          (full-rt-worker-ctx-evict-hook-id w)))
+      (set! (full-rt-worker-ctx-evict-cb-opt w) cur-cb)
+      (circuit-breaker-register-evict-hook!
+        (:- cur-cb residency-breaker) (full-rt-worker-ctx-evict-hook-id w)
+        (lambda () (full-rt-worker-evict-prefix-cache! w)))))
+  (void))
+
+(def (full-rt-worker-close! st)
+  (when (full-rt-worker-ctx? st)
+    (using (w st :- full-rt-worker-ctx)
+      (when (residency-circuit-breaker? w.evict-cb-opt)
+        (circuit-breaker-unregister-evict-hook!
+          (:- w.evict-cb-opt residency-breaker) w.evict-hook-id)
+        (set! w.evict-cb-opt #f))
+      (with-owned-mutex-wait w.mu
+        (full-rt-worker-release-prefix-locked! w #f)
+        (set! w.live-kv-rev '())
+        (set! w.live-kv-len 0)
+        (when (span-kernel-supervisor? w.span-sup)
+          (with-catch void (lambda () (stop-span-kernel-supervisor! w.span-sup)))
+          (set! w.span-sup #f))
+        (when w.rt
+          (with-catch void (lambda () (model-session-close! w.rt)))
+          (set! w.rt #f))
+        (set! w.active-slot 0)
+        (set! w.backend #f)))))
+
+;; Zero-reset LCP KV+GDN multi-turn chat prefill inside `ResidencyWaveGuard`.
+;; Returns `(values total-prompt-toks saved-toks)` or `(values -99 0)` on breaker denial.
+(def (full-rt-worker-begin-chat-lcp-locked! (w : full-rt-worker-ctx) (turns-str : :string))
+  (full-rt-worker-drain-evict-locked! w)
+  (%frt-sync-breaker-hook-locked! w)
+  (let ((budget (residency-wave-guard-snapshot-budget)))
+    (if (not (residency-wave-budget-admit-gpu-wave? budget))
+      (values -99 0)
+      (let* ((rt        (full-rt-worker-ctx-rt w))
+             (prog      (model-session-graph rt))
+             (think?    (and (current-enable-thinking?) #t))
+             (pids      (model-session-encode-chat-tokens rt turns-str think?))
+             (n-pids    (length pids))
+             (eph-tail  (:- (model-session-ephemeral-tail-len rt think?) :fixnum))
+             (new-anc   (fxmax 0 (fxmin (fx- n-pids 1) (fx- n-pids eph-tail))))
+             (nominal?  (eq? (residency-wave-budget-pressure budget) 'nominal))
+             (has-rec?  (and (gpu-prog-has-recurrent? prog) #t))
+             (cur-pos   (:- (gpu-prog-pos prog) :fixnum))
+             (live-ok?  (and (fx> (full-rt-worker-ctx-live-kv-len w) 0)
+                             (fx= cur-pos (full-rt-worker-ctx-live-kv-len w))))
+             (live-toks (if live-ok? (reverse (full-rt-worker-ctx-live-kv-rev w)) '()))
+             (live-lcp  (if (and live-ok? (fx> n-pids 1))
+                          (%frt-lcp-len live-toks pids (fx- n-pids 1))
+                          0))
+             (clen      (length (full-rt-worker-ctx-prefix-pf-toks w)))
+             (mt-len    (length (full-rt-worker-ctx-mt-pf-toks w)))
+             (exact-sl? (and (fx>= (full-rt-worker-ctx-prefix-slot-id w) 0)
+                             (fx> clen 0) (fx= clen (fx- n-pids 1))
+                             (%frt-prefix? (full-rt-worker-ctx-prefix-pf-toks w) pids)))
+             (mt-sl?    (and (not exact-sl?)
+                             (fx>= (full-rt-worker-ctx-mt-slot-id w) 0)
+                             (fx> mt-len 0) (fx< mt-len n-pids)
+                             (%frt-prefix? (full-rt-worker-ctx-mt-pf-toks w) pids)))
+             (live-ex?  (and (not exact-sl?) (not mt-sl?)
+                             live-ok? (fx> live-lcp 0) (fx= live-lcp (full-rt-worker-ctx-live-kv-len w))))
+             (gqa-rw?   (and (not exact-sl?) (not mt-sl?) (not live-ex?)
+                             live-ok? (not has-rec?) (fx> live-lcp 0) (fx< live-lcp (full-rt-worker-ctx-live-kv-len w))))
+             (slot-ok?  (and (not exact-sl?) (not mt-sl?) (not live-ex?) (not gqa-rw?)
+                             (fx>= (full-rt-worker-ctx-prefix-slot-id w) 0)
+                             (fx> clen 0) (fx< clen n-pids)
+                             (%frt-prefix? (full-rt-worker-ctx-prefix-pf-toks w) pids)))
+             (wbox      (box 0))
+             (snap-mt!
+               (lambda ()
+                 (when (and nominal? (fx> new-anc 0) (fx> n-pids 1))
+                   (let* ((pool   (model-session-gdn-pool rt))
+                          (old-mt (full-rt-worker-ctx-mt-slot-id w))
+                          (nep    (fx+ (full-rt-worker-ctx-mt-slot-epoch w) 1))
+                          (nsid   (with-catch (lambda (_e) -1)
+                                    (lambda ()
+                                      (gdn-pool-alloc-and-snapshot-async!
+                                        pool -1 nep (list-ref pids new-anc))))))
+                     (when (fx>= (:- nsid :fixnum) 0)
+                       (when (fx>= old-mt 0)
+                         (with-catch void (lambda () (gdn-pool-release-slot! pool old-mt))))
+                       (set! (full-rt-worker-ctx-mt-slot-id w) (:- nsid :fixnum))
+                       (set! (full-rt-worker-ctx-mt-slot-epoch w) nep)
+                       (set! (full-rt-worker-ctx-mt-pf-toks w)
+                             (reverse (%frt-take-rev pids new-anc))))))))
+             (res
+              (residency-wave-guard-execute!
+                (lambda ()
+                  (let ((pool (model-session-gdn-pool rt)))
+                    (cond
+                      (exact-sl?
+                       (let-values (((rc _rp _re _rt)
+                                     (gdn-pool-restore-slot-async!
+                                       pool (full-rt-worker-ctx-prefix-slot-id w) 0
+                                       (full-rt-worker-ctx-prefix-slot-epoch w))))
+                         (if (fx= (:- rc :fixnum) 0)
+                           (begin
+                             (set-box! wbox 0)
+                             (let-values (((tot sv) (model-session-continue-encoded-with-anchor! rt pids clen clen #f)))
+                               (cons (:- tot :fixnum) (:- sv :fixnum))))
+                           (begin
+                             (full-rt-worker-release-prefix-locked! w #f)
+                             (set-box! wbox (fxmax 1 (fxquotient (fx+ (fxmax 0 (fx- n-pids 1)) 7) 8)))
+                             (let-values (((tot sv) (model-session-continue-encoded-with-anchor! rt pids 0 new-anc snap-mt!)))
+                               (cons (:- tot :fixnum) (:- sv :fixnum)))))))
+                      (mt-sl?
+                       (let-values (((rc _rp _re _rt)
+                                     (gdn-pool-restore-slot-async!
+                                       pool (full-rt-worker-ctx-mt-slot-id w) 0
+                                       (full-rt-worker-ctx-mt-slot-epoch w))))
+                         (if (fx= (:- rc :fixnum) 0)
+                           (let ((dpf (fxmax 0 (fx- n-pids mt-len 1))))
+                             (set-box! wbox (if (fx<= dpf 0) 0 (fxquotient (fx+ dpf 7) 8)))
+                             (let-values (((tot sv)
+                                           (model-session-continue-encoded-with-anchor!
+                                             rt pids mt-len new-anc (and (fx> new-anc mt-len) snap-mt!))))
+                               (cons (:- tot :fixnum) (:- sv :fixnum))))
+                           (begin
+                             (full-rt-worker-release-prefix-locked! w #f)
+                             (set-box! wbox (fxmax 1 (fxquotient (fx+ (fxmax 0 (fx- n-pids 1)) 7) 8)))
+                             (let-values (((tot sv) (model-session-continue-encoded-with-anchor! rt pids 0 new-anc snap-mt!)))
+                               (cons (:- tot :fixnum) (:- sv :fixnum)))))))
+                      ((or live-ex? gqa-rw?)
+                       (when gqa-rw? (gpu-prog-set-pos! prog live-lcp))
+                       (let ((dpf (fxmax 0 (fx- n-pids live-lcp 1))))
+                         (set-box! wbox (if (fx<= dpf 0) 0 (fxquotient (fx+ dpf 7) 8)))
+                         (let-values (((tot sv)
+                                       (model-session-continue-encoded-with-anchor!
+                                         rt pids live-lcp new-anc (and (fx> new-anc live-lcp) snap-mt!))))
+                           (cons (:- tot :fixnum) (:- sv :fixnum)))))
+                      (slot-ok?
+                       (let-values (((rc _rp _re _rt)
+                                     (gdn-pool-restore-slot-async!
+                                       pool (full-rt-worker-ctx-prefix-slot-id w) 0
+                                       (full-rt-worker-ctx-prefix-slot-epoch w))))
+                         (if (fx= (:- rc :fixnum) 0)
+                           (let ((dpf (fxmax 0 (fx- n-pids clen 1))))
+                             (set-box! wbox (if (fx<= dpf 0) 0 (fxquotient (fx+ dpf 7) 8)))
+                             (let-values (((tot sv)
+                                           (model-session-continue-encoded-with-anchor!
+                                             rt pids clen new-anc (and (fx> new-anc clen) snap-mt!))))
+                               (cons (:- tot :fixnum) (:- sv :fixnum))))
+                           (begin
+                             (full-rt-worker-release-prefix-locked! w #f)
+                             (set-box! wbox (fxmax 1 (fxquotient (fx+ (fxmax 0 (fx- n-pids 1)) 7) 8)))
+                             (let-values (((tot sv) (model-session-continue-encoded-with-anchor! rt pids 0 new-anc snap-mt!)))
+                               (cons (:- tot :fixnum) (:- sv :fixnum)))))))
+                      (else
+                       (full-rt-worker-release-prefix-locked! w #f)
+                       (set-box! wbox (fxmax 1 (fxquotient (fx+ (fxmax 0 (fx- n-pids 1)) 7) 8)))
+                       (let-values (((tot sv) (model-session-continue-encoded-with-anchor! rt pids 0 new-anc snap-mt!)))
+                         (cons (:- tot :fixnum) (:- sv :fixnum)))))))
+                (lambda (_deny) (cons -99 0))
+                #f 'primary-gen #f wbox))
+             (ntok (:- (car res) :fixnum))
+             (sv   (:- (cdr res) :fixnum)))
+        (when (fx> ntok 0)
+          (let* ((opids (model-session-last-prompt-ids rt))
+                 (olen  (if (list? opids) (length opids) 0)))
+            (if (fx> olen 1)
+              (begin
+                (set! (full-rt-worker-ctx-live-kv-rev w) (%frt-take-rev opids (fx- olen 1)))
+                (set! (full-rt-worker-ctx-live-kv-len w) (fx- olen 1)))
+              (begin
+                (set! (full-rt-worker-ctx-live-kv-rev w) '())
+                (set! (full-rt-worker-ctx-live-kv-len w) 0)))
+            (if (fx> sv 0)
+              (begin
+                (set! (full-rt-worker-ctx-prefix-hits w) (fx+ (full-rt-worker-ctx-prefix-hits w) 1))
+                (set! (full-rt-worker-ctx-prefix-saved w) (fx+ (full-rt-worker-ctx-prefix-saved w) sv)))
+              (when (and nominal? (list? opids) (fx> olen 1))
+                (let* ((pool   (model-session-gdn-pool rt))
+                       (old-ex (full-rt-worker-ctx-prefix-slot-id w))
+                       (nep    (fx+ (full-rt-worker-ctx-prefix-slot-epoch w) 1))
+                       (sid    (with-catch (lambda (_e) -1)
+                                 (lambda ()
+                                   (gdn-pool-alloc-and-snapshot-async!
+                                     pool -1 nep (:- (model-session-next-input-tok rt) :fixnum))))))
+                  (when (fx>= (:- sid :fixnum) 0)
+                    (when (fx>= old-ex 0)
+                      (with-catch void (lambda () (gdn-pool-release-slot! pool old-ex))))
+                    (set! (full-rt-worker-ctx-prefix-slot-id w) (:- sid :fixnum))
+                    (set! (full-rt-worker-ctx-prefix-slot-epoch w) nep)
+                    (set! (full-rt-worker-ctx-prefix-pf-toks w)
+                          (reverse (%frt-take-rev opids (fx- olen 1))))))))))
+        (full-rt-worker-drain-evict-locked! w)
+        (values ntok sv)))))
+
+;; ============================================================================
+;; 2. Zero-Alloc IDWR TCP SpanEmitter & Guarded Metal WaveActuator
+;; ============================================================================
+
+(defstruct idwr-tcp-span-emitter
+  (conn
+   (seq            : :fixnum)
+   (op-code        : :fixnum)
+   (tok-status     : :fixnum)
+   (enc-frame-fn   : :procedure)
+   (write-frame-fn : :procedure)
+   (wave-buf       : :u8vector)
+   (wave-pos       : :fixnum)
+   (step-cnt       : :fixnum)
+   (rss-mb         : :fixnum)
+   step-cnt-box
+   broken-b
+   cancel-flag-b)
+  final: #t)
+
+(def (%idwr-em-flush! (em : idwr-tcp-span-emitter)) => :void
+  (using (e em :- idwr-tcp-span-emitter)
+    (when (and (fx> e.wave-pos 0) (fx= (atomic-fxbox-ref e.broken-b (memory-order acquire)) 0))
+      (let ((n e.wave-pos))
+        (set! e.wave-pos 0)
+        (with-catch
+          (lambda (_ex)
+            (atomic-fxbox-set! e.broken-b 1 (memory-order release))
+            (atomic-fxbox-set! e.cancel-flag-b 1 (memory-order release)))
+          (lambda ()
+            (write-subu8vector e.wave-buf 0 n e.conn)
+            (force-output e.conn))))))
+  (void))
+
+(def (%idwr-em-delta! (self : idwr-tcp-span-emitter) _req _mod _chat? (text : :string)) => :fixnum
+  (using (e self :- idwr-tcp-span-emitter)
+    (if (or (fx<= (string-length text) 0)
+            (not (fx= (atomic-fxbox-ref e.broken-b (memory-order acquire)) 0)))
+      0
+      (let* ((u8   (string->utf8 text))
+             (plen (u8vector-length u8))
+             (need (fx+ 64 plen))
+             (hdr  (:- (e.enc-frame-fn e.op-code e.seq e.tok-status
+                                       (list 0 e.step-cnt plen e.rss-mb))
+                       :u8vector)))
+        (set! e.step-cnt (fx+ e.step-cnt 1))
+        (set-box! e.step-cnt-box (+ (unbox e.step-cnt-box) 1))
+        (when (fx> (fx+ e.wave-pos need) (u8vector-length e.wave-buf))
+          (%idwr-em-flush! self))
+        (when (fx= (atomic-fxbox-ref e.broken-b (memory-order acquire)) 0)
+          (if (fx> need (u8vector-length e.wave-buf))
+            (with-catch
+              (lambda (_ex)
+                (atomic-fxbox-set! e.broken-b 1 (memory-order release))
+                (atomic-fxbox-set! e.cancel-flag-b 1 (memory-order release)))
+              (lambda () (e.write-frame-fn e.conn hdr u8 plen) (force-output e.conn)))
+            (let ((off e.wave-pos))
+              (subu8vector-move! hdr 0 64 e.wave-buf off)
+              (when (fx> plen 0) (subu8vector-move! u8 0 plen e.wave-buf (fx+ off 64)))
+              (set! e.wave-pos (fx+ off need))
+              (%idwr-em-flush! self))))
+        plen))))
+
+(implement SpanEmitterIface idwr-tcp-span-emitter
+  (emit-delta!      %idwr-em-delta!)
+  (emit-tool-delta! (lambda (_s _r _m _tc _mt _us) 0))
+  (emit-final!      (lambda (s _r _m _c _rsn _mt _us) (%idwr-em-flush! s) 0))
+  (emit-done!       (lambda (s) (%idwr-em-flush! s) 0)))
+
+(defstruct idwr-metal-wave-actuator
+  ((w          : full-rt-worker-ctx)
+   (bk         : decode-backend)
+   prog
+   tenc
+   (eos-ids    : :list)
+   (pending    : :fixnum)
+   (step-seed  : :fixnum)
+   (temp       : :flonum)
+   (toks-in    : :s32vector)
+   (toks-out   : :s32vector)
+   (wave-bytes : :integer))
+  final: #t)
+
+(def (%idwr-act-wave! (self : idwr-metal-wave-actuator)
+                      sync-s32 sync-n draft-s32 draft-n _mcde-ok?)
+  (using (a self :- idwr-metal-wave-actuator)
+    (let* ((w      a.w)
+           (sn     (fxmax 0 (:- sync-n :fixnum)))
+           (dn     (fxmax 0 (:- draft-n :fixnum)))
+           (budget (residency-wave-guard-snapshot-budget #f (fxmax 1 dn) #f #f 'primary-gen)))
+      (if (not (residency-wave-budget-admit-gpu-wave? budget))
+        (vector 0 -1 0 #f 0)
+        (let ((sync-ok?
+               (if (fx<= sn 0)
+                 #t
+                 (let ((rc (residency-wave-guard-execute!
+                             (lambda ()
+                               (s32vector-set! a.toks-in 0 a.pending)
+                               (let cp ((i 0 :- :fixnum))
+                                 (when (fx< i (fx- sn 1))
+                                   (s32vector-set! a.toks-in (fx+ i 1)
+                                                   (s32vector-ref (:- sync-s32 :s32vector) i))
+                                   (cp (fx+ i 1))))
+                               (gpu-prog-sync-forced-span! a.prog a.tenc a.toks-in sn 0))
+                             (lambda (_d) -99) #f 'primary-gen)))
+                   (if (fx>= (:- rc :fixnum) 0)
+                     (begin
+                       (let rec ((i 0 :- :fixnum))
+                         (when (fx< i sn)
+                           (set! (full-rt-worker-ctx-live-kv-rev w)
+                                 (cons (s32vector-ref a.toks-in i) (full-rt-worker-ctx-live-kv-rev w)))
+                           (rec (fx+ i 1))))
+                       (set! (full-rt-worker-ctx-live-kv-len w)
+                             (fx+ (full-rt-worker-ctx-live-kv-len w) sn))
+                       (set! a.pending (s32vector-ref (:- sync-s32 :s32vector) (fx- sn 1)))
+                       #t)
+                     #f)))))
+          (if (not sync-ok?)
+            (vector 0 -1 0 #f 0)
+            (let* ((cur-p   (:- ((decode-backend-pos-fn a.bk)) :fixnum))
+                   (max-s   (:- ((decode-backend-max-seq-fn a.bk)) :fixnum))
+                   (seq-rem (fxmax 0 (fx- max-s 1 cur-p)))
+                   (raw-dn  (fxmin dn (fxmin (residency-wave-budget-max-gamma budget) (fxmin 15 seq-rem))))
+                   (eff-dn  (if (and (fx>= raw-dn 8) (fx<= raw-dn 10)) 7 raw-dn))
+                   (sd      a.step-seed))
+              (set! a.step-seed (fx+ sd 1))
+              (cond
+                ((fx<= seq-rem 0) (vector 0 (car a.eos-ids) 0 #f 0))
+                ((fx= eff-dn 0)
+                 (let ((res (residency-wave-guard-execute!
+                              (lambda ()
+                                (let-values (((nt nanf) ((decode-backend-step-fn a.bk) a.pending a.temp sd)))
+                                  (cons nt nanf)))
+                              (lambda (_d) (cons -1 1)) #f 'primary-gen)))
+                   (let ((nt (:- (car res) :fixnum)) (nanf (:- (cdr res) :fixnum)))
+                     (if (or (fx< nt 0) (not (fx= nanf 0)))
+                       (vector 0 -1 0 #f 0)
+                       (begin
+                         (set! (full-rt-worker-ctx-live-kv-rev w)
+                               (cons a.pending (full-rt-worker-ctx-live-kv-rev w)))
+                         (set! (full-rt-worker-ctx-live-kv-len w)
+                               (fx+ (full-rt-worker-ctx-live-kv-len w) 1))
+                         (set! a.pending nt)
+                         (vector 0 nt 220 #f a.wave-bytes))))))
+                (else
+                 (let ((bn (fx+ 1 eff-dn)))
+                   (s32vector-set! a.toks-in 0 a.pending)
+                   (let cp ((i 0 :- :fixnum))
+                     (when (fx< i eff-dn)
+                       (s32vector-set! a.toks-in (fx+ i 1) (s32vector-ref (:- draft-s32 :s32vector) i))
+                       (cp (fx+ i 1))))
+                   (let ((res (residency-wave-guard-execute!
+                                (lambda ()
+                                  (let-values (((na nanf)
+                                                ((decode-backend-verify-batch-fn a.bk)
+                                                 a.toks-in bn a.temp sd a.toks-out)))
+                                    (cons na nanf)))
+                                (lambda (_d) (cons 0 1)) #f 'primary-gen)))
+                     (let ((na (:- (car res) :fixnum)) (nanf (:- (cdr res) :fixnum)))
+                       (if (or (fx<= na 0) (not (fx= nanf 0)))
+                         (vector 0 -1 0 #f 0)
+                         (let* ((acc (fxmax 0 (fxmin eff-dn (fx- na 1))))
+                                (bt  (s32vector-ref a.toks-out acc)))
+                           (let rec ((i 0 :- :fixnum))
+                             (when (fx< i na)
+                               (set! (full-rt-worker-ctx-live-kv-rev w)
+                                     (cons (s32vector-ref a.toks-in i) (full-rt-worker-ctx-live-kv-rev w)))
+                               (rec (fx+ i 1))))
+                           (set! (full-rt-worker-ctx-live-kv-len w)
+                                 (fx+ (full-rt-worker-ctx-live-kv-len w) na))
+                           (set! a.pending bt)
+                           (vector acc bt (if (fx> acc 0) 60 220) #f a.wave-bytes)))))))))))))))
+
+(implement WaveActuatorIface idwr-metal-wave-actuator
+  (exec-coalesced-wave! %idwr-act-wave!))
+
+;; Execute Opcode 27 `"span-first"` over ONE persistent TCP socket using
+;; `execute-span-turn-actor!` (`'fast-abort` algebraic effect handler), returning
+;; `(values tel-summary-vec broken?)`.
+(def (full-rt-worker-run-span-first-stream! (st : full-rt-worker-ctx)
+                                            (bk : decode-backend)
+                                            conn (seq : :fixnum)
+                                            (op-code : :fixnum) (tok-status : :fixnum)
+                                            (enc-frame-fn : :procedure) (write-frame-fn : :procedure)
+                                            (wave-buf : :u8vector) (out-u8 : :u8vector)
+                                            (rss0 : :fixnum) step-cnt-box
+                                            (max-toks : :fixnum) (temp : :flonum) (seed : :fixnum))
+  (let* ((rt    (full-rt-worker-ctx-rt st))
+         (t-sp0 (time->seconds (current-time)))
+         (sup   (or (full-rt-worker-ctx-span-sup st)
+                    (let ((s (start-span-kernel-supervisor!)))
+                      (set! (full-rt-worker-ctx-span-sup st) s)
+                      s)))
+         (pids  (model-session-last-prompt-ids rt))
+         (sd    (suffix-drafter-ingest-list! (make-suffix-drafter 2 8 8192)
+                  (if (list? pids) pids '())))
+         (plan  (compile-turn-span-plan
+                  DefaultSpanServingEngine. CodingEditRegime.
+                  `((suffix-drafter . ,sd) (temperature . ,temp))))
+         (brk-b (make-atomic-fxbox 0))
+         (cnc-b (make-atomic-fxbox 0))
+         (em-raw (make-idwr-tcp-span-emitter
+                   conn seq op-code tok-status enc-frame-fn write-frame-fn
+                   wave-buf 0 0 rss0 step-cnt-box brk-b cnc-b))
+         (prog  (model-session-graph rt))
+         (eoss  (let ((es (model-session-eos-ids rt))) (if (pair? es) es '(-1))))
+         (act-raw (make-idwr-metal-wave-actuator
+                    st bk prog (make-metal-tape-encoder prog) eoss
+                    (:- (model-session-next-input-tok rt) :fixnum)
+                    seed temp (make-s32vector 64 0) (make-s32vector 64 -1)
+                    2300000000))
+         (dec-fn (lambda (tid)
+                   (if (or (not (fixnum? tid)) (fx< tid 0))
+                     ""
+                     (let ((pl (:- (model-session-decode-token->utf8! rt tid #f out-u8) :fixnum)))
+                       (if (fx> pl 0) (utf8->string (subu8vector out-u8 0 pl)) "")))))
+         (rcpt  (execute-span-turn-actor!
+                  sup
+                  (make-span-turn-request
+                    (string-append "idwr-" (number->string seq))
+                    "idwr-metal" #t max-toks 1
+                    (:- (model-session-next-input-tok rt) :fixnum)
+                    plan (SpanEmitterIface em-raw) (WaveActuatorIface act-raw)
+                    dec-fn #f #f cnc-b eoss '()
+                    2300000000 0 36 0 10.0 2.0 0.5)))
+         (sp-ms (inexact->exact (round (* (- (time->seconds (current-time)) t-sp0) 1000.0))))
+         (gtoks (span-turn-receipt-total-tokens rcpt))
+         (gwvs  (span-turn-receipt-gpu-waves rcpt))
+         (r2acc (span-turn-receipt-r2-draft-accepted rcpt))
+         (tau100 (inexact->exact (round (* (/ (exact->inexact (fxmax 1 gtoks))
+                                              (exact->inexact (fxmax 1 gwvs))) 100.0)))))
+    (values (vector gtoks gwvs r2acc r2acc tau100 sp-ms)
+            (not (fx= (atomic-fxbox-ref brk-b (memory-order acquire)) 0)))))

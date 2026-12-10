@@ -7,11 +7,14 @@
 ;;;   over the model-agnostic Metal platform graph interface (`kont_mtl_graph_t`)
 ;;;   STRICTLY inside the Worker OS process so the Coordinator holds `0 MB` GPU
 ;;;   memory and `active_big_models <= 1` (unload-before-load).
-;;;   Opcodes on the existing 64-byte `fast-rpc` TCP wire (`magic = #x4B4D4F45`):
+;;;   Supports zero-reset LCP KV+GDN multi-turn prefix reuse, adaptive residency
+;;;   circuit-breaker fail-closed guards, and Span-First `'fast-abort` streaming:
 ;;;     - 25 (`+op-idwr-full-prefill+`): [64B header + N UTF-8 bytes turns_wire] -> [64B reply]
 ;;;     - 26 (`+op-idwr-full-step+`):    [64B header] -> [64B reply + M UTF-8 bytes piece]
+;;;     - 27 (`+op-idwr-full-stream+`):  [64B header + turns_wire + strat] -> streaming frames
 
-(import (only-in :clan/poo/object .@)
+(import :std/sync/mutex-guard
+        (only-in :clan/poo/object .@)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le! u8-ref-u32-le)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/models/mtl-graph/registry
@@ -19,7 +22,9 @@
         :tao3k/kontinuum/runtime/decode/metal-wave-actuator
         :tao3k/kontinuum/runtime/decode/engine
         :tao3k/kontinuum/runtime/decode/post-bandwidth-orchestrator
-        :tao3k/kontinuum/server/epistemic-plane/post-bandwidth-decode-bridge)
+        :tao3k/kontinuum/server/epistemic-plane/post-bandwidth-decode-bridge
+        :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
+        "full-rt-span-bridge.ss")
 
 (export
   +op-idwr-full-prefill+
@@ -28,6 +33,8 @@
   make-full-rt-worker-state
   full-rt-worker-close!
   full-rt-worker-active?
+  full-rt-worker-evict-prefix-cache!
+  full-rt-worker-prefix-stats
   full-rt-worker-handle-prefill!
   full-rt-worker-handle-step!
   full-rt-worker-handle-stream!
@@ -84,18 +91,30 @@
 (def (%now-us)
   (inexact->exact (round (* (time->seconds (current-time)) 1000000.0))))
 
-;; Worker-side state: #(rt-ptr active-slot decode-backend)
-(def (make-full-rt-worker-state) (vector #f 0 #f))
-
-(def (full-rt-worker-active? st)
-  (and (vector? st) (not (not (vector-ref st 0)))))
-
-(def (full-rt-worker-close! st)
-  (when (and (vector? st) (vector-ref st 0))
-    (model-session-close! (vector-ref st 0))
-    (vector-set! st 0 #f)
-    (vector-set! st 1 0)
-    (vector-set! st 2 #f)))
+(def (%ensure-slot-session-locked! host (st : full-rt-worker-ctx) (slot : :fixnum) gguf close-moe-fn)
+  (let ((cur-slot (full-rt-worker-ctx-active-slot st))
+        (cur-rt   (full-rt-worker-ctx-rt st)))
+    ;; Strict single-active-big-model invariant (`active_big <= 1`):
+    ;; unload any sliding-MoE slab AND any different-slot full runtime before open!
+    (when (or (not cur-rt) (not (fx= cur-slot slot)))
+      (full-rt-worker-release-prefix-locked! st #f)
+      (set! (full-rt-worker-ctx-live-kv-rev st) '())
+      (set! (full-rt-worker-ctx-live-kv-len st) 0)
+      (when cur-rt
+        (with-catch void (lambda () (model-session-close! cur-rt)))
+        (set! (full-rt-worker-ctx-rt st) #f))
+      (close-moe-fn)
+      (let* ((gdir (path-directory gguf))
+             (t1   (path-expand "tokenizer/tokenizer.json" gdir))
+             (t2   (path-expand "tokenizer.json" gdir))
+             (tokp (cond ((file-exists? t1) t1) ((file-exists? t2) t2) (else #f)))
+             (new-rt (if tokp (open-model-session gguf 2048 tokp) (open-model-session gguf 2048))))
+        (unless new-rt (error "open-model-session failed" gguf))
+        (set! (full-rt-worker-ctx-rt st) new-rt)
+        (set! (full-rt-worker-ctx-active-slot st) slot)
+        (set! (full-rt-worker-ctx-backend st) #f)
+        (set-box! (.@ host active-slot-box) slot)
+        (set-box! (.@ host swap-cnt-box) (+ (unbox (.@ host swap-cnt-box)) 1))))))
 
 (def (full-rt-worker-handle-prefill! host st conn req seq close-moe-fn)
   (with-catch
@@ -116,37 +135,26 @@
             (displayln "[full-rt-worker] unknown slot=" slot (current-error-port))
             (write-subu8vector (%enc-frame +op-idwr-full-prefill+ seq 2 '(0)) 0 64 conn)
             (force-output conn))
-          (let* ((t0 (%now-us))
-                 (cur-slot (vector-ref st 1))
-                 (cur-rt   (vector-ref st 0))
-                 (gguf     (list-ref (cdr entry) 1)))
-            ;; Strict single-active-big-model invariant (`active_big <= 1`):
-            ;; unload any sliding-MoE slab AND any different-slot full runtime before open!
-            (when (or (not cur-rt) (not (= cur-slot slot)))
-              (close-moe-fn)
-              (let ((new-rt (open-model-session gguf 2048)))
-                (unless new-rt (error "open-model-session failed" gguf))
-                (vector-set! st 0 new-rt)
-                (vector-set! st 1 slot)
-                (vector-set! st 2 #f)
-                (set-box! (.@ host active-slot-box) slot)
-                (set-box! (.@ host swap-cnt-box) (+ (unbox (.@ host swap-cnt-box)) 1))))
-            (let* ((rt (vector-ref st 0))
-                   (ntoks (model-session-begin-chat! rt turns-str))
-                   (vs (model-session-vocab-size rt))
-                   (dt (max 1 (- (%now-us) t0)))
-                   (rss (quotient (c-kont-idwr-phys-footprint-kb) 1024)))
-              (if (<= ntoks 0)
-                (begin
-                  (display "[full-rt-worker] begin-chat failed ntoks=" (current-error-port))
-                  (display ntoks (current-error-port))
-                  (newline (current-error-port))
-                  (force-output (current-error-port))
-                  (write-subu8vector (%enc-frame +op-idwr-full-prefill+ seq 2 '(0)) 0 64 conn))
-                (write-subu8vector
-                  (%enc-frame +op-idwr-full-prefill+ seq 1 (list slot vs ntoks dt rss))
-                  0 64 conn))
-              (force-output conn))))))))
+          (with-owned-mutex-wait (full-rt-worker-ctx-mu st)
+            (let* ((t0 (%now-us))
+                   (gguf (list-ref (cdr entry) 1)))
+              (%ensure-slot-session-locked! host st slot gguf close-moe-fn)
+              (let-values (((ntoks _saved) (full-rt-worker-begin-chat-lcp-locked! st turns-str)))
+                (let* ((rt  (full-rt-worker-ctx-rt st))
+                       (vs  (model-session-vocab-size rt))
+                       (dt  (max 1 (- (%now-us) t0)))
+                       (rss (quotient (c-kont-idwr-phys-footprint-kb) 1024)))
+                  (if (<= ntoks 0)
+                    (begin
+                      (display "[full-rt-worker] begin-chat failed ntoks=" (current-error-port))
+                      (display ntoks (current-error-port))
+                      (newline (current-error-port))
+                      (force-output (current-error-port))
+                      (write-subu8vector (%enc-frame +op-idwr-full-prefill+ seq 2 '(0)) 0 64 conn))
+                    (write-subu8vector
+                      (%enc-frame +op-idwr-full-prefill+ seq 1 (list slot vs ntoks dt rss))
+                      0 64 conn))
+                  (force-output conn))))))))))
 
 (def (full-rt-worker-handle-step! host st conn req seq)
   (with-catch
@@ -157,35 +165,46 @@
         (write-subu8vector (%enc-frame +op-idwr-full-step+ seq 2 '(0)) 0 64 conn)
         (force-output conn))))
     (lambda ()
-      (let ((rt (vector-ref st 0)))
-        (if (not rt)
-          (begin
-            (write-subu8vector (%enc-frame +op-idwr-full-step+ seq 2 '(0)) 0 64 conn)
-            (force-output conn))
-          (let* ((temp (exact->inexact (/ (%get-u32 req 4) 1000.0)))
-                 (seed (%get-u32 req 5))
-                 (out-u8 (make-u8vector 256 0))
-                 (out-u4 (make-u32vector 4 0))
-                 (plen (model-session-next-piece! rt temp seed out-u8 out-u4))
-                 (rss (quotient (c-kont-idwr-phys-footprint-kb) 1024)))
-            (if (< plen 0)
-              (begin
-                (write-subu8vector (%enc-frame +op-idwr-full-step+ seq 2 '(0)) 0 64 conn)
-                (force-output conn))
-              (let ((hdr (%enc-frame +op-idwr-full-step+ seq 1
-                           (list (u32vector-ref out-u4 0)
-                                 (u32vector-ref out-u4 1)
-                                 (u32vector-ref out-u4 2)
-                                 (u32vector-ref out-u4 3)
-                                 plen
-                                 rss))))
-                (set-box! (.@ host step-cnt-box) (+ (unbox (.@ host step-cnt-box)) 1))
-                (%write-frame+payload! conn hdr out-u8 plen)
-                (force-output conn)))))))))
+      (with-owned-mutex-wait (full-rt-worker-ctx-mu st)
+        (full-rt-worker-drain-evict-locked! st)
+        (let ((rt (full-rt-worker-ctx-rt st)))
+          (if (or (not rt) (not (residency-wave-budget-admit-gpu-wave? (residency-wave-guard-snapshot-budget))))
+            (begin
+              (write-subu8vector (%enc-frame +op-idwr-full-step+ seq 2 '(0)) 0 64 conn)
+              (force-output conn))
+            (let* ((temp (exact->inexact (/ (%get-u32 req 4) 1000.0)))
+                   (seed (%get-u32 req 5))
+                   (in-tok (:- (model-session-next-input-tok rt) :fixnum))
+                   (out-u8 (make-u8vector 256 0))
+                   (out-u4 (make-u32vector 4 0))
+                   (plen (:- (residency-wave-guard-execute!
+                               (lambda () (model-session-next-piece! rt temp seed out-u8 out-u4))
+                               (lambda (_d) -99) #f 'primary-gen)
+                             :fixnum))
+                   (rss (quotient (c-kont-idwr-phys-footprint-kb) 1024)))
+              (if (< plen 0)
+                (begin
+                  (write-subu8vector (%enc-frame +op-idwr-full-step+ seq 2 '(0)) 0 64 conn)
+                  (force-output conn))
+                (let ((hdr (%enc-frame +op-idwr-full-step+ seq 1
+                             (list (u32vector-ref out-u4 0)
+                                   (u32vector-ref out-u4 1)
+                                   (u32vector-ref out-u4 2)
+                                   (u32vector-ref out-u4 3)
+                                   plen
+                                   rss))))
+                  (set! (full-rt-worker-ctx-live-kv-rev st)
+                        (cons in-tok (full-rt-worker-ctx-live-kv-rev st)))
+                  (set! (full-rt-worker-ctx-live-kv-len st)
+                        (fx+ (full-rt-worker-ctx-live-kv-len st) 1))
+                  (set-box! (.@ host step-cnt-box) (+ (unbox (.@ host step-cnt-box)) 1))
+                  (%write-frame+payload! conn hdr out-u8 plen)
+                  (force-output conn))))))))))
 
 ;; Opcode 27 (`+op-idwr-full-stream+`): Zero-Bubble Persistent Single-TCP Burst Stream!
-;; Runs `runtime/decode/` (Scheme AMX + EMMU-KV + Temporal-Causality ASCENT + Suffix Tree)
-;; strictly inside the Worker OS process and streams sanitized UTF-8 pieces over ONE socket!
+;; Supports `"span-first"` (`execute-span-turn-actor!` `'fast-abort` continuation kernel),
+;; `"post-bandwidth"` / `"forced-first"`, and modular `runtime/decode/` strategies with
+;; zero-reset LCP KV+GDN multi-turn prefix reuse and adaptive residency circuit breaker!
 (def (full-rt-worker-handle-stream! host st conn req seq close-moe-fn)
   (with-catch
     (lambda (e)
@@ -210,154 +229,157 @@
           (begin
             (write-subu8vector (%enc-frame +op-idwr-full-stream+ seq 2 '(0)) 0 64 conn)
             (force-output conn))
-          (let* ((t0 (%now-us))
-                 (cur-slot (vector-ref st 1))
-                 (cur-rt   (vector-ref st 0))
-                 (gguf     (list-ref (cdr entry) 1)))
-            (when (or (not cur-rt) (not (= cur-slot slot)))
-              (close-moe-fn)
-              (let ((new-rt (open-model-session gguf 2048)))
-                (unless new-rt (error "open-model-session failed" gguf))
-                (vector-set! st 0 new-rt)
-                (vector-set! st 1 slot)
-                (vector-set! st 2 #f)
-                (set-box! (.@ host active-slot-box) slot)
-                (set-box! (.@ host swap-cnt-box) (+ (unbox (.@ host swap-cnt-box)) 1))))
-            (let* ((rt    (vector-ref st 0))
-                   (ntoks (model-session-begin-chat! rt turns-str))
-                   (vs    (model-session-vocab-size rt))
-                   (dt    (max 1 (- (%now-us) t0)))
-                   (rss0  (quotient (c-kont-idwr-phys-footprint-kb) 1024)))
-              (if (<= ntoks 0)
-                (begin
-                  (write-subu8vector (%enc-frame +op-idwr-full-stream+ seq 2 '(0)) 0 64 conn)
-                  (force-output conn))
-                (let* ((strat (with-catch (lambda (_) (resolve-decode-strategy "tree-spec"))
-                                          (lambda () (resolve-decode-strategy strat-nm))))
-                       (bk    (or (vector-ref st 2)
-                                  (let ((b (make-metal-graph-decode-backend
-                                             (model-session-graph rt)
-                                             (model-session-eos-ids rt)
-                                             (model-session-mtp-draft-fn rt)
-                                             (.@ strat use-scheme-amx?)
-                                             #f
-                                             #f
-                                             (lambda (na lslot . rest)
-                                               (apply model-session-mtp-advance! rt na lslot rest))
-                                             #f
-                                             #f
-                                             (and (.@ strat enable-self-draft?)
-                                                  (model-session-ranked-shortlist-core rt)))))
-                                    (vector-set! st 2 b)
-                                    b)))
-                       (eng   (make-decode-engine strat bk))
-                       (out-u8 (make-u8vector 256 0))
-                       ;; Pre-allocated wave buffer: flushes 1..64 accepted tokens in ONE TCP write!
-                       (wave-buf (make-u8vector 24576 0))
-                       (wave-pos (box 0))
-                       (wave-rss (box rss0))
-                       (step-box (box 0))
-                       (broken?  (box #f))
-                       (flush-wave!
-                         (lambda ()
-                           (let ((wlen (unbox wave-pos)))
-                             (when (and (> wlen 0) (not (unbox broken?)))
-                               (set-box! wave-pos 0)
-                               (with-catch
-                                 (lambda (_) (set-box! broken? #t))
-                                 (lambda ()
-                                   (write-subu8vector wave-buf 0 wlen conn)
-                                   (force-output conn))))))))
-                  ;; 1. Send initial prefill ACK frame on the single open TCP stream
-                  (write-subu8vector
-                    (%enc-frame +op-idwr-full-stream+ seq 1 (list slot vs ntoks dt rss0))
-                    0 64 conn)
-                  (force-output conn)
-                  ;; 2. Run Post-Bandwidth Forced-First Orchestrator or modular decode engine
-                  ;;    and stream accepted UTF-8 pieces over ONE persistent TCP socket.
-                  (let* ((emit-token!
-                          (lambda (tok-id)
-                            (unless (unbox broken?)
-                              (let* ((st-i (unbox step-box))
-                                     (plen (model-session-decode-token->utf8! rt tok-id #f out-u8))
-                                     (need (+ 64 plen))
-                                     (hdr  (%enc-frame +op-idwr-full-stream+ seq +stream-status-token+
-                                             (list tok-id st-i plen (unbox wave-rss)))))
-                                (set-box! step-box (+ st-i 1))
-                                (set-box! (.@ host step-cnt-box) (+ (unbox (.@ host step-cnt-box)) 1))
-                                (when (> (+ (unbox wave-pos) need) 24576)
-                                  (flush-wave!))
+          (with-owned-mutex-wait (full-rt-worker-ctx-mu st)
+            (let* ((t0 (%now-us))
+                   (gguf (list-ref (cdr entry) 1)))
+              (%ensure-slot-session-locked! host st slot gguf close-moe-fn)
+              (let-values (((ntoks _saved) (full-rt-worker-begin-chat-lcp-locked! st turns-str)))
+                (let* ((rt   (full-rt-worker-ctx-rt st))
+                       (vs   (model-session-vocab-size rt))
+                       (dt   (max 1 (- (%now-us) t0)))
+                       (rss0 (quotient (c-kont-idwr-phys-footprint-kb) 1024)))
+                  (if (<= ntoks 0)
+                    (begin
+                      (write-subu8vector (%enc-frame +op-idwr-full-stream+ seq 2 '(0)) 0 64 conn)
+                      (force-output conn))
+                    (let* ((use-span? (or (string=? strat-nm "span-first") (string=? strat-nm "span")))
+                           (strat (with-catch (lambda (_) (resolve-decode-strategy "tree-spec"))
+                                              (lambda () (resolve-decode-strategy strat-nm))))
+                           (bk    (or (full-rt-worker-ctx-backend st)
+                                      (let ((b (make-metal-graph-decode-backend
+                                                 (model-session-graph rt)
+                                                 (model-session-eos-ids rt)
+                                                 (model-session-mtp-draft-fn rt)
+                                                 (.@ strat use-scheme-amx?)
+                                                 #f
+                                                 #f
+                                                 (lambda (na lslot . rest)
+                                                   (apply model-session-mtp-advance! rt na lslot rest))
+                                                 use-span?
+                                                 #f
+                                                 (and (not use-span?)
+                                                      (.@ strat enable-self-draft?)
+                                                      (model-session-ranked-shortlist-core rt)))))
+                                        (set! (full-rt-worker-ctx-backend st) b)
+                                        b)))
+                           (out-u8   (make-u8vector 256 0))
+                           (wave-buf (make-u8vector 24576 0))
+                           (wave-pos (box 0))
+                           (wave-rss (box rss0))
+                           (step-box (box 0))
+                           (broken?  (box #f))
+                           (flush-wave!
+                             (lambda ()
+                               (let ((wlen (unbox wave-pos)))
+                                 (when (and (> wlen 0) (not (unbox broken?)))
+                                   (set-box! wave-pos 0)
+                                   (with-catch
+                                     (lambda (_) (set-box! broken? #t))
+                                     (lambda ()
+                                       (write-subu8vector wave-buf 0 wlen conn)
+                                       (force-output conn))))))))
+                      ;; 1. Send initial prefill ACK frame on the single open TCP stream
+                      (write-subu8vector
+                        (%enc-frame +op-idwr-full-stream+ seq 1 (list slot vs ntoks dt rss0))
+                        0 64 conn)
+                      (force-output conn)
+                      ;; 2. Stream tokens via Span-First, Post-Bandwidth, or modular decode engine
+                      (let* ((emit-token!
+                              (lambda (tok-id)
                                 (unless (unbox broken?)
-                                  (let ((off (unbox wave-pos)))
-                                    (subu8vector-move! hdr 0 64 wave-buf off)
-                                    (when (> plen 0)
-                                      (subu8vector-move! out-u8 0 plen wave-buf (+ off 64)))
-                                    (set-box! wave-pos (+ off need))))))))
-                         (use-pb? (or (string=? strat-nm "post-bandwidth")
-                                      (string=? strat-nm "forced-first")))
-                         (tel-summary
-                          (if use-pb?
-                            (let* ((prog  (model-session-graph rt))
-                                   (tenc  (make-metal-tape-encoder prog))
-                                   (guard (default-vsync-pre-wave-guard))
-                                   (hooks (make-default-epistemic-hooks
-                                            2200000000 #f #f #f #f
-                                            (lambda (toks-s32 n run-lm)
-                                              (gpu-prog-sync-forced-span! prog tenc toks-s32 n run-lm))
-                                            #f
-                                            (vsync-pre-wave-guard-bank guard)))
-                                   (pbtel (post-bandwidth-decode-run!
-                                            bk hooks
-                                            (model-session-next-input-tok rt)
-                                            (model-session-last-prompt-ids rt)
-                                            max-toks temp seed
-                                            (lambda (tk) (emit-token! tk) (flush-wave!)))))
-                              (vector
-                                (post-bandwidth-telemetry-tokens-emitted pbtel)
-                                (fx+ (post-bandwidth-telemetry-l3-neural-waves pbtel)
-                                     (post-bandwidth-telemetry-lazy-kv-sync-waves pbtel))
-                                (post-bandwidth-telemetry-tier0-forced-tokens pbtel)
-                                (post-bandwidth-telemetry-l0-tlb-tokens pbtel)
-                                (inexact->exact (round (* (post-bandwidth-telemetry-nsr pbtel) 100.0)))
-                                (inexact->exact (round (post-bandwidth-telemetry-elapsed-ms pbtel)))))
-                            (let ((tel (decode-engine-run!
-                                         eng
-                                         (model-session-next-input-tok rt)
-                                         (model-session-last-prompt-ids rt)
-                                         max-toks temp seed
-                                         emit-token!
-                                         flush-wave!)))
-                              (vector
-                                (decode-telemetry-tokens-emitted tel)
-                                (decode-telemetry-waves tel)
-                                (decode-telemetry-draft-proposed tel)
-                                (decode-telemetry-draft-accepted tel)
-                                (inexact->exact (round (* (decode-telemetry-avg-accept-len tel) 100.0)))
-                                (inexact->exact (round (decode-telemetry-elapsed-ms tel)))))))
-                         ;; 3. Flush any pending trailing UTF-8 bytes at EOS
-                         (eos-len (if (unbox broken?) 0
-                                      (model-session-decode-token->utf8! rt 0 #t out-u8)))
-                         (rss-end (quotient (c-kont-idwr-phys-footprint-kb) 1024)))
-                    (flush-wave!)
-                    (unless (unbox broken?)
-                      (when (> eos-len 0)
-                        (with-catch void (lambda ()
-                          (%write-frame+payload! conn
-                            (%enc-frame +op-idwr-full-stream+ seq +stream-status-token+
-                              (list 0 (unbox step-box) eos-len rss-end))
-                            out-u8 eos-len))))
-                      (with-catch void (lambda ()
-                        (write-subu8vector
-                          (%enc-frame +op-idwr-full-stream+ seq +stream-status-done+
-                            (list (vector-ref tel-summary 0)
-                                  (vector-ref tel-summary 1)
-                                  (vector-ref tel-summary 2)
-                                  (vector-ref tel-summary 3)
-                                  (vector-ref tel-summary 4)
-                                  (vector-ref tel-summary 5)
-                                  rss-end 0))
-                          0 64 conn)
-                        (force-output conn))))))))))))))
+                                  (let* ((st-i (unbox step-box))
+                                         (plen (model-session-decode-token->utf8! rt tok-id #f out-u8))
+                                         (need (+ 64 plen))
+                                         (hdr  (%enc-frame +op-idwr-full-stream+ seq +stream-status-token+
+                                                 (list tok-id st-i plen (unbox wave-rss)))))
+                                    (set-box! step-box (+ st-i 1))
+                                    (set-box! (.@ host step-cnt-box) (+ (unbox (.@ host step-cnt-box)) 1))
+                                    (when (> (+ (unbox wave-pos) need) 24576)
+                                      (flush-wave!))
+                                    (unless (unbox broken?)
+                                      (let ((off (unbox wave-pos)))
+                                        (subu8vector-move! hdr 0 64 wave-buf off)
+                                        (when (> plen 0)
+                                          (subu8vector-move! out-u8 0 plen wave-buf (+ off 64)))
+                                        (set-box! wave-pos (+ off need))))))))
+                             (use-pb? (or (string=? strat-nm "post-bandwidth")
+                                          (string=? strat-nm "forced-first")))
+                             (tel-summary
+                              (cond
+                                (use-span?
+                                 (let-values (((tsum sp-brk?)
+                                               (full-rt-worker-run-span-first-stream!
+                                                 st bk conn seq +op-idwr-full-stream+ +stream-status-token+
+                                                 %enc-frame %write-frame+payload!
+                                                 wave-buf out-u8 rss0 (.@ host step-cnt-box)
+                                                 max-toks temp seed)))
+                                   (when sp-brk? (set-box! broken? #t))
+                                   tsum))
+                                (use-pb?
+                                 (let* ((prog  (model-session-graph rt))
+                                        (tenc  (make-metal-tape-encoder prog))
+                                        (guard (default-vsync-pre-wave-guard))
+                                        (hooks (make-default-epistemic-hooks
+                                                 2200000000 #f #f #f #f
+                                                 (lambda (toks-s32 n run-lm)
+                                                   (gpu-prog-sync-forced-span! prog tenc toks-s32 n run-lm))
+                                                 #f
+                                                 (vsync-pre-wave-guard-bank guard)))
+                                        (pbtel (post-bandwidth-decode-run!
+                                                 bk hooks
+                                                 (model-session-next-input-tok rt)
+                                                 (model-session-last-prompt-ids rt)
+                                                 max-toks temp seed
+                                                 (lambda (tk) (emit-token! tk) (flush-wave!)))))
+                                   (vector
+                                     (post-bandwidth-telemetry-tokens-emitted pbtel)
+                                     (fx+ (post-bandwidth-telemetry-l3-neural-waves pbtel)
+                                          (post-bandwidth-telemetry-lazy-kv-sync-waves pbtel))
+                                     (post-bandwidth-telemetry-tier0-forced-tokens pbtel)
+                                     (post-bandwidth-telemetry-l0-tlb-tokens pbtel)
+                                     (inexact->exact (round (* (post-bandwidth-telemetry-nsr pbtel) 100.0)))
+                                     (inexact->exact (round (post-bandwidth-telemetry-elapsed-ms pbtel))))))
+                                (else
+                                 (let* ((eng (make-decode-engine strat bk))
+                                        (tel (decode-engine-run!
+                                               eng
+                                               (model-session-next-input-tok rt)
+                                               (model-session-last-prompt-ids rt)
+                                               max-toks temp seed
+                                               emit-token!
+                                               flush-wave!)))
+                                   (vector
+                                     (decode-telemetry-tokens-emitted tel)
+                                     (decode-telemetry-waves tel)
+                                     (decode-telemetry-draft-proposed tel)
+                                     (decode-telemetry-draft-accepted tel)
+                                     (inexact->exact (round (* (decode-telemetry-avg-accept-len tel) 100.0)))
+                                     (inexact->exact (round (decode-telemetry-elapsed-ms tel))))))))
+                             ;; 3. Flush any pending trailing UTF-8 bytes at EOS
+                             (eos-len (if (unbox broken?) 0
+                                          (model-session-decode-token->utf8! rt 0 #t out-u8)))
+                             (rss-end (quotient (c-kont-idwr-phys-footprint-kb) 1024)))
+                        (full-rt-worker-drain-evict-locked! st)
+                        (flush-wave!)
+                        (unless (unbox broken?)
+                          (when (> eos-len 0)
+                            (with-catch void (lambda ()
+                              (%write-frame+payload! conn
+                                (%enc-frame +op-idwr-full-stream+ seq +stream-status-token+
+                                  (list 0 (unbox step-box) eos-len rss-end))
+                                out-u8 eos-len))))
+                          (with-catch void (lambda ()
+                            (write-subu8vector
+                              (%enc-frame +op-idwr-full-stream+ seq +stream-status-done+
+                                (list (vector-ref tel-summary 0)
+                                      (vector-ref tel-summary 1)
+                                      (vector-ref tel-summary 2)
+                                      (vector-ref tel-summary 3)
+                                      (vector-ref tel-summary 4)
+                                      (vector-ref tel-summary 5)
+                                      rss-end 0))
+                              0 64 conn)
+                            (force-output conn))))))))))))))))
 
 ;; Coordinator-side RPC clients (0 MB GPU in Coordinator!)
 (def (remote-moe-full-prefill! client slot turns-str)
