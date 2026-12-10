@@ -183,7 +183,7 @@
     (let* ((e (fxand (fxarithmetic-shift-right bits 23) #x3f))
            (m (fxand bits #x7fffff))
            (v (fl+ 1.0 (fl/ (exact->inexact m) 8388608.0))))
-      (fl* v (expt 2.0 (fx- e 32))))))
+      (fl* v (flexpt 2.0 (fixnum->flonum (fx- e 32)))))))
 
 ;;; ── 1.58-Bit Ternary Hadamard-Rotated Slab (`1.60 bits/val`, 10x vs FP16) ─
 

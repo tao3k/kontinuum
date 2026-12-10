@@ -21,6 +21,7 @@
         :tao3k/kontinuum/runtime/residency/mixed-precision-expert-pool
         :tao3k/kontinuum/runtime/residency/cross-plane-memory-arbitrage
         :tao3k/kontinuum/runtime/residency/cold-kv-subbit-compactor
+        :tao3k/kontinuum/runtime/residency/active-dram-fabric
         :tao3k/kontinuum/runtime/residency/hybrid-compute-offload-router
         :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
         :tao3k/kontinuum/runtime/residency-guard/dual-track-residency-plan
@@ -46,6 +47,7 @@
    mp-pool
    arbitrator
    kv-compactor
+   dram-fabric
    hybrid-router
    (host-total-mib  : :fixnum)
    (host-avail-mib  : :fixnum)
@@ -76,7 +78,7 @@
   (let-values (((fg reason host-tot host-avail host-pres)
                 (make-host-probed-memory-floor-governor requested-budget-mib)))
     (if (not (memory-floor-gov? fg))
-      (make-single-machine-residency-binding #f #f #f #f #f #f #f host-tot host-avail host-pres #f reason #f 'unmounted)
+      (make-single-machine-residency-binding #f #f #f #f #f #f #f #f host-tot host-avail host-pres #f reason #f 'unmounted)
       (let* ((eff-fl   (memory-floor-gov-effective-floor-mib fg))
              (mmap-mib (fxmax 64 (quotient (+ (max 0 mmap-bytes) (* 1024 1024) -1) (* 1024 1024))))
              (pri-spec (derive-streaming-model-floor-spec
@@ -91,7 +93,12 @@
              (kv-b     (quotient usable-b 3))
              (exp-b    (max 0 (- usable-b base-b kv-b)))
              (arb0     (make-cross-plane-memory-arbitrator usable-b base-b kv-b exp-b))
-             (cmp0     (make-cold-kv-subbit-compactor arbitrator: arb0 sink-count: 4)))
+             (cmp0     (make-cold-kv-subbit-compactor arbitrator: arb0 sink-count: 4))
+             (df0      (make-active-dram-fabric
+                         floor-budget-bytes: kv-b
+                         double-buffer-bank-bytes: (max 65536 (quotient kv-b 8))
+                         sink-count: 4
+                         arbitrator: arb0)))
         (when (and ok? (procedure? evict-slices-fn))
           (floor-governor-register-model-actuator! fg 'primary-gen evict-slices-fn: evict-slices-fn))
         (when ok?
@@ -109,9 +116,10 @@
         (residency-wave-guard-ensure-host-circuit-breaker! 60)
         (memory-governor-attach-arbitrator! arb0)
         (memory-governor-attach-kv-compactor! cmp0)
+        (memory-governor-attach-dram-fabric! df0)
         (delc-session-attach-floor-governor! fg 'delc-session)
         (make-single-machine-residency-binding
-          fg sw #f #f arb0 cmp0 #f host-tot host-avail host-pres ok?
+          fg sw #f #f arb0 cmp0 df0 #f host-tot host-avail host-pres ok?
           (floor-admission-verdict-reason verdict) #f 'unmounted)))))
 
 ;; Attach a C4-linearized `:clan/poo` `ResidencyStratum.` lazy expert loader AND
@@ -230,10 +238,15 @@
           (lh  (single-machine-residency-binding-lazy-handle binding))
           (mp  (single-machine-residency-binding-mp-pool binding))
           (arb (single-machine-residency-binding-arbitrator binding))
-          (cmp (single-machine-residency-binding-kv-compactor binding)))
+          (cmp (single-machine-residency-binding-kv-compactor binding))
+          (df  (single-machine-residency-binding-dram-fabric binding)))
       (moe-strata-attach-low-memory-stack! #f #f #f)
+      (memory-governor-attach-dram-fabric! #f)
       (memory-governor-attach-kv-compactor! #f)
       (memory-governor-attach-arbitrator! #f)
+      (when df
+        (with-catch void (lambda () (.call df .close!)))
+        (set! (single-machine-residency-binding-dram-fabric binding) #f))
       (when cmp
         (with-catch void (lambda () (.call cmp .close!)))
         (set! (single-machine-residency-binding-kv-compactor binding) #f))

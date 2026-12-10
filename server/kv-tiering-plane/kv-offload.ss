@@ -28,6 +28,8 @@
         kv-offload-events-count
         kv-dram-evictions-count
         kv-offload-ms-total-val
+        kv-offload-set-dram-floor-cap-bytes!
+        kv-offload-dram-floor-cap-bytes
         configure-kv-dram-pool!
         kv-tiering-dram-cap
         sort-lru-candidates
@@ -38,8 +40,22 @@
         kick-sliced-offload-for-headroom!
         offload-cold-kv-for-headroom!)
 
-(def *kv-offload-events*     (make-atomic-fxbox 0))
-(def *kv-dram-evictions*     (make-atomic-fxbox 0))
+(def *kv-offload-events*         (make-atomic-fxbox 0))
+(def *kv-dram-evictions*         (make-atomic-fxbox 0))
+;; RT-105: Lock-free floor-governed Host DRAM KV byte cap (`0` = unbound/default).
+(def *kv-dram-floor-cap-bytes*   (make-atomic-box 0))
+
+(def (kv-offload-set-dram-floor-cap-bytes! (cap-bytes : :integer))
+  => :void
+  (atomic-box-set! *kv-dram-floor-cap-bytes*
+                   (if (and (integer? cap-bytes) (> cap-bytes 0)) cap-bytes 0)
+                   (memory-order release))
+  (void))
+
+(def (kv-offload-dram-floor-cap-bytes)
+  => :integer
+  (let ((v (atomic-box-ref *kv-dram-floor-cap-bytes* (memory-order acquire))))
+    (if (and (integer? v) (> (:- v :integer) 0)) (:- v :integer) 0)))
 
 (def (reset-kv-offload-stats!)
   => :void
@@ -63,9 +79,12 @@
 (def (configure-kv-dram-pool! (st : server-state))
   => :void
   (using (s st :- server-state)
+    ;; RT-104: Exact pure-Scheme `(max-free-blocks prewarm)` order — never pass `(1 cap)`!
     (emmu-arena-dram-set-pool-config! s.arena
-                                       (if (kv-dram-pool-enabled?) 1 0)
-                                       (kv-tiering-dram-cap s))
+                                       (if (kv-dram-pool-enabled?)
+                                         (kv-tiering-dram-cap s)
+                                         0)
+                                       0)
     (emmu-arena-dram-set-cow-dedup! s.arena
                                      (if (kv-dram-cow-dedup-enabled?) 1 0)))
   (void))
@@ -73,12 +92,17 @@
 (def (kv-tiering-dram-cap (st : server-state))
   => :fixnum
   (using (s st :- server-state)
-    (let ((env-cap (env-int "KONTINUUM_KV_DRAM_MAX_BLOCKS" 0)))
-      (if (fx> env-cap 0)
-        env-cap
-        (let* ((slab-b (fxmax 1 s.bytes-per-block))
-               (mem-cap-blks (fxmax 4 (quotient (* 2048 1024 1024) slab-b))))
-          (fxmin mem-cap-blks (fxmax 4096 (fx* 4 s.arena-blocks))))))))
+    (let* ((slab-b    (fxmax 1 s.bytes-per-block))
+           (env-cap   (env-int "KONTINUUM_KV_DRAM_MAX_BLOCKS" 0))
+           (base-cap  (if (fx> env-cap 0)
+                        env-cap
+                        (let ((mem-cap-blks (fxmax 4 (quotient (* 2048 1024 1024) slab-b))))
+                          (fxmin mem-cap-blks (fxmax 4096 (fx* 4 s.arena-blocks))))))
+           ;; RT-105: Couple Host DRAM KV cap strictly to `MemoryFloorGovernor` / `ActiveDramFabric` floor!
+           (floor-b   (kv-offload-dram-floor-cap-bytes)))
+      (if (> floor-b 0)
+        (fxmin base-cap (fxmax 4 (quotient floor-b slab-b)))
+        base-cap))))
 
 ;; Sort `(kind key ps last-access-ms)` candidate tuples ascending by `last-access-ms` (LRU)
 ;; using Gerbil Core O(N log N) `list-sort`.

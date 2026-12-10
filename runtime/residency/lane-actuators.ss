@@ -122,7 +122,8 @@
                          (new-cap (compute-safe-kv-dram-cap-blocks
                                     eff-b bytes-per-block min-blocks max-blocks live-b))
                          (prev    (atomic-fxbox-ref last-cap-b (memory-order acquire))))
-                    (emmu-arena-dram-set-pool-config! arena 1 (:- new-cap :fixnum))
+                    ;; RT-104: Pass `(max-free-blocks prewarm)` in exact pure-Scheme order (NOT legacy `(1 cap)`).
+                    (emmu-arena-dram-set-pool-config! arena (:- new-cap :fixnum) 0)
                     (atomic-fxbox-set! last-cap-b (:- new-cap :fixnum) (memory-order release))
                     (atomic-fxbox-fetch-add! updates-b 1 (memory-order relaxed))
                     (when (or (< new-cap prev) (fx>= host-pressure 1))

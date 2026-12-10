@@ -106,4 +106,11 @@
       (lean-proof "dev/proofs/lean/LiveHotpathLowMemoryClosureSafety.lean")
       (quint-spec "dev/proofs/quint/live_hotpath_lowmem_closure_spec.qnt")
       (case-file "t/integration/server/fixtures/adversarial-closure/cases/live-hotpath-low-memory-closure.ss")
-      (suite-export live-hotpath-low-memory-closure-test))))
+      (suite-export live-hotpath-low-memory-closure-test))
+    (fixture "active-dram-fabric"
+      (requirement "REQ-DELC-38")
+      (domain "residency/active-dram-fabric, residency/dram-double-buffer-streamer, residency/lane-actuators, kv-tiering-plane/kv-offload, kv-tiering-plane/kv-tiering, kv-tiering-plane/memory-governor, http-plane/single-machine-residency-bootstrap")
+      (lean-proof "dev/proofs/lean/ActiveDramFabricSafety.lean")
+      (quint-spec "dev/proofs/quint/active_dram_fabric_spec.qnt")
+      (case-file "t/integration/server/fixtures/adversarial-closure/cases/active-dram-fabric.ss")
+      (suite-export active-dram-fabric-test))))
