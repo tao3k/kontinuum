@@ -672,7 +672,9 @@
          (b-blk-val   (mg-alloc-scratch! g (* n-lm-blks 4)))
          (b-blk-idx   (mg-alloc-scratch! g (* n-lm-blks 4)))
          (b-out-tok   (mg-alloc-scratch! g 16))
-         (b-out-val   (mg-alloc-scratch! g 16)))
+         (b-out-val   (mg-alloc-scratch! g 16))
+         (b-epi-score (mg-alloc-scratch! g 4))
+         (max-blks    (quotient (+ max-seq-len 31) 32)))
 
     (mg-emit! g +mg-op-embed+ (list b-x) (list w-embd) (list H 1) (list emb-scale))
 
@@ -716,7 +718,7 @@
                    (n-kv    (if (< l (u64vector-length kv-pat))
                               (u64vector-ref kv-pat l)
                               (if swa-mode? (if is-swa? 8 2) n-kv-def)))
-                   (kv-ring (if is-swa? (+ swa-win 256) 0)) ;; anti-aliasing slack >= B_max
+                   (kv-ring (if is-swa? (+ swa-win 512) 0)) ;; anti-aliasing slack >= B_max=512
                    (kv-cap  (if is-swa? kv-ring max-seq-len))
                    (q-dim   (* n-q hd))
                    (kv-dim  (* n-kv hd))
@@ -727,6 +729,7 @@
                    (r-base  (if is-swa? rope-swa rope-glob))
                    (kv-k    (mg-alloc-kv! g (* kv-cap kv-dim 2)))
                    (kv-v    (mg-alloc-kv! g (* kv-cap kv-dim 2)))
+                   (kv-s32  (if is-swa? kv-k (mg-alloc-state! g (* max-blks kv-dim 4))))
                    (w-qn    (mg-bind-w-opt! g (t "attn_q_norm.weight")))
                    (w-kn    (mg-bind-w-opt! g (t "attn_k_norm.weight")))
                    (has-qn? (and (>= w-qn 0) (>= w-kn 0)))
@@ -739,8 +742,8 @@
               (mg-emit! g +mg-op-qkv-prep+ (list b-q b-k b-v kv-k kv-v)
                         (list w-qn w-kn (if use-rf? w-rfreqs +mg-none-w+))
                         (list n-q n-kv hd rdim kv-ring qkv-flg) (list r-base eps))
-              (mg-emit! g +mg-op-gqa-attn+ (list b-q kv-k kv-v b-attn-out) '()
-                        (list n-q n-kv hd kv-ring (if gated-q? 1 0) (if is-swa? swa-win 0)) (list attn-sc))
+              (mg-emit! g +mg-op-gqa-attn+ (list b-q kv-k kv-v b-attn-out kv-s32 b-epi-score) '()
+                        (list n-q n-kv hd kv-ring (if gated-q? 1 0) (if is-swa? swa-win 0) (if is-swa? 0 max-blks)) (list attn-sc))
               (mg-emit! g +mg-op-linear+ (list b-attn-out b-o) (list (mg-bind-w! g (t "attn_output.weight"))) (list H q-dim 0))))
           (if (>= w-pan 0)
             (mg-emit! g +mg-op-rmsnorm-add+ (list b-o b-x) (list w-pan) (list H) (list eps))

@@ -1,0 +1,103 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Property-Based Test Suite for Next-Gen Prefill Architecture:
+;;;   - Phase 1: Paired-K Zero-Spill AMX Tile Solver & 5-Backend Portable IR
+;;;   - Phase 2: Epistemic Super32 Q-Tiled AMX Attention & Head-Role Split
+;;;   - Phase 3: OOPP Pyramidal Compaction, Residual-Convergence Depth-Skip &
+;;;              Warmup-Safe Non-Spine Router-Mass Wave Planner (`REQ-EMMU-76/82/83`)
+
+(import :std/test
+        :tao3k/kontinuum/kernel/tile-pipeline/portable-tile-lowering
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/paired-k-amx-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/epistemic-super-attn-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/oopp-pyramid-conv-tiles
+        :tao3k/kontinuum/runtime/decode/graph-dispatch-spec
+        :tao3k/kontinuum/runtime/decode/oopp-wave-planner
+        :tao3k/kontinuum/runtime/decode/geometric-wave-horizon)
+
+(export oopp-pyramid-conv-pbt-test)
+
+(def (mk-mock-meta mode n-layers H)
+  (make-oopp-graph-meta #t mode n-layers H 0 (make-vector n-layers #f) '#()))
+
+(def oopp-pyramid-conv-pbt-test
+  (test-suite "next-gen paired-k, epistemic-super32 & oopp-pyramid pbt"
+
+    (test-case "5-backend portable tile lowering for all next-gen IR modules"
+      (let ((backends (list MetalTileLowering. CudaTileLowering. RocmTileLowering.
+                            AscendTileLowering. VulkanTileLowering.)))
+        (for-each
+          (lambda (L)
+            (check (> (length (emit-paired-k-amx-tiles-ast L)) 10) => #t)
+            (check (= (length (emit-epistemic-super-attn-tiles-ast L)) 6) => #t)
+            (check (= (length (emit-oopp-pyramid-conv-tiles-ast L)) 8) => #t))
+          backends)))
+
+    (test-case "paired-K AMX dispatch obeys K%64 guard and audit/epistemic split"
+      (set-prefill-audit-exact! #f)
+      (let ((p-epi (spec-qmm-plan 2 256 #t 2560 2560))
+            (p-odd (spec-qmm-plan 2 256 #t 2560 2592)))
+        (check (and p-epi (string-prefix? "mg_qmm_pk_m64_f16_" (plan-name p-epi))) => #t)
+        (check (or (not p-odd) (not (string-prefix? "mg_qmm_pk_" (plan-name p-odd)))) => #t))
+      (set-prefill-audit-exact! #t)
+      (let ((p-aud (spec-qmm-plan 2 256 #t 2560 2560)))
+        (check (and p-aud (string-prefix? "mg_qmm_pk_m64_f32_" (plan-name p-aud))) => #t))
+      (set-prefill-audit-exact! #f))
+
+    (test-case "epistemic super32 attention dispatch plan covers D=128/256/512"
+      (set-prefill-audit-exact! #f)
+      (let ((d128 (epistemic-attn-dispatch-plan 16 4 128 0 64 256))
+            (d256 (epistemic-attn-dispatch-plan 16 8 256 1024 0 256))
+            (d512 (epistemic-attn-dispatch-plan 16 2 512 0 128 256)))
+        (check (car d128) => "mg_epistemic_super32_attn_d128_b")
+        (check (car d256) => "mg_epistemic_super32_attn_d256_b")
+        (check (car d512) => "mg_epistemic_super32_attn_d512_b")
+        (check (cadr d512) => 16)))
+
+    (test-case "protected spine mask unconditionally pins attention sinks and local tail"
+      (let ((toks (make-s32vector 512 7)))
+        ;; Wave 0 of 4096: sinks [0..63] pinned, tail = 0
+        (let-values (((sp ns nt nsp) (build-wave-protected-spine-mask! toks 0 512 4096 #f)))
+          (check ns => 64)
+          (check nt => 0)
+          (do ((i 0 (+ i 1))) ((= i 64))
+            (check (u32vector-ref sp i) => 1)))
+        ;; Final wave [3584..4095] of 4096: last 256 tokens pinned
+        (let-values (((sp ns nt nsp) (build-wave-protected-spine-mask! toks 3584 512 4096 #f)))
+          (check ns => 0)
+          (check nt => 256)
+          (do ((i 256 (+ i 1))) ((= i 512))
+            (check (u32vector-ref sp i) => 1)))))
+
+    (test-case "OOPP wave planner monotonicity, floor preservation, and audit-exact flat lock"
+      (let* ((meta-py  (mk-mock-meta 'pyramid-moe 30 2816))
+             (meta-ffn (mk-mock-meta 'ffn-conv    32 2560))
+             (pl-aud   (plan-oopp-wave meta-py 512 64 0 64 #t))
+             (pl-py    (plan-oopp-wave meta-py 512 64 0 64 #f))
+             (pl-ffn   (plan-oopp-wave meta-ffn 512 0 256 0 #f)))
+        ;; Audit-Exact MUST lock flat
+        (check (oopp-wave-plan-mode pl-aud) => 'flat)
+        (check (oopp-wave-plan-compaction-steps pl-aud) => 0)
+        (check (oopp-wave-plan-conv-tau-bits pl-aud) => 0)
+        ;; Pyramid-MoE monotonic non-increasing, warmup immune, floor >= 128
+        (let ((lt (oopp-wave-plan-layer-tokens pl-py))
+              (wm (oopp-wave-plan-warmup-layers pl-py))
+              (fl (oopp-wave-plan-protected-floor pl-py)))
+          (check (>= fl 128) => #t)
+          (do ((l 0 (+ l 1))) ((= l wm))
+            (check (vector-ref lt l) => 512))
+          (do ((l 1 (+ l 1))) ((= l 30))
+            (check (<= (vector-ref lt l) (vector-ref lt (- l 1))) => #t)
+            (check (>= (vector-ref lt l) fl) => #t))
+          (check (< (vector-ref lt 29) 512) => #t))
+        ;; FFN-Conv preserves 256-token local tail floor
+        (let ((lt (oopp-wave-plan-layer-tokens pl-ffn)))
+          (check (>= (vector-ref lt 31) 256) => #t))))
+
+    (test-case "mega-wave prefill chunk planner supports B=512 while preserving default 64"
+      (check (plan-optimal-prefill-chunks 511 512) => '(511))
+      (check (plan-optimal-prefill-chunks 4096 512) => '(512 512 512 512 512 512 512 512))
+      (check (apply + (plan-optimal-prefill-chunks 137)) => 137)
+      (check (apply max (plan-optimal-prefill-chunks 137)) => 64))))

@@ -11,6 +11,9 @@
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/sxhalf-quant-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/coal-amx-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/compact-amx-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/paired-k-amx-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/epistemic-super-attn-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/oopp-pyramid-conv-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/compact-moe-amx-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/compact-hc-amx-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/cegar-surgical-tiles
@@ -36,6 +39,9 @@
           (emit-sxhalf-quant-tiles-ast)
           (emit-coal-amx-tiles-ast)
           (emit-compact-amx-tiles-ast)
+          (emit-paired-k-amx-tiles-ast)
+          (emit-epistemic-super-attn-tiles-ast)
+          (emit-oopp-pyramid-conv-tiles-ast)
           (emit-compact-moe-amx-tiles-ast)
           (emit-compact-hc-amx-tiles-ast)
           (emit-cegar-surgical-tiles-ast)

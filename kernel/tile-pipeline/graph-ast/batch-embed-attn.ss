@@ -422,6 +422,7 @@
   ((constant MgQkvPrepParams &) p (buffer 8))
   ((constant uint &) kv_cap (buffer 9))
   ((device const MgEmmuKvPlan *) tm (buffer 10))
+  ((device const uint *) oopp_pos (buffer 11))
   (uint2 tgid threadgroup_position_in_grid)
   (uint tid thread_index_in_threadgroup)
   (uint2 tgs2 threads_per_threadgroup))
@@ -434,16 +435,20 @@
       (decl uint R (field p rot_dim))
       (decl uint half_r (shr R (int 1)))
       (decl uint mode (ptr-field tm is_tree))
+      (decl bool oopp_p (!= (bit-and (field p flags) (u 32)) (u 0)))
       (decl
         uint
         pos_b
         (?:
-          (== mode (u 2))
-          (+ (ptr-field tm spine_pos0) (ref (ptr-field tm depth) b))
+          oopp_p
+          (ref oopp_pos b)
           (?:
-            (!= mode (u 0))
-            (+ (field p pos) (ref (ptr-field tm depth) b))
-            (+ (field p pos) b))))
+            (== mode (u 2))
+            (+ (ptr-field tm spine_pos0) (ref (ptr-field tm depth) b))
+            (?:
+              (!= mode (u 0))
+              (+ (field p pos) (ref (ptr-field tm depth) b))
+              (+ (field p pos) b)))))
       (decl
         uint
         kv_pos
@@ -679,9 +684,10 @@
   ((device const MgEmmuKvPlan *) tm (buffer 2))
   ((constant uint &) stride (buffer 3))
   ((constant uint &) kv_cap (buffer 4))
+  ((constant uint &) pos0_ov (buffer 5))
   (uint c thread_position_in_grid))
       (if (>= c stride) ((return)))
-      (decl uint pos0 (ptr-field tm spine_pos0))
+      (decl uint pos0 (?: (!= pos0_ov (u 4294967295)) pos0_ov (ptr-field tm spine_pos0)))
       (decl uint n_acc (ptr-field tm n_acc))
       (for (decl uint i (u 0)) (< i n_acc) (++ i)
         (decl uint node (ref (ptr-field tm acc_nodes) i))

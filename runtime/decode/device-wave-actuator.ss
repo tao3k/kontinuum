@@ -36,14 +36,20 @@
   gpu-prog-sync-forced-span!)
 
 (def (%make-fresh-metal-tape-encoder prog policy)
-  (new-graph-tape-encoder
-    (gpu-prog-op-count prog)
-    (lambda (idx out) (gpu-prog-read-op prog idx out))
-    (lambda (lib fn sk ht tt hb b64) (gpu-prog-resolve-pso! prog lib fn sk ht tt hb b64))
-    (lambda (tape nd mr) (gpu-prog-submit-tape! prog tape nd mr))
-    (lambda (ws4) (gpu-prog-wave-state! prog ws4))
-    policy
-    (lambda () (gpu-prog-runtime-bufs prog))))
+  (let ((enc (new-graph-tape-encoder
+               (gpu-prog-op-count prog)
+               (lambda (idx out) (gpu-prog-read-op prog idx out))
+               (lambda (lib fn sk ht tt hb b64) (gpu-prog-resolve-pso! prog lib fn sk ht tt hb b64))
+               (lambda (tape nd mr) (gpu-prog-submit-tape! prog tape nd mr))
+               (lambda (ws4) (gpu-prog-wave-state! prog ws4))
+               policy
+               (lambda () (gpu-prog-runtime-bufs prog)))))
+    (graph-tape-set-oopp-kv-hooks!
+      enc
+      (lambda () (gpu-prog-layer-kv-pos prog))
+      (lambda () (gpu-prog-oopp-compacted? prog))
+      (lambda () (gpu-prog-oopp-attn-lidx prog)))
+    enc))
 
 ;; Single-authority shared encoder per `gpu-program` for canonical `DispatchPolicy.`
 ;; (dedicated isolated encoder only when a caller supplies a custom policy override).

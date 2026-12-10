@@ -46,6 +46,36 @@
 ;; 1. Programmatic Algebraic Tile Family Catalog (ZERO Magic SRAM Numbers!)
 ;; -------------------------------------------------------------------------
 
+(def (%build-paired-k-mma-family op-kind pso-prefix dtypes tile-n staged-w (min-b 33))
+  (apply append
+    (map (lambda (dt)
+           (let ((qstr (if (eq? dt 'iq4_xs) "iq4xs" (symbol->string dt))))
+             (map (lambda (spec)
+                    (let ((tag  (car spec))
+                          (prec (cadr spec)))
+                      (make-algebraic-tile-descriptor
+                        'paired-k-zerospill-mma
+                        (if (eq? prec 'fp16-high-throughput)
+                          'paired-k-zerospill-mma-fp16
+                          'paired-k-zerospill-mma-fp32)
+                        'compact-sram-mma op-kind dt
+                        (string-append pso-prefix tag "_" qstr)
+                        64 tile-n 64 256
+                        stripe-n: tile-n
+                        bank-pad: 0
+                        staged-weights: staged-w
+                        warps-per-tg: 8
+                        accumulator-precision: prec
+                        operand-a-reuse: (if (fx= staged-w 2) 2 4)
+                        batch-coverage-mode: 'multi-pass-tiled
+                        min-batch: min-b
+                        max-batch: 4096
+                        requires-half-staging?: #t
+                        uses-matrix-engine?: #t)))
+                  '(("f16" fp16-high-throughput)
+                    ("f32" fp32-zero-ulp)))))
+         dtypes)))
+
 (def (%build-compact-mma-family op-kind pso-prefix dtypes tile-n staged-w)
   (apply append
     (map (lambda (dt)
@@ -196,6 +226,7 @@
         accumulator-precision: 'fp32-zero-ulp operand-a-reuse: 2
         batch-coverage-mode: 'multi-pass-tiled min-batch: 9 max-batch: 16
         requires-half-staging?: #t uses-matrix-engine?: #t))
+    (%build-paired-k-mma-family 'linear "mg_qmm_pk_m64_" '(q4_0 q8_0 q4_k q5_k q6_k) 64 1 33)
     (%build-compact-mma-family  'linear "mg_qmm_camx_m" '(q4_0 q8_0 q5_k) 64 1)
     (%build-register-gemv-family 'linear "mg_qmm_narrow_" '(q8_0)          '((1 . 2) (2 . 2) (4 . 2)) 64 2)
     (%build-register-gemv-family 'linear "mg_qmm_spec_" '(q4_0 q8_0 q5_k) '((1 . 16) (2 . 16) (4 . 16) (8 . 8)))
@@ -225,6 +256,7 @@
         accumulator-precision: 'fp32-zero-ulp operand-a-reuse: 1
         batch-coverage-mode: 'multi-pass-tiled min-batch: 9 max-batch: 16
         requires-half-staging?: #t uses-matrix-engine?: #t))
+    (%build-paired-k-mma-family 'gated-linear-unit "mg_glu_pk_m64_" '(q4_0 q8_0) 32 2 33)
     (%build-compact-mma-family  'gated-linear-unit "mg_glu_camx_m" '(q4_0 q8_0) 32 2)
     (%build-register-gemv-family 'gated-linear-unit "mg_glu_narrow_" '(q8_0)     '((1 . 2) (2 . 2) (4 . 2)) 64 2)
     (%build-register-gemv-family 'gated-linear-unit "mg_glu_spec_" '(q4_0 q8_0) '((1 . 8) (2 . 8) (4 . 8) (8 . 4)))
@@ -303,6 +335,10 @@
     (%build-compact-mma-family   'lm-head "mg_lmhead_camx_m" '(q4_0 q6_k) 64 1)
     (%build-register-gemv-family 'lm-head "mg_lmhead_spec_"  '(q4_0) '((1 . 16) (4 . 16)))
     (%build-register-gemv-family 'lm-head "mg_lmhead_spec_"  '(q6_k) '((1 . 16) (2 . 16) (4 . 16) (8 . 8)))
+
+    ;; Next-Gen Zero-Spill Paired-Block `BK=64, BM=64, 256t` MoE Hot-Bucket Tiles
+    (%build-paired-k-mma-family 'moe-gate-up "mg_moe_gu_pk_" '(q4_0 iq4_xs) 32 2 17)
+    (%build-paired-k-mma-family 'moe-down    "mg_moe_dn_pk_" '(q4_0 q4_k)   64 1 17)
 
     ;; Adaptive Compact-SRAM MoE Hot-Bucket Tiles (sequential zero-spill `stripe-n=32`, `<= 8` live MMA tiles!)
     (list
@@ -506,29 +542,33 @@
          (t-comp   (/ (* flops 1e-6) (max 0.05 eff-tf)))
          ;; Smooth Roofline combines critical bottleneck + non-overlapped residual traffic
          (t-smooth (+ (max t-mem t-comp) (* ov-res (min t-mem t-comp))))
-         ;; Little's Law SRAM occupancy penalty when TG SRAM forces < min-tgs-per-core
-         (tgs-core (if (fx> sram 0) (max 1 (fxquotient core-sr sram)) min-tgs))
-         (occ-pen  (if (fx< tgs-core min-tgs)
-                     (/ (exact->inexact min-tgs) (exact->inexact tgs-core))
-                     1.0))
+         ;; Little's Law SRAM occupancy penalty based on resident warps/core (`tgs-core * warps`)
+         ;; rather than raw TG count (so 2x 256t/8-warp TGs = 16 warps/core == 4x 128t/4-warp TGs!).
+         (tgs-core   (if (fx> sram 0) (max 1 (fxquotient core-sr sram)) min-tgs))
+         (warps-core (fx* tgs-core warps))
+         (min-warps  (fx* min-tgs 4))
+         (occ-pen    (if (fx< warps-core min-warps)
+                       (/ (exact->inexact min-warps) (exact->inexact (fxmax 1 warps-core)))
+                       1.0))
          ;; Dual-weight compact-SRAM occupancy calibration: penalizes wide-SRAM
-         ;; dual-weight tiles (>25% core SRAM) to favor compact FP32 MMA occupancy.
+         ;; legacy BK=32 dual-weight tiles (>25% core SRAM).
          (dual-w-pen
            (if (and (fx>= d.staged-weights 2)
-                    (fx> sram (fxquotient core-sr 4)))
+                    (fx> sram (fxquotient core-sr 4))
+                    (fx< bk 64))
              1.25
              1.0))
-         ;; Grid-Starvation Law: penalize wide tiles whose total launched TGs leave
-         ;; hardware compute units idle (e.g., narrow-N HC/Q8 projections under BN=64).
-         (tot-tgs  (fx* pass-x-i pass-w-i))
-         (need-tgs (fx* cus min-tgs))
+         ;; Grid-Starvation Law (warp-normalized so 256t 8-warp tiles get full credit).
+         (tot-tgs    (fx* pass-x-i pass-w-i))
+         (tot-warps  (fx* tot-tgs warps))
+         (need-warps (fx* cus min-warps))
          (starv-pen
            (cond
              ((fx< tot-tgs cus)
               (/ (exact->inexact cus) (exact->inexact (fxmax 1 tot-tgs))))
-             ((fx< tot-tgs need-tgs)
-              (+ 1.0 (* 0.35 (/ (exact->inexact (fx- need-tgs tot-tgs))
-                                (exact->inexact need-tgs)))))
+             ((fx< tot-warps need-warps)
+              (+ 1.0 (* 0.35 (/ (exact->inexact (fx- need-warps tot-warps))
+                                (exact->inexact need-warps)))))
              (else 1.0))))
     (* t-smooth occ-pen dual-w-pen starv-pen))))
 
@@ -614,7 +654,8 @@
    (lambda (profile op-kind dtype-or-id B N K (sxhalf? #t) (require-0ulp-body? #t))
      (let* ((dtype (ggml-wire-dtype->symbol dtype-or-id))
             (b-cls (if (and (fx>= B 1) (fx<= B 64)) (%dyadic-batch-class B) B))
-            (key   (list (.@ profile name) op-kind dtype b-cls (%dim-bucket N) (%dim-bucket K) sxhalf? require-0ulp-body?))
+            (k64?  (fx= (bitwise-and K 63) 0))
+            (key   (list (.@ profile name) op-kind dtype b-cls (%dim-bucket N) (%dim-bucket K) k64? sxhalf? require-0ulp-body?))
             (cached
               (.call self memo-ref-or-compute +tile-engine-cache+ key
                 (lambda ()
@@ -624,6 +665,8 @@
                                   (.call self select-pareto cands
                                     (lambda (c)
                                       (and (tile-descriptor-admissible? c snap op-kind dtype b-cls sxhalf? require-0ulp-body?)
+                                           (or (not (eq? (tile-kernel-descriptor-feature-name c) 'paired-k-zerospill-mma))
+                                               (fx= (bitwise-and K 63) 0))
                                            (tile-descriptor-predict-us c snap b-cls N K))))))
                       (if (not best)
                         'none
@@ -688,8 +731,9 @@
   (.call UnifiedTileEngine. .solve-plan profile op-kind dtype-or-id B N K sxhalf? require-0ulp-body?))
 
 (def (solve-moe-hot-tile-name profile (op-kind : :symbol) dtype-or-id
-                              (B : :fixnum) (N : :fixnum) (K : :fixnum) (sxhalf? #t))
-  (let ((sol (solve-tile-dispatch-plan profile op-kind dtype-or-id B N K sxhalf? #t)))
+                              (B : :fixnum) (N : :fixnum) (K : :fixnum)
+                              (sxhalf? #t) (require-0ulp-body? #t))
+  (let ((sol (solve-tile-dispatch-plan profile op-kind dtype-or-id B N K sxhalf? require-0ulp-body?)))
     (and sol (tile-dispatch-plan-pso-name sol))))
 
 (def (select-recurrent-commit-policy profile)

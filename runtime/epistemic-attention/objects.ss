@@ -202,7 +202,7 @@
                      (> s.n-q-heads 0)
                      (> s.n-kv-heads 0)
                      (= (modulo s.n-q-heads s.n-kv-heads) 0)
-                     (or (= s.head-dim 64) (= s.head-dim 128) (= s.head-dim 256))
+                     (or (= s.head-dim 64) (= s.head-dim 128) (= s.head-dim 256) (= s.head-dim 512))
                      (= s.host-syncs 0))
           (error "EpistemicAttentionBoundaryContract.: invalid dispatch spec" s)))
       #t))

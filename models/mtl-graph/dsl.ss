@@ -29,6 +29,7 @@
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
+        (only-in :tao3k/kontinuum/runtime/decode/oopp-wave-planner oopp-run-prefill-wave!)
         (only-in :tao3k/kontinuum/runtime/decode/geometric-wave-horizon
                  plan-optimal-prefill-chunks)
         :tao3k/kontinuum/runtime/decode/device-wave-actuator
@@ -422,15 +423,14 @@
                (mtp  (and (> (vector-length sess) 13) (vector-ref sess 13)))
                (mtp-pf (and mtp (> (vector-length mtp) 5) (vector-ref mtp 5)))
                (tenc (and (> (vector-length sess) 14) (vector-ref sess 14)))
-               (chunk-env (or (string->number (getenv "KONT_CHUNK_PREFILL" "256")) 256))
-               (chunk-sz  (max 1 (min 256 (if (> chunk-env 0) chunk-env 1))))
+               (chunk-env (or (string->number (getenv "KONT_CHUNK_PREFILL" "512")) 512))
+               (chunk-sz  (max 1 (min 512 (if (> chunk-env 0) chunk-env 1))))
+               (piece-fn  (and (vector-ref sess 3) (%make-raw-piece-decoder (vector-ref sess 3) (vector-ref sess 6))))
                (n-pf (- n 1)))
           (vector-set! sess 12 pids)
-          ;; Reset MTP & seed EMMU-KV lineage shortlist BEFORE warming its Prompt KV!
           (when mtp ((vector-ref mtp 2) pids))
           (let ((rc (if (<= n-pf 0)
                       0
-                      ;; Cost-optimal prefill partition DP over `[1..64]` avoiding double-pass cliffs
                       (let* ((nops   (gpu-prog-op-count g))
                              (chunks (plan-optimal-prefill-chunks n-pf chunk-sz))
                              (cin    (make-s32vector chunk-sz 0))
@@ -440,15 +440,18 @@
                         (let lp ((cs chunks) (c0 0))
                           (if (null? cs)
                             0
-                            (let* ((cb (car cs))
-                                   (last-chunk? (null? (cdr cs))))
+                            (let* ((cb (car cs)) (last-chunk? (null? (cdr cs))))
                               (do ((j 0 (+ j 1))) ((= j cb))
                                 (s32vector-set! cin j (s32vector-ref s32 (+ c0 j))))
-                              (let* ((r0 (gpu-prog-begin-wave! g cin cb 0 #f))
-                                     (tk (if (= r0 0) (graph-tape-submit-range! tenc 0 nops cb c0 0 0) -1))
-                                     (r1 (if (>= tk 0) (gpu-prog-wait-ticket! g tk) -1))
-                                     (r2 (if (= r1 0) (gpu-prog-end-wave! g cb 0 1 cout st4) -1)))
-                                (if (not (= r2 0))
+                              (let* ((orc (if mtp-pf 'flat
+                                            (oopp-run-prefill-wave! g tenc cin cb c0 n-pf piece-fn cout st4)))
+                                     (wrc (if (eq? orc 'flat)
+                                            (let* ((r0 (gpu-prog-begin-wave! g cin cb 0 #f))
+                                                   (tk (if (= r0 0) (graph-tape-submit-range! tenc 0 nops cb c0 0 0) -1))
+                                                   (r1 (if (>= tk 0) (gpu-prog-wait-ticket! g tk) -1)))
+                                              (if (= r1 0) (gpu-prog-end-wave! g cb 0 1 cout st4) -4))
+                                            orc)))
+                                (if (not (= wrc 0))
                                   -4
                                   (begin
                                     (when mtp-pf
@@ -762,34 +765,22 @@
   (cond
    ((not (vector-ref sess 8)) -1)
    ((vector-ref sess 9)
-    (u32vector-set! out-u32-4 0 0)
-    (u32vector-set! out-u32-4 1 1)
-    (u32vector-set! out-u32-4 2 0)
-    (u32vector-set! out-u32-4 3 0)
+    (u32vector-set! out-u32-4 0 0) (u32vector-set! out-u32-4 1 1)
+    (u32vector-set! out-u32-4 2 0) (u32vector-set! out-u32-4 3 0)
     0)
    (else
-    (let* ((g       (vector-ref sess 2))
-           (tok     (vector-ref sess 3))
-           (eos-ids (vector-ref sess 5))
-           (clean   (vector-ref sess 6))
-           (in-tok  (vector-ref sess 7))
-           (pend    (vector-ref sess 10))
-           (plen    (vector-ref sess 11))
-           (tenc    (vector-ref sess 14))
-           (st4     (make-u32vector 4 0))
-           (rc      (gpu-prog-run-step! g tenc in-tok (exact->inexact temperature) rng-seed st4)))
+    (let* ((g (vector-ref sess 2)) (tok (vector-ref sess 3)) (eos-ids (vector-ref sess 5))
+           (clean (vector-ref sess 6)) (in-tok (vector-ref sess 7))
+           (pend (vector-ref sess 10)) (plen (vector-ref sess 11)) (tenc (vector-ref sess 14))
+           (st4 (make-u32vector 4 0))
+           (rc (gpu-prog-run-step! g tenc in-tok (exact->inexact temperature) rng-seed st4)))
       (if (not (= rc 0))
         -2
-        (let* ((next-tok (u32vector-ref st4 0))
-               (nan-inf  (u32vector-ref st4 1))
-               (step-us  (u32vector-ref st4 2))
-               (is-eos?  (not (not (memv next-tok eos-ids)))))
-          (vector-set! sess 7 next-tok)
-          (when is-eos? (vector-set! sess 9 #t))
-          (u32vector-set! out-u32-4 0 next-tok)
-          (u32vector-set! out-u32-4 1 (if is-eos? 1 0))
-          (u32vector-set! out-u32-4 2 nan-inf)
-          (u32vector-set! out-u32-4 3 step-us)
+        (let* ((next-tok (u32vector-ref st4 0)) (nan-inf (u32vector-ref st4 1))
+               (step-us (u32vector-ref st4 2)) (is-eos? (not (not (memv next-tok eos-ids)))))
+          (vector-set! sess 7 next-tok) (when is-eos? (vector-set! sess 9 #t))
+          (u32vector-set! out-u32-4 0 next-tok) (u32vector-set! out-u32-4 1 (if is-eos? 1 0))
+          (u32vector-set! out-u32-4 2 nan-inf) (u32vector-set! out-u32-4 3 step-us)
           (if is-eos?
             (%mg-utf8-flush! pend plen (make-u8vector 0) 0 1 out-u8)
             (let* ((raw-buf (make-u8vector 256 0))

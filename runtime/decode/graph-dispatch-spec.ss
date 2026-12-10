@@ -13,6 +13,11 @@
 
 (import (only-in :clan/poo/object .@ object-revision)
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
+        (only-in :tao3k/kontinuum/runtime/epistemic-attention/objects
+                 plan-head-role-split
+                 head-role-split-plan-retrieval-head-mask
+                 head-role-split-plan-sink-blocks
+                 head-role-split-plan-local-blocks)
         "platform-profile.ss"
         "epistemic-wave-governor.ss"
         "unified-wave-compiler.ss")
@@ -37,7 +42,10 @@
   spec-moe-gu-camx-name
   spec-moe-dn-camx-name
   flush-graph-dispatch-spec-cache!
-  graph-dispatch-spec-cache-stats)
+  graph-dispatch-spec-cache-stats
+  prefill-audit-exact?
+  set-prefill-audit-exact!
+  epistemic-attn-dispatch-plan)
 
 (def (plan-name p) (car p))
 (def (plan-rpt  p) (cadr p))
@@ -62,19 +70,26 @@
 (def (graph-dispatch-spec-cache-stats)
   (shape-plan-memo-stats %graph-dispatch-spec-memo))
 
+(def *prefill-audit-exact?* (make-parameter #f))
+(def (prefill-audit-exact?) (*prefill-audit-exact?*))
+(def (set-prefill-audit-exact! (flag : :boolean))
+  (*prefill-audit-exact?* flag)
+  (flush-graph-dispatch-spec-cache!))
+
 (def (%solve-wire-op op-kind dtype-or-id B N K sxhalf? profile)
   (let* ((prof  (or profile (active-accelerator-profile)))
          (dt    (ggml-wire-dtype->symbol dtype-or-id))
          (b-cls (cond ((fx<= B 0) B)
                       ((fx<= B +uwc-max-hardware-batch+) (dyadic-batch-class B))
                       (else +uwc-max-hardware-batch+)))
-         (key   (list (.@ prof name) (object-revision prof) op-kind dt b-cls N K (if sxhalf? #t #f)))
+         (req0? (or (prefill-audit-exact?) (fx<= B 32)))
+         (key   (list (.@ prof name) (object-revision prof) op-kind dt b-cls N K (if sxhalf? #t #f) req0?))
          (base  (shape-plan-memo-get-or-solve!
                   %graph-dispatch-spec-memo
                   key
                   (lambda ()
                     (%plan->tuple
-                      (solve-tile-dispatch-plan prof op-kind dt b-cls N K sxhalf? #t))))))
+                      (solve-tile-dispatch-plan prof op-kind dt b-cls N K sxhalf? req0?))))))
     (and base
          (let* ((tm (plan-tm base))
                 (gy (uwc-ceil-div B tm)))
@@ -134,17 +149,65 @@
 
 (def (spec-moe-gu-camx-name (split? : :boolean) dtype-or-id
                             (B : :fixnum := 16) (N : :fixnum := 1024) (K : :fixnum := 1024) (profile #f))
-  (let ((dt (ggml-wire-dtype->symbol dtype-or-id)))
+  (let ((dt    (ggml-wire-dtype->symbol dtype-or-id))
+        (req0? (or (prefill-audit-exact?) (fx<= B 32))))
     (and (or (and (not split?) (eq? dt 'q4_0)) (and split? (eq? dt 'iq4_xs)))
-         (solve-moe-hot-tile-name (or profile (active-accelerator-profile)) 'moe-gate-up dt B N K #t))))
+         (solve-moe-hot-tile-name (or profile (active-accelerator-profile)) 'moe-gate-up dt B N K #t req0?))))
 
 (def (spec-moe-dn-camx-name dtype-or-id
                             (B : :fixnum := 16) (N : :fixnum := 1024) (K : :fixnum := 1024) (profile #f))
-  (solve-moe-hot-tile-name (or profile (active-accelerator-profile))
-                           'moe-down (ggml-wire-dtype->symbol dtype-or-id) B N K #t))
+  (let ((req0? (or (prefill-audit-exact?) (fx<= B 32))))
+    (solve-moe-hot-tile-name (or profile (active-accelerator-profile))
+                             'moe-down (ggml-wire-dtype->symbol dtype-or-id) B N K #t req0?)))
 
 (def (spec-gemv-b1-name dtype-or-id)
   (case (ggml-wire-dtype->symbol dtype-or-id)
     ((q4_0) "mg_gemv_q4_0") ((q8_0) "mg_gemv_q8_0") ((q4_k) "mg_gemv_q4_k")
     ((q5_k) "mg_gemv_q5_k") ((q6_k) "mg_gemv_q6_k") ((bf16) "mg_gemv_bf16")
     (else   "mg_gemv_f32")))
+
+;; Plane-2 Epistemic Super32 Q-Tiled AMX Attention Plan (`ATTN-1 + ATTN-3 + ATTN-4`).
+;; Invokes `plan-head-role-split` from `runtime/epistemic-attention/` to certify
+;; Retrieval vs O(1) Local Induction head splits on Full-Attention layers while
+;; keeping SWA layers and `audit-exact?` 100% full-retrieval lossless!
+;; Returns `(pso-name br sink-blks loc-blks ret-lo ret-hi flags theta-bits)` or `#f`.
+(def (%build-group-retrieval-mask (n-q : :fixnum) (n-kv : :fixnum))
+  (let* ((gqa (fxmax 1 (fxquotient n-q (fxmax 1 n-kv))))
+         (per (fxmax 1 (fxquotient gqa 4))))
+    (let lp ((g 0) (mask 0))
+      (if (fx>= g n-kv)
+        mask
+        (let lp2 ((j 0) (m mask))
+          (if (fx>= j per)
+            (lp (fx+ g 1) m)
+            (lp2 (fx+ j 1) (bitwise-ior m (arithmetic-shift 1 (fx+ (fx* g gqa) j))))))))))
+
+(def (epistemic-attn-dispatch-plan (n-q : :fixnum) (n-kv : :fixnum) (hd : :fixnum)
+                                   (swa-w : :fixnum) (max-blks : :fixnum) (B : :fixnum))
+  (and (fx>= B 33)
+       (memv hd '(128 256 512))
+       (let* ((pso   (case hd
+                       ((128) "mg_epistemic_super32_attn_d128_b")
+                       ((256) "mg_epistemic_super32_attn_d256_b")
+                       (else  "mg_epistemic_super32_attn_d512_b")))
+              (br    (if (fx= hd 512) 16 32))
+              (full? (and (fx= swa-w 0) (fx> max-blks 0)))
+              (ae?   (prefill-audit-exact?)))
+         (if (not full?)
+           ;; Lossless Q-Tiled AMX FlashAttention for SWA (`16x..32x` fewer KV reads!)
+           (list pso br 2 4 #xFFFFFFFF #xFFFFFFFF 2 #x41900000)
+           (let* ((nb    (fxmax 1 (fxmin 2048 max-blks)))
+                  (sb    (fxmin 2 nb))
+                  (lb    (fxmin 8 nb))
+                  (fmask (- (arithmetic-shift 1 n-q) 1))
+                  (rmask (if ae? fmask (%build-group-retrieval-mask n-q n-kv)))
+                  (plan  (plan-head-role-split n-q n-kv nb sb lb rmask #t #t))
+                  (pmask (head-role-split-plan-retrieval-head-mask plan))
+                  (rlo   (bitwise-and pmask #xFFFFFFFF))
+                  (rhi   (bitwise-and (arithmetic-shift pmask -32) #xFFFFFFFF))
+                  (flgs  (if ae? 3 7))             ;; bit0=super32, bit1=epi_score, bit2=head_role_split
+                  (theta (if ae? #x41900000 #x41600000))) ;; 18.0f (0-ULP) vs 14.0f (epistemic)
+             (list pso br
+                   (head-role-split-plan-sink-blocks plan)
+                   (head-role-split-plan-local-blocks plan)
+                   rlo rhi flgs theta))))))
