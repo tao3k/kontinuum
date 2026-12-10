@@ -14,7 +14,10 @@
 ;;; Zero direct FFI imports (layers cleanly over `offheap-data-lane` + `shm-slab-lane`).
 ;;; Grounded in `ActorOffheapSessionAndParallelAuditSafety.lean` (10/10) & CBMC (7/7).
 
-(import :std/actor
+(import :gerbil/runtime/thread
+        :std/actor
+        :std/actor/state
+        :std/actor/interaction
         :std/sync/atomic
         :std/sync/completion
         :std/sync/concurrent
@@ -95,19 +98,31 @@
          (ah (ensemble-host-actor-host ehost))
          (ldid (ensemble-host-did ehost))
          (rdy (make-completion 'oh-acc-rdy))
-         (th (spawn/name (list 'kont-oh-hello aname)
+         (th (spawn-actor
                (lambda ()
+                 (actor-local-state)
                  (parameterize ((current-actor-host ah))
                    (ActorHost-register! ah aname)
                    (completion-try-post! rdy #t)
-                   (let lp ()
-                     (let ((msg (thread-receive)))
-                       (unless (eq? msg 'stop)
-                         (when (and (fast-rpc-message? msg)
-                                    (fx= (fast-rpc-opcode msg) +frpc-op-offheap-lane-hello+)
-                                    (fx= (fast-rpc-flags msg) +frpc-flag-req+))
-                           (%handle-hello-req! acc ldid msg))
-                         (lp)))))))))
+                   (let ((handle-msg!
+                          (lambda (msg)
+                            (when (and (fast-rpc-message? msg)
+                                       (fx= (fast-rpc-opcode msg) +frpc-op-offheap-lane-hello+)
+                                       (fx= (fast-rpc-flags msg) +frpc-flag-req+))
+                              (%handle-hello-req! acc ldid msg)))))
+                     (let lp ()
+                       (let ((msg (mailbox-take-deadline! #f)))
+                         (unless (eq? msg 'stop)
+                           (handle-msg! msg)
+                           (let burst ()
+                             (let ((m2 (mailbox-take-nonblocking!)))
+                               (cond
+                                ((eq? m2 mailbox-empty) (lp))
+                                ((eq? m2 'stop) (void))
+                                (else
+                                 (handle-msg! m2)
+                                 (burst)))))))))))
+               '() (list 'kont-oh-hello aname) #f)))
     (completion-wait! rdy)
     (set! (offheap-session-acceptor-thread acc) th)
     acc))

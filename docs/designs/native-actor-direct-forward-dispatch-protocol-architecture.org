@@ -1,0 +1,47 @@
+#+title: Native Actor Direct-Forward Dispatch Protocol Architecture
+#+options: toc:2 num:nil
+
+- Namespace: Docs.Designs.Server.ActorProtocol.NativeActorDirectForwardDispatchProtocol
+- Feature:   NativeActorDirectForwardDispatchProtocol
+
+* 1. Problem Statement & Architectural Diagnosis
+
+Following repository-wide zero-condvar closure across ~server/~, ~runtime/~, ~kernel/~, and ~std/~, an audit of ~server/actor-protocol/~ exposed two remaining native ~:std/actor~ bottlenecks:
+
+1. *Per-Request Ephemeral ~spawn/name~ Storms*:
+   - ~server/actor-protocol/cluster-router.ss~ spawned a fresh plain Gambit thread via ~spawn/name~ on all 11 routed RPC verbs (~generate~, ~generate-placed~, ~generate-repairable~, ~tree-repair-race~, ~distributed-tree-race~, ~distributed-tree-race-streaming~, ~calm-quorum-dispatch~, ~migrate-resume-checkpoint~, ~release-sessions~, ~route-fact-retract~, ~pd-handoff~).
+   - ~server/actor-protocol/engine-actor.ss~ spawned its own supervisor via plain ~spawn/name~ (missing Gerbil-SMP's O(1) ~actor-thread-state-acquire~ fast path) and spawned fresh plain threads on all 11 async/blocking verbs (~generate~, ~release-sessions~, ~generate-repairable~, ~capture-portable-checkpoint~, ~resume-portable-checkpoint~, ~tree-repair-race~, ~tree-repair-race-shard~, ~tree-repair-race-shard-epoch~, ~pd-prefill~, ~pd-decode~).
+2. *Plain ~spawn/name~ + ~thread-receive~ Companion Actors*:
+   - Persistent ~ActorHost~ companions (~engine-fast-lanes.ss~, ~single-flight-forest.ss~, ~merkle-kv-prefix.ss~, ~branch-steal-mesh.ss~, ~spec-memo-tree.ss~, ~offheap-session.ss~, and ~triple-overlap-scheduler.ss~) still used plain ~spawn/name~ and/or legacy ~thread-receive~ / ~thread-send~ rather than native ~(spawn-actor thunk '() name #f)~, eager ~(actor-local-state)~, adaptive spin-before-park ~(mailbox-take-deadline! #f)~ + ~(mailbox-take-nonblocking!)~ burst draining, and ~thread-send-fast!~.
+
+* 2. Architecture & Design Invariants (~REQ-NADFDP-1..6~)
+
+** 2.1 Hardware-Adaptive Persistent Native ~spawn-actor~ Dispatch Pool
+- Module: ~server/actor-protocol/native-actor-dispatch-pool.ss~ (~<= 350L~).
+- POO policy prototype: ~NativeActorDispatchPolicy.~ (extends ~:clan/poo/object~).
+- Worker cardinality is dynamically computed from live host telemetry via ~probe-adaptive-actor-hardware~ and ~compute-adaptive-actor-plan~ (zero hardcoded worker counts; monotonically non-increasing under kernel memory pressure; clamped to ~[1, max-workers-cap]~).
+- Each persistent worker is created with ~(spawn-actor thunk '() name #f)~, initializes ~(actor-local-state)~ eagerly, pins ~current-actor-host~ once at startup, and drains its mailbox with Gerbil-SMP's 96-iteration SMP adaptive spin-before-park ~(mailbox-take-deadline! #f)~ followed by ~(mailbox-take-nonblocking!)~ burst draining.
+- Hot atomic slots live on a ~final: #t~ struct with 128B cache-line padding (~16~ filler slots between independent atomic words):
+  - ~admission-state~: packed ~(closed-bit | (in-flight << 1))~ updated lock-free via ~struct-atomic-cas!~.
+  - ~rr-cursor~: lock-free round-robin dispatch index.
+  - ~drain-compl~: single native ~Completion~ posted on the ~(closed && in-flight == 0)~ edge.
+- Shutdown follows strict 4-step *Drain-Before-Stop*:
+  1. Atomically set ~closed-bit~ (all subsequent admissions fail closed immediately).
+  2. Wait on ~drain-compl~ if ~in-flight > 0~ (last completing worker posts ~drain-compl~ inside ~unwind-protect~).
+  3. Signal ~'stop~ to every persistent worker via ~thread-send-fast!~.
+  4. Join every persistent worker via ~thread-join!~.
+
+** 2.2 Zero-Thread ~DirectReplyPeer~ Single-Hop Proxy Reply Forwarding
+- ~native-actor-direct-forward-reply!~ eliminates both per-request thread spawns and dispatch-pool hops for single-hop ~LocalActor~ RPC forwarding (e.g., ~cluster-router.ss~ forwarding ~generate-repairable~ and ~tree-repair-race~ to an alive ~LocalActor~ ~EngineActor~).
+- Allocates one ~final: #t~ target struct with a 128B-isolated inline MOP ~handled~ CAS slot + one static zero-closure ~(DirectReplyPeer %direct-forward-reply-cb tgt proto seqno)~, and enqueues the forwarded ~Envelope~ directly via ~thread-send-fast!~.
+- When the downstream ~LocalActor~ invokes ~(--> reply)~, Gerbil-SMP executes ~%direct-forward-reply-cb~ inline inside the replying worker thread, checking ~seqno~ and atomically claiming ~handled~ (~0 -> 1~ CAS) before transforming the reply and calling ~(send-reply! out orig-envelope)~. Duplicate, late, or stale-seqno replies are suppressed without touching the caller.
+
+** 2.3 Companion Protocol Actor Convergence
+- ~engine-actor.ss~ supervisor, ~engine-fast-lanes.ss~ (~<aname>/kv~, ~<aname>/ctrl~), ~single-flight-forest.ss~, ~merkle-kv-prefix.ss~, ~branch-steal-mesh.ss~, ~spec-memo-tree.ss~, ~offheap-session.ss~, and ~triple-overlap-scheduler.ss~ are upgraded to native ~(spawn-actor thunk '() name #f)~ + eager ~(actor-local-state)~ + ~(mailbox-take-deadline! #f)~ / ~(mailbox-take-nonblocking!)~ burst draining + ~thread-send-fast!~.
+
+* 3. Strict Formal Verification Division
+
+- *Gate 1 (Lean 4 on ~tao3k/lean-poo~ ~v4.34.0~)*: ~dev/proofs/lean/NativeActorDirectForwardDispatchProtocolSafety.lean~ proves unbounded universal properties only (4-tier C3 precedence, ~RecordDescription~ cold-slot framing, arbitrary-length hot-slot ~Patch~/~Obligation~ stability, ~SharedCellRefinement~, ~ComponentPublication~, unbounded hardware-adaptive worker sizing bounds and pressure antitonicity, unbounded packed admission bijection and Drain-Before-Stop conservation across normal/error settlements, and unbounded zero-thread ~DirectReplyPeer~ exact-once delivery & stale/duplicate suppression).
+- *Gate 2 (Quint)*: ~dev/proofs/quint/native_actor_direct_forward_dispatch_spec.qnt~ independently explores bounded fine-grained multi-Actor concurrent interleavings across RPC callers, persistent workers, closer Drain-Before-Stop micro-steps, exception unwinds, and adversarial duplicate/stale/disconnect ~DirectReplyPeer~ injections (zero duplicated obligations with Lean 4).
+- *Gate 3 (SysML v2)*: ~dev/sysml/compiler/structural-context/native-actor-direct-forward-dispatch-protocol.sysml~ (~REQ-NADFDP-1..6~).
+- *Gate 4 (Pure-Scheme Verification)*: fast zero-GPU CAS-cached ~gxtest~ PBT + ~O-const~ complexity + microbenches (~t/yanxu/Server/native-actor-direct-forward-dispatch-protocol-pbt-test.ss~), existing ~actor-protocol~ regressions, compiled 12-core ~GAMBOPT=p12~ True-SMP stress, Actuator Boundary v8, and repo-wide zero-condvar & hygiene checks.

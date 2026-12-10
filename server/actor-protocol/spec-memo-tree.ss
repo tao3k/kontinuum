@@ -16,7 +16,10 @@
 ;;; Zero direct FFI imports (layers cleanly over `offheap-data-lane`).
 ;;; Grounded in `ActorSpecMemoTreeAndSinkPagingSafety.lean` (10/10) & CBMC (8/8).
 
-(import :std/actor
+(import :gerbil/runtime/thread
+        :std/actor
+        :std/actor/state
+        :std/actor/interaction
         :std/sync/atomic
         :std/sync/completion
         :std/sync/threads
@@ -132,19 +135,31 @@
                                   #f (make-atomic-fxbox 0)))
          (ah (ensemble-host-actor-host ehost))
          (rdy (make-completion 'smt-act-rdy))
-         (th (spawn/name (list 'kont-smt-graft aname)
+         (th (spawn-actor
                (lambda ()
+                 (actor-local-state)
                  (parameterize ((current-actor-host ah))
                    (ActorHost-register! ah aname)
                    (completion-try-post! rdy #t)
-                   (let lp ()
-                     (let ((msg (thread-receive)))
-                       (unless (eq? msg 'stop)
-                         (when (and (fast-rpc-message? msg)
-                                    (fx= (fast-rpc-opcode msg) +frpc-op-draft-graft+)
-                                    (fx= (fast-rpc-flags msg) +frpc-flag-req+))
-                           (%handle-dg-msg! a index msg))
-                         (lp)))))))))
+                   (let ((handle-msg!
+                          (lambda (msg)
+                            (when (and (fast-rpc-message? msg)
+                                       (fx= (fast-rpc-opcode msg) +frpc-op-draft-graft+)
+                                       (fx= (fast-rpc-flags msg) +frpc-flag-req+))
+                              (%handle-dg-msg! a index msg)))))
+                     (let lp ()
+                       (let ((msg (mailbox-take-deadline! #f)))
+                         (unless (eq? msg 'stop)
+                           (handle-msg! msg)
+                           (let burst ()
+                             (let ((m2 (mailbox-take-nonblocking!)))
+                               (cond
+                                ((eq? m2 mailbox-empty) (lp))
+                                ((eq? m2 'stop) (void))
+                                (else
+                                 (handle-msg! m2)
+                                 (burst)))))))))))
+               '() (list 'kont-smt-graft aname) #f)))
     (completion-wait! rdy)
     (set! (spec-memo-actor-thread a) th)
     a))
@@ -152,7 +167,7 @@
 (def (stop-spec-memo-actor! (a : spec-memo-actor)) => :void
   (when (fx= (atomic-fxbox-swap! a.closed-b 1 (memory-order acquire-release)) 0)
     (when a.thread
-      (with-catch void (lambda () (thread-send a.thread 'stop)))
+      (with-catch void (lambda () (thread-send-fast! a.thread 'stop)))
       (with-catch void (lambda () (thread-join! a.thread 2.0)))))
   (void))
 

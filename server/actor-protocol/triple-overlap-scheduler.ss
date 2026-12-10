@@ -15,7 +15,10 @@
 ;;;
 ;;; ZERO C pthread worker pools and ZERO redundant SMP pool wrappers.
 
-(import :std/sync/atomic
+(import :gerbil/runtime/thread
+        :std/actor/state
+        :std/actor/interaction
+        :std/sync/atomic
         :std/sync/completion
         :std/sync/threads
         :std/time/time
@@ -46,12 +49,13 @@
 
 (def (%spawn-persistent-lane name pin-fn)
   (let* ((rdy (make-completion name))
-         (th  (spawn/name name
+         (th  (spawn-actor
                 (lambda ()
+                  (actor-local-state)
                   (pin-fn)
                   (completion-try-post! rdy #t)
                   (let lp ()
-                    (let ((msg (thread-receive)))
+                    (let ((msg (mailbox-take-deadline! #f)))
                       (unless (eq? msg 'stop)
                         (let ((thunk  (car msg))
                               (done-c (cdr msg))
@@ -63,7 +67,8 @@
                               (let ((res (thunk)))
                                 (completion-try-post! done-c (vector 'ok res (- (%now-ns) t0)))))))
                         (lp))))
-                  (silicon-pin-all-async!)))))
+                  (silicon-pin-all-async!))
+                '() name #f)))
     (completion-wait! rdy)
     th))
 
@@ -87,8 +92,8 @@
 
 (def (close-triple-overlap-coordinator! (c : triple-overlap-coordinator)) => :void
   (when (fx= (atomic-fxbox-swap! c.closed-b 1 (memory-order acquire-release)) 0)
-    (with-catch void (lambda () (thread-send c.p-thread 'stop)))
-    (with-catch void (lambda () (thread-send c.e-thread 'stop)))
+    (with-catch void (lambda () (thread-send-fast! c.p-thread 'stop)))
+    (with-catch void (lambda () (thread-send-fast! c.e-thread 'stop)))
     (with-catch void (lambda () (thread-join! c.p-thread 2.0)))
     (with-catch void (lambda () (thread-join! c.e-thread 2.0)))
     (let ((a0 (u64vector-ref c.staging-addrs 0))
@@ -121,8 +126,8 @@
          (t-wall0 (%now-ns))
          (e-done (make-completion 'm8-e-done))
          (p-done (make-completion 'm11-p-done)))
-    (thread-send c.e-thread (cons ecore-thunk e-done))
-    (thread-send c.p-thread (cons (lambda () (pcore-fn c.p-workers)) p-done))
+    (thread-send-fast! c.e-thread (cons ecore-thunk e-done))
+    (thread-send-fast! c.p-thread (cons (lambda () (pcore-fn c.p-workers)) p-done))
     (let* ((tg0 (%now-ns))
            (g-res (gpu-thunk))
            (g-ns (max 1 (- (%now-ns) tg0)))

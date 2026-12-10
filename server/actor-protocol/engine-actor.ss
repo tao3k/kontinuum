@@ -2,21 +2,25 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
+;;; Namespace: server/actor-protocol
+;;; Feature:   NativeActorDirectForwardDispatchProtocol
+;;;
 ;;; Native Gerbil Actor Distributed & Concurrent Protocol Core
-;;; (`server/actor-protocol/engine-actor.ss`, `KontinuumActorSmpEngine`,
-;;; `KontinuumDistributedActorCluster`):
-;;;   - Exposes `proto:/tao3k/kontinuum/engine/v1` via `:std/actor` (`LocalActor`
+;;; (`server/actor-protocol/engine-actor.ss`):
+;;;   - Runs as a native `spawn-actor` with eager `(actor-local-state)` and
+;;;     exposes `proto:/tao3k/kontinuum/engine/v1` via `:std/actor` (`LocalActor`
 ;;;     zero-hop `DirectReplyPeer` AND remote `:std/ensemble` `Handle`).
-;;;   - Propagates active `current-actor-host` across spawned generation/reclaim
-;;;     workers so `(send-reply! info in-reply)` transparently streams binary
-;;;     `Envelope` replies over `:std/ensemble/network` TLS+UCAN connections.
+;;;   - Dispatches all blocking/async engine verbs onto a hardware-adaptive
+;;;     persistent `native-actor-dispatch-pool` with Drain-Before-Stop shutdown
+;;;     (zero per-request thread spawning, pinned `current-actor-host`).
 ;;;   - Drives structured multi-branch continuation-tree fan-out natively over
 ;;;     `with-actor-context` (SRFI-226 continuation marks), `with-actor-nursery`,
 ;;;     `nursery-spawn-actor/name` (zero orphan actors), lock-free `:std/sync/completion`,
 ;;;     and SRFI-230 atomic CAS pruning.
 
-(import
+(import :gerbil/runtime/thread
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/actor
+        :std/actor/state
         :std/control
         :std/error
         :std/sync/atomic
@@ -37,6 +41,7 @@
         :tao3k/kontinuum/server/actor-protocol/shm-slab-lane
         :tao3k/kontinuum/server/actor-protocol/expert-mesh-directory
         :tao3k/kontinuum/server/actor-protocol/engine-fast-lanes
+        :tao3k/kontinuum/server/actor-protocol/native-actor-dispatch-pool
         :tao3k/kontinuum/server/actor-protocol/pd-slab-stage
         :tao3k/kontinuum/server/actor-protocol/slab-buffer-pool
         :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor
@@ -208,9 +213,13 @@
            (_ (when rx-pool (pd-slab-stage-bind-pool! stage-id rx-pool)))
            (kv-th   (and eff-host (spawn-engine-kv-sink! eff-host aname stage-id s.linear-0ulp? shm-ring)))
            (ctrl-th (and eff-host (spawn-engine-ctrl-fast-lane! eff-host aname s.actor-rpc-calls ehost-opt expert-dir)))
+           (dispatch-pool (start-native-actor-dispatch-pool! 'kont-engine-dispatch actor-host: eff-host))
            (ready-compl (make-completion 'engine-actor-ready))
-           (th (spawn/name 'kontinuum-engine-actor
+           (th (spawn-actor
                  (lambda ()
+                   ;; Eager ActorState unlocks O(1) actor-thread-state-acquire
+                   ;; and Gerbil-SMP's 96-iteration SMP spin-before-park.
+                   (actor-local-state)
                    (let ((run-loop
                           (lambda ()
                             (when eff-host
@@ -251,191 +260,130 @@
                                   (['generate req-id prompt-str max-toks ban-substr session-id tool-ttl-ms timeout-ms contract parent-sid scfg]
                                    (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
                                    (let ((in-reply @envelope))
-                                     (spawn/name (list 'kont-gen-actor req-id)
+                                     (native-actor-dispatch-pool-submit-reply!
+                                       dispatch-pool in-reply
                                        (lambda ()
-                                         (let ((exec-gen
-                                                (lambda ()
-                                                  (with-actor-context
-                                                    (enrich-continuation-actor-context
-                                                      `((req-id . ,req-id)
-                                                        (session-id . ,session-id)
-                                                        (linear-mode . ,s.linear-mode)))
-                                                    (lambda ()
-                                                      (with-continuation-registry (default-continuation-registry)
-                                                        (lambda ()
-                                                          (let ((info (submit-actor-req-and-await!
-                                                                        s req-id prompt-str max-toks ban-substr
-                                                                        session-id tool-ttl-ms timeout-ms contract
-                                                                        parent-sid scfg)))
-                                                            (send-reply! info in-reply)))
-                                                        req-id))))))
-                                           (if eff-host
-                                             (parameterize ((current-actor-host eff-host)) (exec-gen))
-                                             (exec-gen))))))
+                                         (with-actor-context
+                                           (enrich-continuation-actor-context
+                                             `((req-id . ,req-id)
+                                               (session-id . ,session-id)
+                                               (linear-mode . ,s.linear-mode)))
+                                           (lambda ()
+                                             (with-continuation-registry (default-continuation-registry)
+                                               (lambda ()
+                                                 (submit-actor-req-and-await!
+                                                   s req-id prompt-str max-toks ban-substr
+                                                   session-id tool-ttl-ms timeout-ms contract
+                                                   parent-sid scfg))
+                                               req-id))))))
                                    (serve))
                                   (['release-sessions sids]
                                    (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
                                    (let ((in-reply @envelope))
-                                     (spawn/name 'kont-reclaim-actor
+                                     (native-actor-dispatch-pool-submit-reply!
+                                       dispatch-pool in-reply
                                        (lambda ()
-                                         (let ((exec-rel
-                                                (lambda ()
-                                                  (release-sessions-and-await! s sids)
-                                                  (send-reply! (length sids) in-reply))))
-                                           (if eff-host
-                                             (parameterize ((current-actor-host eff-host)) (exec-rel))
-                                             (exec-rel))))))
+                                         (release-sessions-and-await! s sids)
+                                         (length sids))))
                                    (serve))
                                   (['generate-repairable req-id prompt-str max-toks dfa-regex ckpt-delim
                                     prefix-max-steps forbidden-substr retract-first? max-repairs]
                                    (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
                                    (let ((in-reply @envelope))
-                                     (spawn/name (list 'kont-repair-actor req-id)
+                                     (native-actor-dispatch-pool-submit-reply!
+                                       dispatch-pool in-reply
                                        (lambda ()
-                                         (let ((exec-rep
-                                                (lambda ()
-                                                  (with-actor-context `((req-id . ,req-id)
-                                                                        (linear-mode . ,s.linear-mode))
-                                                    (lambda ()
-                                                      (let ((info
-                                                             (with-catch
-                                                               (lambda (e) `((accepted . #f) (error . ,(error-message e))))
-                                                               (lambda ()
-                                                                 (run-continuation-dfa-cow-repair!
-                                                                   s req-id prompt-str max-toks dfa-regex
-                                                                   ckpt-delim prefix-max-steps
-                                                                   forbidden-substr (and retract-first? #t)
-                                                                   max-repairs)))))
-                                                        (send-reply! info in-reply)))))))
-                                           (if eff-host
-                                             (parameterize ((current-actor-host eff-host)) (exec-rep))
-                                             (exec-rep))))))
+                                         (with-actor-context `((req-id . ,req-id)
+                                                               (linear-mode . ,s.linear-mode))
+                                           (lambda ()
+                                             (run-continuation-dfa-cow-repair!
+                                               s req-id prompt-str max-toks dfa-regex
+                                               ckpt-delim prefix-max-steps
+                                               forbidden-substr (and retract-first? #t)
+                                               max-repairs))))
+                                       on-error: (lambda (e) `((accepted . #f) (error . ,(error-message e))))))
                                    (serve))
                                   (['capture-portable-checkpoint req-id prompt-str dfa-regex ckpt-delim prefix-max-steps]
                                    (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
                                    (let ((in-reply @envelope))
-                                     (spawn/name (list 'kont-cap-ckpt req-id)
+                                     (native-actor-dispatch-pool-submit-reply!
+                                       dispatch-pool in-reply
                                        (lambda ()
-                                         (let ((exec-cap
-                                                (lambda ()
-                                                  (with-actor-context `((req-id . ,req-id)
-                                                                        (linear-mode . ,s.linear-mode))
-                                                    (lambda ()
-                                                      (let ((info
-                                                             (with-catch
-                                                               (lambda (e) `((error . ,(error-message e))))
-                                                               (lambda ()
-                                                                 (capture-portable-checkpoint-actor!
-                                                                   s req-id prompt-str dfa-regex
-                                                                   ckpt-delim prefix-max-steps)))))
-                                                        (send-reply! info in-reply)))))))
-                                           (if eff-host
-                                             (parameterize ((current-actor-host eff-host)) (exec-cap))
-                                             (exec-cap))))))
+                                         (with-actor-context `((req-id . ,req-id)
+                                                               (linear-mode . ,s.linear-mode))
+                                           (lambda ()
+                                             (capture-portable-checkpoint-actor!
+                                               s req-id prompt-str dfa-regex
+                                               ckpt-delim prefix-max-steps))))))
                                    (serve))
                                   (['resume-portable-checkpoint desc max-toks forbidden-substr retract-first?
                                     max-repairs cur-fact-rev cur-committed-pos cur-receipts next-gen]
                                    (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
                                    (let ((in-reply @envelope))
-                                     (spawn/name 'kont-res-ckpt
+                                     (native-actor-dispatch-pool-submit-reply!
+                                       dispatch-pool in-reply
                                        (lambda ()
-                                         (let ((exec-res
-                                                (lambda ()
-                                                  (with-actor-context `((linear-mode . ,s.linear-mode))
-                                                    (lambda ()
-                                                      (let ((info
-                                                             (with-catch
-                                                               (lambda (e) `((accepted . #f) (error . ,(error-message e))))
-                                                               (lambda ()
-                                                                 (resume-portable-checkpoint-actor!
-                                                                   s desc max-toks forbidden-substr
-                                                                   (and retract-first? #t) max-repairs
-                                                                   cur-fact-rev cur-committed-pos
-                                                                   cur-receipts next-gen)))))
-                                                        (send-reply! info in-reply)))))))
-                                           (if eff-host
-                                             (parameterize ((current-actor-host eff-host)) (exec-res))
-                                             (exec-res))))))
+                                         (with-actor-context `((linear-mode . ,s.linear-mode))
+                                           (lambda ()
+                                             (resume-portable-checkpoint-actor!
+                                               s desc max-toks forbidden-substr
+                                               (and retract-first? #t) max-repairs
+                                               cur-fact-rev cur-committed-pos
+                                               cur-receipts next-gen))))
+                                       on-error: (lambda (e) `((accepted . #f) (error . ,(error-message e))))))
                                    (serve))
                                   (['tree-repair-race req-id prompt-str max-toks dfa-regex ckpt-delim
                                     prefix-max-steps branch-specs race-mode max-repairs]
                                    (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
                                    (let ((in-reply @envelope))
-                                     (spawn/name (list 'kont-tree-repair-actor req-id)
+                                     (native-actor-dispatch-pool-submit-reply!
+                                       dispatch-pool in-reply
                                        (lambda ()
-                                         (let ((exec-tree
-                                                (lambda ()
-                                                  (with-actor-context `((req-id . ,req-id)
-                                                                        (linear-mode . ,s.linear-mode))
-                                                    (lambda ()
-                                                      (let ((info
-                                                             (with-catch
-                                                               (lambda (e) `((error . ,(error-message e))))
-                                                               (lambda ()
-                                                                 (run-batched-tree-continuation-repair!
-                                                                   s req-id prompt-str max-toks dfa-regex
-                                                                   ckpt-delim prefix-max-steps
-                                                                   branch-specs race-mode max-repairs)))))
-                                                        (send-reply! info in-reply)))))))
-                                           (if eff-host
-                                             (parameterize ((current-actor-host eff-host)) (exec-tree))
-                                             (exec-tree))))))
+                                         (with-actor-context `((req-id . ,req-id)
+                                                               (linear-mode . ,s.linear-mode))
+                                           (lambda ()
+                                             (run-batched-tree-continuation-repair!
+                                               s req-id prompt-str max-toks dfa-regex
+                                               ckpt-delim prefix-max-steps
+                                               branch-specs race-mode max-repairs))))))
                                    (serve))
                                   (['tree-repair-race-shard race-id req-id prompt-str max-toks dfa-regex ckpt-delim
                                     prefix-max-steps branch-specs race-mode max-repairs]
                                    (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
                                    (let ((in-reply @envelope))
-                                     (spawn/name (list 'kont-tree-shard race-id req-id)
+                                     (native-actor-dispatch-pool-submit-reply!
+                                       dispatch-pool in-reply
                                        (lambda ()
-                                         (let ((exec-sh
-                                                (lambda ()
-                                                  (with-actor-context `((race-id . ,race-id)
-                                                                        (req-id . ,req-id)
-                                                                        (linear-mode . ,s.linear-mode))
-                                                    (lambda ()
-                                                      (let ((info
-                                                             (with-catch
-                                                               (lambda (e) `((error . ,(error-message e))))
-                                                               (lambda ()
-                                                                 (run-batched-tree-continuation-repair!
-                                                                   s req-id prompt-str max-toks dfa-regex
-                                                                   ckpt-delim prefix-max-steps
-                                                                   branch-specs race-mode max-repairs
-                                                                   race-id: race-id)))))
-                                                        (send-reply! info in-reply)))))))
-                                           (if eff-host
-                                             (parameterize ((current-actor-host eff-host)) (exec-sh))
-                                             (exec-sh))))))
+                                         (with-actor-context `((race-id . ,race-id)
+                                                               (req-id . ,req-id)
+                                                               (linear-mode . ,s.linear-mode))
+                                           (lambda ()
+                                             (run-batched-tree-continuation-repair!
+                                               s req-id prompt-str max-toks dfa-regex
+                                               ckpt-delim prefix-max-steps
+                                               branch-specs race-mode max-repairs
+                                               race-id: race-id))))))
                                    (serve))
                                   (['tree-repair-race-shard-epoch race-id race-epoch req-id prompt-str
                                     max-toks dfa-regex ckpt-delim prefix-max-steps branch-specs race-mode max-repairs]
                                    (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
                                    (let ((in-reply @envelope))
-                                     (spawn/name (list 'kont-tree-shard race-id req-id)
+                                     (native-actor-dispatch-pool-submit-reply!
+                                       dispatch-pool in-reply
                                        (lambda ()
-                                         (let ((exec-sh
-                                                (lambda ()
-                                                  (with-actor-context
-                                                    (enrich-continuation-actor-context
-                                                      `((race-id . ,race-id)
-                                                        (race-epoch . ,race-epoch)
-                                                        (req-id . ,req-id)
-                                                        (linear-mode . ,s.linear-mode)))
-                                                    (lambda ()
-                                                      (let ((info
-                                                             (with-catch
-                                                               (lambda (e) `((error . ,(error-message e))))
-                                                               (lambda ()
-                                                                 (run-batched-tree-continuation-repair!
-                                                                   s req-id prompt-str max-toks dfa-regex
-                                                                   ckpt-delim prefix-max-steps
-                                                                   branch-specs race-mode max-repairs
-                                                                   race-id: race-id
-                                                                   race-epoch: (if (fixnum? race-epoch) race-epoch 1))))))
-                                                        (send-reply! info in-reply)))))))
-                                           (if eff-host
-                                             (parameterize ((current-actor-host eff-host)) (exec-sh))
-                                             (exec-sh))))))
+                                         (with-actor-context
+                                           (enrich-continuation-actor-context
+                                             `((race-id . ,race-id)
+                                               (race-epoch . ,race-epoch)
+                                               (req-id . ,req-id)
+                                               (linear-mode . ,s.linear-mode)))
+                                           (lambda ()
+                                             (run-batched-tree-continuation-repair!
+                                               s req-id prompt-str max-toks dfa-regex
+                                               ckpt-delim prefix-max-steps
+                                               branch-specs race-mode max-repairs
+                                               race-id: race-id
+                                               race-epoch: (if (fixnum? race-epoch) race-epoch 1)))))))
                                    (serve))
                                   (['cancel-tree-race race-id]
                                    (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
@@ -449,7 +397,7 @@
                                                      (if (fixnum? cancel-epoch) cancel-epoch 0))))
                                      (--> `((status . cancelled) (applied . ,applied?) (epoch . ,cancel-epoch))))
                                    (serve))
-                                  ;; Wave D3 binary `:std/actor` partitioned fact-retraction & probe verbs
+                                  ;; Binary `:std/actor` partitioned fact-retraction & probe verbs
                                   ;; (zero JSON/HTTP hops, `REQ-ANIP-2` & `REQ-ANIP-4`).
                                   (['fact-retract roots auto-abort?]
                                    (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
@@ -479,43 +427,39 @@
                                                       (req-id . ,req-id) (blocks . ,nblk) (descriptor . ,desc))
                                                     (%live-pd-telemetry s)))
                                        (let ((in-reply @envelope))
-                                         (spawn/name (list 'kont-pd-pf req-id)
+                                         (native-actor-dispatch-pool-submit-reply!
+                                           dispatch-pool in-reply
                                            (lambda ()
-                                             (let ((run
-                                                    (lambda ()
-                                                      (with-actor-context
-                                                        (enrich-continuation-actor-context
-                                                          `((req-id . ,req-id) (linear-mode . ,s.linear-mode)))
-                                                        (lambda ()
-                                                          (let ((out
-                                                                 (with-catch
-                                                                   (lambda (e) `((status . error) (exec-mode . ,mode)
-                                                                                 (error . ,(error-message e))))
-                                                                   (lambda ()
-                                                                     (if (eq? mode 'portable-checkpoint)
-                                                                       (let ((cap (capture-portable-checkpoint-actor!
-                                                                                    s req-id
-                                                                                    (%ea-al desc 'prompt "")
-                                                                                    (%ea-al desc 'dfa-regex ".*")
-                                                                                    (%ea-al desc 'ckpt-delim #f)
-                                                                                    (%ea-al desc 'prefix-max-steps 8))))
-                                                                         `((status . prefilled) (exec-mode . portable-checkpoint)
-                                                                           (req-id . ,req-id) (blocks . ,nblk)
-                                                                           (portable-desc . ,cap) (descriptor . ,desc)))
-                                                                       (let ((info (submit-actor-req-and-await!
-                                                                                     s req-id (%ea-al desc 'prompt "") 1 #f
-                                                                                     (%ea-al desc 'session-id #f)
-                                                                                     (%ea-al desc 'tool-ttl-ms 30000)
-                                                                                     (%ea-al desc 'timeout-ms 15000)
-                                                                                     #f (%ea-al desc 'parent-sid #f)
-                                                                                     (%ea-al desc 'sampling #f))))
-                                                                         `((status . prefilled) (exec-mode . live-generate)
-                                                                           (req-id . ,req-id) (blocks . ,nblk)
-                                                                           (gen-info . ,info) (descriptor . ,desc))))))))
-                                                            (send-reply! (append out (%live-pd-telemetry s)) in-reply)))))))
-                                               (if eff-host
-                                                 (parameterize ((current-actor-host eff-host)) (run))
-                                                 (run))))))))
+                                             (with-actor-context
+                                               (enrich-continuation-actor-context
+                                                 `((req-id . ,req-id) (linear-mode . ,s.linear-mode)))
+                                               (lambda ()
+                                                 (let ((out
+                                                        (with-catch
+                                                          (lambda (e) `((status . error) (exec-mode . ,mode)
+                                                                        (error . ,(error-message e))))
+                                                          (lambda ()
+                                                            (if (eq? mode 'portable-checkpoint)
+                                                              (let ((cap (capture-portable-checkpoint-actor!
+                                                                           s req-id
+                                                                           (%ea-al desc 'prompt "")
+                                                                           (%ea-al desc 'dfa-regex ".*")
+                                                                           (%ea-al desc 'ckpt-delim #f)
+                                                                           (%ea-al desc 'prefix-max-steps 8))))
+                                                                `((status . prefilled) (exec-mode . portable-checkpoint)
+                                                                  (req-id . ,req-id) (blocks . ,nblk)
+                                                                  (portable-desc . ,cap) (descriptor . ,desc)))
+                                                              (let ((info (submit-actor-req-and-await!
+                                                                            s req-id (%ea-al desc 'prompt "") 1 #f
+                                                                            (%ea-al desc 'session-id #f)
+                                                                            (%ea-al desc 'tool-ttl-ms 30000)
+                                                                            (%ea-al desc 'timeout-ms 15000)
+                                                                            #f (%ea-al desc 'parent-sid #f)
+                                                                            (%ea-al desc 'sampling #f))))
+                                                                `((status . prefilled) (exec-mode . live-generate)
+                                                                  (req-id . ,req-id) (blocks . ,nblk)
+                                                                  (gen-info . ,info) (descriptor . ,desc))))))))
+                                                   (append out (%live-pd-telemetry s))))))))))
                                    (serve))
                                   (['pd-decode req-id desc missing-blocks max-toks]
                                    (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
@@ -540,79 +484,74 @@
                                                               (raw-slabs-received . ,rcnt) (raw-slab-bytes . ,rbytes)
                                                               (max-toks . ,max-toks) (descriptor . ,desc))
                                                             (%live-pd-telemetry s))))
-                                             (spawn/name (list 'kont-pd-dc-raw req-id)
+                                             (native-actor-dispatch-pool-submit-reply!
+                                               dispatch-pool in-reply
                                                (lambda ()
                                                  (let-values (((s2 c2 b2)
                                                                (pd-slab-stage-take! stage-id dsid dexp
                                                                  timeout-s: 5.0 peer-did: src-did)))
                                                    (when (pair? s2) (pd-slab-stage-release-slabs! stage-id s2))
-                                                   (let ((rep (append `((status . decoded) (exec-mode . descriptor-hash)
-                                                                        (req-id . ,req-id) (received-delta-blocks . ,ndel)
-                                                                        (raw-slabs-received . ,c2) (raw-slab-bytes . ,b2)
-                                                                        (max-toks . ,max-toks) (descriptor . ,desc))
-                                                                      (%live-pd-telemetry s))))
-                                                     (if eff-host
-                                                       (parameterize ((current-actor-host eff-host)) (send-reply! rep in-reply))
-                                                       (send-reply! rep in-reply))))))))
+                                                   (append `((status . decoded) (exec-mode . descriptor-hash)
+                                                             (req-id . ,req-id) (received-delta-blocks . ,ndel)
+                                                             (raw-slabs-received . ,c2) (raw-slab-bytes . ,b2)
+                                                             (max-toks . ,max-toks) (descriptor . ,desc))
+                                                           (%live-pd-telemetry s)))))))
                                          (--> (append `((status . decoded) (exec-mode . descriptor-hash)
                                                         (req-id . ,req-id) (received-delta-blocks . ,ndel)
                                                         (raw-slabs-received . 0) (raw-slab-bytes . 0)
                                                         (max-toks . ,max-toks) (descriptor . ,desc))
                                                       (%live-pd-telemetry s))))
-                                       (spawn/name (list 'kont-pd-dc req-id)
+                                       (native-actor-dispatch-pool-submit-reply!
+                                         dispatch-pool in-reply
                                          (lambda ()
-                                           (let ((run
-                                                  (lambda ()
-                                                    (let-values (((sl rcnt rbytes)
-                                                                  (if (and (fx> dsid 0) (fx> dexp 0))
-                                                                    (pd-slab-stage-take! stage-id dsid dexp
-                                                                      timeout-s: 5.0 peer-did: src-did)
-                                                                    (values '() 0 0))))
-                                                      (when (pair? sl) (pd-slab-stage-release-slabs! stage-id sl))
-                                                      (with-actor-context
-                                                        (enrich-continuation-actor-context
-                                                          `((req-id . ,req-id) (linear-mode . ,s.linear-mode)))
-                                                        (lambda ()
-                                                          (let ((out
-                                                                 (with-catch
-                                                                   (lambda (e) `((status . error) (exec-mode . ,mode)
-                                                                                 (error . ,(error-message e))))
-                                                                   (lambda ()
-                                                                     (if (eq? mode 'portable-checkpoint)
-                                                                       (let* ((pdesc (or (%ea-al desc 'portable-desc #f) desc))
-                                                                              (res (resume-portable-checkpoint-actor!
-                                                                                     s pdesc max-toks
-                                                                                     (%ea-al desc 'forbidden-substr #f)
-                                                                                     (and (%ea-al desc 'retract-first? #f) #t)
-                                                                                     (%ea-al desc 'max-repairs 0)
-                                                                                     (%ea-al desc 'cur-fact-rev 0)
-                                                                                     (%ea-al desc 'cur-committed-pos 0)
-                                                                                     (%ea-al desc 'cur-receipts 0)
-                                                                                     (%ea-al desc 'next-gen 2))))
-                                                                         `((status . decoded) (exec-mode . portable-checkpoint)
-                                                                           (req-id . ,req-id) (received-delta-blocks . ,ndel)
-                                                                           (raw-slabs-received . ,rcnt) (raw-slab-bytes . ,rbytes)
-                                                                           (max-toks . ,max-toks) (resume-info . ,res)
-                                                                           (descriptor . ,desc)))
-                                                                       (let ((info (submit-actor-req-and-await!
-                                                                                     s req-id (%ea-al desc 'prompt "") max-toks
-                                                                                     (%ea-al desc 'ban-substr #f)
-                                                                                     (%ea-al desc 'session-id #f)
-                                                                                     (%ea-al desc 'tool-ttl-ms 30000)
-                                                                                     (%ea-al desc 'timeout-ms 15000)
-                                                                                     #f (%ea-al desc 'parent-sid #f)
-                                                                                     (%ea-al desc 'sampling #f))))
-                                                                         `((status . decoded) (exec-mode . live-generate)
-                                                                           (req-id . ,req-id) (received-delta-blocks . ,ndel)
-                                                                           (raw-slabs-received . ,rcnt) (raw-slab-bytes . ,rbytes)
-                                                                           (max-toks . ,max-toks) (gen-info . ,info)
-                                                                           (descriptor . ,desc))))))))
-                                                            (send-reply! (append out (%live-pd-telemetry s)) in-reply))))))))
-                                             (if eff-host
-                                               (parameterize ((current-actor-host eff-host)) (run))
-                                               (run)))))))
+                                           (let-values (((sl rcnt rbytes)
+                                                         (if (and (fx> dsid 0) (fx> dexp 0))
+                                                           (pd-slab-stage-take! stage-id dsid dexp
+                                                             timeout-s: 5.0 peer-did: src-did)
+                                                           (values '() 0 0))))
+                                             (when (pair? sl) (pd-slab-stage-release-slabs! stage-id sl))
+                                             (with-actor-context
+                                               (enrich-continuation-actor-context
+                                                 `((req-id . ,req-id) (linear-mode . ,s.linear-mode)))
+                                               (lambda ()
+                                                 (let ((out
+                                                        (with-catch
+                                                          (lambda (e) `((status . error) (exec-mode . ,mode)
+                                                                        (error . ,(error-message e))))
+                                                          (lambda ()
+                                                            (if (eq? mode 'portable-checkpoint)
+                                                              (let* ((pdesc (or (%ea-al desc 'portable-desc #f) desc))
+                                                                     (res (resume-portable-checkpoint-actor!
+                                                                            s pdesc max-toks
+                                                                            (%ea-al desc 'forbidden-substr #f)
+                                                                            (and (%ea-al desc 'retract-first? #f) #t)
+                                                                            (%ea-al desc 'max-repairs 0)
+                                                                            (%ea-al desc 'cur-fact-rev 0)
+                                                                            (%ea-al desc 'cur-committed-pos 0)
+                                                                            (%ea-al desc 'cur-receipts 0)
+                                                                            (%ea-al desc 'next-gen 2))))
+                                                                `((status . decoded) (exec-mode . portable-checkpoint)
+                                                                  (req-id . ,req-id) (received-delta-blocks . ,ndel)
+                                                                  (raw-slabs-received . ,rcnt) (raw-slab-bytes . ,rbytes)
+                                                                  (max-toks . ,max-toks) (resume-info . ,res)
+                                                                  (descriptor . ,desc)))
+                                                              (let ((info (submit-actor-req-and-await!
+                                                                            s req-id (%ea-al desc 'prompt "") max-toks
+                                                                            (%ea-al desc 'ban-substr #f)
+                                                                            (%ea-al desc 'session-id #f)
+                                                                            (%ea-al desc 'tool-ttl-ms 30000)
+                                                                            (%ea-al desc 'timeout-ms 15000)
+                                                                            #f (%ea-al desc 'parent-sid #f)
+                                                                            (%ea-al desc 'sampling #f))))
+                                                                `((status . decoded) (exec-mode . live-generate)
+                                                                  (req-id . ,req-id) (received-delta-blocks . ,ndel)
+                                                                  (raw-slabs-received . ,rcnt) (raw-slab-bytes . ,rbytes)
+                                                                  (max-toks . ,max-toks) (gen-info . ,info)
+                                                                  (descriptor . ,desc))))))))
+                                                   (append out (%live-pd-telemetry s))))))))))
                                    (serve))
                                   ('stop
+                                   (native-actor-dispatch-pool-close! dispatch-pool)
                                    (stop-engine-companion-thread! kv-th)
                                    (stop-engine-companion-thread! ctrl-th)
                                    (pd-slab-stage-purge-stage! stage-id)
@@ -621,7 +560,8 @@
                                    (--> 'stopped)))))))
                      (if eff-host
                        (parameterize ((current-actor-host eff-host)) (run-loop))
-                       (run-loop))))))
+                       (run-loop))))
+                 '() 'kontinuum-engine-actor #f))
            (_ (completion-wait! ready-compl))
            (peer (LocalActor th)))
       (set! s.engine-actor peer)

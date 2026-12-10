@@ -7,6 +7,7 @@
   defbuild-script:
   (.o spec:
       '("serve-ensemble"
+        "native-actor-dispatch-pool"
         "cluster-router"
         "shm-slab-lane"
         "offheap-data-lane"

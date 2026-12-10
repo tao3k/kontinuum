@@ -11,7 +11,8 @@
 ;;;                      `CANCEL_RACE_EPOCH`, `FACT_RETRACT`, `WATCH_PROBE`,
 ;;;                      `EXPERT_HINT`) plus typed client helpers.
 
-(import :std/actor
+(import :gerbil/runtime/thread
+        :std/actor
         :std/actor/state
         :std/actor/interaction
         :std/sync/atomic
@@ -52,7 +53,7 @@
                      (eq? (vector-ref it 0) 'shm-pinned))
             (shm-ring-unpin! sr (:- (vector-ref it 1) :fixnum) +shm-unpin-recycle+))))))
   (let* ((rdy (make-completion 'engine-kv-sink-ready))
-         (th (spawn/name (list 'kont-kv-sink aname)
+         (th (spawn-actor
                (lambda ()
                  (actor-local-state)
                  (parameterize ((current-actor-host eff-host))
@@ -119,7 +120,8 @@
                                 ((eq? m2 'stop) (void))
                                 (else
                                  (handle-kv! m2)
-                                 (burst))))))))))))))
+                                 (burst)))))))))))
+               '() (list 'kont-kv-sink aname) #f)))
     (completion-wait! rdy)
     th))
 
@@ -128,7 +130,7 @@
                                    (ehost-opt :? ensemble-actor-host := #f)
                                    (expert-dir :? expert-mesh-directory := #f))
   (let* ((rdy (make-completion 'engine-ctrl-ready))
-         (th (spawn/name (list 'kont-ctrl-fast aname)
+         (th (spawn-actor
                (lambda ()
                  (actor-local-state)
                  (parameterize ((current-actor-host eff-host))
@@ -175,7 +177,8 @@
                                  (when (and req? ehost-opt)
                                    (ensemble-host-reply-fast-rpc!
                                      ehost-opt msg (encode-fast-rpc-reply-ok sq (if ap? 1 0)))))))))
-                         (clp)))))))))
+                         (clp))))))
+               '() (list 'kont-ctrl-fast aname) #f)))
     (completion-wait! rdy)
     th))
 

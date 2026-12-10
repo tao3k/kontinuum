@@ -3,11 +3,12 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: server/actor-protocol
-;;; Feature:   NativeActorRaceQuorumStreamProtocol
+;;; Feature:   NativeActorDirectForwardDispatchProtocol
 ;;;
-;;; Native Gerbil Distributed KV-Affinity Cluster Router Actor & Zero-Thread
-;;; `DirectReplyPeer` Tree-Race / CALM Quorum Fanout
-;;; (`server/actor-protocol/cluster-router.ss`, `KontinuumDistributedActorCluster`).
+;;; Native Gerbil Distributed KV-Affinity Cluster Router Actor with Zero-Thread
+;;; `DirectReplyPeer` Single-Hop Proxy Forwarding, Hardware-Adaptive Persistent
+;;; `spawn-actor` Request Dispatch Pool, and Zero-Thread Tree-Race / CALM Quorum
+;;; Fanout (`server/actor-protocol/cluster-router.ss`).
 
 (import :gerbil/runtime/thread
         :std/actor
@@ -27,6 +28,7 @@
         :tao3k/kontinuum/server/actor-protocol/engine-actor
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/epoch-ledger
+        :tao3k/kontinuum/server/actor-protocol/native-actor-dispatch-pool
         :tao3k/kontinuum/server/actor-protocol/cluster-placement
         :tao3k/kontinuum/server/actor-protocol/cluster-race-quorum-dispatch
         :tao3k/kontinuum/server/actor-protocol/pd-handoff)
@@ -118,7 +120,35 @@
     (when ehost
       (ensemble-host-set-disconnect-hook! ehost
         (lambda (peer-did) (mark-worker-down! cs peer-did))))
-    (let ((th (spawn-actor
+    (let* ((dispatch-pool (start-native-actor-dispatch-pool! 'kont-cluster-dispatch actor-host: ahost))
+           (forward-single-hop!
+            (lambda (in-reply require-0ulp? engine-msg)
+              (let-values (((worker _aff _epar _ep)
+                            (select-worker-for-request! cs #f #f (and require-0ulp? #t))))
+                (if (not worker)
+                  (send-reply!
+                    `((error . ,(if require-0ulp? 'audit-0ulp-fail-closed 'cluster-unavailable)))
+                    in-reply)
+                  (let ((wnode (cluster-worker-node-id worker))
+                        (wpeer (cluster-worker-peer worker)))
+                    (unless (native-actor-direct-forward-reply!
+                              wpeer engine-msg proto:/kontinuum-engine in-reply
+                              timeout: 30.0
+                              actor-host: ahost
+                              transform: (lambda (r)
+                                           (append `((node-id . ,wnode))
+                                                   (if (list? r) r `((result . ,r)))))
+                              on-disconnect: (lambda (d)
+                                               (mark-worker-down! cs wnode)
+                                               `((error . worker-disconnected)
+                                                 (node-id . ,wnode)
+                                                 (detail . ,d))))
+                      (native-actor-dispatch-pool-submit-reply!
+                        dispatch-pool in-reply
+                        (lambda ()
+                          (let ((r (engine-actor-call wpeer engine-msg timeout: 30.0)))
+                            (append `((node-id . ,wnode)) r))))))))))
+           (th (spawn-actor
                 (lambda ()
                   ;; Eagerly initialize `ActorState` so `thread-send-fast!` bumps `inbox-seq`
                   ;; and `<-` runs Gerbil-SMP's 96-iteration SMP adaptive spin-before-park.
@@ -194,169 +224,132 @@
                                  (['generate req-id prompt-str max-toks ban-substr session-id tool-ttl-ms timeout-ms contract parent-sid scfg require-0ulp?]
                                   (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
                                   (let ((in-reply @envelope))
-                                    (spawn/name (list 'kont-cgen req-id)
+                                    (native-actor-dispatch-pool-submit-reply!
+                                      dispatch-pool in-reply
                                       (lambda ()
-                                        (let ((res (dispatch-generate-to-cluster!
-                                                     cs req-id prompt-str max-toks ban-substr
-                                                     session-id tool-ttl-ms timeout-ms contract
-                                                     parent-sid scfg (and require-0ulp? #t))))
-                                          (send-reply! res in-reply)))))
+                                        (dispatch-generate-to-cluster!
+                                          cs req-id prompt-str max-toks ban-substr
+                                          session-id tool-ttl-ms timeout-ms contract
+                                          parent-sid scfg (and require-0ulp? #t)))))
                                   (serve))
                                  (['generate-placed req-id prompt-str max-toks ban-substr session-id tool-ttl-ms
                                    timeout-ms contract parent-sid scfg prefix-tokens branch-count
                                    per-slot-queue-ms prefill-ms-per-tok require-0ulp?]
                                   (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
                                   (let ((in-reply @envelope))
-                                    (spawn/name (list 'kont-cgen-placed req-id)
+                                    (native-actor-dispatch-pool-submit-reply!
+                                      dispatch-pool in-reply
                                       (lambda ()
-                                        (let ((res (dispatch-generate-placed!
-                                                     cs req-id prompt-str max-toks ban-substr
-                                                     session-id tool-ttl-ms timeout-ms contract
-                                                     parent-sid scfg prefix-tokens branch-count
-                                                     per-slot-queue-ms prefill-ms-per-tok
-                                                     (and require-0ulp? #t))))
-                                          (send-reply! res in-reply)))))
+                                        (dispatch-generate-placed!
+                                          cs req-id prompt-str max-toks ban-substr
+                                          session-id tool-ttl-ms timeout-ms contract
+                                          parent-sid scfg prefix-tokens branch-count
+                                          per-slot-queue-ms prefill-ms-per-tok
+                                          (and require-0ulp? #t)))))
                                   (serve))
                                  (['generate-repairable req-id prompt-str max-toks dfa-regex ckpt-delim
                                    prefix-max-steps forbidden-substr retract-first? max-repairs require-0ulp?]
                                   (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
-                                  (let ((in-reply @envelope))
-                                    (spawn/name (list 'kont-crep req-id)
-                                      (lambda ()
-                                        (let-values (((worker _aff _epar _ep)
-                                                      (select-worker-for-request! cs #f #f (and require-0ulp? #t))))
-                                          (let ((res
-                                                 (if (not worker)
-                                                   `((error . ,(if require-0ulp? 'audit-0ulp-fail-closed 'cluster-unavailable)))
-                                                   (let ((call-it
-                                                          (lambda ()
-                                                            (let ((r (engine-actor-call
-                                                                       (cluster-worker-peer worker)
-                                                                       ['generate-repairable req-id prompt-str max-toks
-                                                                         dfa-regex ckpt-delim prefix-max-steps
-                                                                         forbidden-substr retract-first? max-repairs]
-                                                                       timeout: 30.0)))
-                                                              (append `((node-id . ,(cluster-worker-node-id worker))) r)))))
-                                                     (if ahost
-                                                       (parameterize ((current-actor-host ahost)) (call-it))
-                                                       (call-it))))))
-                                            (send-reply! res in-reply))))))
+                                  (forward-single-hop!
+                                    @envelope require-0ulp?
+                                    ['generate-repairable req-id prompt-str max-toks
+                                      dfa-regex ckpt-delim prefix-max-steps
+                                      forbidden-substr retract-first? max-repairs])
                                   (serve))
                                  (['tree-repair-race req-id prompt-str max-toks dfa-regex ckpt-delim
                                    prefix-max-steps branch-specs race-mode max-repairs require-0ulp?]
                                   (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
-                                  (let ((in-reply @envelope))
-                                    (spawn/name (list 'kont-ctree req-id)
-                                      (lambda ()
-                                        (let-values (((worker _aff _epar _ep)
-                                                      (select-worker-for-request! cs #f #f (and require-0ulp? #t))))
-                                          (let ((res
-                                                 (if (not worker)
-                                                   `((error . ,(if require-0ulp? 'audit-0ulp-fail-closed 'cluster-unavailable)))
-                                                   (let ((call-it
-                                                          (lambda ()
-                                                            (let ((r (engine-actor-call
-                                                                       (cluster-worker-peer worker)
-                                                                       ['tree-repair-race req-id prompt-str max-toks
-                                                                         dfa-regex ckpt-delim prefix-max-steps
-                                                                         branch-specs race-mode max-repairs]
-                                                                       timeout: 30.0)))
-                                                              (append `((node-id . ,(cluster-worker-node-id worker))) r)))))
-                                                     (if ahost
-                                                       (parameterize ((current-actor-host ahost)) (call-it))
-                                                       (call-it))))))
-                                            (send-reply! res in-reply))))))
+                                  (forward-single-hop!
+                                    @envelope require-0ulp?
+                                    ['tree-repair-race req-id prompt-str max-toks
+                                      dfa-regex ckpt-delim prefix-max-steps
+                                      branch-specs race-mode max-repairs])
                                   (serve))
                                  (['distributed-tree-race race-id prompt-str dfa-regex ckpt-delim
                                    prefix-max-steps shard-configs max-repairs require-0ulp?]
                                   (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
                                   (let ((in-reply @envelope))
-                                    (spawn/name (list 'kont-cdistrace race-id)
+                                    (native-actor-dispatch-pool-submit-reply!
+                                      dispatch-pool in-reply
                                       (lambda ()
-                                        (let ((res (dispatch-distributed-tree-race!
-                                                     cs race-id prompt-str dfa-regex ckpt-delim
-                                                     prefix-max-steps shard-configs max-repairs
-                                                     (and require-0ulp? #t))))
-                                          (send-reply! res in-reply)))))
+                                        (dispatch-distributed-tree-race!
+                                          cs race-id prompt-str dfa-regex ckpt-delim
+                                          prefix-max-steps shard-configs max-repairs
+                                          (and require-0ulp? #t)))))
                                   (serve))
                                  ;; Streaming instant first-winner return + CALM k-of-n verb (`REQ-ANIP-3`).
                                  (['distributed-tree-race-streaming race-id prompt-str dfa-regex ckpt-delim
                                    prefix-max-steps shard-configs max-repairs require-0ulp?]
                                   (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
                                   (let ((in-reply @envelope))
-                                    (spawn/name (list 'kont-cstreamrace race-id)
+                                    (native-actor-dispatch-pool-submit-reply!
+                                      dispatch-pool in-reply
                                       (lambda ()
-                                        (let ((res (dispatch-distributed-tree-race!
-                                                     cs race-id prompt-str dfa-regex ckpt-delim
-                                                     prefix-max-steps shard-configs max-repairs
-                                                     (and require-0ulp? #t)
-                                                     stream-early-return?: #t)))
-                                          (send-reply! res in-reply)))))
+                                        (dispatch-distributed-tree-race!
+                                          cs race-id prompt-str dfa-regex ckpt-delim
+                                          prefix-max-steps shard-configs max-repairs
+                                          (and require-0ulp? #t)
+                                          stream-early-return?: #t))))
                                   (serve))
                                  (['calm-quorum-dispatch required-k monotone? worker-msgs timeout-s require-0ulp? cancel-race-id]
                                   (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
                                   (let ((in-reply @envelope))
-                                    (spawn/name 'kont-ccalm
+                                    (native-actor-dispatch-pool-submit-reply!
+                                      dispatch-pool in-reply
                                       (lambda ()
-                                        (let ((res (dispatch-calm-quorum!
-                                                     cs required-k (and monotone? #t)
-                                                     (if (list? worker-msgs) worker-msgs '())
-                                                     timeout-s (and require-0ulp? #t) cancel-race-id)))
-                                          (send-reply! res in-reply)))))
+                                        (dispatch-calm-quorum!
+                                          cs required-k (and monotone? #t)
+                                          (if (list? worker-msgs) worker-msgs '())
+                                          timeout-s (and require-0ulp? #t) cancel-race-id))))
                                   (serve))
                                  (['migrate-resume-checkpoint desc max-toks forbidden-substr retract-first?
                                    max-repairs cur-fact-rev cur-committed-pos cur-receipts next-gen require-0ulp?]
                                   (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
                                   (let ((in-reply @envelope))
-                                    (spawn/name 'kont-cmigrate-ckpt
+                                    (native-actor-dispatch-pool-submit-reply!
+                                      dispatch-pool in-reply
                                       (lambda ()
                                         (let ((req-0? (and require-0ulp? #t)))
                                           (let retry ((try-i 0))
                                             (let-values (((worker _aff _epar _ep)
                                                           (select-worker-for-request! cs #f #f req-0?)))
                                               (if (not worker)
-                                                (send-reply!
-                                                  `((accepted . #f)
-                                                    (error . ,(if req-0? 'audit-0ulp-fail-closed 'cluster-unavailable))
-                                                    (cluster-epoch . ,(atomic-fxbox-ref (cluster-state-epoch-b cs) (memory-order acquire))))
-                                                  in-reply)
+                                                `((accepted . #f)
+                                                  (error . ,(if req-0? 'audit-0ulp-fail-closed 'cluster-unavailable))
+                                                  (cluster-epoch . ,(atomic-fxbox-ref (cluster-state-epoch-b cs) (memory-order acquire))))
                                                 (let* ((wnode (cluster-worker-node-id worker))
-                                                       (call-it
-                                                        (lambda ()
-                                                          (with-catch
-                                                            (lambda (e)
-                                                              (mark-worker-down! cs wnode)
-                                                              (cons 'rpc-err (error-message e)))
-                                                            (lambda ()
-                                                              (let ((r (engine-actor-call
-                                                                         (cluster-worker-peer worker)
-                                                                         ['resume-portable-checkpoint desc max-toks
-                                                                           forbidden-substr retract-first? max-repairs
-                                                                           cur-fact-rev cur-committed-pos cur-receipts next-gen]
-                                                                         timeout: 30.0)))
-                                                                (atomic-fxbox-fetch-add! (cluster-worker-served-b worker) 1 (memory-order relaxed))
-                                                                (when (alist-get/cr r 'accepted #f)
-                                                                  (atomic-fxbox-fetch-add! (cluster-state-ckpt-migrations-b cs) 1 (memory-order relaxed)))
-                                                                (cons 'ok
-                                                                      (append `((node-id . ,wnode)
-                                                                                (cluster-epoch . ,(atomic-fxbox-ref (cluster-state-epoch-b cs) (memory-order acquire))))
-                                                                              r)))))))
-                                                       (out (if ahost
-                                                              (parameterize ((current-actor-host ahost)) (call-it))
-                                                              (call-it))))
+                                                       (out
+                                                        (with-catch
+                                                          (lambda (e)
+                                                            (mark-worker-down! cs wnode)
+                                                            (cons 'rpc-err (error-message e)))
+                                                          (lambda ()
+                                                            (let ((r (engine-actor-call
+                                                                       (cluster-worker-peer worker)
+                                                                       ['resume-portable-checkpoint desc max-toks
+                                                                         forbidden-substr retract-first? max-repairs
+                                                                         cur-fact-rev cur-committed-pos cur-receipts next-gen]
+                                                                       timeout: 30.0)))
+                                                              (atomic-fxbox-fetch-add! (cluster-worker-served-b worker) 1 (memory-order relaxed))
+                                                              (when (alist-get/cr r 'accepted #f)
+                                                                (atomic-fxbox-fetch-add! (cluster-state-ckpt-migrations-b cs) 1 (memory-order relaxed)))
+                                                              (cons 'ok
+                                                                    (append `((node-id . ,wnode)
+                                                                              (cluster-epoch . ,(atomic-fxbox-ref (cluster-state-epoch-b cs) (memory-order acquire))))
+                                                                            r)))))))
                                                   (if (eq? (car out) 'ok)
-                                                    (send-reply! (cdr out) in-reply)
+                                                    (cdr out)
                                                     (if (fx< try-i 1)
                                                       (retry (fx+ try-i 1))
-                                                      (send-reply! `((accepted . #f) (error . worker-rpc-failed) (node-id . ,wnode) (detail . ,(cdr out))) in-reply)))))))))))
+                                                      `((accepted . #f) (error . worker-rpc-failed) (node-id . ,wnode) (detail . ,(cdr out)))))))))))))
                                   (serve))
                                  (['release-sessions sids]
                                   (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
                                   (let ((in-reply @envelope))
-                                    (spawn/name 'kont-creclaim
+                                    (native-actor-dispatch-pool-submit-reply!
+                                      dispatch-pool in-reply
                                       (lambda ()
-                                        (let ((res (reclaim-sessions-across-cluster! cs sids)))
-                                          (send-reply! res in-reply)))))
+                                        (reclaim-sessions-across-cluster! cs sids))))
                                   (serve))
                                  ;; Binary `:std/actor` topic mesh, wait-free affinity & MoE expert verbs
                                  ;; (`REQ-ANIP-2`, `REQ-ANIP-4`, `REQ-ANIP-5`).
@@ -408,11 +401,11 @@
                                  (['route-fact-retract roots auto-abort?]
                                   (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
                                   (let ((in-reply @envelope))
-                                    (spawn/name 'kont-cretract
+                                    (native-actor-dispatch-pool-submit-reply!
+                                      dispatch-pool in-reply
                                       (lambda ()
-                                        (let ((res (route-fact-retraction-partitioned!
-                                                     cs (if (list? roots) roots '()) (and auto-abort? #t))))
-                                          (send-reply! res in-reply)))))
+                                        (route-fact-retraction-partitioned!
+                                          cs (if (list? roots) roots '()) (and auto-abort? #t)))))
                                   (serve))
                                  (['affinity-put-fast key node-id warm-blocks]
                                   (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
@@ -452,19 +445,19 @@
                                    expert-ids cold-expert-ms bytes-per-block require-0ulp? auto-hibernate? priority]
                                   (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
                                   (let ((in-reply @envelope))
-                                    (spawn/name (list 'kont-cpd req-id)
+                                    (native-actor-dispatch-pool-submit-reply!
+                                      dispatch-pool in-reply
                                       (lambda ()
-                                        (let ((res (dispatch-pd-handoff!
-                                                     cs req-id
-                                                     (if (list? prompt-hashes) prompt-hashes '())
-                                                     need-prefill need-decode max-toks
-                                                     expert-ids: (if (list? expert-ids) expert-ids '())
-                                                     cold-expert-ms: (exact->inexact cold-expert-ms)
-                                                     bytes-per-block: bytes-per-block
-                                                     require-0ulp?: (and require-0ulp? #t)
-                                                     auto-hibernate?: (and auto-hibernate? #t)
-                                                     priority: priority)))
-                                          (send-reply! res in-reply)))))
+                                        (dispatch-pd-handoff!
+                                          cs req-id
+                                          (if (list? prompt-hashes) prompt-hashes '())
+                                          need-prefill need-decode max-toks
+                                          expert-ids: (if (list? expert-ids) expert-ids '())
+                                          cold-expert-ms: (exact->inexact cold-expert-ms)
+                                          bytes-per-block: bytes-per-block
+                                          require-0ulp?: (and require-0ulp? #t)
+                                          auto-hibernate?: (and auto-hibernate? #t)
+                                          priority: priority))))
                                   (serve))
                                  (['credit-stats]
                                   (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
@@ -506,6 +499,7 @@
                                            (workers . ,wstats))))
                                   (serve))
                                  ('stop
+                                  (native-actor-dispatch-pool-close! dispatch-pool)
                                   (--> 'stopped)))))))
                     (if ahost
                       (parameterize ((current-actor-host ahost)) (serve-loop))
