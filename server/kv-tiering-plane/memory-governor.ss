@@ -324,6 +324,7 @@
         (memory-envelope-snapshot-preempt-hard? snap)
         (memory-envelope-snapshot-rolling-cold-layers snap)
         #t)
+      (kv-offload-set-host-budget-mb! budget-mb)
       (atomic-fxbox-set! %gov-level 0 (memory-order release))
       (memory-governor-apply-pressure-thermal! 0)
       (memory-governor-set-last-probe-ms! 0)))
@@ -336,7 +337,8 @@
       (memory-governor-publish-snapshot!
         e.max-unified-mb e.soft-pct e.hard-pct e.crit-pct
         e.probe-interval-ms e.preempt-on-hard? e.rolling-cold-layers
-        (fx> e.max-unified-mb 0))))
+        (fx> e.max-unified-mb 0))
+      (kv-offload-set-host-budget-mb! e.max-unified-mb)))
   (void))
 
 (def (memory-governor-set-test-probe! fn) => :void

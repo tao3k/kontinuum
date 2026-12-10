@@ -148,4 +148,11 @@
       (lean-proof "dev/proofs/lean/PostBandwidthZeroLegacySafety.lean")
       (quint-spec "dev/proofs/quint/post_bandwidth_zero_legacy_spec.qnt")
       (case-file "t/integration/server/fixtures/adversarial-closure/cases/post-bandwidth-zero-legacy.ss")
-      (suite-export post-bandwidth-zero-legacy-test))))
+      (suite-export post-bandwidth-zero-legacy-test))
+    (fixture "wave-horizon-zero-legacy"
+      (requirement "REQ-DELC-49")
+      (domain "residency/wave-horizon-governor, scheduler-plane/residency-wave-guard, scheduler-plane/causal-dispatch, scheduler-plane/prefill-coalescer, scheduler-plane/hw-calibration, speculative-plane/self-spec-core, speculative-plane/self-spec, speculative-plane/self-spec-coalesced, speculative-plane/spec-decode-step, speculative-plane/spec-batch, kv-tiering-plane/kv-offload, kv-tiering-plane/kv-tiering, kv-tiering-plane/memory-governor")
+      (lean-proof "dev/proofs/lean/WaveHorizonZeroLegacySafety.lean")
+      (quint-spec "dev/proofs/quint/wave_horizon_zero_legacy_spec.qnt")
+      (case-file "t/integration/server/fixtures/adversarial-closure/cases/wave-horizon-zero-legacy.ss")
+      (suite-export wave-horizon-zero-legacy-test))))

@@ -19,6 +19,9 @@
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/sync/atomic
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/server/http-plane/http-json
+        :tao3k/kontinuum/runtime/residency/wave-horizon-governor
+        (only-in :clan/poo/object .call)
+        :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
         :tao3k/kontinuum/server/scheduler-plane/serve-types)
 
 (export hw-calibrated?
@@ -469,44 +472,49 @@
     (if (string=? *pf-chunk-mode* "fixed")
       (let ((c (fxmax 1 (fxmin *hw-pf-gpu-batch* s.prefill-chunk))))
         (values c #f (fx>= c 128)))
-      (let* ((reserve (if (fx> r-dec 0) (fxmax 1 r-dec) 0))
-             (usable-slabs (fxmax 2 (fx- free-slabs reserve)))
-             (arena-cap (fx* usable-slabs (fxmax 1 s.tokens-per-block)))
-             (long-victim? (and (fx> r-dec 0) (or urgent-dec? stream-dec?) (fx>= mean-ctx 4096)))
-             (min-chunk (if long-victim? 4 32))
-             (eff-c-max (adaptive-prefill-chunk-cap))
-             (hard-cap (fxmax min-chunk (fxmin eff-c-max (fxmin *hw-pf-gpu-batch* arena-cap))))
-             (itl-lim (cond
-                       (urgent-dec? (fl* 0.60 *hw-itl-budget-ms*))
-                       (long-victim? (fl* 0.62 *hw-itl-budget-ms*))
-                       (else *hw-itl-budget-ms*)))
-             (dec-overhead (if (and *pf-closed-loop?* (fx> r-dec 0))
-                             (flmax (estimate-wave-ms r-dec) *hw-dec-obs-ms*)
-                             0.0)))
-        (if (or (fx= r-dec 0) (and (not stream-dec?) (not urgent-dec?)))
-          ;; Pure-prefill / cold-burst / non-streaming batch throughput (no interactive SSE
-          ;; or SLA-urgent decode victim present): widen to hardware throughput ceiling so
-          ;; concurrent long-prompt batches avoid 32-token prefill wave explosion!
-          (let ((c (cond
-                    ((fx>= hard-cap 256) 256)
-                    ((fx>= hard-cap 128) 128)
-                    ((fx>= hard-cap 64) 64)
-                    (else 32))))
-            (values c #f (fx>= c 128)))
-          ;; Mixed wave (`R_dec > 0`): pick largest feasible chunk with
-          ;; `scale * T_pf(c, ctx) + T_dec(R_dec) <= itl-lim` (Lean Thms 59 & 77).
-          (let* ((ladder (if long-victim? '(256 128 64 32 16 8 4) '(256 128 64 32)))
-                 (chosen
-                  (let lp ((cs ladder :- :list))
-                    => :fixnum
-                    (cond
-                     ((null? cs) min-chunk)
-                     ((let ((c (:- (car cs) :fixnum)))
-                        (and (fx<= c hard-cap)
-                             (fl<= (fl+ (estimate-prefill-chunk-ms c mean-ctx) dec-overhead) itl-lim)))
-                      (:- (car cs) :fixnum))
-                     (else (lp (cdr cs)))))))
-            (values chosen (fx< chosen *hw-pf-c-max*) (fx>= chosen 128))))))))
+      (let*-values (((_rwg-admit? rwg-lvl rwg-vcap) (residency-wave-guard-live-horizon-state)))
+        (let* ((reserve (if (fx> r-dec 0) (fxmax 1 r-dec) 0))
+               (usable-slabs (fxmax 2 (fx- free-slabs reserve)))
+               (arena-cap (fx* usable-slabs (fxmax 1 s.tokens-per-block)))
+               (long-victim? (and (fx> r-dec 0) (or urgent-dec? stream-dec?) (fx>= mean-ctx 4096)))
+               (min-chunk (if long-victim? 4 32))
+               (eff-c-max (adaptive-prefill-chunk-cap))
+               (raw-hard-cap (fxmax min-chunk (fxmin eff-c-max (fxmin *hw-pf-gpu-batch* arena-cap))))
+               ;; RT-149: Contract prefill chunk horizon smoothly under pressure or tight VSync!
+               (hard-cap (wave-horizon-prefill-chunk-cap raw-hard-cap min-chunk rwg-lvl rwg-vcap))
+               (_ (when (fx< hard-cap raw-hard-cap)
+                    (.call (default-wave-horizon-governor) record-prefill-pressure-clamp!)))
+               (itl-lim (cond
+                         (urgent-dec? (fl* 0.60 *hw-itl-budget-ms*))
+                         (long-victim? (fl* 0.62 *hw-itl-budget-ms*))
+                         (else *hw-itl-budget-ms*)))
+               (dec-overhead (if (and *pf-closed-loop?* (fx> r-dec 0))
+                               (flmax (estimate-wave-ms r-dec) *hw-dec-obs-ms*)
+                               0.0)))
+          (if (or (fx= r-dec 0) (and (not stream-dec?) (not urgent-dec?)))
+            ;; Pure-prefill / cold-burst / non-streaming batch throughput: widen up to
+            ;; pressure-contracted `hard-cap` (never exploding to 256 under breaker/pressure!).
+            (let ((c (cond
+                      ((fx>= hard-cap 256) 256)
+                      ((fx>= hard-cap 128) 128)
+                      ((fx>= hard-cap 64) 64)
+                      ((fx>= hard-cap 32) 32)
+                      (else hard-cap))))
+              (values c (fx< hard-cap raw-hard-cap) (fx>= c 128)))
+            ;; Mixed wave (`R_dec > 0`): pick largest feasible chunk with
+            ;; `scale * T_pf(c, ctx) + T_dec(R_dec) <= itl-lim` (Lean Thms 59 & 77).
+            (let* ((ladder (if long-victim? '(256 128 64 32 16 8 4) '(256 128 64 32)))
+                   (chosen
+                    (let lp ((cs ladder :- :list))
+                      => :fixnum
+                      (cond
+                       ((null? cs) min-chunk)
+                       ((let ((c (:- (car cs) :fixnum)))
+                          (and (fx<= c hard-cap)
+                               (fl<= (fl+ (estimate-prefill-chunk-ms c mean-ctx) dec-overhead) itl-lim)))
+                        (:- (car cs) :fixnum))
+                       (else (lp (cdr cs)))))))
+              (values chosen (fx< chosen *hw-pf-c-max*) (fx>= chosen 128)))))))))
 
 (def (current-active-wave-ms (r-cnt : :fixnum))
   => :flonum

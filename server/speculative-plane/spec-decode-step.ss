@@ -11,13 +11,16 @@
 ;;; metadata builder. Strictly ZERO `Any` / `:t`, ZERO FFI.
 
 (import :std/sync/atomic
+        (only-in :clan/poo/object .call)
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
+        :tao3k/kontinuum/runtime/residency/wave-horizon-governor
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/std/algorithms/smooth-roofline
         :tao3k/kontinuum/profiles/inference/spec-profile
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/scheduler-plane/serve-types
+        :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
         :tao3k/kontinuum/server/kv-tiering-plane/lineage-pool
         "spec-egress-broker.ss")
 
@@ -45,30 +48,37 @@
 (def *spec-forced-span-tokens* (make-atomic-fxbox 0))
 (def *spec-aborted-cleanups* (make-atomic-fxbox 0))
 (def *spec-oob-branch-guards* (make-atomic-fxbox 0))
+(def *spec-pressure-collapse-steps* (make-atomic-fxbox 0))
 
 ;; Estimated GPU verify slice duration in microseconds for `tree-nodes`.
 (def (spec-estimate-verify-slice-us (tree-nodes : :fixnum)) => :fixnum
   (let ((n (fxmax 0 tree-nodes)))
     (fx+ +spec-vsync-base-verify-us+ (fx* n +spec-vsync-per-node-us+))))
 
-;; Dual-constraint VSync tree-width clamp (`REQ-SPVL-3`):
-;; Guarantees `1 <= eff-b <= 4`, `eff-b * eff-w <= 16`, and
-;; `spec-estimate-verify-slice-us (eff-b * eff-w) <= 1500`.
+;; Dual-constraint hardware-adaptive VSync tree-width clamp (`REQ-SPVL-3`, `RT-148`):
+;; Guarantees `1 <= eff-b <= 4`, `eff-b * eff-w <= eff-max-nodes <= 16`, and
+;; `spec-estimate-verify-slice-us (eff-b * eff-w) <= eff-max-slice-us <= 1500`.
+;; Collapses `eff-w` to `0` when `pressure-level >= 2` (breaker OPEN / critical).
 (def (spec-vsync-clamped-dimensions (req-branches : :fixnum)
                                     (req-width : :fixnum)
-                                    (rem-cap : :fixnum))
+                                    (rem-cap : :fixnum)
+                                    (vsync-cap-us : :fixnum := +wh-default-vsync-cap-us+)
+                                    (pressure-level : :fixnum := 0))
   (let* ((eff-b (fxmax 1 (fxmin 4 req-branches)))
          (cap-w (fxmax 0 (fxmin req-width rem-cap))))
     (if (fx<= cap-w 0)
       (values eff-b 0)
-      (let* ((roofline-nodes (vsync-tree-width-clamp +spec-vsync-max-tree-nodes+
-                                                     +spec-vsync-per-node-us+))
-             (slice-nodes (fxquotient (fx- +spec-vsync-max-slice-us+ +spec-vsync-base-verify-us+)
-                                      +spec-vsync-per-node-us+))
-             (node-cap (fxmin +spec-vsync-max-tree-nodes+
-                              (fxmin roofline-nodes slice-nodes)))
-             (eff-w (fxmin cap-w (fxquotient node-cap eff-b))))
-        (values eff-b eff-w)))))
+      (let-values (((wh-nodes _wh-slice)
+                    (wave-horizon-vsync-spec-bounds
+                      vsync-cap-us pressure-level
+                      +spec-vsync-base-verify-us+ +spec-vsync-per-node-us+)))
+        (if (fx<= wh-nodes 0)
+          (values eff-b 0)
+          (let* ((roofline-nodes (vsync-tree-width-clamp +spec-vsync-max-tree-nodes+
+                                                         +spec-vsync-per-node-us+))
+                 (node-cap (fxmin wh-nodes roofline-nodes))
+                 (eff-w (fxmin cap-w (fxquotient node-cap eff-b))))
+            (values eff-b eff-w)))))))
 
 ;; Online break-even fast-bypass gate (`REQ-SPVL-3`):
 ;; Keeps drafting active during warmup (`tries < warmup-tries`), then requires
@@ -145,7 +155,8 @@
         ("cold_bypass_steps" (atomic-fxbox-ref *spec-cold-bypass-steps* (memory-order acquire)))
         ("forced_span_tokens" (atomic-fxbox-ref *spec-forced-span-tokens* (memory-order acquire)))
         ("aborted_cleanups" (atomic-fxbox-ref *spec-aborted-cleanups* (memory-order acquire)))
-        ("oob_branch_guards" (atomic-fxbox-ref *spec-oob-branch-guards* (memory-order acquire)))))
+        ("oob_branch_guards" (atomic-fxbox-ref *spec-oob-branch-guards* (memory-order acquire)))
+        ("pressure_collapse_steps" (atomic-fxbox-ref *spec-pressure-collapse-steps* (memory-order acquire)))))
 
 (def (build-kont-response-meta (info : :list) (plen : :fixnum)
                                (c4-receipt :~ opt-hash-table?)
@@ -289,9 +300,12 @@
                            (using (c ctrl :- spec-phase-ctrl) c.eff-w)
                            r.speculative-w))
                (raw-w (fxmin (fxmin target-w +spec-alloc-max-w+) rem-cap)))
-          (let-values (((max-b max-w) (spec-vsync-clamped-dimensions r.spec-branches raw-w rem-cap)))
+          (let*-values (((rwg-admit? rwg-lvl rwg-vcap) (residency-wave-guard-live-horizon-state))
+                        ((pressure-collapse?) (not (wave-horizon-spec-admissible? rwg-admit? rwg-lvl)))
+                        ((max-b max-w) (spec-vsync-clamped-dimensions r.spec-branches raw-w rem-cap rwg-vcap rwg-lvl)))
             (when (fx< max-w raw-w)
-              (atomic-fxbox-fetch-add! *spec-vsync-clamped-steps* 1 (memory-order relaxed)))
+              (atomic-fxbox-fetch-add! *spec-vsync-clamped-steps* 1 (memory-order relaxed))
+              (.call (default-wave-horizon-governor) record-spec-vsync-clamp!))
             (let* ((stride (fxmax 1 max-w))
                    (btoks (make-s32vector (fx* max-b stride) 0))
                    (blens (make-u32vector max-b 0))
@@ -301,6 +315,10 @@
                    (min-ngram 2)
                    (num-b
                     (cond
+                     (pressure-collapse?
+                      (atomic-fxbox-fetch-add! *spec-pressure-collapse-steps* 1 (memory-order relaxed))
+                      (.call (default-wave-horizon-governor) record-pressure-collapse!)
+                      0)
                      ((or (fx<= max-w 0) throttled? cold-bypass?)
                       (when cold-bypass?
                         (atomic-fxbox-fetch-add! *spec-cold-bypass-steps* 1 (memory-order relaxed)))

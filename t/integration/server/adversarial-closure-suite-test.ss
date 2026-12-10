@@ -29,7 +29,8 @@
         ./fixtures/adversarial-closure/cases/metal-shadow-anchor-convergence
         ./fixtures/adversarial-closure/cases/dual-track-serving-closure
         ./fixtures/adversarial-closure/cases/serving-convergence-closure
-        ./fixtures/adversarial-closure/cases/post-bandwidth-zero-legacy)
+        ./fixtures/adversarial-closure/cases/post-bandwidth-zero-legacy
+        ./fixtures/adversarial-closure/cases/wave-horizon-zero-legacy)
 
 (export adversarial-closure-suite-test)
 
@@ -77,7 +78,9 @@
     (cons 'serving-convergence-closure-test
           serving-convergence-closure-test)
     (cons 'post-bandwidth-zero-legacy-test
-          post-bandwidth-zero-legacy-test)))
+          post-bandwidth-zero-legacy-test)
+    (cons 'wave-horizon-zero-legacy-test
+          wave-horizon-zero-legacy-test)))
 
 (def (%field-ref fields key)
   (let ((entry (assq key fields)))

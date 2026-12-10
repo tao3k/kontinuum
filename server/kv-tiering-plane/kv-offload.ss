@@ -18,8 +18,10 @@
         :std/sync/atomic
         :std/sync/channel
         :std/sync/completion
+        (only-in :clan/poo/object .call)
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/runtime/emmu-kv/delc-zero-trust-ensemble
+        :tao3k/kontinuum/runtime/residency/wave-horizon-governor
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/kv-tiering-plane/kv-slice-worker)
@@ -30,6 +32,8 @@
         kv-offload-ms-total-val
         kv-offload-set-dram-floor-cap-bytes!
         kv-offload-dram-floor-cap-bytes
+        kv-offload-set-host-budget-mb!
+        kv-offload-host-budget-mb
         configure-kv-dram-pool!
         kv-tiering-dram-cap
         sort-lru-candidates
@@ -44,6 +48,8 @@
 (def *kv-dram-evictions*         (make-atomic-fxbox 0))
 ;; RT-105: Lock-free floor-governed Host DRAM KV byte cap (`0` = unbound/default).
 (def *kv-dram-floor-cap-bytes*   (make-atomic-box 0))
+;; RT-150: Lock-free host unified memory budget (MiB) published by MemoryGovernor (0 = arena-proportional).
+(def *kv-dram-host-budget-mb*    (make-atomic-fxbox 0))
 
 (def (kv-offload-set-dram-floor-cap-bytes! (cap-bytes : :integer))
   => :void
@@ -56,6 +62,15 @@
   => :integer
   (let ((v (atomic-box-ref *kv-dram-floor-cap-bytes* (memory-order acquire))))
     (if (and (integer? v) (> (:- v :integer) 0)) (:- v :integer) 0)))
+
+(def (kv-offload-set-host-budget-mb! (budget-mb : :fixnum))
+  => :void
+  (atomic-fxbox-set! *kv-dram-host-budget-mb* (fxmax 0 budget-mb) (memory-order release))
+  (void))
+
+(def (kv-offload-host-budget-mb)
+  => :fixnum
+  (atomic-fxbox-ref *kv-dram-host-budget-mb* (memory-order acquire)))
 
 (def (reset-kv-offload-stats!)
   => :void
@@ -94,15 +109,17 @@
   (using (s st :- server-state)
     (let* ((slab-b    (fxmax 1 s.bytes-per-block))
            (env-cap   (env-int "KONTINUUM_KV_DRAM_MAX_BLOCKS" 0))
-           (base-cap  (if (fx> env-cap 0)
-                        env-cap
-                        (let ((mem-cap-blks (fxmax 4 (quotient (* 2048 1024 1024) slab-b))))
-                          (fxmin mem-cap-blks (fxmax 4096 (fx* 4 s.arena-blocks))))))
-           ;; RT-105: Couple Host DRAM KV cap strictly to `MemoryFloorGovernor` / `ActiveDramFabric` floor!
-           (floor-b   (kv-offload-dram-floor-cap-bytes)))
-      (if (> floor-b 0)
-        (fxmin base-cap (fxmax 4 (quotient floor-b slab-b)))
-        base-cap))))
+           ;; RT-105 / RT-150: Hardware-proportional Shadow-DRAM cap via `WaveHorizonGovernor`
+           ;; (eradicates static 2048 MiB cliff while respecting explicit floor/env overrides).
+           (floor-b   (kv-offload-dram-floor-cap-bytes))
+           (host-mb   (kv-offload-host-budget-mb))
+           (cap-bytes (wave-horizon-dram-cap-bytes floor-b host-mb (* s.arena-blocks slab-b)))
+           (hw-blks   (fxmax 4 (quotient cap-bytes slab-b))))
+      (if (fx> env-cap 0)
+        (if (> floor-b 0)
+          (fxmin env-cap (fxmax 4 (quotient floor-b slab-b)))
+          env-cap)
+        hw-blks))))
 
 ;; Sort `(kind key ps last-access-ms)` candidate tuples ascending by `last-access-ms` (LRU)
 ;; using Gerbil Core O(N log N) `list-sort`.
@@ -414,26 +431,49 @@
               (when ps.seq
                 (set! cands (cons (vector 'spine sh ps ps.last-access-ms) cands))))
             s.spine-seqs)
-          (let lp ((xs (if (kv-dram-cow-dedup-enabled?)
-                         (sort-group-coherent-lru cands)
-                         (sort-lru-candidates cands))
-                       :- :list))
-            (when (and (pair? xs)
-                       (fx< (fxmax 0 (fx- s.arena-blocks (emmu-arena-live-blocks s.arena))) need-free))
-              (let* ((it (car xs))
-                     (kind (vector-ref it 0))
-                     (key (vector-ref it 1))
-                     (ps (vector-ref it 2))
-                     (is-sess? (eq? kind 'session)))
-                (if offload-on?
-                  (set! moved (fx+ moved (offload-pinned-entry! s ps is-sess?)))
-                  (begin
-                    (set! moved (fx+ moved (pinned-session-block-count ps)))
-                    (release-pinned-entry! s ps is-sess?)
-                    (if is-sess?
-                      (hash-remove! s.session-seqs key)
-                      (hash-remove! s.spine-seqs key)))))
-              (lp (cdr xs))))
+          (let ((sorted (if (kv-dram-cow-dedup-enabled?)
+                          (sort-group-coherent-lru cands)
+                          (sort-lru-candidates cands))))
+            ;; RT-150: Zero-Copy Shadow-First Reclamation Pass!
+            ;; Before stalling on any synchronous HBM->DRAM memcpy, instantly redrop HBM blocks
+            ;; for entries already carrying a matching clean retained Shadow-DRAM copy (0 bytes copied!).
+            (when (and offload-on? (not (fx= (c-kont-model-ssm-decoupled s.model) 1)))
+              (let sh-lp ((xs sorted :- :list))
+                (when (and (pair? xs)
+                           (fx< (fxmax 0 (fx- s.arena-blocks (emmu-arena-live-blocks s.arena))) need-free))
+                  (let* ((it (car xs))
+                         (is-sess? (eq? (vector-ref it 0) 'session))
+                         (ps (:- (vector-ref it 2) pinned-session))
+                         (has-shadow?
+                          (and (pinned-session-seq ps) (pinned-session-offload ps)
+                               (emmu-offload-seq-matches-hbm-seq?
+                                 s.arena (pinned-session-offload ps) (pinned-session-seq ps)))))
+                    (when (eq? (wave-horizon-select-reclaim-tier has-shadow? offload-on?)
+                               'zero-copy-shadow-redrop)
+                      (let ((freed (offload-pinned-entry! s ps is-sess?)))
+                        (when (fx> freed 0)
+                          (set! moved (fx+ moved freed))
+                          (.call (default-wave-horizon-governor) record-shadow-first-redrop!)))))
+                  (sh-lp (cdr xs)))))
+            ;; Pass 2: Fallback to synchronous HBM->DRAM offload or hard LRU eviction only if still needed.
+            (let lp ((xs sorted :- :list))
+              (when (and (pair? xs)
+                         (fx< (fxmax 0 (fx- s.arena-blocks (emmu-arena-live-blocks s.arena))) need-free))
+                (let* ((it (car xs))
+                       (kind (vector-ref it 0))
+                       (key (vector-ref it 1))
+                       (ps (:- (vector-ref it 2) pinned-session))
+                       (is-sess? (eq? kind 'session)))
+                  (when (pinned-session-seq ps)
+                    (if offload-on?
+                      (set! moved (fx+ moved (offload-pinned-entry! s ps is-sess?)))
+                      (begin
+                        (set! moved (fx+ moved (pinned-session-block-count ps)))
+                        (release-pinned-entry! s ps is-sess?)
+                        (if is-sess?
+                          (hash-remove! s.session-seqs key)
+                          (hash-remove! s.spine-seqs key))))))
+                (lp (cdr xs)))))
           ;; Secondary safety reclamation: if HBM is still short after offloading all `ps.seq`,
           ;; drop any already-completed (`pf-state == 2`) unclaimed speculative `pf-seq`
           ;; (keeping its intact DRAM `ps.offload` copy for safe synchronous/next restore).

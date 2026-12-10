@@ -16,7 +16,9 @@
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
+        :tao3k/kontinuum/runtime/residency/wave-horizon-governor
         :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
+        :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
         :tao3k/kontinuum/server/speculative-plane/spec-tree-actors
         :tao3k/kontinuum/server/speculative-plane/draft-provider
         :tao3k/kontinuum/server/speculative-plane/external-draft
@@ -125,14 +127,13 @@
 
 (def (compute-solo-lineage-cap (is-ssm? : :boolean)
                                (budget-mb : :fixnum)
-                               (max-batch : :fixnum))
+                               (max-batch : :fixnum)
+                               (pressure-level : :fixnum := 0))
   => :fixnum
-  (let* ((row-cap (cond
-                   ((not is-ssm?) 16)
-                   ((and (fx> budget-mb 0) (fx<= budget-mb 4700)) 12)
-                   (else 16)))
-         (eff-b (fxmax 2 (fxmin (fxmax 2 max-batch) row-cap))))
-    (fxmin 15 (fx- eff-b 1))))
+  (if (fx>= pressure-level 2)
+    0
+    (let ((eff-b (wave-horizon-ssm-row-cap is-ssm? budget-mb max-batch pressure-level 16)))
+      (fxmin 15 (fx- eff-b 1)))))
 
 (def (reset-self-spec-metrics!) => :void
   (atomic-fxbox-set! %ss-waves 0 (memory-order release))
@@ -450,10 +451,11 @@
         ;; with Stage XVIII-1 / XIX 0-ms Lineage AMX tile-filling escalation (`W -> 11` for
         ;; `B=12` under <=4.5 GB, `W -> 15` for `B=16` full `16x32` CLUT AMX on >=5.0 GB /
         ;; unbounded; cold `T=1` drafts strictly remain at `%self-spec-window`).
-        (let* ((max-w (fxmin (fxmax 1 %self-spec-window) rem-cap))
-               (is-ssm? (fx= (c-kont-model-state-kind s.model) 2))
-               (solo-cap (compute-solo-lineage-cap is-ssm? (memory-governor-budget-mb) s.max-batch))
-               (lin-w (fxmin solo-cap rem-cap))
+        (let*-values (((_rwg-admit? rwg-lvl _vcap) (residency-wave-guard-live-horizon-state)))
+          (let* ((max-w (if (fx>= rwg-lvl 2) 0 (fxmin (fxmax 1 %self-spec-window) rem-cap)))
+                 (is-ssm? (fx= (c-kont-model-state-kind s.model) 2))
+                 (solo-cap (compute-solo-lineage-cap is-ssm? (memory-governor-budget-mb) s.max-batch rwg-lvl))
+                 (lin-w (fxmin solo-cap rem-cap))
                (pf-len
                 (cond
                  ((fx>= pre-pf-len 0)
@@ -528,7 +530,7 @@
                     (publish-recent-verified-slice! r (fx+ acc 2)))
                   (when (eq? res 'continue)
                     (maybe-publish-stream-chunk! r)))
-                res)))))))))
+                res))))))))))
 
 (def (run-self-spec-step! (st : server-state) (req : gen-req) (eos : :fixnum))
   => :symbol

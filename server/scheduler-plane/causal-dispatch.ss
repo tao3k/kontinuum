@@ -9,10 +9,15 @@
 
 (import :std/sync/atomic
         :std/net/http/server
+        (only-in :clan/poo/object .call)
+        :tao3k/kontinuum/runtime/residency/post-bandwidth-wave-arbiter
+        :tao3k/kontinuum/runtime/residency/wave-horizon-governor
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/epistemic-plane/sampler-config
         :tao3k/kontinuum/server/epistemic-plane/plan-repair
         :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
+        :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
+        :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/kv-tiering-plane/kv-tiering
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
@@ -61,6 +66,7 @@
   (using (s st :- server-state)
     (let* ((gpu-info #f)
            (gpu-plen 0)
+           (gpu-denied? #f)
            (dfa-handed-off? #f)
            (scope (if (kv-scope? scope-in)
                     scope-in
@@ -68,8 +74,12 @@
            (scope-key (kv-scope-composite-scope-key scope))
            (host-samp? (sampling-params-needs-host-sampler? sampling))
            (live-pd-obj (json-get ep "producer_digest"))
-           (_ (unless (hash-table? (json-get causal-ctx "producer_digest"))
-                (hash-put! causal-ctx "producer_digest" live-pd-obj)))
+           ;; RT-146: Request-local clone of `causal-ctx` so caller hash table is never mutated in place.
+           (work-ctx (let ((ht (make-hash-table)))
+                       (hash-for-each (lambda (k v) (hash-put! ht k v)) causal-ctx)
+                       ht))
+           (_ (unless (hash-table? (json-get work-ctx "producer_digest"))
+                (hash-put! work-ctx "producer_digest" live-pd-obj)))
            ;; Structured contract + host-sampler + physical KV scope isolation:
            ;; distinct `(domain, principal, restriction_digest)` scopes never collide on Tier-0 Bypass.
            (base-cdig (if (kv-scope-explicit? scope)
@@ -78,117 +88,138 @@
            (eff-contract-dig (if host-samp?
                                (string-append base-cdig "|host-sampler:" req-id)
                                base-cdig))
-           (_ (hash-put! causal-ctx "contract_digest" eff-contract-dig))
+           (_ (hash-put! work-ctx "contract_digest" eff-contract-dig))
            (pd-matches-live?
             (producer-digest-equal?
-              (hash->producer-digest (json-get causal-ctx "producer_digest"))
+              (hash->producer-digest (json-get work-ctx "producer_digest"))
               (hash->producer-digest live-pd-obj)))
            (run-scoped-decode!
             (lambda ((p-str : :string) (m-toks : :fixnum))
-              (set! dfa-handed-off? #t)
-              (unless eff-disable-sharing?
-                (let ((sh (and c4-receipt (json-get c4-receipt "spine_hash"))))
-                  (kv-tiering-hint-prefetch! s eff-sid (and (integer? sh) sh) scope-key)))
-              (let-values (((greq plen)
-                            (build-gen-req s req-id p-str m-toks #f ban-substr eff-sid eff-ttl
-                                           timeout-ms contract c4-receipt live-prod-key
-                                           spec-w spec-b ad-cut verify-logits? eff-disable-sharing?
-                                           cdfa dfa-owned? stop-seqs sampling priority-boost scope)))
-                (set! gpu-plen plen)
-                (enqueue-request! s greq)
-                (let wait-loop ()
-                  (let ((ev (req-pop-event! greq)))
-                    (cond
-                     ((not ev) (values "" 0 #f))
-                     ((eq? (car ev) 'done)
-                      (let* ((info (cdr ev))
-                             (rsn (cdr (assq 'reason info)))
-                             (rcpt-p (assq 'receipt-obj info))
-                             (rcpt (and rcpt-p (cdr rcpt-p)))
-                             (contract-ok? (or (not rcpt) (eq? (cdr (assq 'accepted rcpt)) #t)))
-                             (dfa-ac-p (assq 'dfa-accepted? info))
-                             (dfa-ok? (or (not cdfa) (and dfa-ac-p (eq? (cdr dfa-ac-p) #t))))
-                             (seal-ok? (and (not host-samp?)
-                                            pd-matches-live?
-                                            (not contaminated?)
-                                            contract-ok?
-                                            dfa-ok?
-                                            (or (eq? rsn 'stop) (eq? rsn 'length)))))
-                        (set! gpu-info info)
-                        (values (cdr (assq 'text info)) (cdr (assq 'n-gen info)) seal-ok?)))
-                     (else (wait-loop))))))))
-           (cb (evidence-store-execute-or-bypass!
-                 ev-store s.facts causal-ctx prompt-str max-toks run-scoped-decode!))
-           (text (or (json-get cb "text") ""))
-           (n-gen (let ((v (json-get cb "thinking_tokens"))) (if (fixnum? v) v 0)))
-           (tier (or (json-get cb "selected_tier") "tier-full-cold"))
-           (_ (when (and host-samp?
-                         (not (string=? tier "tier-decline"))
-                         (eq? (json-get cb "auto_sealed") #f))
-                (hash-put! cb "seal_blocked_reason" "non-deterministic-or-logprobs-sampling")))
-           (_ (when (string=? tier "tier-bypass")
-                (atomic-fxbox-fetch-add! causal-bypass-hits 1 (memory-order relaxed))))
-           (reason (cond ((string=? tier "tier-bypass") 'causal_bypass)
-                         ((string=? tier "tier-decline") 'declined)
-                         (gpu-info (cdr (assq 'reason gpu-info)))
-                         (else 'stop)))
-           (kont-meta (if gpu-info
-                        (attach-dfa-meta!
-                          (build-kont-response-meta gpu-info gpu-plen c4-receipt 0.0)
-                          gpu-info rf-spec)
-                        (let ((bm (hash ("batch_invariant_0ulp" #t) ("radix_ttl_hit" #f)
-                                        ("radix_ttl_cached_tokens" 0) ("global_spine_hit" #f)
-                                        ("producer_key" live-prod-key))))
-                          (if (string=? tier "tier-bypass")
-                            (attach-dfa-meta-from-bypass! bm rf-spec cdfa)
-                            bm))))
-           (tcalls (and is-chat? tool-spec
-                        (extract-openai-tool-calls tool-spec req-id text)))
-           (lp-p (and gpu-info (assq 'logprob-entries gpu-info)))
-           (lp-obj (and lp-p (pair? (cdr lp-p))
-                        (build-openai-logprobs-obj is-chat? (cdr lp-p)))))
-      (unless dfa-handed-off? (destroy-owned-dfa! cdfa dfa-owned?))
-      (hash-put! kont-meta "epoch_id" (json-get ep "epoch_id"))
-      (hash-put! kont-meta "producer_digest" (json-get ep "producer_digest"))
-      (hash-put! kont-meta "fact_updates_applied" (length applied-facts))
-      (when (pair? applied-facts)
-        (let ((plans (let lp ((xs applied-facts :- :list) (acc '() :- :list))
-                       => :list
-                       (if (null? xs)
-                         (reverse acc)
-                         (let ((p (and (hash-table? (car xs))
-                                       (json-get (car xs) "invalidation_plan"))))
-                           (lp (cdr xs) (if (hash-table? p) (cons p acc) acc))))))
-              (cinvs (let lp ((xs applied-facts :- :list) (acc '() :- :list))
-                       => :list
-                       (if (null? xs)
-                         (reverse acc)
-                         (let ((c (and (hash-table? (car xs))
-                                       (json-get (car xs) "continuation_invalidation"))))
-                           (lp (cdr xs) (if (hash-table? c) (cons c acc) acc)))))))
-          (when (pair? plans)
-            (hash-put! kont-meta "fact_invalidation_plans" plans))
-          (when (pair? cinvs)
-            (hash-put! kont-meta "continuation_invalidations" cinvs))))
-      (hash-put! kont-meta "causal_bypass" cb)
-      (when (and (kv-scope-explicit? scope) (not (hash-get kont-meta "kv_scope")))
-        (hash-put! kont-meta "kv_scope" (kv-scope->hash scope "")))
-      (when (and c4-receipt (not (hash-get kont-meta "c4_graph_kv")))
-        (hash-put! kont-meta "c4_graph_kv" c4-receipt))
-      (if stream?
-        (let ((writer (begin-sse-stream! resp))
-              (usage-obj (and include-usage?
-                              (hash ("prompt_tokens" gpu-plen)
-                                    ("completion_tokens" n-gen)
-                                    ("total_tokens" (fx+ gpu-plen n-gen))))))
-          (with-catch
-            (lambda (_e) (void))
-            (lambda ()
-              (if (and is-chat? (list? tcalls) (pair? tcalls))
-                (write-sse-tool-call-deltas! writer req-id s.model-name tcalls kont-meta usage-obj)
-                (begin
-                  (when (and (string? text) (fx> (string-length text) 0))
-                    (write-sse-chunk! writer req-id text s.model-name))
-                  (write-sse-meta-chunk! writer req-id reason kont-meta s.model-name usage-obj)))
-              (write-sse-done! writer))))
-        (write-completion-response! resp is-chat? req-id s.model-name reason text gpu-plen n-gen kont-meta tcalls lp-obj)))))
+              ;; RT-146: Enforce unified MemoryGovernor + ResidencyWaveGuard breaker firewall
+              ;; BEFORE allocating/enqueuing GPU work on Tier-0 bypass miss!
+              (let-values (((rwg-admit? rwg-lvl _vcap) (residency-wave-guard-live-horizon-state)))
+                (if (not (post-bandwidth-arbiter-gpu-admissible?
+                           (memory-governor-admit-allowed?) rwg-admit? (fx>= rwg-lvl 3)))
+                  (begin
+                    (set! gpu-denied? #t)
+                    (memory-governor-record-reject!)
+                    (.call (default-wave-horizon-governor) record-causal-gpu-deny!)
+                    (values "" 0 #f))
+                  (begin
+                    (unless eff-disable-sharing?
+                      (let ((sh (and c4-receipt (json-get c4-receipt "spine_hash"))))
+                        (kv-tiering-hint-prefetch! s eff-sid (and (integer? sh) sh) scope-key)))
+                    (let-values (((greq plen)
+                                  (build-gen-req s req-id p-str m-toks #f ban-substr eff-sid eff-ttl
+                                                 timeout-ms contract c4-receipt live-prod-key
+                                                 spec-w spec-b ad-cut verify-logits? eff-disable-sharing?
+                                                 cdfa dfa-owned? stop-seqs sampling priority-boost scope)))
+                      (set! gpu-plen plen)
+                      (enqueue-request! s greq)
+                      ;; Mark DFA owned by scheduler ONLY after enqueue succeeds (unwind-safe!).
+                      (set! dfa-handed-off? #t)
+                      (let wait-loop ()
+                        (let ((ev (req-pop-event! greq)))
+                          (cond
+                           ((not ev) (values "" 0 #f))
+                           ((eq? (car ev) 'done)
+                            (let* ((info (cdr ev))
+                                   (rsn (cdr (assq 'reason info)))
+                                   (rcpt-p (assq 'receipt-obj info))
+                                   (rcpt (and rcpt-p (cdr rcpt-p)))
+                                   (contract-ok? (or (not rcpt) (eq? (cdr (assq 'accepted rcpt)) #t)))
+                                   (dfa-ac-p (assq 'dfa-accepted? info))
+                                   (dfa-ok? (or (not cdfa) (and dfa-ac-p (eq? (cdr dfa-ac-p) #t))))
+                                   (seal-ok? (and (not host-samp?)
+                                                  pd-matches-live?
+                                                  (not contaminated?)
+                                                  contract-ok?
+                                                  dfa-ok?
+                                                  (or (eq? rsn 'stop) (eq? rsn 'length)))))
+                              (set! gpu-info info)
+                              (values (cdr (assq 'text info)) (cdr (assq 'n-gen info)) seal-ok?)))
+                           (else (wait-loop)))))))))))
+           (cb (try
+                 (evidence-store-execute-or-bypass!
+                   ev-store s.facts work-ctx prompt-str max-toks run-scoped-decode!)
+                 (finally
+                   ;; RT-146: Always reclaim C-heap DFA on unwind or bypass if not handed off.
+                   (unless dfa-handed-off?
+                     (destroy-owned-dfa! cdfa dfa-owned?))))))
+      ;; RT-146: Pre-SSE fail-closed HTTP 503 firewall when Tier-0 missed & GPU was denied!
+      (if gpu-denied?
+        (write-openai-error! resp Service-Unavailable
+          "GPU residency guard denied causal fallback under memory pressure; zero-GPU Tier-0 bypass missed"
+          "server_error" "residency_guard_denied")
+        (let* ((text (or (json-get cb "text") ""))
+               (n-gen (let ((v (json-get cb "thinking_tokens"))) (if (fixnum? v) v 0)))
+               (tier (or (json-get cb "selected_tier") "tier-full-cold"))
+               (_ (when (and host-samp?
+                             (not (string=? tier "tier-decline"))
+                             (eq? (json-get cb "auto_sealed") #f))
+                    (hash-put! cb "seal_blocked_reason" "non-deterministic-or-logprobs-sampling")))
+               (_ (when (string=? tier "tier-bypass")
+                    (atomic-fxbox-fetch-add! causal-bypass-hits 1 (memory-order relaxed))))
+               (reason (cond ((string=? tier "tier-bypass") 'causal_bypass)
+                             ((string=? tier "tier-decline") 'declined)
+                             (gpu-info (cdr (assq 'reason gpu-info)))
+                             (else 'stop)))
+               (kont-meta (if gpu-info
+                            (attach-dfa-meta!
+                              (build-kont-response-meta gpu-info gpu-plen c4-receipt 0.0)
+                              gpu-info rf-spec)
+                            (let ((bm (hash ("batch_invariant_0ulp" #t) ("radix_ttl_hit" #f)
+                                            ("radix_ttl_cached_tokens" 0) ("global_spine_hit" #f)
+                                            ("producer_key" live-prod-key))))
+                              (if (string=? tier "tier-bypass")
+                                (attach-dfa-meta-from-bypass! bm rf-spec cdfa)
+                                bm))))
+               (tcalls (and is-chat? tool-spec
+                            (extract-openai-tool-calls tool-spec req-id text)))
+               (lp-p (and gpu-info (assq 'logprob-entries gpu-info)))
+               (lp-obj (and lp-p (pair? (cdr lp-p))
+                            (build-openai-logprobs-obj is-chat? (cdr lp-p)))))
+          (hash-put! kont-meta "epoch_id" (json-get ep "epoch_id"))
+          (hash-put! kont-meta "producer_digest" (json-get ep "producer_digest"))
+          (hash-put! kont-meta "fact_updates_applied" (length applied-facts))
+          (when (pair? applied-facts)
+            (let ((plans (let lp ((xs applied-facts :- :list) (acc '() :- :list))
+                           => :list
+                           (if (null? xs)
+                             (reverse acc)
+                             (let ((p (and (hash-table? (car xs))
+                                           (json-get (car xs) "invalidation_plan"))))
+                               (lp (cdr xs) (if (hash-table? p) (cons p acc) acc))))))
+                  (cinvs (let lp ((xs applied-facts :- :list) (acc '() :- :list))
+                           => :list
+                           (if (null? xs)
+                             (reverse acc)
+                             (let ((c (and (hash-table? (car xs))
+                                           (json-get (car xs) "continuation_invalidation"))))
+                               (lp (cdr xs) (if (hash-table? c) (cons c acc) acc)))))))
+              (when (pair? plans)
+                (hash-put! kont-meta "fact_invalidation_plans" plans))
+              (when (pair? cinvs)
+                (hash-put! kont-meta "continuation_invalidations" cinvs))))
+          (hash-put! kont-meta "causal_bypass" cb)
+          (when (and (kv-scope-explicit? scope) (not (hash-get kont-meta "kv_scope")))
+            (hash-put! kont-meta "kv_scope" (kv-scope->hash scope "")))
+          (when (and c4-receipt (not (hash-get kont-meta "c4_graph_kv")))
+            (hash-put! kont-meta "c4_graph_kv" c4-receipt))
+          (if stream?
+            (let ((writer (begin-sse-stream! resp))
+                  (usage-obj (and include-usage?
+                                  (hash ("prompt_tokens" gpu-plen)
+                                        ("completion_tokens" n-gen)
+                                        ("total_tokens" (fx+ gpu-plen n-gen))))))
+              (with-catch
+                (lambda (_e) (void))
+                (lambda ()
+                  (if (and is-chat? (list? tcalls) (pair? tcalls))
+                    (write-sse-tool-call-deltas! writer req-id s.model-name tcalls kont-meta usage-obj)
+                    (begin
+                      (when (and (string? text) (fx> (string-length text) 0))
+                        (write-sse-chunk! writer req-id text s.model-name))
+                      (write-sse-meta-chunk! writer req-id reason kont-meta s.model-name usage-obj)))
+                  (write-sse-done! writer))))
+            (write-completion-response! resp is-chat? req-id s.model-name reason text gpu-plen n-gen kont-meta tcalls lp-obj)))))))

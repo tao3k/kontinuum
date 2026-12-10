@@ -17,8 +17,11 @@
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :std/sync/atomic
+        (only-in :clan/poo/object .call)
+        :tao3k/kontinuum/runtime/residency/wave-horizon-governor
         :tao3k/kontinuum/profiles/inference/spec-profile
         :tao3k/kontinuum/server/scheduler-plane/runtime-profile
+        :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/epistemic-plane/sampler-config
         :tao3k/kontinuum/server/scheduler-plane/serve-types
@@ -55,80 +58,37 @@
         spec-batch-compile-emmu-fp16-kv-2d-plan
         coalesced-spec-waves-count
         coalesced-spec-reqs-count
-        smp-parallel-spec-verify-waves-count)
+        smp-parallel-spec-verify-waves-count
+        spec-batch-pressure-collapses-count)
 
-(def (spec-batch-compile-wave-dispatch-plan (dtype : :symbol)
-                                            (batch-tokens : :fixnum)
-                                            (rows : :fixnum)
-                                            (cols : :fixnum)
-                                            (require-f32-0ulp? : :boolean := #f)) => gemm-dispatch-plan
+(def (spec-batch-compile-wave-dispatch-plan (dtype : :symbol) (batch-tokens : :fixnum) (rows : :fixnum) (cols : :fixnum) (require-f32-0ulp? : :boolean := #f)) => gemm-dispatch-plan
   (compile-gemm-dispatch-plan dtype batch-tokens rows cols require-f32-0ulp?))
 
-(def (spec-batch-compile-heterogeneous-split-plan (total-rows : :fixnum)
-                                                  (gpu-gops : :flonum)
-                                                  (cpu-gops : :flonum)
-                                                  (align : :fixnum := 8)) => heterogeneous-split-plan
+(def (spec-batch-compile-heterogeneous-split-plan (total-rows : :fixnum) (gpu-gops : :flonum) (cpu-gops : :flonum) (align : :fixnum := 8)) => heterogeneous-split-plan
   (compile-heterogeneous-split-plan/live total-rows gpu-gops cpu-gops align))
 
-(def (spec-batch-compile-mixed-quant-ffn-block-plan (act-sym : :symbol)
-                                                    (batch-tokens : :fixnum)
-                                                    (hidden-dim : :fixnum)
-                                                    (ffn-dim : :fixnum)) => mixed-quant-ffn-block-plan
+(def (spec-batch-compile-mixed-quant-ffn-block-plan (act-sym : :symbol) (batch-tokens : :fixnum) (hidden-dim : :fixnum) (ffn-dim : :fixnum)) => mixed-quant-ffn-block-plan
   (compile-mixed-quant-ffn-block-plan act-sym batch-tokens hidden-dim ffn-dim))
 
-(def (spec-batch-compile-vocab-wave-plan (batch-tokens : :fixnum)
-                                         (vocab-size : :fixnum)
-                                         (hidden-dim : :fixnum)
-                                         (k-top : :fixnum := 16)
-                                         (cand-count : :fixnum := 0)
-                                         (softcap : :flonum := 0.0)) => vocab-wave-plan
+(def (spec-batch-compile-vocab-wave-plan (batch-tokens : :fixnum) (vocab-size : :fixnum) (hidden-dim : :fixnum) (k-top : :fixnum := 16) (cand-count : :fixnum := 0) (softcap : :flonum := 0.0)) => vocab-wave-plan
   (compile-vocab-wave-plan batch-tokens vocab-size hidden-dim k-top cand-count softcap))
 
-(def (spec-batch-compile-gdn-chunk-wave-plan (n-heads : :fixnum)
-                                             (chunk-len : :fixnum)
-                                             (dk : :fixnum := 128)
-                                             (dv : :fixnum := 128)
-                                             (speculative-verify? : :boolean := #f)) => gdn-chunk-wave-plan
+(def (spec-batch-compile-gdn-chunk-wave-plan (n-heads : :fixnum) (chunk-len : :fixnum) (dk : :fixnum := 128) (dv : :fixnum := 128) (speculative-verify? : :boolean := #f)) => gdn-chunk-wave-plan
   (compile-gdn-chunk-wave-plan n-heads chunk-len dk dv speculative-verify?))
 
-(def (spec-batch-compile-emmu-super32-attn-plan (n-q-heads : :fixnum)
-                                                (n-kv-heads : :fixnum)
-                                                (n-blocks : :fixnum)
-                                                (n-kept : :fixnum)
-                                                (blk-tokens : :fixnum)
-                                                (head-dim : :fixnum)
-                                                (weaver-domain : :fixnum)) => emmu-super32-attn-plan
+(def (spec-batch-compile-emmu-super32-attn-plan (n-q-heads : :fixnum) (n-kv-heads : :fixnum) (n-blocks : :fixnum) (n-kept : :fixnum) (blk-tokens : :fixnum) (head-dim : :fixnum) (weaver-domain : :fixnum)) => emmu-super32-attn-plan
   (compile-emmu-super32-attn-plan n-q-heads n-kv-heads n-blocks n-kept blk-tokens head-dim weaver-domain))
 
-(def (spec-batch-compile-emmu-strat-gdn-plan (tiers-u8 : :u8vector)
-                                             (n-heads : :fixnum)
-                                             (chunk-len : :fixnum)
-                                             (dk : :fixnum := 128)
-                                             (dv : :fixnum := 128)) => emmu-strat-gdn-plan
+(def (spec-batch-compile-emmu-strat-gdn-plan (tiers-u8 : :u8vector) (n-heads : :fixnum) (chunk-len : :fixnum) (dk : :fixnum := 128) (dv : :fixnum := 128)) => emmu-strat-gdn-plan
   (compile-emmu-strat-gdn-plan tiers-u8 n-heads chunk-len dk dv))
 
-(def (spec-batch-compile-emmu-batched-super32-plan (batch-size : :fixnum)
-                                                   (n-q-heads : :fixnum)
-                                                   (n-kv-heads : :fixnum)
-                                                   (n-blocks : :fixnum)
-                                                   (n-kept : :fixnum)
-                                                   (blk-tokens : :fixnum)
-                                                   (head-dim : :fixnum)
-                                                   (wave-domain : :fixnum)
-                                                   (req-domains : :u32vector)) => emmu-batched-super32-plan
+(def (spec-batch-compile-emmu-batched-super32-plan (batch-size : :fixnum) (n-q-heads : :fixnum) (n-kv-heads : :fixnum) (n-blocks : :fixnum) (n-kept : :fixnum) (blk-tokens : :fixnum) (head-dim : :fixnum) (wave-domain : :fixnum) (req-domains : :u32vector)) => emmu-batched-super32-plan
   (compile-emmu-batched-super32-plan batch-size n-q-heads n-kv-heads n-blocks n-kept blk-tokens head-dim wave-domain req-domains))
 
-(def (spec-batch-compile-emmu-fused-pipeline-plan (B : :fixnum) (nq : :fixnum) (nkv : :fixnum)
-                                                  (nb : :fixnum) (bt : :fixnum) (hd : :fixnum)
-                                                  (wdom : :fixnum) (rdoms : :u32vector)
-                                                  (nsink : :fixnum) (nloc : :fixnum)
-                                                  (thresh : :flonum)) => emmu-fused-pipeline-plan
+(def (spec-batch-compile-emmu-fused-pipeline-plan (B : :fixnum) (nq : :fixnum) (nkv : :fixnum) (nb : :fixnum) (bt : :fixnum) (hd : :fixnum) (wdom : :fixnum) (rdoms : :u32vector) (nsink : :fixnum) (nloc : :fixnum) (thresh : :flonum)) => emmu-fused-pipeline-plan
   (compile-emmu-fused-pipeline-plan B nq nkv nb bt hd wdom rdoms nsink nloc thresh))
 
-(def (spec-batch-compile-emmu-dual-engine-overlap-plan (wdom : :fixnum) (cdom : :fixnum) (gdom : :fixnum)
-                                                       (wep : :fixnum) (fep : :fixnum)
-                                                       (creg : :fixnum) (greg : :fixnum)
-                                                       (cus : :fixnum) (gus : :fixnum)) => emmu-dual-engine-overlap-plan
+(def (spec-batch-compile-emmu-dual-engine-overlap-plan (wdom : :fixnum) (cdom : :fixnum) (gdom : :fixnum) (wep : :fixnum) (fep : :fixnum) (creg : :fixnum) (greg : :fixnum) (cus : :fixnum) (gus : :fixnum)) => emmu-dual-engine-overlap-plan
   (compile-emmu-dual-engine-overlap-plan wdom cdom gdom wep fep creg greg cus gus))
 
 (def (spec-batch-compile-emmu-fp16-kv-2d-plan (B : :fixnum) (nq : :fixnum) (nkv : :fixnum) (nb : :fixnum) (bt : :fixnum) (hd : :fixnum) (wdom : :fixnum) (rdoms : :u32vector) (nsink : :fixnum) (nloc : :fixnum) (thresh : :flonum)) => emmu-fp16-kv-2d-plan
@@ -136,6 +96,9 @@
 
 (def *coalesced-spec-waves* (make-atomic-fxbox 0))
 (def *coalesced-spec-reqs* (make-atomic-fxbox 0))
+(def *spec-batch-pressure-collapses* (make-atomic-fxbox 0))
+(def (spec-batch-pressure-collapses-count) => :fixnum
+  (atomic-fxbox-ref *spec-batch-pressure-collapses* (memory-order acquire)))
 (def *wave-max-reqs* +spec-alloc-max-reqs+)
 (def *wave-max-w* +spec-alloc-max-w+)
 (def *wave-max-stride* +spec-alloc-stride+)
@@ -694,6 +657,14 @@
   (cond
    ((null? ready) active)
    (pf-active?
+    (stage-decode-fn ready)
+    active)
+   ;; RT-151: Under breaker OPEN / critical memory pressure, collapse all speculative
+   ;; batch amplification (multi-branch, self-spec, M2/M3) directly to minimal w_r = 0!
+   ((let-values (((rwg-admit? rwg-lvl _vcap) (residency-wave-guard-live-horizon-state)))
+      (not (wave-horizon-spec-admissible? rwg-admit? rwg-lvl)))
+    (atomic-fxbox-fetch-add! *spec-batch-pressure-collapses* 1 (memory-order relaxed))
+    (.call (default-wave-horizon-governor) record-pressure-collapse!)
     (stage-decode-fn ready)
     active)
    (else

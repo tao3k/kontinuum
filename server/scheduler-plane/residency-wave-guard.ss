@@ -45,6 +45,7 @@
   (struct-out residency-wave-budget)
   residency-wave-guard-compute-budget
   residency-wave-guard-snapshot-budget
+  residency-wave-guard-live-horizon-state
 
   ;; 2. Single-Authority Floor-Governor, Circuit Breaker & Track-Switcher Binding
   residency-wave-guard-attach-floor-governor!
@@ -312,6 +313,20 @@
                                   (else 'nominal))))
               (residency-wave-guard-compute-budget comb-p lav os-rsv eff-ts bh bg bv)))))
     (%rwg-intersect-with-breaker raw-b cb bh-arg bg-arg bv-arg)))
+
+;; Pure read-only single-authority horizon snapshot (`REQ-DELC-49`, `RT-146..RT-152`):
+;; returns `(values admitted? pressure-level vsync-cap-us)` with ZERO state mutation.
+;; `pressure-level`: 0 = nominal, 1 = warn/degraded, 3 = critical/breaker-OPEN/hibernated.
+(def (residency-wave-guard-live-horizon-state)
+  (let* ((b      (residency-wave-guard-snapshot-budget #f #f #f #f #f))
+         (admit? (residency-wave-budget-admit-gpu-wave? b))
+         (p      (residency-wave-budget-pressure b))
+         (vcap   (residency-wave-budget-vsync-cap-us b))
+         (lvl    (cond
+                   ((or (not admit?) (eq? p 'critical)) 3)
+                   ((eq? p 'warn) 1)
+                   (else 0))))
+    (values admit? lvl vcap)))
 
 ;; ============================================================================
 ;; 3. Single-Flight CAS Reclaim Trigger & RAII Borrow-Fenced GPU Wave Executor

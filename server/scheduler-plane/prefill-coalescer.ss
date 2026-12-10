@@ -22,9 +22,11 @@
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :std/sync/atomic
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/residency/wave-horizon-governor
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
         :tao3k/kontinuum/server/scheduler-plane/serve-types
+        :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
         :tao3k/kontinuum/server/kv-tiering-plane/kv-disk-store
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
         :tao3k/kontinuum/server/epistemic-plane/multi-choice
@@ -66,7 +68,8 @@
 (def *pf-adp-waves-clamped*  (make-atomic-fxbox 0))
 (def *pf-adp-chunk-last*     (make-atomic-fxbox 64))
 (def *pf-adp-tokens-sum*     (make-atomic-fxbox 0))
-(def *pf-wave-submit-s*      0.0)
+;; RT-149: SRFI-230 atomic box replacing bare mutable flonum global.
+(def *pf-wave-submit-s*      (make-atomic-box 0.0))
 
 (def (record-dual-slot-logits-overlap!)
   => :void
@@ -98,14 +101,13 @@
             (fx>= tl s.tokens-per-block)
             (not (fx= (c-kont-model-ssm-decoupled s.model) 1)))
       #t
-      (let ((hr (memory-governor-hard-headroom-mb)))
-        (if (not hr)
-          #t
-          (let* ((slot-b  (c-kont-model-ssm-pool-slot-bytes s.model))
-                 (slot-mb (fxmax 1 (quotient (+ slot-b 1048575) 1048576))))
-            ;; Reserve 1x SSM slot + 32 MiB margin below `hard` (retains cache on 5.0 GB,
-            ;; uses transient Single-Flight-only pinning on tight 4.5 GB).
-            (>= hr (fx+ slot-mb 32))))))))
+      (let-values (((_rwg-admit? rwg-lvl _vcap) (residency-wave-guard-live-horizon-state)))
+        (let* ((hr (memory-governor-hard-headroom-mb))
+               (slot-b  (c-kont-model-ssm-pool-slot-bytes s.model))
+               (slot-mb (fxmax 1 (quotient (+ slot-b 1048575) 1048576))))
+          ;; RT-149: Hardware-proportional SSM slot pin check + pressure/breaker gate
+          ;; (replaces static 32 MiB cliff and blocks extra SSM pinning under pressure).
+          (wave-horizon-ssm-pin-admissible? hr slot-mb rwg-lvl))))))
 
 (def (%release-transient-spine-if-unwaited! (st : server-state) (ph : :integer))
   => :void
@@ -562,7 +564,7 @@
               (let* ((any-logits? (fx> logits-k 0))
                      (c-flag (if any-logits? 2 0))
                      (slice-cuts (active-layer-slice-cuts s.model s.engine))
-                     (_ (set! *pf-wave-submit-s* (now-s)))
+                     (_ (atomic-box-set! *pf-wave-submit-s* (now-s) (memory-order release)))
                      (ticket
                       (if (pair? slice-cuts)
                         (let ((sran (execute-live-sliced-wave!
@@ -594,12 +596,15 @@
                                      (finish-fn : :procedure) (pin-ttl-fn : :procedure))
   => :list
   (using (s st :- server-state)
-    (let* ((t-pf0 (if (> *pf-wave-submit-s* 0.0) *pf-wave-submit-s* (now-s)))
+    (let* ((raw-t0 (atomic-box-ref *pf-wave-submit-s* (memory-order acquire)))
+           (t-pf0 (if (and (flonum? raw-t0) (fl> (:- raw-t0 :flonum) 0.0))
+                    (:- raw-t0 :flonum)
+                    (now-s)))
            (ran-pf (if (fixnum? pf-ticket)
                      pf-ticket
                      (await-engine-ticket-coop! s pf-ticket s.bctx-pf)))
            (pf-ms (* (- (now-s) t-pf0) 1000.0)))
-      (set! *pf-wave-submit-s* 0.0)
+      (atomic-box-set! *pf-wave-submit-s* 0.0 (memory-order release))
       (if (not (fx= ran-pf total-rows))
         (let ((act active))
           (for-each
@@ -631,15 +636,17 @@
                     (let ((nt (c-kont-batch-result-token s.bctx-pf fin-row)))
                       (set! rr.spec-passes (fx+ rr.spec-passes 1))
                       (pin-ttl-fn s rr)
-                      ;; Stage XVIII: On tight decoupled SSM pools (`cap <= 7`), release any
-                      ;; redundant auto-seeded `(plen - 1)` sub-block spine with no active
-                      ;; Single-Flight waiter right before storing the full `(plen + first-tok)`
-                      ;; snapshot in `%sb-cache` — 1 slot (74.8 MiB) instead of 2 (149.6 MiB)!
+                      ;; RT-149: Utilization & pressure-driven tight SSM pool cleanup
+                      ;; (replaces hardcoded `cap <= 7` magic constant).
                       (when (and (= rr.spine-hash 0)
                                  (not rr.verify-logits?)
                                  (fx<= rr.plen s.tokens-per-block)
                                  (fx= (c-kont-model-ssm-decoupled s.model) 1)
-                                 (fx<= (emmu-arena-ssm-capacity s.arena) 7)
+                                 (let-values (((_admit? rwg-lvl _vcap) (residency-wave-guard-live-horizon-state)))
+                                   (wave-horizon-tight-ssm-pool?
+                                     (emmu-arena-ssm-capacity s.arena)
+                                     (emmu-arena-ssm-live-slots s.arena)
+                                     rwg-lvl))
                                  (pair? rr.prefix-entries))
                         (let* ((e0 (car rr.prefix-entries))
                                (ph (and (pair? e0) (car e0)))

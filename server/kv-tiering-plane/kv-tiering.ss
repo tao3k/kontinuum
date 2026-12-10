@@ -43,6 +43,8 @@
         drive-async-prefetches!
         kv-offload-set-dram-floor-cap-bytes!
         kv-offload-dram-floor-cap-bytes
+        kv-offload-set-host-budget-mb!
+        kv-offload-host-budget-mb
         kv-tiering-dram-cap
         offload-pinned-entry!
         offload-cold-kv-for-headroom!

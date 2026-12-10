@@ -13,8 +13,11 @@
         :std/sync/completion
         :std/sync/mutex-guard
         :std/sync/threads
+        (only-in :clan/poo/object .call)
         :tao3k/kontinuum/runtime/concurrency/atomic
+        :tao3k/kontinuum/runtime/residency/wave-horizon-governor
         :tao3k/kontinuum/server/scheduler-plane/serve-types
+        :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
         :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/compute-plane/worker-executor
         :tao3k/kontinuum/server/speculative-plane/self-spec-core
@@ -219,79 +222,94 @@
                                   (finish-fn : :procedure))
   => :list
   (using (s st :- server-state)
-    (let* ((n (length elig))
-           (peers (ensure-spec-actor-pool! (fxmin 4 (fxmax 1 n))))
-           (psz   (vector-length peers))
-           (looped? (string=? %self-spec-mode "looped"))
-           (comps (make-vector n #f))
-           (reqs  (list->vector elig))
-           (n-layers (c-kont-model-n-layers s.model))
-           (cuts     (active-layer-slice-cuts s.model s.engine))
-           (has-wave-coda? (and (fx>= n 2) (pair? cuts)
-                                (fx> (:- (car cuts) :fixnum) 0)
-                                (fx< (:- (car cuts) :fixnum) n-layers)))
-           (coda-lo  (if has-wave-coda? (:- (car cuts) :fixnum) 0))
-           ;; Wave-level async Lane-B Coda prefetch: overlaps with BOTH parallel
-           ;; `:std/actor` Lineage proposals AND Request #0's 72-layer Prelude+3xCore!
-           (wave-pf-comp (if has-wave-coda?
-                           (submit-cold-layer-prefetch! s.engine coda-lo n-layers)
-                           #f))
-           (wave-rows 0))
-      (atomic-fxbox-fetch-add! %ss-multi-actor-batches 1 (memory-order relaxed))
-      ;; Phase 1: Fan out parallel True-SMP `:std/actor` async Lineage proposals!
-      (when looped?
-        (let* ((is-ssm? (fx= (c-kont-model-state-kind s.model) 2))
-               (solo-cap (compute-solo-lineage-cap is-ssm? (memory-governor-budget-mb) s.max-batch)))
-          (let fan ((i 0))
-            (when (fx< i n)
-              (let* ((r (:- (vector-ref reqs i) gen-req))
-                     (cur-pos (using (rq r :- gen-req) (fx+ rq.plen rq.decode-step -1)))
-                     (rem-cap (using (rq r :- gen-req)
-                                (fxmin (fxmax 0 (fx- s.max-seq-len cur-pos 1))
-                                       (fxmax 0 (fx- rq.max-tokens rq.decode-step 1)))))
-                     (lin-w (fxmin solo-cap rem-cap)))
-                (set! wave-rows (fx+ wave-rows (fx+ 1 lin-w)))
-                (when (fx> lin-w 0)
-                  (atomic-fxbox-fetch-add! %ss-multi-actor-proposals 1 (memory-order relaxed))
-                  (vector-set! comps i
-                    (spec-actor-call-lineage-propose-async!
-                      (:- (vector-ref peers (fxmodulo i psz)) Peer) r lin-w))))
-              (fan (fx+ i 1))))))
-      ;; Phase 2: Collect parallel actor completions & run cooperative SRFI-226 Spec-Slice
-      ;; steps sharing ONE resident Coda window across all `R` concurrent requests!
-      (try
-        (let lp ((i 0 :- :fixnum) (act active :- :list))
-          => :list
-          (if (fx>= i n)
-            act
-            (let* ((r    (:- (vector-ref reqs i) gen-req))
-                   (comp (vector-ref comps i))
-                   (pr   (if (Completion? comp)
-                           (with-catch (lambda (_e) #f) (lambda () (completion-wait! comp)))
-                           #f))
-                   (plen (if (and (pair? pr) (fixnum? (car pr))) (:- (car pr) :fixnum) -1))
-                   (pbuf (if (pair? pr) (cdr pr) #f))
-                   (st-sym
-                    (:- (smp-exec-with-tail-effect-handlers
-                          (make-default-spec-effect-handlers)
-                          (lambda ()
-                            (run-self-spec-step-with-ctx!
-                              st r eos %default-spec-ctx plen pbuf (not has-wave-coda?)))
-                          'kont-multi-actor-spec-effect)
-                        :symbol)))
-              (if (eq? st-sym 'continue)
-                (lp (fx+ i 1) act)
-                (begin
-                  (finish-fn st r st-sym)
-                  (lp (fx+ i 1) (remove-req-eq r act)))))))
-        (finally
-          (when (Completion? wave-pf-comp)
-            (completion-wait! wave-pf-comp))
-          (when has-wave-coda?
-            (atomic-fxbox-fetch-add! %ss-coda-amortizations 1 (memory-order relaxed))
-            (atomic-fxbox-fetch-add! %ss-coda-amortized-rows (fxmax n wave-rows) (memory-order relaxed))
-            (let ((ev (submit-cold-layer-evict! s.engine coda-lo n-layers)))
-              (when (Completion? ev) (completion-wait! ev)))))))))
+    (let*-values (((rwg-admit? rwg-lvl _vcap) (residency-wave-guard-live-horizon-state)))
+      (let* ((spec-ok? (wave-horizon-spec-admissible? rwg-admit? rwg-lvl))
+             (_ (unless spec-ok?
+                  (.call (default-wave-horizon-governor) record-pressure-collapse!)))
+             (n (length elig))
+             (peers (ensure-spec-actor-pool! (fxmin 4 (fxmax 1 n))))
+             (psz   (vector-length peers))
+             (looped? (and spec-ok? (string=? %self-spec-mode "looped")))
+             (comps (make-vector n #f))
+             (reqs  (list->vector elig))
+             (n-layers (c-kont-model-n-layers s.model))
+             (cuts     (active-layer-slice-cuts s.model s.engine))
+             ;; RT-147: Never prefetch cold layers while breaker is OPEN / memory critical!
+             (has-wave-coda? (and spec-ok?
+                                  (fx>= n 2) (pair? cuts)
+                                  (fx> (:- (car cuts) :fixnum) 0)
+                                  (fx< (:- (car cuts) :fixnum) n-layers)))
+             (coda-lo  (if has-wave-coda? (:- (car cuts) :fixnum) 0))
+             ;; Wave-level async Lane-B Coda prefetch: overlaps with BOTH parallel
+             ;; `:std/actor` Lineage proposals AND Request #0's 72-layer Prelude+3xCore!
+             (wave-pf-comp (if has-wave-coda?
+                             (submit-cold-layer-prefetch! s.engine coda-lo n-layers)
+                             #f))
+             (wave-rows 0))
+        (atomic-fxbox-fetch-add! %ss-multi-actor-batches 1 (memory-order relaxed))
+        ;; Phase 1: Fan out parallel True-SMP `:std/actor` async Lineage proposals!
+        (when looped?
+          (let* ((is-ssm? (fx= (c-kont-model-state-kind s.model) 2))
+                 (solo-cap (compute-solo-lineage-cap is-ssm? (memory-governor-budget-mb) s.max-batch rwg-lvl)))
+            (let fan ((i 0))
+              (when (fx< i n)
+                (let* ((r (:- (vector-ref reqs i) gen-req))
+                       (cur-pos (using (rq r :- gen-req) (fx+ rq.plen rq.decode-step -1)))
+                       (rem-cap (using (rq r :- gen-req)
+                                  (fxmin (fxmax 0 (fx- s.max-seq-len cur-pos 1))
+                                         (fxmax 0 (fx- rq.max-tokens rq.decode-step 1)))))
+                       (lin-w (fxmin solo-cap rem-cap)))
+                  (set! wave-rows (fx+ wave-rows (fx+ 1 lin-w)))
+                  (when (fx> lin-w 0)
+                    (atomic-fxbox-fetch-add! %ss-multi-actor-proposals 1 (memory-order relaxed))
+                    (vector-set! comps i
+                      (spec-actor-call-lineage-propose-async!
+                        (:- (vector-ref peers (fxmodulo i psz)) Peer) r lin-w))))
+                (fan (fx+ i 1))))))
+        ;; Phase 2: Collect parallel actor completions & run cooperative SRFI-226 Spec-Slice
+        ;; steps sharing ONE resident Coda window across all `R` concurrent requests!
+        (try
+          (let lp ((i 0 :- :fixnum) (act active :- :list))
+            => :list
+            (if (fx>= i n)
+              act
+              (let* ((r    (:- (vector-ref reqs i) gen-req))
+                     (comp (vector-ref comps i))
+                     (_    (vector-set! comps i #f))
+                     (pr   (if (Completion? comp)
+                             (with-catch (lambda (_e) #f) (lambda () (completion-wait! comp)))
+                             #f))
+                     (plen (if (and (pair? pr) (fixnum? (car pr))) (:- (car pr) :fixnum) -1))
+                     (pbuf (if (pair? pr) (cdr pr) #f))
+                     (st-sym
+                      (:- (smp-exec-with-tail-effect-handlers
+                            (make-default-spec-effect-handlers)
+                            (lambda ()
+                              (run-self-spec-step-with-ctx!
+                                st r eos %default-spec-ctx plen pbuf (not has-wave-coda?)))
+                            'kont-multi-actor-spec-effect)
+                          :symbol)))
+                (if (eq? st-sym 'continue)
+                  (lp (fx+ i 1) act)
+                  (begin
+                    (finish-fn st r st-sym)
+                    (lp (fx+ i 1) (remove-req-eq r act)))))))
+          (finally
+            ;; RT-147: Drain any unawaited async actor completions on unwind before evicting cold layers.
+            (let drain ((j 0))
+              (when (fx< j n)
+                (let ((c (vector-ref comps j)))
+                  (when (Completion? c)
+                    (vector-set! comps j #f)
+                    (with-catch void (lambda () (completion-wait! c)))))
+                (drain (fx+ j 1))))
+            (when (Completion? wave-pf-comp)
+              (completion-wait! wave-pf-comp))
+            (when has-wave-coda?
+              (atomic-fxbox-fetch-add! %ss-coda-amortizations 1 (memory-order relaxed))
+              (atomic-fxbox-fetch-add! %ss-coda-amortized-rows (fxmax n wave-rows) (memory-order relaxed))
+              (let ((ev (submit-cold-layer-evict! s.engine coda-lo n-layers)))
+                (when (Completion? ev) (completion-wait! ev))))))))))
 
 ;;; Cooperative Hot+Spec-Slice SRFI-226 Fiber Wave Driver:
 ;;; Runs a speculative/dynamic-depth thunk inside `with-effect-handlers` while

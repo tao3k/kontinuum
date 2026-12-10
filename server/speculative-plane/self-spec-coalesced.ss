@@ -28,8 +28,10 @@
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :std/actor
         :std/sync/completion
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/residency/wave-horizon-governor
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/scheduler-plane/serve-types
+        :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
         :tao3k/kontinuum/server/speculative-plane/self-spec
         :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
@@ -53,14 +55,15 @@
                                     (ssm-free-slots : :fixnum)
                                     (budget-mb : :fixnum)
                                     (max-batch : :fixnum)
-                                    (sole-owner-reqs : :fixnum := 0))
-  (let* ((row-budget
-          (cond
-           ((not is-ssm?) max-batch)
-           ((and (fx> budget-mb 0) (fx<= budget-mb 4700)) 12)
-           ((and (fx> budget-mb 0) (fx<= budget-mb 5400)) 16)
-           (else 32)))
-         (eff-row-cap  (fxmax 2 (fxmin max-batch row-budget)))
+                                    (sole-owner-reqs : :fixnum := 0)
+                                    (pressure-level : :fixnum := 0))
+  (let* ((eff-row-cap  (if (not is-ssm?)
+                         (fxmax 2 (if (fx>= pressure-level 2)
+                                    2
+                                    (if (fx= pressure-level 1)
+                                      (fxquotient (fxmax 2 max-batch) 2)
+                                      max-batch)))
+                         (wave-horizon-ssm-row-cap #t budget-mb max-batch pressure-level 32)))
          (per-req-rows (fx+ 1 (fxmax 0 max-w)))
          (by-rows      (fxmax 1 (fxquotient eff-row-cap per-req-rows)))
          ;; Stage XVIII: sole-owner decoupled-SSM requests borrow their own slot in O(1)
@@ -514,27 +517,28 @@
       (run-multi-actor-spec-batch! st elig active eos finish-fn))
      (else
       (using (s st :- server-state)
-        (let* ((is-ssm?        (fx= (c-kont-model-state-kind s.model) 2))
-               (ssm-decoupled? (fx= (c-kont-model-ssm-decoupled s.model) 1))
-               (ssm-cap        (if ssm-decoupled? (emmu-arena-ssm-capacity s.arena) 0))
-               (ssm-live       (if ssm-decoupled? (emmu-arena-ssm-live-slots s.arena) 0))
-               (ssm-free       (fxmax 0 (fx- ssm-cap ssm-live)))
-               (budget-mb      (memory-governor-budget-mb))
-               (max-w          (fxmax 1 (fxmin 7 (self-spec-window))))
-               (sole-cnt       (if (and is-ssm? ssm-decoupled?)
-                                 (let sc-lp ((xs elig) (acc 0))
-                                   (if (null? xs)
-                                     acc
-                                     (let ((sq (using (rq (car xs) :- gen-req) rq.seq)))
-                                       (sc-lp (cdr xs)
-                                              (if (and sq (fx= (emmu-seq-ssm-is-sole-owner sq) 1))
-                                                (fx+ acc 1)
-                                                acc)))))
-                                 0)))
-          (let-values (((chunk-lim row-cap)
-                        (compute-coalesced-chunk-limit
-                          n max-w is-ssm? ssm-decoupled? ssm-free budget-mb
-                          (fxmax s.max-batch s.prefill-chunk) sole-cnt)))
+        (let*-values (((_rwg-admit? rwg-lvl _vcap) (residency-wave-guard-live-horizon-state)))
+          (let* ((is-ssm?        (fx= (c-kont-model-state-kind s.model) 2))
+                 (ssm-decoupled? (fx= (c-kont-model-ssm-decoupled s.model) 1))
+                 (ssm-cap        (if ssm-decoupled? (emmu-arena-ssm-capacity s.arena) 0))
+                 (ssm-live       (if ssm-decoupled? (emmu-arena-ssm-live-slots s.arena) 0))
+                 (ssm-free       (fxmax 0 (fx- ssm-cap ssm-live)))
+                 (budget-mb      (memory-governor-budget-mb))
+                 (max-w          (fxmax 1 (fxmin 7 (self-spec-window))))
+                 (sole-cnt       (if (and is-ssm? ssm-decoupled?)
+                                   (let sc-lp ((xs elig) (acc 0))
+                                     (if (null? xs)
+                                       acc
+                                       (let ((sq (using (rq (car xs) :- gen-req) rq.seq)))
+                                         (sc-lp (cdr xs)
+                                                (if (and sq (fx= (emmu-seq-ssm-is-sole-owner sq) 1))
+                                                  (fx+ acc 1)
+                                                  acc)))))
+                                   0)))
+            (let-values (((chunk-lim row-cap)
+                          (compute-coalesced-chunk-limit
+                            n max-w is-ssm? ssm-decoupled? ssm-free budget-mb
+                            (fxmax s.max-batch s.prefill-chunk) sole-cnt rwg-lvl)))
             (let lp ((rem elig :- :list) (act active :- :list))
               => :list
               (if (null? rem)
@@ -563,4 +567,4 @@
                                   (lp xs (run-multi-actor-spec-batch! st chunk act2-list eos finish-fn)))))))
                         (take-c (cdr xs) (fx- cnt 1)
                                 (if head-shared? (fx- sh-left 1) sh-left)
-                                (cons (car xs) acc)))))))))))))))
+                                (cons (car xs) acc))))))))))))))))
