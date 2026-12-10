@@ -155,4 +155,11 @@
       (lean-proof "dev/proofs/lean/WaveHorizonZeroLegacySafety.lean")
       (quint-spec "dev/proofs/quint/wave_horizon_zero_legacy_spec.qnt")
       (case-file "t/integration/server/fixtures/adversarial-closure/cases/wave-horizon-zero-legacy.ss")
-      (suite-export wave-horizon-zero-legacy-test))))
+      (suite-export wave-horizon-zero-legacy-test))
+    (fixture "dispatch-residency-zero-legacy"
+      (requirement "REQ-DELC-50")
+      (domain "residency/dispatch-residency-governor, decode/graph-dispatch-encoder, scheduler-plane/online-cut-policy, scheduler-plane/mode-selector, kv-tiering-plane/kv-disk-store, epistemic-plane/multi-choice, http-plane/agent-context-shield")
+      (lean-proof "dev/proofs/lean/DispatchResidencyZeroLegacySafety.lean")
+      (quint-spec "dev/proofs/quint/dispatch_residency_zero_legacy_spec.qnt")
+      (case-file "t/integration/server/fixtures/adversarial-closure/cases/dispatch-residency-zero-legacy.ss")
+      (suite-export dispatch-residency-zero-legacy-test))))

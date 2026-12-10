@@ -15,6 +15,8 @@
         :std/sync/concurrent
         :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/concurrency/atomic
+        :tao3k/kontinuum/runtime/residency/dispatch-residency-governor
+        (only-in :clan/poo/object .call)
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/server/compute-plane/worker-executor
         :tao3k/kontinuum/server/http-plane/http-json
@@ -71,15 +73,19 @@
   (atomic-box-set! %disk-floor-pressure-fn (and (procedure? fn) fn) (memory-order release))
   (void))
 
-(def (%disk-floor-allows-hbm-hydrate?) => :boolean
+(def (%disk-live-floor-pressure-level) => :fixnum
   (let ((fn (atomic-box-ref %disk-floor-pressure-fn (memory-order acquire))))
     (if (not (procedure? fn))
-      #t
-      (if (with-catch (lambda (_e) #f)
-            (lambda ()
-              (let ((lvl (fn)))
-                (and (fixnum? lvl) (fx< lvl 2)))))
-        #t #f))))
+      0
+      (let ((res (with-catch
+                   (lambda (_e) 3)
+                   (lambda ()
+                     (let ((lvl (fn)))
+                       (if (fixnum? lvl) lvl 3))))))
+        (if (fixnum? res) (:- res :fixnum) 3)))))
+
+(def (%disk-floor-allows-hbm-hydrate?) => :boolean
+  (dispatch-residency-disk-hydrate-admissible? #t (%disk-live-floor-pressure-level)))
 ;; Zero-bubble async COW Tier-3 NVMe prefix persist state (Lane B overlap).
 ;; Completed COW `kont_seq_t*` snapshots are returned on `*disk-ready-snaps*`
 ;; so `c-kont-seq-release-all` executes strictly single-owner on the scheduler thread!
@@ -450,12 +456,19 @@
   => :boolean
   (let* ((ds *disk-store*)
          (eff-n (fxmin (fxmax 0 (fx- n-tokens 1)) (vector-length pvec))))
-    (if (or (not ds) *disk-ssm-decoupled?*
-            (fx<= max-blocks 0)
-            (fx< eff-n *disk-tokens-per-block*)
-            (fx= (emmu-disk-store-entry-count ds) 0)
-            (concurrent-table-ref *disk-hydrate-ct* req-id #f))
-      #f
+    (cond
+      ((or (not ds) *disk-ssm-decoupled?*
+           (fx<= max-blocks 0)
+           (fx< eff-n *disk-tokens-per-block*)
+           (fx= (emmu-disk-store-entry-count ds) 0)
+           (concurrent-table-ref *disk-hydrate-ct* req-id #f))
+       #f)
+      ;; RT-154: Fail closed before spawning async NVMe->HBM hydrate under floor pressure >= 2!
+      ((not (%disk-floor-allows-hbm-hydrate?))
+       (atomic-fxbox-fetch-add! *disk-floor-skips* 1 (memory-order relaxed))
+       (.call (default-dispatch-residency-governor) record-disk-hydrate-skip!)
+       #f)
+      (else
       (let* ((u32 (%pvec->u32vector pvec eff-n))
              (dom (%full-domain-key scope-key))
              (done-b (make-atomic-fxbox 0))
@@ -493,7 +506,7 @@
                         (atomic-fxbox-fetch-add! *disk-hyd-bg-us* (fxmax 0 us) (memory-order relaxed)))
                       (atomic-fxbox-set! done-b 1 (memory-order release))))))
               comp)
-            #t))))))
+            #t)))))))
 
 ;; Claim a prefetched Tier-3 prefix once (`(values seq loaded wait-ms kind)`).
 ;; `kind` is `'none`, `'zero-wait` (0 ms GPU stall!), or `'partial-wait`.
@@ -571,14 +584,16 @@
       ((or (not ds) *disk-ssm-decoupled?*
            (fx= (emmu-disk-store-entry-count ds) 0))
        0)
-      ;; RT-117: Never bypass MemoryFloorGovernor/DRAM pressure into monolithic HBM hydration!
+      ;; RT-117/RT-154: Never bypass MemoryFloorGovernor/DRAM pressure into monolithic HBM hydration!
       ((not (%disk-floor-allows-hbm-hydrate?))
        (atomic-fxbox-fetch-add! *disk-floor-skips* 1 (memory-order relaxed))
+       (.call (default-dispatch-residency-governor) record-disk-hydrate-skip!)
        0)
       (else
        (using (s st :- server-state)
-         (let ((pend s.pending-reqs))
-           (if (null? pend)
+         (let ((pend s.pending-reqs)
+               (max-kick (dispatch-residency-disk-prefetch-limit #t (%disk-live-floor-pressure-level))))
+           (if (or (null? pend) (fx<= max-kick 0))
              0
              (let* ((tpb (fxmax 1 s.tokens-per-block))
                     (max-blks (fx+ (fxquotient (fx+ s.max-seq-len tpb -1) tpb) 2))
@@ -587,7 +602,7 @@
                (if (fx< free-blks min-headroom)
                  0
                  (let lp ((xs pend) (kicked 0))
-                   (if (or (null? xs) (fx>= kicked 2))
+                   (if (or (null? xs) (fx>= kicked max-kick))
                      kicked
                      (using (r (car xs) :- gen-req)
                        (if (and (not r.disable-sharing?) (fx> r.plen tpb)
@@ -603,8 +618,15 @@
                               (scope-key : :string))
   ;; Keep at least 1 trailing prompt token un-cached so final-step logits execute.
   (let ((eff-n (fxmin (fxmax 0 (fx- n-tokens 1)) (vector-length pvec))))
-    (if (or (not *disk-store*) (fx<= eff-n 0))
-      (values #f 0 0.0)
+    (cond
+      ((or (not *disk-store*) (fx<= eff-n 0))
+       (values #f 0 0.0))
+      ;; RT-154: Enforce floor-pressure gate on synchronous Tier-3 NVMe->HBM restore!
+      ((not (%disk-floor-allows-hbm-hydrate?))
+       (atomic-fxbox-fetch-add! *disk-floor-skips* 1 (memory-order relaxed))
+       (.call (default-dispatch-residency-governor) record-disk-hydrate-skip!)
+       (values #f 0 0.0))
+      (else
       (let* ((t0 (now-s))
              (u32 (%pvec->u32vector pvec eff-n))
              (dom (%full-domain-key scope-key)))
@@ -616,7 +638,7 @@
                 (atomic-fxbox-fetch-add! *disk-restore-hits* 1 (memory-order relaxed))
                 (atom-swap! *disk-restore-ms* (lambda ((cur :- :flonum)) (fl+ cur ms)))
                 (values seq loaded ms))
-              (values #f 0 ms))))))))
+              (values #f 0 ms)))))))))
 
 ;; AOT Tier-3 SHA-256 KV-Cartridge Spine Pin (Charter Bench 2 / SGLang #53151):
 ;; persists ALL `floor(n-spine-tokens / tpb)` full immutable Stratum-0/1 Spine
@@ -648,8 +670,15 @@
                                  (scope-key : :string)
                                  (workers : :fixnum := 4))
   (let ((lim (fxmin n-spine-tokens (u32vector-length tok-u32))))
-    (if (or (not *disk-store*) (fx<= lim 0))
-      (values #f 0 0.0)
+    (cond
+      ((or (not *disk-store*) (fx<= lim 0))
+       (values #f 0 0.0))
+      ;; RT-154: Enforce floor-pressure gate on AOT Tier-3 Cartridge HBM hydration!
+      ((not (%disk-floor-allows-hbm-hydrate?))
+       (atomic-fxbox-fetch-add! *disk-floor-skips* 1 (memory-order relaxed))
+       (.call (default-dispatch-residency-governor) record-disk-hydrate-skip!)
+       (values #f 0 0.0))
+      (else
       (let* ((t0  (now-s))
              (dom (%full-domain-key scope-key)))
         (let-values (((seq loaded)
@@ -660,7 +689,7 @@
                 (atomic-fxbox-fetch-add! *disk-restore-hits* 1 (memory-order relaxed))
                 (atom-swap! *disk-restore-ms* (lambda ((cur :- :flonum)) (fl+ cur ms)))
                 (values seq loaded ms))
-              (values #f 0 ms))))))))
+              (values #f 0 ms)))))))))
 
 (def (kv-disk-store-metrics)
   (let ((ds *disk-store*))

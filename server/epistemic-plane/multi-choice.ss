@@ -23,11 +23,15 @@
         :std/sync/mutex-guard
         :std/net/http/server
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/residency/dispatch-residency-governor
+        (only-in :clan/poo/object .call)
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/epistemic-plane/sampler-config
         :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
         :tao3k/kontinuum/server/scheduler-plane/serve-types
+        :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
         :tao3k/kontinuum/server/kv-tiering-plane/kv-tiering
+        :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
         :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler)
@@ -45,11 +49,13 @@
 (def *mc-fanout-requests*     (make-atomic-fxbox 0))
 (def *mc-choices-served*      (make-atomic-fxbox 0))
 (def *mc-prompt-slabs-saved*  (make-atomic-fxbox 0))
+(def *mc-pressure-denials*    (make-atomic-fxbox 0))
 
 (def (multi-choice-metrics)
   (hash ("fanout_requests" (atomic-fxbox-ref *mc-fanout-requests* (memory-order acquire)))
         ("choices_served" (atomic-fxbox-ref *mc-choices-served* (memory-order acquire)))
-        ("cow_prompt_slabs_saved" (atomic-fxbox-ref *mc-prompt-slabs-saved* (memory-order acquire)))))
+        ("cow_prompt_slabs_saved" (atomic-fxbox-ref *mc-prompt-slabs-saved* (memory-order acquire)))
+        ("pressure_denials" (atomic-fxbox-ref *mc-pressure-denials* (memory-order acquire)))))
 
 (def (fanout-req-is-leader? (req : gen-req))
   => :boolean
@@ -111,6 +117,21 @@
                       (finish-fn s sib rsn))
                     g.siblings)
                   #f))
+               ;; RT-156: Fail closed mid-prefill if ResidencyWaveGuard or MemoryGovernor denied GPU!
+               ((let-values (((adm? plvl _vs) (residency-wave-guard-live-horizon-state)))
+                  (not (dispatch-residency-fanout-admissible?
+                         adm? plvl (memory-governor-admit-allowed?) g.n)))
+                (atomic-fxbox-fetch-add! *mc-pressure-denials* 1 (memory-order relaxed))
+                (.call (default-dispatch-residency-governor) record-fanout-deny!)
+                (set! g.terminal-reason 'oom)
+                (atomic-fxbox-set! g.aborted? 1 (memory-order release))
+                (set! g.unforked-count 0)
+                (for-each
+                  (lambda ((sib :- gen-req))
+                    (set! sib.fanout-forked? #t)
+                    (finish-fn s sib 'oom))
+                  g.siblings)
+                #f)
                (else
                 (let* ((tpb (fxmax 1 s.tokens-per-block))
                        (prefix-toks (fxmax 1 (fx- r.plen 1)))
@@ -535,57 +556,68 @@
                               (gov #f))
   => :void
   (using (s st :- server-state)
-    (let ((scope-key (if (kv-scope? gov)
-                       (kv-scope-composite-scope-key gov)
-                       producer-key)))
-      (unless disable-sharing?
-        (let ((sh (and c4-receipt (json-get c4-receipt "spine_hash"))))
-          (kv-tiering-hint-prefetch! s session-id (and (integer? sh) sh) scope-key))))
     (try
-      (let-values (((leader plen)
-                    (build-gen-req s (string-append req-id "-c0") prompt-str max-toks stream?
-                                   ban-substr session-id tool-ttl-ms timeout-ms #f c4-receipt
-                                   producer-key spec-w spec-b ad-cut verify-logits? disable-sharing?
-                                   cdfa #f stop-seqs
-                                   (sampling-params-with-choice-seed sampling 0)
-                                   priority-boost gov)))
-        (let* ((siblings
-                (let lp ((k (fx- n-choices 1) :- :fixnum) (acc '() :- :list))
-                  => :list
-                  (if (fx<= k 0)
-                    acc
-                    (let-values (((sib _pl)
-                                  (build-gen-req s (string-append req-id "-c" (number->string k))
-                                                 prompt-str max-toks stream? ban-substr #f #f
-                                                 timeout-ms #f c4-receipt producer-key
-                                                 spec-w spec-b ad-cut verify-logits? disable-sharing?
-                                                 cdfa #f stop-seqs
-                                                 (sampling-params-with-choice-seed sampling k)
-                                                 priority-boost gov)))
-                      (using (sr sib :- gen-req)
-                        (set! sr.choice-index k))
-                      (lp (fx- k 1) (cons sib acc))))))
-               (can-share? (fx>= plen 2))
-               (fg (make-fanout-group
-                     n-choices plen req-id siblings #f 0
-                     (if can-share? (fx- n-choices 1) 0)
-                     (not can-share?) #f (make-atomic-fxbox 0)
-                     (make-mutex 'mc-mux) #f '())))
-          (using (lr leader :- gen-req)
-            (set! lr.choice-index 0)
-            (set! lr.fanout fg)
-            (set! lr.fanout-forked? #t))
-          (for-each
-            (lambda ((sib :- gen-req))
-              (set! sib.fanout fg)
-              (set! sib.fanout-forked? (not can-share?)))
-            siblings)
-          ;; When plen >= 2, enqueue ONLY leader choice 0 first; siblings enter after O(1) COW snapshot!
-          (enqueue-request! s leader)
-          (unless can-share?
-            (for-each (lambda ((sib :- gen-req)) (enqueue-request! s sib)) siblings))
-          (if stream?
-            (%serve-multi-sse! s resp is-chat? req-id fg leader plen c4-receipt tool-spec rf-spec include-usage? stop-seqs)
-            (%serve-multi-sync! s resp is-chat? req-id fg leader plen c4-receipt tool-spec rf-spec))))
+      ;; RT-156: Fail closed before building/enqueuing multi-choice fanout under breaker OPEN / critical!
+      (let-values (((adm? plvl _vs) (residency-wave-guard-live-horizon-state)))
+        (if (not (dispatch-residency-fanout-admissible?
+                   adm? plvl (memory-governor-admit-allowed?) n-choices))
+          (begin
+            (atomic-fxbox-fetch-add! *mc-pressure-denials* 1 (memory-order relaxed))
+            (.call (default-dispatch-residency-governor) record-fanout-deny!)
+            (write-openai-error! resp Service-Unavailable
+              "GPU multi-choice fanout denied under residency pressure"
+              "server_error" "residency_pressure"))
+          (begin
+            (let ((scope-key (if (kv-scope? gov)
+                               (kv-scope-composite-scope-key gov)
+                               producer-key)))
+              (unless disable-sharing?
+                (let ((sh (and c4-receipt (json-get c4-receipt "spine_hash"))))
+                  (kv-tiering-hint-prefetch! s session-id (and (integer? sh) sh) scope-key))))
+            (let-values (((leader plen)
+                          (build-gen-req s (string-append req-id "-c0") prompt-str max-toks stream?
+                                         ban-substr session-id tool-ttl-ms timeout-ms #f c4-receipt
+                                         producer-key spec-w spec-b ad-cut verify-logits? disable-sharing?
+                                         cdfa #f stop-seqs
+                                         (sampling-params-with-choice-seed sampling 0)
+                                         priority-boost gov)))
+              (let* ((siblings
+                      (let lp ((k (fx- n-choices 1) :- :fixnum) (acc '() :- :list))
+                        => :list
+                        (if (fx<= k 0)
+                          acc
+                          (let-values (((sib _pl)
+                                        (build-gen-req s (string-append req-id "-c" (number->string k))
+                                                       prompt-str max-toks stream? ban-substr #f #f
+                                                       timeout-ms #f c4-receipt producer-key
+                                                       spec-w spec-b ad-cut verify-logits? disable-sharing?
+                                                       cdfa #f stop-seqs
+                                                       (sampling-params-with-choice-seed sampling k)
+                                                       priority-boost gov)))
+                            (using (sr sib :- gen-req)
+                              (set! sr.choice-index k))
+                            (lp (fx- k 1) (cons sib acc))))))
+                     (can-share? (fx>= plen 2))
+                     (fg (make-fanout-group
+                           n-choices plen req-id siblings #f 0
+                           (if can-share? (fx- n-choices 1) 0)
+                           (not can-share?) #f (make-atomic-fxbox 0)
+                           (make-mutex 'mc-mux) #f '())))
+                (using (lr leader :- gen-req)
+                  (set! lr.choice-index 0)
+                  (set! lr.fanout fg)
+                  (set! lr.fanout-forked? #t))
+                (for-each
+                  (lambda ((sib :- gen-req))
+                    (set! sib.fanout fg)
+                    (set! sib.fanout-forked? (not can-share?)))
+                  siblings)
+                ;; When plen >= 2, enqueue ONLY leader choice 0 first; siblings enter after O(1) COW snapshot!
+                (enqueue-request! s leader)
+                (unless can-share?
+                  (for-each (lambda ((sib :- gen-req)) (enqueue-request! s sib)) siblings))
+                (if stream?
+                  (%serve-multi-sse! s resp is-chat? req-id fg leader plen c4-receipt tool-spec rf-spec include-usage? stop-seqs)
+                  (%serve-multi-sync! s resp is-chat? req-id fg leader plen c4-receipt tool-spec rf-spec)))))))
       (finally
         (destroy-owned-dfa! cdfa dfa-owned?)))))

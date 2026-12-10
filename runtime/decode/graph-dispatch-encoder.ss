@@ -11,6 +11,11 @@
                  make-object-state object-state-revision
                  depend-on-state! invalidate-state!)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops u8-put-u32-le!)
+        (only-in :tao3k/kontinuum/runtime/residency/dispatch-residency-governor
+                 DefaultDispatchPolicy.
+                 dispatch-residency-tape-cache-evict?
+                 derive-adaptive-dispatch-policy
+                 default-dispatch-residency-governor)
         "graph-dispatch-spec.ss")
 
 (export
@@ -19,42 +24,17 @@
   +gpu-buf-scratch+ +gpu-buf-weight+ +gpu-buf-none+
   +gpu-op-meta-u32s+
   DispatchPolicy. (struct-out graph-tape-encoder)
-  new-graph-tape-encoder graph-tape-set-policy!
+  new-graph-tape-encoder graph-tape-set-policy! graph-tape-adapt-residency!
   graph-tape-invalidate-library! graph-tape-invalidate-tapes! graph-tape-cache-stats
   graph-tape-set-shortlist! graph-tape-clear-shortlist! graph-tape-reset-wave-cursor!
   graph-tape-encode-range! graph-tape-submit-range!)
 
-;; Wire constants (must match `csrc/include/kont_gpu_dispatch.h` 1:1!)
-(def +gpu-disp-bytes+     256)
-(def +gpu-disp-tg+        0)
-(def +gpu-disp-threads+   1)
-(def +gpu-disp-indirect+  2)
-(def +gpu-disp-blit-copy+ 3)
-(def +gpu-disp-blit-zero+ 4)
-
-(def +gpu-buf-scratch+    #x00000000)
-(def +gpu-buf-weight+     #x10000000)
-(def +gpu-buf-none+       #x0FFFFFFF)
-
-(def +gpu-op-meta-u32s+   40)
-
-;; POO dispatch policy (override any slot via `.+` without touching C/ObjC!)
-;; `wide-batch-mode`: 'mv8-nr1 | 'mv4-2d | 'amx  (for 5 <= B <= mv8-max-batch)
-(.def (DispatchPolicy. self)
-  mv4-max-batch:        4
-  mv8-max-batch:        8
-  wide-batch-mode:      'mv4-2d
-  lm-wide-mode:         'amx
-  lm-q6k-nr2?:          #f
-  use-spec-quant-tiles?: #t
-  use-sxhalf-tiles?:    #t
-  lm-spec-max-batch:    64
-  enable-shortlist-lm?: #t
-  enable-tape-cache?:   #t
-  amx-bm16-max-n:       8192
-  lm-amx-bm16-max-b:    16
-  gdn-readonly-max-b:   8
-  gdn-wide-tg-dk:       128)
+(def +gpu-disp-bytes+ 256)
+(def +gpu-disp-tg+ 0) (def +gpu-disp-threads+ 1) (def +gpu-disp-indirect+ 2)
+(def +gpu-disp-blit-copy+ 3) (def +gpu-disp-blit-zero+ 4)
+(def +gpu-buf-scratch+ #x00000000) (def +gpu-buf-weight+ #x10000000) (def +gpu-buf-none+ #x0FFFFFFF)
+(def +gpu-op-meta-u32s+ 40)
+(def DispatchPolicy. DefaultDispatchPolicy.)
 
 (defstruct graph-tape-encoder
   (n-ops
@@ -149,6 +129,15 @@
     (set! (graph-tape-encoder-policy-anchor enc) p-anc)
     (graph-tape-invalidate-tapes! enc)))
 
+;; RT-158: Smooth residency-adaptive POO policy swap with automatic tape invalidation.
+(def (graph-tape-adapt-residency! (enc : graph-tape-encoder) base-policy
+                                  (admitted? : :boolean) (pressure-level : :fixnum))
+  (let ((eff (derive-adaptive-dispatch-policy base-policy admitted? pressure-level)))
+    (unless (eq? eff (graph-tape-encoder-policy enc))
+      (.call (default-dispatch-residency-governor) record-policy-adapt!)
+      (graph-tape-set-policy! enc eff))
+    eff))
+
 (def (graph-tape-cache-stats (enc : graph-tape-encoder))
   (.o hits:                 (graph-tape-encoder-cache-hits enc)
       misses:               (graph-tape-encoder-cache-misses enc)
@@ -232,19 +221,11 @@
             (when (pair? r) (%put-u32! u (fx+ base 176 o) (car r)) (wlp (cdr r) (fx+ o 4))))
           (lp (cdr xs) (fx+ j 1) (fx+ io nb)))))))
 
-(def (%emit-tg! enc pso gx gy gz bx by bz bufs imms)
-  (%emit-rec! enc +gpu-disp-tg+ pso gx gy gz bx by bz bufs imms))
-
-(def (%emit-th! enc pso gx gy gz bx by bz bufs imms)
-  (%emit-rec! enc +gpu-disp-threads+ pso gx gy gz bx by bz bufs imms))
-
-(def (%emit-indir! enc pso ibuf ioff bx by bz bufs imms)
-  (%emit-rec! enc +gpu-disp-indirect+ pso 0 0 0 bx by bz bufs imms ibuf ioff))
-
+(def (%emit-tg! enc pso gx gy gz bx by bz bufs imms) (%emit-rec! enc +gpu-disp-tg+ pso gx gy gz bx by bz bufs imms))
+(def (%emit-th! enc pso gx gy gz bx by bz bufs imms) (%emit-rec! enc +gpu-disp-threads+ pso gx gy gz bx by bz bufs imms))
+(def (%emit-indir! enc pso ibuf ioff bx by bz bufs imms) (%emit-rec! enc +gpu-disp-indirect+ pso 0 0 0 bx by bz bufs imms ibuf ioff))
 (def (%emit-blit! enc src-h dst-h nbytes)
-  (when (> nbytes 0)
-    (%emit-rec! enc +gpu-disp-blit-copy+ 0 nbytes 0 0 0 0 0
-                (list (list 0 src-h 0) (list 1 dst-h 0)) '())))
+  (when (> nbytes 0) (%emit-rec! enc +gpu-disp-blit-copy+ 0 nbytes 0 0 0 0 0 (list (list 0 src-h 0) (list 1 dst-h 0)) '())))
 
 (def (%emit-snap-rec! enc gdn-readonly?)
   (let ((rb (%rt-bufs enc)))
@@ -789,6 +770,10 @@
               (set! (graph-tape-encoder-cache-misses enc)
                     (fx+ (graph-tape-encoder-cache-misses enc) 1))
               (subu8vector-move! (graph-tape-encoder-tape-u8 enc) 0 nb cp 0)
+              (let ((max-tc (:- (.@ pol tape-cache-max-entries) :fixnum)))
+                (when (dispatch-residency-tape-cache-evict? (hash-length ht) max-tc)
+                  (hash-clear! ht)
+                  (.call (default-dispatch-residency-governor) record-tape-eviction!)))
               (hash-put! ht key
                 (vector cp nd
                         (graph-tape-encoder-pos0-patches enc)

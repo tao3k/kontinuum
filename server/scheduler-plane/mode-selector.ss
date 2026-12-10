@@ -18,6 +18,8 @@
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/residency/dispatch-residency-governor
+        (only-in :clan/poo/object .call)
         :std/sync/atomic
         :std/sync/mutex-guard
         :tao3k/kontinuum/std/algorithms/lineage-pool
@@ -28,6 +30,7 @@
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
         :tao3k/kontinuum/server/scheduler-plane/live-substrate-wave-actuator
         :tao3k/kontinuum/server/scheduler-plane/hw-calibration
+        :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
         :tao3k/kontinuum/server/scheduler-plane/runtime-profile)
 
 (export +mode-auto+
@@ -93,7 +96,8 @@
 (def *sel-waves-m3* (make-atomic-fxbox 0))
 (def *sel-hetero-waves* (make-atomic-fxbox 0))
 (def *sel-dfa-auto-staged* (make-atomic-fxbox 0))
-(def *sel-us-total* 0.0)
+(def *sel-pressure-collapses* (make-atomic-fxbox 0))
+(def *sel-us-total-fx* (make-atomic-fxbox 0))
 
 (def (get-req-mode-state! (rid : :string))
   => req-mode-state
@@ -117,7 +121,6 @@
     (set! *last-wave-mode* 'm0)
     (set! *last-wave-r* 0)
     (set! *hold-rem* 0)
-    (set! *sel-us-total* 0.0)
     (set! *req-mode-tbl* (make-hash-table)))
   (reset-hw-calibration-stats!)
   (atomic-fxbox-set! *sel-calls* 0 (memory-order release))
@@ -127,7 +130,9 @@
   (atomic-fxbox-set! *sel-waves-m2* 0 (memory-order release))
   (atomic-fxbox-set! *sel-waves-m3* 0 (memory-order release))
   (atomic-fxbox-set! *sel-hetero-waves* 0 (memory-order release))
-  (atomic-fxbox-set! *sel-dfa-auto-staged* 0 (memory-order release)))
+  (atomic-fxbox-set! *sel-dfa-auto-staged* 0 (memory-order release))
+  (atomic-fxbox-set! *sel-pressure-collapses* 0 (memory-order release))
+  (atomic-fxbox-set! *sel-us-total-fx* 0 (memory-order release)))
 
 ;; Estimate expected committed tokens/pass `tau_hat` for request `r` at window `w`.
 (def (req-expected-tau (st : server-state) (r : gen-req) (ms : req-mode-state) (w : :fixnum))
@@ -205,6 +210,15 @@
                (wp  (if (fx>= mlen p.deep-mlen-thresh) p.deep-prior-weight p.normal-prior-weight)))
           (fl+ (fl* wp prior) (fl* (fl- 1.0 wp) obs)))))))
 
+;; Exact pure-Scheme small-fixnum exponentiation (0 libm `_pow` dependency, faster for w in [0..15]).
+(def (%fl-pow (x : :flonum) (n : :fixnum))
+  => :flonum
+  (let lp ((k n :- :fixnum) (acc 1.0 :- :flonum))
+    => :flonum
+    (if (fx<= k 0)
+      acc
+      (lp (fx- k 1) (fl* acc x)))))
+
 ;; Exact geometric expected committed tokens `1 + p + p^2 + ... + p^w`.
 (def (geom-expected-tau (w : :fixnum) (p : :flonum))
   => :flonum
@@ -224,28 +238,40 @@
   => wave-plan
   (using ((s st :- server-state)
           (pol (active-spec-policy) :- spec-policy-desc))
-    (let* ((t0 (now-s))
-           (r-cnt (length ready-reqs))
-           (gpu-batch (fxmax (fxmax s.max-batch s.prefill-chunk)
-                             (fxmin (server-gpu-batch-cap) pol.max-verify-rows)))
-           (b-ridge (hw-b-ridge))
-           (pol-max-w pol.max-w)
-           (pol-min-n pol.min-ngram)
-           (req-vec (list->vector ready-reqs))
-           (w-vec (make-vector r-cnt 0))
-           (tau-vec (make-f64vector r-cnt 1.0))
-           (prob-vec (make-f64vector r-cnt 0.0))
-           (cap-vec (make-vector r-cnt 0))
-           (mlen-vec (make-vector r-cnt 0))
-           (fp-vec (make-vector r-cnt 0))
-           (ms-vec (make-vector r-cnt #f))
-           (ctx-sum 0)
-           (urgent-any? #f)
-           (stream-any? #f)
-           (auto-any? #f)
-           (pre-staged? #f)
-           (now (now-ms)))
-      (atomic-fxbox-fetch-add! *sel-calls* 1 (memory-order relaxed))
+    (let-values (((rwg-admitted? rwg-plvl _rwg-vsync) (residency-wave-guard-live-horizon-state)))
+      (let* ((t0 (now-s))
+             (r-cnt (length ready-reqs))
+             (eff-max-w (dispatch-residency-adaptive-spec-cap pol.max-w rwg-admitted? rwg-plvl)))
+        ;; RT-155: Under breaker OPEN or pressure >= 2, collapse immediately to zero-spec
+        ;; ('m0/'m1, w_r = 0, pre-staged? = #f) without burning CPU on speculative draft staging!
+        (if (fx<= eff-max-w 0)
+          (let* ((w-vec (make-vector r-cnt 0))
+                 (mode (classify-wave-mode r-cnt #f)))
+            (atomic-fxbox-fetch-add! *sel-calls* 1 (memory-order relaxed))
+            (atomic-fxbox-fetch-add! *sel-pressure-collapses* 1 (memory-order relaxed))
+            (.call (default-dispatch-residency-governor) record-mode-spec-collapse!)
+            (bump-mode-counters! mode #f r-cnt)
+            (make-wave-plan mode #f w-vec #f r-cnt #f #f))
+          (let* ((gpu-batch (fxmax (fxmax s.max-batch s.prefill-chunk)
+                                   (fxmin (server-gpu-batch-cap) pol.max-verify-rows)))
+                 (b-ridge (hw-b-ridge))
+                 (pol-max-w eff-max-w)
+                 (pol-min-n pol.min-ngram)
+                 (req-vec (list->vector ready-reqs))
+                 (w-vec (make-vector r-cnt 0))
+                 (tau-vec (make-f64vector r-cnt 1.0))
+                 (prob-vec (make-f64vector r-cnt 0.0))
+                 (cap-vec (make-vector r-cnt 0))
+                 (mlen-vec (make-vector r-cnt 0))
+                 (fp-vec (make-vector r-cnt 0))
+                 (ms-vec (make-vector r-cnt #f))
+                 (ctx-sum 0)
+                 (urgent-any? #f)
+                 (stream-any? #f)
+                 (auto-any? #f)
+                 (pre-staged? #f)
+                 (now (now-ms)))
+            (atomic-fxbox-fetch-add! *sel-calls* 1 (memory-order relaxed))
 
       ;; Pass 1: Identify fixed / ridge_cap / auto requests and pre-stage O(1) drafts ONCE!
       (let p1 ((i 0 :- :fixnum))
@@ -353,12 +379,12 @@
                   => :flonum
                   (if (or (fx<= wi 1) (fx<= (spec-policy-stride-for-w pol wi) 1))
                     0.0
-                    (fl* pi (fl- 1.0 (expt pi (fx- wi 1)))))))
+                    (fl* pi (fl- 1.0 (%fl-pow pi (fx- wi 1)))))))
                ;; ADR-0013 Stage 3A (Lean Thm 77): when an active SSE victim shares a >=4K wave,
                ;; cap speculative draft expansion so multi-tenant speculation never blows victim ITL.
                (row-cap (cond
                          ((and stream-any? (fx> r-cnt 1) (fx>= mean-ctx 4096)) r-cnt)
-                         (urgent-any? (fxmin gpu-batch b-ridge))
+                         ((or urgent-any? (fx>= rwg-plvl 1)) (fxmin gpu-batch b-ridge))
                          (else gpu-batch)))
                (base-rows r-cnt)
                (base-toks (fixnum->flonum r-cnt)))
@@ -383,7 +409,7 @@
                     (when (fx<= w cap0)
                       (let* ((ew (geom-expected-tau w p0))
                              (ck0 (req-ckpts w))
-                             (rej0 (fl- 1.0 (expt p0 w)))
+                             (rej0 (fl- 1.0 (%fl-pow p0 w)))
                              (rep0 (req-replay-prob w p0))
                              (jw (fl/ (fl+ (fl+ (estimate-wave-ms (fx+ 1 w)) extra-kv)
                                            (ssm-overhead-ms ck0 rej0 rep0))
@@ -433,7 +459,7 @@
                                     (when (fx> wk 0)
                                       (let ((pk (f64vector-ref prob-vec k)))
                                         (set! ckpts (fx+ ckpts (req-ckpts wk)))
-                                        (set! erej (fl+ erej (fl- 1.0 (expt pk wk))))
+                                        (set! erej (fl+ erej (fl- 1.0 (%fl-pow pk wk))))
                                         (set! no-rep (fl* no-rep (fl- 1.0 (req-replay-prob wk pk))))))))
                                 sorted)
                               (fl/ (fl+ (fl+ (estimate-wave-ms rows) extra-kv)
@@ -485,7 +511,7 @@
                                     (let ((pi (f64vector-ref prob-vec idx)))
                                       (set! toks (fl+ toks (fl- (geom-expected-tau wi pi) 1.0)))
                                       (set! ckpts (fx+ ckpts (req-ckpts wi)))
-                                      (set! erej (fl+ erej (fl- 1.0 (expt pi wi))))
+                                      (set! erej (fl+ erej (fl- 1.0 (%fl-pow pi wi))))
                                       (set! no-rep (fl* no-rep (fl- 1.0 (req-replay-prob wi pi))))
                                       (when (fl>= pi pol.cohort-hi-prob) (set! n-hi (fx+ n-hi 1)))))))
                               sorted)
@@ -588,12 +614,13 @@
         (let* ((mode (classify-wave-mode r-cnt any-spec?))
                (hetero? (and any-spec? any-zero?))
                (raw-dt (* (- (now-s) t0) 1000000.0))
-               (dt-us  (if (and (flfinite? raw-dt) (fl>= raw-dt 0.0)) raw-dt 0.0)))
-          (with-owned-mutex-wait *mode-mu*
-            (set! *sel-us-total* (fl+ *sel-us-total* dt-us)))
+               (dt-us-fx (if (and (flfinite? raw-dt) (fl>= raw-dt 0.0))
+                           (inexact->exact (round raw-dt))
+                           0)))
+          (atomic-fxbox-fetch-add! *sel-us-total-fx* dt-us-fx (memory-order relaxed))
           (bump-mode-counters! mode hetero? r-cnt)
           (make-wave-plan mode any-spec? w-vec hetero? tot-rows pre-staged?
-                          (if pre-staged? *staged-drafts-buf* #f)))))))
+                          (if pre-staged? *staged-drafts-buf* #f))))))))))
 
 ;; Feed live post-wave execution observations back into per-request geometric MLE EWMA & KV residual.
 (def (record-wave-feedback! (r : gen-req) (assigned-w : :fixnum) (actual-dlen : :fixnum)
@@ -621,7 +648,7 @@
 ;; Export live Phase G/I mode-selector metrics for `/metrics`.
 (def (mode-selector-metrics)
   (let ((calls (atomic-fxbox-ref *sel-calls* (memory-order acquire)))
-        (sel-us (with-owned-mutex-wait *mode-mu* *sel-us-total*)))
+        (sel-us (exact->inexact (atomic-fxbox-ref *sel-us-total-fx* (memory-order acquire)))))
     (hash ("calibrated" (hw-calibrated?))
           ("calibrated_b_ridge" (hw-b-ridge))
           ("calibrated_kv_ms_per_k" (hw-kv-ms-per-k))
@@ -641,4 +668,5 @@
           ("waves_m2" (atomic-fxbox-ref *sel-waves-m2* (memory-order acquire)))
           ("waves_m3" (atomic-fxbox-ref *sel-waves-m3* (memory-order acquire)))
           ("hetero_waves" (atomic-fxbox-ref *sel-hetero-waves* (memory-order acquire)))
-          ("dfa_auto_forced_staged" (atomic-fxbox-ref *sel-dfa-auto-staged* (memory-order acquire))))))
+          ("dfa_auto_forced_staged" (atomic-fxbox-ref *sel-dfa-auto-staged* (memory-order acquire)))
+          ("pressure_collapses" (atomic-fxbox-ref *sel-pressure-collapses* (memory-order acquire))))))

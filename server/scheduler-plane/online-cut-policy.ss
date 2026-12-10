@@ -11,9 +11,14 @@
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/sync/atomic
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/residency/wave-horizon-governor
+        :tao3k/kontinuum/runtime/residency/dispatch-residency-governor
+        (only-in :clan/poo/object .call)
         :tao3k/kontinuum/server/epistemic-plane/plan-repair
         :tao3k/kontinuum/server/scheduler-plane/serve-types
+        :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
         :tao3k/kontinuum/server/kv-tiering-plane/kv-tiering
+        :tao3k/kontinuum/server/kv-tiering-plane/memory-governor
         :tao3k/kontinuum/kernel/tile-schedule/online-solver)
 
 (export init-online-cut-solver!
@@ -30,6 +35,7 @@
 (def %solver-replay-cnt (make-atomic-fxbox 0))
 (def %solver-wait-cnt (make-atomic-fxbox 0))
 (def %solver-replay-rebuilds (make-atomic-fxbox 0))
+(def %solver-replay-denials (make-atomic-fxbox 0))
 (def %solver-saved-us (make-atomic-fxbox 0))
 
 (def (%active-cut-mode)
@@ -92,6 +98,9 @@
            (dec-us (if (and (> r.decode-ms 0.0) (fx> r.decode-step 0))
                      (inexact->exact (max 1 (round (/ (* r.decode-ms 1000.0) r.decode-step))))
                      0))
+           (eff-chunk
+            (let-values (((admitted? plvl vsync-us) (residency-wave-guard-live-horizon-state)))
+              (wave-horizon-prefill-chunk-cap s.prefill-chunk admitted? plvl vsync-us)))
            (plan (solve-online-cut-plan
                    (%req-cut-mode req)
                    (if r.contract #t #f)
@@ -104,7 +113,7 @@
                    inflight
                    pf-us
                    dec-us
-                   s.prefill-chunk)))
+                   eff-chunk)))
       (using (p plan :- online-exec-plan)
         (atomic-fxbox-fetch-add! %solver-solves 1 (memory-order relaxed))
         (if (eq? p.cut-policy 'keep)
@@ -125,72 +134,93 @@
   => :boolean
   (using ((s st :- server-state)
           (r req :- gen-req))
-    (let* ((kept (reverse r.ckpt-gen-ids))
-           (kept-len (length kept))
-           (tpb (fxmax 1 s.tokens-per-block))
-           (need-blks (fx+ (fxquotient (fx+ r.plen kept-len (fx- tpb 1)) tpb) 2)))
-      (let* ((total-len (fx+ r.plen kept-len)))
-        ;; RT-45: Fail closed before allocating replay sequence if prefix exceeds `max-seq-len`.
-        (if (fx> total-len s.max-seq-len)
-          (begin
-            (set! r.seq #f)
-            #f)
-          (begin
-            ;; Phase M1 unified memory hierarchy: offload cold HBM caches to Host DRAM
-            ;; at this GPU-quiescent rollback boundary before allocating replay slabs.
-            (offload-cold-kv-for-headroom! s need-blks)
-            (let ((new-seq (emmu-seq-create s.arena s.max-seq-len)))
-              (if (not new-seq)
-                (begin
-                  (set! r.seq #f)
-                  #f)
-                (let ((replay-end (if (fx= r.ckpt-step 0)
-                                    0
-                                    (fxmax 0 (fx- total-len 1)))))
-                  (atomic-fxbox-fetch-add! %solver-replay-rebuilds 1 (memory-order relaxed))
-                  (if (fx<= replay-end 0)
+    (let-values (((admitted? plvl vsync-us) (residency-wave-guard-live-horizon-state)))
+      ;; RT-153: Fail closed before allocating replay KV slabs or submitting GPU
+      ;; recompute waves when ResidencyWaveGuard or MemoryGovernor denies GPU!
+      (if (not (dispatch-residency-replay-admissible?
+                 admitted? plvl (memory-governor-admit-allowed?)))
+        (begin
+          (atomic-fxbox-fetch-add! %solver-replay-denials 1 (memory-order relaxed))
+          (.call (default-dispatch-residency-governor) record-replay-deny!)
+          (set! r.seq #f)
+          #f)
+        (let* ((kept (reverse r.ckpt-gen-ids))
+               (kept-len (length kept))
+               (tpb (fxmax 1 s.tokens-per-block))
+               (need-blks (fx+ (fxquotient (fx+ r.plen kept-len (fx- tpb 1)) tpb) 2)))
+          (let* ((total-len (fx+ r.plen kept-len)))
+            ;; RT-45: Fail closed before allocating replay sequence if prefix exceeds `max-seq-len`.
+            (if (fx> total-len s.max-seq-len)
+              (begin
+                (set! r.seq #f)
+                #f)
+              (begin
+                ;; Phase M1 unified memory hierarchy: offload cold HBM caches to Host DRAM
+                ;; at this GPU-quiescent rollback boundary before allocating replay slabs.
+                (offload-cold-kv-for-headroom! s need-blks)
+                (let ((new-seq (emmu-seq-create s.arena s.max-seq-len)))
+                  (if (not new-seq)
                     (begin
-                      (set! r.seq new-seq)
-                      (set! r.recompute-toks (fx+ r.recompute-toks (fxmax 0 (fx- r.plen 1))))
-                      #t)
-                    (let ((full (make-vector total-len 0)))
-                      (let copy-p ((i 0 :- :fixnum))
-                        (when (fx< i r.plen)
-                          (vector-set! full i (vector-ref r.pvec i))
-                          (copy-p (fx+ i 1))))
-                      (let copy-k ((i r.plen :- :fixnum) (xs kept :- :list))
-                        (when (pair? xs)
-                          (vector-set! full i (car xs))
-                          (copy-k (fx+ i 1) (cdr xs))))
-                      (let ((chunk (fxmax 1 s.prefill-chunk)))
-                        (let step-lp ((pos 0 :- :fixnum))
-                          => :boolean
-                          (if (fx>= pos replay-end)
-                            (begin
-                              (set! r.seq new-seq)
-                              (set! r.recompute-toks (fx+ r.recompute-toks replay-end))
-                              #t)
-                            (let ((take (fxmin chunk (fx- replay-end pos))))
-                              (c-kont-batch-reset s.bctx-pf)
-                              (let push-lp ((j 0 :- :fixnum))
-                                (when (fx< j take)
-                                  (c-kont-batch-push-unmasked
-                                    s.bctx-pf new-seq (fx+ pos j) (vector-ref full (fx+ pos j)))
-                                  (push-lp (fx+ j 1))))
-                              ;; Strict 0-ULP batch-invariant GEMM (`det_gemm = 1`, `compute_logits = 0`).
-                              (let ((ticket (c-kont-engine-batch-submit-async s.engine s.bctx-pf s.deterministic-gemm 0)))
-                                (if (not ticket)
-                                  (begin
-                                    (emmu-seq-release-all! new-seq)
-                                    (set! r.seq #f)
-                                    #f)
-                                  (let ((ran (await-engine-ticket-coop! s ticket s.bctx-pf)))
-                                    (if (fx= ran take)
-                                      (step-lp (fx+ pos take))
-                                      (begin
-                                        (emmu-seq-release-all! new-seq)
-                                        (set! r.seq #f)
-                                        #f))))))))))))))))))))
+                      (set! r.seq #f)
+                      #f)
+                    (let ((replay-end (if (fx= r.ckpt-step 0)
+                                        0
+                                        (fxmax 0 (fx- total-len 1)))))
+                      (atomic-fxbox-fetch-add! %solver-replay-rebuilds 1 (memory-order relaxed))
+                      (if (fx<= replay-end 0)
+                        (begin
+                          (set! r.seq new-seq)
+                          (set! r.recompute-toks (fx+ r.recompute-toks (fxmax 0 (fx- r.plen 1))))
+                          #t)
+                        (let ((full (make-vector total-len 0)))
+                          (let copy-p ((i 0 :- :fixnum))
+                            (when (fx< i r.plen)
+                              (vector-set! full i (vector-ref r.pvec i))
+                              (copy-p (fx+ i 1))))
+                          (let copy-k ((i r.plen :- :fixnum) (xs kept :- :list))
+                            (when (pair? xs)
+                              (vector-set! full i (car xs))
+                              (copy-k (fx+ i 1) (cdr xs))))
+                          (let ((chunk (fxmax 1 (wave-horizon-prefill-chunk-cap
+                                                  s.prefill-chunk admitted? plvl vsync-us))))
+                            (let step-lp ((pos 0 :- :fixnum))
+                              => :boolean
+                              (if (fx>= pos replay-end)
+                                (begin
+                                  (set! r.seq new-seq)
+                                  (set! r.recompute-toks (fx+ r.recompute-toks replay-end))
+                                  #t)
+                                ;; Re-verify GPU admission at each replay chunk boundary!
+                                (let-values (((adm2 pl2 _vs2) (residency-wave-guard-live-horizon-state)))
+                                  (if (not (dispatch-residency-replay-admissible?
+                                             adm2 pl2 (memory-governor-admit-allowed?)))
+                                    (begin
+                                      (atomic-fxbox-fetch-add! %solver-replay-denials 1 (memory-order relaxed))
+                                      (.call (default-dispatch-residency-governor) record-replay-deny!)
+                                      (emmu-seq-release-all! new-seq)
+                                      (set! r.seq #f)
+                                      #f)
+                                    (let ((take (fxmin chunk (fx- replay-end pos))))
+                                      (c-kont-batch-reset s.bctx-pf)
+                                      (let push-lp ((j 0 :- :fixnum))
+                                        (when (fx< j take)
+                                          (c-kont-batch-push-unmasked
+                                            s.bctx-pf new-seq (fx+ pos j) (vector-ref full (fx+ pos j)))
+                                          (push-lp (fx+ j 1))))
+                                      ;; Strict 0-ULP batch-invariant GEMM (`det_gemm = 1`, `compute_logits = 0`).
+                                      (let ((ticket (c-kont-engine-batch-submit-async s.engine s.bctx-pf s.deterministic-gemm 0)))
+                                        (if (not ticket)
+                                          (begin
+                                            (emmu-seq-release-all! new-seq)
+                                            (set! r.seq #f)
+                                            #f)
+                                          (let ((ran (await-engine-ticket-coop! s ticket s.bctx-pf)))
+                                            (if (fx= ran take)
+                                              (step-lp (fx+ pos take))
+                                              (begin
+                                                (emmu-seq-release-all! new-seq)
+                                                (set! r.seq #f)
+                                                #f))))))))))))))))))))))))
 
 (def (online-solver-health-plan)
   (let ((p (atomic-box-ref %last-exec-plan-box (memory-order acquire))))
@@ -204,5 +234,6 @@
           ("replay_decisions" (atomic-fxbox-ref %solver-replay-cnt (memory-order acquire)))
           ("wait_orphan_decisions" (atomic-fxbox-ref %solver-wait-cnt (memory-order acquire)))
           ("replay_rebuilds" (atomic-fxbox-ref %solver-replay-rebuilds (memory-order acquire)))
+          ("replay_pressure_denials" (atomic-fxbox-ref %solver-replay-denials (memory-order acquire)))
           ("estimated_saved_us_total" (atomic-fxbox-ref %solver-saved-us (memory-order acquire)))
           ("active_plan" (if p (online-exec-plan->hash p) #f)))))
