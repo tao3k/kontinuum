@@ -14,6 +14,7 @@
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/residency/vm-residency-governor
         :tao3k/kontinuum/runtime/emmu-kv/radix-prefix-cache
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/epistemic-plane/plan-repair
@@ -27,6 +28,7 @@
 
 (export spec-disk-prefix-admissible?
         spec-disk-overhydrate-rejects
+        spec-prefix-pressure-suppressions
         sweep-expired-sessions!
         admit-req!
         extract-stratum-prefix-entries
@@ -34,6 +36,10 @@
 
 (def %ascent-enqueue-seq (make-atomic-fxbox 0))
 (def *disk-overhydrate-rejects* (make-atomic-fxbox 0))
+(def *admit-pressure-suppressions* (make-atomic-fxbox 0))
+
+(def (spec-prefix-pressure-suppressions) => :fixnum
+  (:- (atomic-fxbox-ref *admit-pressure-suppressions* (memory-order acquire)) :fixnum))
 
 ;; Strict-prefix disk hydration guard (`REQ-SPVL-4`):
 ;; Disk blocks are admissible strictly iff they advance past `start-pos` AND
@@ -155,14 +161,22 @@
                                                s.model (:- (cdr e) :fixnum) s.tokens-per-block))))
                           (lp (cdr xs) (fxmax cur tl)))
                         (lp (cdr xs) cur)))))))
-             (probe-disk?
+             (hydrate-ok?
+              (:- (let-values (((ag? ma? lvl) (vm-residency-live-state)))
+                    (vm-residency-prefix-hydration-admissible? ag? ma? lvl))
+                  :boolean))
+             (want-disk?
               (and sharing?
                    (kv-disk-store-enabled?)
                    (fx> r.plen s.tokens-per-block)
                    (or (fx= start-pos 0)
                        (and (fx> target-spine-toks start-pos)
                             (fx>= (fx- target-spine-toks start-pos) s.tokens-per-block)))))
+             (probe-disk? (and want-disk? hydrate-ok?))
              (disk-hydrated? #f))
+        (when (and want-disk? (not hydrate-ok?))
+          (atomic-fxbox-fetch-add! *admit-pressure-suppressions* 1 (memory-order relaxed))
+          (vm-residency-governor-record-prefix-suppression!))
         (if (not probe-disk?)
           (kv-disk-discard-prefetched-prefix! r.id)
           (let-values (((pseq pblks pms pkind) (kv-disk-take-prefetched-prefix! r.id)))

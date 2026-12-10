@@ -40,6 +40,7 @@
 (import :std/control
         :std/sync/atomic
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/residency/vm-residency-governor
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
         :tao3k/kontinuum/server/continuation-plane/effect-syntax)
@@ -60,9 +61,15 @@
         with-unified-checkpoint-prompt
         abort-unified-checkpoint-prompt
         checkpoint->telemetry-alist
+        checkpoint-pressure-demotions-count
         make-portable-checkpoint-descriptor
         portable-checkpoint->demand-descriptor
         portable-checkpoint-validate)
+
+(def *ckpt-pressure-demotions* (make-atomic-fxbox 0))
+
+(def (checkpoint-pressure-demotions-count) => :fixnum
+  (:- (atomic-fxbox-ref *ckpt-pressure-demotions* (memory-order acquire)) :fixnum))
 
 (def (valid-state-kind? (sk : :symbol))
   => :boolean
@@ -114,6 +121,7 @@
    (gpu-fence-pending?     :- :boolean)
    ;; Lifecycle & instrumentation:
    (capture-us             :  :flonum)
+   (released-flag          :  AtomicFxBox)
    (released?              :- :boolean))
   final: #t)
 
@@ -210,11 +218,19 @@
            branch-id external-receipt-count))
   (when (and (eq? cut-policy 'keep) (not source-seq))
     (error "Unified checkpoint 'keep policy requires live source-seq" branch-id))
-  (let* ((t0 (now-s))
-         (forked (if (eq? cut-policy 'keep)
+  ;; RT-171: Under high pressure (`lvl >= 2`) or breaker OPEN, demote `'keep`
+  ;; HBM pinning automatically to zero-pin `'replay` so no new KV/SSM blocks pin.
+  (let* ((eff-policy (:- (let-values (((ag? ma? lvl) (vm-residency-live-state)))
+                           (vm-residency-checkpoint-policy cut-policy ag? ma? lvl))
+                         :symbol))
+         (_ (when (and (eq? cut-policy 'keep) (eq? eff-policy 'replay))
+              (atomic-fxbox-fetch-add! *ckpt-pressure-demotions* 1 (memory-order relaxed))
+              (vm-residency-governor-record-ckpt-demotion!)))
+         (t0 (now-s))
+         (forked (if (eq? eff-policy 'keep)
                    (emmu-seq-fork source-seq)
                    #f)))
-    (when (and (eq? cut-policy 'keep) (not forked))
+    (when (and (eq? eff-policy 'keep) (not forked))
       (error "Unified checkpoint COW prefix fork failed" branch-id))
     (let* ((n-blocks (if forked (emmu-seq-block-count forked) 0))
            (cap-us (* (- (now-s) t0) 1000000.0))
@@ -222,13 +238,13 @@
       (make-unified-checkpoint
         branch-id incarnation generation prompt-tag-name tag
         (make-atomic-fxbox 0) (make-atomic-fxbox 0)
-        forked state-kind cut-policy materialized-kv-pos pending-input-tok
+        forked state-kind eff-policy materialized-kv-pos pending-input-tok
         n-blocks prefix-ids prefix-text
         dfa-state
         sampler-seed sampler-step sampling-mode custody-mode
         fact-revision producer-digest kv-scope-key
         committed-output-pos external-receipt-count gpu-fence-pending?
-        cap-us #f))))
+        cap-us (make-atomic-fxbox 0) #f))))
 
 ;; Pre-flight state-aware coherence check before restoring from `ckpt`.
 ;; Returns `(values ok? reason)`.
@@ -259,6 +275,11 @@
      ((and (not (fx= cur-fact-rev c.fact-revision))
            (fx<= next-gen c.generation))
       (values #f 'fact-change-requires-fresh-generation))
+     ;; RT-171: `'replay` stays 0-HBM safe; `'keep` COW fork blocked under breaker OPEN.
+     ((not (:- (let-values (((ag? ma? lvl) (vm-residency-live-state)))
+                 (vm-residency-checkpoint-restore-admissible? c.cut-policy ag? ma? lvl))
+               :boolean))
+      (values #f 'residency-breaker-open))
      (else
       (values #t 'ok)))))
 
@@ -342,21 +363,25 @@
      (else
       (make-checkpoint-commit-verdict #t 'ok #t #t cand-pos)))))
 
-;; Idempotent `O(prefix_blocks)` metadata release of retained checkpoint KV handles.
+;; Idempotent atomic exact-once `O(prefix_blocks)` metadata release of retained checkpoint KV handles.
+;; RT-171: SRFI-230 CAS on `c.released-flag` closes concurrent double-release UAF race.
 ;; Returns `(values released-blocks release-us)`.
 (def (release-unified-checkpoint! (ckpt : unified-checkpoint))
   (using (c ckpt :- unified-checkpoint)
-    (if (or c.released? (not c.kv-seq))
-      (begin
-        (set! c.released? #t)
-        (values 0 0.0))
-      (let* ((t0 (now-s))
-             (kv-handle c.kv-seq)
-             (n (emmu-seq-release-all! kv-handle))
-             (rel-us (* (- (now-s) t0) 1000000.0)))
-        (set! c.kv-seq #f)
-        (set! c.released? #t)
-        (values n rel-us)))))
+    (let ((first? (fx= (atomic-fxbox-compare-and-swap!
+                         c.released-flag 0 1 (memory-order acquire-release))
+                       0)))
+      (if (not first?)
+        (values 0 0.0)
+        (let ((kv-handle c.kv-seq))
+          (set! c.kv-seq #f)
+          (set! c.released? #t)
+          (if (not kv-handle)
+            (values 0 0.0)
+            (let* ((t0 (now-s))
+                   (n (emmu-seq-release-all! kv-handle))
+                   (rel-us (* (- (now-s) t0) 1000000.0)))
+              (values n rel-us))))))))
 
 (def (with-unified-checkpoint-prompt (_ckpt : unified-checkpoint)
                                      (thunk : :procedure)

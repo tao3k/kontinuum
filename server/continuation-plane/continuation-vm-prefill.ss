@@ -16,6 +16,7 @@
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/sync/atomic
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :tao3k/kontinuum/runtime/residency/vm-residency-governor
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/kv-tiering-plane/kv-scope
         :tao3k/kontinuum/server/scheduler-plane/serve-types
@@ -37,12 +38,13 @@
 (def %vm-spine-cached-tokens     (make-atomic-fxbox 0))
 (def %vm-coalesced-fb-waves      (make-atomic-fxbox 0))
 (def %vm-coalesced-fb-tokens     (make-atomic-fxbox 0))
+(def %vm-prefill-pressure-denials (make-atomic-fxbox 0))
 
 (def (reset-continuation-vm-prefill-metrics!)
   => :void
   (for-each (lambda (b) (atomic-fxbox-set! b 0 (memory-order release)))
     (list %vm-spine-hits %vm-disk-hydrations %vm-spine-cached-tokens
-          %vm-coalesced-fb-waves %vm-coalesced-fb-tokens))
+          %vm-coalesced-fb-waves %vm-coalesced-fb-tokens %vm-prefill-pressure-denials))
   (void))
 
 (def (continuation-vm-prefill-metrics)
@@ -50,7 +52,8 @@
         ("disk_hydrations" (atomic-fxbox-ref %vm-disk-hydrations (memory-order acquire)))
         ("spine_cached_tokens_total" (atomic-fxbox-ref %vm-spine-cached-tokens (memory-order acquire)))
         ("coalesced_feedback_waves" (atomic-fxbox-ref %vm-coalesced-fb-waves (memory-order acquire)))
-        ("coalesced_feedback_tokens" (atomic-fxbox-ref %vm-coalesced-fb-tokens (memory-order acquire)))))
+        ("coalesced_feedback_tokens" (atomic-fxbox-ref %vm-coalesced-fb-tokens (memory-order acquire)))
+        ("pressure_denials" (atomic-fxbox-ref %vm-prefill-pressure-denials (memory-order acquire)))))
 
 (def (vm-exec-wave! (s : server-state) (compute-logits : :fixnum))
   => :fixnum
@@ -66,26 +69,36 @@
                         (pvec : :vector) (start-pos : :fixnum) (end-pos : :fixnum)
                         (direct? : :boolean := #t))
   => :boolean
-  (let ((chunk (fxmax 1 (fxmin 64 s.prefill-chunk))))
-    (let lp ((pos start-pos :- :fixnum))
-      => :boolean
-      (cond
-       ((fx>= pos end-pos) #t)
-       ((and (not direct?) (server-shutting-down?)) #f)
-       (else
-        (let* ((hi (fxmin end-pos (fx+ pos chunk)))
-               (rc (:- (vm-run-quantum! s direct?
-                         (lambda ()
-                           (c-kont-batch-reset s.bctx)
-                           (let push ((i pos :- :fixnum))
-                             (when (fx< i hi)
-                               (c-kont-batch-push-unmasked s.bctx seq i (vector-ref pvec i))
-                               (push (fx+ i 1))))
-                           (vm-exec-wave! s 0)))
-                       :fixnum)))
-          (if (fx> rc 0)
-            (lp hi)
-            #f)))))))
+  (let lp ((pos start-pos :- :fixnum))
+    => :boolean
+    (cond
+     ((fx>= pos end-pos) #t)
+     ((and (not direct?) (server-shutting-down?)) #f)
+     (else
+      ;; RT-167: Per-chunk live residency firewall & antitone chunk contraction.
+      (let ((chunk
+             (:- (let-values (((ag? ma? lvl) (vm-residency-live-state)))
+                   (vm-residency-prefill-chunk-cap
+                     (fxmax 1 (fxmin 64 s.prefill-chunk)) ag? ma? lvl))
+                 :fixnum)))
+        (if (fx<= chunk 0)
+          (begin
+            (atomic-fxbox-fetch-add! %vm-prefill-pressure-denials 1 (memory-order relaxed))
+            (vm-residency-governor-record-prefill-denial!)
+            #f)
+          (let* ((hi (fxmin end-pos (fx+ pos chunk)))
+                 (rc (:- (vm-run-quantum! s direct?
+                           (lambda ()
+                             (c-kont-batch-reset s.bctx)
+                             (let push ((i pos :- :fixnum))
+                               (when (fx< i hi)
+                                 (c-kont-batch-push-unmasked s.bctx seq i (vector-ref pvec i))
+                                 (push (fx+ i 1))))
+                             (vm-exec-wave! s 0)))
+                         :fixnum)))
+            (if (fx> rc 0)
+              (lp hi)
+              #f))))))))
 
 (def (%vector-prefix-copy (v : :vector) (n : :fixnum))
   => :vector
@@ -102,9 +115,12 @@
                          (producer-key : :string) (scope : kv-scope)
                          (ttl-ms : :fixnum) (now : :integer))
   => :fixnum
-  (if (or (<= phash 0) (fx<= tok-len 0))
-    0
-    (let* ((decoupled-ssm? (fx= (c-kont-model-ssm-decoupled s.model) 1))
+  (let ((pin-ok? (:- (let-values (((ag? ma? lvl) (vm-residency-live-state)))
+                       (vm-residency-spine-pin-admissible? ag? ma? lvl))
+                     :boolean)))
+    (if (or (not pin-ok?) (<= phash 0) (fx<= tok-len 0) (fx<= ttl-ms 0))
+      0
+      (let* ((decoupled-ssm? (fx= (c-kont-model-ssm-decoupled s.model) 1))
            (raw-pub (prefix-stratum-publish-tokens s.model tok-len s.tokens-per-block))
            (pub-toks (if decoupled-ssm?
                        (if (and (fx> raw-pub 0) (fx= cur-pos raw-pub)) raw-pub 0)
@@ -151,7 +167,7 @@
                                  blks
                                  phash
                                  scope))
-                    blks)))))))))))
+                    blks))))))))))))
 
 (def (%vm-lookup-hbm-spine (s : server-state) (pvec : :vector) (plen : :fixnum)
                            (spine-hash : :integer) (prefix-entries : :list)
@@ -234,7 +250,9 @@
                    0))
          (p-entries (extract-stratum-prefix-entries s.tok prompt-str c4-receipt))
          (has-c4? (or (and (> s-hash 0) (fx> s-tlen 0)) (pair? p-entries)))
-         (ttl-ms 600000)
+         (ttl-ms (:- (let-values (((ag? ma? lvl) (vm-residency-live-state)))
+                       (vm-residency-spine-ttl-ms +vrg-spine-ttl-normal-ms+ ag? ma? lvl))
+                     :fixnum))
          (end-pos (fx- plen 1))
          (decoupled-ssm? (fx= (c-kont-model-ssm-decoupled s.model) 1))
          (strata (if has-c4? (%vm-sorted-strata s s-hash s-tlen p-entries end-pos) '()))
@@ -433,37 +451,50 @@
                   => :fixnum
                   (if (null? xs) mx
                     (lp (cdr xs) (fxmax mx (:- (vector-ref (car xs) 3) :fixnum))))))
-         (bcap (fxmax 1 s.max-batch))
+         (bcap (:- (let-values (((ag? ma? lvl) (vm-residency-live-state)))
+                     (vm-residency-coalesced-batch-cap (fxmax 1 s.max-batch) ag? ma? lvl))
+                   :fixnum))
          (waves 0)
          (toks 0)
-         (ok? #t))
+         (ok? (fx> bcap 0)))
+    (unless ok?
+      (atomic-fxbox-fetch-add! %vm-prefill-pressure-denials 1 (memory-order relaxed))
+      (vm-residency-governor-record-prefill-denial!))
     (let col-lp ((j 0 :- :fixnum))
       (when (and ok? (fx< j max-n) (or direct? (not (server-shutting-down?))))
-        (let ((col-items
-               (filter (lambda (it) (fx< j (:- (vector-ref it 3) :fixnum))) items)))
-          (let sub-lp ((rem col-items :- :list))
-            (when (and ok? (pair? rem))
-              (let ((res
-                     (:- (vm-run-quantum! s direct?
-                           (lambda ()
-                             (c-kont-batch-reset s.bctx)
-                             (let fill ((xs rem :- :list) (cnt 0 :- :fixnum))
-                               (if (or (null? xs) (fx>= cnt bcap))
-                                 (let ((rc (vm-exec-wave! s 0)))
-                                   (vector (fx= rc cnt) cnt xs))
-                                 (let* ((it (car xs))
-                                        (seq (vector-ref it 0))
-                                        (bp (:- (vector-ref it 1) :fixnum))
-                                        (dv (:- (vector-ref it 2) :vector)))
-                                   (c-kont-batch-push-unmasked s.bctx seq (fx+ bp j) (vector-ref dv j))
-                                   (fill (cdr xs) (fx+ cnt 1)))))))
-                         :vector)))
-                (if (vector-ref res 0)
-                  (begin
-                    (set! waves (fx+ waves 1))
-                    (set! toks (fx+ toks (:- (vector-ref res 1) :fixnum)))
-                    (sub-lp (:- (vector-ref res 2) :list)))
-                  (set! ok? #f))))))
+        (let ((col-cap (:- (let-values (((ag? ma? lvl) (vm-residency-live-state)))
+                             (vm-residency-coalesced-batch-cap (fxmax 1 s.max-batch) ag? ma? lvl))
+                           :fixnum)))
+          (if (fx<= col-cap 0)
+            (begin
+              (atomic-fxbox-fetch-add! %vm-prefill-pressure-denials 1 (memory-order relaxed))
+              (vm-residency-governor-record-prefill-denial!)
+              (set! ok? #f))
+            (let ((col-items
+                   (filter (lambda (it) (fx< j (:- (vector-ref it 3) :fixnum))) items)))
+              (let sub-lp ((rem col-items :- :list))
+                (when (and ok? (pair? rem))
+                  (let ((res
+                         (:- (vm-run-quantum! s direct?
+                               (lambda ()
+                                 (c-kont-batch-reset s.bctx)
+                                 (let fill ((xs rem :- :list) (cnt 0 :- :fixnum))
+                                   (if (or (null? xs) (fx>= cnt col-cap))
+                                     (let ((rc (vm-exec-wave! s 0)))
+                                       (vector (fx= rc cnt) cnt xs))
+                                     (let* ((it (car xs))
+                                            (seq (vector-ref it 0))
+                                            (bp (:- (vector-ref it 1) :fixnum))
+                                            (dv (:- (vector-ref it 2) :vector)))
+                                       (c-kont-batch-push-unmasked s.bctx seq (fx+ bp j) (vector-ref dv j))
+                                       (fill (cdr xs) (fx+ cnt 1)))))))
+                             :vector)))
+                    (if (vector-ref res 0)
+                      (begin
+                        (set! waves (fx+ waves 1))
+                        (set! toks (fx+ toks (:- (vector-ref res 1) :fixnum)))
+                        (sub-lp (:- (vector-ref res 2) :list)))
+                      (set! ok? #f))))))))
         (col-lp (fx+ j 1))))
     (when (fx> waves 0)
       (atomic-fxbox-fetch-add! %vm-coalesced-fb-waves waves (memory-order relaxed))

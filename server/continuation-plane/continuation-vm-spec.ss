@@ -26,6 +26,7 @@
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/sync/atomic
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
+        :tao3k/kontinuum/runtime/residency/vm-residency-governor
         :std/net/http/server
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/compiler/program-ir/core
@@ -80,13 +81,14 @@
 (def %vm-spec-lineage-pubs   (make-atomic-fxbox 0))
 (def %vm-uncertainty-forks   (make-atomic-fxbox 0))
 (def %vm-trunk-toks-saved    (make-atomic-fxbox 0))
+(def %vm-spec-pressure-denials (make-atomic-fxbox 0))
 
 (def (reset-continuation-vm-spec-metrics!)
   => :void
   (for-each (lambda (b) (atomic-fxbox-set! b 0 (memory-order release)))
     (list %vm-coop-quanta %vm-interleaved-quanta %vm-verifier-overlaps
           %vm-spec-waves %vm-spec-drafted %vm-spec-accepted %vm-spec-lineage-pubs
-          %vm-uncertainty-forks %vm-trunk-toks-saved))
+          %vm-uncertainty-forks %vm-trunk-toks-saved %vm-spec-pressure-denials))
   (void))
 
 (def (continuation-vm-spec-metrics)
@@ -100,7 +102,8 @@
           ("spec_accepted_tokens" acc)
           ("spec_lineage_publishes" (atomic-fxbox-ref %vm-spec-lineage-pubs (memory-order acquire)))
           ("uncertainty_forks" (atomic-fxbox-ref %vm-uncertainty-forks (memory-order acquire)))
-          ("trunk_tokens_saved" (atomic-fxbox-ref %vm-trunk-toks-saved (memory-order acquire))))))
+          ("trunk_tokens_saved" (atomic-fxbox-ref %vm-trunk-toks-saved (memory-order acquire)))
+          ("pressure_denials" (atomic-fxbox-ref %vm-spec-pressure-denials (memory-order acquire))))))
 
 (def (vm-record-spec-stats! (waves : :fixnum) (drafted : :fixnum) (accepted : :fixnum))
   => :void
@@ -339,10 +342,15 @@
            (ssm-sb (if (fx= (c-kont-model-ssm-decoupled s.model) 1)
                      (c-kont-model-ssm-pool-slot-bytes s.model)
                      0))
-           (batch-cap
+           (base-cap
             (if (fx>= ssm-sb 1048576)
               (fxmin raw-cap (active-ssm-ring-max-rows ssm-sb))
               raw-cap))
+           ;; RT-168: Live residency sub-wave firewall & antitone batch contraction.
+           (batch-cap
+            (:- (let-values (((ag? ma? lvl) (vm-residency-live-state)))
+                  (vm-residency-spec-subwave-cap base-cap ag? ma? lvl))
+                :fixnum))
            (tot-slots (fx* n out-stride))
            (out-toks (make-s32vector (fxmax 1 tot-slots) -1))
            (out-cnts (make-u32vector (fxmax 1 n) 0))
@@ -353,7 +361,10 @@
            (out-top-ids (make-s32vector (fxmax 1 (fx* tot-slots 20)) 0))
            (out-top-lps (make-f64vector (fxmax 1 (fx* tot-slots 20)) 0.0))
            (waves-run 0)
-           (all-ok? #t))
+           (all-ok? (fx> batch-cap 0)))
+      (unless all-ok?
+        (atomic-fxbox-fetch-add! %vm-spec-pressure-denials 1 (memory-order relaxed))
+        (vm-residency-governor-record-spec-denial!))
       (let chunk-lp ((lo 0 :- :fixnum))
         (when (and all-ok? (fx< lo n))
           ;; Pack maximal prefix `[lo .. hi)` whose total rows `sum(1 + dlen) <= batch-cap`.
@@ -439,28 +450,32 @@
                                 (tids : :s32vector) (tlps : :f64vector) (tcnt : :fixnum)
                                 (base-off : :fixnum := 0))
   => :list
-  (:- (with-certified-effects
-        ((vm-uncertainty-fork (req _k)
-           (let* ((k    (:- (vector-ref req 0) :fixnum))
-                  (ptok (:- (vector-ref req 1) :fixnum))
-                  (plp  (:- (vector-ref req 2) :flonum))
-                  (tv   (:- (vector-ref req 3) :s32vector))
-                  (lv   (:- (vector-ref req 4) :f64vector))
-                  (cnt  (:- (vector-ref req 5) :fixnum))
-                  (boff (:- (vector-ref req 6) :fixnum))
-                  (init (if (fx>= ptok 0) (list (cons ptok plp)) '())))
-             (let lp ((i 0 :- :fixnum) (acc init :- :list))
-               => :list
-               (if (or (fx>= i cnt) (fx>= (length acc) k))
-                 (reverse acc)
-                 (let ((tid (s32vector-ref tv (fx+ boff i)))
-                       (tlp (f64vector-ref lv (fx+ boff i))))
-                   (if (or (fx< tid 0) (assv tid acc))
-                     (lp (fx+ i 1) acc)
-                     (lp (fx+ i 1) (cons (cons tid tlp) acc)))))))))
-        (perform! 'vm-uncertainty-fork
-          (vector target-k primary-tok primary-lp tids tlps tcnt base-off)))
-      :list))
+  ;; RT-168: Clamp counterfactual top-K fork width under live residency pressure.
+  (let ((eff-k (:- (let-values (((ag? ma? lvl) (vm-residency-live-state)))
+                     (vm-residency-counterfactual-fork-cap target-k ag? ma? lvl))
+                   :fixnum)))
+    (:- (with-certified-effects
+          ((vm-uncertainty-fork (req _k)
+             (let* ((k    (:- (vector-ref req 0) :fixnum))
+                    (ptok (:- (vector-ref req 1) :fixnum))
+                    (plp  (:- (vector-ref req 2) :flonum))
+                    (tv   (:- (vector-ref req 3) :s32vector))
+                    (lv   (:- (vector-ref req 4) :f64vector))
+                    (cnt  (:- (vector-ref req 5) :fixnum))
+                    (boff (:- (vector-ref req 6) :fixnum))
+                    (init (if (fx>= ptok 0) (list (cons ptok plp)) '())))
+               (let lp ((i 0 :- :fixnum) (acc init :- :list))
+                 => :list
+                 (if (or (fx>= i cnt) (fx>= (length acc) k))
+                   (reverse acc)
+                   (let ((tid (s32vector-ref tv (fx+ boff i)))
+                         (tlp (f64vector-ref lv (fx+ boff i))))
+                     (if (or (fx< tid 0) (assv tid acc))
+                       (lp (fx+ i 1) acc)
+                       (lp (fx+ i 1) (cons (cons tid tlp) acc)))))))))
+          (perform! 'vm-uncertainty-fork
+            (vector eff-k primary-tok primary-lp tids tlps tcnt base-off)))
+        :list)))
 
 ;; End-to-end 0-ULP speculative wave driver over plain per-branch info vectors:
 ;; each element of `rows-vec` is `#(seq pos in-tok ban-bs dfa-state rev-ids seed step turn-step hist)`.
@@ -475,24 +490,36 @@
   (using (sp spec :- program-spec)
     (let* ((rlen (vector-length rows-vec))
            (max-toks (program-budget-max-tokens sp.budget))
-           (out-stride (fx+ sp.speculative-w 1))
-           (rem-bud (fxmax 0 (fx- max-toks total-toks-used)))
-           (bud-w (fxmax 0 (fx- (fxquotient rem-bud (fxmax 1 rlen)) 1)))
-           (need-dense? (or sp.return-logprobs? sp.verify-0ulp?
-                            (> sp.temperature 0.0) (> sp.margin-threshold 0.0)))
-           (want-lp? (or sp.return-logprobs? (> sp.margin-threshold 0.0)))
-           (top-n (if want-lp? 2 0))
-           (draft-buf (make-s32vector (fxmax 1 (fx* rlen sp.speculative-w)) 0))
-           (tmp-db (make-s32vector (fxmax 1 sp.speculative-w) 0))
-           (descs (make-vector rlen #f)))
-      (let fill ((i 0 :- :fixnum))
-        (when (fx< i rlen)
-          (let* ((rv (:- (vector-ref rows-vec i) :vector))
-                 (tstep (:- (vector-ref rv 8) :fixnum))
-                 (hist (:- (vector-ref rv 9) :vector))
-                 (cap-w (fxmin sp.speculative-w (fxmin (fxmax 0 (fx- step-cap tstep 1)) bud-w)))
-                 (dl (vm-propose-branch-drafts! sp.use-lineage-pool? lkey hist cap-w tmp-db))
-                 (doff (fx* i sp.speculative-w))
+           ;; RT-168: Contract speculative width under pressure; fail closed on OPEN before alloc.
+           (live-ok? (vm-residency-live-gpu-wave-admissible?))
+           (gov-w (:- (let-values (((ag? ma? lvl) (vm-residency-live-state)))
+                        (vm-residency-spec-draft-width sp.speculative-w ag? ma? lvl))
+                      :fixnum)))
+      (if (not live-ok?)
+        (begin
+          (atomic-fxbox-fetch-add! %vm-spec-pressure-denials 1 (memory-order relaxed))
+          (vm-residency-governor-record-spec-denial!)
+          (let ex ((i 0 :- :fixnum))
+            (when (fx< i rlen) (on-exhaust! i) (ex (fx+ i 1))))
+          (values 0 0 0 0))
+        (let* ((out-stride (fx+ gov-w 1))
+               (rem-bud (fxmax 0 (fx- max-toks total-toks-used)))
+               (bud-w (fxmax 0 (fx- (fxquotient rem-bud (fxmax 1 rlen)) 1)))
+               (need-dense? (or sp.return-logprobs? sp.verify-0ulp?
+                                (> sp.temperature 0.0) (> sp.margin-threshold 0.0)))
+               (want-lp? (or sp.return-logprobs? (> sp.margin-threshold 0.0)))
+               (top-n (if want-lp? 2 0))
+               (draft-buf (make-s32vector (fxmax 1 (fx* rlen gov-w)) 0))
+               (tmp-db (make-s32vector (fxmax 1 gov-w) 0))
+               (descs (make-vector rlen #f)))
+          (let fill ((i 0 :- :fixnum))
+            (when (fx< i rlen)
+              (let* ((rv (:- (vector-ref rows-vec i) :vector))
+                     (tstep (:- (vector-ref rv 8) :fixnum))
+                     (hist (:- (vector-ref rv 9) :vector))
+                     (cap-w (fxmin gov-w (fxmin (fxmax 0 (fx- step-cap tstep 1)) bud-w)))
+                     (dl (vm-propose-branch-drafts! sp.use-lineage-pool? lkey hist cap-w tmp-db))
+                     (doff (fx* i gov-w))
                  (sp-cfg (and need-dense?
                               (vm-make-spec-sampling-params
                                 sp.temperature sp.top-p (vector-ref rv 6) want-lp? top-n))))
@@ -547,7 +574,7 @@
                   (vm-publish-verified-slice! sp.use-lineage-pool? lkey hist 4))
                 (lp (fx+ i 1))))
             (vm-record-spec-stats! wrun drafted-cnt acc-drafts)
-            (values gen-cnt wrun drafted-cnt acc-drafts)))))))
+            (values gen-cnt wrun drafted-cnt acc-drafts)))))))))
 
 (def (vm-format-branch-receipt (idx : :fixnum) (seed : :integer) (status : :symbol)
                                (finish-reason : :symbol) (text : :string) (rev-ids : :list)

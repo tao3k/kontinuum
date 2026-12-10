@@ -24,6 +24,7 @@
         :std/sync/completion
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
+        :tao3k/kontinuum/runtime/residency/vm-residency-governor
         :tao3k/kontinuum/server/continuation-plane/effect-handlers)
 
 (export +spec-tree-max-nodes+ +spec-tree-max-depth+
@@ -54,6 +55,7 @@
 (def *st-cas-frontier-retries*    (make-atomic-fxbox 0))
 (def *st-direct-reply-gathers*    (make-atomic-fxbox 0))
 (def *st-direct-reply-dup-drops*  (make-atomic-fxbox 0))
+(def *st-pressure-denials*        (make-atomic-fxbox 0))
 
 ;; Hardware-adaptive default worker count (never hardcoded to a fixed core count).
 (def (spec-tree-default-worker-count) => :fixnum
@@ -203,7 +205,8 @@
         ("bonus_tokens_over_linear" (atomic-fxbox-ref *st-bonus-tokens-vs-linear* (memory-order acquire)))
         ("cas_frontier_retries" (atomic-fxbox-ref *st-cas-frontier-retries* (memory-order acquire)))
         ("direct_reply_gathers" (atomic-fxbox-ref *st-direct-reply-gathers* (memory-order acquire)))
-        ("direct_reply_dup_drops" (atomic-fxbox-ref *st-direct-reply-dup-drops* (memory-order acquire)))))
+        ("direct_reply_dup_drops" (atomic-fxbox-ref *st-direct-reply-dup-drops* (memory-order acquire)))
+        ("pressure_denials" (atomic-fxbox-ref *st-pressure-denials* (memory-order acquire)))))
 
 ;;; ── Native Gerbil-SMP `:std/actor` Parallel Sibling Branch Builders ──────
 
@@ -318,9 +321,16 @@
 ;; callbacks + `thread-send-fast!`, then finalize & emit SRFI-226 algebraic effect!
 (def (build-spec-tree-parallel! (pool : :vector) (root-tok : :fixnum)
                                 (branches : :list) (max-nodes : :fixnum := 16))
-  (let* ((f  (create-spec-tree-frontier root-tok max-nodes))
+  ;; RT-170: Clamp speculative tree frontier capacity & suppress actor fanout under pressure/OPEN.
+  (let* ((eff-max (:- (let-values (((ag? ma? lvl) (vm-residency-live-state)))
+                        (vm-residency-spec-tree-node-cap max-nodes ag? ma? lvl))
+                      :fixnum))
+         (f  (create-spec-tree-frontier root-tok eff-max))
          (nw (vector-length pool))
-         (k  (length branches)))
+         (k  (if (fx<= eff-max 1) 0 (length branches))))
+    (when (and (fx<= eff-max 1) (pair? branches))
+      (atomic-fxbox-fetch-add! *st-pressure-denials* 1 (memory-order relaxed))
+      (vm-residency-governor-record-spec-tree-denial!))
     (when (fx> k 0)
       (let* ((done-comp (make-completion 'spec-tree-gather-done))
              (ovf (if (fx> k 58)
@@ -379,7 +389,13 @@
                                  (f : spec-tree-frontier)
                                  (det : :fixnum)
                                  out-acc-s32)
-  (let* ((n (spec-tree-frontier-node-count f))
+  ;; RT-170: Fail-closed residency firewall before C11/Metal spec-tree verification.
+  (if (not (vm-residency-live-gpu-wave-admissible?))
+    (begin
+      (atomic-fxbox-fetch-add! *st-pressure-denials* 1 (memory-order relaxed))
+      (vm-residency-governor-record-spec-tree-denial!)
+      (values 0 -1 0))
+    (let* ((n (spec-tree-frontier-node-count f))
          (ts (spec-tree-frontier-tokens f))
          (ps (spec-tree-frontier-parents f))
          (tok-s32 (make-s32vector n 0))
@@ -397,4 +413,4 @@
       (when (and (fx> n-acc 0) (fx> n-acc lin-a))
         (atomic-fxbox-fetch-add! *st-bonus-tokens-vs-linear*
                                  (fx- n-acc lin-a) (memory-order relaxed)))
-      (values n-acc win-n lin-a))))
+      (values n-acc win-n lin-a)))))

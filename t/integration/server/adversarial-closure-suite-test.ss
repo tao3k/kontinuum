@@ -32,7 +32,8 @@
         ./fixtures/adversarial-closure/cases/post-bandwidth-zero-legacy
         ./fixtures/adversarial-closure/cases/wave-horizon-zero-legacy
         ./fixtures/adversarial-closure/cases/dispatch-residency-zero-legacy
-        ./fixtures/adversarial-closure/cases/slice-residency-zero-legacy)
+        ./fixtures/adversarial-closure/cases/slice-residency-zero-legacy
+        ./fixtures/adversarial-closure/cases/vm-residency-zero-legacy)
 
 (export adversarial-closure-suite-test)
 
@@ -86,7 +87,9 @@
     (cons 'dispatch-residency-zero-legacy-test
           dispatch-residency-zero-legacy-test)
     (cons 'slice-residency-zero-legacy-test
-          slice-residency-zero-legacy-test)))
+          slice-residency-zero-legacy-test)
+    (cons 'vm-residency-zero-legacy-test
+          vm-residency-zero-legacy-test)))
 
 (def (%field-ref fields key)
   (let ((entry (assq key fields)))

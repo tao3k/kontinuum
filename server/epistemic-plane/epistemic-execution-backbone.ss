@@ -34,6 +34,7 @@
         :tao3k/kontinuum/std/algorithms/epistemic-state-algebra
         :tao3k/kontinuum/std/algorithms/epistemic-fabric-governor
         :tao3k/kontinuum/runtime/emmu-kv/delc-graph-session
+        :tao3k/kontinuum/runtime/residency/vm-residency-governor
         "frontier-governance-core.ss"
         "frontier-governance.ss")
 
@@ -234,14 +235,17 @@
 ;; updating two-bit conditional superposition and certifying sub-eight-percent AST Def-Use bridges.
 (def (epistemic-backbone-observe-lattice-turn! (bb : epistemic-execution-backbone)
                                                (proj : delc-turn-projection)
-                                               (avoided-bytes : :fixnum := +EEB-DEFAULT-AVOIDED-DRAM-BYTES+))
+                                               (avoided-bytes : :fixnum := 0))
   (if (epistemic-backbone-closed? bb)
     'reject-closed
     (let* ((es       (epistemic-execution-backbone-esa bb))
            (dred-now (delc-turn-projection-dred-invalidated-now proj))
            (raw-ch   (delc-turn-projection-raw-1d-chars proj))
            (fr-ch    (delc-turn-projection-frontier-chars proj))
-           (lane     (fxand (fxmax 0 (delc-turn-projection-ascent-edb-facts proj)) 1023)))
+           (lane     (fxand (fxmax 0 (delc-turn-projection-ascent-edb-facts proj)) 1023))
+           (eff-saved (if (fx> avoided-bytes 0)
+                        avoided-bytes
+                        (vm-residency-backbone-avoided-dram-bytes raw-ch fr-ch))))
       (when (fx> dred-now 0)
         (epistemic-backbone-on-supersession! bb)
         (esa-superpose-lane! es lane +ESA-STATE-REFUTED+ #f #t 0))
@@ -252,19 +256,20 @@
                                      (fxmax 0 ab) (memory-order relaxed)))))
       (if (string? (delc-turn-projection-zero-gpu-cnl proj))
         (begin
-          (when (fx= dred-now 0)
-            (esa-superpose-lane! es lane +ESA-STATE-PROVED+ #t #f 0))
-          (atomic-fxbox-fetch-add! (epistemic-execution-backbone-zero-gpu-closures bb)
-                                   1 (memory-order relaxed))
-          (atomic-fxbox-fetch-add! (epistemic-execution-backbone-dram-bytes-saved bb)
-                                   (fxmax 0 avoided-bytes) (memory-order relaxed))
+          (when (fx= dred-now 0) (esa-superpose-lane! es lane +ESA-STATE-PROVED+ #t #f 0))
+          (atomic-fxbox-fetch-add! (epistemic-execution-backbone-zero-gpu-closures bb) 1 (memory-order relaxed))
+          (atomic-fxbox-fetch-add! (epistemic-execution-backbone-dram-bytes-saved bb) (fxmax 0 eff-saved) (memory-order relaxed))
+          (vm-residency-governor-record-zero-gpu-closure!)
           'zero-gpu-symbolic-closure)
-        (begin
-          (when (fx= dred-now 0)
-            (esa-superpose-lane! es lane +ESA-STATE-CONDITIONAL+ #t #f 0))
-          (atomic-fxbox-fetch-add! (epistemic-execution-backbone-cold-escalations bb)
-                                   1 (memory-order relaxed))
-          'cold-novelty-escalated)))))
+        (if (not (vm-residency-live-gpu-wave-admissible?))
+          (begin
+            (atomic-fxbox-fetch-add! (epistemic-execution-backbone-stale-epoch-blocks bb) 1 (memory-order relaxed))
+            (vm-residency-governor-record-backbone-block!)
+            'reject-residency-breaker-open)
+          (begin
+            (when (fx= dred-now 0) (esa-superpose-lane! es lane +ESA-STATE-CONDITIONAL+ #t #f 0))
+            (atomic-fxbox-fetch-add! (epistemic-execution-backbone-cold-escalations bb) 1 (memory-order relaxed))
+            'cold-novelty-escalated))))))
 
 ;; Two-bit conditional superposition & PosBool JTMS bounded epsilon-drift transition.
 ;; RT-31: Serialized under `bb.mu` so automatic drift repair atomically advances
@@ -438,13 +443,17 @@
        (tile-buf : :s64vector)
        (req-graph : :fixnum) (req-rewind : :fixnum)
        (req-godelian : :fixnum) (req-dred : :fixnum))
-  (if (or (epistemic-backbone-closed? bb)
-          (not (epistemic-backbone-all-ten-engines-safe? bb)))
-    (begin
-      (atomic-fxbox-fetch-add! (epistemic-execution-backbone-stale-epoch-blocks bb)
-                               1 (memory-order relaxed))
-      (values #f 'reject-closed -1 0))
-    (with-owned-mutex-wait (epistemic-execution-backbone-mu bb)
+  (cond
+    ((or (epistemic-backbone-closed? bb)
+         (not (epistemic-backbone-all-ten-engines-safe? bb)))
+     (atomic-fxbox-fetch-add! (epistemic-execution-backbone-stale-epoch-blocks bb) 1 (memory-order relaxed))
+     (values #f 'reject-closed -1 0))
+    ((not (vm-residency-live-gpu-wave-admissible?))
+     (atomic-fxbox-fetch-add! (epistemic-execution-backbone-stale-epoch-blocks bb) 1 (memory-order relaxed))
+     (vm-residency-governor-record-backbone-block!)
+     (values #f 'reject-residency-breaker-open -1 0))
+    (else
+     (with-owned-mutex-wait (epistemic-execution-backbone-mu bb)
       (let* ((fg (epistemic-execution-backbone-frontier bb))
              (lm (epistemic-execution-backbone-lowmem bb))
              (gep (frontier-graph-epoch fg))
@@ -477,7 +486,7 @@
           (begin
             (atomic-fxbox-fetch-add! (epistemic-execution-backbone-stale-epoch-blocks bb)
                                      1 (memory-order relaxed))
-            (values #f 'reject-stale-quadruple-epoch -1 0)))))))
+            (values #f 'reject-stale-quadruple-epoch -1 0))))))))
 
 ;; Live cold-novelty margin-certified depth-adaptive early exit coupled with
 ;; zero-swap ping-pong weight streaming and optional self-evolving verifier gating.
@@ -487,13 +496,17 @@
        (check-us : :fixnum) (slice-us : :fixnum)
        (layer-kib : :fixnum) (prefetch-us : :fixnum) (compute-us : :fixnum)
        (sev-state-id : :fixnum := -1))
-  (if (or (epistemic-backbone-closed? bb)
-          (not (epistemic-backbone-all-ten-engines-safe? bb)))
-    (begin
-      (atomic-fxbox-fetch-add! (epistemic-execution-backbone-stale-epoch-blocks bb)
-                               1 (memory-order relaxed))
-      (values #f 'reject-closed 0 0))
-    (let ((mc (epistemic-execution-backbone-mcde bb))
+  (cond
+    ((or (epistemic-backbone-closed? bb)
+         (not (epistemic-backbone-all-ten-engines-safe? bb)))
+     (atomic-fxbox-fetch-add! (epistemic-execution-backbone-stale-epoch-blocks bb) 1 (memory-order relaxed))
+     (values #f 'reject-closed 0 0))
+    ((not (vm-residency-live-gpu-wave-admissible?))
+     (atomic-fxbox-fetch-add! (epistemic-execution-backbone-stale-epoch-blocks bb) 1 (memory-order relaxed))
+     (vm-residency-governor-record-backbone-block!)
+     (values #f 'reject-residency-breaker-open 0 0))
+    (else
+     (let ((mc (epistemic-execution-backbone-mcde bb))
           (lm (epistemic-execution-backbone-lowmem bb))
           (fg (epistemic-execution-backbone-frontier bb)))
       (if (fx>= sev-state-id 0)
@@ -527,7 +540,7 @@
             (else
              (atomic-fxbox-fetch-add! (epistemic-execution-backbone-stale-epoch-blocks bb)
                                       1 (memory-order relaxed))
-             (values #f verdict 0 0))))))))
+             (values #f verdict 0 0)))))))))
 
 ;; Causal-epoch fenced keyless folding + bijective semantic residual transport.
 ;; RT-31a: Holds `bb.mu` across epoch verification + residual fold (zero supersession TOCTOU).
