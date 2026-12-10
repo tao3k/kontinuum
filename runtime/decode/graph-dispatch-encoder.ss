@@ -17,7 +17,11 @@
                  derive-adaptive-dispatch-policy
                  default-dispatch-residency-governor)
         "graph-dispatch-spec.ss"
-        "unified-wave-compiler.ss")
+        "unified-wave-compiler.ss"
+        (only-in "ffn-dead-neuron-pruner.ss"
+                 ffn-pruner-lookup-glu-op
+                 ffn-pruner-cache-tag
+                 ffn-pruner-emit-layer-records!))
 
 (export
   +gpu-disp-bytes+ +gpu-disp-tg+ +gpu-disp-threads+ +gpu-disp-indirect+
@@ -27,7 +31,8 @@
   DispatchPolicy. (struct-out graph-tape-encoder)
   new-graph-tape-encoder graph-tape-set-policy! graph-tape-adapt-residency!
   graph-tape-invalidate-library! graph-tape-invalidate-tapes! graph-tape-cache-stats
-  graph-tape-set-shortlist! graph-tape-clear-shortlist! graph-tape-reset-wave-cursor!
+  graph-tape-set-shortlist! graph-tape-clear-shortlist!
+  graph-tape-set-ffn-pruner! graph-tape-clear-ffn-pruner! graph-tape-reset-wave-cursor!
   graph-tape-encode-range! graph-tape-compile-or-patch-range! graph-tape-submit-range!)
 
 (def +gpu-disp-bytes+ 256)
@@ -44,7 +49,7 @@
    lib-state tape-state policy-anchor seen-lib-rev seen-tape-rev seen-policy-rev
    cache-hits cache-misses policy-invals lib-invals
    last-E last-k last-tw-buf gdn-idx ws4
-   shortlist-buf-id shortlist-len runtime-bufs-fn)
+   shortlist-buf-id shortlist-len runtime-bufs-fn ffn-pruner)
   transparent: #t
   id: tao3k/kontinuum#graph-tape-encoder)
 
@@ -65,7 +70,7 @@
       policy psnap
       lst tst p-anc
       (object-state-revision lst) (object-state-revision tst) p-rev
-      0 0 0 0 256 8 #xFFFFFFFF 0 (make-u32vector 4 0) -1 0 runtime-bufs-fn)))
+      0 0 0 0 256 8 #xFFFFFFFF 0 (make-u32vector 4 0) -1 0 runtime-bufs-fn #f)))
 
 (def (%sync-poo-caches! (enc : graph-tape-encoder))
   (let* ((lrev (object-state-revision (graph-tape-encoder-lib-state enc)))
@@ -133,6 +138,13 @@
 (def (graph-tape-clear-shortlist! (enc : graph-tape-encoder))
   (set! (graph-tape-encoder-shortlist-buf-id enc) -1)
   (set! (graph-tape-encoder-shortlist-len enc) 0))
+(def (graph-tape-set-ffn-pruner! (enc : graph-tape-encoder) pruner)
+  (set! (graph-tape-encoder-ffn-pruner enc) pruner)
+  (graph-tape-invalidate-tapes! enc))
+(def (graph-tape-clear-ffn-pruner! (enc : graph-tape-encoder))
+  (when (graph-tape-encoder-ffn-pruner enc)
+    (set! (graph-tape-encoder-ffn-pruner enc) #f)
+    (graph-tape-invalidate-tapes! enc)))
 (def (graph-tape-reset-wave-cursor! (enc : graph-tape-encoder))
   (set! (graph-tape-encoder-last-E enc) 256) (set! (graph-tape-encoder-last-k enc) 8)
   (set! (graph-tape-encoder-last-tw-buf enc) #xFFFFFFFF) (set! (graph-tape-encoder-gdn-idx enc) 0))
@@ -662,22 +674,36 @@
       (cond
         ((fx> gdn-ro-mode 0) (when has-ple-snap? (%emit-snap-rec! enc #t)))
         (save-rec? (%emit-snap-rec! enc #f))))
-    (do ((i op-start (fx+ i 1))) ((fx>= i op-end))
-      (let* ((op (%get-op enc i)) (k (u32vector-ref op 0)))
-        (cond
-          ((and save-rec? (fx= k 16) has-ple-snap?)
-           (%emit-blit-batch! enc col (%h-scratch (u32vector-ref op 1)) (%rt-vec-slot enc 6 0) B (u32vector-ref op 37))
-           (%emit-blit-batch! enc col (%h-scratch (u32vector-ref op 2)) (%rt-vec-slot enc 6 1) B (u32vector-ref op 38))
-           (%emit-blit-batch! enc col (%h-scratch (u32vector-ref op 3)) (%rt-vec-slot enc 6 2) B (u32vector-ref op 39)))
-          ((and save-rec? (fx= k 17) (fx< (graph-tape-encoder-gdn-idx enc) n-recur-gdn))
-           (let ((gi (graph-tape-encoder-gdn-idx enc)))
-             (%emit-blit-batch! enc col (%h-scratch (u32vector-ref op 1)) (%rt-vec-slot enc 4 gi) B (u32vector-ref op 37))
-             (when (fx< (fx+ i 2) nops)
-               (let ((op2 (%get-op enc (fx+ i 2))))
-                 (when (fx= (u32vector-ref op2 0) 19)
-                   (%emit-blit-batch! enc col (%h-scratch (u32vector-ref op2 2)) (%rt-vec-slot enc 5 gi) B (u32vector-ref op2 38)))))
-             (set! (graph-tape-encoder-gdn-idx enc) (fx+ gi 1)))))
-        (%encode-one-op! enc ps col op B pos0 run-lm? active-topk expert-budget gdn-ro-mode)))
+    (let ((ffn-pr (and (fx= B 1) (graph-tape-encoder-ffn-pruner enc))))
+      (let lp ((i op-start))
+        (when (fx< i op-end)
+          (let ((frec (and ffn-pr (fx< (fx+ i 1) op-end) (ffn-pruner-lookup-glu-op ffn-pr i))))
+            (if frec
+              (begin
+                (tape-patch-collector-mark-non-dyadic! col)
+                (ffn-pruner-emit-layer-records!
+                  ffn-pr frec
+                  (lambda (pso gx gy gz bx by bz bufs imms)
+                    (%emit-tg! enc pso gx gy gz bx by bz bufs imms))
+                  (lambda (pso ibuf ioff bx by bz bufs imms)
+                    (%emit-indir! enc pso ibuf ioff bx by bz bufs imms)))
+                (lp (fx+ i 2)))
+              (let* ((op (%get-op enc i)) (k (u32vector-ref op 0)))
+                (cond
+                  ((and save-rec? (fx= k 16) has-ple-snap?)
+                   (%emit-blit-batch! enc col (%h-scratch (u32vector-ref op 1)) (%rt-vec-slot enc 6 0) B (u32vector-ref op 37))
+                   (%emit-blit-batch! enc col (%h-scratch (u32vector-ref op 2)) (%rt-vec-slot enc 6 1) B (u32vector-ref op 38))
+                   (%emit-blit-batch! enc col (%h-scratch (u32vector-ref op 3)) (%rt-vec-slot enc 6 2) B (u32vector-ref op 39)))
+                  ((and save-rec? (fx= k 17) (fx< (graph-tape-encoder-gdn-idx enc) n-recur-gdn))
+                   (let ((gi (graph-tape-encoder-gdn-idx enc)))
+                     (%emit-blit-batch! enc col (%h-scratch (u32vector-ref op 1)) (%rt-vec-slot enc 4 gi) B (u32vector-ref op 37))
+                     (when (fx< (fx+ i 2) nops)
+                       (let ((op2 (%get-op enc (fx+ i 2))))
+                         (when (fx= (u32vector-ref op2 0) 19)
+                           (%emit-blit-batch! enc col (%h-scratch (u32vector-ref op2 2)) (%rt-vec-slot enc 5 gi) B (u32vector-ref op2 38)))))
+                     (set! (graph-tape-encoder-gdn-idx enc) (fx+ gi 1)))))
+                (%encode-one-op! enc ps col op B pos0 run-lm? active-topk expert-budget gdn-ro-mode)
+                (lp (fx+ i 1))))))))
     (graph-tape-encoder-tape-len enc)))
 
 ;; Compile once per dyadic batch class (`<= 7` templates across `B = 1..64`), then
@@ -703,8 +729,9 @@
                (sl-l   (graph-tape-encoder-shortlist-len enc))
                (mtmp   (%rt-slot enc 3))
                (gdn0   (if (fx= op-start 0) 0 (graph-tape-encoder-gdn-idx enc)))
-               (dkey   (list 'dyadic op-start op-end b-cls run-lm? akb sl-b sl-l save-r gdn-ro mtmp gdn0))
-               (ekey   (list 'exact  op-start op-end B     run-lm? akb sl-b sl-l save-r gdn-ro mtmp gdn0))
+               (fp-tag (let ((fp (graph-tape-encoder-ffn-pruner enc))) (and fp (ffn-pruner-cache-tag fp))))
+               (dkey   (list 'dyadic op-start op-end b-cls run-lm? akb sl-b sl-l save-r gdn-ro mtmp gdn0 fp-tag))
+               (ekey   (list 'exact  op-start op-end B     run-lm? akb sl-b sl-l save-r gdn-ro mtmp gdn0 fp-tag))
                (ht     (graph-tape-encoder-tape-cache enc))
                (hit    (or (hash-get ht dkey) (hash-get ht ekey))))
           (if hit

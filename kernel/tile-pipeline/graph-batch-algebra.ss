@@ -19,7 +19,8 @@
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/coalesced-lmhead-mma-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/silicon-ceiling-quant-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/silicon-ceiling-moe-gdn-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/ptq-tglut-tiles)
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/ptq-tglut-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/ffn-bitplane-pruning-tiles)
 
 (export emit-graph-batch-core-ast)
 
@@ -40,4 +41,5 @@
           (emit-coalesced-lmhead-mma-tiles-ast)
           (emit-silicon-ceiling-quant-tiles-ast)
           (emit-silicon-ceiling-moe-gdn-tiles-ast)
-          (emit-ptq-tglut-tiles-ast)))
+          (emit-ptq-tglut-tiles-ast)
+          (emit-ffn-bitplane-pruning-tiles-ast)))
