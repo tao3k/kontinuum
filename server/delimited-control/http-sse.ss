@@ -148,6 +148,7 @@
   dynamic-config:           #f
   config-snap-atomic:       #f
   config-actor-atomic:      #f
+  adaptive-pool-atomic:     #f
   admin-token:              #f
   admission-mtx:            #f
   in-flight-box:            #f
@@ -183,6 +184,7 @@
          (dc-snap     (build-delimited-gateway-config-snapshot dc-rt))
          (snap-ab     (make-atomic-box dc-snap))
          (actor-ab    (make-atomic-box #f))
+         (apool-ab    (make-atomic-box #f))
          (admit-mtx   (make-mutex 'kont-big-moe-admission))
          (in-fl-b     (box 0))
          (max-if-b    (box 0))
@@ -220,6 +222,7 @@
              dynamic-config:           dc-rt
              config-snap-atomic:       snap-ab
              config-actor-atomic:      actor-ab
+             adaptive-pool-atomic:     apool-ab
              admin-token:              p-admin-token
              admission-mtx:            admit-mtx
              in-flight-box:            in-fl-b
@@ -247,6 +250,7 @@
     (.@ gw dynamic-config)
     (.@ gw config-snap-atomic)
     (.@ gw config-actor-atomic)
+    (.@ gw adaptive-pool-atomic)
     (.@ gw admin-token)
     (.@ gw admission-mtx)
     (.@ gw in-flight-box)
@@ -500,7 +504,8 @@
                           ("hibernated" hib?)
                           ("max_in_flight_big" (delimited-gateway-counter-ref (.@ gw max-in-flight-atomic)))
                           ("macOS_avail_mb" avail)
-                          ("dynamic_config" (delimited-gateway-health-config-summary gw))))))
+                          ("dynamic_config" (delimited-gateway-health-config-summary gw))
+                          ("adaptive_actor_pool" (delimited-gateway-adaptive-pool-summary gw))))))
                ((rc-http-request-line-match? rl "GET" "/v1/models")
                 (http-send-json! conn "200 OK"
                   (delimited-gateway-models-payload gw)))
@@ -586,6 +591,7 @@
 
 (def (start-openai-sse-gateway! gw)
   (start-delimited-gateway-config-actor! gw)
+  (start-delimited-gateway-adaptive-pool! gw)
   (let* ((port  (.@ gw http-port))
          (srv   (open-tcp-server (list port-number: port
                                        local-address: "127.0.0.1"
@@ -602,8 +608,15 @@
                     (when (delimited-gateway-flag-ref run-a)
                       (let ((conn (with-catch (lambda (_) #f) (lambda () (read srv)))))
                         (when (and conn (port? conn))
-                          (spawn/name 'kont-http-client-actor
-                            (lambda () (%dispatch-http-conn! gw conn))))
+                          (let ((res (delimited-gateway-dispatch-client-actor!
+                                       gw
+                                       (lambda () (%dispatch-http-conn! gw conn)))))
+                            (unless (eq? res #t)
+                              (with-catch void
+                                (lambda ()
+                                  (http-send-json! conn "503 Service Unavailable"
+                                    (hash ("error" "adaptive_actor_pool_backpressure")))
+                                  (close-port conn))))))
                         (when (delimited-gateway-flag-ref run-a) (lp)))))))))
       (set-box! (.@ gw thread-box) th)
       gw)))
@@ -614,4 +627,5 @@
   (let ((srv (or (delimited-gateway-flag-ref (.@ gw srv-atomic))
                  (unbox (.@ gw srv-box)))))
     (when srv (with-catch void (lambda () (close-port srv)))))
+  (stop-delimited-gateway-adaptive-pool! gw)
   (stop-delimited-gateway-config-actor! gw))

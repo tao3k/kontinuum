@@ -1,0 +1,128 @@
+#+TITLE: Hardware-Adaptive Supervised :std/actor & Delimited-Effect Protocol Architecture
+#+AUTHOR: Kontinuum Team
+#+OPTIONS: toc:2 num:t
+
+- Namespace: Server.ActorProtocol
+- Feature: AdaptiveSupervisedActorProtocol
+- Requirements: REQ-ASAP-1, REQ-ASAP-2, REQ-ASAP-3, REQ-ASAP-4, REQ-ASAP-5, REQ-ASAP-6
+
+* 1. Problem Statement & First-Principles Scheme Motivation
+
+Gerbil-SMP already gives Kontinuum a native lightweight True-SMP Actor and
+SRFI-226 delimited-control substrate (`:std/actor` `LocalActor` +
+`DirectReplyPeer` + `with-actor-nursery` + `with-actor-context`, `:std/control`
+tail-resumptive zero-capture effect handlers + one-shot stack rewind + O(1)
+capabilities, and `:std/sync/{atomic,completion,mutex-guard,threads}`).
+
+Production serving planes previously underutilized this native Scheme substrate
+in three concrete ways:
+
+1. *Hardcoded Concurrency & Unbounded Ad-Hoc Spawning*:
+   `server/actor-protocol/span-serving-actor.ss` ran a single dispatch Actor
+   and invoked unbounded `spawn/name` per turn with hardcoded 4D slot counts,
+   without bounded mailboxes, backpressure, crash-reply propagation, or live
+   hardware-topology adaptation. Neither small thread-like constants (`8`/`16`)
+   nor arbitrary large numbers (`1,000,000`) fit heterogeneous hardware.
+2. *Missing Supervision Trees & Cooperative Reduction Fairness*:
+   Without `one-for-one` / `rest-for-one` restart trees bounded by a sliding
+   restart-intensity window `(max-restarts, window-ms)`, a mid-flight worker
+   exception left callers hanging until RPC timeout instead of delivering a
+   typed fail-fast fault reply while the supervisor healed the isolated shard.
+3. *Unbridged Delimited Algebraic Effects*:
+   Actor execution did not compose directly with native `:std/control`
+   tail-resumptive reduction budgets (`fx-actor-reduce`), suspending
+   backpressure policies (`fx-actor-backpressure`), and SRFI-226
+   continuation-mark propagation (`with-actor-context`) with atomic
+   exactly-once credit unwind.
+
+* 2. Native Scheme Hardware-Adaptive Supervised Actor Architecture
+
+** 2.1 Live Hardware-Adaptive Sizing (`REQ-ASAP-1`)
+
+`server/actor-protocol/adaptive-actor-plan.ss` probes live host silicon and
+memory pressure in 100% pure Scheme via `runtime/emmu-kv/host-os-probe.ss`
+(`host-os-detailed-memory-telemetry` + `host-os-telemetry-u64!`) and combines
+live hardware readings `(pcores, ecores, avail-mib, cache-kb, pressure-level)`
+with POO `AdaptiveActorPolicy.` knobs:
+
+- *Active Cores*: `max(1, pcores)` under `'p-core-optimal` or
+  `max(1, pcores + ecores)` under `'full-heterogeneous`.
+- *Pressure Dampening*: `4/4` (`nominal`), `2/4` (`warn`), `1/4` (`critical`).
+- *Adaptive Shard Count*: `clamp(1, max-shards-cap, (active-cores * 2 * scale) / 4)`.
+- *Per-Shard Bounded Mailbox Capacity*: bounded jointly by available RAM budget
+  and L2 cache slice, monotonically anti-monotone in `pressure-level`.
+- *Reduction Quantum*: calibrated to per-core cache working set and memory
+  pressure so long-running Actors cooperatively yield without starving peers.
+- *Atomic Hot Rescaling*: `adaptive-actor-reconfigure-from-hardware!` publishes
+  fresh generation-stamped immutable `adaptive-actor-plan` snapshots via
+  `:std/sync/atomic` (`release`/`acquire`), preserving cold supervision and
+  protocol-URI invariants.
+
+** 2.2 Supervised Sharded Actor Pools & Least-Loaded Routing (`REQ-ASAP-2`, `REQ-ASAP-3`)
+
+`server/actor-protocol/adaptive-actor-supervisor.ss` manages sharded
+`:std/actor` `LocalActor` workers speaking
+`proto:/tao3k/kontinuum/adaptive-actor-pool/v1` inside a detached thread group:
+
+- *Power-of-Two-Choices Least-Loaded Routing*: wait-free atomic cursor probes
+  two active shards and routes to the lower atomic `mailbox-depth`.
+- *Bounded Mailbox Admission*: CAS-verified against `plan.mailbox-capacity`;
+  saturation performs the native `:std/control` `fx-actor-backpressure` effect
+  (`'reroute-least-loaded`, `'yield-and-retry`, or `'shed-load`).
+- *Crash Isolation & Fail-Fast Fault Replies*: every shard task wraps execution
+  in `with-catch` + `dynamic-wind` governed by an atomic exactly-once credit
+  token, immediately sending a typed `actor-fault-reply` to callers and
+  notifying the supervisor.
+- *Sliding Restart-Intensity Window*: `one-for-one` restarts only the faulted
+  shard with incremented `epoch`; `rest-for-one` restarts the faulted shard and
+  downstream shards in order; exceeding `max-restarts` within `window-ms` trips
+  atomic `escalated` fail-closed state.
+
+** 2.3 Native `:std/control` Algebraic Effects & Nursery Fan-Out (`REQ-ASAP-4`)
+
+Built directly on `:std/control` (`define-effect`, `with-handler`, `perform`,
+`resume`) and `:std/actor` (`with-actor-context`, `with-actor-nursery`,
+`nursery-spawn-actor/name`):
+
+- `fx-actor-reduce`: tail-resumptive zero-capture handler decrementing an inline
+  reduction counter and invoking `(thread-yield!)` on quantum exhaustion.
+- `fx-actor-backpressure`: suspending handler implementing policy-driven
+  rerouting, cooperative retry, or clean load shedding.
+- `fx-actor-rpc` & `fx-actor-telemetry`: location-transparent Actor RPC with
+  SRFI-226 context marks and cache-line-isolated `still-telemetry-sink` writes.
+- `adaptive-actor-nursery-fanout!`: hardware-adaptive cache-resident chunked
+  zero-orphan `:std/actor` nursery fan-out.
+
+** 2.4 Real Production Plane Convergence (`REQ-ASAP-5`)
+
+1. `server/actor-protocol/span-serving-actor.ss`: embeds a live
+   hardware-adaptive `adaptive-actor-supervisor` inside `span-kernel-supervisor`,
+   deriving default 4D lease slots from live host topology instead of hardcoded
+   constants, routing `['serve-turn treq]` through the supervised sharded pool
+   with fail-fast fault isolation, and exposing live telemetry in `['health]`
+   and `['stats]`.
+2. `server/delimited-control/gateway-dynamic-config.ss` & `http-sse.ss`:
+   attaches a live hardware-adaptive `adaptive-actor-supervisor` (eagerly
+   materialized before cross-core publication) to `make-openai-sse-gateway`,
+   exposing live hardware-probed pool sizing and supervision telemetry on
+   `GET /health` (`adaptive_actor_pool`), and routing accepted HTTP/SSE client
+   sessions through the supervised adaptive pool with `503` backpressure.
+
+* 3. Strictly Separated Formal Verification (`REQ-ASAP-6`)
+
+- *Lean 4 Unbounded Universal Proofs (`tao3k/lean-poo` `v4.34.0`)*:
+  [[file:../../dev/proofs/lean/AdaptiveSupervisedActorProtocolSafety.lean][AdaptiveSupervisedActorProtocolSafety.lean]] — proves C3 4-tier precedence,
+  `RecordDescription` cold-slot framing, arbitrary-length `Patch.frame` &
+  `Obligation.stable`, `SharedCellRefinement` single-build/wait-free hit,
+  `ComponentPublication.installChecked` permanence, unbounded hardware-adaptive
+  sizing positivity & pressure anti-monotonicity, sliding restart-intensity
+  window soundness, and reduction/credit conservation (`0` warnings, `0` sorry,
+  `0` custom axioms).
+- *Quint Bounded Fine-Grained Multi-Actor Interleavings*:
+  [[file:../../dev/proofs/quint/adaptive_supervised_actor_spec.qnt][adaptive_supervised_actor_spec.qnt]] — verifies `N=4` sharded `LocalActor`
+  workers, `M=6` client Actors, least-loaded backpressure reroute/shed,
+  `one-for-one` and `rest-for-one` crash-restart storms, escalation fail-closed,
+  SRFI-226 escape unwind, and live pressure rescaling (`4/4` adversarial tests
+  + `2,000 x 50` simulation, `0` violations).
+- *SysML v2 Structural Contract*:
+  [[file:../../dev/sysml/compiler/structural-context/adaptive-supervised-actor-protocol.sysml][adaptive-supervised-actor-protocol.sysml]] (`REQ-ASAP-1..6`, `0` errors).

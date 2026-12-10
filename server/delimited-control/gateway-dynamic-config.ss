@@ -28,7 +28,8 @@
         (only-in :clan/poo/object .def .o .@ .has? object?)
         :tao3k/kontinuum/profiles/config/objects
         :tao3k/kontinuum/runtime/config/dynamic-config
-        :tao3k/kontinuum/server/http-plane/route-contract)
+        :tao3k/kontinuum/server/http-plane/route-contract
+        :tao3k/kontinuum/server/actor-protocol/adaptive-actor-supervisor)
 
 (export
   proto:/kontinuum-delimited-gateway-config
@@ -47,6 +48,10 @@
   stop-delimited-gateway-config-actor!
   delimited-gateway-config-actor-call
   delimited-gateway-config-actor-running?
+  start-delimited-gateway-adaptive-pool!
+  stop-delimited-gateway-adaptive-pool!
+  delimited-gateway-adaptive-pool-summary
+  delimited-gateway-dispatch-client-actor!
   delimited-gateway-record-max-in-flight!
   delimited-gateway-counter-ref
   delimited-gateway-counter-add!
@@ -493,3 +498,60 @@
 (def (delimited-gateway-flag-set! abox val)
   (atomic-box-set! abox val (memory-order release))
   val)
+
+;; ---- Hardware-Adaptive Supervised `:std/actor` Pool Bridge ----
+
+(def (%gw-adaptive-pool-box gw)
+  (and (object? gw) (.has? gw adaptive-pool-atomic) (.@ gw adaptive-pool-atomic)))
+
+(def (start-delimited-gateway-adaptive-pool! gw)
+  (let ((ab (%gw-adaptive-pool-box gw)))
+    (if (not ab)
+      #f
+      (let ((cur (atomic-box-ref ab (memory-order acquire))))
+        (if (and (adaptive-actor-supervisor? cur) (not (adaptive-actor-supervisor-closed? cur)))
+          cur
+          (let ((pool (start-adaptive-actor-supervisor!)))
+            (atomic-box-set! ab pool (memory-order release))
+            pool))))))
+
+(def (stop-delimited-gateway-adaptive-pool! gw)
+  (let ((ab (%gw-adaptive-pool-box gw)))
+    (when ab
+      (let ((cur (atomic-box-ref ab (memory-order acquire))))
+        (when (adaptive-actor-supervisor? cur)
+          (atomic-box-set! ab #f (memory-order release))
+          (stop-adaptive-actor-supervisor! cur))))))
+
+(def (delimited-gateway-adaptive-pool-summary gw)
+  (let* ((ab   (%gw-adaptive-pool-box gw))
+         (pool (and ab (atomic-box-ref ab (memory-order acquire)))))
+    (if (adaptive-actor-supervisor? pool)
+      (let ((pl (adaptive-actor-supervisor-plan pool)))
+        (hash ("active" (not (adaptive-actor-supervisor-closed? pool)))
+              ("escalated" (adaptive-actor-supervisor-escalated? pool))
+              ("protocol" proto:/kontinuum-adaptive-actor-pool)
+              ("strategy" (symbol->string (adaptive-actor-supervisor-strategy pool)))
+              ("plan_gen" (adaptive-actor-plan-gen pl))
+              ("pcores" (adaptive-actor-plan-pcores pl))
+              ("ecores" (adaptive-actor-plan-ecores pl))
+              ("avail_mib" (adaptive-actor-plan-avail-mib pl))
+              ("pressure_level" (adaptive-actor-plan-pressure-level pl))
+              ("shard_count" (adaptive-actor-plan-shard-count pl))
+              ("mailbox_capacity" (adaptive-actor-plan-mailbox-capacity pl))
+              ("max_inflight" (adaptive-actor-plan-max-inflight pl))
+              ("reduction_quantum" (adaptive-actor-plan-reduction-quantum pl))
+              ("inflight" (atomic-fxbox-ref (adaptive-actor-supervisor-inflight-b pool) (memory-order acquire)))
+              ("restarts_total" (atomic-fxbox-ref (adaptive-actor-supervisor-restarts-total-b pool) (memory-order acquire)))
+              ("shed_total" (atomic-fxbox-ref (adaptive-actor-supervisor-shed-total-b pool) (memory-order acquire)))))
+      (hash ("active" #f)
+            ("protocol" proto:/kontinuum-adaptive-actor-pool)))))
+
+(def (delimited-gateway-dispatch-client-actor! gw thunk)
+  (let* ((ab   (%gw-adaptive-pool-box gw))
+         (pool (and ab (atomic-box-ref ab (memory-order acquire)))))
+    (if (and (adaptive-actor-supervisor? pool) (not (adaptive-actor-supervisor-closed? pool)))
+      (adaptive-actor-dispatch-cast! pool thunk)
+      (begin
+        (spawn/name 'kont-http-client-actor thunk)
+        #t))))

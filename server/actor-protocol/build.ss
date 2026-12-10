@@ -37,6 +37,8 @@
         "expert-mesh-directory"
         "expert-raw-slab-lane"
         "residency-mesh-bridge"
+        "adaptive-actor-plan"
+        "adaptive-actor-supervisor"
         "span-serving-actor"
         "mcone-hole-actor"
         "bitplane-fastweight-actor"

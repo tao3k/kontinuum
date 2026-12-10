@@ -29,7 +29,8 @@
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
         :tao3k/kontinuum/server/continuation-plane/serving-effects
         :tao3k/kontinuum/server/epistemic-plane/epistemic-execution-backbone
-        :tao3k/kontinuum/server/epistemic-plane/serving-regime-mop)
+        :tao3k/kontinuum/server/epistemic-plane/serving-regime-mop
+        :tao3k/kontinuum/server/actor-protocol/adaptive-actor-supervisor)
 
 (export
   proto:/kontinuum-span-kernel
@@ -114,6 +115,7 @@
    (active-turns-b    : :t)                       ;; atomic-fxbox
    (active-children-b : :t)                       ;; atomic-fxbox
    (closed-b          : :t)                       ;; atomic-fxbox exact-once
+   (adaptive-pool     : :t)                       ;; hardware-adaptive supervised Actor pool
    (peer              : :t))                      ;; `:std/actor` `LocalActor` Peer
   final: #t)
 
@@ -675,50 +677,77 @@
       (lease-conserved? . ,(lease-ledger-conserved? sp.lease-ledger))
       (lease-active-count . ,(lease-ledger-active-count sp.lease-ledger))
       (backbone-safe? . ,(epistemic-backbone-all-engines-safe? sp.backbone))
+      (adaptive-actor-pool . ,(if (adaptive-actor-supervisor? sp.adaptive-pool)
+                                (adaptive-actor-supervisor-stats sp.adaptive-pool)
+                                '()))
       (telemetry . ,(span-kernel-telemetry-snapshot)))))
 
 (def (start-span-kernel-supervisor!
-       total-4d-vec:     (tot-vec '(16384 8333 35000 16))
+       total-4d-vec:     (tot-vec-opt #f)
        lease-policy:     (lpol LeasePolicyBase.)
        backbone:         (bb-opt #f)
-       admission-policy: (apol SpanServingAdmissionPolicyBase.))
+       admission-policy: (apol SpanServingAdmissionPolicyBase.)
+       adaptive-policy:  (asap-pol AdaptiveActorPolicy.))
   => span-kernel-supervisor
-  (let* ((ledger (make-lease-ledger tot-vec lpol #f 'span-kernel-4d))
-         (lif    (cast LeaseLedgerIface ledger))
-         (bb     (if (epistemic-execution-backbone? bb-opt) bb-opt (epistemic-backbone-create)))
-         (sup    (make-span-kernel-supervisor
-                   ledger lif bb apol
-                   (make-atomic-fxbox 0)
-                   (make-atomic-fxbox 0)
-                   (make-atomic-fxbox 0)
-                   #f))
-         (ready  (make-completion 'span-kernel-supervisor-ready))
-         (th     (spawn/name 'kontinuum-span-kernel-supervisor
-                   (lambda ()
-                     (completion-try-post! ready #t)
-                     (let serve ()
-                       (<- protocol: proto:/kontinuum-span-kernel
-                           (['health]
-                            (--> `((status . "ok")
-                                   (protocol . ,proto:/kontinuum-span-kernel)
-                                   (closed? . ,(span-kernel-supervisor-closed? sup))
-                                   (lease-conserved? . ,(lease-ledger-conserved? ledger))
-                                   (backbone-safe? . ,(epistemic-backbone-all-engines-safe? bb))))
-                            (serve))
-                           (['stats]
-                            (--> (span-kernel-supervisor-stats sup))
-                            (serve))
-                           (['serve-turn treq]
-                            (let ((in-reply @envelope))
-                              (spawn/name 'kontinuum-span-turn-actor
-                                (lambda ()
-                                  (let ((receipt (execute-span-turn-actor! sup (:- treq span-turn-request))))
-                                    (send-reply! receipt in-reply)))))
-                            (serve))
-                           ('stop
-                            (when (fx= (atomic-fxbox-swap! (span-kernel-supervisor-closed-b sup) 1 (memory-order acquire-release)) 0)
-                              (lease-ledger-close! ledger))
-                            (--> 'stopped))))))))
+  (let* ((hw      (probe-adaptive-actor-hardware))
+         (apool   (start-adaptive-actor-supervisor! policy: asap-pol hardware-sample: hw))
+         (aplan   (adaptive-actor-supervisor-plan apool))
+         (tot-vec (or tot-vec-opt
+                      (list (fxmax 4096 (adaptive-hardware-sample-avail-mib hw))
+                            8333
+                            35000
+                            (fxmax 16 (adaptive-actor-plan-max-inflight aplan)))))
+         (ledger  (make-lease-ledger tot-vec lpol #f 'span-kernel-4d))
+         (lif     (cast LeaseLedgerIface ledger))
+         (bb      (if (epistemic-execution-backbone? bb-opt) bb-opt (epistemic-backbone-create)))
+         (sup     (make-span-kernel-supervisor
+                    ledger lif bb apol
+                    (make-atomic-fxbox 0)
+                    (make-atomic-fxbox 0)
+                    (make-atomic-fxbox 0)
+                    apool
+                    #f))
+         (ready   (make-completion 'span-kernel-supervisor-ready))
+         (th      (spawn/name 'kontinuum-span-kernel-supervisor
+                    (lambda ()
+                      (completion-try-post! ready #t)
+                      (let serve ()
+                        (<- protocol: proto:/kontinuum-span-kernel
+                            (['health]
+                             (--> `((status . "ok")
+                                    (protocol . ,proto:/kontinuum-span-kernel)
+                                    (closed? . ,(span-kernel-supervisor-closed? sup))
+                                    (lease-conserved? . ,(lease-ledger-conserved? ledger))
+                                    (backbone-safe? . ,(epistemic-backbone-all-engines-safe? bb))
+                                    (adaptive-actor-pool . ,(adaptive-actor-supervisor-stats apool))))
+                             (serve))
+                            (['stats]
+                             (--> (span-kernel-supervisor-stats sup))
+                             (serve))
+                            (['serve-turn treq]
+                             (let* ((in-reply @envelope)
+                                    (req-obj  (:- treq span-turn-request))
+                                    (dispatched
+                                     (adaptive-actor-dispatch-cast!
+                                       apool
+                                       (lambda ()
+                                         (with-catch
+                                           (lambda (ex)
+                                             (with-catch void
+                                               (lambda ()
+                                                 (send-reply! (make-actor-fault-reply 0 1 ex) in-reply))))
+                                           (lambda ()
+                                             (let ((receipt (execute-span-turn-actor! sup req-obj)))
+                                               (send-reply! receipt in-reply)))))
+                                       context: (list (cons 'req-id (span-turn-request-req-id req-obj))))))
+                               (when (actor-backpressure-shed? dispatched)
+                                 (with-catch void (lambda () (send-reply! dispatched in-reply)))))
+                             (serve))
+                            ('stop
+                             (when (fx= (atomic-fxbox-swap! (span-kernel-supervisor-closed-b sup) 1 (memory-order acquire-release)) 0)
+                               (stop-adaptive-actor-supervisor! apool)
+                               (lease-ledger-close! ledger))
+                             (--> 'stopped))))))))
     (completion-wait! ready)
     (set! (span-kernel-supervisor-peer sup) (LocalActor th))
     sup))
@@ -732,6 +761,9 @@
   (if (fx= (atomic-fxbox-swap! (span-kernel-supervisor-closed-b sup) 1 (memory-order acquire-release)) 0)
     (begin
       (with-catch void (lambda () (span-kernel-call sup 'stop timeout: 5.0)))
+      (let ((apool (span-kernel-supervisor-adaptive-pool sup)))
+        (when (adaptive-actor-supervisor? apool)
+          (stop-adaptive-actor-supervisor! apool)))
       (lease-ledger-close! (span-kernel-supervisor-lease-ledger sup))
       #t)
     #f))
