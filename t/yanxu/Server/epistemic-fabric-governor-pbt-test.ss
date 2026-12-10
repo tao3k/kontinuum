@@ -196,18 +196,10 @@
 (defmethod {write test-dummy-stream} (lambda (_s _in _st _en) (fx- _en _st)))
 
 (def (%make-test-peer-channel)
-  (let ((ds (make-test-dummy-stream)))
-    (make-peer-channel "did:test:peer" ds ds ds
-                       (make-lf-queue) (make-atomic-fxbox 0)
-                       (make-mutex 'test-tx-mu)
-                       (make-condition-variable 'test-tx-cv)
-                       (let ((comp (make-completion 'test-tx-done)))
-                         (completion-try-post! comp #t)
-                         comp)
-                       (make-atomic-fxbox 0) (make-atomic-fxbox 0)
-                       (make-atomic-fxbox 0)
-                       (make-lf-queue) (make-atomic-fxbox 0)
-                       (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
+  (let* ((ds   (make-test-dummy-stream))
+         (comp (make-completion 'test-tx-done)))
+    (completion-try-post! comp #t)
+    (new-peer-channel-from-io "did:test:peer" ds ds ds tx-done: comp)))
 
 (def (%make-test-counters)
   (vector (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)

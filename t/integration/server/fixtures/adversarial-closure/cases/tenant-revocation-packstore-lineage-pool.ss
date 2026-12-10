@@ -255,15 +255,7 @@
     (test-case "RT-26: Double close-data-channel! preserves graceful flush queue"
       (let* ((ds   (make-w4-dummy-stream))
              (done (make-completion 'w4-tx-done))
-             (ch   (make-peer-channel "did:w4:peer" ds ds ds
-                                      (make-lf-queue) (make-atomic-fxbox 0)
-                                      (make-mutex 'w4-tx-mu)
-                                      (make-condition-variable 'w4-tx-cv)
-                                      done
-                                      (make-atomic-fxbox 0) (make-atomic-fxbox 0)
-                                      (make-atomic-fxbox 0)
-                                      (make-lf-queue) (make-atomic-fxbox 0)
-                                      (make-atomic-fxbox 0) (make-atomic-fxbox 0)))
+             (ch   (new-peer-channel-from-io "did:w4:peer" ds ds ds tx-done: done))
              (f1   (make-u8vector 16 1))
              (f2   (make-u8vector 16 2)))
         (lf-queue-enqueue! (peer-channel-tx-q ch) f1)

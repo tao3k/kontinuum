@@ -12,6 +12,8 @@
 ;;;                      `EXPERT_HINT`) plus typed client helpers.
 
 (import :std/actor
+        :std/actor/state
+        :std/actor/interaction
         :std/sync/atomic
         :std/sync/completion
         :std/sync/threads
@@ -52,61 +54,72 @@
   (let* ((rdy (make-completion 'engine-kv-sink-ready))
          (th (spawn/name (list 'kont-kv-sink aname)
                (lambda ()
+                 (actor-local-state)
                  (parameterize ((current-actor-host eff-host))
                    (ActorHost-register! eff-host (string-append aname "/kv"))
                    (completion-try-post! rdy #t)
-                   (let kv-lp ()
-                     (let ((msg (thread-receive)))
-                       (unless (eq? msg 'stop)
-                         (cond
-                          ((raw-slab-message? msg)
-                           (pd-slab-stage-put!
-                             stage-id (raw-slab-peer-did msg)
-                             (raw-slab-stream-id msg) (raw-slab-block-idx msg)
-                             (raw-slab-bytes msg)))
-                          ((and shm-ring (fast-rpc-message? msg)
-                                (fx= (fast-rpc-opcode msg) +frpc-op-shm-slab-desc+))
-                           (let* ((sr   (:- shm-ring shm-slab-ring))
-                                  (desc (:- (fast-rpc-payload msg) :vector)))
-                             (let-values (((ok? sl) (shm-ring-pin-and-verify!
-                                                      sr desc audit-0ulp?: audit-0ulp?)))
-                               (if ok?
-                                 (pd-slab-stage-put-item!
-                                   stage-id (fast-rpc-peer-did msg)
-                                   (shm-desc-stream-id desc) (shm-desc-block-idx desc)
-                                   (vector 'shm-pinned sl (shm-desc-epoch desc)
-                                           (shm-desc-byte-len desc) (shm-desc-digest64 desc))
-                                   (shm-desc-byte-len desc) shm?: #t)
-                                 (atomic-fxbox-fetch-add! *engine-shm-audit-rejects* 1
-                                                          (memory-order relaxed))))))
-                          ((and shm-ring (fast-rpc-message? msg)
-                                (fx= (fast-rpc-opcode msg) +frpc-op-shm-slab-desc-batch+))
-                           (let* ((sr  (:- shm-ring shm-slab-ring))
-                                  (b   (:- (fast-rpc-payload msg) :vector))
-                                  (rid (shm-batch-region-id b))
-                                  (sid (shm-batch-stream-id b))
-                                  (cnt (shm-batch-count b))
-                                  (u64 (shm-batch-u64 b))
-                                  (pd  (fast-rpc-peer-did msg)))
-                             (let blp ((i 0))
-                               (when (fx< i cnt)
-                                 (let* ((k    (fx* i 4))
-                                        (ep   (u64vector-ref u64 k))
-                                        (slbl (u64vector-ref u64 (fx+ k 1)))
-                                        (dig  (u64vector-ref u64 (fx+ k 2)))
-                                        (bidx (:- (bitwise-and (u64vector-ref u64 (fx+ k 3)) #xffffffff) :fixnum))
-                                        (sl   (:- (bitwise-and (arithmetic-shift slbl -32) #xffffffff) :fixnum))
-                                        (bl   (:- (bitwise-and slbl #xffffffff) :fixnum))
-                                        (desc (vector ep rid sl 0 bl dig sid bidx)))
-                                   (let-values (((ok? psl) (shm-ring-pin-and-verify! sr desc audit-0ulp?: audit-0ulp?)))
-                                     (if ok?
-                                       (pd-slab-stage-put-item!
-                                         stage-id pd sid bidx
-                                         (vector 'shm-pinned psl ep bl dig) bl shm?: #t)
-                                       (atomic-fxbox-fetch-add! *engine-shm-audit-rejects* 1
-                                                                (memory-order relaxed)))))
-                                 (blp (fx+ i 1)))))))
-                         (kv-lp)))))))))
+                   (let ((handle-kv!
+                          (lambda (msg)
+                            (cond
+                             ((raw-slab-message? msg)
+                              (pd-slab-stage-put!
+                                stage-id (raw-slab-peer-did msg)
+                                (raw-slab-stream-id msg) (raw-slab-block-idx msg)
+                                (raw-slab-bytes msg)))
+                             ((and shm-ring (fast-rpc-message? msg)
+                                   (fx= (fast-rpc-opcode msg) +frpc-op-shm-slab-desc+))
+                              (let* ((sr   (:- shm-ring shm-slab-ring))
+                                     (desc (:- (fast-rpc-payload msg) :vector)))
+                                (let-values (((ok? sl) (shm-ring-pin-and-verify!
+                                                         sr desc audit-0ulp?: audit-0ulp?)))
+                                  (if ok?
+                                    (pd-slab-stage-put-item!
+                                      stage-id (fast-rpc-peer-did msg)
+                                      (shm-desc-stream-id desc) (shm-desc-block-idx desc)
+                                      (vector 'shm-pinned sl (shm-desc-epoch desc)
+                                              (shm-desc-byte-len desc) (shm-desc-digest64 desc))
+                                      (shm-desc-byte-len desc) shm?: #t)
+                                    (atomic-fxbox-fetch-add! *engine-shm-audit-rejects* 1
+                                                             (memory-order relaxed))))))
+                             ((and shm-ring (fast-rpc-message? msg)
+                                   (fx= (fast-rpc-opcode msg) +frpc-op-shm-slab-desc-batch+))
+                              (let* ((sr  (:- shm-ring shm-slab-ring))
+                                     (b   (:- (fast-rpc-payload msg) :vector))
+                                     (rid (shm-batch-region-id b))
+                                     (sid (shm-batch-stream-id b))
+                                     (cnt (shm-batch-count b))
+                                     (u64 (shm-batch-u64 b))
+                                     (pd  (fast-rpc-peer-did msg)))
+                                (let blp ((i 0))
+                                  (when (fx< i cnt)
+                                    (let* ((k    (fx* i 4))
+                                           (ep   (u64vector-ref u64 k))
+                                           (slbl (u64vector-ref u64 (fx+ k 1)))
+                                           (dig  (u64vector-ref u64 (fx+ k 2)))
+                                           (bidx (:- (bitwise-and (u64vector-ref u64 (fx+ k 3)) #xffffffff) :fixnum))
+                                           (sl   (:- (bitwise-and (arithmetic-shift slbl -32) #xffffffff) :fixnum))
+                                           (bl   (:- (bitwise-and slbl #xffffffff) :fixnum))
+                                           (desc (vector ep rid sl 0 bl dig sid bidx)))
+                                      (let-values (((ok? psl) (shm-ring-pin-and-verify! sr desc audit-0ulp?: audit-0ulp?)))
+                                        (if ok?
+                                          (pd-slab-stage-put-item!
+                                            stage-id pd sid bidx
+                                            (vector 'shm-pinned psl ep bl dig) bl shm?: #t)
+                                          (atomic-fxbox-fetch-add! *engine-shm-audit-rejects* 1
+                                                                   (memory-order relaxed)))))
+                                    (blp (fx+ i 1))))))))))
+                     (let kv-lp ()
+                       (let ((msg (mailbox-take-deadline! #f)))
+                         (unless (eq? msg 'stop)
+                           (handle-kv! msg)
+                           (let burst ()
+                             (let ((m2 (mailbox-take-nonblocking!)))
+                               (cond
+                                ((eq? m2 mailbox-empty) (kv-lp))
+                                ((eq? m2 'stop) (void))
+                                (else
+                                 (handle-kv! m2)
+                                 (burst))))))))))))))
     (completion-wait! rdy)
     th))
 
@@ -117,11 +130,12 @@
   (let* ((rdy (make-completion 'engine-ctrl-ready))
          (th (spawn/name (list 'kont-ctrl-fast aname)
                (lambda ()
+                 (actor-local-state)
                  (parameterize ((current-actor-host eff-host))
                    (ActorHost-register! eff-host (string-append aname "/ctrl"))
                    (completion-try-post! rdy #t)
                    (let clp ()
-                     (let ((msg (thread-receive)))
+                     (let ((msg (mailbox-take-deadline! #f)))
                        (unless (eq? msg 'stop)
                          (when (fast-rpc-message? msg)
                            (let ((op   (fast-rpc-opcode msg))
