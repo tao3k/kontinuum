@@ -40,7 +40,7 @@
 
 (def (%make-booted-bridge tag)
   (let* ((dir (%mk-spine-tmp-dir tag))
-         (br  (epistemic-live-bridge-create 64 28000 #f dir "spine-m" "spine-g" "spine-a")))
+         (br  (epistemic-bridge-create 64 28000 #f dir "spine-m" "spine-g" "spine-a")))
     (epistemic-boot-serving-plane! br 1)
     br))
 
@@ -64,10 +64,10 @@
                (eq? (epistemic-hot-reload-config! br #f +TQCE-PROJ-DFA+ gdn-lim) 'applied)
                (let-values (((w1 p1 r1) (epistemic-bridge-epochs br)))
                  (and (fx= w1 w0) (fx> p1 p0) (fx= r1 r0)
-                      (fx= (turn-config-fence-live-gen (epistemic-live-bridge-config-fence br))
+                      (fx= (turn-config-fence-live-gen (epistemic-bridge-config-fence br))
                            (turn-config-fence-live-gen
                              (epistemic-serving-plane-config-fence
-                               (epistemic-live-bridge-serving-plane br))))))))))
+                               (epistemic-bridge-serving-plane br))))))))))
 
     (property "closed-bridge-couples-frontier-and-rejects-all-admissions" (spec)
       (trials: 16)
@@ -77,7 +77,7 @@
         (and (epistemic-bridge-close! br)
              (not (epistemic-bridge-close! br))
              (epistemic-bridge-closed? br)
-             (frontier-governance-closed? (epistemic-live-bridge-frontier br))
+             (frontier-governance-closed? (epistemic-bridge-frontier br))
              (fx= (epistemic-install-short-circuit! br ph 1 1 (lambda (_x) "nope")) -1)
              (eq? (epistemic-hot-reload-config! br #f 1 8) 'bridge-closed)))))
 
@@ -131,13 +131,13 @@
 
     (test-case "1. Zero Split-Brain Unified Still-Slab Ownership & Lockstep Config Reload"
       (let* ((br (%make-booted-bridge "unified"))
-             (sp (epistemic-live-bridge-serving-plane br)))
+             (sp (epistemic-bridge-serving-plane br)))
         (check (epistemic-bridge-unified-slabs? br) => #t)
-        (check (eq? (epistemic-live-bridge-effect-ledger br)
+        (check (eq? (epistemic-bridge-effect-ledger br)
                     (epistemic-serving-plane-effect-ledger sp)) => #t)
-        (check (eq? (epistemic-live-bridge-handoff-firewall br)
+        (check (eq? (epistemic-bridge-handoff-firewall br)
                     (epistemic-serving-plane-handoff-firewall sp)) => #t)
-        (check (eq? (epistemic-live-bridge-config-fence br)
+        (check (eq? (epistemic-bridge-config-fence br)
                     (epistemic-serving-plane-config-fence sp)) => #t)
         ;; Hot reload updates the single shared fence visible in both bridge & serving-plane
         (check (epistemic-hot-reload-config! br #f +TQCE-PROJ-DFA+ 6) => 'applied)
@@ -199,7 +199,7 @@
 
     (test-case "3. Coupled Guarded Rewind -> Frontier Rewind Epoch, Silicon Fence & Stale L0 Rejection"
       (let* ((br  (%make-booted-bridge "rewind"))
-             (fg  (epistemic-live-bridge-frontier br))
+             (fg  (epistemic-bridge-frontier br))
              (pr  "Prompt before tool rewind")
              (ph  (epistemic-string-hash-unboxed pr))
              (sc  (s64vector 2 3))
@@ -232,7 +232,7 @@
 
     (test-case "4. Frontier Motif Refutation Blocks HTTP Short-Circuit & L2 Promotion"
       (let* ((br  (%make-booted-bridge "motif"))
-             (fg  (epistemic-live-bridge-frontier br))
+             (fg  (epistemic-bridge-frontier br))
              (pr  "Motif-bound deterministic query")
              (ph  (epistemic-string-hash-unboxed pr))
              (dst (##still-copy (make-u8vector 2048 0)))
@@ -330,7 +330,7 @@
           (with-catch
             (lambda (_e) (set! caught? #t))
             (lambda ()
-              (let ((br-ex (epistemic-live-bridge-create 16 28000 #f (%mk-spine-tmp-dir "ex"))))
+              (let ((br-ex (epistemic-bridge-create 16 28000 #f (%mk-spine-tmp-dir "ex"))))
                 (epistemic-boot-serving-plane! br-ex 1 (lambda (_r _g) (error "boom")))
                 ;; Even if hydrate has 0 entries so resolver isn't called, force an error via seal
                 (epistemic-seal-and-persist! br-ex #t 1024 '() 'none)
@@ -339,7 +339,7 @@
         (check (epistemic-bridge-close! br) => #t)
         (check (epistemic-bridge-close! br) => #f)
         (check (epistemic-bridge-closed? br) => #t)
-        (check (frontier-governance-closed? (epistemic-live-bridge-frontier br)) => #t)
+        (check (frontier-governance-closed? (epistemic-bridge-frontier br)) => #t)
         (check (epistemic-serving-online? br) => #f)
         (check (make-epistemic-l2-distill-callback pr #f 0.0 1 #f #f br) => #f)
         (let-values (((hit? st _p _m)

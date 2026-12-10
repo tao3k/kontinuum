@@ -260,7 +260,7 @@
             ("ensemble_actor" (current-ensemble-health-payload))
             ("decision_head" (current-decision-head-telemetry-payload))
             ("epistemic_boot_barrier"
-             (epistemic-health-summary (default-epistemic-live-bridge)))
+             (epistemic-health-summary (default-epistemic-bridge)))
             ("dynamic_config"
              (build-dynamic-config-health-summary))
             ("think_continuation_trap"
@@ -432,7 +432,7 @@
             ("peak_rss_kb" (host-process-peak-rss-kb))
             ("adr74_overclock" (current-overclock-telemetry-payload))
             ("epistemic_serving_convergence"
-             (epistemic-live-metrics-payload (default-epistemic-live-bridge)))
+             (epistemic-live-metrics-payload (default-epistemic-bridge)))
             ("residency_wave_guard" (residency-wave-guard-metrics-hash))
             ("http_five_tier" (http-five-tier-telemetry-hash))
             ("device_span_actuator" (device-span-actuator-telemetry-hash))
@@ -465,7 +465,7 @@
                  (when ci
                    (hash-put! resp "continuation_invalidation" ci)))
                (epistemic-on-fact-mutation!
-                 (default-epistemic-live-bridge) fid valid?))
+                 (default-epistemic-bridge) fid valid?))
              resp)))))
 
 (def (apply-server-fact-updates! (st : server-state) (items : :list))

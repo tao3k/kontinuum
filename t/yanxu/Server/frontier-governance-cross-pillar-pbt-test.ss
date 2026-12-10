@@ -217,15 +217,15 @@
         (check (frontier-admit-semantic-residual! coord 0 10 0 1 1 4 8 64) => 'reject-closed)))
 
     (test-case "LiveFrontierGovernanceStage. blocks refuted motifs & closed frontier in EpistemicLiveServingPipeline."
-      (let* ((br (epistemic-live-bridge-create 16))
-             (fg (epistemic-live-bridge-frontier br))
+      (let* ((br (epistemic-bridge-create 16))
+             (fg (epistemic-bridge-frontier br))
              (ph 777001)
              (ch 777002))
         (epistemic-boot-serving-plane! br)
         (epistemic-install-short-circuit!
           br ph ch #b0010 (lambda (_ctx) "FRONTIER_LIVE_PIPELINE_OK") 9001 9001)
         ;; Clean request passes LiveConfigCoherencyGuardStage -> LiveFrontierGovernanceStage -> L0 short-circuit
-        (let ((out-ok (run-epistemic-live-pipeline!
+        (let ((out-ok (run-epistemic-pipeline!
                         (list (cons 'bridge br)
                               (cons 'prompt-hash ph)
                               (cons 'ctx-hash ch)
@@ -242,7 +242,7 @@
           (check (pipeline-outcome-terminal-stage out-ok) => 'live-graduated-short-circuit))
         ;; Refute motif 404 -> LiveFrontierGovernanceStage blocks BEFORE short-circuit!
         (check (frontier-refute-and-quarantine! fg 404 #t #t #t #t) => 'refute-pre-execution)
-        (let ((out-blk (run-epistemic-live-pipeline!
+        (let ((out-blk (run-epistemic-pipeline!
                          (list (cons 'bridge br)
                                (cons 'prompt-hash ph)
                                (cons 'ctx-hash ch)

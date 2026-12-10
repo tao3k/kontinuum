@@ -572,7 +572,7 @@
             (not (and (flfinite? temp) (fl= temp 0.0))))
       #f
       (let* ((rid (string-append "kont-0gpu-" (number->string (now-ms))))
-             (br  (default-epistemic-live-bridge)))
+             (br  (default-epistemic-bridge)))
         (let-values (((hit? _st payload _meta)
                       (evaluate-epistemic-http-short-circuit
                         br rid model-name is-chat? pstr "" temp 1 #f obj)))

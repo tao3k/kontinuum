@@ -323,6 +323,57 @@
                                   leaks))))
                       (lp (+ line-no 1))))))))))
       '("std" "runtime" "server" "compiler" "kernel" "models" "reasoning" "profiles"))
+    ;; 10. Redundant `live` filenames banned in `server/` and `runtime/` (`REQ-DELC-65`).
+    (for-each
+      (lambda (sub)
+        (%for-each-ss (string-append srcdir "/" sub) sub
+          (lambda (_full rel)
+            (let ((base (path-strip-directory (string-downcase rel))))
+              (when (or (%str-pfx? "live-" base)
+                        (%sub-contains? base "-live-")
+                        (%str-sfx? "-live.ss" base))
+                (set! leaks (cons (string-append "REDUNDANT_LIVE_PROD_FILENAME: " rel) leaks)))))))
+      '("server" "runtime"))
+    ;; 11. Portable plane sovereignty (`REQ-DELC-63/65`):
+    ;;     - `server/http-plane/` MUST NOT import vendor/model-specific `models/qwen/` directly.
+    ;;     - `runtime/decode/features/` and `runtime/residency/features/` MUST NOT carry vendor filenames.
+    ;;     - `runtime/residency*` MUST NOT hardcode Apple M2 Pro `36864` MiB step cliffs.
+    (%for-each-ss (string-append srcdir "/server/http-plane") "server/http-plane"
+      (lambda (full rel)
+        (call-with-input-file full
+          (lambda (p)
+            (let lp ((line-no 1))
+              (let ((ln (read-line p)))
+                (unless (eof-object? ln)
+                  (let ((cl (%strip-comment ln)))
+                    (when (%sub-contains? cl "models/qwen/")
+                      (set! leaks (cons (string-append "MODEL_LOCKED_HTTP_PLANE_IMPORT: " rel ":" (number->string line-no)) leaks))))
+                  (lp (+ line-no 1)))))))))
+    (for-each
+      (lambda (sub)
+        (%for-each-ss (string-append srcdir "/" sub) sub
+          (lambda (_full rel)
+            (let ((lc (string-downcase rel)))
+              (for-each
+                (lambda (vendor)
+                  (when (%sub-contains? lc vendor)
+                    (set! leaks (cons (string-append "VENDOR_LOCKED_FEATURE_FILENAME: " rel) leaks))))
+                '("metal" "cuda" "rocm" "vulkan" "ascend"))))))
+      '("runtime/decode/features" "runtime/residency/features"))
+    (for-each
+      (lambda (sub)
+        (%for-each-ss (string-append srcdir "/" sub) sub
+          (lambda (full rel)
+            (call-with-input-file full
+              (lambda (p)
+                (let lp ((line-no 1))
+                  (let ((ln (read-line p)))
+                    (unless (eof-object? ln)
+                      (let ((cl (%strip-comment ln)))
+                        (when (%sub-contains? cl "36864")
+                          (set! leaks (cons (string-append "HARDWARE_MAGIC_STEP_36864: " rel ":" (number->string line-no)) leaks))))
+                      (lp (+ line-no 1))))))))))
+      '("runtime/residency" "runtime/residency-guard"))
     (unless (null? leaks)
       (error "BUILD CONTRACT VIOLATION: Positive C-Actuator Allowlist breached!"
              (reverse leaks))))

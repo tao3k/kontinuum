@@ -145,7 +145,7 @@
     (test-case "M29a: Live Runtime.config sync propagates semantic flips, purges distiller & preserves warm GDN shrink"
       (let* ((dir  (wf-tmp-dir "kont-w15-m29a"))
              (rt   (make-dynamic-config-runtime))
-             (br   (epistemic-live-bridge-create 32 28000 #f dir))
+             (br   (epistemic-bridge-create 32 28000 #f dir))
              (_bt  (epistemic-boot-serving-plane! br 1))
              (_att (epistemic-attach-dynamic-config! br rt))
              (pr-a "Canonical deterministic invoice hash A")
@@ -174,7 +174,7 @@
                      ((v2 c2 _s2) (observe-epistemic-l2-completion! br pr-b cdig 0.0 1 #f "INV_B_V1" obj-b)))
           (check v1 => 'probation) (check c1 => 1)
           (check v2 => 'probation) (check c2 => 2))
-        (check (probationary-distiller-candidate-count (epistemic-live-bridge-distiller br)) => 1)
+        (check (probationary-distiller-candidate-count (epistemic-bridge-distiller br)) => 1)
         ;; Resource-only Runtime.config override (gdn-snapshot-slots 8 -> 4):
         ;; MUST preserve policy-epoch == 1, warm L0 hit, AND warm distiller candidate!
         (dynamic-config-reload-json!

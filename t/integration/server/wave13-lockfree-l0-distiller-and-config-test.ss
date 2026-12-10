@@ -46,7 +46,7 @@
 
     (test-case "1. Graduated-slot zero-seqlock-write quiescence & 8-thread 100% zero-retry L0 hits"
       (let* ((dir  (%mk-tmp-dir "grad-quiesce"))
-             (br   (epistemic-live-bridge-create 64 28000 #f dir))
+             (br   (epistemic-bridge-create 64 28000 #f dir))
              (_bt  (epistemic-boot-serving-plane! br 1))
              (pr   "Verify deterministic checksum for order 9981")
              (cdig "sha256:contract-w13-01")
@@ -55,7 +55,7 @@
              (cm   (fact-id->cone-mask "fact:w13-clean-01"))
              (slot (epistemic-install-short-circuit!
                      br ph ch cm (lambda (_ctx) "{\"ok\":true}") 101 101))
-             (sp   (epistemic-live-bridge-serving-plane br))
+             (sp   (epistemic-bridge-serving-plane br))
              (slab (epistemic-serving-plane-slab sp))
              (sbox (vector-ref (gambit-emmu-slab-seqlocks slab) slot)))
         ;; First 3 hits graduate the slot.
@@ -113,7 +113,7 @@
 
     (test-case "2. Live L2 -> L0 probationary auto-distillation (k >= 3), drift reset & M9 cone purge"
       (let* ((dir  (%mk-tmp-dir "distiller"))
-             (br   (epistemic-live-bridge-create 64 28000 #f dir))
+             (br   (epistemic-bridge-create 64 28000 #f dir))
              (_bt  (epistemic-boot-serving-plane! br 1))
              (pr-a "Compute deterministic policy hash A")
              (pr-b "Compute deterministic policy hash B")
@@ -182,7 +182,7 @@
 
     (test-case "3. Read-only ___PERM Byte DFA cartridge mount & M18 tool-effect forwarding"
       (let* ((dir  (%mk-tmp-dir "perm-dfa"))
-             (br   (epistemic-live-bridge-create 64 28000 #f dir))
+             (br   (epistemic-bridge-create 64 28000 #f dir))
              (_bt  (epistemic-boot-serving-plane! br 1))
              (dfa  (%make-ok-perm-dfa))
              (ph   (epistemic-string-hash-unboxed "grammar-gated-query"))
@@ -212,7 +212,7 @@
 
     (test-case "4. Live Runtime.config POO hot-reload & rollback closed-loop control"
       (let* ((dir  (%mk-tmp-dir "dyn-cfg"))
-             (br   (epistemic-live-bridge-create 64 28000 #f dir))
+             (br   (epistemic-bridge-create 64 28000 #f dir))
              (_bt  (epistemic-boot-serving-plane! br 1))
              (rt   (make-dynamic-config-runtime))
              (ph   (epistemic-string-hash-unboxed "config-loop-query"))
@@ -221,7 +221,7 @@
                      br ph ch 0 (lambda (_ctx) "CACHED_CFG_OK") 303 303)))
         ;; Initial attach syncs default ServingConfigDomain (bandwidth-cap-pct=75 -> 22500 mW).
         (check (epistemic-attach-dynamic-config! br rt) => #t)
-        (check (epistemic-live-bridge-thermal-cap-mw br) => 22500)
+        (check (epistemic-bridge-thermal-cap-mw br) => 22500)
         ;; Repeat sync with unchanged generation is an O(1) no-op returning #f.
         (check (epistemic-sync-dynamic-config! br) => #f)
         (let-values (((st ans _s _e _g)
@@ -235,7 +235,7 @@
           "{\"bandwidth-cap-pct\": 40, \"slice-us\": 600, \"fact-projection-mode\": \"disabled\", \"k-max\": 4}")
         ;; Scheduler tick automatically syncs the hot-reloaded generation with zero restart!
         (epistemic-scheduler-tick! br 0.8 2 1)
-        (check (epistemic-live-bridge-thermal-cap-mw br) => 14800)
+        (check (epistemic-bridge-thermal-cap-mw br) => 14800)
         (let-values (((st ans _s _e _g)
                       (epistemic-try-http-short-circuit-fast! br ph ch 0 #t "q")))
           (check st => 'short-circuit-disabled)
@@ -246,7 +246,7 @@
         ;; (`config-epoch-stale`) until re-installed under the restored policy epoch!
         (dynamic-config-rollback! rt 'serving)
         (check (epistemic-sync-dynamic-config! br) => #t)
-        (check (epistemic-live-bridge-thermal-cap-mw br) => 22500)
+        (check (epistemic-bridge-thermal-cap-mw br) => 22500)
         (let-values (((st ans _s _e _g)
                       (epistemic-try-http-short-circuit-fast! br ph ch 0 #t "q")))
           (check st => 'config-epoch-stale)

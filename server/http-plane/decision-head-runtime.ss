@@ -15,7 +15,8 @@
 (import :std/sync/atomic
         :std/sync/mutex-guard
         :tao3k/kontinuum/models/mtl-graph/dsl
-        :tao3k/kontinuum/models/qwen/module
+        :tao3k/kontinuum/models/mtl-graph/registry
+        :tao3k/kontinuum/server/http-plane/features/decision-stream/objects
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
         :tao3k/kontinuum/runtime/emmu-kv/delc-graph-session
         (only-in :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
@@ -81,8 +82,8 @@
   live-decision-head-persist-l0!
   live-decision-head-hydrate-l0!)
 
-(def +dh-default-max-sessions+ 8)
-(def +dh-think-end-tok-id+ 248069)
+(def +dh-default-max-sessions+ (profile-max-sessions 'generic))
+(def +dh-think-end-tok-id+     (profile-think-end-token-id 'qwen))
 
 (def (%strip-slash (p : :string))
   (let ((n (string-length p)))

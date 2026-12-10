@@ -106,7 +106,9 @@
          (hi   (fxquotient (fx* 40 h) 100)))
     (fxmin hi (fxmax lo raw))))
 
-;; Unified-memory GPU working-set ceiling (XNU IOGPU physics or kernel hint).
+;; Scale-invariant GPU working-set ceiling (`REQ-DELC-65`):
+;; Smooth monotonic clamp `[floor(2*H/3), floor(3*H/4)]` around `H - R_os(H)`
+;; on unified memory (zero hardware-specific step cliffs!), `85% H` on discrete.
 (def (adaptive-gpu-working-set-cap-mib (total-ram-mib : :fixnum)
                                        (unified? : :boolean := #t)
                                        (gpu-hint-mib : :fixnum := 0)) => :fixnum
@@ -114,9 +116,11 @@
     (cond
       ((fx> gpu-hint-mib 0) (fxmin h gpu-hint-mib))
       (unified?
-       (if (fx<= h 36864)
-         (fxquotient (fx* 2 h) 3)
-         (fxquotient (fx* 3 h) 4)))
+       (let* ((ros (adaptive-os-reserve-mib h #t))
+              (rem (fxmax 0 (fx- h ros)))
+              (lo  (fxquotient (fx* 2 h) 3))
+              (hi  (fxquotient (fx* 3 h) 4)))
+         (fxmin hi (fxmax lo rem))))
       (else
        (fxquotient (fx* 85 h) 100)))))
 
@@ -130,12 +134,14 @@
     (fxmin (fxmax 0 (fx- h ros)) gcap)))
 
 ;; Strictly ordered hysteresis watermarks: `(values r-trip r-recover r-warn)`
-;; Guaranteed: `r-trip + 256 <= r-recover <= r-warn < H` for unified `H >= 4096`.
+;; Guaranteed: `0 <= r-trip < r-recover <= r-warn < H` for ALL `H >= 64 MiB`,
+;; and `r-trip + 256 <= r-recover <= r-warn` whenever `r-warn >= 1024`.
 (def (adaptive-watermarks-mib (total-ram-mib : :fixnum)
                               (unified? : :boolean := #t))
-  (let* ((rw (adaptive-os-reserve-mib total-ram-mib unified?))
-         (rt (fxmax 512 (fxquotient rw 2)))
-         (rr (fx+ rt (fxmax 256 (fxquotient rw 4)))))
+  (let* ((rw  (adaptive-os-reserve-mib total-ram-mib unified?))
+         (rt  (fxquotient rw 2))
+         (gap (fxmax 1 (fxquotient (fxmax 0 (fx- rw rt)) 2)))
+         (rr  (fxmin rw (fx+ rt (if (fx>= rw 1024) (fxmax 256 gap) gap)))))
     (values rt rr rw)))
 
 ;; Proportional AIMD headroom scale `rho in [0, 100]` across `[r-trip, r-warn]`.

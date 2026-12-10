@@ -146,7 +146,7 @@
       (reset-draft-provider-metrics!)
       (let* ((dir  (w14-tmp-dir "kont-w14-m23a"))
              (lp   (lineage-pool-create 64 256))
-             (br   (epistemic-live-bridge-create 32 35000 lp dir))
+             (br   (epistemic-bridge-create 32 35000 lp dir))
              (miss-q (mk-s32 '(991 992)))
              (warm-h (mk-s32 '(10 20 30 40 50 60)))
              (warm-q (mk-s32 '(10 20))))
@@ -181,7 +181,7 @@
 
     (test-case "M23b: Dirty-cone/stale-epoch installs rejected & zero-mask serve catches dirty slot"
       (let* ((dir (w14-tmp-dir "kont-w14-m23b"))
-             (br  (epistemic-live-bridge-create 32 35000 #f dir))
+             (br  (epistemic-bridge-create 32 35000 #f dir))
              (m1  (fact-id->cone-mask "fact:tariff-x"))
              (m2  (fact-id->cone-mask "fact:policy-y"))
              (p1  "Resolve tariff-x canonical quote")
@@ -210,7 +210,7 @@
             (check st => 'l0-short-circuit))
           ;; Now mark m2 dirty in world-drift directly (simulating concurrent/hydrated unrevoked slot)
           ;; and prove zero-mask OpenAI caller (req-obj = #f -> im = 0) STILL fails closed!
-          (world-drift-external-shift! (epistemic-live-bridge-world-drift br) m2)
+          (world-drift-external-shift! (epistemic-bridge-world-drift br) m2)
           (let-values (((hit2? st2 _p2 _m2)
                         (evaluate-epistemic-http-short-circuit
                           br "req-y-dirty-zero-mask" "m" #t p2 #f 0.0 1 #f #f)))
@@ -222,7 +222,7 @@
 
     (test-case "M23c/d: Semantic reload blocks stale L0, GDN reload keeps warm, constraints fail closed"
       (let* ((dir (w14-tmp-dir "kont-w14-m23c"))
-             (br  (epistemic-live-bridge-create 32 35000 #f dir))
+             (br  (epistemic-bridge-create 32 35000 #f dir))
              (m   (fact-id->cone-mask "fact:vat-z"))
              (p   "Canonical VAT Z rate"))
         (epistemic-boot-serving-plane! br 1)

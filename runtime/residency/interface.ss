@@ -12,7 +12,9 @@
         (rename-in "./features/sparse-expert-residency/interface.ss"
                    (Feature SparseExpertResidencyFeature))
         (rename-in "./features/wave-arbiter/interface.ss"
-                   (Feature WaveArbiterFeature)))
+                   (Feature WaveArbiterFeature))
+        (rename-in "./features/memory-floor-guard/interface.ss"
+                   (Feature MemoryFloorGuardFeature)))
 
 (export Residency)
 
@@ -23,13 +25,16 @@
           kontinuum.cap.execution-residency
           kontinuum.cap.sparse-expert-residency
           kontinuum.cap.wave-arbiter
+          kontinuum.cap.memory-floor-guard
           kontinuum.cap.multi-platform-poo)
   core:
   (.o admissions: (.o)
       exports:
       (.o execution-residency-feature: ExecutionResidencyFeature
           sparse-expert-residency-feature: SparseExpertResidencyFeature
-          wave-arbiter-feature: WaveArbiterFeature))
+          wave-arbiter-feature: WaveArbiterFeature
+          memory-floor-guard-feature: MemoryFloorGuardFeature))
   features: '(execution-residency
               sparse-expert-residency
-              wave-arbiter))
+              wave-arbiter
+              memory-floor-guard))

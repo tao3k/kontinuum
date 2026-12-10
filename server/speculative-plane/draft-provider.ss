@@ -206,7 +206,7 @@
                                              (br #f))
   (let* ((mw (fxmax 1 (fxmin 8 max-w)))
          (mb (fxmax 1 (fxmin 4 max-b)))
-         (bridge (if (epistemic-live-bridge? br) br (default-epistemic-live-bridge))))
+         (bridge (if (epistemic-bridge? br) br (default-epistemic-bridge))))
     (if (fx<= hlen 1)
       (values 0 0)
       (spec-draft-with-scratch-slot *default-spec-draft-coordinator*

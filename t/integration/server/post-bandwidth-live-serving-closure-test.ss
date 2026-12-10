@@ -156,7 +156,7 @@
 
     (test-case "3. Live L2->L0 Self-Distillation (k=3) -> Zero-DRAM HTTP Hit -> Surgical Cone Revocation"
       (let* ((tdir (string-append "/tmp/kont-pb-closure-" (number->string (getpid))))
-             (br   (epistemic-live-bridge-create 64 28000 #f tdir))
+             (br   (epistemic-bridge-create 64 28000 #f tdir))
              (req-obj (hash ("fact_ids" (list "fact-schema-alpha"))))
              (prompt  "Return canonical schema status for alpha")
              (answer  "{\"status\":\"ok\",\"code\":200}"))

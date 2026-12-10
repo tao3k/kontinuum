@@ -7,7 +7,7 @@
 ;;;              1. `live-dfa-substrate-oracle` (`SpanOracleIface`) bridging live
 ;;;                 Byte-DFA jump-forward & PLE-bounded chunking + pure-Scheme
 ;;;                 deterministic transition tables;
-;;;              2. `live-substrate-wave-actuator` implementing BOTH
+;;;              2. `substrate-wave-actuator` implementing BOTH
 ;;;                 `WaveActuatorIface` AND `BatchedWaveActuatorIface`;
 ;;;              3. Plane-1 CLOS-MOP (`LiveSubstrateEngine.`, `DfaForcedSpanRegime.`,
 ;;;                 `LiveKbpBitPlaneRegime.`, `.mix` only) + Plane-2 lock-free
@@ -44,8 +44,8 @@
   live-dfa-oracle-max-chunk
   make-live-dfa-substrate-oracle-iface
   make-table-dfa-substrate-oracle-iface
-  (struct-out live-substrate-wave-actuator)
-  make-live-substrate-wave-actuator-ifaces
+  (struct-out substrate-wave-actuator)
+  make-substrate-wave-actuator-ifaces
 
   ;; 3. Plane-1 CLOS-MOP Prototypes & Plane-2 Lock-Free True-SMP Fast Paths
   DfaForcedSpanRegime.
@@ -227,7 +227,7 @@
 ;; 3. Unified Live Substrate Wave Actuator (`WaveActuatorIface` + `BatchedWaveActuatorIface`)
 ;; ============================================================================
 
-(defstruct live-substrate-wave-actuator
+(defstruct substrate-wave-actuator
   ((kbp-iface       : :t)
    (kbp-raw         : :t)
    (moe-pruner      : :t)
@@ -239,10 +239,10 @@
    (max-steps       : :fixnum))
   final: #t)
 
-(implement WaveActuatorIface live-substrate-wave-actuator
+(implement WaveActuatorIface substrate-wave-actuator
   (exec-coalesced-wave!
     (lambda (self sync-s32 sync-n draft-s32 draft-n mcde-ok?)
-      (using (act self :- live-substrate-wave-actuator)
+      (using (act self :- substrate-wave-actuator)
         (telemetry-sink-record-slot! default-live-substrate-telemetry-sink 6 1)
         (if (procedure? act.native-wave-fn)
           (:- (act.native-wave-fn sync-s32 sync-n draft-s32 draft-n mcde-ok?) :vector)
@@ -281,10 +281,10 @@
                                        (:- act.mcde mcde-store) 16 t1 t2 (fxmax 1 err))))))
                 (vector dn out-tok (if skip? 10 80) exit? dram-b)))))))))
 
-(implement BatchedWaveActuatorIface live-substrate-wave-actuator
+(implement BatchedWaveActuatorIface substrate-wave-actuator
   (exec-batched-mcone-wave!
     (lambda (self hole-ids sync-vecs sync-lens draft-vecs draft-lens cone-masks batch-n-in mcde-flags)
-      (using (act self :- live-substrate-wave-actuator)
+      (using (act self :- substrate-wave-actuator)
         (telemetry-sink-record-slot! default-live-substrate-telemetry-sink 7 1)
         (if (procedure? act.native-batch-fn)
           (:- (act.native-batch-fn hole-ids sync-vecs sync-lens draft-vecs draft-lens
@@ -342,7 +342,7 @@
                     (rlp (fx+ i 1))))
                 (vector per-hole (fx+ p0-b p1-b) bn msb-cnt)))))))))
 
-(def (make-live-substrate-wave-actuator-ifaces kbp-iface
+(def (make-substrate-wave-actuator-ifaces kbp-iface
                                                (kbp-raw #f)
                                                (moe-pruner #f)
                                                (mcde #f)
@@ -351,7 +351,7 @@
                                                (eos-id : :fixnum := -1)
                                                (max-steps : :fixnum := 0))
   (let* ((pr (or moe-pruner (make-interval-moe-pruner-iface)))
-         (raw (make-live-substrate-wave-actuator
+         (raw (make-substrate-wave-actuator
                 kbp-iface kbp-raw pr mcde native-wave-fn native-batch-fn
                 eos-id (make-atomic-fxbox 0) max-steps)))
     (values (WaveActuatorIface raw)

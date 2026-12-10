@@ -149,7 +149,7 @@
                  (pspec  (make-floor-model-spec 'primary-gen 'primary 1800 400 128 2400))
                  (sp-sup (start-span-kernel-supervisor!))
                  (mc-sup (start-mcone-hole-supervisor!))
-                 (pb     (default-epistemic-live-bridge))
+                 (pb     (default-epistemic-bridge))
                  (mh     #f))
             (unwind-protect
               (begin

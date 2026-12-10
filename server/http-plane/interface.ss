@@ -8,7 +8,9 @@
         (rename-in "./features/causal-operator/interface.ss"
                    (Feature CausalOperatorFeature))
         (rename-in "./features/route-dispatch/interface.ss"
-                   (Feature RouteDispatchFeature)))
+                   (Feature RouteDispatchFeature))
+        (rename-in "./features/decision-stream/interface.ss"
+                   (Feature DecisionStreamFeature)))
 (export HttpPlane)
 
 (.def HttpPlane
@@ -20,4 +22,5 @@
                          runtime-plane: impl.module-runtime-plane
                          library-roots: impl.library-roots))
   features: (.o causal-operator: CausalOperatorFeature
-                route-dispatch:  RouteDispatchFeature))
+                route-dispatch:  RouteDispatchFeature
+                decision-stream: DecisionStreamFeature))

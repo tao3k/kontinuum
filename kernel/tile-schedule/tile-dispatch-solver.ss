@@ -76,7 +76,7 @@
                                      ((and (eq? op-kind 'lm-head) (eq? dt 'q6_k) (fx<= bm 8)) 9)
                                      ((fx= bm 8) 5)
                                      (else 1))
-                        max-batch: 64
+                        max-batch: 4096
                         requires-half-staging?: #t
                         uses-matrix-engine?: #t)))
                   `((8  fp32-zero-ulp        ,(if (fx= staged-w 2) 1 2))
@@ -241,7 +241,7 @@
         'compact-sram-mma 'hyperconnection-down 'q8_0 "mg_hc_dn_camx_m32_q8_0"
         32 64 32 128 stripe-n: 64 bank-pad: 4 staged-weights: 1 warps-per-tg: 4
         accumulator-precision: 'fp32-zero-ulp operand-a-reuse: 4
-        batch-coverage-mode: 'multi-pass-tiled min-batch: 9 max-batch: 64
+        batch-coverage-mode: 'multi-pass-tiled min-batch: 9 max-batch: 4096
         requires-half-staging?: #t uses-matrix-engine?: #t))
 
     ;; Hyper-Connection UP_MIX (`Q6_K`, register-resident `act` B<=2, zero-spill B<=8 pure FP32, compact MMA B>=9!)
@@ -254,7 +254,7 @@
         'compact-sram-mma 'hyperconnection-up 'q6_k "mg_hc_up_camx_m32_q6_k"
         32 64 32 128 stripe-n: 64 bank-pad: 4 staged-weights: 1 warps-per-tg: 4
         accumulator-precision: 'fp32-zero-ulp operand-a-reuse: 4
-        batch-coverage-mode: 'multi-pass-tiled min-batch: 9 max-batch: 64
+        batch-coverage-mode: 'multi-pass-tiled min-batch: 9 max-batch: 4096
         requires-half-staging?: #t uses-matrix-engine?: #t))
 
     ;; Shared-Expert DOWN_ADD (`Q8_0`)
@@ -266,7 +266,7 @@
         'compact-sram-mma 'shared-expert-down 'q8_0 "mg_shexp_dn_camx_m32_q8_0"
         32 64 32 128 stripe-n: 64 bank-pad: 4 staged-weights: 1 warps-per-tg: 4
         accumulator-precision: 'fp32-zero-ulp operand-a-reuse: 4
-        batch-coverage-mode: 'multi-pass-tiled min-batch: 9 max-batch: 64
+        batch-coverage-mode: 'multi-pass-tiled min-batch: 9 max-batch: 4096
         requires-half-staging?: #t uses-matrix-engine?: #t))
 
     ;; Terminal LM_HEAD (`Q4_0`, `Q6_K`) — zero-shift hoisted (B<=4), coalesced narrow-BN (B=5..16), compact MMA (B=17..64)
@@ -311,28 +311,28 @@
         'compact-sram-mma 'moe-gate-up 'q4_0 "mg_moe_gu_camx_q4_0"
         32 64 32 128 stripe-n: 32 bank-pad: 4 staged-weights: 2 warps-per-tg: 4
         accumulator-precision: 'fp32-zero-ulp operand-a-reuse: 2
-        batch-coverage-mode: 'multi-pass-tiled min-batch: 5 max-batch: 64
+        batch-coverage-mode: 'multi-pass-tiled min-batch: 5 max-batch: 4096
         requires-half-staging?: #t uses-matrix-engine?: #t)
       (make-algebraic-tile-descriptor
         'adaptive-compact-moe-mma 'three-tier-adaptive-moe-gu-mma
         'compact-sram-mma 'moe-gate-up 'iq4_xs "mg_moe_gu_camx_iq4xs"
         32 64 32 128 stripe-n: 32 bank-pad: 4 staged-weights: 2 warps-per-tg: 4
         accumulator-precision: 'fp32-zero-ulp operand-a-reuse: 2
-        batch-coverage-mode: 'multi-pass-tiled min-batch: 5 max-batch: 64
+        batch-coverage-mode: 'multi-pass-tiled min-batch: 5 max-batch: 4096
         requires-half-staging?: #t uses-matrix-engine?: #t)
       (make-algebraic-tile-descriptor
         'adaptive-compact-moe-mma 'three-tier-adaptive-moe-down-mma
         'compact-sram-mma 'moe-down 'q4_0 "mg_moe_dn_camx_q4_0"
         32 64 32 128 stripe-n: 64 bank-pad: 4 staged-weights: 1 warps-per-tg: 4
         accumulator-precision: 'fp32-zero-ulp operand-a-reuse: 4
-        batch-coverage-mode: 'multi-pass-tiled min-batch: 5 max-batch: 64
+        batch-coverage-mode: 'multi-pass-tiled min-batch: 5 max-batch: 4096
         requires-half-staging?: #t uses-matrix-engine?: #t)
       (make-algebraic-tile-descriptor
         'adaptive-compact-moe-mma 'three-tier-adaptive-moe-down-mma
         'compact-sram-mma 'moe-down 'q4_k "mg_moe_dn_camx_q4_k"
         32 64 32 128 stripe-n: 64 bank-pad: 4 staged-weights: 1 warps-per-tg: 4
         accumulator-precision: 'fp32-zero-ulp operand-a-reuse: 4
-        batch-coverage-mode: 'multi-pass-tiled min-batch: 5 max-batch: 64
+        batch-coverage-mode: 'multi-pass-tiled min-batch: 5 max-batch: 4096
         requires-half-staging?: #t uses-matrix-engine?: #t))))
 
 ;; -------------------------------------------------------------------------

@@ -132,7 +132,7 @@
     (def ev-store (make-live-evidence-store))
     (def causal-bypass-hits (make-atomic-fxbox 0))
     ;; REQ-EZPR-5 Boot Barrier: hydrate durable epistemic slab & open short-circuit plane.
-    (let ((br (default-epistemic-live-bridge)))
+    (let ((br (default-epistemic-bridge)))
       (unless (epistemic-serving-online? br)
         (epistemic-boot-serving-plane! br 1))
       (epistemic-sync-dynamic-config! br))
@@ -267,7 +267,7 @@
                     "canonical_entrypoint_contract_violation")
                   (let* ((_cfg-reloaded (let ((n (poll-serve-dynamic-config-throttled!)))
                                           (when (fx> n 0)
-                                            (epistemic-sync-dynamic-config! (default-epistemic-live-bridge)))
+                                            (epistemic-sync-dynamic-config! (default-epistemic-bridge)))
                                           n))
                          (live-prod-key (epoch->producer-key ep (dtype-name (c-kont-model-kv-dtype s.model))))
                          (scope (parse-kv-scope obj live-prod-key))

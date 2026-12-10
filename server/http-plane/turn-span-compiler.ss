@@ -538,7 +538,7 @@
           (telemetry-sink-record-slot! default-http-five-tier-telemetry-sink 11 1)
           (values #f plan summary))
         (let* ((_armed (ensure-http-live-convergence-armed!))
-               (br     (default-epistemic-live-bridge))
+               (br     (default-epistemic-bridge))
                (csup   (default-http-live-convergence-supervisor))
                (reg    (turn-span-plan-regime-name plan))
                (cmask  (turn-span-plan-cone-mask plan))
@@ -749,7 +749,7 @@
         %http-live-conv-sup %http-live-conv-sup-mu
         (lambda (x) (and (live-convergence-supervisor? x) (not (live-convergence-supervisor-closed? x))))
         (lambda ()
-          (let* ((br    (default-epistemic-live-bridge))
+          (let* ((br    (default-epistemic-bridge))
                  (sp    (default-http-span-kernel-supervisor))
                  (wf    (default-http-wave-f-supervisor))
                  (fresh (start-live-convergence-supervisor! br sp wf)))

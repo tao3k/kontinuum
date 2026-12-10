@@ -61,7 +61,7 @@
        (ph-m   (gen-fixnum-range 1000 40000))
        (ph-k   (gen-fixnum-range 50000 90000)))
       (let* ((dir (%mk-tmp-dir "zmb"))
-             (br  (epistemic-live-bridge-create 32 28000 #f dir))
+             (br  (epistemic-bridge-create 32 28000 #f dir))
              (cm-m (fxarithmetic-shift-left 1 b-mut))
              (cm-k (fxarithmetic-shift-left 1 b-keep)))
         (unwind-protect
@@ -75,7 +75,7 @@
                    (rev-ok? (epistemic-reverify-cone! br cm-m #t #t))
                    (h1-m (epistemic-try-http-short-circuit-val! br ph-m 11 cm-m #t "q"))
                    (h1-k (epistemic-try-http-short-circuit-val! br ph-k 11 cm-k #t "q"))
-                   (zblks (epistemic-slot-slab-zombie-blocks (epistemic-live-bridge-slot-slab br))))
+                   (zblks (epistemic-slot-slab-zombie-blocks (epistemic-bridge-slot-slab br))))
               (and (fx= s-m 0) (fx= s-k 1)
                    (equal? h0-m "mut-old") (equal? h0-k "keep-ok")
                    rev-ok?
@@ -91,14 +91,14 @@
       ((b-cone (gen-fixnum-range 0 40))
        (tok    (gen-fixnum-range 100 9999)))
       (let* ((dir (%mk-tmp-dir "l2cb"))
-             (br  (epistemic-live-bridge-create 32 28000 #f dir))
+             (br  (epistemic-bridge-create 32 28000 #f dir))
              (prompt (string-append "deterministic-query-" (number->string tok)))
              (cmask  (fxarithmetic-shift-left 1 b-cone))
              (req-obj (hash ("epistemic_cone_mask" cmask))))
         (unwind-protect
           (begin
             (epistemic-boot-serving-plane! br 1 #f)
-            (probationary-distiller-set-k! (epistemic-live-bridge-distiller br) 1)
+            (probationary-distiller-set-k! (epistemic-bridge-distiller br) 1)
             ;; Capture callback at world-epoch=1, policy-epoch=1 BEFORE mutation!
             (let ((cb (make-epistemic-l2-distill-callback prompt "contract-a" 0.0 1 #f req-obj br)))
               ;; Mutate + mutated-reverify while L2 is in flight (dirty clears back to 0!)
@@ -110,7 +110,7 @@
                               br "req-1" "m" #t prompt "contract-a" 0.0 1 #f req-obj)))
                 (and (procedure? cb)
                      (not hit?)
-                     (fx= (atomic-fxbox-ref (epistemic-live-bridge-l2-auto-promotions br)
+                     (fx= (atomic-fxbox-ref (epistemic-bridge-l2-auto-promotions br)
                                             (memory-order acquire))
                           0)))))
           (%rm-rf-dir! dir)))))
@@ -143,22 +143,22 @@
   (test-suite "Server.scheduler-plane Single-Source Turn-Quiescence, Bridge Isolation & True-SMP Seqlock"
     (test-case "Single-source state sharing: active sp turn blocks bridge hot-reload & metrics match"
       (let* ((dir (%mk-tmp-dir "single"))
-             (br  (epistemic-live-bridge-create 32 28000 #f dir))
-             (sp  (epistemic-live-bridge-serving-plane br)))
+             (br  (epistemic-bridge-create 32 28000 #f dir))
+             (sp  (epistemic-bridge-serving-plane br)))
         (unwind-protect
           (begin
             (epistemic-boot-serving-plane! br 1 #f)
             ;; Authoritative pointer identity across bridge and serving plane
-            (check (eq? (epistemic-live-bridge-config-fence br)
+            (check (eq? (epistemic-bridge-config-fence br)
                         (epistemic-serving-plane-config-fence sp)) => #t)
-            (check (eq? (epistemic-live-bridge-effect-ledger br)
+            (check (eq? (epistemic-bridge-effect-ledger br)
                         (epistemic-serving-plane-effect-ledger sp)) => #t)
-            (check (eq? (epistemic-live-bridge-handoff-firewall br)
+            (check (eq? (epistemic-bridge-handoff-firewall br)
                         (epistemic-serving-plane-handoff-firewall sp)) => #t)
-            (check (eq? (epistemic-live-bridge-long-horizon br)
+            (check (eq? (epistemic-bridge-long-horizon br)
                         (epistemic-serving-plane-coord sp)) => #t)
             ;; StillSlabIface compliance on monolithic 128B slot-slab
-            (let* ((ss (epistemic-live-bridge-slot-slab br))
+            (let* ((ss (epistemic-bridge-slot-slab br))
                    (iface (cast StillSlabIface ss)))
               (check (StillSlabIface? iface) => #t)
               (check (fx= (StillSlabIface-pad-words iface) 15) => #t)
@@ -167,7 +167,7 @@
             (check (epistemic-serving-plane-open-turn! sp) => #t)
             (let ((st-mid (epistemic-hot-reload-config! br #f 2 4)))
               (check (not (eq? st-mid 'applied)) => #t)
-              (check (fx= (coherent-lease-policy-epoch (epistemic-live-bridge-lease-slab br)) 1) => #t))
+              (check (fx= (coherent-lease-policy-epoch (epistemic-bridge-lease-slab br)) 1) => #t))
             ;; Close think & turn on bridge -> reload now succeeds and metrics reflect unified live gen!
             (check (epistemic-close-think! br) => #t)
             (check (epistemic-close-turn! br) => #t)
@@ -182,8 +182,8 @@
     (test-case "Bridge-scoped observer isolation: Bridge A mutation/reload never leaks to Bridge B"
       (let* ((dirA (%mk-tmp-dir "isoA"))
              (dirB (%mk-tmp-dir "isoB"))
-             (brA  (epistemic-live-bridge-create 32 28000 #f dirA))
-             (brB  (epistemic-live-bridge-create 32 28000 #f dirB))
+             (brA  (epistemic-bridge-create 32 28000 #f dirA))
+             (brB  (epistemic-bridge-create 32 28000 #f dirB))
              (evA  '())
              (evB  '()))
         (unwind-protect
@@ -207,9 +207,9 @@
 
     (test-case "True-SMP concurrent seqlock slot-slab stress & atomic telemetry conservation"
       (let* ((dir (%mk-tmp-dir "smp"))
-             (br  (epistemic-live-bridge-create 32 28000 #f dir))
-             (sp  (epistemic-live-bridge-serving-plane br))
-             (ss  (epistemic-live-bridge-slot-slab br))
+             (br  (epistemic-bridge-create 32 28000 #f dir))
+             (sp  (epistemic-bridge-serving-plane br))
+             (ss  (epistemic-bridge-slot-slab br))
              (torn-box (make-atomic-fxbox 0))
              (reads-box (make-atomic-fxbox 0))
              (stop-box (make-atomic-fxbox 0)))

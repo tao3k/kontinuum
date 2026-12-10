@@ -100,8 +100,8 @@
                                          (wave-f-sup-opt #f))
   => live-convergence-supervisor
   (let-values (((nshards nlb hw) (resolve-adaptive-serving-mesh-shards)))
-    (let* ((owns-br?  (not (epistemic-live-bridge? bridge-opt)))
-           (br        (if owns-br? (epistemic-live-bridge-create) (:- bridge-opt epistemic-live-bridge)))
+    (let* ((owns-br?  (not (epistemic-bridge? bridge-opt)))
+           (br        (if owns-br? (epistemic-bridge-create) (:- bridge-opt epistemic-bridge)))
            (_boot     (unless (epistemic-serving-online? br)
                         (epistemic-boot-serving-plane! br 1)))
            (owns-sp?  (not (span-kernel-supervisor? span-sup-opt)))

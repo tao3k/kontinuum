@@ -88,19 +88,19 @@
 ;; Delegates strictly to `star-root-pool-begin-chat-locked!` (keyed by `schema-digest`,
 ;; using official `model-session-last-prompt-ids` & `model-session-next-input-tok` —
 ;; ZERO raw `(vector-ref sess ...)` indexing!).
-(def (cir-begin-chat-root-slot-locked! sess (mc : cir-metal-cache) full-wire
+(def (cir-begin-chat-root-slot-locked! sess (mc : cir-device-cache) full-wire
                                        (schema #f))
   (let* ((eff-schema (if (declarative-operator-schema? schema)
                        schema
                        (causal-ir-compat-incident-schema)))
-         (sr-pool    (cir-metal-cache-star-root-pool mc))
+         (sr-pool    (cir-device-cache-star-root-pool mc))
          (root-sys   (schema-compile-system-prompt eff-schema))
          (digest     (declarative-operator-schema-schema-digest eff-schema)))
     (let-values (((tot saved)
                   (star-root-pool-begin-chat-locked!
-                    sess sr-pool (cir-metal-cache-active? mc) digest root-sys full-wire)))
+                    sess sr-pool (cir-device-cache-active? mc) digest root-sys full-wire)))
       (when (fx> saved 0)
-        (cir-metal-cache-record-root-hit! mc saved))
+        (cir-device-cache-record-root-hit! mc saved))
       (values tot saved))))
 
 ;; Bounded short decode loop with de-echo filter and optional early-stop predicate.
@@ -137,7 +137,7 @@
 
 ;; Declarative schema-driven, injection-resistant, ambiguity-preserving device
 ;; semantic lifter (`REQ-DELC-60`). Zero hardcoded domain vocabulary!
-(def (cir-lift-nl-prose-via-device! sess mu (mc : cir-metal-cache) (prose : :string)
+(def (cir-lift-nl-prose-via-device! sess mu (mc : cir-device-cache) (prose : :string)
                                     (w : causal-world) (vt : :fixnum) (schema #f))
   (let* ((t0         (%now-ms))
          (eff-schema (if (declarative-operator-schema? schema)
@@ -173,13 +173,13 @@
 
 ;; Prefix-anchored quotient-projected device residual scorer protected by
 ;; native `:std/sync/mutex-guard`.
-(def (cir-run-device-residual-scorer! head sess mu (mc : cir-metal-cache) (w : causal-world) (actions : :list)
+(def (cir-run-device-residual-scorer! head sess mu (mc : cir-device-cache) (w : causal-world) (actions : :list)
                                       (vt : :fixnum) (egress-cap : :real)
                                       state-arg (question-txt : :string))
   (let ((head-ms 0.0)
         (gpu-ms  0.0)
         (probs-out '())
-        (pcache (cir-metal-cache-residual-pcache mc)))
+        (pcache (cir-device-cache-residual-pcache mc)))
     (let ((sel
            (causal-project-residual-oracle
              w actions vt
@@ -207,7 +207,7 @@
 ;; Decodes into memory under `mu`, verifies no pruned action is endorsed, and
 ;; flushes SSE network writes strictly outside `mu` (falling back fail-closed to
 ;; 0-GPU `causal-plan-render-cnl` on any invariant violation).
-(def (cir-render-proof-via-device! sess mu (mc : cir-metal-cache) (plan : causal-dag-plan)
+(def (cir-render-proof-via-device! sess mu (mc : cir-device-cache) (plan : causal-dag-plan)
                                    (max-toks : :fixnum) (writer #f) (req-id "") (model-name "")
                                    (is-chat? #t) (schema #f))
   (let* ((t0         (%now-ms))
@@ -301,7 +301,7 @@
                           (let ((live-s (sess-fn rt)))
                             (if (not live-s)
                               (set! gpu-denied? #t)
-                              (let ((live-mc (causal-ir-metal-cache-for-runtime rt live-s)))
+                              (let ((live-mc (causal-ir-device-cache-for-runtime rt live-s)))
                                 (set! gpu-used? #t)
                                 (let-values (((raw lrep rspoof lp lsv lg lms)
                                               (cir-lift-nl-prose-via-device!
@@ -339,7 +339,7 @@
                           (let ((live-s (sess-fn rt)))
                             (if (not live-s)
                               (set! gpu-denied? #t)
-                              (let ((live-mc (causal-ir-metal-cache-for-runtime rt live-s))
+                              (let ((live-mc (causal-ir-device-cache-for-runtime rt live-s))
                                     (pending-wire #f))
                                 (set! gpu-used? #t)
                                 ;; Minimal device lock scope: acquire `mu` ONLY around each round's
@@ -373,7 +373,7 @@
                               (let ((live-s (sess-fn rt)))
                                 (if (not live-s)
                                   (set! gpu-denied? #t)
-                                  (let* ((live-mc (causal-ir-metal-cache-for-runtime rt live-s))
+                                  (let* ((live-mc (causal-ir-device-cache-for-runtime rt live-s))
                                          (r-anc (json-get cir "residual_anchor"))
                                          (r-del (json-get cir "residual_delta"))
                                          (r-st  (if (and (string? r-anc) (string? r-del))
@@ -417,7 +417,7 @@
                                         (let ((live-s (sess-fn rt)))
                                           (if (not live-s)
                                             (fallback-cnl!)
-                                            (let ((live-mc (causal-ir-metal-cache-for-runtime rt live-s)))
+                                            (let ((live-mc (causal-ir-device-cache-for-runtime rt live-s)))
                                               (set! gpu-used? #t)
                                               (let-values (((rtxt rp rsv rg rttft rms)
                                                             (cir-render-proof-via-device!

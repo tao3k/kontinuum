@@ -32,7 +32,9 @@
         :tao3k/kontinuum/runtime/inference-engine/execution-engine-protos
         :tao3k/kontinuum/runtime/inference-engine/execution-engine-batch
         (only-in :tao3k/kontinuum/runtime/residency/features/execution-residency/governor
-                 exec-residency-live-engine-batch-admit?))
+                 exec-residency-live-engine-batch-admit?)
+        (only-in :tao3k/kontinuum/runtime/residency/features/sparse-expert-residency/objects
+                 execute-sparse-expert-routed-waves!))
 
 (export ;; Re-exported POO backend prototypes (`execution-engine-protos.ss`)
         ExecutionEngineProto.
@@ -64,6 +66,9 @@
         engine-retired-pinned-plans
         engine-with-pinned-plan!
         register-lazy-wave-hook!
+        register-sparse-expert-controller!
+        engine-sparse-expert-controller
+        engine-run-sparse-moe-waves!
         engine-create
         engine-destroy!
         engine-model
@@ -167,6 +172,7 @@
 
 (def *next-plan-id-b* (make-atomic-fxbox 1))
 (def *lazy-wave-hook-b* (make-atomic-box (lambda (_model _backend) (void))))
+(def *sparse-expert-controller-b* (make-atomic-box #f))
 (def *mincore-last-probed-b* (make-atomic-fxbox 0))
 (def *mincore-last-total-b*  (make-atomic-fxbox 0))
 
@@ -178,6 +184,24 @@
   (when (procedure? fn)
     (atomic-box-set! *lazy-wave-hook-b* fn (memory-order release)))
   (void))
+
+(def (register-sparse-expert-controller! ctrl)
+  (atomic-box-set! *sparse-expert-controller-b* ctrl (memory-order release))
+  (void))
+
+(def (engine-sparse-expert-controller)
+  (atomic-box-ref *sparse-expert-controller-b* (memory-order acquire)))
+
+(def (engine-run-sparse-moe-waves! routes spine-mask hot-expert-ids exfold-tbl wave-fn
+                                   jacobi-lookahead-experts: (j-experts '())
+                                   expert-bytes-fn: (bytes-fn (lambda (_eid) 1)))
+  (let ((ctrl (engine-sparse-expert-controller)))
+    (if (not ctrl)
+      #f
+      (execute-sparse-expert-routed-waves!
+        ctrl routes spine-mask hot-expert-ids exfold-tbl wave-fn
+        jacobi-lookahead-experts: j-experts
+        expert-bytes-fn: bytes-fn))))
 
 ;; Synchronized lookup for `engine-runtime-state` (falls back to POO slot).
 (def (%try-eng-st x)

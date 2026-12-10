@@ -282,10 +282,10 @@
                    (make-dfa-auto-spec-req #f 8 12 16 4))
                  => #f))))
 
-    (test-case "3. Unified live-substrate-wave-actuator implements WaveActuatorIface + BatchedWaveActuatorIface"
+    (test-case "3. Unified substrate-wave-actuator implements WaveActuatorIface + BatchedWaveActuatorIface"
       (let-values (((dec-if dec-raw) (%make-separated-kbp-decoder)))
         (let-values (((w-if b-if _act-raw)
-                      (make-live-substrate-wave-actuator-ifaces
+                      (make-substrate-wave-actuator-ifaces
                         dec-if dec-raw #f (mcde-store-create 32 16 50 45 65536) #f #f 999 4)))
           (let ((r1 (using (w w-if :- WaveActuatorIface)
                       (w.exec-coalesced-wave! (make-s32vector 1 0) 0 (make-s32vector 2 10) 2 #t))))
@@ -313,7 +313,7 @@
         (unwind-protect
           (let-values (((dec-if dec-raw) (%make-separated-kbp-decoder)))
             (let-values (((w-if b-if _act-raw)
-                          (make-live-substrate-wave-actuator-ifaces
+                          (make-substrate-wave-actuator-ifaces
                             dec-if dec-raw #f #f #f #f 999 1)))
               ;; 4a. Tier 4: Cold novelty -> KBP progressive Plane-0 skip
               (let-values (((em4 raw4) (make-sync-buffer-span-emitter-iface)))
@@ -419,7 +419,7 @@
     (test-case "5. End-to-end HTTP `make-epistemic-l2-distill-callback` -> Lane-B auto-distills unseen prompt!"
       (reset-default-http-live-convergence-supervisor!)
       (reset-default-http-wave-f-supervisor!)
-      (reset-default-epistemic-live-bridge!)
+      (reset-default-epistemic-bridge!)
       (unwind-protect
         (let* ((sup (default-http-live-convergence-supervisor))
                (br  (live-convergence-supervisor-bridge sup))
@@ -450,12 +450,12 @@
         (begin
           (reset-default-http-live-convergence-supervisor!)
           (reset-default-http-wave-f-supervisor!)
-          (reset-default-epistemic-live-bridge!))))
+          (reset-default-epistemic-bridge!))))
 
     (test-case "6. Adversarial mid-flight fact mutation rejects stale HTTP Lane-B observation (zero poisoning)"
       (reset-default-http-live-convergence-supervisor!)
       (reset-default-http-wave-f-supervisor!)
-      (reset-default-epistemic-live-bridge!)
+      (reset-default-epistemic-bridge!)
       (unwind-protect
         (let* ((sup (default-http-live-convergence-supervisor))
                (br  (live-convergence-supervisor-bridge sup))
@@ -476,7 +476,7 @@
         (begin
           (reset-default-http-live-convergence-supervisor!)
           (reset-default-http-wave-f-supervisor!)
-          (reset-default-epistemic-live-bridge!))))
+          (reset-default-epistemic-bridge!))))
 
     (test-case "7. Unified 19-collector Prometheus telemetry & Quint refinement mutant rejection"
       (let ((lines (build-std-telemetry-prometheus-metrics)))

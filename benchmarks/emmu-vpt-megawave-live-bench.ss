@@ -5,7 +5,7 @@
 ;;; Live Apple M2 Pro Metal 3 VPT Mega-Wave Whole-Layer Benchmark (ADR-0110):
 ;;;   Directly executes real Apple Silicon Metal 3 VPT Mega-Wave kernels
 ;;;   (`kont_metal_vpt_dispatch_megawave_slc_async` + `kont_metal_vpt_online_exfold_slc_update`
-;;;    + `kont_metal_vpt_await_cb`) from Gerbil-Scheme `Runtime.emmu +vpt-megawave-live`:
+;;;    + `kont_metal_vpt_await_cb`) from Gerbil-Scheme `Runtime.emmu +vpt-megawave`:
 ;;;     1. Live 16-Layer, 128-Expert (`H=512, SF=256, SHF=256, K=4, Q4_0 < 48 MiB RAM`)
 ;;;        sweep at `B_logical = 4,096` (`waves_fused = 4`, `WS256 + WS-Shuf + Serpentine SLC`):
 ;;;          - Baseline Uncompacted Audit-Exact (`4,096 -> 4,096`)
@@ -14,7 +14,7 @@
 ;;;            Online GPU `W_router` ExFold (`0 B` offline table) + `18 MiB < 24 MiB` SLC Pinning
 ;;;     2. Live 2-Bank Async Metal 3 Overlap || 4 E-Core TDP-Paced `ATTN-3` Stage-0!
 
-(import :tao3k/kontinuum/runtime/emmu/vpt-megawave-live
+(import :tao3k/kontinuum/runtime/emmu/vpt-megawave
         (only-in :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime host-hw-ram-mb host-hw-available-ram-bytes)
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline)
 

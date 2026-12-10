@@ -130,8 +130,8 @@
 
     (test-case "Live PostBandwidthLiveBridge: scheduler ticks, surgical fact mutation, Defect M9 & telemetry"
       (let* ((lpool (lineage-pool-create 32 512))
-             (br    (epistemic-live-bridge-create 64 35000 lpool))
-             (fs    (epistemic-live-bridge-frame-sched br))
+             (br    (epistemic-bridge-create 64 35000 lpool))
+             (fs    (epistemic-bridge-frame-sched br))
              (maskA (fact-id->cone-mask "fact-alpha-pricing"))
              (maskB (fact-id->cone-mask "fact-beta-inventory")))
         ;; Ensure distinct cone bits for disjoint test (fallback if rare collision)

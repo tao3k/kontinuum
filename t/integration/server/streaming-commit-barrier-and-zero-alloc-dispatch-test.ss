@@ -310,7 +310,7 @@
               br (epistemic-string-hash-unboxed "direct-l0-prompt") 0 1 (lambda (_c) "DIRECT_L0_OK") 11 11)
             (let-values (((dec-if dec-raw) (make-bilinear-kbp-progressive-decoder-iface w-msb w-lsb xvec 4 4 vocab 2560 2048))
                          ((em-if _em-raw) (make-sync-buffer-span-emitter-iface)))
-              (let-values (((w-if b-if _ar) (make-live-substrate-wave-actuator-ifaces dec-if dec-raw #f #f #f #f 999 1)))
+              (let-values (((w-if b-if _ar) (make-substrate-wave-actuator-ifaces dec-if dec-raw #f #f #f #f 999 1)))
                 (let ((rcpt (execute-live-convergence-turn-direct!
                               sup
                               (make-live-convergence-turn-request

@@ -10,7 +10,7 @@
 ;;; C / Metal / CUDA lines (`C_METAL_CUDA_FILES_CHANGED=0`).
 ;;; Queries Lever-E `csrc/ffi-*` capability functions directly (`tpr-cap-mask`,
 ;;; `czw-cap-mask`, `e2e-cap-mask`) without importing legacy `runtime/emmu/*`
-;;; wrappers affected by Audit F7* (`superwave-unify.ss:71`, `vpt-megawave-live.ss:66`,
+;;; wrappers affected by Audit F7* (`superwave-unify.ss:71`, `vpt-megawave.ss:66`,
 ;;; `tiered-pyramid-ring.ss:64`).
 
 (import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops

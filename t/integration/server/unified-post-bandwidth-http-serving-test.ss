@@ -47,7 +47,7 @@
 
     (test-case "1. REQ-EZPR-5 Boot Barrier blocks pre-boot HTTP short-circuit & opens post-boot"
       (let* ((dir (make-temporary-file-name "kont-wave12-boot"))
-             (br  (epistemic-live-bridge-create 32 35000 #f dir)))
+             (br  (epistemic-bridge-create 32 35000 #f dir)))
         (check (epistemic-serving-online? br) => #f)
         (let-values (((hit? status payload _meta)
                       (evaluate-epistemic-http-short-circuit
@@ -63,7 +63,7 @@
 
     (test-case "2. Sealed OpenAI JSON short-circuit vs IntentOpen determinism firewall"
       (let* ((dir    (make-temporary-file-name "kont-wave12-openai"))
-             (br     (epistemic-live-bridge-create 32 35000 #f dir))
+             (br     (epistemic-bridge-create 32 35000 #f dir))
              (prompt "Compute canonical VAT rate for SKU-42")
              (phash  (epistemic-string-hash-unboxed prompt))
              (cmask  (fact-id->cone-mask "fact:vat-rate-42")))
@@ -117,14 +117,14 @@
                            #f))))
         ;; Instance 1: cold boot, install morphism, seal & persist alternating A/B slab
         (let ((sealed-ep 1))
-          (let ((br1 (epistemic-live-bridge-create 32 35000 #f dir)))
+          (let ((br1 (epistemic-bridge-create 32 35000 #f dir)))
             (epistemic-boot-serving-plane! br1 1 resolver)
             (epistemic-install-short-circuit!
               br1 phash 0 cmask (lambda (_ctx) "COMPLIANT_R77_SEALED") 77 7701)
             (let ((sr (epistemic-seal-and-persist! br1 #t 2048 '() 'none)))
               (set! sealed-ep (.@ sr epoch))))
           ;; Instance 2: brand-new cold process bridge hydrated from PackStore -> Request #1 hits L0!
-          (let ((br2 (epistemic-live-bridge-create 32 35000 #f dir)))
+          (let ((br2 (epistemic-bridge-create 32 35000 #f dir)))
             (epistemic-boot-serving-plane! br2 sealed-ep resolver)
             (let ((hs (epistemic-health-summary br2)))
               (check (hash-ref hs "boot_barrier_online") => #t)
@@ -142,7 +142,7 @@
     (test-case "4. Single Coherent Invalidation Fence (zero split-brain, zero clean-cone waste)"
       (let* ((dir  (make-temporary-file-name "kont-wave12-fence"))
              (lp   (lineage-pool-create 64 256))
-             (br   (epistemic-live-bridge-create 32 35000 lp dir))
+             (br   (epistemic-bridge-create 32 35000 lp dir))
              (p1   "Quote live tariff for fact:alpha")
              (p2   "Quote stable rule for fact:compliance-beta-02")
              (m1   (fact-id->cone-mask "fact:alpha"))
@@ -186,7 +186,7 @@
       (reset-draft-provider-metrics!)
       (let* ((dir  (make-temporary-file-name "kont-wave12-spec"))
              (lp   (lineage-pool-create 64 512))
-             (br   (epistemic-live-bridge-create 32 35000 lp dir))
+             (br   (epistemic-bridge-create 32 35000 lp dir))
              (hist (mk-s32-vec '(10 20 30 40 50 60 70 80)))
              (qbuf (mk-s32-vec '(10 20)))
              (n-thr 8)

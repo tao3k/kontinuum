@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Red-Team Live Metal 3 Hardware Integration Test for ADR-0110:
-;;;   Direct Scheme->Metal 3 VPT Mega-Wave Live Bridge (`Runtime.emmu +vpt-megawave-live`):
+;;;   Direct Scheme->Metal 3 VPT Mega-Wave Live Bridge (`Runtime.emmu +vpt-megawave`):
 ;;;     1. Explicit Yuanxu DI resolution & capability verification.
 ;;;     2. Audit-Exact 0-ULP Bit-Identical Parity: uncompacted vs Merkle-compacted
 ;;;        real Metal 3 VPT Mega-Wave (`memcmp == 0` / exact IEEE-754 bits, 0 NaNs).
@@ -20,10 +20,10 @@
 (import :std/test
         :clan/poo/object
         :tao3k/kontinuum/init
-        :tao3k/kontinuum/runtime/emmu/vpt-megawave-live
+        :tao3k/kontinuum/runtime/emmu/vpt-megawave
         :tao3k/kontinuum/runtime/wave-pipeline/dynamic-pipeline)
 
-(export emmu-vpt-megawave-live-redteam-test)
+(export emmu-vpt-megawave-redteam-test)
 
 (def (%f32-cosine-sim (a :~ f32vector?) (b :~ f32vector?)) => :flonum
   (let ((n (min (f32vector-length a) (f32vector-length b))))
@@ -47,15 +47,15 @@
     (u32vector-set! bs w (bitwise-ior (u32vector-ref bs w)
                                       (fxarithmetic-shift-left 1 b)))))
 
-(def emmu-vpt-megawave-live-redteam-test
-  (test-suite "ADR-0110 Live Metal 3 VPT Mega-Wave Bridge (+vpt-megawave-live) Red-Team"
+(def emmu-vpt-megawave-redteam-test
+  (test-suite "ADR-0110 Live Metal 3 VPT Mega-Wave Bridge (+vpt-megawave) Red-Team"
 
-    (test-case "1. Explicit Yuanxu Runtime.emmu +vpt-megawave-live DI & live caps"
+    (test-case "1. Explicit Yuanxu Runtime.emmu +vpt-megawave DI & live caps"
       (let* ((em (.get Runtime emmu))
-             (mw (.get em vpt-megawave-live)))
+             (mw (.get em vpt-megawave)))
         (check (object? mw) => #t)
-        (check (.ref mw 'feature) => 'vpt-megawave-live)
-        (check ((.get mw emmu-has-vpt-megawave-live?)) => #t)))
+        (check (.ref mw 'feature) => 'vpt-megawave)
+        (check ((.get mw emmu-has-vpt-megawave?)) => #t)))
 
     (test-case "2. Live Metal 3 Audit-Exact 0-ULP Merkle Parity, Monotone Spine-Join & Online ExFold"
       (let* ((L 4) (E 32) (H 256) (SF 256) (SHF 256) (K 4)

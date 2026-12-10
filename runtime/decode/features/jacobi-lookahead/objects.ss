@@ -11,7 +11,7 @@
 (import (only-in :clan/poo/object .o object?)
         "types.ss"
         "engine.ss"
-        "metal-driver.ss"
+        "device-driver.ss"
         "tree-grammar-driver.ss")
 
 (export DecodeJacobiLookaheadExports
@@ -44,6 +44,13 @@
       (reset-planner! := jacobi-planner-reset!)
       (attach-sub-ms-slot! := jacobi-planner-attach-sub-ms-slot!)
       (telemetry-snapshot := jacobi-planner-telemetry-snapshot)
+      (jacobi-device-driver := JacobiDeviceDriver.)
+      (create-device-driver := create-jacobi-device-driver)
+      (device-seed-tokens! := jacobi-device-seed-tokens!)
+      (device-observe-external! := jacobi-device-observe-external-tokens!)
+      (device-draft-v! := jacobi-device-draft-v!)
+      (device-exec-wave! := jacobi-device-exec-wave!)
+      (device-driver-stats := jacobi-device-driver-stats)
       (jacobi-metal-driver := JacobiMetalDriver.)
       (create-metal-driver := create-jacobi-metal-driver)
       (make-shadow-draft-slot := make-shadow-draft-sub-ms-slot-adapter)

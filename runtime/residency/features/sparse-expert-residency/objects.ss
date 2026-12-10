@@ -22,6 +22,7 @@
         (only-in :clan/poo/object .def .o .@ object?)
         (only-in :clan/poo/mop .defgeneric prototype)
         (only-in :tao3k/kontinuum/std/protocols/objects defmethod/tracked)
+        :tao3k/kontinuum/runtime/residency/moe-exfold-tripath
         "types.ss")
 
 (export
@@ -31,6 +32,9 @@
   sparse-residency-thrash-cooldown
   ;; Unbounded greedy micro-wave partitioner (`B > 64` deadlock-free!)
   partition-micro-waves
+  ;; Unified lock-free MoE tri-path + Jacobi G4 + micro-wave executor (`REQ-DELC-64`)
+  confine-jacobi-lookahead-experts
+  execute-sparse-expert-routed-waves!
   ;; Controller lifecycle & operations
   create-sparse-expert-controller
   sparse-expert-register-spine!
@@ -375,6 +379,102 @@
       (sparse-expert-evict-unpinned! ctrl nb evict-cb))
     nb))
 
+;; ============================================================================
+;; 5. Unified Lock-Free Tri-Path MoE + Jacobi G4 Confinement + Micro-Wave
+;;    RAII Executor (`REQ-DELC-64`, `SparseExpertWaveRoutingSafety.lean`)
+;; ============================================================================
+
+;; Hardware Gap G4 Confinement: restricts speculative lookahead expert requests
+;; `j-experts` strictly to the verification active set `v-experts`, guaranteeing
+;; `|V_exp U J_confined| == |V_exp|` (zero extra cold expert DRAM traffic).
+;; Returns `(values confined-j rejected-j)`.
+(def (confine-jacobi-lookahead-experts (v-experts : :list) (j-experts : :list))
+  (let ((v-ht (make-hash-table)))
+    (for-each (lambda (e) (hash-put! v-ht e #t)) v-experts)
+    (let lp ((xs j-experts) (kept '()) (rej '()))
+      (if (null? xs)
+        (values (reverse kept) (reverse rej))
+        (let ((e (car xs)))
+          (if (hash-key? v-ht e)
+            (lp (cdr xs) (cons e kept) rej)
+            (lp (cdr xs) kept (cons e rej))))))))
+
+(def (%dedup-unique-list xs)
+  (let ((seen (make-hash-table)))
+    (let lp ((cur xs) (acc '()))
+      (if (null? cur)
+        (reverse acc)
+        (let ((e (car cur)))
+          (if (hash-key? seen e)
+            (lp (cdr cur) acc)
+            (begin
+              (hash-put! seen e #t)
+              (lp (cdr cur) (cons e acc)))))))))
+
+;; Executes a routed MoE wave under strict `SparseExpertResidency` physical floor
+;; and RAII `unwind-protect` wave-pin lifecycle (`0` mutexes on routing hot path,
+;; `0` orphan pin leaks even on exception, `|V_exp U J_confined| == |V_exp|`).
+(def (execute-sparse-expert-routed-waves!
+       (ctrl : sparse-expert-controller)
+       (routes : :list)
+       spine-mask
+       (hot-expert-ids : :list)
+       exfold-tbl
+       (wave-fn : :procedure)
+       jacobi-lookahead-experts: (j-experts '())
+       tau-fold-bps: (tau-bps 150)
+       max-fold-fanin: (max-fi 4)
+       pdscope-min-tokens: (pd-min 4)
+       cpu-i8mm-avail?: (i8mm-ok? #t)
+       expert-bytes-fn: (bytes-fn (lambda (_eid) 1))
+       evict-cb: (evict-cb #f)
+       load-cb: (load-cb #f))
+  (let* ((routed (route-moe-prefill-tripath
+                   routes spine-mask hot-expert-ids exfold-tbl
+                   tau-fold-bps: tau-bps
+                   max-fold-fanin: max-fi
+                   pdscope-min-tokens: pd-min
+                   cpu-i8mm-avail?: i8mm-ok?))
+         (gpu-hot (or (hash-get routed "gpu_hot_batch") '()))
+         (pd-cold (or (hash-get routed "pdscope_prefetch") '()))
+         (cpu-cold (or (hash-get routed "dops_i8mm_cpu") '()))
+         (v-keys  (%dedup-unique-list
+                    (append
+                      (map (lambda (r) (cons (:- (list-ref r 0) :fixnum) (:- (list-ref r 2) :fixnum))) gpu-hot)
+                      (map (lambda (r) (cons (:- (list-ref r 0) :fixnum) (:- (list-ref r 2) :fixnum))) pd-cold)
+                      (map (lambda (r) (cons (:- (list-ref r 0) :fixnum) (:- (list-ref r 2) :fixnum))) cpu-cold))))
+         (v-exp   (%dedup-unique-list (map cdr v-keys))))
+    (let-values (((j-kept j-rej) (confine-jacobi-lookahead-experts v-exp j-experts)))
+      (let* ((items (map (lambda (lk)
+                           (let* ((lid (:- (car lk) :fixnum))
+                                  (eid (:- (cdr lk) :fixnum))
+                                  (sz  (fxmax 1 (:- (bytes-fn eid) :fixnum))))
+                             (sparse-expert-register! ctrl lid eid sz)
+                             (cons lk sz)))
+                         v-keys))
+             (budget (sparse-expert-controller-expert-budget-bytes ctrl))
+             (waves  (partition-micro-waves budget items))
+             (ran    0))
+        (for-each
+          (lambda (sw)
+            (let ((keys (map car sw)))
+              (let-values (((ok? pinned-slots) (sparse-expert-admit-sub-wave! ctrl keys evict-cb load-cb)))
+                (when ok?
+                  (unwind-protect
+                    (begin
+                      (wave-fn keys)
+                      (set! ran (fx+ ran 1)))
+                    (sparse-expert-complete-sub-wave! ctrl pinned-slots))))))
+          waves)
+        (hash-put! routed "v_experts_unique" v-exp)
+        (hash-put! routed "jacobi_confined_experts" j-kept)
+        (hash-put! routed "jacobi_rejected_experts" j-rej)
+        (hash-put! routed "micro_waves_planned" (length waves))
+        (hash-put! routed "micro_waves_executed" ran)
+        (hash-put! routed "resident_bytes_after" (sparse-expert-controller-resident-bytes ctrl))
+        (hash-put! routed "pinned_bytes_after" (sparse-expert-controller-pinned-bytes ctrl))
+        routed))))
+
 (def (sparse-expert-controller-stats (ctrl : sparse-expert-controller)) => :list
   (list (cons 'expert-budget-bytes (sparse-expert-controller-expert-budget-bytes ctrl))
         (cons 'spine-bytes         (sparse-expert-controller-spine-bytes ctrl))
@@ -402,6 +502,8 @@
       (complete-sub-wave! := sparse-expert-complete-sub-wave!)
       (speculative-prefetch! := sparse-expert-speculative-prefetch!)
       (shift-budget! := sparse-expert-shift-budget!)
+      (confine-jacobi-experts := confine-jacobi-lookahead-experts)
+      (execute-routed-waves! := execute-sparse-expert-routed-waves!)
       (stats := sparse-expert-controller-stats)
       (telemetry := sparse-expert-telemetry-snapshot)))
 

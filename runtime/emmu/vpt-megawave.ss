@@ -4,7 +4,7 @@
 ;;;
 ;;; Live Metal 3 VPT Mega-Wave + 0-ULP Radix Merkle Compaction + Monotone
 ;;; Spine-Join + Online GPU ExFold + 2-Bank Async Overlap Runtime Feature
-;;; (`runtime/emmu/vpt-megawave-live.ss`, `ADR-0110` x `REQ-EMMU-62..67`).
+;;; (`runtime/emmu/vpt-megawave.ss`, `ADR-0110` x `REQ-EMMU-62..67`).
 ;;;
 ;;; Pure Hexagonal Yuanxu DI:
 ;;;   - Zero hardcoded model names or layer counts.
@@ -23,7 +23,7 @@
         +vpt-megawave-cap-metal3-live+
         +vpt-megawave-cap-online-exfold+
         vpt-megawave-caps
-        emmu-has-vpt-megawave-live?
+        emmu-has-vpt-megawave?
         vpt-megawave-engine
         vpt-megawave-engine?
         vpt-megawave-engine-n-layers
@@ -66,7 +66,7 @@
 (def (vpt-megawave-caps) => :fixnum
   (:- (vpt-megawave-cap-mask) :fixnum))
 
-(def (emmu-has-vpt-megawave-live?) => :boolean
+(def (emmu-has-vpt-megawave?) => :boolean
   (= (bitwise-and (vpt-megawave-caps) 15) 15))
 
 (defstruct vpt-megawave-engine

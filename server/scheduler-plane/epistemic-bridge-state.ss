@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge-state
-;;; Feature:   Core `epistemic-live-bridge` state record, zero-closure
+;;; Feature:   Core `epistemic-bridge` state record, zero-closure
 ;;;            `unwind-protect` locking, unified Still-Slab ownership shared
 ;;;            with `epistemic-serving-plane` (zero split-brain), seqlock
 ;;;            128B still slot-metadata slab (`epistemic-slot-slab`), exact-once
@@ -34,13 +34,13 @@
   +epistemic-default-est-weight-bytes+
   +epistemic-zero-fwht+
   with-bridge-lock
-  (struct-out epistemic-live-bridge)
+  (struct-out epistemic-bridge)
   fact-id->cone-mask
   %island-code->name
   %epistemic-total-http-hits
-  epistemic-live-bridge-create
-  default-epistemic-live-bridge
-  reset-default-epistemic-live-bridge!
+  epistemic-bridge-create
+  default-epistemic-bridge
+  reset-default-epistemic-bridge!
   epistemic-bridge-close!
   epistemic-bridge-closed?
   epistemic-bridge-epochs
@@ -60,7 +60,7 @@
   ((_ mu body ...)
    (with-owned-mutex-wait mu body ...)))
 
-(defstruct epistemic-live-bridge
+(defstruct epistemic-bridge
   ((mu                        : :t)
    (frame-sched               : epistemic-frame-scheduler)
    (frontier                  : frontier-governance-coord)
@@ -114,11 +114,11 @@
         ((fx= code 2) "matrix_cube")
         (else "vector_simd")))
 
-(def (%epistemic-total-http-hits (br : epistemic-live-bridge)) => :fixnum
-  (fx+ (coherent-lease-http-hits (epistemic-live-bridge-lease-slab br))
-       (padded-cpu-stripe-sum (epistemic-live-bridge-http-hit-stripes br))))
+(def (%epistemic-total-http-hits (br : epistemic-bridge)) => :fixnum
+  (fx+ (coherent-lease-http-hits (epistemic-bridge-lease-slab br))
+       (padded-cpu-stripe-sum (epistemic-bridge-http-hit-stripes br))))
 
-(def (epistemic-live-bridge-create
+(def (epistemic-bridge-create
        (tlb-cap : :fixnum := 64)
        (thermal-cap-mw : :fixnum := +SILICON-TDP-CAP-MW+)
        (lpool #f)
@@ -143,8 +143,8 @@
          (cl  (coherent-lease-create #t +TQCE-PROJ-DFA+ 8))
          (ss  (epistemic-slot-slab-create cap))
          (hs  (make-padded-cpu-stripes)))
-    (make-epistemic-live-bridge
-      (make-mutex 'epistemic-live-bridge)
+    (make-epistemic-bridge
+      (make-mutex 'epistemic-bridge)
       fs fg sp (probationary-distiller-create 256 3) lh rr bg wd el hf cf cl cap
       ss (##still-copy (make-s64vector cap 0)) (##still-copy (make-s64vector cap 0))
       (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
@@ -158,46 +158,46 @@
 (def %default-epistemic-bridge-mu (make-mutex 'default-epistemic-bridge))
 (def %default-epistemic-bridge-box (make-atomic-box #f))
 
-(def (default-epistemic-live-bridge)
+(def (default-epistemic-bridge)
   (let ((cur (atomic-box-ref %default-epistemic-bridge-box (memory-order acquire))))
-    (if (epistemic-live-bridge? cur)
+    (if (epistemic-bridge? cur)
       cur
       (with-bridge-lock %default-epistemic-bridge-mu
         (or (atomic-box-ref %default-epistemic-bridge-box (memory-order acquire))
-            (let ((nb (epistemic-live-bridge-create)))
+            (let ((nb (epistemic-bridge-create)))
               (atomic-box-set! %default-epistemic-bridge-box nb (memory-order release))
               nb))))))
 
-(def (reset-default-epistemic-live-bridge!
+(def (reset-default-epistemic-bridge!
        (store-dir : :string := ".cache/epistemic-slab"))
   (with-bridge-lock %default-epistemic-bridge-mu
-    (let ((nb (epistemic-live-bridge-create 64 +SILICON-TDP-CAP-MW+ #f store-dir)))
+    (let ((nb (epistemic-bridge-create 64 +SILICON-TDP-CAP-MW+ #f store-dir)))
       (atomic-box-set! %default-epistemic-bridge-box nb (memory-order release))
       nb)))
 
 ;; Exact-once atomic shutdown fence coupled to `frontier-governance-close!`.
-(def (epistemic-bridge-closed? (br : epistemic-live-bridge)) => :boolean
-  (or (##fx= (atomic-fxbox-ref (epistemic-live-bridge-closed-b br) (memory-order acquire)) 1)
-      (frontier-governance-closed? (epistemic-live-bridge-frontier br))))
+(def (epistemic-bridge-closed? (br : epistemic-bridge)) => :boolean
+  (or (##fx= (atomic-fxbox-ref (epistemic-bridge-closed-b br) (memory-order acquire)) 1)
+      (frontier-governance-closed? (epistemic-bridge-frontier br))))
 
-(def (epistemic-bridge-close! (br : epistemic-live-bridge)) => :boolean
-  (let ((first? (fx= (atomic-fxbox-swap! (epistemic-live-bridge-closed-b br) 1 (memory-order acquire-release)) 0)))
-    (frontier-governance-close! (epistemic-live-bridge-frontier br))
+(def (epistemic-bridge-close! (br : epistemic-bridge)) => :boolean
+  (let ((first? (fx= (atomic-fxbox-swap! (epistemic-bridge-closed-b br) 1 (memory-order acquire-release)) 0)))
+    (frontier-governance-close! (epistemic-bridge-frontier br))
     first?))
 
 ;; Wait-free snapshot of `(values world-epoch policy-epoch rewind-epoch)`.
-(def (epistemic-bridge-epochs (br : epistemic-live-bridge))
-  (values (atomic-fxbox-ref (epistemic-live-bridge-world-epoch-box br) (memory-order acquire))
-          (coherent-lease-policy-epoch (epistemic-live-bridge-lease-slab br))
-          (frontier-rewind-epoch (epistemic-live-bridge-frontier br))))
+(def (epistemic-bridge-epochs (br : epistemic-bridge))
+  (values (atomic-fxbox-ref (epistemic-bridge-world-epoch-box br) (memory-order acquire))
+          (coherent-lease-policy-epoch (epistemic-bridge-lease-slab br))
+          (frontier-rewind-epoch (epistemic-bridge-frontier br))))
 
 ;; Verify single shared state identity between bridge and serving plane (zero split-brain).
-(def (epistemic-bridge-unified-slabs? (br : epistemic-live-bridge)) => :boolean
-  (let ((sp (epistemic-live-bridge-serving-plane br)))
-    (and (eq? (epistemic-live-bridge-long-horizon br) (epistemic-serving-plane-coord sp))
-         (eq? (epistemic-live-bridge-effect-ledger br) (epistemic-serving-plane-effect-ledger sp))
-         (eq? (epistemic-live-bridge-handoff-firewall br) (epistemic-serving-plane-handoff-firewall sp))
-         (eq? (epistemic-live-bridge-config-fence br) (epistemic-serving-plane-config-fence sp)))))
+(def (epistemic-bridge-unified-slabs? (br : epistemic-bridge)) => :boolean
+  (let ((sp (epistemic-bridge-serving-plane br)))
+    (and (eq? (epistemic-bridge-long-horizon br) (epistemic-serving-plane-coord sp))
+         (eq? (epistemic-bridge-effect-ledger br) (epistemic-serving-plane-effect-ledger sp))
+         (eq? (epistemic-bridge-handoff-firewall br) (epistemic-serving-plane-handoff-firewall sp))
+         (eq? (epistemic-bridge-config-fence br) (epistemic-serving-plane-config-fence sp)))))
 
 ;; Thread-safe global & bridge-scoped fact mutation / semantic policy-bump observer registries.
 (def %epistemic-fact-observers-mu (make-mutex 'epistemic-fact-observers))
@@ -219,27 +219,27 @@
                        (memory-order release))))
   (void))
 
-(def (epistemic-register-bridge-observer! (br : epistemic-live-bridge)
+(def (epistemic-register-bridge-observer! (br : epistemic-bridge)
                                           (id : :symbol) (fn : :procedure)) => :void
-  (with-bridge-lock (epistemic-live-bridge-mu br)
-    (let ((cur (epistemic-live-bridge-bridge-observers br)))
-      (set! (epistemic-live-bridge-bridge-observers br)
+  (with-bridge-lock (epistemic-bridge-mu br)
+    (let ((cur (epistemic-bridge-bridge-observers br)))
+      (set! (epistemic-bridge-bridge-observers br)
             (cons (cons id fn) (filter (lambda (p) (not (eq? (car p) id))) cur)))))
   (void))
 
-(def (epistemic-unregister-bridge-observer! (br : epistemic-live-bridge)
+(def (epistemic-unregister-bridge-observer! (br : epistemic-bridge)
                                             (id : :symbol)) => :void
-  (with-bridge-lock (epistemic-live-bridge-mu br)
-    (let ((cur (epistemic-live-bridge-bridge-observers br)))
-      (set! (epistemic-live-bridge-bridge-observers br)
+  (with-bridge-lock (epistemic-bridge-mu br)
+    (let ((cur (epistemic-bridge-bridge-observers br)))
+      (set! (epistemic-bridge-bridge-observers br)
             (filter (lambda (p) (not (eq? (car p) id))) cur))))
   (void))
 
 (def (%epistemic-notify-fact-observers! op mask fact-id world-epoch (br #f))
   (let ((gobs (atomic-box-ref %epistemic-fact-observers-box (memory-order acquire)))
-        (bobs (if (epistemic-live-bridge? br)
-                (with-bridge-lock (epistemic-live-bridge-mu br)
-                  (epistemic-live-bridge-bridge-observers br))
+        (bobs (if (epistemic-bridge? br)
+                (with-bridge-lock (epistemic-bridge-mu br)
+                  (epistemic-bridge-bridge-observers br))
                 '())))
     (for-each (lambda (p) (with-catch (lambda (_e) #f) (lambda () ((cdr p) op mask fact-id world-epoch)))) gobs)
     (for-each (lambda (p) (with-catch (lambda (_e) #f) (lambda () ((cdr p) op mask fact-id world-epoch)))) bobs)))

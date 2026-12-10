@@ -224,7 +224,7 @@
             (check (slice-residency-distill-admissible? #t 0 #t) => #t)
             ;; Register a Lane-B observer and confirm callback skips observer under breaker OPEN
             (let ((obs-hits (make-atomic-fxbox 0))
-                  (br (default-epistemic-live-bridge)))
+                  (br (default-epistemic-bridge)))
               (register-epistemic-lane-b-observer!
                 'rt165-probe
                 (lambda (_p _a _m _w _pe _re _o)

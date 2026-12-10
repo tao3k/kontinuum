@@ -22,19 +22,19 @@ package KontinuumActorServingSupervisorProtocol {
   }
 
   requirement def <'REQ-NASSP-1'> ZeroPerTurnThreadSpawnAcrossServingSupervisors {
-    doc /* live-serving-convergence-actor, mcone-hole-actor, bitplane-fastweight-actor, and span-serving-actor spawn zero ephemeral per-turn worker threads and run their supervisor and distiller loops via native spawn-actor with eager actor-local-state while preserving zero condition variables and zero raw mutexes across all production trees. */
+    doc /* serving-convergence-actor, mcone-hole-actor, bitplane-fastweight-actor, and span-serving-actor spawn zero ephemeral per-turn worker threads and run their supervisor and distiller loops via native spawn-actor with eager actor-local-state while preserving zero condition variables and zero raw mutexes across all production trees. */
   }
 
   requirement def <'REQ-NASSP-2'> HardwareAdaptiveCoordinatorAndDistillerShardMesh {
-    doc /* live-serving-convergence-actor derives coordinator and background distiller shard counts from live host hardware telemetry via probe-adaptive-actor-hardware and resolve-adaptive-dispatch-workers (zero hardcoded core counts) and gates coordinator startup on an explicit completion publication barrier before serving turns. */
+    doc /* serving-convergence-actor derives coordinator and background distiller shard counts from live host hardware telemetry via probe-adaptive-actor-hardware and resolve-adaptive-dispatch-workers (zero hardcoded core counts) and gates coordinator startup on an explicit completion publication barrier before serving turns. */
   }
 
   requirement def <'REQ-NASSP-3'> AtomicPreEnqueueAdmissionAndDrainBeforeCloseOrdering {
-    doc /* live-serving-convergence-actor, mcone-hole-actor, and bitplane-fastweight-actor dispatch concurrent turns and distillation RPCs through persistent native-actor-dispatch-pool instances whose packed (closed | in-flight) admission increments before enqueue and whose 4-step Drain-Before-Stop close completes before any lease ledger, epistemic backbone, distiller shard, or owned child supervisor teardown. */
+    doc /* serving-convergence-actor, mcone-hole-actor, and bitplane-fastweight-actor dispatch concurrent turns and distillation RPCs through persistent native-actor-dispatch-pool instances whose packed (closed | in-flight) admission increments before enqueue and whose 4-step Drain-Before-Stop close completes before any lease ledger, epistemic backbone, distiller shard, or owned child supervisor teardown. */
   }
 
   requirement def <'REQ-NASSP-4'> ModularizedServingSupervisorFacadesUnderSixFiftyLines {
-    doc /* span-serving-actor, mcone-hole-actor, bitplane-fastweight-actor, and live-serving-convergence-actor are cleanly decomposed into turn-execution submodules and native supervisor facades, keeping every touched and newly authored module at or below 650 lines while preserving 100 percent of public exports and ABI. */
+    doc /* span-serving-actor, mcone-hole-actor, bitplane-fastweight-actor, and serving-convergence-actor are cleanly decomposed into turn-execution submodules and native supervisor facades, keeping every touched and newly authored module at or below 650 lines while preserving 100 percent of public exports and ABI. */
   }
 
   requirement def <'REQ-NASSP-5'> EventDrivenZeroPollFederatedStrategyGossipActor {

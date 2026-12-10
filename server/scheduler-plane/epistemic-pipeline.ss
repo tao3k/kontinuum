@@ -45,20 +45,20 @@
   LiveGraduatedShortCircuitStage.
   LiveUmaAnchorAuditStage.
   EpistemicLiveServingPipeline.
-  run-epistemic-live-pipeline!)
+  run-epistemic-pipeline!)
 
 ;; ============================================================================
 ;; 1. `Std.Types` `StillSlabIface` + `:std/iter` Uniform Slab Audit
 ;; ============================================================================
 
-(def (live-bridge-still-slabs (br : epistemic-live-bridge) (uma-lease #f))
-  (let ((base (list (cons 'turn-config-fence (epistemic-live-bridge-config-fence br))
-                    (cons 'coherent-serving-lease (epistemic-live-bridge-lease-slab br)))))
+(def (live-bridge-still-slabs (br : epistemic-bridge) (uma-lease #f))
+  (let ((base (list (cons 'turn-config-fence (epistemic-bridge-config-fence br))
+                    (cons 'coherent-serving-lease (epistemic-bridge-lease-slab br)))))
     (if (decision-head-uma-lease? uma-lease)
       (append base (list (cons 'decision-head-uma-lease (uma-lease-cell uma-lease))))
       base)))
 
-(def (live-bridge-still-slabs-audit (br : epistemic-live-bridge) (uma-lease #f))
+(def (live-bridge-still-slabs-audit (br : epistemic-bridge) (uma-lease #f))
   (for/collect ((entry (live-bridge-still-slabs br uma-lease)))
     (let* ((name   (car entry))
            (slab   (cdr entry))
@@ -104,7 +104,7 @@
   feature-name:        'unified-live-epistemic-serving-bridge
   implementation-name: 'shared-slab-triple-epoch-frontier-coupled-bridge
   zero-ulp-exact?:     #t
-  create:              epistemic-live-bridge-create
+  create:              epistemic-bridge-create
   close!:              epistemic-bridge-close!
   closed?:             epistemic-bridge-closed?
   epochs:              epistemic-bridge-epochs
@@ -127,7 +127,7 @@
   (if (not (list? ctx))
     #t
     (let ((bp (assq 'bridge ctx)))
-      (if (and bp (epistemic-live-bridge? (cdr bp)))
+      (if (and bp (epistemic-bridge? (cdr bp)))
         (let ((br (cdr bp)))
           (and (not (epistemic-bridge-closed? br))
                (epistemic-bridge-unified-slabs? br)))
@@ -191,7 +191,7 @@
       live-frontier-guard-rejects)))
 
 (.def (EpistemicLiveTelemetryCollector. self [ServingPlaneTelemetryMixin.])
-  feature-name:        'epistemic-live-bridge-telemetry
+  feature-name:        'epistemic-bridge-telemetry
   implementation-name: 'still-slab-backed-live-bridge-governor-collector
   zero-ulp-exact?:     #t
   telemetry-sink:      default-live-bridge-telemetry-sink)
@@ -240,8 +240,8 @@
          (if (and fp (frontier-governance-coord? (cdr fp)))
            (cdr fp)
            (let ((bp (assq 'bridge ctx)))
-             (and bp (epistemic-live-bridge? (cdr bp))
-                  (epistemic-live-bridge-frontier (cdr bp))))))))
+             (and bp (epistemic-bridge? (cdr bp))
+                  (epistemic-bridge-frontier (cdr bp))))))))
 
 (define-pipeline-stage LiveFrontierGovernanceStage. (GuardStageMixin.)
   (feature: 'live-frontier-governance-guard-stage)
@@ -281,7 +281,7 @@
         (begin
           (%emit-slot! ctx 4 1)
           (cons (cons 'short-circuit-status 'cold-novelty-bypass) ctx))
-        (if (epistemic-live-bridge? br)
+        (if (epistemic-bridge? br)
           (let-values (((st ans slot ep gen)
                         (epistemic-try-http-short-circuit-fast! br ph ch rmask spec? q sep #f mid)))
             (if (eq? st 'l0-short-circuit)
@@ -322,7 +322,7 @@
 
 ;; Execute the live pipeline under `Std.Telemetry`'s zero-capture SRFI-226 capability
 ;; and `Std.Pipelines`'s 2-arg regime dispatch (honoring `ColdNoveltyServingRegime.`).
-(def (run-epistemic-live-pipeline! (ctx : :list)
+(def (run-epistemic-pipeline! (ctx : :list)
                                    (regime ServingRegimeBase.)
                                    (sink default-live-bridge-telemetry-sink))
   (with-telemetry-sink (tcap sink)

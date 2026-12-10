@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/metal-driver
+;;; Namespace: :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
 ;;; Feature:   Live GPU Actuator Driver for `(decode +jacobi-lookahead)` (ADR-0243 C4)
 ;;;
 ;;; Bridges `(decode +jacobi-lookahead)` onto live `gpu-program` + `graph-tape-encoder`
@@ -35,8 +35,17 @@
   (struct-out shadow-draft-sub-ms-slot)
   make-shadow-draft-sub-ms-slot-adapter
 
-  ;; 2. Live GPU `V ∪ J` Disjoint Jacobi Lookahead Driver
+  ;; 2. Portable GPU `V ∪ J` Disjoint Jacobi Lookahead Device Driver (`REQ-DELC-65`)
   (struct-out jacobi-metal-driver)
+  create-jacobi-device-driver
+  jacobi-device-driver-reset!
+  jacobi-device-seed-tokens!
+  jacobi-device-observe-external-tokens!
+  jacobi-device-draft-v!
+  jacobi-device-exec-wave!
+  jacobi-device-driver-stats
+  JacobiDeviceDriver.
+  ;; Compatibility aliases
   create-jacobi-metal-driver
   jacobi-metal-driver-reset!
   jacobi-metal-seed-tokens!
@@ -525,12 +534,21 @@
         (pool-hits        . ,(jacobi-roi-snapshot-pool-hits roi))
         (pool-inserts     . ,(jacobi-roi-snapshot-pool-inserts roi))))))
 
-(.def (JacobiMetalDriver. self [AlgorithmEngineBase.])
-  feature-name:        'decode-disjoint-parallel-jacobi-lookahead-metal
-  implementation-name: 'zero-extra-expert-dram-v-union-j-metal-driver
+(.def (JacobiDeviceDriver. self [AlgorithmEngineBase.])
+  feature-name:        'decode-disjoint-parallel-jacobi-lookahead-device
+  implementation-name: 'zero-extra-expert-dram-v-union-j-device-driver
   zero-ulp-exact?:     #t
   create:              create-jacobi-metal-driver
   seed-tokens!:        jacobi-metal-seed-tokens!
   draft-v!:            jacobi-metal-draft-v!
   exec-wave!:          jacobi-metal-exec-wave!
   stats:               jacobi-metal-driver-stats)
+
+(def create-jacobi-device-driver            create-jacobi-metal-driver)
+(def jacobi-device-driver-reset!            jacobi-metal-driver-reset!)
+(def jacobi-device-seed-tokens!             jacobi-metal-seed-tokens!)
+(def jacobi-device-observe-external-tokens! jacobi-metal-observe-external-tokens!)
+(def jacobi-device-draft-v!                 jacobi-metal-draft-v!)
+(def jacobi-device-exec-wave!               jacobi-metal-exec-wave!)
+(def jacobi-device-driver-stats             jacobi-metal-driver-stats)
+(def JacobiMetalDriver.                     JacobiDeviceDriver.)

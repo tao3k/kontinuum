@@ -260,8 +260,8 @@
 (def frontier-depth-exit-vsync-closure-pbt-test
   (test-suite "Nine-Engine Frontier Depth-Exit & Yield-Outside-Lock VSync Closure"
     (test-case "Live bridge and layer-slice telemetry surface all nine engines and VSync"
-      (let* ((br   (epistemic-live-bridge-create))
-             (fg   (epistemic-live-bridge-frontier br)))
+      (let* ((br   (epistemic-bridge-create))
+             (fg   (epistemic-bridge-frontier br)))
         (let-values (((ok-ls st-ls sl-ls sb-ls)
                       (layer-slice-certify-mcde-early-exit! 24 5000 100 15 1200 fg -1)))
           (let ((m-live (epistemic-live-metrics-payload br))

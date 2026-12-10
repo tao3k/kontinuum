@@ -134,13 +134,13 @@
 
     (test-case "Pillar A: 8-thread True-SMP zero-alloc wire-into! + tx-ring stress (0 misses, exact hits)"
       (let* ((dir    (%mk-tmp-dir "smp8"))
-             (br     (epistemic-live-bridge-create 64 28000 #f dir "w14-m" "w14-g" "w14-a"))
+             (br     (epistemic-bridge-create 64 28000 #f dir "w14-m" "w14-g" "w14-a"))
              (prompt "Compute deterministic SLA verdict for host-m2")
              (phash  (epistemic-string-hash-unboxed prompt))
              (ans    "{\"status\":\"ok\",\"latency_ns\":650}"))
         (epistemic-boot-serving-plane! br 1)
         (let ((slot (epistemic-install-short-circuit! br phash 0 1 (lambda (_c) ans) 9101 9101))
-              (slab (epistemic-serving-plane-slab (epistemic-live-bridge-serving-plane br))))
+              (slab (epistemic-serving-plane-slab (epistemic-bridge-serving-plane br))))
           (let lp ((i 0))
             (when (fx< i 3)
               (gambit-emmu-slab-record-clean-hit! slab slot)
@@ -183,7 +183,7 @@
 
     (test-case "Pillar B: Live L2 callback -> k>=3 distillation -> PackStore auto-seal -> cold-restart hydration"
       (let* ((dir (%mk-tmp-dir "autoseal"))
-             (br  (epistemic-live-bridge-create 64 28000 #f dir "w14-m" "w14-g" "w14-a"))
+             (br  (epistemic-bridge-create 64 28000 #f dir "w14-m" "w14-g" "w14-a"))
              (p1  "Explain deterministic theorem Alpha")
              (p2  "Explain deterministic theorem Beta"))
         (epistemic-boot-serving-plane! br 1)
@@ -222,9 +222,9 @@
             (check (fx>= (json-get m2 "slab_commits") 1) => #t)
             (check (fx>= (json-get m2 "epistemic_slab_generation") 1) => #t)))
         ;; Cold restart: brand-new bridge pointed at the same `dir` warm-hydrates `gen >= 1`!
-        (let* ((sealed-ep (.@ (epistemic-serving-plane-metrics (epistemic-live-bridge-serving-plane br)) epoch))
+        (let* ((sealed-ep (.@ (epistemic-serving-plane-metrics (epistemic-bridge-serving-plane br)) epoch))
                (resolver  (lambda (_rid _gid) (lambda (_ctx) "HYDRATED_FROM_AUTOSEAL")))
-               (br-cold   (epistemic-live-bridge-create 64 28000 #f dir "w14-m" "w14-g" "w14-a")))
+               (br-cold   (epistemic-bridge-create 64 28000 #f dir "w14-m" "w14-g" "w14-a")))
           (epistemic-boot-serving-plane! br-cold sealed-ep resolver)
           (let ((h (epistemic-health-summary br-cold)))
             (check (json-get h "boot_barrier_online") => #t)
@@ -232,7 +232,7 @@
 
     (test-case "Pillar C: Runtime.config POO hot-reload couples cleanly to Ceiling XXX TurnConfigFence"
       (let* ((dir  (%mk-tmp-dir "cfg"))
-             (br   (epistemic-live-bridge-create 64 28000 #f dir "w14-m" "w14-g" "w14-a"))
+             (br   (epistemic-bridge-create 64 28000 #f dir "w14-m" "w14-g" "w14-a"))
              (rt   (make-dynamic-config-runtime))
              (gen0 (json-get (epistemic-live-metrics-payload br) "config_live_gen")))
         (epistemic-boot-serving-plane! br 1)

@@ -78,13 +78,13 @@
 
 (def (%eos-priority s)
   (match s
-    ((or "<|im_end|>" "<|eot_id|>") 2)
-    ((or "<|end_of_text|>" "<|endoftext|>" "</s>") 1)
+    ((or "<|im_end|>" "<|eot_id|>" "<end_of_turn>") 2)
+    ((or "<|end_of_text|>" "<|endoftext|>" "</s>" "<eos>") 1)
     (_ 0)))
 
 ;; Single-source GGUF metadata scan via `std/ops/binary-cursor-ops::gguf-scan-kv!`
 (def (%scan-gguf-bpe-meta buf end meta-cnt)
-  (let ((tp #f) (ttp #f) (mp #f) (eos 151645) (ee? #f) (spm? #f))
+  (let ((tp #f) (ttp #f) (mp #f) (eos -1) (ee? #f) (spm? #f))
     (let-values (((ok? _pos)
                   (gguf-scan-kv! buf end meta-cnt
                     (lambda (key vt vp _lim)
@@ -209,7 +209,7 @@
                   (dec-offs (make-u32vector cnt 0)) (dec-lens (make-u16vector cnt 0))
                   (vht (make-u32vector +vocab-ht-size+ +still-hash-empty+))
                   (sp-first (make-u8vector 256 0)) (sp-list '()) (nsp 0)
-                  (rd 0) (dd 0) (eos-id 151645) (eos-prio 0))
+                  (rd 0) (dd 0) (eos-id -1) (eos-prio 0))
              (for-each
                (lambda (t)
                  (when (and (hash-table? t) (fx< nsp +max-specials+))
@@ -309,13 +309,13 @@
 ;;; 2. Pre-Tokenizer & Polymorphic POO/MOP Span Encoders
 ;;; ============================================================================
 
-(def (%qwen-letter? cp)
+(def (%bpe-word-letter? cp)
   (or (and (fx>= cp 65) (fx<= cp 90)) (and (fx>= cp 97) (fx<= cp 122))
       (and (fx>= cp #xc0) (not (fx= cp #xd7)) (not (fx= cp #xf7))
            (not (and (fx>= cp #x2000) (fx<= cp #x206f))) (not (and (fx>= cp #x3000) (fx<= cp #x303f)))
            (not (and (fx>= cp #xff00) (fx<= cp #xff0f))) (not (and (fx>= cp #xff1a) (fx<= cp #xff20))))))
-(def (%qwen-digit? cp) (and (fx>= cp 48) (fx<= cp 57)))
-(def (%qwen-space? cp) (or (fx= cp 32) (and (fx>= cp 9) (fx<= cp 13))))
+(def (%bpe-ascii-digit? cp) (and (fx>= cp 48) (fx<= cp 57)))
+(def (%bpe-ascii-space? cp) (or (fx= cp 32) (and (fx>= cp 9) (fx<= cp 13))))
 
 (def (%match-contraction-u8 buf i end)
   (let ((rem (fx- end i)))
@@ -362,33 +362,33 @@
                                (let w ((j j0))
                                  (if (fx>= j end) (fx- j i)
                                    (let-values (((c2 a2) (utf8-step-codepoint buf j end)))
-                                     (if (%qwen-letter? c2) (w (fx+ j (max 1 a2))) (fx- j i)))))))
+                                     (if (%bpe-word-letter? c2) (w (fx+ j (max 1 a2))) (fx- j i)))))))
                (clen
                 (cond
                   ((fx> cl 0) cl)
-                  ((%qwen-letter? cp) (scan-letters (fx+ i adv)))
-                  ((and (not (memv cp '(10 13))) (not (%qwen-digit? cp)) (fx< (fx+ i adv) end))
+                  ((%bpe-word-letter? cp) (scan-letters (fx+ i adv)))
+                  ((and (not (memv cp '(10 13))) (not (%bpe-ascii-digit? cp)) (fx< (fx+ i adv) end))
                    (let-values (((c2 a2) (utf8-step-codepoint buf (fx+ i adv) end)))
-                     (if (%qwen-letter? c2) (scan-letters (fx+ i adv (max 1 a2))) 0)))
+                     (if (%bpe-word-letter? c2) (scan-letters (fx+ i adv (max 1 a2))) 0)))
                   (else 0)))
-               (clen (if (and (fx= clen 0) (%qwen-digit? cp)) adv clen))
+               (clen (if (and (fx= clen 0) (%bpe-ascii-digit? cp)) adv clen))
                (clen
                 (if (fx> clen 0) clen
                   (let* ((sp (if (and (fx= cp 32) (fx< (fx+ i 1) end))
                                (let-values (((c2 _a2) (utf8-step-codepoint buf (fx+ i 1) end)))
-                                 (if (or (%qwen-space? c2) (%qwen-letter? c2) (%qwen-digit? c2)) i (fx+ i 1))) i)))
+                                 (if (or (%bpe-ascii-space? c2) (%bpe-word-letter? c2) (%bpe-ascii-digit? c2)) i (fx+ i 1))) i)))
                     (let-values (((c0 a0) (utf8-step-codepoint buf sp end)))
                       (cond
-                        ((and (not (%qwen-space? c0)) (not (%qwen-letter? c0)) (not (%qwen-digit? c0)))
+                        ((and (not (%bpe-ascii-space? c0)) (not (%bpe-word-letter? c0)) (not (%bpe-ascii-digit? c0)))
                          (let p ((j (fx+ sp (max 1 a0))))
                            (if (fx>= j end) (fx- j i)
                              (let-values (((c2 a2) (utf8-step-codepoint buf j end)))
-                               (if (or (%qwen-space? c2) (%qwen-letter? c2) (%qwen-digit? c2))
+                               (if (or (%bpe-ascii-space? c2) (%bpe-word-letter? c2) (%bpe-ascii-digit? c2))
                                  (let nl ((k j)) (if (and (fx< k end) (memv (##u8vector-ref buf k) '(10 13))) (nl (fx+ k 1)) (fx- k i)))
                                  (p (fx+ j (max 1 a2))))))))
-                        ((%qwen-space? cp)
+                        ((%bpe-ascii-space? cp)
                          (let sp-lp ((j i) (has-nl? #f) (last-nl 0))
-                           (if (and (fx< j end) (%qwen-space? (##u8vector-ref buf j)))
+                           (if (and (fx< j end) (%bpe-ascii-space? (##u8vector-ref buf j)))
                              (if (memv (##u8vector-ref buf j) '(10 13))
                                (sp-lp (fx+ j 1) #t (fx+ j 1)) (sp-lp (fx+ j 1) has-nl? last-nl))
                              (cond (has-nl? (fx- last-nl i))

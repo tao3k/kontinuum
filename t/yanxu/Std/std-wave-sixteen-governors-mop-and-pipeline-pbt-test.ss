@@ -188,7 +188,7 @@
       (check (live-config-semantic-cone-affected? '(proj-mode)) => #t))
 
     (test-case "EpistemicLiveServingPipeline. SRFI-226 short-circuit, guard block, cold-novelty bypass & Std.Telemetry"
-      (let* ((br (epistemic-live-bridge-create))
+      (let* ((br (epistemic-bridge-create))
              (ul (uma-lease-create))
              (ph 161601)
              (ch 161602))
@@ -200,7 +200,7 @@
           (check (length audit) => 3)
           (check (andmap (lambda (e) (cdr (assq 'cacheline-aligned? e))) audit) => #t))
         ;; 2. Clean PostBandwidthServingRegime -> SRFI-226 L0 short-circuit (`0 B` DRAM!)
-        (let* ((out (run-epistemic-live-pipeline!
+        (let* ((out (run-epistemic-pipeline!
                       (list (cons 'bridge br)
                             (cons 'uma-lease ul)
                             (cons 'prompt-hash ph)
@@ -221,7 +221,7 @@
           (check (cdr (assq 'answer val)) => "W16_ZERO_DRAM_OK")
           (check (cdr (assq 'dram-bytes val)) => 0))
         ;; 3. Dirty-cone context -> CLOS `contract-and` guard rejects BEFORE short-circuit!
-        (let ((out (run-epistemic-live-pipeline!
+        (let ((out (run-epistemic-pipeline!
                      (list (cons 'bridge br)
                            (cons 'uma-lease ul)
                            (cons 'prompt-hash ph)
@@ -238,7 +238,7 @@
           (check (pipeline-outcome-terminal-stage out) => 'live-config-coherency-guard)
           (check (pipeline-outcome-visited-stages out) => '(live-config-coherency-guard)))
         ;; 4. ColdNoveltyServingRegime -> 2-arg `stage-dispatch` zero-probe bypass!
-        (let ((out (run-epistemic-live-pipeline!
+        (let ((out (run-epistemic-pipeline!
                      (list (cons 'bridge br)
                            (cons 'uma-lease ul)
                            (cons 'prompt-hash ph)

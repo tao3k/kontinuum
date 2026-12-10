@@ -170,7 +170,7 @@
 (def wave-twentyfive-bridge-packstore-and-smp-seqlock-test
   (test-suite "Wave-25 M41b/M41c/M41d Bridge Coherency, Seqlock True-SMP & Zero-Any Std"
     (test-case "REQ-LCRC-3: PostBandwidthLiveBridge mutated reverify & semantic policy reload propagate to dc"
-      (let* ((br    (epistemic-live-bridge-create))
+      (let* ((br    (epistemic-bridge-create))
              (dc    (epistemic-decision-collapse-create 64 0.75))
              (mu    (make-mutex 'w18-br-obs))
              (obsid (gensym 'w18-obs))

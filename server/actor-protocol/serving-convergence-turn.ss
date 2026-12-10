@@ -83,7 +83,7 @@
    (lane-b-peers       : :vector)                  ;; NCPU-sharded Lane-B distiller Peers
    (lane-b-threads     : :vector)
    (lane-b-rr-box      : :t)                       ;; atomic-fxbox lock-free Lane-B router
-   (bridge             : epistemic-live-bridge)
+   (bridge             : epistemic-bridge)
    (owns-bridge?       : :boolean)
    (span-sup           : span-kernel-supervisor)
    (owns-span-sup?     : :boolean)

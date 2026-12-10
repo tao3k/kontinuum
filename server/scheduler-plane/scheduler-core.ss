@@ -435,7 +435,7 @@
                              (hp-flag (wave-arbiter-vsync-pressure-flag gpu-us vcap-us plvl)))
                         (.call arb observe-vsync-cap-us! vcap-us)
                         (epistemic-scheduler-tick!
-                          (default-epistemic-live-bridge) step-gpu-ms (length active) (length s.pending-reqs))
+                          (default-epistemic-bridge) step-gpu-ms (length active) (length s.pending-reqs))
                         (vsync-pre-wave-begin-frame!
                           (default-vsync-pre-wave-guard)
                           (if (or (pair? active) (pair? s.pending-reqs)) 1 0)

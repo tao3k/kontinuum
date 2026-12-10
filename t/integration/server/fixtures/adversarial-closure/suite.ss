@@ -102,7 +102,7 @@
       (suite-export hybrid-offload-bitplane-and-hadamard-subbit-test))
     (fixture "live-hotpath-low-memory-closure"
       (requirement "REQ-DELC-36")
-      (domain "residency/cold-kv-subbit-compactor, residency/hybrid-compute-offload-router, kv-tiering-plane/memory-governor, kv-tiering-plane/moe-strata-cache, scheduler-plane/live-kbp-bilinear-decoder, http-plane/single-machine-residency-bootstrap")
+      (domain "residency/cold-kv-subbit-compactor, residency/hybrid-compute-offload-router, kv-tiering-plane/memory-governor, kv-tiering-plane/moe-strata-cache, scheduler-plane/kbp-bilinear-decoder, http-plane/single-machine-residency-bootstrap")
       (lean-proof "dev/proofs/lean/LiveHotpathLowMemoryClosureSafety.lean")
       (quint-spec "dev/proofs/quint/live_hotpath_lowmem_closure_spec.qnt")
       (case-file "t/integration/server/fixtures/adversarial-closure/cases/live-hotpath-low-memory-closure.ss")
@@ -144,7 +144,7 @@
       (suite-export serving-convergence-closure-test))
     (fixture "post-bandwidth-zero-legacy"
       (requirement "REQ-DELC-48")
-      (domain "residency/features/wave-arbiter, scheduler-plane/scheduler-core, scheduler-plane/scheduler-admission, scheduler-plane/scheduler-wave-exec, scheduler-plane/scheduler-ingress-admit, scheduler-plane/epistemic-live-bridge, http-plane/kontinuum-serve, http-plane/turn-span-compiler, http-plane/decision-head-eval, http-plane/decision-head-adapter, idwr-mesh/paged-multiturn-bank")
+      (domain "residency/features/wave-arbiter, scheduler-plane/scheduler-core, scheduler-plane/scheduler-admission, scheduler-plane/scheduler-wave-exec, scheduler-plane/scheduler-ingress-admit, scheduler-plane/epistemic-bridge, http-plane/kontinuum-serve, http-plane/turn-span-compiler, http-plane/decision-head-eval, http-plane/decision-head-adapter, idwr-mesh/paged-multiturn-bank")
       (lean-proof "dev/proofs/lean/PostBandwidthZeroLegacySafety.lean")
       (quint-spec "dev/proofs/quint/post_bandwidth_zero_legacy_spec.qnt")
       (case-file "t/integration/server/fixtures/adversarial-closure/cases/post-bandwidth-zero-legacy.ss")

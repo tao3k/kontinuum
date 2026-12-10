@@ -129,7 +129,7 @@
       +spec-tree-verify
       +metal-async-ffn
       +batched-tree-emmu
-      +vpt-megawave-live
+      +vpt-megawave
       +tiered-pyramid-ring
       +convergence-zerospill-wave
       +unified-end-to-end-wave

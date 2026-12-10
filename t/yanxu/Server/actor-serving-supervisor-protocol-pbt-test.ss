@@ -16,7 +16,7 @@
 ;;;     zero timed poll sleeps and zero dropped pre-stop messages).
 ;;;   - Native `spawn-actor` serving supervisors (`span-serving-actor`,
 ;;;     `mcone-hole-actor`, `bitplane-fastweight-actor`,
-;;;     `live-serving-convergence-actor`) lifecycle, persistent dispatch pool
+;;;     `serving-convergence-actor`) lifecycle, persistent dispatch pool
 ;;;     reporting, and Drain-Before-Stop race safety.
 
 (export NativeActorServingSupervisorSpec.

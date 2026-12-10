@@ -450,7 +450,7 @@
                         ;; 2E-5: Ceiling XXXV (`REQ-UDEP-1`) Unified Cross-Plane Bi-Temporal Fact Fence:
                         ;; A SINGLE `epistemic-on-fact-mutation!` on `PostBandwidthLiveBridge`
                         ;; atomically fences Decision B's L0 slot via the registered observer!
-                        (let ((pb-br (default-epistemic-live-bridge)))
+                        (let ((pb-br (default-epistemic-bridge)))
                           (epistemic-on-fact-mutation! pb-br "cluster_b_storage_ok" #f)
                           (let-values (((st tx)
                                         (%http-post-raw

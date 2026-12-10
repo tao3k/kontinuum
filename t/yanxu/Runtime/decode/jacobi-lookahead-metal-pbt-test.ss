@@ -23,7 +23,7 @@
         :tao3k/kontinuum/runtime/decode/shadow-draft-mtp-driver
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/types
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/engine
-        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/metal-driver
+        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/device-driver
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/objects)
 
 (export jacobi-lookahead-metal-pbt-test)

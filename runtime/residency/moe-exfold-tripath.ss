@@ -17,7 +17,7 @@
 ;;;       * 100% disjoint route conservation across Paths 1, 2, and 3.
 
 (import :clan/poo/object
-        :std/sync/mutex-guard)
+        :std/sync/atomic)
 
 (export ProtectedSpineMaskProto.
         make-protected-spine-mask
@@ -28,19 +28,25 @@
         classify-single-moe-route
         route-moe-prefill-tripath)
 
-;; Open Protected Spine `N` bitset/set prototype (shared by OOPP-1 & OOPP-3).
+(def (%clone-hash-table src)
+  (let ((dst (make-hash-table)))
+    (hash-for-each (lambda (k v) (hash-put! dst k v)) src)
+    dst))
+
+;; Wait-free COW Protected Spine `N` prototype (`REQ-DELC-64`, 0 mutexes on hot path).
 (def ProtectedSpineMaskProto.
   (.o (:: @ [])
-      mu: (make-mutex 'protected-spine-mask)
-      protected-ht: (make-hash-table-eq)
+      snap-box: (make-atomic-box (make-hash-table-eq))
+      .snapshot:
+        (lambda ()
+          (atomic-box-ref snap-box (memory-order acquire)))
       .protected?:
         (lambda (tok-idx)
-          (with-owned-mutex-wait mu
-            (and (hash-key? protected-ht tok-idx) #t)))
+          (let ((ht (atomic-box-ref snap-box (memory-order acquire))))
+            (and (hash-key? ht tok-idx) #t)))
       .count:
         (lambda ()
-          (with-owned-mutex-wait mu
-            (hash-length protected-ht)))))
+          (hash-length (atomic-box-ref snap-box (memory-order acquire))))))
 
 (def (make-protected-spine-mask (token-indices : :list := '()))
   (let ((ht (make-hash-table-eq)))
@@ -48,19 +54,21 @@
                 (when (and (integer? idx) (>= idx 0))
                   (hash-put! ht idx #t)))
               token-indices)
-    (.mix (.o mu: (make-mutex 'protected-spine-mask-inst)
-              protected-ht: ht)
+    (.mix (.o snap-box: (make-atomic-box ht))
           ProtectedSpineMaskProto.)))
 
-;; Open training-free `ExFold` calibration micro-table prototype:
+;; Wait-free COW training-free `ExFold` calibration micro-table prototype (`REQ-DELC-64`):
 ;; maps `(layer . src-expert)` -> list of candidate `(target-expert scale-bps loss-bps)`
 ;; sorted by ascending `loss-bps` so lowest-loss hot resident target is chosen first.
+;; Hot-path `.lookup-candidates` performs ZERO mutex locks via atomic acquire snapshot.
 ;; RT-83: rejects negative loss/layer/expert, non-positive scale, and self-fold (`src == dst`)
 ;; fail-closed instead of silently clamping negative corrupt loss to 0!
 (def ExFoldTableProto.
   (.o (:: @ [])
-      mu: (make-mutex 'exfold-table)
-      entries-ht: (make-hash-table)
+      snap-box: (make-atomic-box (make-hash-table))
+      .snapshot:
+        (lambda ()
+          (atomic-box-ref snap-box (memory-order acquire)))
       .register-pair!:
         (lambda (layer src-exp dst-exp scale-bps loss-bps)
           (if (not (and (integer? layer) (>= layer 0)
@@ -70,31 +78,33 @@
                         (integer? scale-bps) (> scale-bps 0) (<= scale-bps 20000)
                         (integer? loss-bps) (>= loss-bps 0) (<= loss-bps 10000)))
             #f
-            (with-owned-mutex-wait mu
-              (let* ((k    (cons layer src-exp))
-                     (cur  (or (hash-get entries-ht k) '()))
-                     (item (list dst-exp scale-bps loss-bps))
-                     (ins  (let lp ((xs cur) (acc '()))
-                             (cond
-                              ((null? xs) (reverse (cons item acc)))
-                              ((<= (caddr item) (caddr (car xs)))
-                               (append (reverse acc) (cons item xs)))
-                              (else (lp (cdr xs) (cons (car xs) acc)))))))
-                (hash-put! entries-ht k ins)
-                #t))))
+            (let ((k    (cons layer src-exp))
+                  (item (list dst-exp scale-bps loss-bps)))
+              (let cas-lp ()
+                (let* ((old  (atomic-box-ref snap-box (memory-order acquire)))
+                       (next (%clone-hash-table old))
+                       (cur  (or (hash-get next k) '()))
+                       (ins  (let lp ((xs cur) (acc '()))
+                               (cond
+                                ((null? xs) (reverse (cons item acc)))
+                                ((<= (caddr item) (caddr (car xs)))
+                                 (append (reverse acc) (cons item xs)))
+                                (else (lp (cdr xs) (cons (car xs) acc)))))))
+                  (hash-put! next k ins)
+                  (if (eq? (atomic-box-compare-and-swap! snap-box old next (memory-order acquire-release)) old)
+                    #t
+                    (cas-lp)))))))
       .lookup-candidates:
         (lambda (layer src-exp)
-          (with-owned-mutex-wait mu
-            (or (hash-get entries-ht (cons layer src-exp)) '())))
+          (let ((ht (atomic-box-ref snap-box (memory-order acquire))))
+            (or (hash-get ht (cons layer src-exp)) '())))
       .size:
         (lambda ()
-          (with-owned-mutex-wait mu
-            (hash-length entries-ht)))))
+          (hash-length (atomic-box-ref snap-box (memory-order acquire))))))
 
 (def (make-exfold-table (triples : :list := '()))
   ;; Optional initial list of `(layer src-exp dst-exp scale-bps loss-bps)`.
-  (let ((tbl (.mix (.o mu: (make-mutex 'exfold-table-inst)
-                       entries-ht: (make-hash-table))
+  (let ((tbl (.mix (.o snap-box: (make-atomic-box (make-hash-table)))
                    ExFoldTableProto.)))
     (for-each
       (lambda (t)

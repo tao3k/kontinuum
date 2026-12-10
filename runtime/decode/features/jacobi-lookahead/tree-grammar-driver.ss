@@ -40,7 +40,7 @@
         "../structural-grammar/types.ss"
         "types.ss"
         "engine.ss"
-        "metal-driver.ss")
+        "device-driver.ss")
 
 (export
   ;; 1. Multi-Branch Trigram + Top-3 Bigram Context Pool

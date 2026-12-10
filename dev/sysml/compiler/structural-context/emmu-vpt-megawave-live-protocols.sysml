@@ -5,7 +5,7 @@
 //   Direct Scheme->Metal 3 VPT Mega-Wave Live Bridge with Extended 0-ULP
 //   Radix Merkle Compaction, Compositional Monotone Protected-Spine Join,
 //   Online GPU ExFold + SLC Pinning & 2-Bank Async Overlap
-//   (`Runtime.emmu +vpt-megawave-live`).
+//   (`Runtime.emmu +vpt-megawave`).
 
 package KontinuumEmmuVptMegawaveLiveProtocols {
     private import ScalarValues::*;
