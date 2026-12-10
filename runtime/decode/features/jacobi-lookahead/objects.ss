@@ -1,0 +1,48 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Yuanxu Feature refinement object for `(decode +jacobi-lookahead)`.
+;;; Exposes zero-extra-pass disjoint parallel Jacobi lookahead planning,
+;;; hardware zero-blit capacity conservation, zero-extra-expert-DRAM MoE
+;;; confinement, online break-even ROI gating, and pluggable sub-ms draft
+;;; lookahead slots so serving layers invoke DecodeEngine strictly as leaf callers.
+
+(import (only-in :clan/poo/object .o object?)
+        "types.ss"
+        "engine.ss")
+
+(export DecodeJacobiLookaheadExports
+        EnableDecodeJacobiLookahead)
+
+(def DecodeJacobiLookaheadExports
+  (.o (feature := 'decode-disjoint-parallel-jacobi-lookahead)
+      (implementation := 'decode-zero-extra-pass-jacobi-roi-and-moe-reuse-engine)
+      (library := 'tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/interface)
+      (jacobi-lookahead-engine := DisjointJacobiLookaheadEngine.)
+      (serial-self-draft-dominated? := serial-self-draft-dominated?)
+      (tree-beats-baseline? := zero-extra-pass-tree-beats-baseline?)
+      (hardware-zero-blit-cap := jacobi-hardware-zero-blit-cap)
+      (slot-committable? := jacobi-slot-committable?)
+      (apply-disjoint-commit! := apply-disjoint-wave-commit!)
+      (verify-plan-invariants := verify-disjoint-plan-invariants)
+      (dedup-experts := dedup-expert-ids)
+      (confine-lookahead-experts := confine-lookahead-experts-to-verification-union)
+      (moe-wave-beats-baseline? := jacobi-moe-wave-beats-baseline?)
+      (make-ngram-pool := make-jacobi-ngram-pool-empty)
+      (ngram-pool-insert! := jacobi-ngram-pool-insert!)
+      (ngram-pool-probe! := jacobi-ngram-pool-probe!)
+      (ngram-pool-reset! := jacobi-ngram-pool-reset!)
+      (make-sub-ms-slot := make-closure-sub-ms-draft-slot-iface)
+      (create-planner := create-jacobi-lookahead-planner)
+      (make-planner-iface := make-jacobi-lookahead-planner-iface)
+      (plan-disjoint-wave! := jacobi-plan-disjoint-wave!)
+      (observe-wave-outcome! := jacobi-observe-wave-outcome!)
+      (roi-snapshot := jacobi-planner-roi-snapshot)
+      (reset-planner! := jacobi-planner-reset!)
+      (attach-sub-ms-slot! := jacobi-planner-attach-sub-ms-slot!)
+      (telemetry-snapshot := jacobi-planner-telemetry-snapshot)))
+
+(def (EnableDecodeJacobiLookahead (inherited :~ object?))
+  (.o (:: self inherited)
+      (jacobi-lookahead := DecodeJacobiLookaheadExports)))

@@ -32,4 +32,5 @@
               epistemic-wave-governor
               unified-wave-compiler
               geometric-wave-horizon
-              structural-grammar))
+              structural-grammar
+              jacobi-lookahead))

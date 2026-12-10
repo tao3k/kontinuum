@@ -17,6 +17,14 @@
         :tao3k/kontinuum/std/algorithms/ngram-engram
         (only-in :tao3k/kontinuum/runtime/decode/geometric-wave-horizon
                  match-depth->confidence-bp)
+        (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/types
+                 JacobiLookaheadPlannerIface?
+                 JacobiLookaheadPlannerIface-plan-wave!
+                 jacobi-wave-plan)
+        (only-in :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/engine
+                 jacobi-lookahead-planner
+                 jacobi-lookahead-planner?
+                 jacobi-plan-disjoint-wave!)
         "serving-regime-mop.ss")
 
 (export
@@ -27,6 +35,7 @@
   set-drafter-recurrent-mode!
   prime-drafter-ctx-ring!
   drafter-last-confidence-bp
+  build-disjoint-jacobi-augmented-tree!
   (struct-out structural-forced-span-oracle)
   make-structural-forced-span-oracle-iface
   make-json-schema-forced-span-oracle-iface)
@@ -438,3 +447,49 @@
                (pre  (if first? (string-append "{\"" k "\": ") (string-append ", \"" k "\": ")))
                (acc1 (cons (cons 'free quote-toks) (cons (cons 'forced (enc->s32 pre)) acc))))
           (lp (cdr ks) #f acc1))))))
+
+;; Thin leaf adapter coupling `TreeSpanDrafterIface` (committable verification
+;; sub-tree `V`) with runtime feature `(decode +jacobi-lookahead)` (strictly
+;; `non_committable` parallel Jacobi lookahead sub-tree `J` within hardware
+;; zero-blit capacity).
+(def (build-disjoint-jacobi-augmented-tree!
+       drafter-iface
+       planner-or-iface
+       (root-tok : :fixnum)
+       (out-toks : :s32vector)
+       (out-pars : :s32vector)
+       (cap : :fixnum)
+       (recurrent-gdn? : :boolean := #f))
+  => jacobi-wave-plan
+  (let* ((hw-cap   (if recurrent-gdn? (fxmin cap 8) (fxmin cap 16)))
+         (v-cap    (fxmax 1 hw-cap))
+         (v-n      (cond
+                     ((TreeSpanDrafterIface? drafter-iface)
+                      (fxmax 1 (:- (TreeSpanDrafterIface-draft-tree!
+                                     drafter-iface root-tok out-toks out-pars v-cap)
+                                   :fixnum)))
+                     ((and (interface-instance? drafter-iface)
+                           (suffix-automaton-span-drafter? (interface-instance-object drafter-iface)))
+                      (fxmax 1 (%sad-draft-tree!
+                                 (:- (interface-instance-object drafter-iface)
+                                     suffix-automaton-span-drafter)
+                                 root-tok out-toks out-pars v-cap)))
+                     ((suffix-automaton-span-drafter? drafter-iface)
+                      (fxmax 1 (%sad-draft-tree!
+                                 (:- drafter-iface suffix-automaton-span-drafter)
+                                 root-tok out-toks out-pars v-cap)))
+                     (else
+                      (s32vector-set! out-toks 0 root-tok)
+                      (s32vector-set! out-pars 0 -1)
+                      1))))
+    (cond
+      ((JacobiLookaheadPlannerIface? planner-or-iface)
+       (:- (JacobiLookaheadPlannerIface-plan-wave!
+             planner-or-iface out-toks out-pars v-n hw-cap recurrent-gdn?)
+           jacobi-wave-plan))
+      ((jacobi-lookahead-planner? planner-or-iface)
+       (jacobi-plan-disjoint-wave!
+         (:- planner-or-iface jacobi-lookahead-planner)
+         out-toks out-pars v-n hw-cap recurrent-gdn?))
+      (else
+       (error "build-disjoint-jacobi-augmented-tree!: invalid planner" planner-or-iface)))))
