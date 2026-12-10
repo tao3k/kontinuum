@@ -62,13 +62,13 @@
              (kv-async-prefetch-enabled?) *kv-pf-chan*
              (or (and (string? sid) (fx> (string-length sid) 0))
                  (and (integer? spine-hash) (> spine-hash 0))))
-    (channel-try-put *kv-pf-hint-ch* (vector sid spine-hash producer-key))
-    (atomic-fxbox-fetch-add! *kv-pending-hints* 1 (memory-order sequentially-consistent))
-    (atomic-fxbox-fetch-add! *kv-pf-hint-count* 1 (memory-order relaxed))
-    (when (server-ingress-sleeping? st)
-      (using (s st :- server-state)
-        (with-owned-mutex-wait s.q-mutex
-          (condition-variable-signal! s.q-cv)))))
+    (when (channel-try-put *kv-pf-hint-ch* (vector sid spine-hash producer-key))
+      (atomic-fxbox-fetch-add! *kv-pending-hints* 1 (memory-order sequentially-consistent))
+      (atomic-fxbox-fetch-add! *kv-pf-hint-count* 1 (memory-order relaxed))
+      (when (server-ingress-sleeping? st)
+        (using (s st :- server-state)
+          (with-owned-mutex-wait s.q-mutex
+            (condition-variable-signal! s.q-cv))))))
   (void))
 
 (def (reset-kv-tiering-stats!)
@@ -95,7 +95,12 @@
           (set! ps.pf-cursor 0)
           (set! ps.pf-total 0)
           (atomic-fxbox-set! ps.pf-state 0 (memory-order release))
-          (when ps.offload
+          ;; RT-112: Retain clean CoW DRAM shadow when headroom permits (avoiding 2x ping-pong
+          ;; write amplification); destroy immediately if shadow retention disabled or over cap.
+          (when (and ps.offload
+                     (not (and (kv-dram-shadow-retain-enabled?)
+                               (fx<= (emmu-arena-dram-live-blocks s.arena) (kv-tiering-dram-cap s))
+                               (emmu-offload-seq-matches-hbm-seq? s.arena ps.offload restored))))
             (emmu-offload-seq-destroy! ps.offload)
             (set! ps.offload #f))
           (set! ps.seq restored)
@@ -115,6 +120,8 @@
           (emmu-seq-release-all! ps.pf-seq)
           (set! ps.pf-seq #f))
         (set! ps.pf-done #f)
+        (set! ps.pf-cursor 0)
+        (set! ps.pf-total 0)
         (atomic-fxbox-set! ps.pf-state 0 (memory-order release))
         #f)
        (else #f)))))
@@ -336,9 +343,13 @@
                  (restored (emmu-seq-restore-from-dram s.arena ps.offload (fxmax max-blks need))))
             (if restored
               (let ((dt (* (- (now-s) t0) 1000.0)))
-                ;; Mandatory DRAM cleanup immediately upon restore -> 0 leaked DRAM slabs!
-                (emmu-offload-seq-destroy! ps.offload)
-                (set! ps.offload #f)
+                ;; RT-112: Retain clean CoW DRAM shadow under floor cap when verified 1:1
+                ;; against `restored`; otherwise destroy immediately for 0 leaked DRAM slabs!
+                (unless (and (kv-dram-shadow-retain-enabled?)
+                             (fx<= (emmu-arena-dram-live-blocks s.arena) (kv-tiering-dram-cap s))
+                             (emmu-offload-seq-matches-hbm-seq? s.arena ps.offload restored))
+                  (emmu-offload-seq-destroy! ps.offload)
+                  (set! ps.offload #f))
                 (set! ps.seq restored)
                 (set! ps.last-access-ms now)
                 (set! ps.block-count need)
@@ -567,6 +578,9 @@
             ("dram_live_bytes" (* dram-live bpb))
             ("dram_pool_enabled" (kv-dram-pool-enabled?))
             ("dram_cow_dedup_enabled" (kv-dram-cow-dedup-enabled?))
+            ("dram_shadow_retain_enabled" (kv-dram-shadow-retain-enabled?))
+            ("dram_shadow_redrops" (atomic-fxbox-ref *kv-dram-shadow-redrops* (memory-order acquire)))
+            ("dram_shadow_sheds" (atomic-fxbox-ref *kv-dram-shadow-sheds* (memory-order acquire)))
             ("dram_dedup_offload_hits" dedup-hits)
             ("dram_reconverge_restore_hits" reconv-hits)
             ("dram_dedup_saved_bytes" (* dedup-hits bpb))

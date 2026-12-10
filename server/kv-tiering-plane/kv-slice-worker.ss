@@ -31,6 +31,8 @@
         *kv-sliced-offload-slices*
         *kv-sliced-offload-commits*
         *kv-sliced-aborts*
+        *kv-dram-shadow-redrops*
+        *kv-dram-shadow-sheds*
         *kv-pf-bg-copy-ms*
         *kv-scan-needed*
         *kv-scan-gen*
@@ -40,6 +42,7 @@
         kv-tiering-enabled?
         kv-dram-pool-enabled?
         kv-dram-cow-dedup-enabled?
+        kv-dram-shadow-retain-enabled?
         kv-async-prefetch-enabled?
         kv-prefetch-gate-mode
         kv-slice-slabs-config
@@ -64,6 +67,8 @@
 (def *kv-sliced-offload-slices* (make-atomic-fxbox 0))
 (def *kv-sliced-offload-commits* (make-atomic-fxbox 0))
 (def *kv-sliced-aborts*         (make-atomic-fxbox 0))
+(def *kv-dram-shadow-redrops*   (make-atomic-fxbox 0))
+(def *kv-dram-shadow-sheds*     (make-atomic-fxbox 0))
 (def *kv-pf-bg-copy-ms*         (atom 0.0))
 (def *kv-copy-rate-state*       (atom (cons 0.03 0))) ;; (ewma-ms-per-slab . sample-count)
 (def *kv-scan-needed*           (make-atomic-fxbox 0))
@@ -91,6 +96,7 @@
 (def *kv-cfg-offload?*    (%env-enabled? "KONTINUUM_KV_OFFLOAD"))
 (def *kv-cfg-dram-pool?*  (and *kv-cfg-offload?* (%env-enabled? "KONTINUUM_KV_DRAM_POOL")))
 (def *kv-cfg-cow-dedup?*  (and *kv-cfg-dram-pool?* (%env-enabled? "KONTINUUM_KV_DRAM_COW_DEDUP")))
+(def *kv-cfg-shadow-ret?* (and *kv-cfg-dram-pool?* (%env-enabled? "KONTINUUM_KV_DRAM_SHADOW_RETAIN")))
 (def *kv-cfg-async-pf?*   (and *kv-cfg-offload?* (%env-enabled? "KONTINUUM_KV_ASYNC_PREFETCH")))
 (def *kv-cfg-gate-mode*   (%read-kv-gate-mode))
 (def *kv-cfg-slice-slabs* (fxmax 0 (env-int "KONTINUUM_KV_SLICE_SLABS" 192)))
@@ -106,10 +112,12 @@
   (let* ((off (%env-enabled? "KONTINUUM_KV_OFFLOAD"))
          (dp  (and off (%env-enabled? "KONTINUUM_KV_DRAM_POOL")))
          (cd  (and dp (%env-enabled? "KONTINUUM_KV_DRAM_COW_DEDUP")))
+         (sr  (and dp (%env-enabled? "KONTINUUM_KV_DRAM_SHADOW_RETAIN")))
          (apf (and off (%env-enabled? "KONTINUUM_KV_ASYNC_PREFETCH"))))
     (set! *kv-cfg-offload?* off)
     (set! *kv-cfg-dram-pool?* dp)
     (set! *kv-cfg-cow-dedup?* cd)
+    (set! *kv-cfg-shadow-ret?* sr)
     (set! *kv-cfg-async-pf?* apf)
     (set! *kv-cfg-gate-mode* (%read-kv-gate-mode))
     (set! *kv-cfg-slice-slabs* (fxmax 0 (env-int "KONTINUUM_KV_SLICE_SLABS" 192))))
@@ -118,6 +126,7 @@
 (def (kv-tiering-enabled?) => :boolean *kv-cfg-offload?*)
 (def (kv-dram-pool-enabled?) => :boolean *kv-cfg-dram-pool?*)
 (def (kv-dram-cow-dedup-enabled?) => :boolean *kv-cfg-cow-dedup?*)
+(def (kv-dram-shadow-retain-enabled?) => :boolean *kv-cfg-shadow-ret?*)
 (def (kv-async-prefetch-enabled?) => :boolean *kv-cfg-async-pf?*)
 (def (kv-prefetch-gate-mode) => :string *kv-cfg-gate-mode*)
 
@@ -164,8 +173,10 @@
   (void))
 
 ;; Unified Lane B background worker handlers executing bounded `'restore-slice`
-;; (DRAM->HBM) and `'offload-slice` (HBM->DRAM) transfers over disjoint slabs
-;; (ADR-0059 Priority #1: zero ad-hoc unjoined threads).
+;; (DRAM->HBM) and `'offload-slice` (HBM->DRAM) transfers over disjoint slabs.
+;; RT-111: Unwind-safe fail-closed exception handling guarantees `p.pf-state`/`p.off-state`
+;; transitions to `3` and `(completion-post! comp next-st)` ALWAYS executes, preventing
+;; permanent scheduler deadlock in `await-pinned-prefetch!` / `abort-pinned-offload!`.
 (def (%handle-restore-slice-msg! msg)
   => :void
   (let* ((ps (:- (vector-ref msg 1) pinned-session))
@@ -176,19 +187,25 @@
          (tot (:- (vector-ref msg 6) :fixnum))
          (comp (:- (vector-ref msg 7) Completion))
          (t0 (now-s))
-         (rc (emmu-seq-copy-dram-slice! dst-seq off start-blk cnt))
-         (dt (* (- (now-s) t0) 1000.0))
-         (end-blk (emmu-dram-slice-cursor-advance start-blk cnt tot))
-         (next-st (if (fx= rc 1)
-                    (if (fx>= end-blk tot) 2 4)
-                    3)))
-    (atom-swap! *kv-pf-bg-copy-ms*
-      (lambda ((cur :- :flonum)) (fl+ cur dt)))
-    (atomic-fxbox-fetch-add! *kv-sliced-restore-slices* 1 (memory-order relaxed))
-    (using (p ps :- pinned-session)
-      (set! p.pf-cursor end-blk)
-      (atomic-fxbox-set! p.pf-state next-st (memory-order release))
-      (completion-post! comp next-st)))
+         (end-blk start-blk)
+         (next-st 3))
+    (unwind-protect
+      (with-catch
+        (lambda (_e) (set! next-st 3))
+        (lambda ()
+          (let ((rc (emmu-seq-copy-dram-slice! dst-seq off start-blk cnt)))
+            (set! end-blk (emmu-dram-slice-cursor-advance start-blk cnt tot))
+            (set! next-st (if (fx= rc 1)
+                            (if (fx>= end-blk tot) 2 4)
+                            3)))))
+      (let ((dt (* (- (now-s) t0) 1000.0)))
+        (atom-swap! *kv-pf-bg-copy-ms*
+          (lambda ((cur :- :flonum)) (fl+ cur dt)))
+        (atomic-fxbox-fetch-add! *kv-sliced-restore-slices* 1 (memory-order relaxed))
+        (using (p ps :- pinned-session)
+          (set! p.pf-cursor end-blk)
+          (atomic-fxbox-set! p.pf-state next-st (memory-order release))
+          (with-catch void (lambda () (completion-post! comp next-st)))))))
   (void))
 
 (def (%handle-offload-slice-msg! msg)
@@ -201,19 +218,25 @@
          (tot (:- (vector-ref msg 6) :fixnum))
          (comp (:- (vector-ref msg 7) Completion))
          (t0 (now-s))
-         (rc (emmu-seq-offload-copy-slice! off src-seq start-blk cnt))
-         (dt (* (- (now-s) t0) 1000.0))
-         (end-blk (emmu-dram-slice-cursor-advance start-blk cnt tot))
-         (next-st (if (fx>= rc 0)
-                    (if (fx>= end-blk tot) 2 4)
-                    3)))
-    (atom-swap! *kv-pf-bg-copy-ms*
-      (lambda ((cur :- :flonum)) (fl+ cur dt)))
-    (atomic-fxbox-fetch-add! *kv-sliced-offload-slices* 1 (memory-order relaxed))
-    (using (p ps :- pinned-session)
-      (set! p.off-cursor end-blk)
-      (atomic-fxbox-set! p.off-state next-st (memory-order release))
-      (completion-post! comp next-st)))
+         (end-blk start-blk)
+         (next-st 3))
+    (unwind-protect
+      (with-catch
+        (lambda (_e) (set! next-st 3))
+        (lambda ()
+          (let ((rc (emmu-seq-offload-copy-slice! off src-seq start-blk cnt)))
+            (set! end-blk (emmu-dram-slice-cursor-advance start-blk cnt tot))
+            (set! next-st (if (fx>= rc 0)
+                            (if (fx>= end-blk tot) 2 4)
+                            3)))))
+      (let ((dt (* (- (now-s) t0) 1000.0)))
+        (atom-swap! *kv-pf-bg-copy-ms*
+          (lambda ((cur :- :flonum)) (fl+ cur dt)))
+        (atomic-fxbox-fetch-add! *kv-sliced-offload-slices* 1 (memory-order relaxed))
+        (using (p ps :- pinned-session)
+          (set! p.off-cursor end-blk)
+          (atomic-fxbox-set! p.off-state next-st (memory-order release))
+          (with-catch void (lambda () (completion-post! comp next-st)))))))
   (void))
 
 (def (start-kv-prefetch-worker!)
@@ -239,6 +262,8 @@
   (atomic-fxbox-set! *kv-sliced-offload-slices* 0 (memory-order release))
   (atomic-fxbox-set! *kv-sliced-offload-commits* 0 (memory-order release))
   (atomic-fxbox-set! *kv-sliced-aborts* 0 (memory-order release))
+  (atomic-fxbox-set! *kv-dram-shadow-redrops* 0 (memory-order release))
+  (atomic-fxbox-set! *kv-dram-shadow-sheds* 0 (memory-order release))
   (atomic-fxbox-set! *kv-scan-needed* 0 (memory-order release))
   (atomic-fxbox-set! *kv-pending-hints* 0 (memory-order release))
   (atom-reset! *kv-pf-bg-copy-ms* 0.0)

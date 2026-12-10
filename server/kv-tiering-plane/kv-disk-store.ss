@@ -10,8 +10,10 @@
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :std/sync/atomic
+        :std/sync/atom
         :std/sync/completion
         :std/sync/concurrent
+        :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/server/compute-plane/worker-executor
@@ -41,6 +43,7 @@
         record-disk-cartridge-hit!
         record-disk-cartridge-persist!
         kv-disk-store-metrics
+        kv-disk-set-floor-pressure-fn!
         reset-kv-disk-store-stats!)
 
 (def *disk-store*            #f)
@@ -55,7 +58,28 @@
 (def *disk-cartridge-persists* (make-atomic-fxbox 0))
 (def *disk-smp-persist-waves* (make-fx-counter 0))
 (def *disk-smp-hydrate-waves* (make-fx-counter 0))
-(def *disk-restore-ms*    0.0)
+;; RT-117: Lock-free atom for `*disk-restore-ms*`, owned-mutex guard for
+;; `*disk-req-inflight*` RMW and `*disk-hydrate-ct*` check-and-insert, plus
+;; floor-pressure gate preventing Tier-3 NVMe->HBM hydration bypass under pressure.
+(def *disk-restore-ms*    (atom 0.0))
+(def %disk-ct-mu          (make-mutex 'kv-disk-store-ct))
+(def %disk-floor-pressure-fn (make-atomic-box #f))
+(def *disk-floor-skips*   (make-atomic-fxbox 0))
+(def *disk-dup-hyd-skips* (make-atomic-fxbox 0))
+
+(def (kv-disk-set-floor-pressure-fn! fn) => :void
+  (atomic-box-set! %disk-floor-pressure-fn (and (procedure? fn) fn) (memory-order release))
+  (void))
+
+(def (%disk-floor-allows-hbm-hydrate?) => :boolean
+  (let ((fn (atomic-box-ref %disk-floor-pressure-fn (memory-order acquire))))
+    (if (not (procedure? fn))
+      #t
+      (if (with-catch (lambda (_e) #f)
+            (lambda ()
+              (let ((lvl (fn)))
+                (and (fixnum? lvl) (fx< lvl 2)))))
+        #t #f))))
 ;; Zero-bubble async COW Tier-3 NVMe prefix persist state (Lane B overlap).
 ;; Completed COW `kont_seq_t*` snapshots are returned on `*disk-ready-snaps*`
 ;; so `c-kont-seq-release-all` executes strictly single-owner on the scheduler thread!
@@ -118,7 +142,9 @@
   (atomic-fxbox-set! *disk-hyd-discarded* 0 (memory-order release))
   (atomic-fxbox-set! *disk-hyd-bg-us* 0 (memory-order release))
   (atomic-fxbox-set! *disk-hyd-wait-us* 0 (memory-order release))
-  (set! *disk-restore-ms* 0.0)
+  (atomic-fxbox-set! *disk-floor-skips* 0 (memory-order release))
+  (atomic-fxbox-set! *disk-dup-hyd-skips* 0 (memory-order release))
+  (atom-reset! *disk-restore-ms* 0.0)
   (void))
 
 (def (kv-disk-store-enabled?)
@@ -341,9 +367,11 @@
                  (dom (%full-domain-key scope-key))
                  (done-b (make-atomic-fxbox 0))
                  (comp (make-completion 'kont-disk-persist-async))
-                 (rec (vector comp done-b req-id))
-                 (prev (concurrent-table-ref *disk-req-inflight* req-id '())))
-            (concurrent-table-set! *disk-req-inflight* req-id (cons rec (if (list? prev) prev '())))
+                 (rec (vector comp done-b req-id)))
+            ;; RT-117: Serialize per-request list append under owned mutex (zero dropped persists!).
+            (with-owned-mutex-wait %disk-ct-mu
+              (let ((prev (concurrent-table-ref *disk-req-inflight* req-id '())))
+                (concurrent-table-set! *disk-req-inflight* req-id (cons rec (if (list? prev) prev '())))))
             (lf-queue-enqueue! *disk-all-inflight* rec)
             (atomic-fxbox-fetch-add! *disk-async-sub* 1 (memory-order relaxed))
             (smp-exec-io-submit!
@@ -371,9 +399,12 @@
 ;; completed COW snapshots on the scheduler thread (`0 ms` when already overlapped).
 (def (kv-disk-await-req-persists! (req-id : :string))
   => :void
-  (let ((recs (concurrent-table-ref *disk-req-inflight* req-id #f)))
+  (let ((recs (with-owned-mutex-wait %disk-ct-mu
+                (let ((r (concurrent-table-ref *disk-req-inflight* req-id #f)))
+                  (when (pair? r)
+                    (concurrent-table-delete! *disk-req-inflight* req-id))
+                  r))))
     (when (pair? recs)
-      (concurrent-table-delete! *disk-req-inflight* req-id)
       (for-each
         (lambda (rec)
           (let ((comp (:- (vector-ref rec 0) Completion))
@@ -431,26 +462,38 @@
              (claimed-b (make-atomic-fxbox 0))
              (res-box (box (cons #f 0)))
              (comp (make-completion 'kont-disk-hydrate-async))
-             (rec (vector comp done-b claimed-b res-box req-id)))
-        (concurrent-table-set! *disk-hydrate-ct* req-id rec)
-        (lf-queue-enqueue! *disk-all-hydrates* rec)
-        (atomic-fxbox-fetch-add! *disk-hyd-sub* 1 (memory-order relaxed))
-        (smp-exec-io-submit!
-          'tier3-hydrate
-          (lambda ()
-            (let ((t0 (now-s)))
-              (dynamic-wind void
-                (lambda ()
-                  (let-values (((seq loaded)
-                                (smp-parallel-disk-hydrate-prefix! ds arena max-blocks u32 eff-n dom 4 4)))
-                    (set-box! res-box (cons seq loaded))
-                    loaded))
-                (lambda ()
-                  (let ((us (inexact->exact (round (* (- (now-s) t0) 1000000.0)))))
-                    (atomic-fxbox-fetch-add! *disk-hyd-bg-us* (fxmax 0 us) (memory-order relaxed)))
-                  (atomic-fxbox-set! done-b 1 (memory-order release))))))
-          comp)
-        #t))))
+             (rec (vector comp done-b claimed-b res-box req-id))
+             ;; RT-117: Atomic check-and-insert preventing duplicate hydrate TOCTOU overwrite!
+             (inserted?
+              (with-owned-mutex-wait %disk-ct-mu
+                (if (concurrent-table-ref *disk-hydrate-ct* req-id #f)
+                  #f
+                  (begin
+                    (concurrent-table-set! *disk-hydrate-ct* req-id rec)
+                    #t)))))
+        (if (not inserted?)
+          (begin
+            (atomic-fxbox-fetch-add! *disk-dup-hyd-skips* 1 (memory-order relaxed))
+            #f)
+          (begin
+            (lf-queue-enqueue! *disk-all-hydrates* rec)
+            (atomic-fxbox-fetch-add! *disk-hyd-sub* 1 (memory-order relaxed))
+            (smp-exec-io-submit!
+              'tier3-hydrate
+              (lambda ()
+                (let ((t0 (now-s)))
+                  (dynamic-wind void
+                    (lambda ()
+                      (let-values (((seq loaded)
+                                    (smp-parallel-disk-hydrate-prefix! ds arena max-blocks u32 eff-n dom 4 4)))
+                        (set-box! res-box (cons seq loaded))
+                        loaded))
+                    (lambda ()
+                      (let ((us (inexact->exact (round (* (- (now-s) t0) 1000000.0)))))
+                        (atomic-fxbox-fetch-add! *disk-hyd-bg-us* (fxmax 0 us) (memory-order relaxed)))
+                      (atomic-fxbox-set! done-b 1 (memory-order release))))))
+              comp)
+            #t))))))
 
 ;; Claim a prefetched Tier-3 prefix once (`(values seq loaded wait-ms kind)`).
 ;; `kind` is `'none`, `'zero-wait` (0 ms GPU stall!), or `'partial-wait`.
@@ -484,7 +527,7 @@
                 (set-box! res-box (cons #f 0))
                 (when (and seq (fx> loaded 0))
                   (atomic-fxbox-fetch-add! *disk-restore-hits* 1 (memory-order relaxed))
-                  (set! *disk-restore-ms* (+ *disk-restore-ms* ms)))
+                  (atom-swap! *disk-restore-ms* (lambda ((cur :- :flonum)) (fl+ cur ms))))
                 (values seq loaded ms kind)))))))))
 
 (def (%release-unclaimed-hydrate-rec! (rec : :vector)) => :void
@@ -524,28 +567,34 @@
 ;; only when generous free arena headroom exists (> 25% arena free).
 (def (kv-disk-prefetch-pending-reqs! (st : server-state) (scope-key-fn : :procedure)) => :fixnum
   (let ((ds *disk-store*))
-    (if (or (not ds) *disk-ssm-decoupled?*
-            (fx= (emmu-disk-store-entry-count ds) 0))
-      0
-      (using (s st :- server-state)
-        (let ((pend s.pending-reqs))
-          (if (null? pend)
-            0
-            (let* ((tpb (fxmax 1 s.tokens-per-block))
-                   (max-blks (fx+ (fxquotient (fx+ s.max-seq-len tpb -1) tpb) 2))
-                   (free-blks (fxmax 0 (fx- s.arena-blocks (emmu-arena-live-blocks s.arena))))
-                   (min-headroom (fxmax 4 (fxquotient s.arena-blocks 4))))
-              (if (fx< free-blks min-headroom)
-                0
-                (let lp ((xs pend) (kicked 0))
-                  (if (or (null? xs) (fx>= kicked 2))
-                    kicked
-                    (using (r (car xs) :- gen-req)
-                      (if (and (not r.disable-sharing?) (fx> r.plen tpb)
-                               (kv-disk-prefetch-prefix-async!
-                                 r.id s.arena max-blks r.pvec r.plen (scope-key-fn r.gov)))
-                        (lp (cdr xs) (fx+ kicked 1))
-                        (lp (cdr xs) kicked)))))))))))))
+    (cond
+      ((or (not ds) *disk-ssm-decoupled?*
+           (fx= (emmu-disk-store-entry-count ds) 0))
+       0)
+      ;; RT-117: Never bypass MemoryFloorGovernor/DRAM pressure into monolithic HBM hydration!
+      ((not (%disk-floor-allows-hbm-hydrate?))
+       (atomic-fxbox-fetch-add! *disk-floor-skips* 1 (memory-order relaxed))
+       0)
+      (else
+       (using (s st :- server-state)
+         (let ((pend s.pending-reqs))
+           (if (null? pend)
+             0
+             (let* ((tpb (fxmax 1 s.tokens-per-block))
+                    (max-blks (fx+ (fxquotient (fx+ s.max-seq-len tpb -1) tpb) 2))
+                    (free-blks (fxmax 0 (fx- s.arena-blocks (emmu-arena-live-blocks s.arena))))
+                    (min-headroom (fxmax 4 (fxquotient s.arena-blocks 4))))
+               (if (fx< free-blks min-headroom)
+                 0
+                 (let lp ((xs pend) (kicked 0))
+                   (if (or (null? xs) (fx>= kicked 2))
+                     kicked
+                     (using (r (car xs) :- gen-req)
+                       (if (and (not r.disable-sharing?) (fx> r.plen tpb)
+                                (kv-disk-prefetch-prefix-async!
+                                  r.id s.arena max-blks r.pvec r.plen (scope-key-fn r.gov)))
+                         (lp (cdr xs) (fx+ kicked 1))
+                         (lp (cdr xs) kicked))))))))))))))
 
 (def (kv-disk-restore-prefix! (arena : :t)
                               (max-blocks : :fixnum)
@@ -565,7 +614,7 @@
             (if (and seq (fx> loaded 0))
               (begin
                 (atomic-fxbox-fetch-add! *disk-restore-hits* 1 (memory-order relaxed))
-                (set! *disk-restore-ms* (+ *disk-restore-ms* ms))
+                (atom-swap! *disk-restore-ms* (lambda ((cur :- :flonum)) (fl+ cur ms)))
                 (values seq loaded ms))
               (values #f 0 ms))))))))
 
@@ -609,7 +658,7 @@
             (if (and seq (fx> loaded 0))
               (begin
                 (atomic-fxbox-fetch-add! *disk-restore-hits* 1 (memory-order relaxed))
-                (set! *disk-restore-ms* (+ *disk-restore-ms* ms))
+                (atom-swap! *disk-restore-ms* (lambda ((cur :- :flonum)) (fl+ cur ms)))
                 (values seq loaded ms))
               (values #f 0 ms))))))))
 
@@ -646,6 +695,8 @@
             ("async_hydrates_discarded" 0)
             ("async_hydrate_bg_ms" 0.0)
             ("async_hydrate_wait_ms" 0.0)
+            ("floor_pressure_skips" 0)
+            ("dup_hydrate_skips" 0)
             ("restore_ms_total" 0.0))
       (hash ("enabled" #t)
             ("ssm_decoupled_cartridge" *disk-ssm-decoupled?*)
@@ -677,4 +728,6 @@
             ("async_hydrates_discarded" (atomic-fxbox-ref *disk-hyd-discarded* (memory-order acquire)))
             ("async_hydrate_bg_ms" (/ (exact->inexact (atomic-fxbox-ref *disk-hyd-bg-us* (memory-order acquire))) 1000.0))
             ("async_hydrate_wait_ms" (/ (exact->inexact (atomic-fxbox-ref *disk-hyd-wait-us* (memory-order acquire))) 1000.0))
-            ("restore_ms_total" *disk-restore-ms*)))))
+            ("floor_pressure_skips" (atomic-fxbox-ref *disk-floor-skips* (memory-order acquire)))
+            ("dup_hydrate_skips" (atomic-fxbox-ref *disk-dup-hyd-skips* (memory-order acquire)))
+            ("restore_ms_total" (atom-deref *disk-restore-ms*))))))

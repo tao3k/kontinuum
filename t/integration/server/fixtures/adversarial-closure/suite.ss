@@ -113,4 +113,11 @@
       (lean-proof "dev/proofs/lean/ActiveDramFabricSafety.lean")
       (quint-spec "dev/proofs/quint/active_dram_fabric_spec.qnt")
       (case-file "t/integration/server/fixtures/adversarial-closure/cases/active-dram-fabric.ss")
-      (suite-export active-dram-fabric-test))))
+      (suite-export active-dram-fabric-test))
+    (fixture "compositional-shadow-dram"
+      (requirement "REQ-DELC-39")
+      (domain "residency/dram-compositional-frame-fabric, residency/dram-tier-cascade-coordinator, emmu-kv/tier-dram-bank, kv-tiering-plane/kv-slice-worker, kv-tiering-plane/kv-offload, kv-tiering-plane/kv-tiering, kv-tiering-plane/kv-disk-store, kv-tiering-plane/memory-governor, http-plane/single-machine-residency-bootstrap")
+      (lean-proof "dev/proofs/lean/CompositionalShadowDramSafety.lean")
+      (quint-spec "dev/proofs/quint/compositional_shadow_dram_spec.qnt")
+      (case-file "t/integration/server/fixtures/adversarial-closure/cases/compositional-shadow-dram.ss")
+      (suite-export compositional-shadow-dram-test))))

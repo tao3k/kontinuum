@@ -227,13 +227,17 @@
       (reset-emmu-session-telemetry!))
 
     (test-case "RT-57: Turn-span isolates zero-key suffix drafters, blocks post-[DONE] SSE & rejects negative temp"
-      ;; 1. sys-h=0, file-h=0 MUST NOT share a cached suffix drafter across sessions!
-      (let ((sd1 (workspace-suffix-drafter-for-turn! 0 0 '() '(101 102 103)))
-            (sd2 (workspace-suffix-drafter-for-turn! 0 0 '() '(201 202 203)))
-            (sd3 (workspace-suffix-drafter-for-turn! 42 99 '() '(301 302 303)))
-            (sd4 (workspace-suffix-drafter-for-turn! 42 99 '() '(301 302 303))))
+      ;; 1. sys-h=0, file-h=0 MUST NOT share a cached suffix drafter across sessions;
+      ;;    non-zero (sys-h, file-h) chunk drafters share, while BPE prompt-token drafters isolate per turn!
+      (let ((sd1 (workspace-suffix-drafter-for-turn! 0 0 '("a") '()))
+            (sd2 (workspace-suffix-drafter-for-turn! 0 0 '("b") '()))
+            (sd3 (workspace-suffix-drafter-for-turn! 42 99 '("chunk-301") '()))
+            (sd4 (workspace-suffix-drafter-for-turn! 42 99 '("chunk-301") '()))
+            (sd5 (workspace-suffix-drafter-for-turn! 42 99 '() '(301 302 303)))
+            (sd6 (workspace-suffix-drafter-for-turn! 42 99 '() '(301 302 303))))
         (check (not (eq? sd1 sd2)) => #t)
-        (check (eq? sd3 sd4) => #t))
+        (check (eq? sd3 sd4) => #t)
+        (check (not (eq? sd5 sd6)) => #t))
       ;; 2. LiveSseSpanEmitter blocks ALL delta/final writes after [DONE]!
       (let-values (((bw cb) (%make-mem-bw)))
         (let-values (((em-iface raw) (make-live-sse-span-emitter-iface bw 0)))

@@ -22,6 +22,8 @@
         :tao3k/kontinuum/runtime/residency/cross-plane-memory-arbitrage
         :tao3k/kontinuum/runtime/residency/cold-kv-subbit-compactor
         :tao3k/kontinuum/runtime/residency/active-dram-fabric
+        :tao3k/kontinuum/runtime/residency/dram-compositional-frame-fabric
+        :tao3k/kontinuum/runtime/residency/dram-tier-cascade-coordinator
         :tao3k/kontinuum/runtime/residency/hybrid-compute-offload-router
         :tao3k/kontinuum/runtime/residency-guard/memory-floor-governor
         :tao3k/kontinuum/runtime/residency-guard/dual-track-residency-plan
@@ -48,6 +50,8 @@
    arbitrator
    kv-compactor
    dram-fabric
+   comp-fabric
+   tier-cascade
    hybrid-router
    (host-total-mib  : :fixnum)
    (host-avail-mib  : :fixnum)
@@ -78,7 +82,7 @@
   (let-values (((fg reason host-tot host-avail host-pres)
                 (make-host-probed-memory-floor-governor requested-budget-mib)))
     (if (not (memory-floor-gov? fg))
-      (make-single-machine-residency-binding #f #f #f #f #f #f #f #f host-tot host-avail host-pres #f reason #f 'unmounted)
+      (make-single-machine-residency-binding #f #f #f #f #f #f #f #f #f #f host-tot host-avail host-pres #f reason #f 'unmounted)
       (let* ((eff-fl   (memory-floor-gov-effective-floor-mib fg))
              (mmap-mib (fxmax 64 (quotient (+ (max 0 mmap-bytes) (* 1024 1024) -1) (* 1024 1024))))
              (pri-spec (derive-streaming-model-floor-spec
@@ -98,6 +102,13 @@
                          floor-budget-bytes: kv-b
                          double-buffer-bank-bytes: (max 65536 (quotient kv-b 8))
                          sink-count: 4
+                         arbitrator: arb0))
+             (cf0      (make-dram-compositional-frame-fabric
+                         floor-budget-bytes: kv-b
+                         arbitrator: arb0))
+             (tc0      (make-dram-tier-cascade-coordinator
+                         floor-budget-bytes: kv-b
+                         bank-bytes: (max 65536 (quotient kv-b 8))
                          arbitrator: arb0)))
         (when (and ok? (procedure? evict-slices-fn))
           (floor-governor-register-model-actuator! fg 'primary-gen evict-slices-fn: evict-slices-fn))
@@ -117,9 +128,11 @@
         (memory-governor-attach-arbitrator! arb0)
         (memory-governor-attach-kv-compactor! cmp0)
         (memory-governor-attach-dram-fabric! df0)
+        (memory-governor-attach-compositional-fabric! cf0)
+        (memory-governor-attach-tier-cascade! tc0)
         (delc-session-attach-floor-governor! fg 'delc-session)
         (make-single-machine-residency-binding
-          fg sw #f #f arb0 cmp0 df0 #f host-tot host-avail host-pres ok?
+          fg sw #f #f arb0 cmp0 df0 cf0 tc0 #f host-tot host-avail host-pres ok?
           (floor-admission-verdict-reason verdict) #f 'unmounted)))))
 
 ;; Attach a C4-linearized `:clan/poo` `ResidencyStratum.` lazy expert loader AND
@@ -239,11 +252,21 @@
           (mp  (single-machine-residency-binding-mp-pool binding))
           (arb (single-machine-residency-binding-arbitrator binding))
           (cmp (single-machine-residency-binding-kv-compactor binding))
-          (df  (single-machine-residency-binding-dram-fabric binding)))
+          (df  (single-machine-residency-binding-dram-fabric binding))
+          (cf  (single-machine-residency-binding-comp-fabric binding))
+          (tc  (single-machine-residency-binding-tier-cascade binding)))
       (moe-strata-attach-low-memory-stack! #f #f #f)
+      (memory-governor-attach-tier-cascade! #f)
+      (memory-governor-attach-compositional-fabric! #f)
       (memory-governor-attach-dram-fabric! #f)
       (memory-governor-attach-kv-compactor! #f)
       (memory-governor-attach-arbitrator! #f)
+      (when tc
+        (with-catch void (lambda () (.call tc .close!)))
+        (set! (single-machine-residency-binding-tier-cascade binding) #f))
+      (when cf
+        (with-catch void (lambda () (.call cf .close!)))
+        (set! (single-machine-residency-binding-comp-fabric binding) #f))
       (when df
         (with-catch void (lambda () (.call df .close!)))
         (set! (single-machine-residency-binding-dram-fabric binding) #f))

@@ -146,25 +146,40 @@
            (else (< (vector-ref a 3) (vector-ref b 3))))))
       xs)))
 
-;; Evict oldest Host DRAM-resident cached entries when `dram_live_blocks + need > cap`.
+;; RT-112: Two-stage DRAM cap reclamation:
+;;   Stage 1: Shed dual-resident clean CoW DRAM shadows (`ps.seq && ps.offload`) FIRST
+;;            at ZERO recompute loss (HBM copy stays 100% live!).
+;;   Stage 2: Only if still over `cap`, evict oldest DRAM-only cold entries.
 (def (evict-dram-for-cap! (st : server-state) (need-blks : :fixnum))
   => :void
   (using (s st :- server-state)
     (let ((cap (kv-tiering-dram-cap s)))
       (when (fx> (fx+ (emmu-arena-dram-live-blocks s.arena) need-blks) cap)
-        (let ((cands '()))
-          (hash-for-each
-            (lambda (sid (ps :- pinned-session))
-              (when (and (not ps.seq) ps.offload
-                         (fx= (atomic-fxbox-ref ps.pf-state (memory-order acquire)) 0))
-                (set! cands (cons (vector 'session sid ps ps.last-access-ms) cands))))
-            s.session-seqs)
-          (hash-for-each
-            (lambda (sh (ps :- pinned-session))
-              (when (and (not ps.seq) ps.offload
-                         (fx= (atomic-fxbox-ref ps.pf-state (memory-order acquire)) 0))
-                (set! cands (cons (vector 'spine sh ps ps.last-access-ms) cands))))
-            s.spine-seqs)
+        (let ((shadows '())
+              (cands '()))
+          (def (scan-tbl! tbl kind)
+            (hash-for-each
+              (lambda (key (ps :- pinned-session))
+                (when (and ps.offload
+                           (fx= (atomic-fxbox-ref ps.pf-state (memory-order acquire)) 0)
+                           (fx= (atomic-fxbox-ref ps.off-state (memory-order acquire)) 0))
+                  (if ps.seq
+                    (set! shadows (cons (vector kind key ps ps.last-access-ms) shadows))
+                    (set! cands (cons (vector kind key ps ps.last-access-ms) cands)))))
+              tbl))
+          (scan-tbl! s.session-seqs 'session)
+          (scan-tbl! s.spine-seqs 'spine)
+          ;; Stage 1: Zero-loss dual-resident shadow shedding.
+          (let shlp ((xs (sort-lru-candidates shadows) :- :list))
+            (when (and (pair? xs)
+                       (fx> (fx+ (emmu-arena-dram-live-blocks s.arena) need-blks) cap))
+              (let ((ps (:- (vector-ref (car xs) 2) pinned-session)))
+                (when (and (pinned-session-seq ps) (pinned-session-offload ps))
+                  (emmu-offload-seq-destroy! (pinned-session-offload ps))
+                  (set! (pinned-session-offload ps) #f)
+                  (atomic-fxbox-fetch-add! *kv-dram-shadow-sheds* 1 (memory-order relaxed))))
+              (shlp (cdr xs))))
+          ;; Stage 2: Cold DRAM-only LRU eviction if still over cap.
           (let evlp ((xs (sort-lru-candidates cands) :- :list))
             (when (and (pair? xs)
                        (fx> (fx+ (emmu-arena-dram-live-blocks s.arena) need-blks) cap))
@@ -199,6 +214,9 @@
             (radix-release! s.radix ps.phash))
           (if (fx= (emmu-seq-offload-commit! off ps.seq) 1)
             (begin
+              ;; RT-112: Destroy any superseded prior shadow before publishing `off` (0 leaks!).
+              (when (and ps.offload (not (eq? ps.offload off)))
+                (emmu-offload-seq-destroy! ps.offload))
               (set! ps.seq #f)
               (set! ps.offload off)
               (set! ps.block-count nblks)
@@ -248,35 +266,52 @@
           (let ((nblks (emmu-seq-block-count ps.seq)))
             (if (fx<= nblks 0)
               0
-              (begin
-                (evict-dram-for-cap! s nblks)
-                (let ((t0 (now-s))
-                      (off0 (emmu-arena-dram-offloaded-blocks s.arena)))
-                  ;; Mandatory radix root refcount release BEFORE freeing HBM blocks (Quint Spec #17).
+              ;; RT-112: Zero-Copy Instant Shadow Re-Drop when clean retained DRAM shadow
+              ;; matches live HBM `ps.seq` block-for-block (`0` DRAM bytes copied!).
+              (if (and ps.offload
+                       (emmu-offload-seq-matches-hbm-seq? s.arena ps.offload ps.seq))
+                (begin
                   (when is-session?
                     (radix-release! s.radix ps.phash))
-                  (let ((off (emmu-seq-offload-to-dram ps.seq)))
-                    (if off
-                      (let ((dt (fl* (fl- (now-s) t0) 1000.0))
-                            (phys-copied (fxmax 0 (- (emmu-arena-dram-offloaded-blocks s.arena) off0))))
-                        (set! ps.seq #f)
-                        (set! ps.offload off)
-                        (set! ps.block-count nblks)
-                        (delc-record-offload-ms! dt)
-                        (when (fx> phys-copied 0)
-                          (record-copy-rate-obs! phys-copied dt))
-                        (atomic-fxbox-fetch-add! *kv-offload-events* 1 (memory-order relaxed))
-                        nblks)
-                      (begin
-                        ;; Offload malloc failure fallback: re-pin radix block 0 so state stays consistent.
-                        (when is-session?
-                          (let ((bid0 (emmu-seq-block-at ps.seq 0)))
-                            (when (fx>= bid0 0)
-                              (let ((now (now-ms)))
-                                (radix-insert! s.radix ps.phash bid0 now)
-                                (when (> ps.expire-ms now)
-                                  (radix-pin-ttl! s.radix ps.phash now (- ps.expire-ms now)))))))
-                        0)))))))))))))
+                  (emmu-seq-release-all! ps.seq)
+                  (set! ps.seq #f)
+                  (set! ps.block-count nblks)
+                  (atomic-fxbox-fetch-add! *kv-dram-shadow-redrops* 1 (memory-order relaxed))
+                  (atomic-fxbox-fetch-add! *kv-offload-events* 1 (memory-order relaxed))
+                  nblks)
+                (begin
+                  ;; Stale/mismatched shadow must be destroyed before re-offload (0 leaks, 0 corruption!).
+                  (when ps.offload
+                    (emmu-offload-seq-destroy! ps.offload)
+                    (set! ps.offload #f))
+                  (evict-dram-for-cap! s nblks)
+                  (let ((t0 (now-s))
+                        (off0 (emmu-arena-dram-offloaded-blocks s.arena)))
+                    ;; Mandatory radix root refcount release BEFORE freeing HBM blocks (Quint Spec #17).
+                    (when is-session?
+                      (radix-release! s.radix ps.phash))
+                    (let ((off (emmu-seq-offload-to-dram ps.seq)))
+                      (if off
+                        (let ((dt (fl* (fl- (now-s) t0) 1000.0))
+                              (phys-copied (fxmax 0 (- (emmu-arena-dram-offloaded-blocks s.arena) off0))))
+                          (set! ps.seq #f)
+                          (set! ps.offload off)
+                          (set! ps.block-count nblks)
+                          (delc-record-offload-ms! dt)
+                          (when (fx> phys-copied 0)
+                            (record-copy-rate-obs! phys-copied dt))
+                          (atomic-fxbox-fetch-add! *kv-offload-events* 1 (memory-order relaxed))
+                          nblks)
+                        (begin
+                          ;; Offload malloc failure fallback: re-pin radix block 0 so state stays consistent.
+                          (when is-session?
+                            (let ((bid0 (emmu-seq-block-at ps.seq 0)))
+                              (when (fx>= bid0 0)
+                                (let ((now (now-ms)))
+                                  (radix-insert! s.radix ps.phash bid0 now)
+                                  (when (> ps.expire-ms now)
+                                    (radix-pin-ttl! s.radix ps.phash now (- ps.expire-ms now)))))))
+                          0))))))))))))))
 
 ;; Victim-safe non-blocking sliced offload kickoff (Quint Spec #23 & Lean Thms 75--77):
 ;; Commits ready sliced offloads, offloads O(1) COW-dedup siblings (whose spine is already in DRAM)

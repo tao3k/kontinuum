@@ -43,6 +43,7 @@
         emmu-offload-seq-destroy!
         emmu-offload-seq-block-count
         emmu-offload-seq-restore-new-hbm-blocks
+        emmu-offload-seq-matches-hbm-seq?
         emmu-dram-slice-state-active?
         emmu-dram-slice-ownership-exclusive?
         emmu-dram-slice-can-begin-offload?
@@ -607,35 +608,52 @@
 (def (emmu-offload-seq-block-count off)
   (if (dram-offload-seq? off) (dram-offload-seq-num-blocks off) 0))
 
+;; Exact read-only verification that DRAM shadow `off` matches live HBM `seq` 1:1
+;; (same arena, block count, SSM presence, and every block `(bid, gen)` live mirror).
+(def (emmu-offload-seq-matches-hbm-seq? a off seq) => :boolean
+  (if (not (and (emmu-slab-arena? a) (emmu-arena-open? a)
+                (dram-offload-seq? off) (not (%offload-destroyed? off))
+                (emmu-seq? seq) (not (emmu-seq-released? seq))
+                (eq? a (dram-offload-seq-arena off)) (eq? a (emmu-seq-arena seq))
+                (fx= (dram-offload-seq-num-blocks off) (emmu-seq-block-count seq))
+                (eq? (u8vector? (dram-offload-seq-ssm-u8 off)) (fx>= (emmu-seq-ssm-slot-id seq) 0))))
+    #f
+    (let ((ds (dram-offload-seq-bank off)) (slots (dram-offload-seq-slots off))
+          (nb (dram-offload-seq-num-blocks off)))
+      (let lp ((i 0))
+        => :boolean
+        (if (fx>= i nb) #t
+          (let-values (((ok? sbid sgen)
+                        (with-dram-bank-lock (dram-bank-state-mu ds)
+                          (let ((s (and (not (%offload-destroyed? off)) (vector-ref slots i))))
+                            (if (and (dram-slot? s) (fx> (dram-slot-refcount s) 0))
+                              (values #t (dram-slot-hbm-bid s) (dram-slot-hbm-gen s))
+                              (values #f -1 -1))))))
+            (let ((bid (emmu-seq-block-at seq i)))
+              (if (and ok? (fx>= bid 0) (fx= bid sbid)
+                       (fx> (emmu-slab-refcount a bid) 0)
+                       (equal? (emmu-slab-gen a bid) sgen))
+                (lp (fx+ i 1))
+                #f))))))))
+
 ;; Estimate new HBM blocks required to restore `off` into arena `a`.
-;; Reconvergence counts strictly when `a eq? originArena`.
 (def (emmu-offload-seq-restore-new-hbm-blocks a off)
-  (if (not (and (emmu-slab-arena? a)
-                (emmu-arena-open? a)
-                (dram-offload-seq? off)
-                (not (%offload-destroyed? off))))
+  (if (not (and (emmu-slab-arena? a) (emmu-arena-open? a)
+                (dram-offload-seq? off) (not (%offload-destroyed? off))))
     0
-    (let* ((ds (dram-offload-seq-bank off))
-           (same-arena? (eq? a (dram-offload-seq-arena off)))
-           (dedup? (with-dram-bank-lock (dram-bank-state-mu ds)
-                     (dram-bank-state-cow-dedup? ds)))
-           (slots (dram-offload-seq-slots off))
-           (nb (dram-offload-seq-num-blocks off)))
-      (if (or (not dedup?) (not same-arena?))
-        nb
+    (let* ((ds (dram-offload-seq-bank off)) (same-arena? (eq? a (dram-offload-seq-arena off)))
+           (dedup? (with-dram-bank-lock (dram-bank-state-mu ds) (dram-bank-state-cow-dedup? ds)))
+           (slots (dram-offload-seq-slots off)) (nb (dram-offload-seq-num-blocks off)))
+      (if (or (not dedup?) (not same-arena?)) nb
         (let lp ((i 0) (need 0))
-          (if (fx>= i nb)
-            need
+          (if (fx>= i nb) need
             (let-values (((has-mirror? bid gen)
                           (with-dram-bank-lock (dram-bank-state-mu ds)
-                            (if (%offload-destroyed? off)
-                              (values #f -1 -1)
-                              (let ((s (vector-ref slots i)))
-                                (if (and (dram-slot? s) (fx> (dram-slot-refcount s) 0))
-                                  (values #t (dram-slot-hbm-bid s) (dram-slot-hbm-gen s))
-                                  (values #f -1 -1)))))))
-              (let ((live? (and has-mirror?
-                                (fx>= bid 0)
+                            (let ((s (and (not (%offload-destroyed? off)) (vector-ref slots i))))
+                              (if (and (dram-slot? s) (fx> (dram-slot-refcount s) 0))
+                                (values #t (dram-slot-hbm-bid s) (dram-slot-hbm-gen s))
+                                (values #f -1 -1))))))
+              (let ((live? (and has-mirror? (fx>= bid 0)
                                 (fx> (emmu-slab-refcount a bid) 0)
                                 (equal? (emmu-slab-gen a bid) gen))))
                 (lp (fx+ i 1) (if live? need (fx+ need 1)))))))))))
@@ -726,19 +744,11 @@
       0)))
 
 (def (emmu-arena-dram-dedup-offload-hits (a : emmu-slab-arena))
-  (let ((ds (%ensure-dram-state! a)))
-    (with-dram-bank-lock (dram-bank-state-mu ds)
-      (dram-bank-state-dedup-offload-hits ds))))
-
+  (let ((ds (%ensure-dram-state! a))) (with-dram-bank-lock (dram-bank-state-mu ds) (dram-bank-state-dedup-offload-hits ds))))
 (def (emmu-arena-dram-reconverge-restore-hits (a : emmu-slab-arena))
-  (let ((ds (%ensure-dram-state! a)))
-    (with-dram-bank-lock (dram-bank-state-mu ds)
-      (dram-bank-state-reconverge-hits ds))))
-
+  (let ((ds (%ensure-dram-state! a))) (with-dram-bank-lock (dram-bank-state-mu ds) (dram-bank-state-reconverge-hits ds))))
 (def (emmu-arena-dram-mirror-entries (a : emmu-slab-arena))
-  (let ((ds (%ensure-dram-state! a)))
-    (with-dram-bank-lock (dram-bank-state-mu ds)
-      (hash-length (dram-bank-state-hbm-mirror-map ds)))))
+  (let ((ds (%ensure-dram-state! a))) (with-dram-bank-lock (dram-bank-state-mu ds) (hash-length (dram-bank-state-hbm-mirror-map ds)))))
 
 ;; --- Tracked CLOS-MOP Prototype & Regime Specialization ---
 

@@ -24,6 +24,7 @@
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/kv-tiering-plane/kv-tiering
+        :tao3k/kontinuum/server/kv-tiering-plane/kv-disk-store
         :tao3k/kontinuum/server/kv-tiering-plane/memory-governor-policy)
 
 (export reset-memory-governor!
@@ -55,6 +56,10 @@
         memory-governor-kv-compactor
         memory-governor-attach-dram-fabric!
         memory-governor-dram-fabric
+        memory-governor-attach-compositional-fabric!
+        memory-governor-compositional-fabric
+        memory-governor-attach-tier-cascade!
+        memory-governor-tier-cascade
         memory-governor-compact-cold-kv!
         memory-governor-rehydrate-cold-kv
         memory-governor-run-low-memory-arbitrage!
@@ -84,6 +89,8 @@
 (def %gov-arbitrator   (make-atomic-box #f))
 (def %gov-kv-compactor (make-atomic-box #f))
 (def %gov-dram-fabric  (make-atomic-box #f))
+(def %gov-comp-fabric  (make-atomic-box #f))
+(def %gov-tier-cascade (make-atomic-box #f))
 
 (def (reset-memory-governor!) => :void
   (memory-governor-reset-policy-state!)
@@ -91,7 +98,10 @@
   (atomic-box-set! %gov-arbitrator #f (memory-order release))
   (atomic-box-set! %gov-kv-compactor #f (memory-order release))
   (atomic-box-set! %gov-dram-fabric #f (memory-order release))
+  (atomic-box-set! %gov-comp-fabric #f (memory-order release))
+  (atomic-box-set! %gov-tier-cascade #f (memory-order release))
   (kv-offload-set-dram-floor-cap-bytes! 0)
+  (kv-disk-set-floor-pressure-fn! #f)
   (void))
 
 ;; Direct module-local bindings preserving binary AOT ABI for all downstream callers.
@@ -134,11 +144,14 @@
   (cond
     ((not fg)
      (atomic-box-set! %gov-floor-gov #f (memory-order release))
+     (kv-disk-set-floor-pressure-fn! #f)
      (unless (atomic-box-ref %gov-dram-fabric (memory-order acquire))
        (kv-offload-set-dram-floor-cap-bytes! 0))
      #t)
     ((memory-floor-governor? fg)
      (atomic-box-set! %gov-floor-gov fg (memory-order release))
+     ;; RT-117: Gate Tier-3 NVMe->HBM async prefetch on live governor pressure!
+     (kv-disk-set-floor-pressure-fn! memory-governor-pressure-code)
      ;; RT-105: Bound `kv-tiering-dram-cap` immediately to 1/3 of effective single-machine floor.
      (let ((cap-b (max (* 16 1048576)
                        (quotient (* (max 64 (memory-floor-gov-effective-floor-mib fg)) 1048576) 3))))
@@ -194,6 +207,20 @@
 
 (def (memory-governor-dram-fabric)
   (atomic-box-ref %gov-dram-fabric (memory-order acquire)))
+
+(def (memory-governor-attach-compositional-fabric! cf) => :boolean
+  (atomic-box-set! %gov-comp-fabric cf (memory-order release))
+  #t)
+
+(def (memory-governor-compositional-fabric)
+  (atomic-box-ref %gov-comp-fabric (memory-order acquire)))
+
+(def (memory-governor-attach-tier-cascade! tc) => :boolean
+  (atomic-box-set! %gov-tier-cascade tc (memory-order release))
+  #t)
+
+(def (memory-governor-tier-cascade)
+  (atomic-box-ref %gov-tier-cascade (memory-order acquire)))
 
 ;; Live cold-KV sub-bit compaction (`RT-97`, `RT-100`): enforces attention-sink
 ;; protection (`token-pos < sink-count`) and selects 3.0-bit TurboQuant QJL (soft)
@@ -593,6 +620,20 @@
                                          (lambda () (.call df .compact-under-pressure! (* 16 1048576) 1)))))
                            (when (> dfreed 0)
                              (memory-governor-record-reclaimable-cold-bytes! (:- (min dfreed 1073741824) :fixnum))))))
+                     (let ((tc (atomic-box-ref %gov-tier-cascade (memory-order acquire)))
+                           (cf (atomic-box-ref %gov-comp-fabric (memory-order acquire))))
+                       (when tc
+                         (let-values (((_tst tfreed)
+                                       (with-catch (lambda (_e) (values 'error 0))
+                                         (lambda () (.call tc .reclaim-dram-under-pressure! (* 16 1048576))))))
+                           (when (> tfreed 0)
+                             (memory-governor-record-reclaimable-cold-bytes! (:- (min tfreed 1073741824) :fixnum)))))
+                       (when cf
+                         (let-values (((_cst cfreed)
+                                       (with-catch (lambda (_e) (values 'error 0))
+                                         (lambda () (.call cf .evict-under-pressure! (* 16 1048576))))))
+                           (when (> cfreed 0)
+                             (memory-governor-record-reclaimable-cold-bytes! (:- (min cfreed 1073741824) :fixnum))))))
                      (sweep-sessions-fn s #f)
                      (if (null? active)
                        (let ((adv-kb (c-kont-engine-advise-cold-weights s.engine 1)))
@@ -625,6 +666,20 @@
                                          (lambda () (.call df .compact-under-pressure! (* 64 1048576) lvl)))))
                            (when (> dfreed 0)
                              (memory-governor-record-reclaimable-cold-bytes! (:- (min dfreed 1073741824) :fixnum))))))
+                     (let ((tc (atomic-box-ref %gov-tier-cascade (memory-order acquire)))
+                           (cf (atomic-box-ref %gov-comp-fabric (memory-order acquire))))
+                       (when tc
+                         (let-values (((_tst tfreed)
+                                       (with-catch (lambda (_e) (values 'error 0))
+                                         (lambda () (.call tc .reclaim-dram-under-pressure! (* 64 1048576))))))
+                           (when (> tfreed 0)
+                             (memory-governor-record-reclaimable-cold-bytes! (:- (min tfreed 1073741824) :fixnum)))))
+                       (when cf
+                         (let-values (((_cst cfreed)
+                                       (with-catch (lambda (_e) (values 'error 0))
+                                         (lambda () (.call cf .evict-under-pressure! (* 64 1048576))))))
+                           (when (> cfreed 0)
+                             (memory-governor-record-reclaimable-cold-bytes! (:- (min cfreed 1073741824) :fixnum))))))
                      (sweep-sessions-fn s #t)
                      (when (null? active)
                        (sweep-global-spines! s now #t))
@@ -692,6 +747,12 @@
               ("dram_fabric_attached" (if (atomic-box-ref %gov-dram-fabric (memory-order acquire)) #t #f))
               ("dram_fabric" (let ((df (atomic-box-ref %gov-dram-fabric (memory-order acquire))))
                                (and df (with-catch (lambda (_e) #f) (lambda () (.call df .snapshot))))))
+              ("compositional_fabric_attached" (if (atomic-box-ref %gov-comp-fabric (memory-order acquire)) #t #f))
+              ("compositional_fabric" (let ((cf (atomic-box-ref %gov-comp-fabric (memory-order acquire))))
+                                        (and cf (with-catch (lambda (_e) #f) (lambda () (.call cf .snapshot))))))
+              ("tier_cascade_attached" (if (atomic-box-ref %gov-tier-cascade (memory-order acquire)) #t #f))
+              ("tier_cascade" (let ((tc (atomic-box-ref %gov-tier-cascade (memory-order acquire))))
+                                (and tc (with-catch (lambda (_e) #f) (lambda () (.call tc .snapshot))))))
               ("soft_triggers" (atomic-fxbox-ref %gov-soft-triggers (memory-order acquire)))
               ("hard_triggers" (atomic-fxbox-ref %gov-hard-triggers (memory-order acquire)))
               ("critical_triggers" (atomic-fxbox-ref %gov-crit-triggers (memory-order acquire)))
