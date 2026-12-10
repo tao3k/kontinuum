@@ -15,6 +15,8 @@
         :std/sync/atomic
         :tao3k/kontinuum/std/algorithms/suffix-automaton
         :tao3k/kontinuum/std/algorithms/ngram-engram
+        (only-in :tao3k/kontinuum/runtime/decode/geometric-wave-horizon
+                 match-depth->confidence-bp)
         "serving-regime-mop.ss")
 
 (export
@@ -24,6 +26,7 @@
   seed-user-turn-high-signal-engram!
   set-drafter-recurrent-mode!
   prime-drafter-ctx-ring!
+  drafter-last-confidence-bp
   (struct-out structural-forced-span-oracle)
   make-structural-forced-span-oracle-iface
   make-json-schema-forced-span-oracle-iface)
@@ -115,6 +118,17 @@
             (set! d.ctx-len take))))))
   (void))
 
+;; Returns conservative epistemic structural confidence (bp) from the drafter's
+;; latest suffix match context depth and wave mode.
+(def (drafter-last-confidence-bp drafter-or-iface (tree-mode? : :boolean := #f)) => :fixnum
+  (let ((raw (if (interface-instance? drafter-or-iface)
+               (interface-instance-object drafter-or-iface)
+               drafter-or-iface)))
+    (if (suffix-automaton-span-drafter? raw)
+      (using (d raw :- suffix-automaton-span-drafter)
+        (match-depth->confidence-bp (suffix-drafter-last-match-len d.sd) tree-mode?))
+      (match-depth->confidence-bp 0 tree-mode?))))
+
 ;; ============================================================================
 ;; 3. 4-Source Multi-Branch Deduplicated Speculative Tree Builder
 ;; ============================================================================
@@ -178,10 +192,16 @@
                (lin-cap   (cond ((and (fx>= d.hits 2) (fx= d.miss-streak 0)) (fxmin max-draft 31))
                                 ((and (fx= d.hits 1) (fx= d.miss-streak 0))  (fxmin max-draft 15))
                                 (else 0)))
-               ;; Fast path: strong verbatim/coding lock -> full linear chain (B=16..32 AMX!)
-               (lin-n     (if (fx>= lin-cap 8)
-                            (:- (suffix-drafter-propose-into! d.sd lin-cap d.last-draft 0 2) :fixnum)
-                            0)))
+               ;; Require context depth >= 3 for wide linear chains (>= 4 to unlock B > 16),
+               ;; preventing 2-token collisions from launching wasted wide linear overshoot.
+               (lin-raw   (if (fx>= lin-cap 8)
+                            (:- (suffix-drafter-propose-into! d.sd lin-cap d.last-draft 0 3) :fixnum)
+                            0))
+               (lin-depth (if (fx> lin-raw 0) (suffix-drafter-last-match-len d.sd) 0))
+               (lin-n     (cond
+                            ((fx< lin-raw 8) 0)
+                            ((and (fx< lin-depth 4) (fx> lin-raw 15)) 15)
+                            (else lin-raw))))
           (if (fx>= lin-n 8)
             (begin
               (s32vector-set! out-toks 0 root-tok)

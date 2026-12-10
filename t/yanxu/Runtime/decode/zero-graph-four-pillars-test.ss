@@ -98,7 +98,7 @@
         (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'gated-linear-unit 'q8_0 1 512 2048 #t #t))
                => "mg_glu_narrow_q8_0_m1")
         (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'gated-linear-unit 'q4_0 16 9216 2560 #t #t))
-               => "mg_glu_cbn_m16_q4_0")
+               => "mg_glu_camx_m16_q4_0")
         (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'lm-head 'q6_k 2 248320 2048 #t #t))
                => "mg_lmhead_spec_q6_k_m2")
         (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'lm-head 'q6_k 8 262144 2816 #t #t))

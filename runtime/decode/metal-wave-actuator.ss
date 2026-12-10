@@ -17,6 +17,7 @@
         "platform-profile.ss"
         "continuation-batch.ss"
         "graph-dispatch-encoder.ss"
+        "geometric-wave-horizon.ss"
         "exact-lmhead-pruner.ss")
 
 (export
@@ -25,6 +26,7 @@
   make-metal-draft-shortlist-toggle
   make-metal-continuation-forward-fn
   metal-process-major-page-faults
+  gpu-prog-prewarm-dyadic-waves!
   gpu-prog-run-step!
   gpu-prog-sync-forced-span!)
 
@@ -283,6 +285,64 @@
           (when (> (unbox sl-len) 0)
             (.call actuator .set-shortlist! sl-buf (unbox sl-len))))
         (.call actuator .clear-shortlist!)))))
+
+;; Proactive compile-only dyadic PSO & parametric tape prewarm.
+;; Executes ZERO GPU compute waves while warming all canonical dyadic templates
+;; (prefill B in {1,2,4,8,16,32,64}, decode B=1, linear/tree spec B in {2..32})
+;; plus recurrent replay PSOs once per policy revision.
+(def (gpu-prog-prewarm-dyadic-waves! prog tenc (coord-opt #f))
+  (let ((work
+         (lambda ()
+           (let ((nops (gpu-prog-op-count prog)))
+             (if (or (fx<= nops 0) (not (gpu-program-dev prog)))
+               '(0 . 0)
+               (let* ((_rb      (gpu-prog-runtime-bufs prog))
+                      (need-mt  (* 64 8 8192 4))
+                      (_mt      (when (< (gpu-program-moe-tmp-bytes prog) need-mt)
+                                  (let ((nb (gpu-prog-alloc-raw-buf! prog need-mt 1)))
+                                    (set! (gpu-program-moe-tmp-buf prog) nb)
+                                    (set! (gpu-program-moe-tmp-bytes prog) need-mt))))
+                      (has-rec? (and (gpu-prog-has-recurrent? prog) #t))
+                      (has-ple? (and (gpu-prog-has-ple? prog) #t))
+                      (old-save (gpu-program-wave-save-recur-in? prog))
+                      (old-ro   (gpu-program-wave-gdn-readonly? prog))
+                      (tcount   0)
+                      (rcount   0)
+                      (warm!    (lambda (B run-lm? save? ro-mode)
+                                  (set! (gpu-program-wave-save-recur-in? prog) save?)
+                                  (set! (gpu-program-wave-gdn-readonly? prog) ro-mode)
+                                  (graph-tape-compile-or-patch-range! tenc 0 nops B 0 run-lm? 0)
+                                  (set! tcount (fx+ tcount 1)))))
+                 (dynamic-wind
+                   void
+                   (lambda ()
+                     ;; Prefill dyadic classes (`run-lm? = #f`)
+                     (for-each (lambda (b) (warm! b #f #f 0)) '(1 2 4 8 16 32 64))
+                     ;; Single-token decode (`run-lm? = #t`)
+                     (warm! 1 #t #f 0)
+                     ;; Linear speculative decode (`B in {2, 4, 8}`, read-only GDN when recurrent)
+                     (for-each (lambda (b) (warm! b #t has-rec? (if has-rec? 1 0))) '(2 4 8))
+                     ;; Wide linear speculative decode (`B in {16, 32}`)
+                     (for-each (lambda (b) (warm! b #t has-rec? 0)) '(16 32))
+                     ;; Branching Tree-WY speculative decode (`B in {2, 4, 8}`, ro-tree mode)
+                     (when has-rec?
+                       (for-each (lambda (b) (warm! b #t #t 2)) '(2 4 8))
+                       (for-each
+                         (lambda (fn)
+                           (when (fx>= (gpu-prog-resolve-pso! prog 1 fn -1 0 0 0 0) 0)
+                             (set! rcount (fx+ rcount 1))))
+                         (if has-ple?
+                           '("mg_compact_rows_by_plan" "mg_ple_gate_and_conv_b"
+                             "mg_gdn_conv1d_silu_b" "mg_gdn_l2norm_qk_b" "mg_gdn_recurrence_b")
+                           '("mg_compact_rows_by_plan" "mg_gdn_conv1d_silu_b"
+                             "mg_gdn_l2norm_qk_b" "mg_gdn_recurrence_b")))))
+                   (lambda ()
+                     (set! (gpu-program-wave-save-recur-in? prog) old-save)
+                     (set! (gpu-program-wave-gdn-readonly? prog) old-ro)))
+                 (cons tcount rcount)))))))
+    (if (dyadic-prewarm-coordinator? coord-opt)
+      (dyadic-prewarm-run! coord-opt work)
+      (begin (work) 'prewarmed))))
 
 (def (make-metal-continuation-forward-fn prog _has-rec?
                                          (scheduler-proto #f)

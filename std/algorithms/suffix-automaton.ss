@@ -30,6 +30,7 @@
   suffix-drafter-propose-into!
   suffix-drafter-propose
   suffix-drafter-propose-tree
+  suffix-drafter-last-match-len
   suffix-drafter-size
   SuffixTreeDrafter.)
 
@@ -40,7 +41,8 @@
    (len     : :fixnum)
    (tokens  : :s32vector)   ; unboxed chronological token buffer (int32)
    index                    ; hash-table: ngram-hash -> list of up to 4 recent end indices
-   (hit-buf : :s32vector))  ; preallocated scratch [4] for zero-alloc hit collection
+   (hit-buf : :s32vector)   ; preallocated scratch [4] for zero-alloc hit collection
+   (last-match-n : :fixnum)) ; exact matched context depth from latest proposal
   transparent: #t
   id: tao3k/kontinuum#suffix-drafter)
 
@@ -50,12 +52,16 @@
   (let ((mn (fxmax 1 min-n))
         (mx (fxmax min-n (fxmin 16 max-n)))
         (c  (fxmax 256 cap)))
-    (make-%suffix-drafter mn mx c 0 (make-s32vector c 0) (make-hash-table) (make-s32vector 4 -1))))
+    (make-%suffix-drafter mn mx c 0 (make-s32vector c 0) (make-hash-table) (make-s32vector 4 -1) 0)))
 
 (def (suffix-drafter-reset! (sd : %suffix-drafter))
   (set! (%suffix-drafter-len sd) 0)
+  (set! (%suffix-drafter-last-match-n sd) 0)
   (hash-clear! (%suffix-drafter-index sd))
   sd)
+
+(def (suffix-drafter-last-match-len (sd : %suffix-drafter)) => :fixnum
+  (%suffix-drafter-last-match-n sd))
 
 (def (suffix-drafter-size (sd : %suffix-drafter))
   (%suffix-drafter-len sd))
@@ -145,10 +151,14 @@
         (mx   (%suffix-drafter-max-n sd))
         (lim  (fxmin 4 (fxmax 0 max-hits))))
     (if (or (fx< len mn) (fx<= lim 0))
-      0
+      (begin
+        (set! (%suffix-drafter-last-match-n sd) 0)
+        0)
       (let find-n ((n (fxmin mx len)))
         (if (fx< n mn)
-          0
+          (begin
+            (set! (%suffix-drafter-last-match-n sd) 0)
+            0)
           (let* ((tail-start (fx- len n))
                  (key (%ngram-key vec tail-start n))
                  (hits (hash-get idx key)))
@@ -156,7 +166,11 @@
               (find-n (fx- n 1))
               (let lp ((hs hits) (cnt 0))
                 (if (or (null? hs) (fx>= cnt lim))
-                  (if (fx> cnt 0) cnt (find-n (fx- n 1)))
+                  (if (fx> cnt 0)
+                    (begin
+                      (set! (%suffix-drafter-last-match-n sd) n)
+                      cnt)
+                    (find-n (fx- n 1)))
                   (let ((h (car hs)))
                     (if (and (fx< (fx+ h 1) len)
                              (fx>= h (fx- n 1))

@@ -22,6 +22,8 @@
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/runtime/decode/epistemic-wave-governor
         :tao3k/kontinuum/runtime/decode/cegar-early-exit-driver
+        (only-in :tao3k/kontinuum/runtime/decode/geometric-wave-horizon
+                 match-depth->confidence-bp)
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
         :tao3k/kontinuum/runtime/decode/metal-wave-actuator
         :tao3k/kontinuum/runtime/decode/concurrent-batch-server
@@ -53,7 +55,7 @@
                          live-kv-rev live-kv-len
                          sync-s32 sync-n tree-toks tree-pars n-nodes
                          set-state-fn! (wave-gov-opt #f)
-                         (mcde-ok? #f) (cegar-opt #f))
+                         (mcde-ok? #f) (cegar-opt #f) (draft-conf-bp : :fixnum := -1))
   (let* ((sn     (fxmax 0 (:- sync-n :fixnum)))
          (nn-raw (fxmax 1 (:- n-nodes :fixnum)))
          (budget (residency-wave-guard-snapshot-budget #f (fxmax 1 (fx- nn-raw 1)) #f fg-opt track-id)))
@@ -109,15 +111,32 @@
                  (raw-n    (fxmin nn-raw (fxmin (fx+ 1 max-g) (fxmin 32 (fx+ 1 seq-rem)))))
                  (linear?  (or (fx<= raw-n 1) (%tree-is-linear-chain? (:- tree-pars :s32vector) raw-n)))
                  (gov-ok?  (epistemic-wave-governor? wave-gov-opt))
-                 (cap-ep   0)
+                 (cap-ep   (if gov-ok? (epistemic-wave-governor-epoch wave-gov-opt) 0))
+                 (conf-bp  (if (fx>= draft-conf-bp 0)
+                             draft-conf-bp
+                             (if linear?
+                               (cond
+                                 ((fx>= raw-n 17) (match-depth->confidence-bp 6 #f))
+                                 ((fx>= raw-n 9)  (match-depth->confidence-bp 4 #f))
+                                 ((fx>= raw-n 5)  (match-depth->confidence-bp 3 #f))
+                                 (else            (match-depth->confidence-bp 2 #f)))
+                               (match-depth->confidence-bp (if (fx>= raw-n 6) 3 2) #t))))
                  (eff-n    (cond
                              ((fx<= seq-rem 0) 0)
                              ((fx<= raw-n 1)   1)
-                             ((and (not linear?) has-rec? (not has-ple?)) (fxmin raw-n 8))
+                             ((and (not linear?) has-rec? (not has-ple?))
+                              (let ((tcap (fxmin raw-n 8)))
+                                (if gov-ok?
+                                  (let-values (((chosen-b ep)
+                                                (epistemic-wave-governor-select-batch!
+                                                  wave-gov-opt (fx- tcap 1) max-g seq-rem 8 conf-bp)))
+                                    (set! cap-ep ep)
+                                    chosen-b)
+                                  tcap)))
                              ((and linear? gov-ok?)
                               (let-values (((chosen-b ep)
                                             (epistemic-wave-governor-select-batch!
-                                              wave-gov-opt (fx- raw-n 1) max-g seq-rem 32)))
+                                              wave-gov-opt (fx- raw-n 1) max-g seq-rem 32 conf-bp)))
                                 (set! cap-ep ep)
                                 chosen-b))
                              (linear?
@@ -172,20 +191,21 @@
                  (do ((i 1 (fx+ i 1))) ((fx>= i eff-n))
                    (s32vector-set! toks-in i (s32vector-ref tv i))
                    (s32vector-set! pars-in i (s32vector-ref pv i)))
-                 (let ((res (residency-wave-guard-execute!
-                              (lambda ()
-                                (when has-ceg? (cegar-live-flush-tail! cegar-opt))
-                                (let-values (((na nanf)
-                                              (if linear?
-                                                ((decode-backend-verify-batch-fn bk)
-                                                 toks-in eff-n 0.0 step-seed toks-out)
-                                                ((decode-backend-verify-tree-fn bk)
-                                                 toks-in pars-in #f eff-n 0 0.0 step-seed toks-out))))
-                                  (cons na nanf)))
-                              (lambda (_deny)
-                                (telemetry-sink-record-slot! default-metal-span-actuator-telemetry-sink 7 1)
-                                (cons 0 1))
-                              fg-opt track-id)))
+                 (let* ((eff-lin? (or linear? (%tree-is-linear-chain? pars-in eff-n)))
+                        (res (residency-wave-guard-execute!
+                               (lambda ()
+                                 (when has-ceg? (cegar-live-flush-tail! cegar-opt))
+                                 (let-values (((na nanf)
+                                               (if eff-lin?
+                                                 ((decode-backend-verify-batch-fn bk)
+                                                  toks-in eff-n 0.0 step-seed toks-out)
+                                                 ((decode-backend-verify-tree-fn bk)
+                                                  toks-in pars-in #f eff-n 0 0.0 step-seed toks-out))))
+                                   (cons na nanf)))
+                               (lambda (_deny)
+                                 (telemetry-sink-record-slot! default-metal-span-actuator-telemetry-sink 7 1)
+                                 (cons 0 1))
+                               fg-opt track-id)))
                    (let ((na (:- (car res) :fixnum)) (nanf (:- (cdr res) :fixnum)))
                      (if (or (fx<= na 0) (not (fx= nanf 0)))
                        (begin

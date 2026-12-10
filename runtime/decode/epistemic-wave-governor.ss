@@ -24,7 +24,8 @@
         :std/sync/mutex-guard
         (only-in :clan/poo/object .cc .def)
         (only-in :clan/poo/type Record Bool Symbol Exactly)
-        (only-in :clan/poo/number Integer))
+        (only-in :clan/poo/number Integer)
+        "geometric-wave-horizon.ss")
 
 (export
   ;; Constants
@@ -77,17 +78,17 @@
 (def +wave-reset-alpha-bp+   5000)
 (def +wave-canonical-batches+ '(1 2 4 8 16 32))
 
-;; Conservative empirical Apple Silicon Metal Q4/Q6 baseline latency vector (us)
-;; for canonical buckets `{1, 2, 4, 8, 16, 32}`; dynamically refined online via
+;; Measured Apple Silicon Metal Q4/Q6 baseline latency vector (us) for
+;; canonical buckets `{1, 2, 4, 8, 16, 32}`; dynamically refined online via
 ;; bounded integer EWMA on real hardware waves.
 (def (%make-default-lat-vec) => :s32vector
   (let ((v (make-s32vector 6 0)))
-    (s32vector-set! v 0 18000)
-    (s32vector-set! v 1 25000)
-    (s32vector-set! v 2 38000)
-    (s32vector-set! v 3 47000)
-    (s32vector-set! v 4 70000)
-    (s32vector-set! v 5 119000)
+    (s32vector-set! v 0 17500)
+    (s32vector-set! v 1 22000)
+    (s32vector-set! v 2 31500)
+    (s32vector-set! v 3 43000)
+    (s32vector-set! v 4 63000)
+    (s32vector-set! v 5 115000)
     v))
 
 ;; ============================================================================
@@ -138,15 +139,11 @@
     (clamp-bounded-fixnum avg lo hi)))
 
 (def (expected-wave-tokens-bp (b : :fixnum) (alpha-bp : :fixnum)) => :fixnum
-  (let ((a (clamp-bounded-fixnum alpha-bp 0 +wave-bp-scale+)))
-    (if (fx<= b 1)
-      +wave-bp-scale+
-      (fx+ +wave-bp-scale+ (fx* (fx- b 1) a)))))
+  (expected-geometric-tokens-bp b alpha-bp))
 
 (def (wave-yield-beats? (cand-b : :fixnum) (ref-b : :fixnum) (alpha-bp : :fixnum)
                         (lat-cand-us : :fixnum) (lat-ref-us : :fixnum)) => :boolean
-  (> (* (expected-wave-tokens-bp cand-b alpha-bp) lat-ref-us)
-     (* (expected-wave-tokens-bp ref-b alpha-bp) lat-cand-us)))
+  (geometric-yield-beats? cand-b ref-b alpha-bp lat-cand-us lat-ref-us))
 
 (def (%pick-better-bucket (lats : :s32vector) (alpha-bp : :fixnum)
                           (best-b : :fixnum) (cand-b : :fixnum) (cap : :fixnum)) => :fixnum
@@ -159,11 +156,14 @@
 
 (def (select-optimal-canonical-batch (lats : :s32vector) (alpha-bp : :fixnum)
                                      (cap : :fixnum)) => :fixnum
-  (let* ((b2  (%pick-better-bucket lats alpha-bp 1  2  cap))
-         (b4  (%pick-better-bucket lats alpha-bp b2 4  cap))
-         (b8  (%pick-better-bucket lats alpha-bp b4 8  cap))
-         (b16 (%pick-better-bucket lats alpha-bp b8 16 cap)))
-    (%pick-better-bucket lats alpha-bp b16 32 cap)))
+  (let ((a (clamp-bounded-fixnum alpha-bp 0 +wave-bp-scale+)))
+    (if (or (fx<= a 0) (fx<= cap 1))
+      1
+      (let* ((b2  (%pick-better-bucket lats a 1  2  cap))
+             (b4  (%pick-better-bucket lats a b2 4  cap))
+             (b8  (%pick-better-bucket lats a b4 8  cap))
+             (b16 (%pick-better-bucket lats a b8 16 cap)))
+        (%pick-better-bucket lats a b16 32 cap)))))
 
 ;; ============================================================================
 ;; 2. Synchronized Epoch-Fenced Epistemic Wave Governor
@@ -229,12 +229,14 @@
 
 ;; Returns `(values chosen-batch captured-epoch)`.
 ;; Strictly canonical (`chosen-batch in {1,2,4,8,16,32}`), zero dummy padding
-;; (`chosen-batch <= draft-len + 1`), and break-even optimal under live EWMA.
+;; (`chosen-batch <= draft-len + 1`), and geometric-horizon optimal under live EWMA.
+;; Optional `draft-conf-bp >= 0` fuses structural match confidence before selection.
 (def (epistemic-wave-governor-select-batch! (gov : epistemic-wave-governor)
                                             (draft-len : :fixnum)
                                             (max-gamma : :fixnum)
                                             (seq-rem : :fixnum)
-                                            (max-batch : :fixnum := 32))
+                                            (max-batch : :fixnum := 32)
+                                            (draft-conf-bp : :fixnum := -1))
   (using (g gov :- epistemic-wave-governor)
     (let ((cap (effective-wave-batch-cap draft-len max-gamma seq-rem max-batch)))
       (let-values (((chosen ep)
@@ -242,8 +244,11 @@
                       (let ((cur-ep (atomic-fxbox-ref g.epoch-b (memory-order acquire))))
                         (if (not (fx= (atomic-fxbox-ref g.closed-b (memory-order acquire)) 0))
                           (values 1 cur-ep)
-                          (values (select-optimal-canonical-batch g.lat-us-vec g.alpha-bp-val cap)
-                                  cur-ep))))))
+                          (let ((eff-p (if (fx< draft-conf-bp 0)
+                                         g.alpha-bp-val
+                                         (fuse-survival-confidence-bp g.alpha-bp-val draft-conf-bp))))
+                            (values (select-optimal-canonical-batch g.lat-us-vec eff-p cap)
+                                    cur-ep)))))))
         (atomic-fxbox-fetch-add! g.waves-b 1 (memory-order relaxed))
         (if (fx= chosen 1)
           (atomic-fxbox-fetch-add! g.b1-waves-b 1 (memory-order relaxed))
@@ -278,8 +283,7 @@
                 (set! g.warm-mask (fxior g.warm-mask bit)))
               (when (fx> eff-b 1)
                 (let* ((eff-d (fx- eff-b 1))
-                       (acc   (clamp-bounded-fixnum accepted-draft 0 eff-d))
-                       (samp  (fxquotient (fx* acc +wave-bp-scale+) eff-d)))
+                       (samp  (observe-geometric-survival-bp accepted-draft eff-d)))
                   (set! g.alpha-bp-val (ewma-blend-fixnum g.alpha-bp-val samp 0 +wave-bp-scale+))))
               #t)))
         :boolean)))

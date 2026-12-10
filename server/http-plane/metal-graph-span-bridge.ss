@@ -19,6 +19,11 @@
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/runtime/decode/epistemic-wave-governor
         :tao3k/kontinuum/runtime/decode/cegar-early-exit-driver
+        (only-in :tao3k/kontinuum/runtime/decode/geometric-wave-horizon
+                 create-dyadic-prewarm-coordinator
+                 dyadic-prewarm-coordinator?
+                 dyadic-prewarm-close!
+                 plan-optimal-prefill-chunks)
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
         :tao3k/kontinuum/runtime/decode/metal-wave-actuator
         :tao3k/kontinuum/runtime/decode/engine
@@ -103,7 +108,7 @@
    (domain-tag : :string) (policy-seal : :string)
    (shadow-demotions : :fixnum) (shadow-resumes : :fixnum)
    (compositional-resumes : :fixnum) (anchor-advances : :fixnum)
-   wave-gov (mcone-holes : :t) cegar-ctx)
+   wave-gov prewarm-coord (mcone-holes : :t) cegar-ctx)
   final: #t)
 
 (def (%mg-live-locked? (mh : metal-graph-span-handle)) => :boolean
@@ -299,6 +304,7 @@
                          ((metal-shadow-anchor-coordinator? (memory-governor-shadow-anchor-coord))
                           (memory-governor-shadow-anchor-coord))
                          (else (make-metal-shadow-anchor-coordinator))))
+                 (pw   (create-dyadic-prewarm-coordinator 'metal-graph-dyadic-prewarm))
                  (mh   (let-values (((et-nt ct-nt bl-nt) (model-session-turn-boundary-tokens sess #f))
                                     ((et-th ct-th _bl)   (model-session-turn-boundary-tokens sess #t)))
                          (make-metal-graph-span-handle
@@ -313,8 +319,10 @@
                            (make-atomic-box (and (residency-circuit-breaker? cb) cb))
                            sc sid-s tenant-id domain-tag policy-seal 0 0 0 0
                            (create-epistemic-wave-governor 'metal-graph-wave-governor)
+                           pw
                            (make-hash-table)
                            (create-cegar-live-session prog tenc)))))
+            (with-catch void (lambda () (gpu-prog-prewarm-dyadic-waves! prog tenc pw)))
             (when (residency-circuit-breaker? cb)
               (circuit-breaker-register-evict-hook!
                 (:- cb residency-breaker) hid
@@ -340,13 +348,15 @@
           (with-catch void (lambda () (.call mh.shadow-coord .retire-session! mh.session-id))))
         (when (epistemic-wave-governor? mh.wave-gov)
           (epistemic-wave-governor-close! mh.wave-gov))
+        (when (dyadic-prewarm-coordinator? mh.prewarm-coord)
+          (dyadic-prewarm-close! mh.prewarm-coord))
         (telemetry-sink-record-slot! default-metal-span-actuator-telemetry-sink 8 1))))
   (void))
 
 (def (%mg-continue! (mh : metal-graph-span-handle) (pids : :list) (pfx-len : :fixnum)
                     (anc-pos : :fixnum) snap-fn waves-box)
   (let ((dpf (fxmax 0 (fx- (length pids) pfx-len 1))))
-    (set-box! waves-box (if (fx<= dpf 0) 0 (fxquotient (fx+ dpf 63) 64)))
+    (set-box! waves-box (if (fx<= dpf 0) 0 (length (plan-optimal-prefill-chunks dpf))))
     (let-values (((tot sv) (model-session-continue-encoded-with-anchor!
                              (metal-graph-span-handle-sess mh) pids pfx-len anc-pos snap-fn)))
       (cons (:- tot :fixnum) (:- sv :fixnum)))))
@@ -565,7 +575,7 @@
                                       (dlen     (length delta)) (pf-cnt (fxmax 0 (fx- dlen 1)))
                                       (pf-delta (%mg-list-take delta pf-cnt))
                                       (last-tok (:- (list-ref delta pf-cnt) :fixnum))
-                                      (wbox     (box (if (fx<= pf-cnt 0) 0 (fxquotient (fx+ pf-cnt 63) 64))))
+                                      (wbox     (box (if (fx<= pf-cnt 0) 0 (length (plan-optimal-prefill-chunks pf-cnt)))))
                                       (rok?     (residency-wave-guard-execute!
                                                   (lambda ()
                                                     (when (cegar-live-session? mh.cegar-ctx)

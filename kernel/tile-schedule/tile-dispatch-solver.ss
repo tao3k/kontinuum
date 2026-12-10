@@ -511,6 +511,13 @@
          (occ-pen  (if (fx< tgs-core min-tgs)
                      (/ (exact->inexact min-tgs) (exact->inexact tgs-core))
                      1.0))
+         ;; Dual-weight compact-SRAM occupancy calibration: penalizes wide-SRAM
+         ;; dual-weight tiles (>25% core SRAM) to favor compact FP32 MMA occupancy.
+         (dual-w-pen
+           (if (and (fx>= d.staged-weights 2)
+                    (fx> sram (fxquotient core-sr 4)))
+             1.25
+             1.0))
          ;; Grid-Starvation Law: penalize wide tiles whose total launched TGs leave
          ;; hardware compute units idle (e.g., narrow-N HC/Q8 projections under BN=64).
          (tot-tgs  (fx* pass-x-i pass-w-i))
@@ -523,7 +530,7 @@
               (+ 1.0 (* 0.35 (/ (exact->inexact (fx- need-tgs tot-tgs))
                                 (exact->inexact need-tgs)))))
              (else 1.0))))
-    (* t-smooth occ-pen starv-pen))))
+    (* t-smooth occ-pen dual-w-pen starv-pen))))
 
 ;; -------------------------------------------------------------------------
 ;; 3. Unified Thread-Safe Memoized POO Tile Engine (`UnifiedTileEngine.`)

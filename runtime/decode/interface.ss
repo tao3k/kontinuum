@@ -30,4 +30,5 @@
         run-decode-lossless-parity-check))
   features: '(speculative-draft
               epistemic-wave-governor
-              unified-wave-compiler))
+              unified-wave-compiler
+              geometric-wave-horizon))

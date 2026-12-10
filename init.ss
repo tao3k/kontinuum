@@ -95,7 +95,8 @@
     (decode
       +speculative-draft
       +epistemic-wave-governor
-      +unified-wave-compiler)
+      +unified-wave-compiler
+      +geometric-wave-horizon)
     (emmu-kv
       +kv-planner
       +strata-residency

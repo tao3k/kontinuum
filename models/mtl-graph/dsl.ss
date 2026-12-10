@@ -29,6 +29,8 @@
         :tao3k/kontinuum/runtime/decode/device-program
         :tao3k/kontinuum/runtime/decode/gdn-lineage-pool
         :tao3k/kontinuum/runtime/decode/graph-dispatch-encoder
+        (only-in :tao3k/kontinuum/runtime/decode/geometric-wave-horizon
+                 plan-optimal-prefill-chunks)
         :tao3k/kontinuum/runtime/decode/metal-wave-actuator
         :tao3k/kontinuum/runtime/emmu-kv/shortlist)
 
@@ -428,17 +430,18 @@
           (when mtp ((vector-ref mtp 2) pids))
           (let ((rc (if (<= n-pf 0)
                       0
-                      ;; 100% pure-Scheme batched chunked prefill (`B <= 8` zero-spill mv4-2d)
-                      (let* ((nops (gpu-prog-op-count g))
-                             (cin  (make-s32vector chunk-sz 0))
-                             (min2 (make-s32vector chunk-sz 0))
-                             (cout (make-s32vector chunk-sz -1))
-                             (st4  (make-u32vector 4 0)))
-                        (let lp ((c0 0))
-                          (if (>= c0 n-pf)
+                      ;; Cost-optimal prefill partition DP over `[1..64]` avoiding double-pass cliffs
+                      (let* ((nops   (gpu-prog-op-count g))
+                             (chunks (plan-optimal-prefill-chunks n-pf chunk-sz))
+                             (cin    (make-s32vector chunk-sz 0))
+                             (min2   (make-s32vector chunk-sz 0))
+                             (cout   (make-s32vector chunk-sz -1))
+                             (st4    (make-u32vector 4 0)))
+                        (let lp ((cs chunks) (c0 0))
+                          (if (null? cs)
                             0
-                            (let* ((cb (min chunk-sz (- n-pf c0)))
-                                   (last-chunk? (= (+ c0 cb) n-pf)))
+                            (let* ((cb (car cs))
+                                   (last-chunk? (null? (cdr cs))))
                               (do ((j 0 (+ j 1))) ((= j cb))
                                 (s32vector-set! cin j (s32vector-ref s32 (+ c0 j))))
                               (let* ((r0 (gpu-prog-begin-wave! g cin cb 0 #f))
@@ -454,7 +457,7 @@
                                           (do ((j 0 (+ j 1))) ((= j mc))
                                             (s32vector-set! min2 j (s32vector-ref s32 (+ c0 j 1)))))
                                         (mtp-pf min2 mc c0 (if last-chunk? (- cb 1) -1))))
-                                    (lp (+ c0 cb))))))))))))
+                                    (lp (cdr cs) (+ c0 cb))))))))))))
             (if (= rc 0)
               (begin
                 (vector-set! sess 7 (s32vector-ref s32 (- n 1)))
@@ -533,14 +536,15 @@
          (n     (s32vector-length s32)))
     (if (<= n 0)
       (values -1 0 0)
-      (let* ((chunk (max 1 (min 64 chunk-sz)))
-             (cin   (make-s32vector chunk 0))
-             (cout  (make-s32vector chunk -1))
-             (st4   (make-u32vector 4 0))
+      (let* ((chunk  (max 1 (min 64 chunk-sz)))
+             (chunks (plan-optimal-prefill-chunks n chunk))
+             (cin    (make-s32vector chunk 0))
+             (cout   (make-s32vector chunk -1))
+             (st4    (make-u32vector 4 0))
              (last-cb 1))
-        (let lp ((c0 0))
-          (when (< c0 n)
-            (let ((cb   (min chunk (- n c0)))
+        (let lp ((cs chunks) (c0 0))
+          (when (pair? cs)
+            (let ((cb   (car cs))
                   (pos0 (gpu-prog-pos g)))
               (set! last-cb cb)
               (do ((j 0 (+ j 1))) ((= j cb))
@@ -551,7 +555,7 @@
                      (r2 (if (= r1 0) (gpu-prog-end-wave! g cb 0 1 cout st4) -1)))
                 (unless (= r2 0)
                   (error "model-session-forward-hidden!: GPU wave failed" r0 tk r1 r2)))
-              (lp (+ c0 cb)))))
+              (lp (cdr cs) (+ c0 cb)))))
         (vector-set! sess 8 #t)
         (vector-set! sess 9 #f)
         (let-values (((hbuf hdim) (%session-lmhead-hidden-info sess)))
