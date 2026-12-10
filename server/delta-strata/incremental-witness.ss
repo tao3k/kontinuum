@@ -24,7 +24,8 @@
 ;;;   3. `dispatch-policy-incremental-proof-route`: composable read-only IoC HTTP route
 ;;;      `POST /v1/timelines/diff-snapshots`.
 
-(import :std/algorithm/graph
+(import :std/sync/mutex-guard
+        :std/algorithm/graph
         :std/algorithm/witness
         :std/misc/ports
         (only-in :clan/poo/object .call)
@@ -64,9 +65,7 @@
     (box 0)))
 
 (def (%with-cache-lock (c : snapshot-audit-cache-rec) thunk)
-  (let ((m (snapshot-audit-cache-rec-mtx c)))
-    (mutex-lock! m)
-    (unwind-protect (thunk) (mutex-unlock! m))))
+  (with-owned-mutex-wait (snapshot-audit-cache-rec-mtx c) (thunk)))
 
 (def (snapshot-audit-cache-stats (c : snapshot-audit-cache-rec))
   (%with-cache-lock c

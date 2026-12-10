@@ -18,7 +18,8 @@
 ;;;   - Graceful drain closes all idle slots immediately and closes active handles
 ;;;     on release, guaranteeing `opened == closed` (`leaked_handles == 0`).
 
-(import :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
+(import :std/sync/mutex-guard
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
         :tao3k/kontinuum/runtime/residency/microkernel-serving-governor
         :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy
         :tao3k/kontinuum/runtime/residency/head-bank-budget-policy)
@@ -62,11 +63,7 @@
     (e2e-head-close! h)))
 
 (def (%with-bank-lock (bk : i8mm-head-bank) thunk)
-  (let ((mu bk.mu))
-    (mutex-lock! mu)
-    (with-catch
-      (lambda (e) (mutex-unlock! mu) (raise e))
-      (lambda () (let ((r (thunk))) (mutex-unlock! mu) r)))))
+  (with-owned-mutex-wait bk.mu (thunk)))
 
 (def (%safe-close-handle! close-fn h)
   (when (and (integer? h) (> h 0))

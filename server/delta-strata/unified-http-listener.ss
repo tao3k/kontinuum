@@ -16,7 +16,8 @@
 ;;; optional `strict-sse?: #t` fail-closed `502` abort on bare non-finite floats),
 ;;; and graceful shutdown with automatic head-bank drain.
 
-(import :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy
+(import :std/sync/mutex-guard
+        :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy
         :tao3k/kontinuum/runtime/residency/head-bank-budget-policy
         (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-proto
                  proto-protocol-bridge-primary-route?)
@@ -42,11 +43,7 @@
   final: #t)
 
 (def (%with-lst-lock (lst : unified-serving-http-listener) thunk)
-  (let ((mu lst.mu))
-    (mutex-lock! mu)
-    (with-catch
-      (lambda (e) (mutex-unlock! mu) (raise e))
-      (lambda () (let ((r (thunk))) (mutex-unlock! mu) r)))))
+  (with-owned-mutex-wait lst.mu (thunk)))
 
 (def (%lst-json (ok? : :boolean) (code : :fixnum) ht)
   (let ((cp (hash-copy ht)))

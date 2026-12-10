@@ -16,7 +16,9 @@
 ;;;   - Mutex-protected active-connection semaphore (`active < max-conns`), returning
 ;;;     fail-closed HTTP `503 Service Unavailable` (`too-many-connections`) under flood.
 
-(import :std/encoding/json
+(import :std/sync/atomic
+        :std/sync/mutex-guard
+        :std/encoding/json
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-trim str-strip-cr))
 
 (export +max-rest-header-bytes+
@@ -125,12 +127,10 @@
       (write-subu8vector rb 0 (u8vector-length rb) conn))
     (force-output conn)))
 
-(def (%bump-stat! mtx bx)
-  (mutex-lock! mtx)
-  (set-box! bx (+ (unbox bx) 1))
-  (mutex-unlock! mtx))
+(def (%bump-stat! bx)
+  (atomic-fxbox-fetch-add! bx 1 (memory-order relaxed)))
 
-(def (%serve-conn! conn handler (max-body : :fixnum) rtimeout st-mtx to408-b trunc400-b
+(def (%serve-conn! conn handler (max-body : :fixnum) rtimeout to408-b trunc400-b
                    (preserve-query? #f))
   (with-catch void
     (lambda ()
@@ -140,7 +140,7 @@
         (let ((hb (%read-header-bytes conn +max-rest-header-bytes+)))
           (cond
            ((unbox timed-out?)
-            (%bump-stat! st-mtx to408-b)
+            (%bump-stat! to408-b)
             (let-values (((c ct b) (make-http-error-response 408 'request-timeout)))
               (write-http-response! conn c ct b)))
            ((eq? hb 'too-large)
@@ -199,11 +199,11 @@
                         (let ((raw (if (> clen 0) (%read-exact-bytes conn clen) #u8())))
                           (cond
                            ((unbox timed-out?)
-                            (%bump-stat! st-mtx to408-b)
+                            (%bump-stat! to408-b)
                             (let-values (((c ct b) (make-http-error-response 408 'request-timeout)))
                               (write-http-response! conn c ct b)))
                            ((< (u8vector-length raw) clen)
-                            (%bump-stat! st-mtx trunc400-b)
+                            (%bump-stat! trunc400-b)
                             (let-values (((c ct b) (make-http-error-response 400 'truncated-body)))
                               (write-http-response! conn c ct b)))
                            (else
@@ -213,7 +213,7 @@
 ;; Launch ephemeral `127.0.0.1:0` byte-framed HTTP/1.1 loopback server with
 ;; fail-closed `408` timeout, `413` body cap, `400` truncation guard, and
 ;; `503 Service Unavailable` active-connection cap.
-;; Handle layout: `#(srv-port port-num stop-box accept-thread stats-thunk)`.
+;; Handle layout: `#(srv-port port-num stop-atomic-fxbox accept-thread stats-thunk)`.
 (def (start-byte-framed-loopback-server! handler
                                          (port : :fixnum := 0)
                                          max-body-bytes: (max-body +max-rest-body-bytes+)
@@ -226,58 +226,73 @@
                                            port-number: port
                                            reuse-address: #t)))
          (pnum      (socket-info-port-number (tcp-server-socket-info srv)))
-         (stopb     (box #f))
+         (stopb     (make-atomic-fxbox 0))
          (st-mtx    (make-mutex 'kont-http-framing-stats))
          (active-b  (box 0))
          (peak-b    (box 0))
-         (rej503-b  (box 0))
-         (to408-b   (box 0))
-         (trunc-b   (box 0))
-         (stats-fn  (lambda ()
-                      (mutex-lock! st-mtx)
-                      (let ((h (hash ("active_conns"       (unbox active-b))
-                                     ("peak_conns"         (unbox peak-b))
-                                     ("max_conns"          max-conns)
-                                     ("rejected_503_total" (unbox rej503-b))
-                                     ("timeout_408_total"  (unbox to408-b))
-                                     ("truncated_400_total" (unbox trunc-b)))))
-                        (mutex-unlock! st-mtx)
-                        h)))
+         (rej503-b  (make-atomic-fxbox 0))
+         (to408-b   (make-atomic-fxbox 0))
+         (trunc-b   (make-atomic-fxbox 0))
+         (release-slot!
+           (lambda ()
+             (with-owned-mutex-wait st-mtx
+               (set-box! active-b (fxmax 0 (fx- (unbox active-b) 1))))))
+         (stats-fn
+           (lambda ()
+             (let-values (((act pk)
+                           (with-owned-mutex-wait st-mtx
+                             (values (unbox active-b) (unbox peak-b)))))
+               (hash ("active_conns"        act)
+                     ("peak_conns"          pk)
+                     ("max_conns"           max-conns)
+                     ("rejected_503_total"  (atomic-fxbox-ref rej503-b (memory-order acquire)))
+                     ("timeout_408_total"   (atomic-fxbox-ref to408-b (memory-order acquire)))
+                     ("truncated_400_total" (atomic-fxbox-ref trunc-b (memory-order acquire)))))))
          (thr       (thread-start!
                       (make-thread
                         (lambda ()
                           (let lp ()
-                            (unless (unbox stopb)
+                            (when (fx= (atomic-fxbox-ref stopb (memory-order acquire)) 0)
                               (let ((conn (with-catch (lambda (_) #f) (lambda () (read srv)))))
-                                (when (and conn (not (eof-object? conn)) (not (unbox stopb)))
-                                  (mutex-lock! st-mtx)
-                                  (let ((cur (unbox active-b)))
-                                    (if (fx>= cur max-conns)
+                                (when (and conn (not (eof-object? conn))
+                                           (fx= (atomic-fxbox-ref stopb (memory-order acquire)) 0))
+                                  (let ((admitted?
+                                          (with-owned-mutex-wait st-mtx
+                                            (let ((cur (unbox active-b)))
+                                              (if (fx>= cur max-conns)
+                                                #f
+                                                (let ((nxt (fx+ cur 1)))
+                                                  (set-box! active-b nxt)
+                                                  (when (fx> nxt (unbox peak-b))
+                                                    (set-box! peak-b nxt))
+                                                  #t))))))
+                                    (if (not admitted?)
                                       (begin
-                                        (set-box! rej503-b (+ (unbox rej503-b) 1))
-                                        (mutex-unlock! st-mtx)
+                                        (atomic-fxbox-fetch-add! rej503-b 1 (memory-order relaxed))
                                         (with-catch void
                                           (lambda ()
                                             (let-values (((c ct b)
                                                           (make-http-error-response 503 'too-many-connections)))
                                               (write-http-response! conn c ct b))
                                             (close-port conn))))
-                                      (let ((nxt (fx+ cur 1)))
-                                        (set-box! active-b nxt)
-                                        (when (fx> nxt (unbox peak-b)) (set-box! peak-b nxt))
-                                        (mutex-unlock! st-mtx)
-                                        (thread-start!
-                                          (make-thread
-                                            (lambda ()
-                                              (unwind-protect
-                                                (%serve-conn! conn handler max-body rtimeout
-                                                              st-mtx to408-b trunc-b
-                                                              preserve-query?)
-                                                (begin
-                                                  (with-catch void (lambda () (close-port conn)))
-                                                  (mutex-lock! st-mtx)
-                                                  (set-box! active-b (fxmax 0 (fx- (unbox active-b) 1)))
-                                                  (mutex-unlock! st-mtx)))))))))
+                                      (let ((spawned? #f))
+                                        (with-catch
+                                          (lambda (_)
+                                            (unless spawned?
+                                              (with-catch void (lambda () (close-port conn)))
+                                              (release-slot!)))
+                                          (lambda ()
+                                            (thread-start!
+                                              (make-thread
+                                                (lambda ()
+                                                  (unwind-protect
+                                                    (%serve-conn! conn handler max-body rtimeout
+                                                                  to408-b trunc-b
+                                                                  preserve-query?)
+                                                    (begin
+                                                      (with-catch void (lambda () (close-port conn)))
+                                                      (release-slot!))))))
+                                            (set! spawned? #t))))))
                                   (lp))))))
                         'delta-strata-rest-accept))))
     (vector srv pnum stopb thr stats-fn)))
@@ -285,7 +300,7 @@
 (def (stop-byte-framed-loopback-server! handle)
   (let ((srv   (vector-ref handle 0))
         (stopb (vector-ref handle 2)))
-    (set-box! stopb #t)
+    (atomic-fxbox-set! stopb 1 (memory-order release))
     (with-catch void (lambda () (close-port srv)))
     (void)))
 

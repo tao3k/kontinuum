@@ -9,7 +9,8 @@
 ;;; Strictly ZERO C/Metal/CUDA edits; composes over `subspace-head-bank.ss`
 ;;; and live `ADR-0116` `probe-live-uma-headroom` via injectable IoC callback.
 
-(import :tao3k/kontinuum/runtime/emmu/unified-end-to-end-wave
+(import :std/sync/mutex-guard
+        :tao3k/kontinuum/runtime/emmu/unified-end-to-end-wave
         :tao3k/kontinuum/runtime/emmu/graded-sparse-serving
         :tao3k/kontinuum/runtime/emmu/ctx-governed-wave
         :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy
@@ -37,11 +38,7 @@
   final: #t)
 
 (def (%with-gov-lock (gov : head-bank-governor) thunk)
-  (let ((mu gov.mu))
-    (mutex-lock! mu)
-    (with-catch
-      (lambda (e) (mutex-unlock! mu) (raise e))
-      (lambda () (let ((r (thunk))) (mutex-unlock! mu) r)))))
+  (with-owned-mutex-wait gov.mu (thunk)))
 
 (def (%alist-ref-default al key defv)
   (let ((p (and (list? al) (assq key al))))

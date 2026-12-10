@@ -25,7 +25,8 @@
 ;;;        - `POST /v1/lookahead/slack-plan`
 ;;;        - `POST /v1/lookahead/cooldown-reset`
 
-(import :tao3k/kontinuum/runtime/residency/lookahead-moe-routing-probe
+(import :std/sync/mutex-guard
+        :tao3k/kontinuum/runtime/residency/lookahead-moe-routing-probe
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
         :tao3k/kontinuum/server/continuation-plane/oopp-effect-handlers
         :tao3k/kontinuum/server/delta-strata/lookahead-http)
@@ -77,11 +78,7 @@
   final: #t)
 
 (def (%with-coord-lock (c : lookahead-prefetch-coordinator) thunk)
-  (let ((mu (lookahead-prefetch-coordinator-mu c)))
-    (mutex-lock! mu)
-    (with-catch
-      (lambda (e) (mutex-unlock! mu) (raise e))
-      (lambda () (let ((res (thunk))) (mutex-unlock! mu) res)))))
+  (with-owned-mutex-wait (lookahead-prefetch-coordinator-mu c) (thunk)))
 
 (def (%active-key (domain-tag : :integer) (layer : :fixnum) (expert-id : :fixnum)) => :string
   (string-append (number->string domain-tag) ":" (number->string layer) ":" (number->string expert-id)))

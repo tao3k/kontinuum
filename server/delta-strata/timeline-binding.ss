@@ -19,7 +19,9 @@
 ;;;   - Atomic double-sealed `.tmp` + `rename-file` `:std/encoding/json` persistence;
 ;;;     1-byte file tamper is rejected fail-closed (`422`) without mutating live state.
 
-(import :std/misc/ports
+(import :std/sync/atomic
+        :std/sync/mutex-guard
+        :std/misc/ports
         :clan/poo/object
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
         :tao3k/kontinuum/server/http-plane/route-contract
@@ -34,16 +36,10 @@
         make-policy-bound-timeline
         dispatch-policy-timeline-route)
 
-(def %tl-atomic-seq-mu (make-mutex 'timeline-atomic-write-seq))
-(def %tl-atomic-seq 0)
+(def %tl-atomic-seq (make-atomic-fxbox 0))
 
 (def (%tl-write-atomic-string! (out-path : :string) (payload : :string))
-  (let* ((seq (begin
-                (mutex-lock! %tl-atomic-seq-mu)
-                (try
-                  (set! %tl-atomic-seq (fx+ %tl-atomic-seq 1))
-                  %tl-atomic-seq
-                  (finally (mutex-unlock! %tl-atomic-seq-mu)))))
+  (let* ((seq (fx+ 1 (atomic-fxbox-fetch-add! %tl-atomic-seq 1 (memory-order acquire-release))))
          (tmp (string-append out-path ".tl." (number->string (##os-getpid)) "."
                              (number->string seq) ".tmp"))
          (renamed? #f))
@@ -77,8 +73,7 @@
         (prunes-b    (box '()))           ;; sealed failed-branch policy prune audit edges
         (mtx         (make-mutex 'policy-bound-timeline)))
     (def (with-lock thunk)
-      (mutex-lock! mtx)
-      (unwind-protect (thunk) (mutex-unlock! mtx)))
+      (with-owned-mutex-wait mtx (thunk)))
     (.o (:: @ [PolicyBoundTimelineProto.])
         schema: +policy-timeline-schema+
         .record-turn!:

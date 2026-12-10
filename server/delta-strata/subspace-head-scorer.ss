@@ -10,7 +10,9 @@
 ;;; and extended with optional `budget-bytes:` passthrough so per-wave scorers
 ;;; directly honor `ADR-0128` dynamic byte budgets.
 
-(import :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
+(import :std/sync/atomic
+        :std/sync/mutex-guard
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
         :tao3k/kontinuum/runtime/residency/microkernel-serving-governor
         :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy
         :tao3k/kontinuum/server/delta-strata/subspace-head-bank)
@@ -19,11 +21,7 @@
         make-resident-adr0113-wavefront-scorer)
 
 (def (%with-scorer-bank-lock (bk : i8mm-head-bank) thunk)
-  (let ((mu (i8mm-head-bank-mu bk)))
-    (mutex-lock! mu)
-    (with-catch
-      (lambda (e) (mutex-unlock! mu) (raise e))
-      (lambda () (let ((r (thunk))) (mutex-unlock! mu) r)))))
+  (with-owned-mutex-wait (i8mm-head-bank-mu bk) (thunk)))
 
 (def (run-resident-adr0113-sparse-q6k-cegar-step!
        (bk : i8mm-head-bank)
@@ -187,70 +185,66 @@
         (let* ((eff-k    (fxmax 1 (fxmin k-top cc)))
                (mu       (make-mutex 'resident-adr0113-scorer))
                (doms     (u32vector tenant-u32))
-               (cached   (box #f))
-               (c11-cnt  (box 0))
-               (tok-cnt  (box 0))
-               (last-err (box #f)))
+               (cached   (make-atomic-box #f))
+               (c11-cnt  (make-atomic-fxbox 0))
+               (tok-cnt  (make-atomic-fxbox 0))
+               (last-err (make-atomic-box #f)))
           (def (%ensure-eval! (staged-h : :f32vector))
-            (mutex-lock! mu)
-            (with-catch
-              (lambda (e) (mutex-unlock! mu) (raise e))
-              (lambda ()
-                (let ((cur (unbox cached)))
-                  (if cur
-                    (begin (mutex-unlock! mu) cur)
-                    (let-values (((eok? y-f32) (%bank-embed-hidden-f32 staged-h hidden-dim)))
-                      (if (not eok?)
-                        (begin
-                          (set-box! last-err "non-finite-or-empty-staged-hidden")
-                          (mutex-unlock! mu) #f)
-                        (let-values (((ok? code rep)
-                                      (run-resident-adr0113-sparse-q6k-cegar-step!
-                                        bk vocab-size hidden-dim y-f32 doms cand-ids-u32
-                                        1 1 tenant-u32
-                                        k-top: eff-k margin-tau-milli: marg-tau
-                                        softcap: softcap audit-exact?: audit-exact?
-                                        verify-ids-u32: ver-ids verify-scores-f32: ver-s
-                                        alloc-max-reqs: alloc-mr alloc-max-cands: alloc-mc
-                                        budget-bytes: budget-bytes)))
-                          (set-box! c11-cnt (fx+ (unbox c11-cnt) 1))
-                          (if (not ok?)
-                            (begin (set-box! last-err (list code rep)) (mutex-unlock! mu) #f)
-                            (let* ((t1-id  (u32vector-ref (hash-get rep "top1_ids_u32") 0))
-                                   (t1-sc  (f32vector-ref (hash-get rep "top1_scores_f32") 0))
-                                   (t2-sc  (f32vector-ref (hash-get rep "top2_scores_f32") 0))
-                                   (mg     (hash-get rep "cegar_merge"))
-                                   (mg-ok? (and (hash-table? mg) (= (hash-get mg "merge_rc") 0)))
-                                   (fin-id (if mg-ok? (u32vector-ref (hash-get mg "out_ids_u32") 0) t1-id))
-                                   (fin-sc (if mg-ok? (f32vector-ref (hash-get mg "out_scores_f32") 0) t1-sc))
-                                   (base2  (if (finite? t2-sc) (min t2-sc (- fin-sc 0.01)) (- fin-sc 0.05)))
-                                   (snap   (hash ("ok" #t)
-                                                 ("c11_top1_id" t1-id)
-                                                 ("final_top1_id" fin-id)
-                                                 ("final_top1_score" fin-sc)
-                                                 ("base_runner_up" base2)
-                                                 ("dirty_count" (hash-get rep "dirty_count"))
-                                                 ("clean_count" (hash-get rep "clean_count"))
-                                                 ("nan_count" (hash-get rep "nan_count"))
-                                                 ("isa_mode" (hash-get rep "isa_mode"))
-                                                 ("lmhead_ms" (hash-get rep "lmhead_ms"))
-                                                 ("bw_cut_x" (hash-get rep "bw_cut_x"))
-                                                 ("cache_hit" (hash-get rep "cache_hit"))
-                                                 ("slot_id" (hash-get rep "slot_id"))
-                                                 ("lease_gen" (hash-get rep "lease_gen"))
-                                                 ("cegar_replaced_dirty"
-                                                  (if mg-ok? (hash-get mg "replaced_dirty") 0))
-                                                 ("tenant_u32" tenant-u32))))
-                              (set-box! cached snap)
-                              (mutex-unlock! mu)
-                              snap))))))))))
+            (or (atomic-box-ref cached (memory-order acquire))
+                (with-owned-mutex-wait mu
+                  (or (atomic-box-ref cached (memory-order acquire))
+                      (let-values (((eok? y-f32) (%bank-embed-hidden-f32 staged-h hidden-dim)))
+                        (if (not eok?)
+                          (begin
+                            (atomic-box-set! last-err "non-finite-or-empty-staged-hidden" (memory-order release))
+                            #f)
+                          (let-values (((ok? code rep)
+                                        (run-resident-adr0113-sparse-q6k-cegar-step!
+                                          bk vocab-size hidden-dim y-f32 doms cand-ids-u32
+                                          1 1 tenant-u32
+                                          k-top: eff-k margin-tau-milli: marg-tau
+                                          softcap: softcap audit-exact?: audit-exact?
+                                          verify-ids-u32: ver-ids verify-scores-f32: ver-s
+                                          alloc-max-reqs: alloc-mr alloc-max-cands: alloc-mc
+                                          budget-bytes: budget-bytes)))
+                            (atomic-fxbox-fetch-add! c11-cnt 1 (memory-order relaxed))
+                            (if (not ok?)
+                              (begin
+                                (atomic-box-set! last-err (list code rep) (memory-order release))
+                                #f)
+                              (let* ((t1-id  (u32vector-ref (hash-get rep "top1_ids_u32") 0))
+                                     (t1-sc  (f32vector-ref (hash-get rep "top1_scores_f32") 0))
+                                     (t2-sc  (f32vector-ref (hash-get rep "top2_scores_f32") 0))
+                                     (mg     (hash-get rep "cegar_merge"))
+                                     (mg-ok? (and (hash-table? mg) (= (hash-get mg "merge_rc") 0)))
+                                     (fin-id (if mg-ok? (u32vector-ref (hash-get mg "out_ids_u32") 0) t1-id))
+                                     (fin-sc (if mg-ok? (f32vector-ref (hash-get mg "out_scores_f32") 0) t1-sc))
+                                     (base2  (if (finite? t2-sc) (min t2-sc (- fin-sc 0.01)) (- fin-sc 0.05)))
+                                     (snap   (hash ("ok" #t)
+                                                   ("c11_top1_id" t1-id)
+                                                   ("final_top1_id" fin-id)
+                                                   ("final_top1_score" fin-sc)
+                                                   ("base_runner_up" base2)
+                                                   ("dirty_count" (hash-get rep "dirty_count"))
+                                                   ("clean_count" (hash-get rep "clean_count"))
+                                                   ("nan_count" (hash-get rep "nan_count"))
+                                                   ("isa_mode" (hash-get rep "isa_mode"))
+                                                   ("lmhead_ms" (hash-get rep "lmhead_ms"))
+                                                   ("bw_cut_x" (hash-get rep "bw_cut_x"))
+                                                   ("cache_hit" (hash-get rep "cache_hit"))
+                                                   ("slot_id" (hash-get rep "slot_id"))
+                                                   ("lease_gen" (hash-get rep "lease_gen"))
+                                                   ("cegar_replaced_dirty"
+                                                    (if mg-ok? (hash-get mg "replaced_dirty") 0))
+                                                   ("tenant_u32" tenant-u32))))
+                                (atomic-box-set! cached snap (memory-order release))
+                                snap)))))))))
           (def (score-fn tid staged-h)
             (let ((snap (%ensure-eval! staged-h)))
-              (mutex-lock! mu)
-              (set-box! tok-cnt (fx+ (unbox tok-cnt) 1))
-              (mutex-unlock! mu)
+              (atomic-fxbox-fetch-add! tok-cnt 1 (memory-order relaxed))
               (if (not snap)
-                (error "resident-adr0113-wavefront-scorer-failed" (unbox last-err))
+                (error "resident-adr0113-wavefront-scorer-failed"
+                       (atomic-box-ref last-err (memory-order acquire)))
                 (let ((fid (hash-get snap "final_top1_id"))
                       (fsc (hash-get snap "final_top1_score"))
                       (b2  (hash-get snap "base_runner_up")))
@@ -260,12 +254,10 @@
                            (sc (- b2 (* 0.001 (+ rk 1)))))
                       (if (finite? sc) sc -1.0)))))))
           (def (stats-fn)
-            (mutex-lock! mu)
-            (let ((out (hash ("c11_calls" (unbox c11-cnt))
-                             ("tokens_scored" (unbox tok-cnt))
-                             ("evaluated" (and (unbox cached) #t))
-                             ("last_error" (unbox last-err))
-                             ("snapshot" (unbox cached)))))
-              (mutex-unlock! mu)
-              out))
+            (let ((snap (atomic-box-ref cached (memory-order acquire))))
+              (hash ("c11_calls"     (atomic-fxbox-ref c11-cnt (memory-order acquire)))
+                    ("tokens_scored" (atomic-fxbox-ref tok-cnt (memory-order acquire)))
+                    ("evaluated"     (and snap #t))
+                    ("last_error"    (atomic-box-ref last-err (memory-order acquire)))
+                    ("snapshot"      snap))))
           (values #t 200 score-fn stats-fn)))))))

@@ -11,7 +11,9 @@
 ;;; timeline DAGs and verifies 1:1 parity against `:std/algorithm/graph` CSR
 ;;; `compact-graph-dirty-cone` (failing closed on cycle, leak, or divergence).
 
-(import :gerbil-ascent/program/api
+(import :std/sync/atomic
+        :std/sync/mutex-guard
+        :gerbil-ascent/program/api
         :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/server/delta-strata/dag-sealing)
 
@@ -72,19 +74,15 @@
     (limits 4096 32768 131072)))
 
 (def %policy-cone-mu (make-mutex 'kont-ascent-policy-cone))
-(def %policy-cone-prog #f)
+(def %policy-cone-prog (make-atomic-box #f))
 
 (def (%get-policy-dirty-cone-program)
-  (or %policy-cone-prog
-      (begin
-        (mutex-lock! %policy-cone-mu)
-        (dynamic-wind
-          (lambda () (void))
-          (lambda ()
-            (unless %policy-cone-prog
-              (set! %policy-cone-prog (%make-policy-dirty-cone-program)))
-            %policy-cone-prog)
-          (lambda () (mutex-unlock! %policy-cone-mu))))))
+  (or (atomic-box-ref %policy-cone-prog (memory-order acquire))
+      (with-owned-mutex-wait %policy-cone-mu
+        (or (atomic-box-ref %policy-cone-prog (memory-order acquire))
+            (let ((prog (%make-policy-dirty-cone-program)))
+              (atomic-box-set! %policy-cone-prog prog (memory-order release))
+              prog)))))
 
 (def (%valid-u32-dom? x) => :boolean
   (and (integer? x) (exact? x) (>= x 1) (<= x +rc-max-u32+)))

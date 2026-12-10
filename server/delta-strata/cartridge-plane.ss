@@ -19,7 +19,9 @@
 ;;;   4. `dispatch-gdn-cartridge-route`: composable IoC HTTP routes
 ;;;      `GET /v1/cartridges/telemetry` and `POST /v1/cartridges/compose`.
 
-(import :std/misc/ports
+(import :std/sync/atomic
+        :std/sync/mutex-guard
+        :std/misc/ports
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops
                  u32->hex8 f32vector->hex-be hex-be->f32vector)
         (only-in :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
@@ -102,16 +104,10 @@
                                  ("outer_fnv64_seal" outer)
                                  ("f32_bytes"        (gdn-cartridge-f32-bytes nh dk dv))))))))))
 
-(def %cart-atomic-seq-mu (make-mutex 'cartridge-atomic-write-seq))
-(def %cart-atomic-seq 0)
+(def %cart-atomic-seq (make-atomic-fxbox 0))
 
 (def (%cart-write-atomic-string! (out-path : :string) (payload : :string))
-  (let* ((seq (begin
-                (mutex-lock! %cart-atomic-seq-mu)
-                (try
-                  (set! %cart-atomic-seq (fx+ %cart-atomic-seq 1))
-                  %cart-atomic-seq
-                  (finally (mutex-unlock! %cart-atomic-seq-mu)))))
+  (let* ((seq (fx+ 1 (atomic-fxbox-fetch-add! %cart-atomic-seq 1 (memory-order acquire-release))))
          (tmp (string-append out-path ".cart." (number->string (##os-getpid)) "."
                              (number->string seq) ".tmp"))
          (renamed? #f))
@@ -230,9 +226,7 @@
     (box 0) (box 0) (box 0) (box 0) (box 0)))
 
 (def (%with-bank-lock (b : gdn-cartridge-bank-rec) thunk)
-  (let ((m (gdn-cartridge-bank-rec-mtx b)))
-    (mutex-lock! m)
-    (unwind-protect (thunk) (mutex-unlock! m))))
+  (with-owned-mutex-wait (gdn-cartridge-bank-rec-mtx b) (thunk)))
 
 (def (%order-cache-key (dtag : :integer) (pseal : :string) (ids : :list)) => :string
   (let ((joined (let lp ((xs ids) (f? #t) (acc ""))

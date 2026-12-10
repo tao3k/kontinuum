@@ -16,7 +16,8 @@
 ;;;   - `start-delta-strata-loopback-server!` / `stop-delta-strata-loopback-server!`
 ;;;     (ephemeral `127.0.0.1:0` HTTP/1.1 TCP server for live loopback serving)
 
-(import :std/encoding/json
+(import :std/sync/mutex-guard
+        :std/encoding/json
         :clan/poo/object
         :tao3k/kontinuum/runtime/residency/quantized-delta-strata
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
@@ -118,8 +119,7 @@
         (fp-hits-b      (box 0))
         (mtx            (make-mutex 'delta-strata-cp)))
     (def (with-lock thunk)
-      (mutex-lock! mtx)
-      (unwind-protect (thunk) (mutex-unlock! mtx)))
+      (with-owned-mutex-wait mtx (thunk)))
     (def (cache-bundle-fp! bid bdl)
       (let ((dig  (bundle-content-fnv64 bdl))
             (lsig (bundle-layer-sigs bdl)))
