@@ -39,6 +39,7 @@
         paged-multiturn-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@)
+        :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/spectral-basis
@@ -663,13 +664,9 @@
                   `(("ok"         . #f)
                     ("error"      . "invalid_tenant_domain")
                     ("session_id" . ,sid)))))
-        (let* ((mtx (.@ gw gpu-mutex))
-               (res (dynamic-wind
-                      (lambda () (mutex-lock! mtx))
-                      (lambda ()
-                        (paged-multiturn-retract-compact-session!
-                          (.@ gw paged-bank) (.@ gw emmu-cache) sid dom mdl))
-                      (lambda () (mutex-unlock! mtx)))))
+        (let ((res (with-owned-mutex-wait (.@ gw gpu-mutex)
+                     (paged-multiturn-retract-compact-session!
+                       (.@ gw paged-bank) (.@ gw emmu-cache) sid dom mdl))))
           (if (%alist-ref res 'ok)
             (cons "200 OK"
                   (http-json-encode

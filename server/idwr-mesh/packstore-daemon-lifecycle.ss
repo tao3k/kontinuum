@@ -26,6 +26,8 @@
         packstore-daemon-lifecycle-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@)
+        :std/sync/atomic
+        :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/packstore-restart-recovery)
 
@@ -42,15 +44,11 @@
     (if (>= fd 0) fd #f)))
 
 (def (packstore-writer-lock-release! lc)
-  (let ((mtx (.@ lc mtx)))
-    (dynamic-wind
-      (lambda () (mutex-lock! mtx))
-      (lambda ()
-        (let ((fd (unbox (.@ lc lock-fd-box))))
-          (when (and fd (>= fd 0))
-            (c-kont-idwr-pack-lock-release fd)
-            (set-box! (.@ lc lock-fd-box) -1))))
-      (lambda () (mutex-unlock! mtx)))))
+  (with-owned-mutex-wait (.@ lc mtx)
+    (let ((fd (unbox (.@ lc lock-fd-box))))
+      (when (and fd (>= fd 0))
+        (c-kont-idwr-pack-lock-release fd)
+        (set-box! (.@ lc lock-fd-box) -1)))))
 
 (def (make-gateway-lifecycle-state pack-path lock-fd)
   (.o (:: @ MeshPackstoreDaemonLifecycle.)
@@ -58,6 +56,7 @@
       lock-fd-box:          (box (or lock-fd -1))
       mtx:                  (make-mutex 'idwr-daemon-lifecycle)
       draining-box:         (box #f)
+      draining-atomic:      (make-atomic-box #f)
       inflight-box:         (box 0)
       drained-total-box:    (box 0)
       drain-503-box:        (box 0)
@@ -98,7 +97,7 @@
       responses-cross-model-box:   (box 0)
       tenant-inflight-box:         (box (make-hash-table))
       tenant-inflight-503-box:     (box 0)
-      protocol-registry-box:       (box #f)
+      protocol-registry-box:       (make-atomic-box #f)
       node-id-box:                 (box #f)
       responses-sse-count-box:     (box 0)
       affinity-probes-box:         (box 0)
@@ -108,42 +107,31 @@
       state-tamper-409-box:        (box 0)))
 
 (def (gateway-lifecycle-draining? lc)
-  (unbox (.@ lc draining-box)))
+  (atomic-box-ref (.@ lc draining-atomic) (memory-order acquire)))
 
 (def (gateway-lifecycle-enter-request! lc)
-  (let ((mtx (.@ lc mtx)))
-    (dynamic-wind
-      (lambda () (mutex-lock! mtx))
-      (lambda ()
-        (if (unbox (.@ lc draining-box))
-          (begin
-            (set-box! (.@ lc drain-503-box) (+ (unbox (.@ lc drain-503-box)) 1))
-            #f)
-          (begin
-            (set-box! (.@ lc inflight-box) (+ (unbox (.@ lc inflight-box)) 1))
-            #t)))
-      (lambda () (mutex-unlock! mtx)))))
+  (with-owned-mutex-wait (.@ lc mtx)
+    (if (unbox (.@ lc draining-box))
+      (begin
+        (set-box! (.@ lc drain-503-box) (+ (unbox (.@ lc drain-503-box)) 1))
+        #f)
+      (begin
+        (set-box! (.@ lc inflight-box) (+ (unbox (.@ lc inflight-box)) 1))
+        #t))))
 
 (def (gateway-lifecycle-leave-request! lc)
-  (let ((mtx (.@ lc mtx)))
-    (dynamic-wind
-      (lambda () (mutex-lock! mtx))
-      (lambda ()
-        (let ((cur (unbox (.@ lc inflight-box))))
-          (set-box! (.@ lc inflight-box) (max 0 (- cur 1)))
-          (when (unbox (.@ lc draining-box))
-            (set-box! (.@ lc drained-total-box)
-                      (+ (unbox (.@ lc drained-total-box)) 1)))))
-      (lambda () (mutex-unlock! mtx)))))
+  (with-owned-mutex-wait (.@ lc mtx)
+    (let ((cur (unbox (.@ lc inflight-box))))
+      (set-box! (.@ lc inflight-box) (max 0 (- cur 1)))
+      (when (unbox (.@ lc draining-box))
+        (set-box! (.@ lc drained-total-box)
+                  (+ (unbox (.@ lc drained-total-box)) 1))))))
 
 (def (gateway-lifecycle-begin-drain! lc)
-  (let ((mtx (.@ lc mtx)))
-    (dynamic-wind
-      (lambda () (mutex-lock! mtx))
-      (lambda ()
-        (set-box! (.@ lc draining-box) #t)
-        (unbox (.@ lc inflight-box)))
-      (lambda () (mutex-unlock! mtx)))))
+  (with-owned-mutex-wait (.@ lc mtx)
+    (set-box! (.@ lc draining-box) #t)
+    (atomic-box-set! (.@ lc draining-atomic) #t (memory-order release))
+    (unbox (.@ lc inflight-box))))
 
 (def (gateway-lifecycle-wait-drain! lc timeout-sec: (p-timeout 30.0))
   (let ((deadline (+ (time->seconds (current-time)) (max 0.1 p-timeout))))
@@ -190,13 +178,9 @@
                               (set-box! (.@ lc periodic-errors-box)
                                         (+ (unbox (.@ lc periodic-errors-box)) 1)))
                             (lambda ()
-                              (let* ((mtx (.@ gw gpu-mutex))
-                                     (ck  (dynamic-wind
-                                            (lambda () (mutex-lock! mtx))
-                                            (lambda ()
-                                              (when p-on-tick (p-on-tick gw))
-                                              (packstore-checkpoint-paged-bank! gw manifest-path: p-mpath))
-                                            (lambda () (mutex-unlock! mtx)))))
+                              (let ((ck (with-owned-mutex-wait (.@ gw gpu-mutex)
+                                          (when p-on-tick (p-on-tick gw))
+                                          (packstore-checkpoint-paged-bank! gw manifest-path: p-mpath))))
                                 (when (cdr (assoc 'ok ck))
                                   (set-box! (.@ lc periodic-ckpts-box)
                                             (+ (unbox (.@ lc periodic-ckpts-box)) 1))

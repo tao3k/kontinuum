@@ -20,6 +20,7 @@
         main)
 
 (import (only-in :clan/poo/object .def .o .@)
+        :std/sync/mutex-guard
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/packstore-restart-recovery
         :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle
@@ -191,11 +192,8 @@
 
 (def (%maybe-checkpoint-on-exit! gw cfg)
   (when (.@ cfg checkpoint-on-exit?)
-    (let* ((mtx (.@ gw gpu-mutex))
-           (ck  (dynamic-wind
-                  (lambda () (mutex-lock! mtx))
-                  (lambda () (packstore-checkpoint-paged-bank! gw manifest-path: (.@ cfg manifest-path)))
-                  (lambda () (mutex-unlock! mtx)))))
+    (let ((ck (with-owned-mutex-wait (.@ gw gpu-mutex)
+                (packstore-checkpoint-paged-bank! gw manifest-path: (.@ cfg manifest-path)))))
       (displayln "IDWR-MESH-EXIT-CHECKPOINT | ok=" (cdr (assoc 'ok ck))
                  " | clusters=" (cdr (assoc 'checkpointed-clusters ck))
                  " | rotated_prev=" (cdr (assoc 'rotated-prev ck))

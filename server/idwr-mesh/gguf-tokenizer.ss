@@ -11,6 +11,7 @@
 ;;;   model reclaimed cleanly on close). ZERO C tokenizer FFI!
 
 (import (only-in :clan/poo/object .def .o .@)
+        :std/sync/mutex-guard
         :tao3k/kontinuum/std/ops/byte-codec-ops
         :tao3k/kontinuum/std/ops/binary-cursor-ops)
 
@@ -346,56 +347,52 @@
 (def *gguf-bpe-cache-loads* 0)
 
 (def (acquire-gguf-bpe-tables p-path)
-  (let ((hit (begin
-               (mutex-lock! *gguf-bpe-cache-mutex*)
+  (let ((hit (with-owned-mutex-wait *gguf-bpe-cache-mutex*
                (let ((cell (hash-get *gguf-bpe-cache* p-path)))
                  (if cell
                    (let ((p (unbox cell)))
                      (set-box! cell (cons (+ (car p) 1) (cdr p)))
                      (set! *gguf-bpe-cache-hits* (+ *gguf-bpe-cache-hits* 1))
-                     (mutex-unlock! *gguf-bpe-cache-mutex*)
                      (cdr p))
-                   (begin (mutex-unlock! *gguf-bpe-cache-mutex*) #f))))))
+                   #f)))))
     (or hit
         (let ((loaded (load-gguf-bpe-tables p-path)))
           (##gc)
-          (mutex-lock! *gguf-bpe-cache-mutex*)
-          (let ((existing (hash-get *gguf-bpe-cache* p-path)))
-            (if existing
-              (let ((p (unbox existing)))
-                (set-box! existing (cons (+ (car p) 1) (cdr p)))
-                (set! *gguf-bpe-cache-hits* (+ *gguf-bpe-cache-hits* 1))
-                (mutex-unlock! *gguf-bpe-cache-mutex*)
-                (cdr p))
-              (begin
-                (hash-put! *gguf-bpe-cache* p-path (box (cons 1 loaded)))
-                (set! *gguf-bpe-cache-loads* (+ *gguf-bpe-cache-loads* 1))
-                (mutex-unlock! *gguf-bpe-cache-mutex*)
-                loaded)))))))
+          (with-owned-mutex-wait *gguf-bpe-cache-mutex*
+            (let ((existing (hash-get *gguf-bpe-cache* p-path)))
+              (if existing
+                (let ((p (unbox existing)))
+                  (set-box! existing (cons (+ (car p) 1) (cdr p)))
+                  (set! *gguf-bpe-cache-hits* (+ *gguf-bpe-cache-hits* 1))
+                  (cdr p))
+                (begin
+                  (hash-put! *gguf-bpe-cache* p-path (box (cons 1 loaded)))
+                  (set! *gguf-bpe-cache-loads* (+ *gguf-bpe-cache-loads* 1))
+                  loaded))))))))
 
 (def (release-gguf-bpe-tables! p-path)
-  (let ((evicted? #f))
-    (mutex-lock! *gguf-bpe-cache-mutex*)
-    (let ((cell (hash-get *gguf-bpe-cache* p-path)))
-      (when cell
-        (let* ((p (unbox cell))
-               (rc (- (car p) 1)))
-          (if (<= rc 0)
-            (begin
-              (set-box! cell (cons 0 #f))
-              (hash-remove! *gguf-bpe-cache* p-path)
-              (set! evicted? #t))
-            (set-box! cell (cons rc (cdr p)))))))
-    (mutex-unlock! *gguf-bpe-cache-mutex*)
+  (let ((evicted?
+         (with-owned-mutex-wait *gguf-bpe-cache-mutex*
+           (let ((cell (hash-get *gguf-bpe-cache* p-path)))
+             (if cell
+               (let* ((p (unbox cell))
+                      (rc (- (car p) 1)))
+                 (if (<= rc 0)
+                   (begin
+                     (set-box! cell (cons 0 #f))
+                     (hash-remove! *gguf-bpe-cache* p-path)
+                     #t)
+                   (begin
+                     (set-box! cell (cons rc (cdr p)))
+                     #f)))
+               #f)))))
     (when evicted? (##gc))))
 
 (def (gguf-tok-cache-stats)
-  (mutex-lock! *gguf-bpe-cache-mutex*)
-  (let ((entries (hash-length *gguf-bpe-cache*))
-        (loads *gguf-bpe-cache-loads*)
-        (hits *gguf-bpe-cache-hits*))
-    (mutex-unlock! *gguf-bpe-cache-mutex*)
-    `((entries . ,entries) (loads . ,loads) (hits . ,hits))))
+  (with-owned-mutex-wait *gguf-bpe-cache-mutex*
+    `((entries . ,(hash-length *gguf-bpe-cache*))
+      (loads   . ,*gguf-bpe-cache-loads*)
+      (hits    . ,*gguf-bpe-cache-hits*))))
 
 (def (open-gguf-bpe-tokenizer p-path)
   (let ((tbl (acquire-gguf-bpe-tables p-path)))

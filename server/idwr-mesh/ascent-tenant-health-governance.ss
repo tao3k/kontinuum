@@ -28,7 +28,9 @@
 ;;;        and strictly `rebalance_eligible(n)` (excluding draining, drained,
 ;;;        sleeping, and quarantined backends from rebalance plans).
 
-(import :gerbil-ascent/program/api)
+(import :gerbil-ascent/program/api
+        :std/sync/atomic
+        :std/sync/mutex-guard)
 
 (export ascent-verify-tenant-auth-policy
         ascent-verify-cluster-health-rebalance)
@@ -103,18 +105,15 @@
     (limits 4096 32768 131072)))
 
 (def %tenant-auth-prog-mu (make-mutex 'ascent-tenant-auth-policy-prog))
-(def %tenant-auth-prog-box (box #f))
+(def %tenant-auth-prog-box (make-atomic-box #f))
 
 (def (%get-tenant-auth-program)
-  (or (unbox %tenant-auth-prog-box)
-      (begin
-        (mutex-lock! %tenant-auth-prog-mu)
-        (try
-          (or (unbox %tenant-auth-prog-box)
-              (let ((p (%make-tenant-auth-policy-program)))
-                (set-box! %tenant-auth-prog-box p)
-                p))
-          (finally (mutex-unlock! %tenant-auth-prog-mu))))))
+  (or (atomic-box-ref %tenant-auth-prog-box (memory-order acquire))
+      (with-owned-mutex-wait %tenant-auth-prog-mu
+        (or (atomic-box-ref %tenant-auth-prog-box (memory-order acquire))
+            (let ((p (%make-tenant-auth-policy-program)))
+              (atomic-box-set! %tenant-auth-prog-box p (memory-order release))
+              p)))))
 
 ;; Helper: strict exact integer predicate within [lo, hi].
 (def (%exact-int-range? x lo hi)
@@ -308,18 +307,15 @@
     (limits 4096 32768 131072)))
 
 (def %health-rebal-prog-mu (make-mutex 'ascent-cluster-health-rebalance-prog))
-(def %health-rebal-prog-box (box #f))
+(def %health-rebal-prog-box (make-atomic-box #f))
 
 (def (%get-health-rebalance-program)
-  (or (unbox %health-rebal-prog-box)
-      (begin
-        (mutex-lock! %health-rebal-prog-mu)
-        (try
-          (or (unbox %health-rebal-prog-box)
-              (let ((p (%make-cluster-health-rebalance-program)))
-                (set-box! %health-rebal-prog-box p)
-                p))
-          (finally (mutex-unlock! %health-rebal-prog-mu))))))
+  (or (atomic-box-ref %health-rebal-prog-box (memory-order acquire))
+      (with-owned-mutex-wait %health-rebal-prog-mu
+        (or (atomic-box-ref %health-rebal-prog-box (memory-order acquire))
+            (let ((p (%make-cluster-health-rebalance-program)))
+              (atomic-box-set! %health-rebal-prog-box p (memory-order release))
+              p)))))
 
 (def (%int-list->rows xs)
   (if (list? xs)

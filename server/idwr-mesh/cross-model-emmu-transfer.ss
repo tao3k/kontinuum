@@ -40,6 +40,7 @@
 
 (import :tao3k/kontinuum/runtime/emmu-kv/superwave-pure-ops
         (only-in :clan/poo/object .def .o .@)
+        :std/sync/mutex-guard
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops hex-encode-prefix)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops ascii-string->u8 f32vector-copy)
         :tao3k/kontinuum/runtime/emmu-kv/epistemic-arena
@@ -280,13 +281,8 @@
     (when b (close-spectral-bank! b) (set-box! (.@ cm u24-box) #f))))
 
 (def (cross-model-emmu-transfer-run! gw domain-a-prompt domain-b-prompt target-sid tenant-dom verify-rollback?)
-  (let ((mtx (.@ gw gpu-mutex)))
-    (mutex-lock! mtx)
-    (let ((res
-           (with-exception-catcher
-             (lambda (e) (mutex-unlock! mtx) (raise e))
-             (lambda ()
-               (let* ((dom   (if (> tenant-dom 0) tenant-dom 1001))
+  (with-owned-mutex-wait (.@ gw gpu-mutex)
+    (let* ((dom   (if (> tenant-dom 0) tenant-dom 1001))
                       (ec    (.@ gw emmu-cache))
                       (fb    (.@ gw emmu-feedback))
                       (cm    (.@ gw cross-transfer))
@@ -441,9 +437,7 @@
                                (rollback-ood-a . ,(%alist-ref rb-res 'rollback-ood-a))
                                (rollback-reverts-ood . ,(%alist-ref rb-res 'rollback-reverts-ood))
                                (phys-mb . ,phys) (mtl-mb . ,mtl) (headroom-mb . ,hr)
-                               (nan-inf . ,nan-tot)))))))))))))
-      (mutex-unlock! mtx)
-      res)))
+                               (nan-inf . ,nan-tot)))))))))))
 
 (def (cross-model-transfer-telemetry-alist cm)
   (let ((st (.@ cm stats)))

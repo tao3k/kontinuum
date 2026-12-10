@@ -1,0 +1,104 @@
+#+TITLE: Server IDWR-Mesh Native Sync Convergence & Repo-Wide Zero-Raw-Mutex Closure
+#+OPTIONS: toc:2 num:nil
+
+- Namespace: server/idwr-mesh
+- Feature: idwr-mesh-sync-convergence
+- Formal Requirements: ~REQ-IMSC-1~ .. ~REQ-IMSC-6~
+- Lean 4 Unbounded Proof (~tao3k/lean-poo~): [[file:../../dev/proofs/lean/IdwrMeshSyncSafety.lean][IdwrMeshSyncSafety.lean]]
+- Quint Bounded Interleaving Model: [[file:../../dev/proofs/quint/idwr_mesh_sync_spec.qnt][idwr_mesh_sync_spec.qnt]]
+- SysML v2 Structural Contract: [[file:../../dev/sysml/compiler/structural-context/idwr-mesh-sync-convergence.sysml][idwr-mesh-sync-convergence.sysml]]
+- Verification Suite: [[file:../../t/yanxu/Server/idwr-mesh-sync-convergence-pbt-test.ss][idwr-mesh-sync-convergence-pbt-test.ss]]
+
+* 1. Problem Statement & Concrete Concurrency Defects
+
+Prior to this convergence, ~server/idwr-mesh/~ was the sole remaining tree in
+the entire repository containing executable raw ~mutex-lock!~ / ~mutex-unlock!~
+operations (`129` ops across `21` modules). Code-level inspection exposed eight
+concrete synchronization and memory-ordering defects:
+
+1. *Unprotected BPE Cache Mutex Leak (~gguf-tokenizer.ss~)*: All four critical
+   sections in ~acquire-gguf-bpe-tables~, ~release-gguf-bpe-tables!~, and
+   ~gguf-tok-cache-stats~ acquired ~*gguf-bpe-cache-mutex*~ without any
+   exception or continuation-escape guard, allowing any raised error or
+   SRFI-226 escape to deadlock tokenizer loading permanently.
+2. *Weak-Memory Ascent DCL Singletons (~ascent-cluster-governance.ss~,
+   ~ascent-traffic-governance.ss~, ~ascent-tenant-health-governance.ss~)*: Six
+   compiled Datalog program singletons read plain Scheme boxes outside their
+   mutexes without ~acquire~/~release~ memory ordering.
+3. *Mutex-Serialized Temporary Path Sequence (~ascent-cluster-governance.ss~)*:
+   ~%next-atomic-tmp-path~ serialized a monotonic integer sequence counter
+   behind ~%atomic-fs-mtx~ + ~dynamic-wind~ instead of a wait-free
+   ~atomic-fxbox~.
+4. *Unlocked Non-Atomic Control-Plane Readers (~protocol-registry.ss~,
+   ~packstore-daemon-lifecycle.ss~, ~distributed-cache-affinity.ss~)*:
+   ~protocol-registry-version~, ~gateway-lifecycle-draining?~, and
+   ~gateway-protocol-registry~ performed unlocked plain-box reads without
+   ~acquire~/~release~ publication fences.
+5. *Concurrent Auth-Policy Auto-Version TOCTOU (~packstore-tenant-auth-policy.ss~)*:
+   ~tenant-auth-policy-load-file!~ read ~auth-policy-version-box~ outside the
+   lifecycle mutex to synthesize omitted policy versions, allowing concurrent
+   HTTP and SIGHUP reloads to commit duplicate version numbers.
+6. *Raw `dynamic-wind` Mutex Guards Across Control-Plane & Packstore Modules*:
+   Ten control-plane and packstore modules (~controlplane-protocol-base.ss~,
+   ~protocol-registry.ss~, ~packstore-daemon-lifecycle.ss~,
+   ~distributed-cache-affinity.ss~, ~packstore-ratelimit-audit.ss~,
+   ~packstore-tenant-auth-policy.ss~, ~packstore-cloud-daemon.ss~,
+   ~packstore-restart-recovery.ss~, ~idwr-mesh-serve.ss~,
+   ~paged-multiturn-bank.ss~) bypassed native ~:std/sync/mutex-guard~.
+7. *SRFI-226 Delimited Continuation-Escape Deadlocks Across PLAS & Spectral GPU
+   Routes*: All seven PLAS and spectral GPU modules (~plas-serving-router.ss~,
+   ~plas-policy-evolution.ss~, ~mesh-predictive-stress.ss~,
+   ~mesh-wormhole-attractor.ss~, ~universal-spectral-basis.ss~,
+   ~spectral-cluster-router.ss~, ~cross-model-emmu-transfer.ss~) guarded raw
+   ~mutex-lock!~ solely with ~with-exception-catcher~ (including around
+   ~plas-run-delimited-epistemic-search!~), leaking locks permanently on
+   delimited continuation escapes.
+8. *Unverified Lock-Rank Invariant (`gpu-mutex` -> `state-mtx`)*:
+   ~plas-serving-router.ss~ nests ~state-mtx~ inside ~gpu-mutex~ on wavefront
+   decode/coalesce routes while epistemic search and policy evolution acquire
+   only ~state-mtx~; rank-ordered acyclicity must be formally proven.
+
+* 2. Native `:std/sync/*` Architecture (Zero Custom SMP Abstraction Layers)
+
+Every one of the `21` modules converges directly onto Gerbil-SMP native
+primitives with zero custom SMP wrappers:
+
+- *Group A (`gguf-tokenizer.ss`)*: Native ~with-owned-mutex-wait~ around all
+  four cache critical sections, keeping file loads and ~(##gc)~ strictly outside
+  ~*gguf-bpe-cache-mutex*~.
+- *Group B (3 Ascent governance modules)*: Wait-free ~atomic-box~
+  (~'acquire~ / ~'release~) + ~with-owned-mutex-wait~ for all six compiled
+  Datalog singletons, plus wait-free ~atomic-fxbox-add!~ (~'acq-rel~) for
+  ~%atomic-fs-seq~ in ~%next-atomic-tmp-path~ (eliminating ~%atomic-fs-mtx~).
+- *Group C (10 control-plane, registry, lifecycle & packstore modules)*: Native
+  ~with-owned-mutex-wait~ across ~ControlPlaneProtocolBase.with-lock~ and all
+  lifecycle, registry, audit, rate-limit, auth, affinity, and packstore routes;
+  wait-free ~atomic-fxbox~ mirror for ~protocol-registry-version~ (~'acquire~ /
+  ~'release~); wait-free ~atomic-box~ for ~draining-atomic~ and
+  ~protocol-registry-box~; and locked auto-version synthesis inside
+  ~tenant-auth-policy-load-file!~ eliminating concurrent HTTP/SIGHUP TOCTOU.
+- *Group D (7 PLAS & spectral GPU modules)*: Native ~with-owned-mutex-wait~
+  across all `gpu-mutex` and `state-mtx` critical sections, guaranteeing
+  exception and SRFI-226 continuation-escape unwind while preserving the strict
+  acyclic lock rank `gpu-mutex` (rank 0) < `state-mtx` (rank 1).
+
+* 3. Strict Lean 4 vs. Quint Verification Separation
+
+- *Lean 4 (`tao3k/lean-poo`, unbounded universal proofs)*:
+  - 4-tier native sync precedence via ~LeanPoo.Prototype.C3.linearize~ &
+    ~SlotSpec~;
+  - Typed ~RecordDescription~ validation and frame preservation;
+  - Arbitrary-length hot-slot ~Patch.frame~ and ~Obligation.stable~;
+  - Unbounded lazy singleton DCL refinement via ~SharedCellRefinement~;
+  - Irreversible certified publication via ~ComponentPublication.installChecked~;
+  - Unbounded ~atomic-fxbox~ sequence injectivity & auto-version monotonicity;
+  - Unbounded hierarchical lock-rank acyclicity (`gpu-mutex < state-mtx`);
+  - Twenty-one-module ~server/idwr-mesh~ closure and nineteen-tree
+    repository-wide zero-raw-mutex closure.
+- *Quint (bounded multi-Actor concurrent interleavings, zero duplication)*:
+  - 2-Actor BPE cache acquire/double-check/release/escape-unwind + out-of-lock
+    GC interleaving;
+  - 2-Actor concurrent HTTP/SIGHUP auto-versioned auth reload TOCTOU + wait-free
+    registry version reader interleaving;
+  - 2-Actor PLAS ~gpu-mutex -> state-mtx~ wavefront route interleaved with
+    SRFI-226 continuation-escape unwind in ~plas-run-delimited-epistemic-search!~.

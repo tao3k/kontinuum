@@ -37,6 +37,7 @@
         plas-wave3-decode-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@)
+        :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
@@ -347,19 +348,14 @@
         (wlp (+ w 1))))
     (let-values (((aeids awts sketches) (%build-scrambled-actor-frontier n-layers n-experts n-actors k-max)))
       ;; 1. Submit all `n-actors` Actors to persistent Gerbil Wavefront Actor & flush Super-Waves!
-      (let ((mtx (.@ ps state-mtx))
-            (ath (.@ ps actor-th)))
-        (mutex-lock! mtx)
-        (let ((af (with-exception-catcher
-                    (lambda (e) (mutex-unlock! mtx) (raise e))
-                    (lambda ()
-                      (let alp ((a 0))
-                        (when (< a n-actors)
-                          (plas-actor-submit! ath a (+ 0.5 (* 0.001 a)) (vector-ref sketches a))
-                          (alp (+ a 1))))
-                      (let ((r (plas-actor-flush-waves! ath wave-size)))
-                        (mutex-unlock! mtx)
-                        r)))))
+      (let* ((mtx (.@ ps state-mtx))
+             (ath (.@ ps actor-th))
+             (af  (with-owned-mutex-wait mtx
+                    (let alp ((a 0))
+                      (when (< a n-actors)
+                        (plas-actor-submit! ath a (+ 0.5 (* 0.001 a)) (vector-ref sketches a))
+                        (alp (+ a 1))))
+                    (plas-actor-flush-waves! ath wave-size))))
           (let ((coal-waves (%alist-ref af 'waves))
                 (gray-order (%alist-ref af 'gray-order))
                 (sp-red     (%alist-ref af 'spatial-red))
@@ -396,7 +392,7 @@
                                 gray_red_pct:     gr-red
                                 peak_phys_mb:     v-pp
                                 peak_mtl_mb:      v-pm
-                                nan_inf:          v-nf)))))))))))
+                                nan_inf:          v-nf))))))))))
 
 ;; REQ-IDWR-107: End-to-End Multi-Actor Simultaneous 3-Axis Pillar-3 Speedup
 ;; (Spatial Coalescing + Gray-Code Sequencing + UCT Free-Rider Promotion)
@@ -440,19 +436,14 @@
         (wlp (+ w 1))))
     (let-values (((aeids awts sketches) (%build-scrambled-actor-frontier n-layers n-experts n-actors k-max)))
       ;; 2. Persistent Gerbil Wavefront Actor: Spatial Coalescing + Gray-Code + UCT Free-Riders!
-      (let ((mtx (.@ ps state-mtx))
-            (ath (.@ ps actor-th)))
-        (mutex-lock! mtx)
-        (let ((af (with-exception-catcher
-                    (lambda (e) (mutex-unlock! mtx) (raise e))
-                    (lambda ()
-                      (let alp ((a 0))
-                        (when (< a n-actors)
-                          (plas-actor-submit! ath a (+ 0.5 (* 0.001 a)) (vector-ref sketches a))
-                          (alp (+ a 1))))
-                      (let ((r (plas-actor-flush-waves! ath wave-size)))
-                        (mutex-unlock! mtx)
-                        r)))))
+      (let* ((mtx (.@ ps state-mtx))
+             (ath (.@ ps actor-th))
+             (af  (with-owned-mutex-wait mtx
+                    (let alp ((a 0))
+                      (when (< a n-actors)
+                        (plas-actor-submit! ath a (+ 0.5 (* 0.001 a)) (vector-ref sketches a))
+                        (alp (+ a 1))))
+                    (plas-actor-flush-waves! ath wave-size))))
           (let* ((coal-waves (%alist-ref af 'waves))
                  (wave-sks   (%alist-ref af 'wave-sketches))
                  (gray-order (%alist-ref af 'gray-order))
@@ -561,7 +552,7 @@
                                     sample_token_text:      samp-txt
                                     peak_phys_mb:           v-pp
                                     peak_mtl_mb:            v-pm
-                                    nan_inf:                v-nf)))))))))))))
+                                    nan_inf:                v-nf))))))))))))
 
 ;; Live HTTP Route Handler for All 4 `PLAS Actor-Native` Endpoints:
 ;;   - `POST /v1/plas/wavefront/coalesce`
@@ -582,15 +573,10 @@
                        (.@ gw gemma-slot)
                        (.@ gw qwen-slot)))
              (mtx    (.@ gw gpu-mutex)))
-        (mutex-lock! mtx)
-        (let ((rec (with-exception-catcher
-                     (lambda (e) (mutex-unlock! mtx) (raise e))
-                     (lambda ()
-                       (let ((r (plas-run-live-metal-decode-parity!
-                                  ps slot prompt
-                                  n-actors: nact wave-size: wsz decode-count: dcnt k-max: 4)))
-                         (mutex-unlock! mtx)
-                         r)))))
+        (let ((rec (with-owned-mutex-wait mtx
+                     (plas-run-live-metal-decode-parity!
+                       ps slot prompt
+                       n-actors: nact wave-size: wsz decode-count: dcnt k-max: 4))))
           (cons "200 OK" (proto->json-hash PlasWaveDecodeParityMetrics rec)))))
 
      ((http-rl-match? rl "POST" "/v1/plas/wavefront/coalesce")
@@ -602,16 +588,11 @@
                       (.@ gw gemma-slot)
                       (.@ gw qwen-slot)))
              (mtx   (.@ gw gpu-mutex)))
-        (mutex-lock! mtx)
-        (let ((rec (with-exception-catcher
-                     (lambda (e) (mutex-unlock! mtx) (raise e))
-                     (lambda ()
-                       (let* ((nexp (if (http-str-find-sub (string-downcase (.@ slot id)) "gemma" 0) 128 256))
-                              (r (plas-run-live-metal-coalesce-ab!
-                                   ps (.@ slot spine-wf) (.@ slot id) (.@ slot layers)
-                                   nexp n-actors: nact wave-size: wsz k-max: 4)))
-                         (mutex-unlock! mtx)
-                         r)))))
+        (let ((rec (with-owned-mutex-wait mtx
+                     (let ((nexp (if (http-str-find-sub (string-downcase (.@ slot id)) "gemma" 0) 128 256)))
+                       (plas-run-live-metal-coalesce-ab!
+                         ps (.@ slot spine-wf) (.@ slot id) (.@ slot layers)
+                         nexp n-actors: nact wave-size: wsz k-max: 4)))))
           (cons "200 OK" (proto->json-hash PlasLiveMetalMetrics rec)))))
 
      ((http-rl-match? rl "POST" "/v1/plas/merkle/eval")
@@ -639,25 +620,21 @@
                       (for-each (lambda (st) (epistemic-gdn-eager-ref-step! cp dim (car st) (cadr st) (caddr st) (cadddr st)))
                                 (append mC-st mA-st mD-st mB-st))
                       cp)))
-        (mutex-lock! mtx)
-        (let ((rec (with-exception-catcher
-                     (lambda (e) (mutex-unlock! mtx) (raise e))
-                     (lambda ()
-                       (merkle-compile-and-intern-module! dag mA mA-st)
-                       (merkle-compile-and-intern-module! dag mB mB-st)
-                       (merkle-compile-and-intern-module! dag mC mC-st)
-                       (merkle-compile-and-intern-module! dag mD mD-st)
-                       (let-values (((op _h _t mk-pct) (merkle-eval-module-order! dag reord))
-                                    ((_rh _rt rx-pct)  (radix-eval-prefix-order! orig reord)))
-                         (let* ((S-mk (merkle-apply-monoid op S0 dim))
-                                (ppm  (%vec-rel-ppm S-seq S-mk)))
-                           (mutex-unlock! mtx)
-                           (validate PlasMerkleEvalResponse
-                                     (.o cache_engine:      "emmu-cache"
-                                         modules_count:     4
-                                         merkle_hit_pct:    mk-pct
-                                         radix_hit_pct:     rx-pct
-                                         monoid_parity_ppm: ppm))))))))
+        (let ((rec (with-owned-mutex-wait mtx
+                     (merkle-compile-and-intern-module! dag mA mA-st)
+                     (merkle-compile-and-intern-module! dag mB mB-st)
+                     (merkle-compile-and-intern-module! dag mC mC-st)
+                     (merkle-compile-and-intern-module! dag mD mD-st)
+                     (let-values (((op _h _t mk-pct) (merkle-eval-module-order! dag reord))
+                                  ((_rh _rt rx-pct)  (radix-eval-prefix-order! orig reord)))
+                       (let* ((S-mk (merkle-apply-monoid op S0 dim))
+                              (ppm  (%vec-rel-ppm S-seq S-mk)))
+                         (validate PlasMerkleEvalResponse
+                                   (.o cache_engine:      "emmu-cache"
+                                       modules_count:     4
+                                       merkle_hit_pct:    mk-pct
+                                       radix_hit_pct:     rx-pct
+                                       monoid_parity_ppm: ppm)))))))
           (cons "200 OK" (proto->json-hash PlasMerkleEvalResponse rec)))))
 
      ((http-rl-match? rl "POST" "/v1/plas/epistemic/search")
@@ -673,30 +650,26 @@
                         (let ((st (if (= i 3) w-st (list (%make-step dim (+ 30 i)) (%make-step dim (+ 70 i)))))
                               (sc (cond ((= i 3) 0.97) ((< i (quotient n-br 2)) -0.4) (else (+ 0.1 (* 0.02 i))))))
                           (lp (+ i 1) (cons (list (+ 200 i) sc st) acc)))))))
-        (mutex-lock! mtx)
-        (let ((rec (with-exception-catcher
-                     (lambda (e) (mutex-unlock! mtx) (raise e))
-                     (lambda ()
-                       (let* ((root (make-epistemic-gdn-root dim 16))
-                              (ref-S (let* ((src (epistemic-gdn-branch-base-state root))
-                                            (n   (f32vector-length src))
-                                            (cp  (make-f32vector n 0.0)))
-                                       (let lp ((i 0)) (when (< i n) (f32vector-set! cp i (f32vector-ref src i)) (lp (+ i 1))))
-                                       cp))
-                              (_     (for-each (lambda (st) (epistemic-gdn-eager-ref-step! ref-S dim (car st) (cadr st) (caddr st) (cadddr st))) w-st))
-                              (sr    (plas-run-delimited-epistemic-search! root specs qvec))
-                              (ppm   (%vec-rel-ppm ref-S (epistemic-gdn-branch-base-state root)))
-                              (slc   (%round1 (epistemic-gdn-slc-working-set-mib n-br 2 15.0 30 16 128 1))))
-                         (mutex-unlock! mtx)
-                         (validate PlasEpistemicSearchResponse
-                                   (.o cont_backend:        (symbol->string (%alist-ref sr 'backend))
-                                       branches_total:      n-br
-                                       winner_id:           (%alist-ref sr 'winner-id)
-                                       promoted_gen:        (%alist-ref sr 'promoted-gen)
-                                       pruned_count:        (%alist-ref sr 'pruned-count)
-                                       rollback_bytes:      (%alist-ref sr 'rollback-bytes)
-                                       slc_working_set_mib: slc
-                                       wy_parity_ppm:       ppm)))))))
+        (let ((rec (with-owned-mutex-wait mtx
+                     (let* ((root (make-epistemic-gdn-root dim 16))
+                            (ref-S (let* ((src (epistemic-gdn-branch-base-state root))
+                                          (n   (f32vector-length src))
+                                          (cp  (make-f32vector n 0.0)))
+                                     (let lp ((i 0)) (when (< i n) (f32vector-set! cp i (f32vector-ref src i)) (lp (+ i 1))))
+                                     cp))
+                            (_     (for-each (lambda (st) (epistemic-gdn-eager-ref-step! ref-S dim (car st) (cadr st) (caddr st) (cadddr st))) w-st))
+                            (sr    (plas-run-delimited-epistemic-search! root specs qvec))
+                            (ppm   (%vec-rel-ppm ref-S (epistemic-gdn-branch-base-state root)))
+                            (slc   (%round1 (epistemic-gdn-slc-working-set-mib n-br 2 15.0 30 16 128 1))))
+                       (validate PlasEpistemicSearchResponse
+                                 (.o cont_backend:        (symbol->string (%alist-ref sr 'backend))
+                                     branches_total:      n-br
+                                     winner_id:           (%alist-ref sr 'winner-id)
+                                     promoted_gen:        (%alist-ref sr 'promoted-gen)
+                                     pruned_count:        (%alist-ref sr 'pruned-count)
+                                     rollback_bytes:      (%alist-ref sr 'rollback-bytes)
+                                     slc_working_set_mib: slc
+                                     wy_parity_ppm:       ppm))))))
           (cons "200 OK" (proto->json-hash PlasEpistemicSearchResponse rec)))))
 
      ((http-rl-match? rl "GET" "/v1/plas/sidecar/audit")
@@ -737,12 +710,8 @@
                        (.@ gw gemma-slot) (.@ gw qwen-slot)))
              (active (active-stream-policy-for-model (.@ slot id)))
              (mtx    (.@ ps state-mtx)))
-        (mutex-lock! mtx)
-        (let ((rec (with-exception-catcher
-                     (lambda (e) (mutex-unlock! mtx) (raise e))
-                     (lambda ()
-                       (let ((r (plas-run-stream-decode! slot prompt policy: active policy-override: pol-ov)))
-                         (mutex-unlock! mtx) r)))))
+        (let ((rec (with-owned-mutex-wait mtx
+                     (plas-run-stream-decode! slot prompt policy: active policy-override: pol-ov))))
           (plas-observe-live-decode-telemetry! (.@ slot id) rec)
           (cons "200 OK" (proto->json-hash PlasStreamDecodeMetrics rec)))))
 

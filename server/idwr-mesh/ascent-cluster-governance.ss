@@ -30,7 +30,9 @@
 ;;;      `cluster-write-atomic-ab!`) with zero pre-delete race windows and
 ;;;      `finally` orphan temp-file cleanup.
 
-(import :gerbil-ascent/program/api)
+(import :gerbil-ascent/program/api
+        :std/sync/atomic
+        :std/sync/mutex-guard)
 
 (export ascent-verify-cluster-rollout-drain
         ascent-verify-cluster-snapshot
@@ -212,34 +214,26 @@
 
     (limits 4096 32768 131072)))
 
-;; Mutex-guarded compiled program singletons
+;; Native `:std/sync/atomic` + `:std/sync/mutex-guard` compiled program singletons
 (def %ascent-cluster-mtx (make-mutex 'kont-ascent-cluster-gov))
-(def %rollout-drain-prog-box (box #f))
-(def %snapshot-prog-box (box #f))
+(def %rollout-drain-prog-box (make-atomic-box #f))
+(def %snapshot-prog-box (make-atomic-box #f))
 
 (def (%get-rollout-drain-program)
-  (let ((p (unbox %rollout-drain-prog-box)))
-    (or p
-        (dynamic-wind
-          (lambda () (mutex-lock! %ascent-cluster-mtx))
-          (lambda ()
-            (or (unbox %rollout-drain-prog-box)
-                (let ((compiled (%make-cluster-rollout-drain-program)))
-                  (set-box! %rollout-drain-prog-box compiled)
-                  compiled)))
-          (lambda () (mutex-unlock! %ascent-cluster-mtx))))))
+  (or (atomic-box-ref %rollout-drain-prog-box (memory-order acquire))
+      (with-owned-mutex-wait %ascent-cluster-mtx
+        (or (atomic-box-ref %rollout-drain-prog-box (memory-order acquire))
+            (let ((compiled (%make-cluster-rollout-drain-program)))
+              (atomic-box-set! %rollout-drain-prog-box compiled (memory-order release))
+              compiled)))))
 
 (def (%get-snapshot-program)
-  (let ((p (unbox %snapshot-prog-box)))
-    (or p
-        (dynamic-wind
-          (lambda () (mutex-lock! %ascent-cluster-mtx))
-          (lambda ()
-            (or (unbox %snapshot-prog-box)
-                (let ((compiled (%make-cluster-snapshot-program)))
-                  (set-box! %snapshot-prog-box compiled)
-                  compiled)))
-          (lambda () (mutex-unlock! %ascent-cluster-mtx))))))
+  (or (atomic-box-ref %snapshot-prog-box (memory-order acquire))
+      (with-owned-mutex-wait %ascent-cluster-mtx
+        (or (atomic-box-ref %snapshot-prog-box (memory-order acquire))
+            (let ((compiled (%make-cluster-snapshot-program)))
+              (atomic-box-set! %snapshot-prog-box compiled (memory-order release))
+              compiled)))))
 
 (def (%dedup-exact-ints xs)
   (let ((seen (make-hash-table)))
@@ -498,17 +492,10 @@
                            (lp (fx+ i 1) (fx+ i 1))))
                      (else (lp (fx+ i 1) seg))))))))))
 
-(def %atomic-fs-mtx (make-mutex 'kont-cluster-atomic-fs))
-(def %atomic-fs-seq (box 0))
+(def %atomic-fs-seq (make-atomic-fxbox 0))
 
 (def (%next-atomic-tmp-path path tag)
-  (let ((seq (dynamic-wind
-               (lambda () (mutex-lock! %atomic-fs-mtx))
-               (lambda ()
-                 (let ((n (fx+ (unbox %atomic-fs-seq) 1)))
-                   (set-box! %atomic-fs-seq n)
-                   n))
-               (lambda () (mutex-unlock! %atomic-fs-mtx))))
+  (let ((seq (fx+ (atomic-fxbox-fetch-add! %atomic-fs-seq 1 (memory-order acquire-release)) 1))
         (pid (with-exception-catcher (lambda (_e) 0) (lambda () (##os-getpid)))))
     (string-append path "." tag "." (number->string pid) "." (number->string seq) ".tmp")))
 

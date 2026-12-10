@@ -15,6 +15,7 @@
 (export ControlPlaneProtocolBase.)
 
 (import (only-in :clan/poo/object .def .o .@ .ref .+ .call)
+        :std/sync/mutex-guard
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/profiles/inference/json-proto-codec)
 
@@ -59,11 +60,7 @@
 
   ;; Router mutex guard shared by all control-plane modules.
   with-lock: (lambda (r thunk)
-               (let ((mtx (.@ r mtx)))
-                 (dynamic-wind
-                   (lambda () (mutex-lock! mtx))
-                   thunk
-                   (lambda () (mutex-unlock! mtx)))))
+               (with-owned-mutex-wait (.@ r mtx) (thunk)))
 
   ;; Standard HTTP status-line helper.
   status-line: (lambda (code)

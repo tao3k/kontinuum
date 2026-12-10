@@ -52,6 +52,7 @@
 
 (import (only-in :clan/poo/object .def .o .@)
         :std/encoding/json
+        :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
@@ -327,26 +328,22 @@
 (def (%make-local-hw-eval gw ps prompt repo-root)
   (let ((mtx (.@ ps state-mtx)))
     (lambda (tid cand-pol)
-      (let ((slot (if (%is-gemma-model? tid) (.@ gw gemma-slot) (.@ gw qwen-slot))))
-        (mutex-lock! mtx)
-        (let* ((m (with-exception-catcher
-                    (lambda (e) (mutex-unlock! mtx) (raise e))
-                    (lambda ()
-                      (let ((r (plas-run-stream-decode! slot prompt policy: cand-pol repo-root: repo-root)))
-                        (mutex-unlock! mtx) r))))
-               (spd-m   (.@ m spec_speedup_milli))
-               (acc-pct (.@ m draft_accept_pct))
-               (phys-mb (.@ m peak_phys_mb)))
-          (.o score_milli:     (%pareto-score-milli spd-m acc-pct phys-mb)
-              speedup_milli:   spd-m
-              accept_pct:      acc-pct
-              parity_pct:      (.@ m exact_token_parity_pct)
-              drift_ppm:       (.@ m max_logit_drift_ppm)
-              peak_phys_mb:    phys-mb
-              peak_mtl_mb:     (.@ m peak_mtl_mb)
-              nan_inf:         (.@ m nan_inf)
-              extra_ok:        #t
-              extra_reason:    "ok"))))))
+      (let* ((slot (if (%is-gemma-model? tid) (.@ gw gemma-slot) (.@ gw qwen-slot)))
+             (m    (with-owned-mutex-wait mtx
+                     (plas-run-stream-decode! slot prompt policy: cand-pol repo-root: repo-root)))
+             (spd-m   (.@ m spec_speedup_milli))
+             (acc-pct (.@ m draft_accept_pct))
+             (phys-mb (.@ m peak_phys_mb)))
+        (.o score_milli:     (%pareto-score-milli spd-m acc-pct phys-mb)
+            speedup_milli:   spd-m
+            accept_pct:      acc-pct
+            parity_pct:      (.@ m exact_token_parity_pct)
+            drift_ppm:       (.@ m max_logit_drift_ppm)
+            peak_phys_mb:    phys-mb
+            peak_mtl_mb:     (.@ m peak_mtl_mb)
+            nan_inf:         (.@ m nan_inf)
+            extra_ok:        #t
+            extra_reason:    "ok")))))
 
 (def (plas-policy-gossip-import!
        gw ps bundle-or-json
@@ -460,15 +457,11 @@
                    (if (and (string? m) (> (string-length m) 0)) m #f)))
          (slot   (if (%is-gemma-model? mstr) (.@ gw gemma-slot) (.@ gw qwen-slot)))
          (mtx    (.@ ps state-mtx)))
-    (mutex-lock! mtx)
-    (let ((rec (with-exception-catcher
-                 (lambda (e) (mutex-unlock! mtx) (raise e))
-                 (lambda ()
-                   (let ((r (plas-run-policy-evolution! slot prompt
-                                                        engine-override: eng-ov
-                                                        snapshot-path: snap
-                                                        manifest-path: mpath)))
-                     (mutex-unlock! mtx) r)))))
+    (let ((rec (with-owned-mutex-wait mtx
+                 (plas-run-policy-evolution! slot prompt
+                                             engine-override: eng-ov
+                                             snapshot-path: snap
+                                             manifest-path: mpath))))
       (cons "200 OK" (proto->json-hash PlasEvolutionReport rec)))))
 
 (def (plas-handle-policy-active-http)
@@ -523,17 +516,13 @@
                      (if (and (string? m) (> (string-length m) 0)) m #f)))
            (slot   (if (%is-gemma-model? mstr) (.@ gw gemma-slot) (.@ gw qwen-slot)))
            (mtx    (.@ ps state-mtx)))
-      (mutex-lock! mtx)
-      (let ((rep (with-exception-catcher
-                   (lambda (e) (mutex-unlock! mtx) (raise e))
-                   (lambda ()
-                     (let ((r (plas-run-online-auto-evolve!
-                                slot prompt
-                                force?: force?
-                                engine-override: eng-ov
-                                snapshot-path: snap
-                                manifest-path: mpath)))
-                       (mutex-unlock! mtx) r)))))
+      (let ((rep (with-owned-mutex-wait mtx
+                   (plas-run-online-auto-evolve!
+                     slot prompt
+                     force?: force?
+                     engine-override: eng-ov
+                     snapshot-path: snap
+                     manifest-path: mpath))))
         (cons "200 OK" (proto->json-hash OnlineAutoEvolveReport rep)))))
 
    ((%route-match? rl "GET" "/v1/plas/policy/gossip/export")

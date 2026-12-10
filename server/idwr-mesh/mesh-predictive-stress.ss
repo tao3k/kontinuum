@@ -15,6 +15,7 @@
         mesh-predictive-stress-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@)
+        :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/gguf-tokenizer
         :tao3k/kontinuum/server/idwr-mesh/zerocopy-head-and-breath
@@ -46,13 +47,8 @@
               )))
 
 (def (predictive-prefetch-route! gw model-str prompt-text)
-  (let ((mtx (.@ gw gpu-mutex)))
-    (mutex-lock! mtx)
-    (let ((res
-           (with-exception-catcher
-             (lambda (e) (mutex-unlock! mtx) (raise e))
-             (lambda ()
-               (let* ((is-gemma? (%str-has? (string-downcase model-str) "gemma"))
+  (with-owned-mutex-wait (.@ gw gpu-mutex)
+    (let* ((is-gemma? (%str-has? (string-downcase model-str) "gemma"))
                       (slot      (if is-gemma? (.@ gw gemma-slot) (.@ gw qwen-slot)))
                       (wave      (.@ slot wave))
                       (k-max     (.@ slot k-max))
@@ -109,9 +105,7 @@
                    (anon-slab-bytes . ,anon)
                    (os-page-size . ,pgsz)
                    (fault-speedup-x . ,(/ (round (* (.@ pp fault-speedup-x) 100.0)) 100.0))
-                   (nan-inf . ,nan)))))))
-      (mutex-unlock! mtx)
-      res)))
+                   (nan-inf . ,nan)))))
 
 (def (predictive-telemetry-alist pd)
   (let ((st (.@ pd stats)))

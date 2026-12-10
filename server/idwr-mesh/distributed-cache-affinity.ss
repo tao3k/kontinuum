@@ -32,6 +32,8 @@
         json-proto-distributed-serving-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@ .ref)
+        :std/sync/atomic
+        :std/sync/mutex-guard
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/idwr-mesh/mesh-emmu-cache
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
@@ -57,19 +59,14 @@
     (if (>= (string-length h) 16) (substring h 0 16) "0000000000000000")))
 
 (def (gateway-protocol-registry gw)
-  (let* ((lc  (.@ gw lifecycle))
-         (cur (unbox (.@ lc protocol-registry-box))))
-    (or cur
-        (let ((mtx (.@ lc mtx)))
-          (dynamic-wind
-            (lambda () (mutex-lock! mtx))
-            (lambda ()
-              (let ((again (unbox (.@ lc protocol-registry-box))))
-                (or again
-                    (let ((reg (make-protocol-registry)))
-                      (set-box! (.@ lc protocol-registry-box) reg)
-                      reg))))
-            (lambda () (mutex-unlock! mtx)))))))
+  (let* ((lc   (.@ gw lifecycle))
+         (pbox (.@ lc protocol-registry-box)))
+    (or (atomic-box-ref pbox (memory-order acquire))
+        (with-owned-mutex-wait (.@ lc mtx)
+          (or (atomic-box-ref pbox (memory-order acquire))
+              (let ((reg (make-protocol-registry)))
+                (atomic-box-set! pbox reg (memory-order release))
+                reg))))))
 
 (def (gateway-node-id gw)
   (let ((nid (unbox (.@ (.@ gw lifecycle) node-id-box))))
@@ -185,12 +182,9 @@
                 '())))
       (let ((final-resp (on-complete-fn res)))
         (ensure-hdr!)
-        (dynamic-wind
-          (lambda () (mutex-lock! mtx))
-          (lambda ()
-            (set-box! (.@ lc responses-sse-count-box)
-                      (+ (unbox (.@ lc responses-sse-count-box)) 1)))
-          (lambda () (mutex-unlock! mtx)))
+        (with-owned-mutex-wait mtx
+          (set-box! (.@ lc responses-sse-count-box)
+                    (+ (unbox (.@ lc responses-sse-count-box)) 1)))
         (%write-sse-event! conn ev-done
           (list->hash-table
             `(("type"     . ,ev-done)
@@ -200,27 +194,23 @@
         'streamed))))
 
 (def (%find-tenant-affinity-record lc dom is-admin? prev-id cache-key)
-  (let ((mtx (.@ lc mtx)))
-    (dynamic-wind
-      (lambda () (mutex-lock! mtx))
-      (lambda ()
-        (let ((store (unbox (.@ lc responses-store-box))))
-          (cond
-           ((> (string-length prev-id) 0)
-            (let ((rec (hash-get store prev-id)))
-              (and rec (or is-admin? (= (%aref rec 'tenant-domain -1) dom)) rec)))
-           ((> (string-length cache-key) 0)
-            (let ((found #f))
-              (hash-for-each
-                (lambda (_k rec)
-                  (when (and (not found)
-                             (string=? (%aref rec 'prompt-cache-key "") cache-key)
-                             (or is-admin? (= (%aref rec 'tenant-domain -1) dom)))
-                    (set! found rec)))
-                store)
-              found))
-           (else #f))))
-      (lambda () (mutex-unlock! mtx)))))
+  (with-owned-mutex-wait (.@ lc mtx)
+    (let ((store (unbox (.@ lc responses-store-box))))
+      (cond
+       ((> (string-length prev-id) 0)
+        (let ((rec (hash-get store prev-id)))
+          (and rec (or is-admin? (= (%aref rec 'tenant-domain -1) dom)) rec)))
+       ((> (string-length cache-key) 0)
+        (let ((found #f))
+          (hash-for-each
+            (lambda (_k rec)
+              (when (and (not found)
+                         (string=? (%aref rec 'prompt-cache-key "") cache-key)
+                         (or is-admin? (= (%aref rec 'tenant-domain -1) dom)))
+                (set! found rec)))
+            store)
+          found))
+       (else #f)))))
 
 (def (%handle-cache-affinity-probe! gw body auth)
   (let* ((lc        (.@ gw lifecycle))
@@ -241,11 +231,8 @@
              (ps        (emmu-cache-pack-stats-alist (.@ gw emmu-cache)))
              (sleeping? (unbox (.@ lc sleeping-box)))
              (inflight  (unbox (.@ lc inflight-box))))
-        (dynamic-wind
-          (lambda () (mutex-lock! mtx))
-          (lambda ()
-            (set-box! (.@ lc affinity-probes-box) (+ (unbox (.@ lc affinity-probes-box)) 1)))
-          (lambda () (mutex-unlock! mtx)))
+        (with-owned-mutex-wait mtx
+          (set-box! (.@ lc affinity-probes-box) (+ (unbox (.@ lc affinity-probes-box)) 1)))
         (let* ((same-fam? (and rec (string=? (%model-family (%aref rec 'model "")) (%model-family model))))
                (xm?       (and rec (not same-fam?)))
                (resident? (if rec #t #f))

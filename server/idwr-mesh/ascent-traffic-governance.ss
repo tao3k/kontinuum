@@ -28,7 +28,9 @@
 ;;;        `429` (`rate_limited`), sheddable overload rejects with `503`
 ;;;        (`priority_load_shed`), and invalid bounds fail closed (`400`).
 
-(import :gerbil-ascent/program/api)
+(import :gerbil-ascent/program/api
+        :std/sync/atomic
+        :std/sync/mutex-guard)
 
 (export ascent-verify-traffic-canary-plan
         ascent-verify-traffic-admission
@@ -98,18 +100,15 @@
     (limits 4096 32768 131072)))
 
 (def %traffic-canary-prog-mu (make-mutex 'ascent-traffic-canary-prog))
-(def %traffic-canary-prog-box (box #f))
+(def %traffic-canary-prog-box (make-atomic-box #f))
 
 (def (%get-traffic-canary-program)
-  (or (unbox %traffic-canary-prog-box)
-      (begin
-        (mutex-lock! %traffic-canary-prog-mu)
-        (try
-          (or (unbox %traffic-canary-prog-box)
-              (let ((p (%make-traffic-canary-program)))
-                (set-box! %traffic-canary-prog-box p)
-                p))
-          (finally (mutex-unlock! %traffic-canary-prog-mu))))))
+  (or (atomic-box-ref %traffic-canary-prog-box (memory-order acquire))
+      (with-owned-mutex-wait %traffic-canary-prog-mu
+        (or (atomic-box-ref %traffic-canary-prog-box (memory-order acquire))
+            (let ((p (%make-traffic-canary-program)))
+              (atomic-box-set! %traffic-canary-prog-box p (memory-order release))
+              p)))))
 
 ;; ============================================================================
 ;; 2. Compiled Stratified Datalog Kernel: Priority & Fairness Admission
@@ -165,18 +164,15 @@
     (limits 4096 32768 131072)))
 
 (def %traffic-admit-prog-mu (make-mutex 'ascent-traffic-admit-prog))
-(def %traffic-admit-prog-box (box #f))
+(def %traffic-admit-prog-box (make-atomic-box #f))
 
 (def (%get-traffic-admission-program)
-  (or (unbox %traffic-admit-prog-box)
-      (begin
-        (mutex-lock! %traffic-admit-prog-mu)
-        (try
-          (or (unbox %traffic-admit-prog-box)
-              (let ((p (%make-traffic-admission-program)))
-                (set-box! %traffic-admit-prog-box p)
-                p))
-          (finally (mutex-unlock! %traffic-admit-prog-mu))))))
+  (or (atomic-box-ref %traffic-admit-prog-box (memory-order acquire))
+      (with-owned-mutex-wait %traffic-admit-prog-mu
+        (or (atomic-box-ref %traffic-admit-prog-box (memory-order acquire))
+            (let ((p (%make-traffic-admission-program)))
+              (atomic-box-set! %traffic-admit-prog-box p (memory-order release))
+              p)))))
 
 ;; ============================================================================
 ;; 3. Helpers & Public Pure-Scheme Ascent Cross-Oracles
