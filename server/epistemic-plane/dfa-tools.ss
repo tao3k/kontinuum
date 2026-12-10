@@ -8,8 +8,8 @@
 
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/sync/atomic
-        :std/sync/mutex-guard
         :std/net/http/server
+        :tao3k/kontinuum/runtime/continuation/control-sync-governor
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/epistemic-plane/sampler-config
@@ -44,9 +44,8 @@
         serve-sse-req!
         serve-sync-req!)
 
-(def %dfa-cache-mu (make-mutex 'kont-dfa-cache))
-(def %dfa-cache (make-hash-table))
 (def %dfa-cache-max 64)
+(def %dfa-cache (create-cow-bounded-cache 'kont-dfa-cache %dfa-cache-max))
 (def %dfa-compiled-cnt (make-atomic-fxbox 0))
 (def %dfa-cache-hits-cnt (make-atomic-fxbox 0))
 (def %dfa-masked-steps-cnt (make-atomic-fxbox 0))
@@ -217,27 +216,18 @@
 ;;; `owned?` is `#t` so the request deterministically frees the native `kont_dfa_t`
 ;;; in `reclaim-req-resources!` / `destroy-owned-dfa!` with zero heap leaks.
 (def (%get-or-compile-dfa! (spec : response-format-spec))
-  (let* ((key (response-format-spec-key spec))
-         (hit (with-owned-mutex-wait %dfa-cache-mu
-                (hash-get %dfa-cache key))))
-    (if hit
-      (begin
-        (atomic-fxbox-fetch-add! %dfa-cache-hits-cnt 1 (memory-order relaxed))
-        (values hit #f))
-      (let ((compiled (compile-response-format->c-dfa spec)))
-        (atomic-fxbox-fetch-add! %dfa-compiled-cnt 1 (memory-order relaxed))
-        (let-values (((res owned? dup?)
-                      (with-owned-mutex-wait %dfa-cache-mu
-                        (let ((again (hash-get %dfa-cache key)))
-                          (if again
-                            (values again #f #t)
-                            (let ((cached? (fx< (hash-length %dfa-cache) %dfa-cache-max)))
-                              (when cached?
-                                (hash-put! %dfa-cache key compiled))
-                              (values compiled (not cached?) #f)))))))
-          (when dup?
-            (emmu-dfa-destroy! compiled))
-          (values res owned?))))))
+  (let ((key (response-format-spec-key spec)))
+    (let-values (((cdfa owned? hit?)
+                  (cow-cache-get-or-insert!
+                    %dfa-cache key
+                    (lambda ()
+                      (let ((compiled (compile-response-format->c-dfa spec)))
+                        (atomic-fxbox-fetch-add! %dfa-compiled-cnt 1 (memory-order relaxed))
+                        compiled))
+                    emmu-dfa-destroy!)))
+      (when hit?
+        (atomic-fxbox-fetch-add! %dfa-cache-hits-cnt 1 (memory-order relaxed)))
+      (values cdfa owned?))))
 
 (def (destroy-owned-dfa! cdfa (owned? : :boolean))
   => :void

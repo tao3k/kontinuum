@@ -17,7 +17,8 @@
 
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
-        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/sync/atomic
+        :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
+        :std/sync/atomic
         :std/sync/mutex-guard
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/profiles/inference/spec-profile
@@ -117,8 +118,8 @@
     (set! *last-wave-r* 0)
     (set! *hold-rem* 0)
     (set! *sel-us-total* 0.0)
-    (set! *req-mode-tbl* (make-hash-table))
-    (reset-hw-calibration-stats!))
+    (set! *req-mode-tbl* (make-hash-table)))
+  (reset-hw-calibration-stats!)
   (atomic-fxbox-set! *sel-calls* 0 (memory-order release))
   (atomic-fxbox-set! *sel-switches* 0 (memory-order release))
   (atomic-fxbox-set! *sel-waves-m0* 0 (memory-order release))
@@ -164,13 +165,18 @@
 
 (def (bump-mode-counters! (mode : :symbol) (hetero? : :boolean) (r-cnt : :fixnum))
   => :void
-  (when (not (eq? mode *last-wave-mode*))
-    (atomic-fxbox-fetch-add! *sel-switches* 1 (memory-order relaxed))
-    (set! *last-wave-mode* mode)
-    (set! *hold-rem* +hold-min-waves+))
-  (set! *last-wave-r* r-cnt)
-  (when (fx> *hold-rem* 0)
-    (set! *hold-rem* (fx- *hold-rem* 1)))
+  (let ((switched?
+         (with-owned-mutex-wait *mode-mu*
+           (let ((sw (not (eq? mode *last-wave-mode*))))
+             (when sw
+               (set! *last-wave-mode* mode)
+               (set! *hold-rem* +hold-min-waves+))
+             (set! *last-wave-r* r-cnt)
+             (when (fx> *hold-rem* 0)
+               (set! *hold-rem* (fx- *hold-rem* 1)))
+             sw))))
+    (when switched?
+      (atomic-fxbox-fetch-add! *sel-switches* 1 (memory-order relaxed))))
   (cond
    ((eq? mode 'm0) (atomic-fxbox-fetch-add! *sel-waves-m0* 1 (memory-order relaxed)))
    ((eq? mode 'm1) (atomic-fxbox-fetch-add! *sel-waves-m1* 1 (memory-order relaxed)))
@@ -581,8 +587,10 @@
             (flp (fx+ i 1))))
         (let* ((mode (classify-wave-mode r-cnt any-spec?))
                (hetero? (and any-spec? any-zero?))
-               (dt-us (* (- (now-s) t0) 1000000.0)))
-          (set! *sel-us-total* (+ *sel-us-total* dt-us))
+               (raw-dt (* (- (now-s) t0) 1000000.0))
+               (dt-us  (if (and (flfinite? raw-dt) (fl>= raw-dt 0.0)) raw-dt 0.0)))
+          (with-owned-mutex-wait *mode-mu*
+            (set! *sel-us-total* (fl+ *sel-us-total* dt-us)))
           (bump-mode-counters! mode hetero? r-cnt)
           (make-wave-plan mode any-spec? w-vec hetero? tot-rows pre-staged?
                           (if pre-staged? *staged-drafts-buf* #f)))))))
@@ -612,7 +620,8 @@
 
 ;; Export live Phase G/I mode-selector metrics for `/metrics`.
 (def (mode-selector-metrics)
-  (let ((calls (atomic-fxbox-ref *sel-calls* (memory-order acquire))))
+  (let ((calls (atomic-fxbox-ref *sel-calls* (memory-order acquire)))
+        (sel-us (with-owned-mutex-wait *mode-mu* *sel-us-total*)))
     (hash ("calibrated" (hw-calibrated?))
           ("calibrated_b_ridge" (hw-b-ridge))
           ("calibrated_kv_ms_per_k" (hw-kv-ms-per-k))
@@ -624,8 +633,8 @@
                  ("B32" (hw-t-anchor-ref 4))
                  ("B60" (hw-t-anchor-ref 5))))
           ("select_calls" calls)
-          ("select_us_total" *sel-us-total*)
-          ("select_us_mean" (if (fx> calls 0) (/ *sel-us-total* (exact->inexact calls)) 0.0))
+          ("select_us_total" sel-us)
+          ("select_us_mean" (if (fx> calls 0) (/ sel-us (exact->inexact calls)) 0.0))
           ("mode_switches" (atomic-fxbox-ref *sel-switches* (memory-order acquire)))
           ("waves_m0" (atomic-fxbox-ref *sel-waves-m0* (memory-order acquire)))
           ("waves_m1" (atomic-fxbox-ref *sel-waves-m1* (memory-order acquire)))

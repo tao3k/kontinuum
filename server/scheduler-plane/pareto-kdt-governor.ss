@@ -19,6 +19,7 @@
         :std/sync/completion
         :std/sync/mutex-guard
         :std/actor
+        :tao3k/kontinuum/runtime/continuation/control-sync-governor
         :tao3k/kontinuum/server/continuation-plane/effect-handlers)
 
 (export +KDT-MAX-SRAM-BYTES+
@@ -87,6 +88,10 @@
    governor-peer)            ;; Peer | #f
   final: #t)
 
+(defrules %with-kdt-lock ()
+  ((_ tbl body ...)
+   (with-owned-mutex-wait (pareto-kdt-table-mu tbl) body ...)))
+
 (def (create-pareto-kdt-table (backend : :string) (init-segments : :vector)
                               (require-audit? : :boolean := #t)) => pareto-kdt-table
   (let* ((n (vector-length init-segments))
@@ -134,7 +139,7 @@
         (atomic-fxbox-fetch-add! *pkdt-rejected* 1 (memory-order relaxed))
         #f)
       (let-values (((admitted? new-gen)
-                    (with-owned-mutex-wait (pareto-kdt-table-mu tbl)
+                    (%with-kdt-lock tbl
                       (let* ((box (pareto-kdt-table-gen-word-box tbl))
                              (w   (atomic-fxbox-ref box (memory-order acquire)))
                              (req-audit? (fx= (kdt-word-custody w) 1))
@@ -166,7 +171,7 @@
         admitted?))))
 
 (def (pareto-kdt-switch-custody! (tbl : pareto-kdt-table) (require-audit? : :boolean)) => :boolean
-  (with-owned-mutex-wait (pareto-kdt-table-mu tbl)
+  (%with-kdt-lock tbl
     (let* ((segs (pareto-kdt-table-segments tbl))
            (n    (vector-length segs))
            ;; Upgrading back to Audit0ULP is allowed ONLY if all active segments are 0-ULP!
@@ -180,41 +185,30 @@
         #f
         (fx>= (%cas-advance-gen! (pareto-kdt-table-gen-word-box tbl) (if require-audit? 1 0)) 0)))))
 
-(def %pkdt-atomic-seq (make-atomic-fxbox 0))
+(def %pkdt-atomic-seq-box (make-atomic-fxbox 0))
 
 (def (%pkdt-write-atomic-form! (path : :string) form) => :void
-  (let* ((seq (fx+ 1 (atomic-fxbox+/fetch! %pkdt-atomic-seq 1 (memory-order acquire-release))))
-         (tmp (string-append path ".pkdt." (number->string (##os-getpid)) "."
-                             (number->string seq) ".tmp"))
-         (renamed? #f))
-    (try
-      (call-with-output-file (list path: tmp create: 'maybe truncate: #t)
-        (lambda (port)
-          (write form port)
-          (newline port)
-          (force-output port)))
-      (rename-file tmp path)
-      (set! renamed? #t)
-      (finally
-        (unless renamed?
-          (with-catch void (lambda () (when (file-exists? tmp) (delete-file tmp)))))))))
+  (write-atomic-sexp! path "pkdt" %pkdt-atomic-seq-box form))
 
-;; Persistent S-expression Pareto KDT profile cache (atomic temp + rename, ADR-0182)
+;; Persistent S-expression Pareto KDT profile cache (tear-free locked snapshot + atomic temp rename)
 (def (pareto-kdt-save-profile! (tbl : pareto-kdt-table) (path : :string)) => :boolean
   (if (fx= (string-length path) 0)
     #f
-    (let* ((segs (pareto-kdt-table-segments tbl))
-           (n    (vector-length segs))
-           (w    (pareto-kdt-table-gen-word tbl))
-           (entries
-            (let lp ((i 0) (acc '()))
-              (if (fx>= i n)
-                (reverse acc)
-                (let ((s (:- (vector-ref segs i) kdt-segment)))
-                  (lp (fx+ i 1)
-                      (cons (list i (kdt-segment-slot-id s) (kdt-segment-sram-bytes s)
-                                  (kdt-segment-is-0ulp? s) (kdt-segment-active-us s))
-                            acc)))))))
+    (let-values (((w entries)
+                  (%with-kdt-lock tbl
+                    (let* ((segs (pareto-kdt-table-segments tbl))
+                           (n    (vector-length segs))
+                           (w0   (pareto-kdt-table-gen-word tbl))
+                           (es
+                            (let lp ((i 0) (acc '()))
+                              (if (fx>= i n)
+                                (reverse acc)
+                                (let ((s (:- (vector-ref segs i) kdt-segment)))
+                                  (lp (fx+ i 1)
+                                      (cons (list i (kdt-segment-slot-id s) (kdt-segment-sram-bytes s)
+                                                  (kdt-segment-is-0ulp? s) (kdt-segment-active-us s))
+                                            acc)))))))
+                      (values w0 es)))))
       (%pkdt-write-atomic-form!
         path
         (list 'kont-pareto-kdt-v1 (pareto-kdt-table-backend tbl)
@@ -223,10 +217,7 @@
       #t)))
 
 (def (pareto-kdt-load-profile! (tbl : pareto-kdt-table) (path : :string)) => :fixnum
-  (let* ((form (with-catch (lambda (_) #f)
-                 (lambda () (and (fx> (string-length path) 0)
-                                 (file-exists? path)
-                                 (call-with-input-file path read)))))
+  (let* ((form (read-bounded-regular-sexp path))
          (applied 0))
     (when (and (list? form) (fx>= (length form) 5)
                (eq? (car form) 'kont-pareto-kdt-v1)
@@ -283,18 +274,21 @@
                      (--> (pareto-kdt-switch-custody! tbl (:- req-audit? :boolean)))
                      (lp))
                     (['snapshot]
-                     (let* ((w (pareto-kdt-table-gen-word tbl))
-                            (segs (pareto-kdt-table-segments tbl))
-                            (n (vector-length segs))
-                            (out (make-vector n)))
-                       (let cp ((i 0))
-                         (when (fx< i n)
-                           (let ((s (:- (vector-ref segs i) kdt-segment)))
-                             (vector-set! out i (vector (kdt-segment-slot-id s)
-                                                        (kdt-segment-sram-bytes s)
-                                                        (kdt-segment-is-0ulp? s)
-                                                        (kdt-segment-active-us s))))
-                           (cp (fx+ i 1))))
+                     (let-values (((w out)
+                                   (%with-kdt-lock tbl
+                                     (let* ((w0   (pareto-kdt-table-gen-word tbl))
+                                            (segs (pareto-kdt-table-segments tbl))
+                                            (n    (vector-length segs))
+                                            (v    (make-vector n)))
+                                       (let cp ((i 0))
+                                         (when (fx< i n)
+                                           (let ((s (:- (vector-ref segs i) kdt-segment)))
+                                             (vector-set! v i (vector (kdt-segment-slot-id s)
+                                                                      (kdt-segment-sram-bytes s)
+                                                                      (kdt-segment-is-0ulp? s)
+                                                                      (kdt-segment-active-us s))))
+                                           (cp (fx+ i 1))))
+                                       (values w0 v)))))
                        (--> (vector (kdt-word-custody w) (kdt-word-gen w) out)))
                      (lp))
                     ('stop

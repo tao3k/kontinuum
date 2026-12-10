@@ -8,7 +8,7 @@
 ;;; search, and semantic rollback).
 
 (import (only-in :clan/poo/object .cc)
-        (only-in :clan/poo/type define-type Type. Function. Record String List Bool Or Exactly)
+        (only-in :clan/poo/type define-type Type. Function. Record String List Bool Or Exactly Object)
         (only-in :clan/poo/number Integer))
 (export (struct-out prompt-tag)
         (struct-out decode-effect)
@@ -202,6 +202,7 @@
                run-effect-loop: [(.cc Function. inputs: [ProcedureValue ProcedureValue] outputs: [EffectValue])]
                run-mcts-cow-search: [(.cc Function. inputs: [Integer Integer] outputs: [MctsSearchReportValue])]
                run-semantic-rollback-verification: [(.cc Function. inputs: [Integer] outputs: [SemanticRollbackReportValue])]
-               run-nested-prompt-composition: [(.cc Function. inputs: [Integer] outputs: [NestedControlReportValue])])
+               run-nested-prompt-composition: [(.cc Function. inputs: [Integer] outputs: [NestedControlReportValue])]
+               control-sync-governor: [Object optional: #t])
        identity: 'continuation/scope
        sealed: #t))

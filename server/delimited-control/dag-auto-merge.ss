@@ -17,6 +17,7 @@
 
 (import (only-in :clan/poo/object .def .o .@)
         :std/sync/atomic
+        :tao3k/kontinuum/runtime/continuation/control-sync-governor
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
         :tao3k/kontinuum/server/idwr-mesh/desktop-session
@@ -96,13 +97,10 @@
            (string=? policy "strict_fail_all"))))
 
 (def (%oracle-nonneg-int? x)
-  (and (integer? x) (exact? x) (>= x 0) (<= x #xffffffff)))
-
-(def (%next-oracle-seq! seq-box)
-  (fx+ 1 (atomic-fxbox+/fetch! seq-box 1 (memory-order acquire-release))))
+  (valid-exact-u32? x))
 
 (def (make-formal-sysml-oracle-verifier min-ple-required)
-  ;; Allow-listed zero-shell-injection Formal Oracle (`ADR-0177`, `REQ-JPROTO-94`):
+  ;; Allow-listed zero-shell-injection Formal Oracle:
   ;; wait-free atomic temp seq + exact non-negative integer guard before
   ;; writing candidate-bound SysML v2 proof obligation via `open-process` argv list.
   (unless (%oracle-nonneg-int? min-ple-required)
@@ -126,7 +124,7 @@
             (exit-code      . -1)
             (oracle-bin     . "/opt/homebrew/bin/sysml")
             (reason         . "invalid-oracle-telemetry-int"))
-          (let* ((seq   (%next-oracle-seq! seq-box))
+          (let* ((seq   (atomic-fxbox-next-seq! seq-box))
                  (path  (string-append "/tmp/kont_sysml_oracle_"
                                        (number->string (##os-getpid)) "_"
                                        (number->string seq) ".sysml"))
@@ -168,8 +166,8 @@
                 (with-catch void (lambda () (when (file-exists? path) (delete-file path))))))))))))
 
 (def (make-formal-cbmc-oracle-verifier min-ple-required)
-  ;; Allow-listed zero-shell-injection C11 Bounded Model Checker Formal Oracle
-  ;; (`ADR-0177`, `REQ-JPROTO-94`): wait-free atomic temp seq + exact u32 guard
+  ;; Allow-listed zero-shell-injection C11 Bounded Model Checker Formal Oracle:
+  ;; wait-free atomic temp seq + exact u32 guard
   ;; before writing C11 proof obligation and running `/opt/homebrew/bin/cbmc --z3`.
   (unless (%oracle-nonneg-int? min-ple-required)
     (error "make-formal-cbmc-oracle-verifier: invalid min-ple-required" min-ple-required))
@@ -192,7 +190,7 @@
             (exit-code      . -1)
             (oracle-bin     . "/opt/homebrew/bin/cbmc")
             (reason         . "invalid-oracle-telemetry-int"))
-          (let* ((seq   (%next-oracle-seq! seq-box))
+          (let* ((seq   (atomic-fxbox-next-seq! seq-box))
                  (path  (string-append "/tmp/kont_cbmc_oracle_"
                                        (number->string (##os-getpid)) "_"
                                        (number->string seq) ".c"))

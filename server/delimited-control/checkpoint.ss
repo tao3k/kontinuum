@@ -21,6 +21,7 @@
         :std/sync/atomic
         (only-in :clan/poo/object .def .o .@)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops +fnv32-offset+ fnv32-mix-u8)
+        :tao3k/kontinuum/runtime/continuation/control-sync-governor
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
         :tao3k/kontinuum/server/idwr-mesh/desktop-session
@@ -63,39 +64,37 @@
       h
       (lp (cdr xs) (%fnv1a-u32 h (car xs))))))
 
-(def %ck-tmp-seq (make-atomic-fxbox 0))
+(def %ck-tmp-seq-box (make-atomic-fxbox 0))
+
+(def (%checkpoint-fields-valid? fields)
+  (and (list? fields)
+       (= (length fields) 8)
+       (andmap valid-exact-u32? fields)
+       (= (list-ref fields 0) 1)
+       (<= (list-ref fields 2) (list-ref fields 3))))
 
 (def (continuation-checkpoint-save! path slot cursor-tok target-toks pre-toks
                                     pre-ple remaining-toks prompt-seed)
-  (let* ((fields (list 1 slot cursor-tok target-toks pre-toks pre-ple remaining-toks prompt-seed))
-         (seal (continuation-cut-fnv1a-seal fields))
-         (seq  (fx+ 1 (atomic-fxbox+/fetch! %ck-tmp-seq 1 (memory-order acquire-release))))
-         (tmp (string-append path ".ck." (number->string (##os-getpid)) "." (number->string seq) ".tmp"))
-         (rec (list 'kont-idwr-continuation-cut-v1 fields seal))
-         (ok? #f))
-    (try
-      (call-with-output-file (list path: tmp truncate: #t)
-        (lambda (p) (write rec p) (newline p) (force-output p)))
-      (rename-file tmp path)
-      (set! ok? #t)
-      seal
-      (finally
-        (unless ok?
-          (with-catch (lambda (_) #f)
-            (lambda () (when (file-exists? tmp) (delete-file tmp)))))))))
+  (let ((fields (list 1 slot cursor-tok target-toks pre-toks pre-ple remaining-toks prompt-seed)))
+    (unless (%checkpoint-fields-valid? fields)
+      (error "continuation-checkpoint-save!: invalid continuation cut field domain" fields))
+    (let* ((seal (continuation-cut-fnv1a-seal fields))
+           (rec  (list 'kont-idwr-continuation-cut-v1 fields seal)))
+      (write-atomic-sexp! path "ck" %ck-tmp-seq-box rec)
+      seal)))
 
 (def (continuation-checkpoint-load path)
-  ;; Fail-closed loader: returns parsed alist ONLY if magic, shape, and FNV-1a seal match; else #f.
+  ;; Fail-closed loader: verifies lstat regular-file size cap, record shape,
+  ;; exact non-negative field domain, and FNV-1a seal; rejects tampering with #f.
   (with-catch
     (lambda (_e) #f)
     (lambda ()
-      (let ((rec (call-with-input-file path read)))
+      (let ((rec (read-bounded-regular-sexp path)))
         (if (and (list? rec)
                  (= (length rec) 3)
                  (eq? (car rec) 'kont-idwr-continuation-cut-v1)
-                 (list? (cadr rec))
-                 (= (length (cadr rec)) 8)
-                 (integer? (caddr rec)))
+                 (%checkpoint-fields-valid? (cadr rec))
+                 (valid-exact-u32? (caddr rec)))
           (let* ((fields (cadr rec))
                  (stored-seal (caddr rec))
                  (calc-seal (continuation-cut-fnv1a-seal fields)))

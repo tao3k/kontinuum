@@ -43,4 +43,4 @@
         run-mcts-cow-search
         run-semantic-rollback-verification
         run-nested-prompt-composition))
-  features: (.o))
+  features: '(control-sync-governor))

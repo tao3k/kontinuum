@@ -84,7 +84,8 @@
     export: RuntimeSource
     :profiles (exec.baseline-sim tiering.eta-predictive assurance.contract-verified)
     :test-dir "./t"
-    (continuation)
+    (continuation
+      +control-sync-governor)
     (concurrency
       +actor-coordination)
     (thread-scheduler

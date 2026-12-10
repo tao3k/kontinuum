@@ -24,6 +24,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
     private import KontinuumDelcActiveDramFabric::*;
     private import KontinuumDelcCompilerEpistemicSync::*;
     private import KontinuumDelcCompositionalShadowDram::*;
+    private import KontinuumDelcServingControlSync::*;
 
     calc def Audit {
         attribute epistemicCoreOk : Boolean =
@@ -56,6 +57,8 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             KontinuumDelcCompilerEpistemicSync::Audit();
         attribute compositionalShadowDramOk : Boolean =
             KontinuumDelcCompositionalShadowDram::Audit();
+        attribute servingControlSyncOk : Boolean =
+            KontinuumDelcServingControlSync::Audit();
 
         return passed : Boolean =
             epistemicCoreOk and
@@ -72,6 +75,7 @@ package KontinuumDelcGraphKvEpistemicBackbone {
             reasoningEpistemicSyncOk and
             activeDramFabricOk and
             compilerEpistemicSyncOk and
-            compositionalShadowDramOk;
+            compositionalShadowDramOk and
+            servingControlSyncOk;
     }
 }

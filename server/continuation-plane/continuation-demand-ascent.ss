@@ -15,8 +15,7 @@
 ;;; Typed AOT module: ZERO `Any`/`:t`, ZERO `(thread-sleep!`, ZERO umbrella `csrc/ffi`.
 
 (import :gerbil-ascent/program/api
-        :std/sync/atomic
-        :std/sync/mutex-guard
+        :tao3k/kontinuum/runtime/continuation/control-sync-governor
         :tao3k/kontinuum/runtime/concurrency/continuation-core
         :tao3k/kontinuum/runtime/concurrency/continuation-registry
         :tao3k/kontinuum/server/epistemic-plane/fact-store)
@@ -86,16 +85,11 @@
 
    (limits 2048 16384 65536)))
 
-(def %cont-ascent-mu (make-mutex 'kont-cont-ascent-prog))
-(def %cont-ascent-prog (make-atomic-box #f))
+(def %cont-ascent-cache
+  (create-oracle-session-cache 'kont-cont-ascent-prog %make-cont-demand-datalog-program))
 
-(def (%get-cont-demand-program)
-  (or (atomic-box-ref %cont-ascent-prog (memory-order acquire))
-      (with-owned-mutex-wait %cont-ascent-mu
-        (or (atomic-box-ref %cont-ascent-prog (memory-order acquire))
-            (let ((prog (%make-cont-demand-datalog-program)))
-              (atomic-box-set! %cont-ascent-prog prog (memory-order release))
-              prog)))))
+(def (%open-cont-demand-session!)
+  (oracle-cache-open-session! %cont-ascent-cache relational-open-program-session))
 
 (def (%sort-fixnums (xs : :list)) => :list
   (let lp ((rest xs :- :list) (acc '() :- :list))
@@ -144,8 +138,7 @@
          (cls-rows  (map (lambda (f) (list (intern-fact! f))) closed-facts))
          (edb-cnt   (fx+ (length live-rows) (length read-rows) (length opaq-rows)
                          (length edge-rows) (length ret-rows) (length any-rows) (length cls-rows)))
-         (prog      (%get-cont-demand-program))
-         (sess      (relational-open-program-session prog)))
+         (sess      (%open-cont-demand-session!)))
     (relational-program-transaction!
       sess
       `((cont_live      . ,live-rows)

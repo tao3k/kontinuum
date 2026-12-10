@@ -55,7 +55,7 @@
 (def +pb-default-est-weight-bytes+ 20000000) ;; 20 MB per avoided neural forward pass
 (def +pb-zero-fwht+ (fwht-pack-five-lanes (make-u8vector 32 0)))
 
-;; Native owned-mutex guard alias delegating directly to `:std/sync/mutex-guard`.
+;; Escape-safe owned-mutex acquisition via `:std/sync/mutex-guard`.
 (defrules with-bridge-lock ()
   ((_ mu body ...)
    (with-owned-mutex-wait mu body ...)))
@@ -156,23 +156,23 @@
       (make-atomic-fxbox -1) (make-atomic-fxbox 0) (make-atomic-fxbox 0) '())))
 
 (def %default-pb-bridge-mu (make-mutex 'default-pb-bridge))
-(def %default-pb-bridge #f)
+(def %default-pb-bridge-box (make-atomic-box #f))
 
 (def (default-post-bandwidth-live-bridge)
-  (let ((cur %default-pb-bridge))
+  (let ((cur (atomic-box-ref %default-pb-bridge-box (memory-order acquire))))
     (if (post-bandwidth-live-bridge? cur)
       cur
       (with-bridge-lock %default-pb-bridge-mu
-        (or %default-pb-bridge
+        (or (atomic-box-ref %default-pb-bridge-box (memory-order acquire))
             (let ((nb (post-bandwidth-live-bridge-create)))
-              (set! %default-pb-bridge nb)
+              (atomic-box-set! %default-pb-bridge-box nb (memory-order release))
               nb))))))
 
 (def (reset-default-post-bandwidth-live-bridge!
        (store-dir : :string := ".cache/epistemic-slab"))
   (with-bridge-lock %default-pb-bridge-mu
     (let ((nb (post-bandwidth-live-bridge-create 64 +SILICON-TDP-CAP-MW+ #f store-dir)))
-      (set! %default-pb-bridge nb)
+      (atomic-box-set! %default-pb-bridge-box nb (memory-order release))
       nb)))
 
 ;; Exact-once atomic shutdown fence coupled to `frontier-governance-close!`.
@@ -201,17 +201,22 @@
 
 ;; Thread-safe global & bridge-scoped fact mutation / semantic policy-bump observer registries.
 (def %pb-fact-observers-mu (make-mutex 'pb-fact-observers))
-(def %pb-fact-observers '())
+(def %pb-fact-observers-box (make-atomic-box '()))
 
 (def (post-bandwidth-register-fact-observer! (id : :symbol) (fn : :procedure)) => :void
   (with-bridge-lock %pb-fact-observers-mu
-    (set! %pb-fact-observers
-          (cons (cons id fn) (filter (lambda (p) (not (eq? (car p) id))) %pb-fact-observers))))
+    (let ((cur (atomic-box-ref %pb-fact-observers-box (memory-order acquire))))
+      (atomic-box-set! %pb-fact-observers-box
+                       (cons (cons id fn) (filter (lambda (p) (not (eq? (car p) id))) cur))
+                       (memory-order release))))
   (void))
 
 (def (post-bandwidth-unregister-fact-observer! (id : :symbol)) => :void
   (with-bridge-lock %pb-fact-observers-mu
-    (set! %pb-fact-observers (filter (lambda (p) (not (eq? (car p) id))) %pb-fact-observers)))
+    (let ((cur (atomic-box-ref %pb-fact-observers-box (memory-order acquire))))
+      (atomic-box-set! %pb-fact-observers-box
+                       (filter (lambda (p) (not (eq? (car p) id))) cur)
+                       (memory-order release))))
   (void))
 
 (def (post-bandwidth-register-bridge-observer! (br : post-bandwidth-live-bridge)
@@ -231,7 +236,7 @@
   (void))
 
 (def (%pb-notify-fact-observers! op mask fact-id world-epoch (br #f))
-  (let ((gobs (with-bridge-lock %pb-fact-observers-mu %pb-fact-observers))
+  (let ((gobs (atomic-box-ref %pb-fact-observers-box (memory-order acquire)))
         (bobs (if (post-bandwidth-live-bridge? br)
                 (with-bridge-lock (post-bandwidth-live-bridge-mu br)
                   (post-bandwidth-live-bridge-bridge-observers br))

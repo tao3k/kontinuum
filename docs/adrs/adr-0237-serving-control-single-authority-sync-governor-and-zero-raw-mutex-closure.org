@@ -1,0 +1,97 @@
+#+TITLE: ADR-0237: Single-Authority Serving Control Sync Governor & Zero-Raw-Mutex Closure Across Continuation, Epistemic, Delimited-Control & Scheduler Planes
+#+STATUS: Accepted
+#+DATE: 2026-12-10
+:PROPERTIES:
+:ADR_ID: ADR-0237
+:SYSML_REQ: REQ-DELC-41, REQ-SERVING-CONTROL-SYNC-SINGLE-AUTHORITY
+:FORMAL_PROOFS: dev/proofs/lean/ServingControlSyncSafety.lean, dev/proofs/quint/serving_control_sync_spec.qnt
+:END:
+
+* Context
+
+Following total zero-raw-mutex closure across all seven non-server repository
+trees (`std/ + profiles/ + runtime/ + reasoning/ + compiler/ + models/ +
+kernel/ = 0`), four foundational serving control planes still held 17 raw
+unguarded `mutex-lock!` / `mutex-unlock!` sites across 13 modules alongside
+six concrete concurrency, memory-ordering, integrity, and filesystem hazards:
+
+1. **Unfenced Ascent Datalog Lazy Initialization & Concurrent Session-Open Race**:
+   `server/continuation-plane/continuation-demand-ascent.ss` and
+   `server/delimited-control/ascent-workflow-planner.ss` used plain mutable
+   globals under raw double-checked locking and opened Ascent sessions off-lock,
+   exposing concurrent callers to weak-memory torn reads and concurrent
+   prototype slot-table races.
+2. **Non-Monotonic Epoch Regression, Lost Cone Invalidation Bits & Unfenced Rule Vectors**:
+   `server/epistemic-plane/symbolic-fastweight-store.ss` stored rule vectors in
+   a plain `box` read off-lock on `match-prompt` and `invalidate-cone!`, used
+   non-monotonic `atomic-fxbox-set!` on `dred-epoch-box` (allowing lagging
+   invalidators to regress the epoch backwards), and used non-atomic
+   load-ior-store on `inv-cone-box` (losing concurrent cone invalidation bits).
+3. **Mutex-Contended Hot DFA Cache Lookups & Non-Unwind-Safe Ownership**:
+   `server/epistemic-plane/dfa-tools.ss` acquired a raw mutex on every hot
+   schema lookup instead of reading an immutable wait-free copy-on-write
+   snapshot with exact duplicate and overflow native handle cleanup.
+4. **Negative-Integer Checkpoint Seal Aliasing, Unbounded Symlink Reads & Torn KDT Snapshots**:
+   `server/delimited-control/checkpoint.ss` clamped negative field integers to
+   zero inside FNV-1a hashing without validating field domains on save or load
+   (allowing tampered negative fields to share the exact seal of zero), read
+   unbounded files while following symlinks, and `pareto-kdt-governor.ss`
+   captured unsynchronized snapshots across `segments` and `gen-word-box` while
+   also loading unbounded files without `lstat` regular-file verification.
+5. **Unlocked Request Mode-State Table Mutations & Unfenced Timing Accumulation**:
+   `server/scheduler-plane/mode-selector.ss` mutated `*req-mode-tbl*` unlocked
+   in `get-req-mode-state!` while `cleanup-req-mode-state!` and
+   `reset-mode-selector-stats!` mutated/replaced it under `*mode-mu*`.
+6. **Raw Control Locks, Mutex-Backed Temp Counters & Unfenced Singleton/Observer Reads**:
+   `multi-choice.ss`, `epistemic-execution-backbone.ss`, `dag-auto-merge.ss`,
+   `http-sse.ss`, `serve-types.ss`, and the scheduler live bridge state module
+   relied on raw `mutex-lock!` / `mutex-unlock!`, mutex-guarded sequence
+   counters, or unfenced singleton/observer reads.
+
+* Decision
+
+1. **Single-Authority Serving Control Sync Governor & Yuanxu Feature**:
+   Establish `runtime/continuation/control-sync-governor.ss` mounted under
+   Yuanxu Feature `(continuation +control-sync-governor)`
+   (`ControlSyncGovernorCoordinator.`, `ContinuationControlSyncContract`) on
+   native Gerbil Actor and `:std/sync` (`atomic`, `mutex-guard`), preserving
+   strict `RUNTIME_IMPORTS_SERVER = 0`, ZERO C/FFI, and ZERO `Any`:
+   - Lock-free CAS helpers: `atomic-fxbox-max!`, `atomic-fxbox-ior!`,
+     `atomic-fxbox-next-seq!`.
+   - Acquire/release lazy-once oracle cache with owned-mutex serialized session
+     opening and parallel off-lock execution: `create-oracle-session-cache`,
+     `oracle-cache-get-program`, `oracle-cache-open-session!`.
+   - Wait-free acquire/release copy-on-write bounded cache snapshots with exact
+     duplicate destruction and overflow ownership transfer:
+     `create-cow-bounded-cache`, `cow-cache-ref`, `cow-cache-get-or-insert!`.
+   - Fail-closed `lstat` no-follow regular-file bounded S-expression reader
+     (`read-bounded-regular-sexp`, `<= 65536` bytes) and wait-free atomic
+     temp+rename writer (`write-atomic-sexp!`).
+2. **Modular SysML v2 Backbone Package (`REQ-DELC-41`)**:
+   Author `dev/sysml/compiler/structural-context/delc-backbone/serving-control-sync.sysml`
+   (`KontinuumDelcServingControlSync`, `p41SingleAuthorityServingControlSync`,
+   `n84..n86`) imported into `delc-graph-kv-epistemic-backbone.sysml`, plus
+   positive `REQ-SERVING-CONTROL-SYNC-SINGLE-AUTHORITY` in `project.sysml` and
+   `dev/sysml/system-requirements.sysml`.
+3. **Complete Zero-Raw-Mutex Convergence Across All Four Serving Control Planes**:
+   Converge all 13 remaining raw-mutex modules across
+   `server/continuation-plane/` (`1 -> 0`), `server/epistemic-plane/` (`5 -> 0`),
+   `server/delimited-control/` (`5 -> 0`), and `server/scheduler-plane/`
+   (`6 -> 0`) directly onto `control-sync-governor.ss` and `:std/sync`,
+   bringing 8 of 11 serving planes (and 100% of all non-server planes) to
+   strictly ZERO raw mutexes.
+
+* Formal & Empirical Verification
+
+- **SysML v2**: `KontinuumDelcGraphKvEpistemicBackbone::Audit() = true` and
+  `KontinuumDelcServingControlSync::Audit() = true` under strict validation.
+- **Lean 4**: `dev/proofs/lean/ServingControlSyncSafety.lean` (78/78
+  standalone zero-import theorems under `lean -DwarningAsError=true`, `<= 800`
+  LOC, zero `sorry`/`axiom`/`admit`/`private`, zero digits in public names).
+- **Quint**: `dev/proofs/quint/serving_control_sync_spec.qnt` (3/3 deterministic
+  trace tests + 100,000 × 60 Rust `--invariant=invAll`, 0 violations).
+- **PBT, O-const, Microbenchmark, Stress & Live Metal E2E**:
+  `t/yanxu/Runtime/continuation/serving-control-sync-single-authority-convergence-pbt-test.ss`
+  (5× consecutive uncached multi-actor stress runs), parallel isolated CAS
+  regression across affected serving suites, and triple real Apple Silicon
+  Metal (`OpenJEV-4B Q4_0`) live E2E verification.

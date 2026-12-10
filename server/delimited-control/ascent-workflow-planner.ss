@@ -24,8 +24,7 @@
 ;;;      - Computes exact stratified `unmet_dep` and `ready_task` frontiers.
 
 (import :gerbil-ascent/program/api
-        :std/sync/atomic
-        :std/sync/mutex-guard
+        :tao3k/kontinuum/runtime/continuation/control-sync-governor
         :tao3k/kontinuum/server/http-plane/route-contract)
 
 (export ascent-verify-workflow-schedule
@@ -142,26 +141,16 @@
 
     (limits 4096 32768 131072)))
 
-(def %wf-sched-mu (make-mutex 'kont-ascent-wf-sched))
-(def %wf-sched-prog (make-atomic-box #f))
-(def %wf-front-mu (make-mutex 'kont-ascent-wf-front))
-(def %wf-front-prog (make-atomic-box #f))
+(def %wf-sched-cache
+  (create-oracle-session-cache 'kont-ascent-wf-sched %make-workflow-schedule-program))
+(def %wf-front-cache
+  (create-oracle-session-cache 'kont-ascent-wf-front %make-workflow-frontier-program))
 
-(def (%get-workflow-schedule-program)
-  (or (atomic-box-ref %wf-sched-prog (memory-order acquire))
-      (with-owned-mutex-wait %wf-sched-mu
-        (or (atomic-box-ref %wf-sched-prog (memory-order acquire))
-            (let ((prog (%make-workflow-schedule-program)))
-              (atomic-box-set! %wf-sched-prog prog (memory-order release))
-              prog)))))
+(def (%open-workflow-schedule-session!)
+  (oracle-cache-open-session! %wf-sched-cache relational-open-program-session))
 
-(def (%get-workflow-frontier-program)
-  (or (atomic-box-ref %wf-front-prog (memory-order acquire))
-      (with-owned-mutex-wait %wf-front-mu
-        (or (atomic-box-ref %wf-front-prog (memory-order acquire))
-            (let ((prog (%make-workflow-frontier-program)))
-              (atomic-box-set! %wf-front-prog prog (memory-order release))
-              prog)))))
+(def (%open-workflow-frontier-session!)
+  (oracle-cache-open-session! %wf-front-cache relational-open-program-session))
 
 (def (%valid-task-id? x) => :boolean
   (if (or (and (string? x) (fx> (string-length x) 0))
@@ -294,8 +283,7 @@
                         (list (car d) (cdr d)))
                       dels))
                (kt-rows   (map list (hash-keys known-t)))
-               (prog      (%get-workflow-schedule-program))
-               (sess      (relational-open-program-session prog)))
+               (sess      (%open-workflow-schedule-session!)))
           (relational-program-transaction!
             sess
             `((task_node        . ,task-rows)
@@ -381,8 +369,7 @@
                    (reverse acc)
                    (let ((u (hash-get id->num (car fs))))
                      (if u (lp (cdr fs) (cons (list u) acc)) (lp (cdr fs) acc))))))
-             (prog (%get-workflow-frontier-program))
-             (sess (relational-open-program-session prog)))
+             (sess (%open-workflow-frontier-session!)))
         (relational-program-transaction!
           sess
           `((task_node      . ,(reverse t-rows))

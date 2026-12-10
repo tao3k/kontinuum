@@ -12,6 +12,7 @@
 (import :std/interface
         :std/sync/atomic
         :std/sync/mutex-guard
+        :tao3k/kontinuum/runtime/continuation/control-sync-governor
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/algorithms/self-evolving-verifier
         :tao3k/kontinuum/std/algorithms/margin-certified-depth-exit
@@ -268,7 +269,7 @@
 (defstruct live-symbolic-fastweight-store
   ((sev              : sev-store)
    (mcde             : mcde-store)
-   (rules-box        : :t)     ;; atomic-box of immutable vector of symbolic-fast-weight-rule (wait-free acquire/release!)
+   (rules-box        : :t)     ;; atomic-box of immutable vector of symbolic-fast-weight-rule (acquire/release wait-free read)
    (dred-epoch-box   : :t)     ;; atomic-fxbox
    (inv-cone-box     : :t)     ;; atomic-fxbox
    (next-state-box   : :t)     ;; atomic-fxbox for SEV state allocation
@@ -376,29 +377,22 @@
   (invalidate-cone!
     (lambda (self new-ep-in cone-in)
       (using (st self :- live-symbolic-fastweight-store)
-        (let ((new-epoch (:- new-ep-in :fixnum))
-              (cone-mask (:- cone-in :fixnum)))
-          (atomic-fxbox-set! st.dred-epoch-box new-epoch (memory-order release))
-          ;; Atomic CAS-OR loop: guarantees zero lost invalidation bits under concurrent Actors.
-          (let cas-lp ()
-            (let* ((prev (atomic-fxbox-ref st.inv-cone-box (memory-order acquire)))
-                   (next (fxior prev cone-mask)))
-              (unless (fx= (atomic-fxbox-compare-and-swap!
-                             st.inv-cone-box prev next (memory-order acquire-release))
-                           prev)
-                (cas-lp))))
-          (let* ((vec (:- (atomic-box-ref st.rules-box (memory-order acquire)) :vector))
-                 (n   (vector-length vec)))
-            (:- (let lp ((i 0) (inv 0))
-                  (if (fx>= i n)
-                    inv
-                    (let ((r (:- (vector-ref vec i) symbolic-fast-weight-rule)))
-                      (lp (fx+ i 1)
-                          (if (or (not (fx= (symbolic-fast-weight-rule-dred-epoch r) new-epoch))
-                                  (not (fx= (fxand (symbolic-fast-weight-rule-cone-mask r) cone-mask) 0)))
-                            (fx+ inv 1)
-                            inv)))))
-                :fixnum))))))
+        (let* ((new-epoch (:- new-ep-in :fixnum))
+               (cone-mask (:- cone-in :fixnum))
+               (eff-epoch (atomic-fxbox-max! st.dred-epoch-box new-epoch))
+               (_eff-cone (atomic-fxbox-ior! st.inv-cone-box cone-mask))
+               (vec (:- (atomic-box-ref st.rules-box (memory-order acquire)) :vector))
+               (n   (vector-length vec)))
+          (:- (let lp ((i 0) (inv 0))
+                (if (fx>= i n)
+                  inv
+                  (let ((r (:- (vector-ref vec i) symbolic-fast-weight-rule)))
+                    (lp (fx+ i 1)
+                        (if (or (not (fx= (symbolic-fast-weight-rule-dred-epoch r) eff-epoch))
+                                (not (fx= (fxand (symbolic-fast-weight-rule-cone-mask r) cone-mask) 0)))
+                          (fx+ inv 1)
+                          inv)))))
+              :fixnum)))))
   (rule-count
     (lambda (self)
       (using (st self :- live-symbolic-fastweight-store)
