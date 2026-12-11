@@ -34,5 +34,8 @@
         MacOSAppleSiliconPtq1RooflineKernelProfile.
         MacOSAppleSiliconPtq1FastKernelProfile.
         CudaSm89KernelProfile.
-        CudaSm90KernelProfile.))
+        CudaSm90KernelProfile.
+        UniversalMachine.
+        AppleSiliconProMachine.
+        CudaTensorMachine.))
   features: (.o))

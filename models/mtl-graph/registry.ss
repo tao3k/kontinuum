@@ -7,12 +7,16 @@
 ;;; `models/gemma`) and exposes runtime JSON profile extension via
 ;;; `register-model-json-file!` and `json-proto`.
 
-(import :tao3k/kontinuum/models/mtl-graph/dsl
+(import (only-in :clan/poo/object .call)
+        :tao3k/kontinuum/models/mtl-graph/dsl
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/models/mtl-graph/contract
         :tao3k/kontinuum/models/mtl-graph/compiler
         :tao3k/kontinuum/models/qwen/module
-        :tao3k/kontinuum/models/gemma/module)
+        :tao3k/kontinuum/models/gemma/module
+        (only-in :tao3k/kontinuum/profiles/platforms/objects
+                 active-machine-profile
+                 with-machine-profile))
 
 (export
   json-proto
@@ -24,6 +28,7 @@
   QwenBase.
   Qwen2Profile.
   Qwen3Profile.
+  Qwen35Profile.
   Qwen4Profile.
   GemmaBase.
   Gemma4Profile.
@@ -32,6 +37,7 @@
   register-model-json-file!
   registered-model-arches
   open-model-session
+  open-model-session-for-platform
   model-session-close!
   model-session-reset!
   model-session-vocab-size
@@ -47,3 +53,20 @@
   model-session-decode-token->utf8!
   model-session-begin-chat!
   model-session-next-piece!)
+
+;; Open a model session governed end-to-end by a dual-contract `MachineProfile`
+;; (`mach.models` supplies the `ModelGraphContract` prototype;
+;; `mach.ops` + `mach.hardware` drive runtime tile dispatch).
+(def (open-model-session-for-platform gguf-path
+                                      (max-seq-len 2048)
+                                      (tok-gguf-path #f)
+                                      (machine-profile #f))
+  (let ((mach (or machine-profile (active-machine-profile))))
+    (.call mach .validate)
+    (with-machine-profile mach
+      (lambda ()
+        (open-model-session
+          gguf-path max-seq-len tok-gguf-path
+          (lambda (arch)
+            (let ((mproto (.call mach .resolve-model arch)))
+              (and mproto (compile-model-proto->builder mproto)))))))))

@@ -297,11 +297,12 @@
               (subu8vector-move! raw-tmp 0 n out-u8 0)
               n)))))))
 
-(def (open-model-session gguf-path (max-seq-len 2048) (tok-gguf-path #f))
+(def (open-model-session gguf-path (max-seq-len 2048) (tok-gguf-path #f) (resolve-builder #f))
   (let ((store (gguf-mmap-store-open gguf-path)))
     (unless store (error "open-model-session: gguf-mmap-store-open failed" gguf-path))
     (let* ((arch    (mg-meta-str store "general.architecture" ""))
-           (builder (hash-get +model-arch-registry+ arch)))
+           (builder (or (and resolve-builder (resolve-builder arch))
+                        (hash-get +model-arch-registry+ arch))))
       (unless builder
         (gguf-mmap-store-close! store)
         (error "open-model-session: unregistered GGUF general.architecture" arch (registered-model-arches)))

@@ -2,132 +2,159 @@
 #
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-#+TITLE: POO Tile Operator Prototype Lattice, Hygienic defrules Tile-IR DSL & Safe LLM Op Synthesis Architecture
-#+SUBTITLE: REQ-TILEOP-1..7 — Single-Source CPU/GPU Operator Algebra, Composable Record Contracts & Zero-Legacy Decode Closure
+#+TITLE: Object-Layer Guide: Four-Layer POO Tile Operators, Dual-Contract Machine Profiles & User Extension Protocol
+#+SUBTITLE: REQ-TILEOP-1..8 — Per-File Responsibilities, Native POO Composition, DynamicConfig & AI Self-Adaptation
 #+AUTHOR: Kontinuum Core Architecture
 #+DATE: 2026-12-11
 #+STARTUP: overview
 
-* 1. Architectural Principle: One Prototype, Two Planes, Zero Drift
+For architectural rationale and rejected alternatives, see
+[[file:../adrs/adr-0245-poo-tile-operator-prototype-dsl-and-single-source-schedule.org][ADR-0245]].
+This document specifies the *user- and developer-facing object layer*: exact file
+responsibilities, contract schemas, and how to extend machines, models, and
+operators using native =:clan/poo/object= composition.
 
-Every GPU operator in Kontinuum is a first-class =:clan/poo/object= prototype composed
-via native C3-MRO =.mix= / =.cc= inheritance and validated against open-subtyping
-=:clan/poo/type= =Record= contracts (ZERO =Any=, ZERO CLOS-MOP on execution paths,
-ZERO redundant prototype wrapper macros):
+* 1. Four-Layer Object Architecture
 
 #+begin_example
-  Native POO Mixins (.mix left-to-right MRO):
-    [PrecisionMixin.] x [QuantizerMixin.] x [ScheduleProfileMixin.] x [EpilogueMixin.] x [TileOpBase.]
-                                            |
-                +---------------------------+---------------------------+
-                |                                                       |
-     (.call op .to-descriptor)                               (.call op .emit-ast L)
-                |                                                       |
-                v                                                       v
-    tile-dispatch-solver.ss                                 TileLoweringBase. (5 Backends)
-    (Roofline / SRAM / Occupancy)                     Metal | CUDA | ROCm | Ascend | Vulkan
+  Layer 0 [Kernel Body IR]     kernel/tile-pipeline/tile-op-dsl.ss
+                               Hygienic `defrules` for single-kernel GPU bodies ONLY.
+
+  Layer 1 [Composable Ops]     kernel/tile-pipeline/tile-op-{mixins,prototypes,spec-frontend}.ss
+                               Native POO `.mix` over Precision x Quantizer x Schedule x Epilogue.
+                               Strong Contract: `TileOpContract`.
+
+  Layer 2 [Model Topologies]   models/mtl-graph/contract.ss + models/{qwen,gemma}/profiles.ss
+                               Pure declarative model prototypes (zero compiler/runtime imports).
+                               Strong Contract: `ModelGraphContract`.
+
+  Layer 3 [Machine Profiles]   profiles/platforms/
+                               Binds Hardware x Models x Operators under `MachineProfileContract`.
+                               Runtime entrypoints: `load-machine-profile`, `active-machine-profile`,
+                               `open-model-session-for-platform`.
 #+end_example
 
-Hot-path token execution (=runtime/decode/graph-dispatch-encoder.ss=) NEVER invokes
-POO slot lookups per token: prototypes lower once at compile/plan/specialization time
-into immutable PSO handles and flat 256-byte POD command tapes (=0.23 ms/tok= host tax).
+* 2. Strict File Ownership Matrix (=profiles/platforms/=)
 
-* 2. Formal Requirements (=REQ-TILEOP-1..7=)
+Every file inside =profiles/platforms/= owns *exactly one responsibility*:
 
-| Requirement | Specification | Enforcement / Verification |
-|-------------+---------------+----------------------------|
-| =REQ-TILEOP-1= | Hygienic =defrules= + single table-driven =tile-ir= macro DSL with compile-time arity & raw vendor-token rejection | =kernel/tile-pipeline/tile-op-dsl.ss= + compile-time =raise-syntax-error= |
-| =REQ-TILEOP-2= | Native POO =.def= / =.mix= / =.cc= orthogonal composition across Quantizer, Epilogue, ScheduleProfile, and Precision mixins | =kernel/tile-pipeline/tile-op-mixins.ss= + =tile-op-prototypes.ss= |
-| =REQ-TILEOP-3= | Algebraic =Record= contracts (=TransformChainContract=, =TileQuantizerContract=, =TileEpilogueContract=, =TileScheduleContract=, =TileOpContract=, =TileOpLimitsContract=, =TileOpResultContract=) with ZERO =Any= | =element?= / =validate= across entire active catalog, =Std.Ops=, & synthesized ops |
-| =REQ-TILEOP-4= | Single-Source-of-Truth unification: =paired-k-verify-tiles.ss= and =tile-dispatch-solver.ss= consume the exact same live POO operator catalogs | Zero duplicated static descriptor builders; 38 kernels validated via =c-tree-validate!= across all 5 GPU backends |
-| =REQ-TILEOP-5= | Safe 4-Gate External / LLM Fused-Op Synthesis Frontend (=dsl/tile-op-spec-v1=, =:std/encoding/json=, zero =eval=, Layer-1 =Std.Ops= algebraic epilogue validation, SRAM/MMA spill gates, SpinLock FNV-1a CAS, R1 JSON Schema) | =kernel/tile-pipeline/tile-op-spec-frontend.ss= + positive & adversarial negative PBTs |
-| =REQ-TILEOP-6= | Zero-Legacy Decode & Multi-Turn Closure: =stride=68= Narrow-M Verify MMA, full =16384=-slot MoE pair routing, GPU Closed-Set =R1= Shortlist + =$EOF=-only accept termination, 1-CB Wave Commit, root-anchor-preserving Cartridge Restore, and Exact Token-Tape Framing | =runtime/decode/{device-program,cross-turn-cartridge,epistemic-chat-session}.ss= + sequential M2 Pro silicon proof (=OpenJEV-4B= & =Gemma-4-26B-A4B=) |
-| =REQ-TILEOP-7= | Layer-1 =Std.Ops= <-> Layer-2 GPU Unified Operator Algebra: 100% hygienic =defrules= unboxed CPU kernel fusion (=std/ops/fusion-syntax.ss=), zero hand loops, zero =define-poo-engine= wrappers, and shared =TransformChainMixin.= 0-ULP FP64 CPU reference oracle inherited by all 5 GPU backends | =std/ops/{fusion-syntax,transform-algebra,tensor-ops,types}.ss= + cross-plane CPU<->GPU parity PBT |
+| File / Directory | Sole Responsibility | Must NOT Contain |
+|------------------+---------------------+------------------|
+| =specs/*-machine.json= | Declarative L1 =json-proto= machine parameters (platform ID, extension IDs, solver calibration factors, model defaults); zero digits in filenames | Scheme code or procedural rules |
+| =types.ss= | Algebraic =:clan/poo/type= & =json-proto= contracts (=MachineProfileSpecContract=, =PlatformModelsContract=, =PlatformOpsContract=, =MachineProfileContract=, sealed =PlatformKernelProfilesScopeType=) | Functions, registries, or concrete machine instances |
+| =funcs.ss= | Pure operational logic: dual-contract & SRAM/MMA validation, DynamicConfig overlay application, 4-Gate AI op synthesis, SpinLock registry, 3-tier =load-machine-profile= / =active-machine-profile= | Concrete machine definitions or hardcoded per-host constants |
+| =universal.ss= | Tier-3 universal base POO prototypes (=UniversalModels.=, =UniversalOps.=, =UniversalMachine.=) loaded from =./specs/universal-machine.json=; methods delegate to =funcs.ss= | Parsing, adaptation logic, or host-specific tuning |
+| =apple-silicon-pro.ss=, =cuda-tensor.ss= (and any new host file) | Minimal (~35–50L) pure native POO machine extension loaded from =./specs/<host>-machine.json=, composing multiple extension prototypes via =@ [Ext1. Ext2. ... UniversalMachine.]= and ===>= | Operational functions, registries, or inline magic numbers |
+| =objects.ss= | Aggregates all platform prototypes and registers maintained machines via =register-machine-profile!= | Validation or parsing implementations |
+| =interface.ss= | Pure Yuanxu module publication (=Profiles.platforms=) validated by =PlatformKernelProfilesScopeType= | Implementation code |
 
-* 3. External / LLM Custom Fused Operator Specification (=dsl/tile-op-spec-v1=)
+* 3. Strong Contracts Enforced at Load Time
 
-External tooling, Dynamic Config, or an LLM constrained by =+tile-op-spec-json-schema+=
-(via =compile-json-schema-r1-grammar!=) authors declarative JSON specs without ever
-evaluating arbitrary code:
+1. *=MachineProfileSpecContract=* (=types.ss=): Validates every =specs/*-machine.json=
+   at compile time via =json-proto=.
+2. *=PlatformModelsContract=* (=types.ss=): Requires every =(arch . model-proto)=
+   entry in =models.catalog= to satisfy =ModelGraphContract=.
+3. *=PlatformOpsContract=* (=types.ss=): Requires every operator in =ops.ops= to
+   satisfy =TileOpContract= and finite calibration factors.
+4. *=MachineProfileContract=* (=types.ss=): Unites =hardware: [AcceleratorProfileContract]=,
+   =models: [PlatformModelsContract]=, and =ops: [PlatformOpsContract]=.
+   =validate-machine-profile!= additionally enforces physical safety for every
+   operator: =op.sram-bytes <= hardware.core-sram-bytes= and
+   =op.live-mmas <= hardware.max-live-mma-tiles=.
 
-#+begin_src json
-{
-  "schema": "dsl/tile-op-spec-v1",
-  "base_op": "paired-k-verify",
-  "quant": "q4_0",
-  "epilogue": "linear-store",
-  "profile": "narrow-verify-16-pad8",
-  "accum_prec": "fp16-high-throughput",
-  "fused_transforms": [
-    {"op": "scale", "alpha": 0.5},
-    {"op": "relu2"}
-  ],
-  "overrides": {
-    "bank_pad": 8,
-    "custom_tag": "fused_srelu2"
-  }
-}
+* 4. User & Developer Extension Protocols (Pure Native POO)
+
+** 4.1 Adding a Maintained Machine Profile (C3-MRO Precedence List + ===>=)
+
+1. Add L1 tuning data in =profiles/platforms/specs/<host>-machine.json=.
+2. Add a pure POO extension module =profiles/platforms/<host>.ss= composing any
+   number of orthogonal extension prototypes in the native precedence list
+   =@ [ModelsExt. OpsExtA. OpsExtB. UniversalMachine.]=:
+
+#+begin_src scheme
+(def MyHostSpec
+  (json-proto MachineProfileSpecContract "./specs/my-host-machine.json"))
+
+(.def (MyHostModelsExt. self [])
+  models: => (lambda (base-models)
+               (.mix (.o extension-id: (.@ MyHostSpec models-ext-id)
+                         gemma4: => (lambda (m)
+                                      (.mix (.o default-softcap: (.@ MyHostSpec gemma-default-softcap)) m)))
+                     base-models)))
+
+(.def (MyHostOpsExt. self [])
+  ops: => (lambda (base-ops)
+            (.mix (.o extension-id:            (.@ MyHostSpec ops-ext-id)
+                      coalesced-narrow-factor: (.@ MyHostSpec coalesced-narrow-factor)
+                      ops: => (lambda (xs) (append +my-host-op-catalog+ xs)))
+                  base-ops)))
+
+(.def (MyHostMachine. @ [MyHostModelsExt. MyHostOpsExt. UniversalMachine.])
+  platform-id:     (.@ MyHostSpec platform-id)
+  adaptation-tier: (.@ MyHostSpec adaptation-tier)
+  hardware:        MyHostHardwareProfile.)
 #+end_src
 
-Every spec passes four static microsecond gates before admission:
-1. *Gate 1 (Closed Alphabet & Identifier Hygiene)*: Validates schema version, base op,
-   quantizer compatibility, epilogue, schedule profile, finite numeric bounds, and
-   alphanumeric-only =custom_tag= (zero C/MSL injection).
-2. *Gate 2 (Algebraic SRAM Ceiling)*: Rejects any override whose derived
-   =(.@ op sram-bytes)= exceeds =(.@ limits max-sram-bytes)=.
-3. *Gate 3 (Register-File Zero-Spill Guard)*: Rejects any override whose derived
-   =(.@ op live-mmas)= exceeds =(.@ limits max-live-mmas)=.
-4. *Gate 4 (=TileOpContract= + 5-Backend Lowering & CAS)*: Verifies =Record= contract
-   conformance and lowers cleanly across Metal, CUDA, ROCm, Ascend CANN, and Vulkan
-   Compute before inserting into the FNV-1a content-addressed CAS table.
+3. Export and register =MyHostMachine.= in =profiles/platforms/objects.ss=,
+   =types.ss= (=PlatformKernelProfilesScopeType=), and =interface.ss=.
 
-* 4. Module Layout (Pure Gerbil Scheme, <= 800L/file, Zero C/FFI, Zero Raw Mutex)
+** 4.2 Composing Custom GPU Operators (Layer 1 Native =.mix=)
 
-- =std/ops/fusion-syntax.ss=: Pure hygienic =defrules= unboxed =f32vector= fusion combinators
-  and compile-time FP64 =f64-transform-pipe= (=241L=).
-- =std/ops/transform-algebra.ss=: Layer-1 Single Source of Truth closed-alphabet algebraic
-  transform vocabulary, canonical parser, FLOP accounting, 0-ULP FP64 CPU reference oracle,
-  and =TransformChainMixin.= shared by CPU and all 5 GPU backends (=203L=).
-- =std/ops/tensor-ops.ss=: Zero hand loops, zero =define-poo-engine= wrapper macros; native POO
-  =TensorOps.=, =TensorOpProto.=, =FusedTransformOp.=, and =fused-matvec-f32!= (=382L=).
-- =kernel/tile-pipeline/tile-op-dsl.ss=: Hygienic =defrules= kernel forms & single
-  table-driven =tile-ir= macro compiler with native =scope= / =for-unroll= / =splice= (=218L=).
-- =kernel/tile-pipeline/tile-op-mixins.ss=: Composable =Record= contracts (composing
-  =TransformChainContract=), precision, quantizer, epilogue (inheriting =TransformChainMixin.=,
-  supporting =BM in {8, 16, 32}=), and pure hardware-agnostic algebraic schedule mixins
-  including =NarrowVerify32Pad4Schedule.= (=494L=; device/host mapping stays strictly in
-  =profiles/= and =runtime/decode/platforms/=).
-- =kernel/tile-pipeline/tile-op-prototypes.ss=: =TileOpBase.=, =PairedKVerifyMatrixOp.=
-  (=BM in {8, 16, 32}=), =PairedKMegaMatrixOp.=, =ZeroShiftHoistedGemvOp.=,
-  =RecurrentGdnTileOp.=, =AttentionSuperTileOp.=, and canonical Single-Source catalogs (=429L=).
-- =kernel/tile-pipeline/tile-op-spec-frontend.ss=: 4-Gate safe =dsl/tile-op-spec-v1=
-  JSON/S-expr synthesis frontend delegating transform validation to =Std.Ops= (=340L=).
-- =kernel/tile-pipeline/graph-ast/paired-k-verify-tiles.ss=: 27-line POO catalog facade.
-- =kernel/tile-pipeline/graph-ast/bitplane-self-draft-tiles.ss=: Native POO + =tile-op-dsl.ss=
-  =Q2_LM64= self-draft packer & GEMV/GLU catalog (=215L=, 3 ops).
-- =kernel/tile-pipeline/graph-ast/zero-shift-hoisted-tiles.ss=: Native POO + =tile-op-dsl.ss=
-  Zero-Shift FP32 / magic-bias =M=4= GEMV, =+cbn-verify-op-catalog+= (=coalesced-narrow-mma=
-  1-block/thread magic-bias 0-ULP FP32 MMA), Hoisted =Q4_K= MoE Down & Narrow FP32 catalog
-  (=720L=, 15 ops).
-- =kernel/tile-schedule/tile-dispatch-solver.ss=: Consumes =tile-op-catalog-descriptors=
-  directly from POO operator prototypes (=+paired-k-verify-op-catalog+=, =+cbn-verify-op-catalog+=,
-  =+paired-k-mega-op-catalog+=, =+zshift-hoisted-op-catalog+=) with physical =coalesced-narrow-mma=
-  coalescing (=0.88=) and FP32 MMA epilogue traffic (=1.03=) accounting.
-- =kernel/tile-pipeline/{portable-tile-lowering,graph-ast/paired-k-dequant-helpers}.ss=:
-  5-backend portable =.u32-as-f16x2= lowering and IEEE-754 FP16 magic-bias (=0x64006400=)
-  zero-convert =Q4_0= dequantization across Metal, CUDA, ROCm, Ascend, and Vulkan.
-- =runtime/decode/features/jacobi-lookahead/{engine,device-driver,suffix-tree-drafter,tree-grammar-driver}.ss=:
-  16K prefix-trie multi-branch drafter with same-depth tie fork budgeting, turn-boundary
-  lookback clamping (=turn-emitted <= 2=), two-tier empirical consensus (=>= 85%= over =>= 4=
-  occs vs =B=2=-capped weak consensus), strict =max-j=0= zero-leak ROI gating, =direct-b1= /
-  low-acceptance =accept-streak= reset, =B=16= locked linear GDN chains (`Tree-WY <= 8`), MoE
-  exponential width ramp (`2 -> 8 -> 16`), and multi-segment CPU =R1= forced-span coalescing.
-- =runtime/decode/{exact-lmhead-pruner,device-wave-actuator,moe-certified-sparse-driver}.ss=:
-  Single-CB fused =ExactBitplaneLmHeadPruner.= (=exact-lmhead-pruner-submit-fused!=) eliminating
-  inter-CB sync bubbles on =Q6_K= =B=1= and certified sparse MoE steps.
-- =runtime/decode/features/structural-grammar/engine.ss=: Prefix-aware =R1= closed-set oracle
-  and =$EOF=-only LR(1) single-object accept detection.
-- =runtime/decode/{cross-turn-cartridge,epistemic-chat-session,oopp-wave-planner}.ss=:
-  Root-anchor-preserving checkpoint bank, Exact Token-Tape framing, CPU PSO pre-warming,
-  incremental delta seeding, and 512-token lossless OOPP code/question tail spine.
-- =t/yanxu/Runtime/decode/nextgen-verify-r1-cartridge-pbt-test.ss=: Uncached PBT suite.
+Compose precision, quantizer, schedule, epilogue, and base operator natively
+(left overrides right; =sram-bytes=, =live-mmas=, =content-key=, =pso-name=,
+=.to-descriptor=, and 5-backend =.emit-ast= update automatically):
+
+#+begin_src scheme
+(def MyCustomVerifyOp.
+  (.mix Fp16HighThroughput.
+        QuantQ4_0.
+        NarrowVerify32Pad4Schedule.
+        LinearStoreEpilogue.
+        PairedKVerifyMatrixOp.))
+#+end_src
+
+** 4.3 Unmaintained Machines: 3-Tier Loading, DynamicConfig & AI Adaptation
+
+Call =load-machine-profile= (throwing) or =try-load-machine-profile= (non-throwing
+=(values ok? machine-or-reason)= for self-healing retry loops):
+
+- *Tier 1 (='profile-verified=)*: Known platform ID hits the registry
+  (e.g. =(load-machine-profile 'macos-apple-pro)=).
+- *Tier 2 (='dynamic-ai-adapted=)*: Unknown host with user =DynamicConfig= JSON/alist
+  overlay (=hardware=, =models=, =ops= sections) and/or AI-synthesized
+  =dsl/tile-op-spec-v1= operator specs. Every AI spec is statically checked against
+  the host's own =(tile-op-limits-from-hardware hw)= across 4 gates (closed alphabet,
+  SRAM ceiling, live-MMA zero-spill ceiling, =TileOpContract= + 5-backend lowering +
+  FNV-1a CAS):
+
+#+begin_src scheme
+(load-machine-profile 'unmaintained-host
+  dynamic-overlay: "{\"hardware\":{\"bandwidth-gbps\":420,\"core-sram-bytes\":65536,\"max-live-mma-tiles\":16},\"models\":{\"edge-moe\":{\"arch\":\"edge-moe\",\"family\":\"qwen\",\"ffn-mode\":\"moe-shexp-swiglu\"}},\"ops\":{\"coalesced-narrow-factor\":0.91}}"
+  ai-op-specs: (list "{\"schema\":\"dsl/tile-op-spec-v1\",\"base_op\":\"paired-k-verify\",\"quant\":\"q4_0\",\"epilogue\":\"linear-store\",\"profile\":\"narrow-verify-32-pad4\",\"accum_prec\":\"fp16-high-throughput\",\"overrides\":{\"custom_tag\":\"ai_fused\"}}"))
+#+end_src
+
+- *Tier 3 (='universal-fallback=)*: Unknown host with no overlay automatically runs
+  =UniversalMachine.=, filtering portable 5-backend operators to those admissible
+  under =hardware.core-sram-bytes= and =hardware.max-live-mma-tiles= and solving via
+  the first-principles Roofline/SRAM/Occupancy optimizer.
+
+** 4.4 Runtime Session Binding
+
+- Tile dispatch (=runtime/decode/graph-dispatch-spec.ss=) reads
+  =(active-machine-profile)= automatically (scoping overrides via
+  =(with-machine-profile mach thunk)=).
+- Model sessions bind both model resolution and tile dispatch through one call:
+  =(open-model-session-for-platform gguf-path max-seq-len tok-path mach)=.
+
+* 5. Verification Coverage (=REQ-TILEOP-1..8=)
+
+- =t/yanxu/Runtime/decode/nextgen-verify-r1-cartridge-pbt-test.ss=: 5-backend
+  lowering, =Record= contracts, 4-gate AI op synthesis & CAS, CPU<->GPU =Std.Ops=
+  transform parity, =R1= closed-set masking, and Test Case 9 covering 3-tier
+  =Profiles.platforms= loading, C3-MRO multi-mixin stacking, and fail-closed
+  rejection of oversized AI ops, malformed =ModelGraphContract= overlays, and raw
+  unsafe mixins.
+- =t/yanxu/Profiles/platforms/platforms-test.ss=: Sealed =Profiles.platforms=
+  scope & kernel profile parity.
+- =dev/check-actuator-boundary.ss=: Positive C-actuator allowlist & zero raw vendor
+  tokens in portable IR.

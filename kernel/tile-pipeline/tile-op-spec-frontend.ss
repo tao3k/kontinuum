@@ -36,6 +36,7 @@
   TileOpLimitsContract
   TileOpResultContract
   DefaultTileOpLimits.
+  tile-op-limits-from-hardware
   synthesize-tile-op-from-spec
   synthesize-tile-op-from-json
   tile-op-cas-stats
@@ -56,7 +57,7 @@
       "\"base_op\":{\"enum\":[\"paired-k-verify\",\"paired-k-mega\",\"zero-shift-hoisted\",\"recurrent-gdn\",\"epistemic-super-attention\"]},"
       "\"quant\":{\"enum\":[\"q4_0\",\"q8_0\",\"q4_k\",\"q5_k\",\"q6_k\",\"iq4_xs\",\"q2_lm64\"]},"
       "\"epilogue\":{\"enum\":[\"linear-store\",\"swiglu\",\"warp-argmax\",\"softcap-argmax\",\"closed-set-shortlist\"]},"
-      "\"profile\":{\"enum\":[\"narrow-verify-8-pad4\",\"narrow-verify-16-pad4\",\"mega-prefill-64\",\"narrow-verify-16-pad8\",\"narrow-verify-8-w4\",\"narrow-verify-16-pad0\"]},"
+      "\"profile\":{\"enum\":[\"narrow-verify-8-pad4\",\"narrow-verify-16-pad4\",\"narrow-verify-32-pad4\",\"mega-prefill-64\",\"narrow-verify-16-pad8\",\"narrow-verify-8-w4\",\"narrow-verify-16-pad0\"]},"
       "\"accum_prec\":{\"enum\":[\"fp16-high-throughput\",\"fp32-zero-ulp\"]}"
     "}}"))
 
@@ -85,6 +86,27 @@
   max-live-mmas:      8
   max-transforms:     8
   verify-5-backends?: #t)
+
+;; Derive `TileOpLimitsContract` directly from any hardware profile carrying
+;; `core-sram-bytes` & `max-live-mma-tiles` (eliminates hardcoded host limits).
+(def (tile-op-limits-from-hardware hw
+                                   (max-xf : :fixnum := 8)
+                                   (verify5? : :boolean := #t))
+  (let ((sram (.@ hw core-sram-bytes))
+        (mmas (.@ hw max-live-mma-tiles)))
+    (.o max-sram-bytes:     sram
+        max-live-mmas:      mmas
+        max-transforms:     max-xf
+        verify-5-backends?: verify5?)))
+
+(def (%resolve-limits limits-or-hw)
+  (cond
+    ((element? TileOpLimitsContract limits-or-hw) limits-or-hw)
+    ((with-catch (lambda (_e) #f)
+                 (lambda ()
+                   (let ((l (tile-op-limits-from-hardware limits-or-hw)))
+                     (and (element? TileOpLimitsContract l) l)))))
+    (else #f)))
 
 (.def (TileOpResultBase. self)
   admitted?:   #f
@@ -245,10 +267,11 @@
                     #f))))))
         :boolean)))
 
-(def (synthesize-tile-op-from-spec spec (limits DefaultTileOpLimits.))
+(def (synthesize-tile-op-from-spec spec (limits-or-hw DefaultTileOpLimits.))
+  (let ((limits (%resolve-limits limits-or-hw)))
   (cond
-    ((not (element? TileOpLimitsContract limits)) (%reject 'invalid-synthesis-limits))
-    ((not (%json-obj? spec))                      (%reject 'spec-not-object))
+    ((not limits)            (%reject 'invalid-synthesis-limits))
+    ((not (%json-obj? spec)) (%reject 'spec-not-object))
     (else
      (let* ((schema   (%spec-get spec "schema"     'schema #f))
             (base-sym (%as-sym (%spec-get spec "base_op"    'base-op #f)))
@@ -316,14 +339,14 @@
                                      (lambda ()
                                        (set! +tile-op-cas-misses+ (fx+ +tile-op-cas-misses+ 1))
                                        (hash-put! +tile-op-cas-table+ ckey res)))
-                                   res)))))))))))))))))))
+                                   res))))))))))))))))))))
 
-(def (synthesize-tile-op-from-json (json-str : :string) (limits DefaultTileOpLimits.))
+(def (synthesize-tile-op-from-json (json-str : :string) (limits-or-hw DefaultTileOpLimits.))
   (let ((parsed (with-catch (lambda (_e) #f)
                             (lambda () (read-json (open-input-string json-str))))))
     (if (not parsed)
       (%reject 'malformed-json)
-      (synthesize-tile-op-from-spec parsed limits))))
+      (synthesize-tile-op-from-spec parsed limits-or-hw))))
 
 (.def (TileOpSynthesisFrontend. self)
   schema-id:              +tile-op-spec-schema-id+
@@ -331,6 +354,7 @@
   limits-contract:        TileOpLimitsContract
   result-contract:        TileOpResultContract
   op-contract:            TileOpContract
+  limits-from-hardware:   tile-op-limits-from-hardware
   zero-eval?:             #t
   four-gate-verified?:    #t
   five-backend-portable?: #t

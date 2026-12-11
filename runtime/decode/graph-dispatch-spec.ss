@@ -11,8 +11,9 @@
 ;;; tensor geometry. ZERO hardcoded hardware thresholds, ZERO model-specific
 ;;; dimensions, ZERO FFI, ZERO vendor syntax.
 
-(import (only-in :clan/poo/object .@ object-revision)
+(import (only-in :clan/poo/object .@ .call object-revision)
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
+        (only-in :tao3k/kontinuum/profiles/platforms/objects active-machine-profile)
         (only-in :tao3k/kontinuum/runtime/epistemic-attention/objects
                  plan-head-role-split
                  head-role-split-plan-retrieval-head-mask
@@ -77,19 +78,23 @@
   (flush-graph-dispatch-spec-cache!))
 
 (def (%solve-wire-op op-kind dtype-or-id B N K sxhalf? profile)
-  (let* ((prof  (or profile (active-accelerator-profile)))
+  (let* ((mach  (and (not profile) (active-machine-profile)))
+         (prof  (or profile (.@ mach hardware)))
          (dt    (ggml-wire-dtype->symbol dtype-or-id))
          (b-cls (cond ((fx<= B 0) B)
                       ((fx<= B +uwc-max-hardware-batch+) (dyadic-batch-class B))
                       (else +uwc-max-hardware-batch+)))
          (req0? (prefill-audit-exact?))
-         (key   (list (.@ prof name) (object-revision prof) op-kind dt b-cls N K (if sxhalf? #t #f) req0?))
+         (mid   (if mach (list (.@ mach platform-id) (object-revision mach)) (.@ prof name)))
+         (key   (list mid (object-revision prof) op-kind dt b-cls N K (if sxhalf? #t #f) req0?))
          (base  (shape-plan-memo-get-or-solve!
                   %graph-dispatch-spec-memo
                   key
                   (lambda ()
                     (%plan->tuple
-                      (solve-tile-dispatch-plan prof op-kind dt b-cls N K sxhalf? req0?))))))
+                      (if mach
+                        (.call mach .solve-tile op-kind dt b-cls N K sxhalf? req0?)
+                        (solve-tile-dispatch-plan prof op-kind dt b-cls N K sxhalf? req0?)))))))
     (and base
          (let* ((tm (plan-tm base))
                 (gy (uwc-ceil-div B tm)))
@@ -149,16 +154,24 @@
 
 (def (spec-moe-gu-camx-name (split? : :boolean) dtype-or-id
                             (B : :fixnum := 16) (N : :fixnum := 1024) (K : :fixnum := 1024) (profile #f))
-  (let ((dt    (ggml-wire-dtype->symbol dtype-or-id))
-        (req0? (prefill-audit-exact?)))
-    (and (or (and (not split?) (eq? dt 'q4_0)) (and split? (eq? dt 'iq4_xs)))
-         (solve-moe-hot-tile-name (or profile (active-accelerator-profile)) 'moe-gate-up dt B N K #t req0?))))
+  (let* ((dt    (ggml-wire-dtype->symbol dtype-or-id))
+         (req0? (prefill-audit-exact?))
+         (mach  (and (not profile) (active-machine-profile)))
+         (sol   (and (or (and (not split?) (eq? dt 'q4_0)) (and split? (eq? dt 'iq4_xs)))
+                     (if mach
+                       (.call mach .solve-tile 'moe-gate-up dt B N K #t req0?)
+                       (solve-tile-dispatch-plan profile 'moe-gate-up dt B N K #t req0?)))))
+    (and sol (tile-dispatch-plan-pso-name sol))))
 
 (def (spec-moe-dn-camx-name dtype-or-id
                             (B : :fixnum := 16) (N : :fixnum := 1024) (K : :fixnum := 1024) (profile #f))
-  (let ((req0? (prefill-audit-exact?)))
-    (solve-moe-hot-tile-name (or profile (active-accelerator-profile))
-                             'moe-down (ggml-wire-dtype->symbol dtype-or-id) B N K #t req0?)))
+  (let* ((dt    (ggml-wire-dtype->symbol dtype-or-id))
+         (req0? (prefill-audit-exact?))
+         (mach  (and (not profile) (active-machine-profile)))
+         (sol   (if mach
+                  (.call mach .solve-tile 'moe-down dt B N K #t req0?)
+                  (solve-tile-dispatch-plan profile 'moe-down dt B N K #t req0?))))
+    (and sol (tile-dispatch-plan-pso-name sol))))
 
 (def (spec-gemv-b1-name dtype-or-id)
   (case (ggml-wire-dtype->symbol dtype-or-id)

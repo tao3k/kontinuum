@@ -1,0 +1,10 @@
+{
+  "platform-id": "macos-apple-pro",
+  "adaptation-tier": "profile-verified",
+  "models-ext-id": "macos-apple-pro-models",
+  "ops-ext-id": "macos-apple-pro-ops",
+  "gemma-default-softcap": 0.0,
+  "coalesced-narrow-factor": 0.88,
+  "zero-shift-factor": 0.78,
+  "fp32-epilogue-factor": 1.03
+}

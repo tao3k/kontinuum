@@ -11,7 +11,7 @@
 
 (import :std/test
         :std/interface
-        (only-in :clan/poo/object .@ .call .mix .cc)
+        (only-in :clan/poo/object .def .o .@ .call .mix .cc)
         (only-in :clan/poo/type element? validate)
         :tao3k/kontinuum/std/types/objects
         :tao3k/kontinuum/std/ops/interface
@@ -29,7 +29,10 @@
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/bitplane-self-draft-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/zero-shift-hoisted-tiles
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
+        :tao3k/kontinuum/models/mtl-graph/contract
+        :tao3k/kontinuum/profiles/platforms/objects
         :tao3k/kontinuum/runtime/decode/platform-profile
+        :tao3k/kontinuum/runtime/decode/graph-dispatch-spec
         :tao3k/kontinuum/runtime/decode/self-draft-engine
         :tao3k/kontinuum/runtime/decode/exact-lmhead-pruner
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/types
@@ -423,4 +426,78 @@
         (all-tile-lowerings))
       (let ((u (sexpr->c-tree (cons 'msl-unit (emit-paired-k-verify-tiles-ast MetalTileLowering.)) #f)))
         (c-tree-validate! u)
-        (check (fx> (string-length (c-tree->string u)) 60000) => #t)))))
+        (check (fx> (string-length (c-tree->string u)) 60000) => #t)))
+
+    (test-case "9. Dual-contract C3-MRO Profiles.platforms: L1 json-proto machines, 3-tier adaptation & fail-closed guards"
+      ;; (a) Tier 1: Verified `AppleSiliconProMachine.` composed via native C3-MRO precedence list
+      (let ((m1 (load-machine-profile 'macos-apple-pro)))
+        (check (element? MachineProfileContract m1) => #t)
+        (check (element? PlatformModelsContract (.@ m1 models)) => #t)
+        (check (element? PlatformOpsContract (.@ m1 ops)) => #t)
+        (check (.@ m1 adaptation-tier) => 'profile-verified)
+        (check (element? ModelGraphContract (.call m1 .resolve-model 'gemma4)) => #t)
+        (check (tile-dispatch-plan-pso-name
+                 (.call m1 .solve-tile 'linear 'q4_0 8 4096 2560 #t #f))
+               => "mg_qmm_cbn_m8_q4_0")
+        (check (tile-dispatch-plan-pso-name
+                 (.call m1 .solve-tile 'linear 'q4_0 32 4096 2560 #t #f))
+               => "mg_qmm_pk_v32_f16_q4_0")
+        ;; Runtime `graph-dispatch-spec.ss` routes straight through active machine profile
+        (with-machine-profile m1
+          (lambda ()
+            (check (plan-name (spec-qmm-plan 'q4_0 8 #t 4096 2560)) => "mg_qmm_cbn_m8_q4_0")
+            (check (plan-name (spec-qmm-plan 'q4_0 32 #t 4096 2560)) => "mg_qmm_pk_v32_f16_q4_0"))))
+      ;; (b) Native C3-MRO multi-mixin precedence list stacking with `=>`
+      (let* ((m-ext (.o models: => (lambda (m)
+                                     (.mix (.o extension-id: 'stacked-models
+                                               gemma4: => (lambda (g) (.mix (.o default-softcap: 15.0) g)))
+                                           m))))
+             (o-ext (.o ops: => (lambda (o) (.mix (.o zero-shift-factor: 0.75) o))))
+             (m-stk (load-machine-profile 'macos-apple-pro mixins: (list m-ext o-ext))))
+        (check (.@ m-stk adaptation-tier) => 'dynamic-ai-adapted)
+        (check (.@ (.call m-stk .resolve-model 'gemma4) default-softcap) => 15.0)
+        (check (.@ (.@ m-stk ops) zero-shift-factor) => 0.75))
+      ;; (c) Tier 3: Unmaintained 8 KiB SRAM edge GPU -> `UniversalMachine.` auto-filtering
+      (let* ((tiny-hw (.mix (.o name: "edge-8k" core-sram-bytes: 8192 max-live-mma-tiles: 4)
+                            UnifiedAmxProfile.))
+             (m3 (load-machine-profile 'unknown-edge-8k hardware: tiny-hw)))
+        (check (element? MachineProfileContract m3) => #t)
+        (check (.@ m3 adaptation-tier) => 'universal-fallback)
+        (check (.@ (.@ m3 op-limits) max-sram-bytes) => 8192)
+        (check (tile-dispatch-plan-pso-name
+                 (.call m3 .solve-tile 'linear 'q4_0 4 4096 2560 #t #f))
+               => "mg_qmm_zshift_q4_0_m4")
+        ;; Every admitted op MUST satisfy tiny-hw SRAM & MMA bounds
+        (for-each
+          (lambda (op)
+            (check (<= (.@ op sram-bytes) 8192) => #t)
+            (check (<= (.@ op live-mmas) 4) => #t))
+          (.@ (.@ m3 ops) ops))
+        ;; Fail-closed: AI op exceeding 8 KiB SRAM rejected by host-derived limits!
+        (let ((ai-big "{\"schema\":\"dsl/tile-op-spec-v1\",\"base_op\":\"paired-k-verify\",\"quant\":\"q4_0\",\"epilogue\":\"linear-store\",\"profile\":\"narrow-verify-16-pad4\",\"accum_prec\":\"fp16-high-throughput\",\"overrides\":{\"custom_tag\":\"too_big\"}}"))
+          (let-values (((ok? why) (try-load-machine-profile 'unknown-edge-8k hardware: tiny-hw ai-op-specs: (list ai-big))))
+            (check ok? => #f)
+            (check why => '(ai-op-rejected sram-budget-exceeded))))
+        ;; Fail-closed: raw manual mixin forcing oversized op into `ops:` rejected by `.validate`!
+        (let* ((big-op  (.mix Fp16HighThroughput. QuantQ4_0. NarrowVerify32Pad4Schedule.
+                              LinearStoreEpilogue. PairedKVerifyMatrixOp.))
+               (bad-mix (.o ops: => (lambda (o) (.mix (.o ops: => (lambda (xs) (cons big-op xs))) o)))))
+          (let-values (((ok? why) (try-load-machine-profile 'unknown-edge-8k hardware: tiny-hw mixins: (list bad-mix))))
+            (check ok? => #f)
+            (check (and (pair? why) (eq? (car why) 'machine-profile-contract-violation)) => #t))))
+      ;; (d) Tier 2: Unmaintained host + DynamicConfig JSON overlay + 4-Gate AI op synthesis
+      (let* ((ai-spec "{\"schema\":\"dsl/tile-op-spec-v1\",\"base_op\":\"paired-k-verify\",\"quant\":\"q4_0\",\"epilogue\":\"linear-store\",\"profile\":\"narrow-verify-32-pad4\",\"accum_prec\":\"fp16-high-throughput\",\"overrides\":{\"custom_tag\":\"ai_next\"}}")
+             (dyn-js  "{\"hardware\":{\"bandwidth-gbps\":420,\"core-sram-bytes\":65536,\"max-live-mma-tiles\":16},\"models\":{\"edge-moe\":{\"arch\":\"edge-moe\",\"family\":\"qwen\",\"ffn-mode\":\"moe-shexp-swiglu\",\"default-softcap\":24.0}},\"ops\":{\"coalesced-narrow-factor\":0.91}}")
+             (m2      (load-machine-profile 'unmaintained-next-gpu
+                        dynamic-overlay: dyn-js ai-op-specs: (list ai-spec))))
+        (check (element? MachineProfileContract m2) => #t)
+        (check (.@ m2 adaptation-tier) => 'dynamic-ai-adapted)
+        (check (.@ (.@ m2 op-limits) max-sram-bytes) => 65536)
+        (check (.@ (.call m2 .resolve-model 'edge-moe) ffn-mode) => "moe-shexp-swiglu")
+        (check (.@ (car (.@ (.@ m2 ops) ops)) pso-name) => "mg_qmm_pk_v32_f16_q4_0_ai_next"))
+      ;; (e) Fail-closed: broken `ModelGraphContract` in DynamicConfig rejected!
+      (let-values (((ok? why)
+                    (try-load-machine-profile 'unmaintained-next-gpu
+                      dynamic-overlay: "{\"models\":{\"bad\":{\"hc-streams\":\"not-int\"}}}")))
+        (check ok? => #f)
+        (check why => '(model-contract-violation bad))))))

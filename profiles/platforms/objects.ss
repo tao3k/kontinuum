@@ -12,9 +12,19 @@
         :tao3k/kontinuum/profiles/inference/configs
         :tao3k/kontinuum/kernel/tile-pipeline/kernels
         "./macos-apple-silicon.ss"
-        "./cuda-nvidia.ss")
+        "./cuda-nvidia.ss"
+        "./types.ss"
+        "./funcs.ss"
+        "./universal.ss"
+        "./apple-silicon-pro.ss"
+        "./cuda-tensor.ss")
 
-(export MacOSAppleSiliconHardwareProfile.
+(export (import: "./types.ss")
+        (import: "./funcs.ss")
+        (import: "./universal.ss")
+        (import: "./apple-silicon-pro.ss")
+        (import: "./cuda-tensor.ss")
+        MacOSAppleSiliconHardwareProfile.
         MacOSAppleSiliconM4MaxHardwareProfile.
         CudaSm89HardwareProfile.
         CudaSm90HardwareProfile.
@@ -153,3 +163,6 @@
   profile-id: 'cuda-sm90
   silicon-target: 'cuda-sm90
   dispatch-rules: +cuda-sm90-h100-rules+)
+
+(register-machine-profile! AppleSiliconProMachine.)
+(register-machine-profile! CudaTensorMachine.)

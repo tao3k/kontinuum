@@ -28,13 +28,17 @@
 
 (export
   (import: "./tile-engine-contract.ss")
+  +baseline-fallback-tile-descriptors+
   +unified-tile-descriptors+
+  (struct-out tile-solver-calibration)
+  +default-tile-solver-calibration+
   (struct-out profile-physics-snapshot)
   snapshot-profile-physics
   tile-descriptor-admissible?
   tile-descriptor-predict-us
   UnifiedTileEngine.
   solve-tile-dispatch-plan
+  solve-tile-dispatch-plan-for-catalog
   solve-moe-hot-tile-name
   select-recurrent-commit-policy
   profile-prefer-snap-over-ro-gdn?
@@ -157,14 +161,19 @@
              uses-matrix-engine?: #f)))
        (%assign-batch-ranges '(1 2 4))))
 
-(def +unified-tile-descriptors+
-  (append
-    ;; Single-Source-of-Truth POO Operator Prototype Catalogs (Paired-K Verify, Coalesced-Narrow, Mega-Wave, Zero-Shift)
-    (tile-op-catalog-descriptors +paired-k-verify-op-catalog+)
-    (tile-op-catalog-descriptors +cbn-verify-op-catalog+)
-    (tile-op-catalog-descriptors +paired-k-mega-op-catalog+)
-    (tile-op-catalog-descriptors +zshift-hoisted-op-catalog+)
+(defstruct tile-solver-calibration
+  ((coalesced-narrow-factor : :flonum)
+   (zero-shift-factor       : :flonum)
+   (fp32-epilogue-factor    : :flonum))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum#tile-solver-calibration)
 
+(def +default-tile-solver-calibration+
+  (make-tile-solver-calibration 0.88 0.78 1.03))
+
+(def +baseline-fallback-tile-descriptors+
+  (append
     ;; LINEAR projections: Compact-SRAM + Register GEMV + sX-half + Ternary LUT
     (%build-compact-mma-family  'linear "mg_qmm_camx_m" '(q4_0 q8_0 q5_k) 64 1)
     (%build-register-gemv-family 'linear "mg_qmm_narrow_" '(q8_0)          '((1 . 2) (2 . 2) (4 . 2)) 64 2)
@@ -257,6 +266,15 @@
         batch-coverage-mode: 'multi-pass-tiled min-batch: 5 max-batch: 4096
         requires-half-staging?: #t uses-matrix-engine?: #t))))
 
+(def +unified-tile-descriptors+
+  (append
+    ;; Single-Source-of-Truth POO Operator Prototype Catalogs (Paired-K Verify, Coalesced-Narrow, Mega-Wave, Zero-Shift)
+    (tile-op-catalog-descriptors +paired-k-verify-op-catalog+)
+    (tile-op-catalog-descriptors +cbn-verify-op-catalog+)
+    (tile-op-catalog-descriptors +paired-k-mega-op-catalog+)
+    (tile-op-catalog-descriptors +zshift-hoisted-op-catalog+)
+    +baseline-fallback-tile-descriptors+))
+
 ;; -------------------------------------------------------------------------
 ;; 2. First-Principles Admissibility Gate & Smooth Roofline Physics Model
 ;; -------------------------------------------------------------------------
@@ -339,10 +357,12 @@
 ;; Williams-Waterman-Patterson Smooth Roofline + Little's Law SRAM Occupancy + Reuse Model.
 ;; Every physical coefficient comes exclusively from `AcceleratorProfileContract`!
 (def (tile-descriptor-predict-us (desc : tile-kernel-descriptor) profile
-                                 (B : :fixnum) (N : :fixnum) (K : :fixnum))
+                                 (B : :fixnum) (N : :fixnum) (K : :fixnum)
+                                 (cal : tile-solver-calibration := +default-tile-solver-calibration+))
   => :flonum
   (using ((d desc :- tile-kernel-descriptor)
-          (s (snapshot-profile-physics profile) :- profile-physics-snapshot))
+          (s (snapshot-profile-physics profile) :- profile-physics-snapshot)
+          (c cal :- tile-solver-calibration))
     (let* ((fam d.family) (dt d.weight-dtype) (bm d.tile-m) (bn d.tile-n) (bk d.tile-k)
            (sram d.sram-bytes) (mma? d.uses-matrix-engine?)
            (fp16? (eq? d.accumulator-precision 'fp16-high-throughput))
@@ -369,8 +389,8 @@
          (coal-pen  (cond
                       ((and mma? (fx>= bn 64) (< row-chunk 32.0))
                        (+ 1.0 (* 0.65 (/ (- 32.0 row-chunk) 32.0))))
-                      ((eq? fam 'zero-shift-hoisted-gemv) 0.78)
-                      ((eq? fam 'coalesced-narrow-mma) 0.88)
+                      ((eq? fam 'zero-shift-hoisted-gemv) c.zero-shift-factor)
+                      ((eq? fam 'coalesced-narrow-mma)    c.coalesced-narrow-factor)
                       (else 1.0)))
          ;; Heavy K-quant (`q5_k`/`q6_k`) `sX-half` SIMD & wide scalar register GEMV
          ;; (`bm * rows_per_warp >= 16`, e.g. `spec_m4` holding 16 live FP32 accs/thread)
@@ -435,7 +455,7 @@
          (t-comp   (/ (* flops 1e-6) (max 0.05 eff-tf)))
          ;; Smooth Roofline combines critical bottleneck + non-overlapped residual traffic;
          ;; FP32 MMA accumulators double register-to-SRAM epilogue traffic vs FP16 `half`.
-         (fp32-epi-pen (if (and mma? (not fp16?)) 1.03 1.0))
+         (fp32-epi-pen (if (and mma? (not fp16?)) c.fp32-epilogue-factor 1.0))
          (t-smooth (* (+ (max t-mem t-comp) (* ov-res (min t-mem t-comp))) fp32-epi-pen))
          ;; Little's Law SRAM occupancy penalty based on resident warps/core (`tgs-core * warps`)
          ;; rather than raw TG count (so 2x 256t/8-warp TGs = 16 warps/core == 4x 128t/4-warp TGs!).
@@ -476,6 +496,7 @@
 (def +tile-engine-cache+ (.call SmoothRooflineOptimizer. make-memo-cache))
 (def +tile-engine-extra-descs+ '())
 (def +tile-engine-index-table+ #f)
+(def +tile-engine-catalog-indexes+ (make-hash-table))
 
 (def (%build-descriptor-index descs)
   (let ((ht (make-hash-table)))
@@ -487,6 +508,17 @@
       descs)
     (hash-for-each (lambda (k v) (hash-put! ht k (reverse v))) ht)
     ht))
+
+(def (%catalog-candidates-for catalog-key descs op-kind dtype)
+  (let ((idx (with-spin-lock +tile-engine-lock+
+               (lambda ()
+                 (or (hash-get +tile-engine-catalog-indexes+ catalog-key)
+                     (let ((built (%build-descriptor-index descs)))
+                       (when (fx>= (hash-length +tile-engine-catalog-indexes+) 64)
+                         (set! +tile-engine-catalog-indexes+ (make-hash-table)))
+                       (hash-put! +tile-engine-catalog-indexes+ catalog-key built)
+                       built))))))
+    (or (hash-get idx (cons op-kind dtype)) '())))
 
 (def (%descriptor-candidates-for self op-kind dtype)
   (let ((idx (with-spin-lock +tile-engine-lock+
@@ -500,7 +532,9 @@
 
 (def (flush-tile-dispatch-cache!)
   (with-spin-lock +tile-engine-lock+
-    (lambda () (set! +tile-engine-index-table+ #f)))
+    (lambda ()
+      (set! +tile-engine-index-table+ #f)
+      (set! +tile-engine-catalog-indexes+ (make-hash-table))))
   (.call SmoothRooflineOptimizer. memo-clear! +tile-engine-cache+))
 
 ;; Exact integer power-of-2 dimension bucket (`O(1)` bit-length) for bounded cache keys
@@ -619,6 +653,69 @@
 ;; -------------------------------------------------------------------------
 ;; 4. Clean Functional Entrypoints Delegating to `UnifiedTileEngine.`
 ;; -------------------------------------------------------------------------
+
+;; Platform-window-parameterized solver entrypoint: solves strictly over a
+;; caller-provided operator catalog & calibration (`MachinePlatform.ops`) with
+;; isolated memo keys (zero cross-platform cache pollution).
+(def (solve-tile-dispatch-plan-for-catalog profile catalog-id descriptors
+                                           (cal : tile-solver-calibration)
+                                           (op-kind : :symbol) dtype-or-id
+                                           (B : :fixnum) (N : :fixnum) (K : :fixnum)
+                                           (sxhalf? #t) (require-0ulp-body? #t))
+  (let* ((dtype  (ggml-wire-dtype->symbol dtype-or-id))
+         (b-cls  (if (and (fx>= B 1) (fx<= B 64)) (%dyadic-batch-class B) B))
+         (k64?   (fx= (bitwise-and K 63) 0))
+         (dlen   (length descriptors))
+         (head-p (if (pair? descriptors) (tile-kernel-descriptor-pso-name (car descriptors)) ""))
+         (ckey   (list catalog-id dlen head-p))
+         (mkey   (list 'cat catalog-id dlen head-p
+                       (tile-solver-calibration-coalesced-narrow-factor cal)
+                       (tile-solver-calibration-zero-shift-factor cal)
+                       (tile-solver-calibration-fp32-epilogue-factor cal)
+                       (.@ profile name) op-kind dtype b-cls (%dim-bucket N) (%dim-bucket K)
+                       k64? sxhalf? require-0ulp-body?))
+         (cached
+           (.call UnifiedTileEngine. memo-ref-or-compute +tile-engine-cache+ mkey
+             (lambda ()
+               (let* ((snap  (snapshot-profile-physics profile))
+                      (cands (%catalog-candidates-for ckey descriptors op-kind dtype)))
+                 (let-values (((best best-us)
+                               (.call UnifiedTileEngine. select-pareto cands
+                                 (lambda (c)
+                                   (and (tile-descriptor-admissible? c snap op-kind dtype b-cls sxhalf? require-0ulp-body?)
+                                        (or (not (eq? (tile-kernel-descriptor-feature-name c) 'paired-k-zerospill-mma))
+                                            (fx= (bitwise-and K 63) 0))
+                                        (tile-descriptor-predict-us c snap b-cls N K cal))))))
+                   (if (not best)
+                     'none
+                     (make-tile-dispatch-plan
+                       (tile-kernel-descriptor-feature-name best)
+                       (tile-kernel-descriptor-implementation-name best)
+                       (tile-kernel-descriptor-pso-name best)
+                       (tile-kernel-descriptor-tile-n best)
+                       (%cdiv b-cls (tile-kernel-descriptor-tile-m best))
+                       (tile-kernel-descriptor-tg-threads best)
+                       best-us
+                       (tile-kernel-descriptor-tile-m best)
+                       (tile-kernel-descriptor-sram-bytes best)
+                       (tile-kernel-descriptor-live-mma-accumulators best)))))))))
+    (if (eq? cached 'none)
+      #f
+      (let* ((tm (tile-dispatch-plan-tile-m cached))
+             (gy (%cdiv B tm)))
+        (if (fx= gy (tile-dispatch-plan-grid-y cached))
+          cached
+          (make-tile-dispatch-plan
+            (tile-dispatch-plan-feature-name cached)
+            (tile-dispatch-plan-implementation-name cached)
+            (tile-dispatch-plan-pso-name cached)
+            (tile-dispatch-plan-rows-per-tg cached)
+            gy
+            (tile-dispatch-plan-tg-threads cached)
+            (tile-dispatch-plan-estimated-us cached)
+            tm
+            (tile-dispatch-plan-sram-bytes cached)
+            (tile-dispatch-plan-live-mma-accumulators cached)))))))
 
 (def (solve-tile-dispatch-plan profile (op-kind : :symbol) dtype-or-id
                                (B : :fixnum) (N : :fixnum) (K : :fixnum)
