@@ -486,7 +486,7 @@
        (pool-capacity       : :fixnum := +jacobi-default-pool-capacity+)
        (sub-ms-slot-opt     : :t := #f))
   => jacobi-lookahead-planner
-  (let* ((max-j   (fxmax 1 (fxmin 8 max-lookahead-slots)))
+  (let* ((max-j   (fxmax 0 (fxmin 8 max-lookahead-slots)))
          (init-b  (fxmax 0 (fxmin max-j initial-budget)))
          (streak  (fxmax 1 max-neg-roi-streak))
          (c-int   (fxmax 1 canary-interval))
@@ -553,6 +553,7 @@
            (rem-cap   (fxmax 0 (fx- hw-cap v-actual)))
            (was-act?  (fx> p.lookahead-budget 0))
            (canary?   (and (not was-act?)
+                           (fx> p.max-lookahead-slots 0)
                            (fx>= p.waves-since-shrink p.canary-interval)
                            (fx> rem-cap 0)))
            (j-target  (cond
@@ -668,7 +669,7 @@
                         (fxmin p.max-lookahead-slots (fx+ p.lookahead-budget 1)))))
            (set! p.consecutive-neg-roi 0)
            (set! p.waves-since-shrink 0)
-           (when reexp?
+           (when (and reexp? (fx> p.lookahead-budget 0))
              (set! p.roi-reexpand-count (fx+ p.roi-reexpand-count 1)))))
         (was-act?
          (let ((next-streak (fx+ p.consecutive-neg-roi 1)))

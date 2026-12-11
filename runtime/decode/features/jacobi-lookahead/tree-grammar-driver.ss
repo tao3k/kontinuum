@@ -7,23 +7,12 @@
 ;;;            Zero-DRAM Forced Strides, CEGAR, & Sparse MoE Driver.
 ;;;
 ;;; Architecture (pure next-generation epistemic backbone):
-;;;   1. `multi-branch-draft-pool`: bounded trigram `(p2, p1, cur) -> chain` +
-;;;      top-3 multi-continuation bigram `(p1, cur) -> [branch1, branch2, branch3]`
-;;;      context index seeded from prompt & multi-turn trajectory.
-;;;   2. `jacobi-build-multibranch-tree-v!`: builds true branching DAG trees `V`
-;;;      (`is_tree = 1`, zero duplicate `(parent, tok)` siblings, Zero-Blit GDN
-;;;      `<= 8`, pure-attention `<= 16`) fusing trigram/bigram spines, competing
-;;;      bigram sibling forks, `StructuralGrammarOracleIface` soft closed-set
-;;;      branches, and pluggable `SubMsDraftSlotIface` (`ShadowDraftMtpDriver.`).
-;;;   3. `EpistemicWaveDriver.` (`epistemic-wave-session`): unifies:
-;;;      - Regime 1 (`R1` Hard-Certified): `|O(C)| == 1` zero-DRAM forced strides
-;;;        coalesced via `gpu-prog-sync-forced-span!` (`run-lmhead = 1`);
-;;;      - Regime 2 (`V ∪ J` Multi-Branch Tree): single-wave tree verification +
-;;;        Gap `G4` MoE confinement + Zero-Blit Tree-WY GDN replay;
-;;;      - Regime 3 (Pure Prose `B = 1`): Campaign 2B `MoECertifiedSparseDriver.`
-;;;        (explicit KV-drift policy) or Campaign 2A `cegar-live-session` (SRFI-226
-;;;        early exit + exact AMX tail flush), strictly enforcing Gap `G5`
-;;;        canonical flush order (`early-exit-tail -> r1-lazy-sync -> wave`).
+;;;   1. `jacobi-build-multibranch-tree-v!`: builds branching DAG trees `V` (`is_tree=1`)
+;;;      fusing trigram/bigram spines, sibling forks, grammar closed-sets, and `SubMsDraftSlotIface`.
+;;;   2. `EpistemicWaveDriver.` (`epistemic-wave-session`): unifies `R1` coalesced forced strides
+;;;      + GPU shortlist, 16K Prefix-Trie multi-branch tree verify (`B<=8` Tree-WY / `B<=16` linear),
+;;;      and pure-prose `B=1` fast-path (1-CB `ExactBitplaneLmHeadPruner.`, `MoECertifiedSparseDriver.`,
+;;;      `cegar-live-session`) with Gap `G5` canonical flush ordering.
 ;;;
 ;;; Strictly ZERO C/FFI imports, ZERO `server/` imports, ZERO `Any`, ZERO raw mutex.
 
@@ -321,8 +310,8 @@
       (and (cegar-live-session? cegar-opt) cegar-opt)
       (make-s32vector 32 0)
       (make-s32vector 32 -1)
-      (make-s32vector 32 0)
-      (make-s32vector 33 0)
+      (make-s32vector 64 0)
+      (make-s32vector 65 0)
       (make-s32vector 64 0)
       (make-u32vector 64 0)
       (if (fixnum? mbuf) mbuf -1)
@@ -505,12 +494,12 @@
            (max-seq (gpu-prog-max-seq prog))
            (room    (fxmax 1 (fxmin max-emit (fxmin (s32vector-length out-accepted) (fx- max-seq pos0)))))
            ;; Silicon Pareto-optimal tree verification ceiling:
-           ;; - GDN Zero-Blit Tree-WY: `<= 8`
-           ;; - MoE Coupon-Collector exponential ramp: `<= 8` cold/warm, `<= 16` locked streak (`B=32` strictly Pareto-dominated!)
+           ;; - GDN (`has-r?`): branching Tree-WY `<= 8`, locked linear chains (`streak >= 2`) `<= 16`
+           ;; - MoE (`has-m?`): exponential ramp `2 -> 8 -> 16` at `streak >= 2` (never `B=32`)
            ;; - Dense pure-attention AMX: `<= 32`
            (hw-wave-cap (cond
-                          (has-r? 8)
-                          (has-m? (if (fx>= s.accept-streak 1) 16 8))
+                          (has-r? (if (fx>= s.accept-streak 2) 16 8))
+                          (has-m? (if (fx>= s.accept-streak 2) 16 8))
                           (else 32)))
            (wave-cap    (fxmin hw-wave-cap room))
            (ring    (multi-branch-draft-pool-ring s.mb-pool))
@@ -521,9 +510,9 @@
       ;; Regime 1: `R1` Hard-Certified Zero-DRAM Forced Stride (optionally fused
       ;; with a speculative suffix-tree tail in ONE single GPU wave!).
       (let ((r1-k (if (and s.grammar-opt s.grammar-hard-r1? (fx> room 1))
-                    (fxmax 0 (fxmin (fxmin 31 (fx- room 1))
+                    (fxmax 0 (fxmin (fxmin 63 (fx- room 1))
                                     (:- (StructuralGrammarOracleIface-probe-forced-span!
-                                          s.grammar-opt cur-tok s.r1-probe-buf 31)
+                                          s.grammar-opt cur-tok s.r1-probe-buf 63)
                                         :fixnum)))
                     0)))
         (if (fx> r1-k 0)
@@ -553,42 +542,52 @@
                       (set! s.total-waves (fx+ s.total-waves 1))
                       (set! s.total-tokens (fx+ s.total-tokens n-acc))
                       (values n-acc 0 'r1-fused-tree))))
-                ;; Pure coalesced `R1` forced stride (`gpu-prog-sync-forced-span!`)
-                ;; with GPU-native Closed-Set Shortlist masking (`< 0.05 ms` LM-Head)!
+                ;; Coalesce ALL consecutive R1 forced segments (e.g. `":` + `"` LCP, or
+                ;; pending enum remainder + trailing schema keys `,"backend":...}`) in pure
+                ;; CPU (`< 0.01 ms`) before ONE `gpu-prog-sync-forced-span!` + GPU shortlist!
                 (begin
                   (s32vector-set! s.r1-sync-buf 0 cur-tok)
-                  (do ((i 0 (fx+ i 1))) ((fx>= i r1-k))
-                    (let ((ft (s32vector-ref s.r1-probe-buf i)))
-                      (s32vector-set! s.r1-sync-buf (fx+ i 1) ft)
-                      (s32vector-set! out-accepted i ft)
-                      (when s.grammar-opt
-                        (StructuralGrammarOracleIface-advance-token! s.grammar-opt ft))))
-                  (let* ((acc-done? (and s.grammar-raw-opt
-                                         (lr-structural-oracle-accepted? s.grammar-raw-opt)))
-                         (want-lm?  (and (fx< r1-k room) (not acc-done?)))
-                         (sync-n    (if want-lm? (fx+ r1-k 1) r1-k))
-                         (n-cl     (if (and want-lm? s.grammar-raw-opt (fx>= s.r1-mask-buf-id 0))
-                                     (lr-structural-oracle-probe-strict-closed-set!
-                                       s.grammar-raw-opt s.r1-closed-s32 64)
-                                     0))
-                         (nt       (if (fx> n-cl 0)
-                                     (begin
-                                       (%pb-upload-r1-shortlist! s prog n-cl)
-                                       (set! s.r1-closed-masked-steps (fx+ s.r1-closed-masked-steps 1))
-                                       (dynamic-wind
-                                         (lambda () (graph-tape-set-shortlist! tenc s.r1-mask-buf-id n-cl))
-                                         (lambda () (gpu-prog-sync-forced-span! prog tenc s.r1-sync-buf sync-n 1))
-                                         (lambda () (graph-tape-clear-shortlist! tenc))))
-                                     (gpu-prog-sync-forced-span! prog tenc s.r1-sync-buf sync-n (if want-lm? 1 0)))))
+                  (let* ((tot-k
+                           (let lp-r1 ((acc-k 0) (seg-k r1-k))
+                             (do ((i 0 (fx+ i 1))) ((fx>= i seg-k))
+                               (let ((ft (s32vector-ref s.r1-probe-buf i)))
+                                 (s32vector-set! s.r1-sync-buf (fx+ acc-k (fx+ i 1)) ft)
+                                 (s32vector-set! out-accepted (fx+ acc-k i) ft)
+                                 (when s.grammar-opt (StructuralGrammarOracleIface-advance-token! s.grammar-opt ft))))
+                             (let* ((nk   (fx+ acc-k seg-k))
+                                    (remk (fxmin (fx- 63 nk) (fx- room nk)))
+                                    (last-ft (s32vector-ref s.r1-probe-buf (fx- seg-k 1)))
+                                    (k2   (if (and s.grammar-opt (fx> remk 0))
+                                            (fxmax 0 (fxmin remk
+                                                            (:- (StructuralGrammarOracleIface-probe-forced-span!
+                                                                  s.grammar-opt last-ft s.r1-probe-buf remk)
+                                                                :fixnum)))
+                                            0)))
+                               (if (fx> k2 0) (lp-r1 nk k2) nk))))
+                         (acc-done? (and s.grammar-raw-opt (lr-structural-oracle-accepted? s.grammar-raw-opt)))
+                         (want-lm?  (and (fx< tot-k room) (not acc-done?)))
+                         (sync-n    (if want-lm? (fx+ tot-k 1) tot-k))
+                         (n-cl      (if (and want-lm? s.grammar-raw-opt (fx>= s.r1-mask-buf-id 0))
+                                      (lr-structural-oracle-probe-strict-closed-set! s.grammar-raw-opt s.r1-closed-s32 64)
+                                      0))
+                         (nt        (if (fx> n-cl 0)
+                                      (begin
+                                        (%pb-upload-r1-shortlist! s prog n-cl)
+                                        (set! s.r1-closed-masked-steps (fx+ s.r1-closed-masked-steps 1))
+                                        (dynamic-wind
+                                          (lambda () (graph-tape-set-shortlist! tenc s.r1-mask-buf-id n-cl))
+                                          (lambda () (gpu-prog-sync-forced-span! prog tenc s.r1-sync-buf sync-n 1))
+                                          (lambda () (graph-tape-clear-shortlist! tenc))))
+                                      (gpu-prog-sync-forced-span! prog tenc s.r1-sync-buf sync-n (if want-lm? 1 0)))))
                     (if (fx< nt 0)
                       (values 0 1 'r1-error)
-                      (let* ((n-em (if want-lm? (fx+ r1-k 1) r1-k))
+                      (let* ((n-em (if want-lm? (fx+ tot-k 1) tot-k))
                              (w-us (flmax 1.0 (fl- (%now-us) t0))))
-                        (when want-lm? (s32vector-set! out-accepted r1-k nt))
-                        (%pb-record-emitted! s cur-tok out-accepted n-em r1-k)
+                        (when want-lm? (s32vector-set! out-accepted tot-k nt))
+                        (%pb-record-emitted! s cur-tok out-accepted n-em tot-k)
                         (jacobi-metal-observe-external-tokens! d cur-tok out-accepted n-em w-us)
                         (set! s.r1-hard-waves (fx+ s.r1-hard-waves 1))
-                        (set! s.r1-forced-tokens (fx+ s.r1-forced-tokens r1-k))
+                        (set! s.r1-forced-tokens (fx+ s.r1-forced-tokens tot-k))
                         (set! s.total-waves (fx+ s.total-waves 1))
                         (set! s.total-tokens (fx+ s.total-tokens n-em))
                         (values n-em 0 (if (fx> n-cl 0) 'r1-forced-shortlist 'r1-forced)))))))))
@@ -618,20 +617,14 @@
                       (set! s.total-waves (fx+ s.total-waves 1))
                       (set! s.total-tokens (fx+ s.total-tokens 1))
                       (values 1 0 'r1-closed-shortlist)))))
-              ;; Draft True Multi-Branch Prefix-Trie Tree `V`:
-              ;; Suppress unguided speculative waves on turn-entry header tokens
-              ;; (`turn-tokens-emitted == 0`), where matching a previous turn's chat
-              ;; header causes expensive false-trigger waves; once inside the turn,
-              ;; probe the 16K Prefix-Trie Suffix Drafter with `min-ml = 2`,
-              ;; empirical `>= 75%` 2-token consensus anchor promotion, and
-              ;; confidence-tiered width (`cold-cap = 4` -> full `wave-cap = 8/16`).
+              ;; Draft 16K Prefix-Trie Tree `V` (`turn-0?` fast-path; confidence-tiered ramp).
               (let* ((planner (jacobi-metal-driver-planner d))
                  (budget  (jacobi-lookahead-planner-lookahead-budget planner))
                  (slot    (jacobi-lookahead-planner-sub-ms-slot-opt planner))
                  (turn-0? (fx= s.turn-tokens-emitted 0))
                  (hot?    (fx> s.accept-streak 0))
-                 ;; On MoE (`has-m?`), cold 2-token probes use `B=2` (`+4ms` vs `B=1`) to avoid
-                 ;; Coupon-Collector expert blowup; dense models probe cheaply at `B=4` (`28.5ms`).
+                 ;; On MoE (`has-m?`), cold probes cap at `B=2` (`+4.5ms` vs `B=1`) to avoid
+                 ;; Coupon-Collector expert blowup; dense GDN uses `B=4` to grab 3-tok phrases in 1 wave.
                  (cold-cap (if has-m? 2 4)))
             (s32vector-set! s.v-toks-buf 0 cur-tok)
             (s32vector-set! s.v-pars-buf 0 -1)
@@ -643,14 +636,23 @@
                               s.v-toks-buf s.v-pars-buf 1 wave-cap 2 #t cold-cap hot?))))
               (let-values (((v-n br-cnt g-nodes)
                             (cond
-                              ((fx> sx-n 1) (values sx-n sx-br 0))
-                              (turn-0?      (values 1 0 0))
-                              (else
+                              ((fx> sx-n 1)
+                               (if (and has-r? (fx> sx-br 0) (fx> sx-n 8))
+                                 (let-values (((n8 b8 _m8)
+                                               (suffix-drafter-propose-from-root!
+                                                 s.suffix-drv ring tlen cur-tok 0
+                                                 s.v-toks-buf s.v-pars-buf 1 (fxmin 8 wave-cap) 2 #t cold-cap hot?)))
+                                   (values n8 b8 0))
+                                 (values sx-n sx-br 0)))
+                              (turn-0? (values 1 0 0))
+                              ((or (and s.grammar-opt (not s.grammar-hard-r1?))
+                                   (and slot (SubMsDraftSlotIface? slot)))
                                (jacobi-build-multibranch-tree-v!
                                  s.mb-pool s.prev2-tok s.prev1-tok cur-tok
                                  s.v-toks-buf s.v-pars-buf (fxmin (if has-r? 8 16) room) has-r?
                                  (and s.grammar-opt (not s.grammar-hard-r1?) s.grammar-opt)
-                                 slot budget)))))
+                                 slot budget))
+                              (else (values 1 0 0)))))
                 (set! s.grammar-tree-nodes (fx+ s.grammar-tree-nodes g-nodes))
                 ;; Check if we are in pure incompressible `B=1` prose.
                 ;; On MoE models (`has-m?`), suppress `B=2` canary waves while `budget == 0`
@@ -694,12 +696,13 @@
                            (set! s.total-waves (fx+ s.total-waves 1))
                            (set! s.total-tokens (fx+ s.total-tokens 1))
                            (values 1 0 'cegar-b1)))))
-                    ;; Regime 3c: Direct Zero-Overhead `B=1` Fast-Path (100% hardware speed-of-light,
-                    ;; zero tree/snapshot/jacobi overhead on incompressible pure prose!)
+                    ;; Regime 3c: Direct Zero-Overhead `B=1` Fast-Path (uses 1-CB fused
+                    ;; `ExactBitplaneLmHeadPruner.` when `Q6_K` pruner is attached -> `0-ULP` exact!)
                     (pure-b1?
                      (pb-session-flush! s)
                      (let* ((seed s.step-seed)
-                            (rc   (gpu-prog-run-step! prog tenc cur-tok 0.0 seed s.meta4 #f)))
+                            (rc   (gpu-prog-run-step! prog tenc cur-tok 0.0 seed s.meta4
+                                                      (jacobi-metal-driver-pruner-opt d))))
                        (set! s.step-seed (fx+ seed 1))
                        (if (or (not (fx= rc 0)) (fx> (u32vector-ref s.meta4 1) 0))
                          (values 0 1 'direct-b1-error)

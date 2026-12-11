@@ -23,7 +23,8 @@
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops
                  u8-put-u32-le! u32s->u8v-le pack-gpu-dispatch-256b!)
         :tao3k/kontinuum/std/contracts/objects
-        "device-program.ss")
+        "device-program.ss"
+        "graph-dispatch-encoder.ss")
 
 (export
   +q6k-msb3-sb-bytes+
@@ -33,9 +34,12 @@
   +exact-lmhead-max-batch+
   (struct-out exact-lmhead-pruner)
   ExactBitplaneLmHeadPruner.
+  exact-lmhead-pruner-q6k?
   exact-lmhead-pruner-create
+  exact-lmhead-pruner-warmup-psos!
   exact-lmhead-pruner-update-seeds!
   exact-lmhead-pruner-submit!
+  exact-lmhead-pruner-submit-fused!
   exact-lmhead-pruner-run!
   exact-lmhead-pruner-read-margins!
   exact-lmhead-pruner-last-margin
@@ -82,9 +86,14 @@
    hot-ring
    hot-ring-pos
    tape-u8
+   fused-tape-u8
    stats-u32
    margin-f32)
   transparent: #t)
+
+(def (exact-lmhead-pruner-q6k? pruner) => :boolean
+  (and (exact-lmhead-pruner? pruner)
+       (eq? (exact-lmhead-pruner-w-dtype pruner) 'q6_k)))
 
 (def (%cdiv a b) (quotient (+ a (- b 1)) b))
 
@@ -126,13 +135,14 @@
 ;; Initialize & pack exact bit-plane + per-row residual L2 norm on GPU ONCE (`< 5 ms`).
 ;; Supports BOTH `Q6_K` (MSB-3, `128 B / 256 w`) and `Q4_0` (mean-centered row-scaled
 ;; Lloyd-Max 3-bit, `96 B / 256 w`, zero block scales). Returns `#f` if unsupported.
-(def (exact-lmhead-pruner-create prog)
+(def (exact-lmhead-pruner-create prog (q6k-only? #f))
   (let-values (((idx dt-sym w0 h-in out-tok out-val V H softcap-u32)
                 (call-with-values (lambda () (%find-supported-lmhead-op prog))
                   (lambda xs (if (= (length xs) 9)
                                (apply values xs)
                                (values #f #f #f #f #f #f #f #f #f))))))
     (and idx
+         (or (not q6k-only?) (eq? dt-sym 'q6_k))
          (= (modulo H 256) 0)
          (let* ((q40?   (eq? dt-sym 'q4_0))
                 (p-mean (if q40? (%pso1 prog "mg_q40_compute_wmean") 0))
@@ -199,7 +209,23 @@
                     prog idx dt-sym w0 h-in out-tok out-val V H softcap-u32
                     b-plane b-dplane b-rnorm b-wmean b-mdot b-ub b-seeds b-gamma b-btok b-hnorm
                     b-scnt b-sids b-indir b-bval b-bidx b-bval2 b-omrg max-blks
-                    seeds hot 0 tape (make-u32vector 5 0) (make-f32vector +exact-lmhead-max-batch+ 0.0))))))))
+                    seeds hot 0 tape (make-u8vector (* 64 +dev-disp-bytes+) 0)
+                    (make-u32vector 5 0) (make-f32vector +exact-lmhead-max-batch+ 0.0))))))))
+
+;; Pre-resolve all pruner Metal PSOs on CPU (ZERO GPU dispatch) so first live B=1
+;; pruned step never stalls on shader pipeline compilation.
+(def (exact-lmhead-pruner-warmup-psos! (pruner : exact-lmhead-pruner))
+  (let* ((prog (exact-lmhead-pruner-prog pruner))
+         (q40? (eq? (exact-lmhead-pruner-w-dtype pruner) 'q4_0)))
+    (for-each
+      (lambda (fn) (%pso1 prog fn))
+      (list (if q40? "mg_lmhead_q40_prep_h_b" "mg_lmhead_q6k_prep_h_b")
+            (if q40? "mg_lmhead_q40_self_seed_gamma_b" "mg_lmhead_q6k_self_seed_gamma_b")
+            "mg_lmhead_filter_ub_b"
+            "mg_lmhead_q6k_build_indir"
+            "mg_lmhead_q6k_final_reduce_b"
+            (if q40? "mg_lmhead_q40_lm3_prune_m1" "mg_lmhead_q6k_msb3_prune_m1")
+            (if q40? "mg_lmhead_q40_exact_verify_m1" "mg_lmhead_q6k_exact_verify_m1")))))
 
 ;; Update seed anchors (`tok-list` takes priority, merged with rolling hot-token ring, deduplicated!).
 (def (exact-lmhead-pruner-update-seeds! (pruner : exact-lmhead-pruner) tok-list)
@@ -237,9 +263,9 @@
 ;; Optional `margin-slack` (`>= 0.0`) widens survivor filtering to `ub >= gamma - slack`
 ;; so `out_margin[b]` yields an exact mathematical lower bound on `z[top1] - z[top2]`
 ;; (exact whenever `z[top1] - z[top2] <= slack` or overflow, guaranteed `>= slack` otherwise).
-(def (exact-lmhead-pruner-submit! (pruner : exact-lmhead-pruner) (B : :fixnum)
-                                  (temp 0.0) (g-seed 0) (softcap-override #f)
-                                  (margin-slack 0.0))
+(def (%encode-pruner-tape! (pruner : exact-lmhead-pruner) (B : :fixnum)
+                           (temp 0.0) (g-seed 0) (softcap-override #f)
+                           (margin-slack 0.0))
   (let* ((prog   (exact-lmhead-pruner-prog pruner))
          (q40?   (eq? (exact-lmhead-pruner-w-dtype pruner) 'q4_0))
          (V      (exact-lmhead-pruner-vocab-size pruner))
@@ -280,7 +306,7 @@
          (mblks  (exact-lmhead-pruner-max-blks pruner)))
     (let lp ((b0 0) (ci 0))
       (if (>= b0 eff-B)
-        (gpu-prog-submit-tape! prog tape ci)
+        ci
         (let* ((bm     (min 16 (- eff-B b0)))
                (m-tag  (cond ((= bm 1) "m1") ((<= bm 4) "m4") ((<= bm 8) "m8") (else "m16")))
                (rpt-pr (if (> bm 4) 8 16))
@@ -325,6 +351,44 @@
                        `((0 ,hbval) (1 ,hbidx) (2 ,hbval2) (3 ,hindr) (4 ,hgam) (5 ,hbtok) (6 ,hotok) (7 ,hoval) (8 ,homrg))
                        `((9 ,mblks) (10 ,b0) (11 ,ms-u32)))
           (lp (+ b0 bm) (+ ci 7)))))))
+
+(def (%ensure-fused-tape! (pruner : exact-lmhead-pruner) (need-bytes : :fixnum))
+  (let ((cur (exact-lmhead-pruner-fused-tape-u8 pruner)))
+    (if (and (u8vector? cur) (fx>= (u8vector-length cur) need-bytes))
+      cur
+      (let ((nv (make-u8vector (fxmax need-bytes (fx* 2 (if (u8vector? cur) (u8vector-length cur) 4096))) 0)))
+        (set! (exact-lmhead-pruner-fused-tape-u8 pruner) nv)
+        nv))))
+
+(def (exact-lmhead-pruner-submit! (pruner : exact-lmhead-pruner) (B : :fixnum)
+                                  (temp 0.0) (g-seed 0) (softcap-override #f)
+                                  (margin-slack 0.0))
+  (let ((nd (%encode-pruner-tape! pruner B temp g-seed softcap-override margin-slack)))
+    (gpu-prog-submit-tape! (exact-lmhead-pruner-prog pruner)
+                           (exact-lmhead-pruner-tape-u8 pruner) nd)))
+
+;; Single-CB Fused Body + Exact Bitplane LM-Head Pruner Submit!
+;; Appends the 7 pruner dispatches (including hardware `KONT_GPU_DISP_INDIRECT`) directly
+;; onto the cached `graph-tape-encoder` body tape (`0..nops-1`), eliminating the 2nd
+;; command-buffer submit & inter-CB sync bubble on every `B=1` pure-prose step.
+(def (exact-lmhead-pruner-submit-fused! (pruner : exact-lmhead-pruner) tenc
+                                        (B : :fixnum) (pos0 : :fixnum)
+                                        (akb : :fixnum := 0)
+                                        (temp 0.0) (g-seed 0) (softcap-override #f)
+                                        (margin-slack 0.0))
+  (let* ((prog (exact-lmhead-pruner-prog pruner))
+         (nops (gpu-prog-op-count prog)))
+    (let-values (((body-tape body-nd save-r)
+                  (graph-tape-compile-or-patch-range! tenc 0 (fx- nops 1) B pos0 #f akb)))
+      (let* ((prn-nd  (%encode-pruner-tape! pruner B temp g-seed softcap-override margin-slack))
+             (tot-nd  (fx+ body-nd prn-nd))
+             (body-nb (fx* body-nd +dev-disp-bytes+))
+             (prn-nb  (fx* prn-nd +dev-disp-bytes+))
+             (ftape   (%ensure-fused-tape! pruner (fx+ body-nb prn-nb)))
+             (mark    (if (not (fx= save-r 0)) 1 0)))
+        (subu8vector-move! body-tape 0 body-nb ftape 0)
+        (subu8vector-move! (exact-lmhead-pruner-tape-u8 pruner) 0 prn-nb ftape body-nb)
+        (gpu-prog-submit-tape! prog ftape tot-nd mark)))))
 
 (def (exact-lmhead-pruner-run! (pruner : exact-lmhead-pruner) (B : :fixnum)
                                (temp 0.0) (g-seed 0) (softcap-override #f)

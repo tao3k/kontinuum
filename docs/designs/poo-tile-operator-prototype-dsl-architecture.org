@@ -108,9 +108,17 @@ Every spec passes four static microsecond gates before admission:
   Zero-Shift FP32 GEMV, Narrow-BN MMA, Hoisted =Q4_K= MoE Down & Narrow FP32 catalog (=614L=, 15 ops).
 - =kernel/tile-schedule/tile-dispatch-solver.ss=: Consumes =tile-op-catalog-descriptors=
   directly from POO operator prototypes with physically calibrated dual-weight GLU accounting.
-- =runtime/decode/features/jacobi-lookahead/{suffix-tree-drafter,tree-grammar-driver}.ss=:
-  16K prefix-trie multi-branch drafter with internal bifurcation & >=75% empirical 2-token
-  consensus anchor promotion, MoE Coupon-Collector exponential width ramp, and turn-entry guard.
+- =kernel/tile-pipeline/{portable-tile-lowering,graph-ast/paired-k-dequant-helpers}.ss=:
+  5-backend portable =.u32-as-f16x2= lowering and IEEE-754 FP16 magic-bias (=0x64006400=)
+  zero-convert =Q4_0= dequantization across Metal, CUDA, ROCm, Ascend, and Vulkan.
+- =runtime/decode/features/jacobi-lookahead/{engine,device-driver,suffix-tree-drafter,tree-grammar-driver}.ss=:
+  16K prefix-trie multi-branch drafter with same-depth tie fork budgeting, empirical >=75%
+  2-token consensus anchors, strict =max-j=0= zero-leak ROI gating, =B=16= locked linear GDN
+  chains (`Tree-WY <= 8`), MoE exponential width ramp (`2 -> 8 -> 16`), and multi-segment
+  CPU =R1= forced-span coalescing.
+- =runtime/decode/{exact-lmhead-pruner,device-wave-actuator,moe-certified-sparse-driver}.ss=:
+  Single-CB fused =ExactBitplaneLmHeadPruner.= (=exact-lmhead-pruner-submit-fused!=) eliminating
+  inter-CB sync bubbles on =Q6_K= =B=1= and certified sparse MoE steps.
 - =runtime/decode/features/structural-grammar/engine.ss=: Prefix-aware =R1= closed-set oracle
   and =$EOF=-only LR(1) single-object accept detection.
 - =runtime/decode/{cross-turn-cartridge,epistemic-chat-session,oopp-wave-planner}.ss=:

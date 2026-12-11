@@ -83,6 +83,7 @@
       (warp-min       .warp-min       expr)
       (u16-as-f16     .u16-as-f16     expr)
       (u16-as-f16r    .u16-as-f16r    expr)
+      (u32-as-f16x2   .u32-as-f16x2   expr)
       (f16-lit        .f16-lit        val)
       (ld-ro          .ld-ro          sym  expr)
       (ld-local       .ld-local       sym  expr)

@@ -31,6 +31,9 @@
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         :tao3k/kontinuum/runtime/decode/platform-profile
         :tao3k/kontinuum/runtime/decode/self-draft-engine
+        :tao3k/kontinuum/runtime/decode/exact-lmhead-pruner
+        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/types
+        :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/engine
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/suffix-tree-drafter
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/types
         :tao3k/kontinuum/runtime/decode/features/structural-grammar/registry
@@ -333,4 +336,46 @@
         (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'gated-linear-unit 'q4_0 4 9216 2560 #t #f))
                => "mg_glu_spec_q4_0_m4")
         (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'gated-linear-unit 'q4_0 8 9216 2560 #t #f))
-               => "mg_glu_pk_v8_f16_q4_0")))))
+               => "mg_glu_pk_v8_f16_q4_0")))
+
+    (test-case "8. Zero-Leak max-j=0 Planner, Deep Verbatim B=16 Spine Priority & FP16 Magic-Bias Q4_0 Lowering"
+      ;; (a) `max-j = 0` planner MUST stay strictly at `budget = 0, lookahead = 0, canary = #f` even after
+      ;;     multi-token positive-ROI waves and cooldown intervals (never leaks B=2 waves into pure prose!).
+      (let ((p    (create-jacobi-lookahead-planner 0 0 3 4))
+            (toks (make-s32vector 8 0))
+            (pars (make-s32vector 8 -1)))
+        (s32vector-set! toks 0 42)
+        (s32vector-set! pars 0 -1)
+        (do ((w 0 (fx+ w 1))) ((fx>= w 6))
+          (let ((plan (jacobi-plan-disjoint-wave! p toks pars 1 8 #t)))
+            (check (jacobi-wave-plan-lookahead-count plan) => 0)
+            (check (jacobi-wave-plan-canary-probe? plan) => #f)
+            (let ((snap (jacobi-observe-wave-outcome! p 6 20.0 18.0)))
+              (check (jacobi-roi-snapshot-lookahead-budget snap) => 0)
+              (check (jacobi-roi-snapshot-max-lookahead-slots snap) => 0)))))
+      ;; (b) Strictly deeper unique verbatim spine (`best-m >= 4`) MUST NOT sacrifice slots to a shallow
+      ;;     `mlen=2` distraction — emits a full linear `B=16` chain (`br = 0`) for 0-replay GDN/MoE commit!
+      (let* ((drv (create-suffix-window-drafter))
+             (vt  (make-s32vector 20 0))
+             (vp  (make-s32vector 20 -1)))
+        (suffix-drafter-seed-tokens! drv
+          '(10 20 30 40 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 999
+            88 30 40 777 778 779))
+        (s32vector-set! vt 0 40) (s32vector-set! vp 0 -1)
+        (let-values (((n br ml) (suffix-drafter-propose-from-root!
+                                  drv (s32vector 10 20 30) 3 40 0 vt vp 1 16 2 #t 4 #t)))
+          (check n => 16)
+          (check br => 0)
+          (check (>= ml 4) => #t)
+          (do ((i 1 (fx+ i 1))) ((fx>= i 16))
+            (check (s32vector-ref vp i) => (fx- i 1)))))
+      ;; (c) 5-backend lowering of FP16 magic-bias `Q4_0` Paired-K tiles + Metal `c-tree-validate!` + pruner guard
+      (check (exact-lmhead-pruner-q6k? #f) => #f)
+      (for-each
+        (lambda (L)
+          (let ((ast (emit-paired-k-verify-tiles-ast L)))
+            (check (fx> (length ast) 20) => #t)))
+        (all-tile-lowerings))
+      (let ((u (sexpr->c-tree (cons 'msl-unit (emit-paired-k-verify-tiles-ast MetalTileLowering.)) #f)))
+        (c-tree-validate! u)
+        (check (fx> (string-length (c-tree->string u)) 40000) => #t)))))

@@ -102,11 +102,19 @@ contracts, ZERO =Any=, ZERO CLOS-MOP overhead on hot paths, ZERO C/FFI, ZERO raw
      emit strictly via native POO catalogs + =tile-op-dsl.ss=, with physically calibrated
      dual-weight GLU accounting in =tile-dispatch-solver.ss= (=zshift_m1/m2= at =B=1..2=,
      =spec_m4= at =B=3..4=, =pk_v8_f16= at =B=5..8=).
-   - =suffix-tree-drafter.ss= & =tree-grammar-driver.ss= implement a =16K=-window prefix-trie
-     multi-branch drafter (internal depth->=2 bifurcation via =follow-or-add-node!= + empirical
-     >=75% 2-token consensus anchor promotion), MoE Coupon-Collector exponential tree-width
-     ramp (=cold B=2 -> warm B=8 -> locked B=16=, never Pareto-dominated =B=32=), turn-entry
-     header guard, incremental delta seeding (=pb-session-seed-delta-tokens!=), and session-open
+   - =paired-k-dequant-helpers.ss= & =portable-tile-lowering.ss= emit 5-backend portable
+     IEEE-754 FP16 magic-bias (=0x64006400=, =.u32-as-f16x2=) zero-convert =Q4_0= unpack
+     across Metal, CUDA, ROCm, Ascend CANN, and Vulkan Compute.
+   - =suffix-tree-drafter.ss=, =engine.ss=, =device-driver.ss=, & =tree-grammar-driver.ss=
+     implement a =16K=-window prefix-trie multi-branch drafter with same-depth tie fork
+     budgeting (preserving full =B=16= linear verbatim spines on deep =best-m >= 4= matches),
+     empirical >=75% 2-token consensus anchor promotion, strict =max-j=0= zero-leak ROI
+     gating (zero phantom =B=2= waves on pure prose), =B=16= locked linear GDN chains with
+     zero-replay commit (keeping branching Tree-WY =<= 8=), MoE Coupon-Collector exponential
+     width ramp (=2 -> 8 -> 16= at =streak >= 2=), multi-segment CPU =R1= forced-span
+     coalescing (collapsing multi-field JSON schemas into 2 GPU waves), turn-entry header
+     guard, incremental delta seeding (=pb-session-seed-delta-tokens!=), 1-CB fused
+     =ExactBitplaneLmHeadPruner.= (=exact-lmhead-pruner-submit-fused!=), and session-open
      CPU PSO pre-warming (=epistemic-chat-session.ss=).
    - Full =16384=-slot =MgMoeBuckets= pair routing (=moe-buckets-and-small.ss=), =512=-token
      lossless OOPP tail spine (=oopp-wave-planner.ss=), 1-CB wave commit (=gpu-prog-commit-wave-1cb!=),

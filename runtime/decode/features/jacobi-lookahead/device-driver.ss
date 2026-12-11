@@ -372,9 +372,17 @@
     (let* ((prog     d.prog)
            (tenc     d.tenc)
            (nops     (gpu-prog-op-count prog))
-           ;; Zero-Blit GDN Tree-WY stays strictly `<= 8`; pure-attention AMX
-           ;; sweet-spot verification trees scale cleanly up to `32` slots!
-           (hw-lim   (if d.has-rec? 8 32))
+           ;; Zero-Blit GDN Tree-WY stays strictly `<= 8` on branching trees, while
+           ;; linear GDN chains (`save-rec = 1`, zero-replay on full accept) scale
+           ;; cleanly to `16`; pure-attention AMX trees scale up to `32` slots!
+           (v-chain? (let lp ((i 1 :- :fixnum)) => :boolean
+                       (or (fx>= i v-n)
+                           (and (fx= (s32vector-ref v-pars i) (fx- i 1))
+                                (lp (fx+ i 1))))))
+           (hw-lim   (cond
+                       ((not d.has-rec?) 32)
+                       ((and v-chain? (not d.has-ple?)) 16)
+                       (else 8)))
            (hw-cap   (if (fx> max-cap-override 0)
                        (fxmax 1 (fxmin hw-lim max-cap-override))
                        hw-lim))
@@ -391,7 +399,8 @@
       ;; Pure-attention wide verification trees (`v-clamped > 16`) or fused
       ;; `R1`+Tree waves (`fpl > 0`) bypass `J` lookahead bloat (`jn = 0`) and
       ;; stage directly onto `emmu-kv-stage-tree!` (`max-nodes = 64`).
-      (let* ((direct-v? (or (fx> v-clamped 16) (fx> fpl 0)))
+      (let* ((direct-v? (or (fx> v-clamped 16) (fx> fpl 0)
+                            (and d.has-rec? v-chain? (fx> v-clamped 8))))
              (plan      (if direct-v?
                           #f
                           (let ((plan-cap (if (fx>= v-clamped 4) v-clamped (fxmin 16 seq-cap))))
@@ -404,9 +413,10 @@
              (st        d.kv-tree)
              (t0        (%now-us))
              (use-conf? (and d.has-moe? (fx> jn 0) (fx>= d.confine-buf-id 0)))
-             ;; Silicon ROI gate: `ExactBitplaneLmHeadPruner.` beats full LM-head at `B <= 2`
-             ;; (`-1.23 ms` on Gemma-4-26B), while unseeded lookahead `B >= 3` can overflow.
-             (use-prn? (and d.pruner-opt (fx>= tot 1) (fx<= tot 2)
+             ;; Silicon ROI gate: 1-CB fused `ExactBitplaneLmHeadPruner.` strictly wins at
+             ;; `B = 1` on `Q6_K` 262K vocab (`6/262K` survivors, `0-ULP`), while `Q4_0` full
+             ;; LM-head (`2.0 ms`) and `B >= 2` batched AMX LM-head already beat union pruning.
+             (use-prn? (and d.pruner-opt (exact-lmhead-pruner-q6k? d.pruner-opt) (fx= tot 1)
                             (fx< (graph-tape-encoder-shortlist-buf-id tenc) 0))))
         (gpu-prog-ensure-batch-capacity! prog tot)
         (if (not (emmu-kv-stage-tree! st pos0 stage-t stage-p
@@ -426,13 +436,6 @@
                  (save-rec (cond ((not (and d.has-rec? (fx> eff-n 1))) 0)
                                  (ro-gdn? 2)
                                  (else 1))))
-            (when use-prn?
-              (let ((et (emmu-kv-tree-state-eff-tokens st)))
-                (exact-lmhead-pruner-update-seeds!
-                  d.pruner-opt
-                  (let lp ((i 0) (acc '()))
-                    (if (fx>= i eff-n) (reverse acc)
-                      (lp (fx+ i 1) (cons (s32vector-ref et i) acc)))))))
             (let ((rc
                    (dynamic-wind
                      (lambda ()
@@ -443,14 +446,10 @@
                                                        eff-n save-rec plan-u8)))
                          (if (not (fx= r0 0))
                            r0
-                           (let* ((tkt0 (if use-prn?
-                                          (graph-tape-submit-range! tenc 0 (fx- nops 1) eff-n pos0 0 akb)
-                                          -1))
-                                  (tkt  (if use-prn?
-                                          (if (fx>= tkt0 0) (exact-lmhead-pruner-submit! d.pruner-opt eff-n 0.0 0) -1)
+                           (let* ((tkt  (if use-prn?
+                                          (exact-lmhead-pruner-submit-fused! d.pruner-opt tenc eff-n pos0 akb 0.0 0)
                                           (graph-tape-submit-range! tenc 0 nops eff-n pos0 1 akb)))
-                                  (r1   (if (fx>= tkt 0) (gpu-prog-wait-ticket! prog tkt) -1))
-                                  (_w0  (when (fx>= tkt0 0) (gpu-prog-wait-ticket! prog tkt0))))
+                                  (r1   (if (fx>= tkt 0) (gpu-prog-wait-ticket! prog tkt) -1)))
                              (gpu-prog-release-tickets! prog)
                              (if (fx= r1 0)
                                (gpu-prog-end-wave! prog eff-n 1 0 preds d.st4)

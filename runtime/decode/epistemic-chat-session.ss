@@ -103,6 +103,10 @@
                         (graph-tape-compile-or-patch-range! tenc 0 nops B 0 #t 0)
                         (void))))
         '(1 2 4 8 16))
+      (with-catch (lambda (_e) (void))
+                  (lambda ()
+                    (graph-tape-compile-or-patch-range! tenc 0 (fx- nops 1) 1 0 #f 0)
+                    (void)))
       (for-each
         (lambda (nm)
           (with-catch (lambda (_e) (void))
@@ -121,7 +125,8 @@
          (_warm  (%warmup-decode-psos! g tenc))
          (pool   (model-session-attach-gdn-pool! sess slot-cap))
          (cart   (create-cross-turn-cartridge-manager g slot-cap: slot-cap pool: pool))
-         (prn    (and enable-pruner? (exact-lmhead-pruner-create g)))
+         (prn    (and enable-pruner? (exact-lmhead-pruner-create g (not enable-moe-sp?))))
+         (_wprn  (when prn (exact-lmhead-pruner-warmup-psos! prn)))
          (moe-sp (and enable-moe-sp? prn (moe-sparse-driver-create g tenc prn moe-active-k)))
          (jdrv   (create-jacobi-metal-driver g tenc max-j: 0 init-budget: 0 pruner-opt: prn))
          (ws     (create-epistemic-wave-session jdrv moe-sparse-opt: moe-sp))
@@ -129,7 +134,7 @@
          (codec  (make-model-session-bpe-codec sess)))
     (make-epistemic-chat-driver
       sess cart jdrv ws greg codec 0 0 #f
-      (make-s32vector 32 0) (make-s32vector 33 0)
+      (make-s32vector 64 0) (make-s32vector 65 0)
       '() #f #f
       0.0 0.0 0)))
 

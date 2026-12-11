@@ -484,7 +484,11 @@
                                    (fxmin lim (fx+ cur-n (fxmax 1 (fx- cold-cap 1))))))
                        (n        cur-n)
                        (branches 0)
-                       (has-alt? (and (fx>= c-cnt 2) (fx>= (s32vector-ref c-mlen 1) 2)))
+                       ;; Reserve fork budget ONLY when a competing branch ties at the same
+                       ;; maximum suffix depth `best-m` (preserving full B=16 linear spines
+                       ;; on unique verbatim code/context matches!).
+                       (has-alt? (and (not cons-hit?) (fx>= c-cnt 2)
+                                      (fx= (s32vector-ref c-mlen 1) best-m)))
                        (rem-tot  (fx- eff-lim cur-n))
                        (fork-res (cond
                                    ((not has-alt?) 0)
@@ -527,8 +531,8 @@
                         (when (and (fx< hi hlen) (fx< n spine-lim))
                           (let ((idx (follow-or-add-node! par (s32vector-ref hist hi))))
                             (when idx (lp (fx+ hi 1) (:- idx :fixnum)))))))
-                    ;; 2. Merge competing prefix-trie forks (depth 1 OR arbitrary internal depth `d >= 2`!)
-                    (let ((alt-min (if cons-hit? 1 2)))
+                    ;; 2. Merge competing prefix-trie forks (at matching depth on deep spines!)
+                    (let ((alt-min (if cons-hit? 1 (if (fx>= best-m 4) best-m 2))))
                       (do ((ci 1 (fx+ ci 1))) ((or (fx>= ci c-cnt) (fx>= n eff-lim)))
                         (when (fx>= (s32vector-ref c-mlen ci) alt-min)
                           (let* ((pi     (s32vector-ref c-pos ci))
