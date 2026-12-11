@@ -9,7 +9,6 @@
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/batch-mv-wide
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/spec-quant-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/sxhalf-quant-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/coal-amx-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/compact-amx-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/paired-k-amx-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/paired-k-verify-tiles
@@ -24,11 +23,9 @@
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/gpu-native-quant-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/eagle-draft-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/coalesced-lmhead-mma-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/silicon-ceiling-quant-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/silicon-ceiling-moe-gdn-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/narrow-quant-decode-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/moe-gdn-decode-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/ptq-tglut-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/ffn-bitplane-pruning-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/bitplane-self-draft-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/moe-router-mass-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/moe-lookahead-confinement-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/grouped-verify-attn-tiles)
@@ -42,7 +39,6 @@
           (emit-batch-mv-wide-ast)
           (emit-spec-quant-tiles-ast)
           (emit-sxhalf-quant-tiles-ast)
-          (emit-coal-amx-tiles-ast)
           (emit-compact-amx-tiles-ast)
           (emit-paired-k-amx-tiles-ast)
           (emit-paired-k-verify-tiles-ast)
@@ -58,11 +54,9 @@
           (emit-gpu-native-quant-tiles-ast)
           (emit-eagle-draft-tiles-ast)
           (emit-coalesced-lmhead-mma-tiles-ast)
-          (emit-silicon-ceiling-quant-tiles-ast)
-          (emit-silicon-ceiling-moe-gdn-tiles-ast)
+          (emit-narrow-quant-decode-tiles-ast)
+          (emit-moe-gdn-decode-tiles-ast)
           (emit-ptq-tglut-tiles-ast)
-          (emit-ffn-bitplane-pruning-tiles-ast)
-          (emit-bitplane-self-draft-tiles-ast)
           (emit-moe-router-mass-tiles-ast)
           (emit-moe-lookahead-confinement-tiles-ast)
           (emit-grouped-verify-attn-tiles-ast)))

@@ -358,7 +358,7 @@
         (u64vector-set! out14 13 (residency-vm-evictions vm))
         1))))
 
-;; Post-Bandwidth Shared SLC 3-Partition Quota (`REQ-KVRS-2..3`, `REQ-EMMU-SC-5`):
+;; Shannon-Entropy Shared SLC 3-Partition Quota (`REQ-KVRS-2..3`, `REQ-EMMU-SC-5`):
 ;; `tlb <= 8 MiB`, `lattice <= 6 MiB`, `core <= 12 MiB`, combined `<= 24 MiB`,
 ;; preserving `>= 8 MiB` host WindowServer UI headroom on `>= 32 MiB` chips.
 (def (slc-partition-within-quota? (tlb-mib : :fixnum)

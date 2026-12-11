@@ -21,8 +21,8 @@
                  emit-zero-shift-hoisted-tiles-ast)
         (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/coalesced-lmhead-mma-tiles
                  emit-coalesced-lmhead-mma-tiles-ast)
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/silicon-ceiling-quant-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/silicon-ceiling-moe-gdn-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/narrow-quant-decode-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/moe-gdn-decode-tiles
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         :tao3k/kontinuum/runtime/decode/platform-profile
         :tao3k/kontinuum/runtime/decode/exact-lmhead-pruner
@@ -111,11 +111,11 @@
                => "mg_lmhead_pk_v16_f16_q6_k")
         (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'lm-head 'q6_k 64 262144 2816 #t #t))
                => "mg_lmhead_camx_m64_q6_k")
-        ;; Verify 5-backend portability of silicon-ceiling quant & MoE/GDN tile modules
+        ;; Verify 5-backend portability of narrow-quant & MoE/GDN decode tile modules
         (for-each
           (lambda (L)
-            (check (length (emit-silicon-ceiling-quant-tiles-ast L)) => 18)
-            (check (length (emit-silicon-ceiling-moe-gdn-tiles-ast L)) => 4))
+            (check (length (emit-narrow-quant-decode-tiles-ast L)) => 18)
+            (check (length (emit-moe-gdn-decode-tiles-ast L)) => 3))
           (all-tile-lowerings))))
 
     (test-case "5. Pillar 2 Mid-Layer Compaction Fail-Closed Survival Validation & Plan Remapping"

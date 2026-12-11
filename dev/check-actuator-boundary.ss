@@ -276,7 +276,6 @@
           "kernel/tile-pipeline/graph-ast/spec-quant-tiles.ss"
           "kernel/tile-pipeline/graph-ast/sxhalf-quant-formats.ss"
           "kernel/tile-pipeline/graph-ast/sxhalf-quant-tiles.ss"
-          "kernel/tile-pipeline/graph-ast/coal-amx-tiles.ss"
           "kernel/tile-pipeline/graph-ast/compact-amx-tiles.ss"
           "kernel/tile-pipeline/graph-ast/paired-k-dequant-helpers.ss"
           "kernel/tile-pipeline/graph-ast/paired-k-amx-tiles.ss"
@@ -289,8 +288,11 @@
           "kernel/tile-pipeline/graph-ast/exact-lmhead-pruning-tiles.ss"
           "kernel/tile-pipeline/graph-ast/exact-lloyd-lmhead-pruning-tiles.ss"
           "kernel/tile-pipeline/graph-ast/ptq-tglut-tiles.ss"
-          "kernel/tile-pipeline/graph-ast/ffn-bitplane-pruning-tiles.ss"
-          "kernel/tile-pipeline/graph-ast/bitplane-self-draft-tiles.ss"
+          "kernel/tile-pipeline/graph-ast/gpu-native-quant-tiles.ss"
+          "kernel/tile-pipeline/graph-ast/eagle-draft-tiles.ss"
+          "kernel/tile-pipeline/graph-ast/grouped-verify-attn-tiles.ss"
+          "kernel/tile-pipeline/graph-ast/narrow-quant-decode-tiles.ss"
+          "kernel/tile-pipeline/graph-ast/moe-gdn-decode-tiles.ss"
           "kernel/tile-pipeline/graph-ast/moe-router-mass-tiles.ss"
           "kernel/tile-pipeline/graph-ast/moe-lookahead-confinement-tiles.ss")))
     ;; 7. Production Scheme planes MUST NOT carry redundant `smp` filenames.

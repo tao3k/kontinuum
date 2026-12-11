@@ -2,8 +2,8 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Backend-Agnostic POO Quant-Tile Algebra for Wide Batch & Indirect Shortlist
-;;; (`kernel/tile-pipeline/graph-ast/batch-mv-wide.ss`, ADR-0158).
+;;; Backend-Agnostic POO Quant-Tile Algebra for Indirect Shortlist, Q6_K NR2
+;;; LM-Head, and Batched Concat Utilities (`kernel/tile-pipeline/graph-ast/batch-mv-wide.ss`).
 ;;;
 ;;; ANTI-C-ESCAPE GUARANTEE (enforced by `dev/check-actuator-boundary.ss`):
 ;;;   - ZERO raw vendor GPU tokens (no Metal/CUDA/ROCm/Ascend/Vulkan syntax!).
@@ -26,7 +26,6 @@
 
 (def +r-ptrs+ '#(p0 p1 p2 p3))
 (def (%acc4 r b) (string->symbol (string-append "a" (number->string r) "_" (number->string b))))
-(def (%acc1 b)   (string->symbol (string-append "a_" (number->string b))))
 (def (%xsym p b) (string->symbol (string-append p (number->string b))))
 (def (%for-bm b body) (if (= b 0) body `(if (> bm (u ,b)) (,body))))
 (def (%for-B b body)  (if (= b 0) body `(if (> B (u ,b)) (,body))))
@@ -56,10 +55,6 @@
 (def (%idx4-params L)
   `((,(.call L .gptr-ro 'uchar) W) (ulong rb) (uint i0) (uint i1) (uint i2) (uint i3)
     (,(.call L .gptr-ro 'float) X) (uint K) (uint bm) (uint lane) (,(.call L .priv-ptr 'float4) out)))
-
-(def (%nr1-params L)
-  `((,(.call L .gptr-ro 'uchar) W) (ulong rb) (uint row)
-    (,(.call L .gptr-ro 'float) X) (uint K) (uint B) (uint lane) (,(.call L .priv-ptr 'float) out)))
 
 (def (%q4-unpack-decls L bp-expr)
   `((decl ,(.call L .gptr-ro 'uchar) bp ,bp-expr)
@@ -132,7 +127,6 @@
   block-bytes: 18
   k-shift:     5
   fn-idx4:     'mg_dot4_idx_mv4_q4_0
-  fn-nr1:      'mg_dot1_mv8_q4_0
 
   .emit-idx4:
    (lambda (L)
@@ -172,32 +166,7 @@
                                                (* (f 8.0) ,(%xsym "xs" bi)))))))
                               '(0 1 2 3))))
                   '(0 1 2 3)))
-         ,@(%emit-acc4 L))))
-
-  .emit-nr1:
-   (lambda (L)
-     (.call L .inline-fn 'void (.@ self fn-nr1) (%nr1-params L)
-       `((decl uint nb (shr K (int 5)))
-         (decl uint blk0 (shr lane (int 2)))
-         (decl uint off (* (bit-and lane (u 3)) (u 4)))
-         (decl ,(.call L .gptr-ro 'uchar) pr (+ W (* (call ulong row) rb)))
-         ,@(map (lambda (bi) `(decl float ,(%acc1 bi) (f 0.0))) '(0 1 2 3 4 5 6 7))
-         (for (decl uint b blk0) (< b nb) (+= b (u 8))
-           (decl uint bbase (+ (* b (u 32)) off))
-           ,@(%q4-unpack-decls L '(+ pr (* (call ulong b) (ul 18))))
-           ,@(map (lambda (bi)
-                    (%for-B bi
-                      `(scope
-                         (decl ,(.call L .gptr-ro 'float) xp (+ X (+ (* (u ,bi) K) bbase)))
-                         (decl float4 xl ,(.call L .ld-ro 'float4 'xp))
-                         (decl float4 xh ,(.call L .ld-ro 'float4 '(+ xp (u 16))))
-                         (decl float xs ,(%sum-f4-pair 'xl 'xh))
-                         (+= ,(%acc1 bi)
-                             (* d (- (+ ,(.call L .dot 'lo 'xl) ,(.call L .dot 'hi 'xh))
-                                     (* (f 8.0) xs)))))))
-                  '(0 1 2 3 4 5 6 7)))
-         ,@(map (lambda (bi) (%for-B bi `(set! (ref out (u ,bi)) ,(.call L .warp-sum (%acc1 bi)))))
-                '(0 1 2 3 4 5 6 7))))))
+         ,@(%emit-acc4 L)))))
 
 (.def (QuantQ8Zero. self [QuantFormatBase.])
   name:        "q8_0"
@@ -206,7 +175,6 @@
   block-bytes: 34
   k-shift:     5
   fn-idx4:     'mg_dot4_idx_mv4_q8_0
-  fn-nr1:      'mg_dot1_mv8_q8_0
 
   .emit-idx4:
    (lambda (L)
@@ -242,29 +210,7 @@
                                                ,(.call L .dot 'q1 (%xsym "xb" bi)))))))
                               '(0 1 2 3))))
                   '(0 1 2 3)))
-         ,@(%emit-acc4 L))))
-
-  .emit-nr1:
-   (lambda (L)
-     (.call L .inline-fn 'void (.@ self fn-nr1) (%nr1-params L)
-       `((decl uint nb (shr K (int 5)))
-         (decl uint blk0 (shr lane (int 2)))
-         (decl uint off (* (bit-and lane (u 3)) (u 8)))
-         (decl ,(.call L .gptr-ro 'uchar) pr (+ W (* (call ulong row) rb)))
-         ,@(map (lambda (bi) `(decl float ,(%acc1 bi) (f 0.0))) '(0 1 2 3 4 5 6 7))
-         (for (decl uint b blk0) (< b nb) (+= b (u 8))
-           (decl uint bbase (+ (* b (u 32)) off))
-           ,@(%q8-unpack-decls L '(+ pr (* (call ulong b) (ul 34))))
-           ,@(map (lambda (bi)
-                    (%for-B bi
-                      `(scope
-                         (decl ,(.call L .gptr-ro 'float) xp (+ X (+ (* (u ,bi) K) bbase)))
-                         (decl float4 x0 ,(.call L .ld-ro 'float4 'xp))
-                         (decl float4 x1 ,(.call L .ld-ro 'float4 '(+ xp (u 4))))
-                         (+= ,(%acc1 bi) (* d (+ ,(.call L .dot 'q0 'x0) ,(.call L .dot 'q1 'x1)))))))
-                  '(0 1 2 3 4 5 6 7)))
-         ,@(map (lambda (bi) (%for-B bi `(set! (ref out (u ,bi)) ,(.call L .warp-sum (%acc1 bi)))))
-                '(0 1 2 3 4 5 6 7))))))
+         ,@(%emit-acc4 L)))))
 
 (.def (QuantQ6K. self [QuantFormatBase.])
   name:        "q6_k"
@@ -419,104 +365,8 @@
              (decl float r2v (field (call mg_dot4_tt W i2 N K tt (+ X (* b K)) lane) x))
              (decl float r3v (field (call mg_dot4_tt W i3 N K tt (+ X (* b K)) lane) x))
              (set! (ref out b) (call float4 r0v r1v r2v r3v)))))
-      ,(.call QuantQ4Zero. .emit-nr1 L)
-      ,(.call QuantQ8Zero. .emit-nr1 L)
       ,(.call QuantQ6K.    .emit-nr2 L)
-      ;; 1. Zero-spill 2D-grid `mv4-2d` dense projection (B=1..64)
-      ,(.call L .kernel-2d 'mg_qmm_mv4_2d
-         (list (.call L .buf-arg pu8 'W 0) (.call L .buf-arg pf32-ro 'X 1) (.call L .buf-arg pf32-rw 'Y 2)
-               (.call L .const-arg 'uint 'N 3) (.call L .const-arg 'uint 'K 4)
-               (.call L .const-arg 'uint 'B 5) (.call L .const-arg 'uint 'add_y 6)
-               (.call L .const-arg 'uint 'tt 7))
-         `((decl uint r0 (+ (* ,gx (u 16)) (* sg (u 4))))
-           (decl uint b0 (* ,gy (u 4)))
-           (if (or (>= r0 N) (>= b0 B)) ((return)))
-           (decl uint bm (call min (u 4) (- B b0)))
-           (array-decl float4 vs 4)
-           (call-stmt mg_dot4_mv_tt W r0 N K tt (+ X (* b0 K)) bm lane vs)
-           (if (== lane (u 0))
-             ((for (decl uint b (u 0)) (< b bm) (++ b)
-                (decl float4 v (ref vs b)) (decl uint yb (* (+ b0 b) N))
-                ,@(map (lambda (j fld)
-                         `(if (< (+ r0 (u ,j)) N)
-                            ((set! (ref Y (+ yb (+ r0 (u ,j))))
-                                   (?: add_y (+ (ref Y (+ yb (+ r0 (u ,j)))) (field v ,fld)) (field v ,fld))))))
-                       '(0 1 2 3) '(x y z w)))))))
-      ;; 2. Zero-spill 2D-grid `mv4-2d` fused gated MLP (B=1..64)
-      ,(.call L .kernel-2d 'mg_glu_mv4_2d
-         (list (.call L .buf-arg pu8 'Wg 0) (.call L .buf-arg pu8 'Wu 1)
-               (.call L .buf-arg pf32-ro 'X 2) (.call L .buf-arg pf32-rw 'Y 3)
-               (.call L .const-arg 'uint 'N 4) (.call L .const-arg 'uint 'K 5)
-               (.call L .const-arg 'uint 'B 6) (.call L .const-arg 'uint 'act_kind 7)
-               (.call L .const-arg 'uint 'tt 8))
-         `((decl uint r0 (+ (* ,gx (u 16)) (* sg (u 4))))
-           (decl uint b0 (* ,gy (u 4)))
-           (if (or (>= r0 N) (>= b0 B)) ((return)))
-           (decl uint bm (call min (u 4) (- B b0)))
-           (array-decl float4 gs 4) (array-decl float4 us 4)
-           (call-stmt mg_dot4_mv_tt Wg r0 N K tt (+ X (* b0 K)) bm lane gs)
-           (call-stmt mg_dot4_mv_tt Wu r0 N K tt (+ X (* b0 K)) bm lane us)
-           (if (== lane (u 0))
-             ((for (decl uint b (u 0)) (< b bm) (++ b)
-                (decl float4 g (ref gs b)) (decl float4 u (ref us b))
-                (decl uint yb (* (+ b0 b) N))
-                ,@(map (lambda (j fld)
-                         `(if (< (+ r0 (u ,j)) N)
-                            ((set! (ref Y (+ yb (+ r0 (u ,j))))
-                                   (* (call mg_act (field g ,fld) act_kind) (field u ,fld))))))
-                       '(0 1 2 3) '(x y z w)))))))
-      ;; 3. Single-pass NR=1 `mv8` dense projection (8 accs, Q4_0/Q8_0)
-      ,(.call L .kernel-1d 'mg_qmm_mv8_nr1
-         (list (.call L .buf-arg pu8 'W 0) (.call L .buf-arg pf32-ro 'X 1) (.call L .buf-arg pf32-rw 'Y 2)
-               (.call L .const-arg 'uint 'N 3) (.call L .const-arg 'uint 'K 4)
-               (.call L .const-arg 'uint 'B 5) (.call L .const-arg 'uint 'add_y 6)
-               (.call L .const-arg 'uint 'tt 7))
-         `((decl uint row (+ (* ,g1 (u 4)) sg))
-           (if (>= row N) ((return)))
-           (array-decl float vs 8)
-           (if (== tt (u 2))
-             ((call-stmt mg_dot1_mv8_q4_0 W ,(.call QuantQ4Zero. .row-bytes-expr 'K) row X K B lane vs))
-             ((call-stmt mg_dot1_mv8_q8_0 W ,(.call QuantQ8Zero. .row-bytes-expr 'K) row X K B lane vs)))
-           (if (== lane (u 0))
-             ((for (decl uint b (u 0)) (< b B) (++ b)
-                (decl uint idx (+ (* b N) row))
-                (set! (ref Y idx) (?: add_y (+ (ref Y idx) (ref vs b)) (ref vs b))))))))
-      ;; 4. Single-pass NR=1 `mv8` fused gated MLP (8 accs, Q4_0/Q8_0)
-      ,(.call L .kernel-1d 'mg_glu_mv8_nr1
-         (list (.call L .buf-arg pu8 'Wg 0) (.call L .buf-arg pu8 'Wu 1)
-               (.call L .buf-arg pf32-ro 'X 2) (.call L .buf-arg pf32-rw 'Y 3)
-               (.call L .const-arg 'uint 'N 4) (.call L .const-arg 'uint 'K 5)
-               (.call L .const-arg 'uint 'B 6) (.call L .const-arg 'uint 'act_kind 7)
-               (.call L .const-arg 'uint 'tt 8))
-         `((decl uint row (+ (* ,g1 (u 4)) sg))
-           (if (>= row N) ((return)))
-           (array-decl float gs 8) (array-decl float us 8)
-           (if (== tt (u 2))
-             ((call-stmt mg_dot1_mv8_q4_0 Wg ,(.call QuantQ4Zero. .row-bytes-expr 'K) row X K B lane gs)
-              (call-stmt mg_dot1_mv8_q4_0 Wu ,(.call QuantQ4Zero. .row-bytes-expr 'K) row X K B lane us))
-             ((call-stmt mg_dot1_mv8_q8_0 Wg ,(.call QuantQ8Zero. .row-bytes-expr 'K) row X K B lane gs)
-              (call-stmt mg_dot1_mv8_q8_0 Wu ,(.call QuantQ8Zero. .row-bytes-expr 'K) row X K B lane us)))
-           (if (== lane (u 0))
-             ((for (decl uint b (u 0)) (< b B) (++ b)
-                (set! (ref Y (+ (* b N) row)) (* (call mg_act (ref gs b) act_kind) (ref us b))))))))
-      ;; 5. Zero-spill 2D-grid full-vocab LM-Head (B=1..64)
-      ,(.call L .kernel-2d 'mg_lmhead_mv4_2d
-         (list (.call L .buf-arg pu8 'W 0) (.call L .buf-arg pf32-ro 'X 1)
-               (.call L .buf-arg pf32-rw 'blk_val 2) (.call L .buf-arg pu32-rw 'blk_idx 3)
-               (.call L .const-arg 'uint 'V 4) (.call L .const-arg 'uint 'H 5)
-               (.call L .const-arg 'uint 'B 6) (.call L .const-arg 'float 'softcap 7)
-               (.call L .const-arg 'uint 'n_blks 8) (.call L .const-arg 'uint 'tt 9))
-         `((decl uint r0 (+ (* ,gx (u 16)) (* sg (u 4))))
-           (decl uint b0 (* ,gy (u 4)))
-           (if (>= b0 B) ((return)))
-           (decl uint bm (call min (u 4) (- B b0)))
-           ,(.call L .local-arr 'float 'sv 4) ,(.call L .local-arr 'uint 'si 4)
-           (array-decl float4 raws 4)
-           (if (< r0 V)
-             ((call-stmt mg_dot4_mv_tt W r0 V H tt (+ X (* b0 H)) bm lane raws))
-             ((for (decl uint b (u 0)) (< b bm) (++ b) (set! (ref raws b) (call float4 (neg (f 1e+30)))))))
-           ,(%emit-argmax-epilogue L gx 'r0 'V '((+ r0 (u 0)) (+ r0 (u 1)) (+ r0 (u 2)) (+ r0 (u 3))))))
-      ;; 6. Indirect Dynamic EMMU-KV Vocab Shortlist LM-Head (B=1..64, 30x-32x fewer DRAM bytes!)
+      ;; 1. Indirect Dynamic EMMU-KV Vocab Shortlist LM-Head (B=1..64, 30x-32x fewer DRAM bytes!)
       ,(.call L .kernel-2d 'mg_lmhead_shortlist
          (list (.call L .buf-arg pu8 'W 0) (.call L .buf-arg pf32-ro 'X 1)
                (.call L .buf-arg pu32-ro 'sl_ids 2)

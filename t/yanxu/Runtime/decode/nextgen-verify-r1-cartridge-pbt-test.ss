@@ -26,14 +26,14 @@
         :tao3k/kontinuum/kernel/tile-pipeline/tile-op-prototypes
         :tao3k/kontinuum/kernel/tile-pipeline/tile-op-spec-frontend
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/paired-k-verify-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/bitplane-self-draft-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/grouped-verify-attn-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/zero-shift-hoisted-tiles
         :tao3k/kontinuum/kernel/tile-schedule/tile-dispatch-solver
         :tao3k/kontinuum/models/mtl-graph/contract
         :tao3k/kontinuum/profiles/platforms/objects
         :tao3k/kontinuum/runtime/decode/platform-profile
         :tao3k/kontinuum/runtime/decode/graph-dispatch-spec
-        :tao3k/kontinuum/runtime/decode/self-draft-engine
+        :tao3k/kontinuum/runtime/decode/gpu-native-weight-arena
         :tao3k/kontinuum/runtime/decode/exact-lmhead-pruner
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/types
         :tao3k/kontinuum/runtime/decode/features/jacobi-lookahead/engine
@@ -114,7 +114,7 @@
               (check (ok-head? (.call p0-op .emit-ast L)) => #t))
             (check (length (emit-paired-k-verify-tiles-ast L)) => 54)
             (check (length (emit-paired-k-shortlist-tiles-ast L)) => 2)
-            (check (length (emit-bitplane-self-draft-tiles-ast L)) => 3))
+            (check (length (emit-grouped-verify-attn-tiles-ast L)) => 3))
           (all-tile-lowerings)))
       ;; Full Metal 3 c-tree validation over all 38 verify + shortlist kernels
       (let* ((ks (append (emit-paired-k-verify-tiles-ast MetalTileLowering.)
@@ -220,15 +220,9 @@
                   (StructuralGrammarOracleIface-advance-token! ora (car (enc "}")))
                   (check (lr-structural-oracle-accepted? raw) => #t))))))))
 
-    (test-case "5. DecodeExecutionPlan. POO Lattice & Topology Contracts"
-      (let* ((dense-top (make-model-graph-topology 256 24 8 0 64 32 32 248320 2560 #f #t))
-             (moe-top   (make-model-graph-topology 320 0 30 30 30 0 30 262144 2816 #t #f))
-             (custom-p  (.cc MoeActiveExpertSelfDraftPlan. draft-moe-topk: 3)))
-        (check (model-graph-topology-has-gdn? dense-top) => #t)
-        (check (model-graph-topology-has-moe? moe-top) => #t)
-        (check (.@ DenseBitplaneSelfDraftPlan. draft-strategy) => 'same-model-q2-lm64)
-        (check (.@ MoeActiveExpertSelfDraftPlan. draft-strategy) => 'same-model-moe-topk-q2)
-        (check (.@ custom-p draft-moe-topk) => 3)))
+    (test-case "5. GPU-Native Weight Arena Contract (Zero-Legacy ADR-0246)"
+      (check +q4gpu-wire-dtype+ => 2)
+      (check +q4gpu-tile-bytes+ => 1152))
 
     (test-case "6. Unified Layer-1 Std.Ops <-> Layer-2 GPU Tile-Op Single-Source Algebra & 0-ULP Oracle"
       ;; Sealed StdOpsScopeType validation + rogue rejection
@@ -321,17 +315,17 @@
           (check n => 1)
           (check ml => 0)))
       ;; (c) Migrated native POO + `tile-op-dsl.ss` catalogs lower across all 5 GPU backends & pass Metal c-tree audit!
-      (check (length +bitplane-self-draft-op-catalog+) => 3)
+      (check (length +grouped-verify-attn-catalog+) => 3)
       (check (length +zero-shift-hoisted-ast-catalog+) => 15)
       (for-each
         (lambda (L)
-          (check (length (emit-bitplane-self-draft-tiles-ast L)) => 3)
+          (check (length (emit-grouped-verify-attn-tiles-ast L)) => 3)
           (check (length (emit-zero-shift-hoisted-tiles-ast L)) => 15))
         (all-tile-lowerings))
       (let ((u (sexpr->c-tree
                  (cons 'msl-unit
                        (append (emit-zero-shift-hoisted-tiles-ast MetalTileLowering.)
-                               (emit-bitplane-self-draft-tiles-ast MetalTileLowering.)))
+                               (emit-grouped-verify-attn-tiles-ast MetalTileLowering.)))
                  #f)))
         (c-tree-validate! u)
         (check (> (string-length (c-tree->string u)) 50000) => #t))

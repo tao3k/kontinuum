@@ -52,7 +52,6 @@
   decode-backend-update-lmhead-seeds!
   decode-backend-pruner-stats
   decode-backend-enable-certified-moe-sparse! decode-backend-disable-certified-moe-sparse! decode-backend-moe-sparse-stats
-  decode-backend-enable-ffn-pruner! decode-backend-disable-ffn-pruner! decode-backend-ffn-pruner-stats
   make-actuator-decode-backend
   make-metal-graph-decode-backend
   make-decode-engine
@@ -221,12 +220,6 @@
   (let ((act (hash-get +backend-actuator-table+ bk))) (when act (with-catch void (lambda () (.call act .disable-certified-moe-sparse!))))))
 (def (decode-backend-moe-sparse-stats bk)
   (let ((act (hash-get +backend-actuator-table+ bk))) (and act (with-catch (lambda (_e) #f) (lambda () (.call act .moe-sparse-stats))))))
-(def (decode-backend-enable-ffn-pruner! bk (screen-mode 1) (strict-0ulp? #t) (roi-cutoff 0.50))
-  (let ((act (hash-get +backend-actuator-table+ bk))) (and act (with-catch (lambda (_e) #f) (lambda () (.call act .enable-ffn-dead-neuron-pruner! screen-mode strict-0ulp? roi-cutoff))))))
-(def (decode-backend-disable-ffn-pruner! bk)
-  (let ((act (hash-get +backend-actuator-table+ bk))) (when act (with-catch void (lambda () (.call act .disable-ffn-dead-neuron-pruner!))))))
-(def (decode-backend-ffn-pruner-stats bk)
-  (let ((act (hash-get +backend-actuator-table+ bk))) (and act (with-catch (lambda (_e) #f) (lambda () (.call act .ffn-pruner-stats))))))
 
 ;; Backend-agnostic decode backend over ANY `WaveActuator.` POO adapter
 ;; (Apple Metal, NVIDIA CUDA, AMD ROCm, Huawei Ascend CANN, Vulkan, CPU SIMD).

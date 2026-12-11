@@ -5,7 +5,7 @@
 ;;; Unified Multi-Turn Epistemic Chat Session Driver
 ;;; (`runtime/decode/epistemic-chat-session.ss`).
 ;;;
-;;; Connects the complete post-bandwidth serving backbone end-to-end:
+;;; Connects the complete Shannon-entropy-first serving backbone (ADR-0246) end-to-end:
 ;;;   1. Prefill: ADR-0120 Cross-Turn State Cartridge (`O(blast_radius)` zero-re-prefill
 ;;;      across live continuation & branched rollback) + `B=2048` `N=2` Async Double-Buffered
 ;;;      OOPP Pyramidal Super32 Mega-Waves (`models/mtl-graph/dsl.ss`).
@@ -139,13 +139,15 @@
                                  enable-pruner?:  (enable-pruner? : :boolean := #t)
                                  enable-moe-sp?:  (enable-moe-sp? : :boolean := #f)
                                  moe-active-k:    (moe-active-k : :fixnum := 5)
-                                 enable-q4gpu?:   (enable-q4gpu? : :boolean := #f)
+                                 enable-q4gpu?:   (enable-q4gpu? 'auto)
                                  keg3-path:       (keg3-path #f)
                                  sub-ms-slot:     (sub-ms-slot #f))
   => epistemic-chat-driver
   (let* ((g      (model-session-graph sess))
          (tenc   (make-metal-tape-encoder g))
-         (q4ar   (and enable-q4gpu? (q4gpu-arena-create g)))
+         (use-q4 (cond ((eq? enable-q4gpu? 'auto) (q4gpu-arena-admissible-dense? g))
+                       (else (not (not enable-q4gpu?)))))
+         (q4ar   (and use-q4 (q4gpu-arena-create g)))
          (_q4rw  (when q4ar (q4gpu-arena-install-rewriter! q4ar tenc 'hybrid 2 16)))
          (_warm  (%warmup-decode-psos! g tenc))
          (pool   (model-session-attach-gdn-pool! sess slot-cap))

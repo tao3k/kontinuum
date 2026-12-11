@@ -25,7 +25,9 @@
 (export
   +q4gpu-wire-dtype+
   +q4gpu-tile-bytes+
+  +q4gpu-auto-max-dense-bytes+
   (struct-out q4gpu-weight-arena)
+  q4gpu-arena-admissible-dense?
   q4gpu-arena-create
   q4gpu-arena-install-rewriter!
   q4gpu-arena-clear-rewriter!
@@ -34,6 +36,36 @@
 
 (def +q4gpu-wire-dtype+ 2)
 (def +q4gpu-tile-bytes+ 1152)
+;; Auto-enable cold-arena `Q4_0_GPU` only for non-MoE dense models whose packed
+;; `Q4_0` body fits strictly within `4.5 GiB` unified-memory safety budget.
+(def +q4gpu-auto-max-dense-bytes+ (* 4608 1048576))
+
+(def (q4gpu-arena-admissible-dense? prog (max-bytes : :fixnum := +q4gpu-auto-max-dense-bytes+)) => :boolean
+  (let ((nops (gpu-prog-op-count prog))
+        (v    (make-u32vector 40 0))
+        (seen (make-hash-table-eqv))
+        (has-moe? #f)
+        (tot 0))
+    (let lp ((i 0))
+      (if (or has-moe? (fx>= i nops))
+        (and (not has-moe?) (fx> tot 0) (<= tot max-bytes))
+        (begin
+          (gpu-prog-read-op prog i v)
+          (let ((k (u32vector-ref v 0)) (dt (u32vector-ref v 17)))
+            (cond
+              ((or (fx= k +mg-op-router-topk+) (fx= k +mg-op-moe-gu+))
+               (set! has-moe? #t))
+              ((and (fx= dt +q4gpu-wire-dtype+)
+                    (or (fx= k +mg-op-linear+) (fx= k +mg-op-glu-linear+)))
+               (let ((N (u32vector-ref v 25)) (K (u32vector-ref v 26)))
+                 (when (and (fx> N 0) (fx> K 0) (fx= (fxmodulo K 64) 0))
+                   (let ((add! (lambda (wid)
+                                 (when (and (fx>= wid 0) (fx< wid #x80000000) (not (hash-get seen wid)))
+                                   (hash-put! seen wid #t)
+                                   (set! tot (+ tot (* (%cdiv N 32) (fxquotient K 64) +q4gpu-tile-bytes+)))))))
+                     (add! (u32vector-ref v 9))
+                     (when (fx= k +mg-op-glu-linear+) (add! (u32vector-ref v 10)))))))))
+          (lp (fx+ i 1)))))))
 
 (def (%cdiv (a : :fixnum) (b : :fixnum)) => :fixnum
   (fxquotient (fx+ a (fx- b 1)) b))
@@ -164,7 +196,7 @@
                                      (use-vec? (cond ((fx<= eff-b 4) a.p-vlin-m4)
                                                      ((fx<= eff-b 8) a.p-vlin-m8)
                                                      (else -1)))
-                                     ((fx<= eff-b 8) a.p-lin-m8-f32)
+                                     ((fx<= eff-b 8)  a.p-lin-m8-f32)
                                      ((fx<= eff-b 16) a.p-lin-m16-f32)
                                      (else -1))))
                          (if (fx< pso 0)
@@ -189,7 +221,7 @@
                                      (use-vec? (cond ((fx<= B 4) a.p-vglu-m4)
                                                      ((fx<= B 8) a.p-vglu-m8)
                                                      (else -1)))
-                                     ((fx<= B 8) a.p-glu-m8-f32)
+                                     ((fx<= B 8)  a.p-glu-m8-f32)
                                      ((fx<= B 16) a.p-glu-m16-f32)
                                      (else -1)))
                               (bx (if use-vec? 128 256)))

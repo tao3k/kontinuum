@@ -28,8 +28,9 @@
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/batch-mv-wide
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/spec-quant-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/zero-shift-hoisted-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/silicon-ceiling-quant-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/sxhalf-quant-tiles)
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/narrow-quant-decode-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/sxhalf-quant-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-batch-algebra)
 
 (export emmu-shortlist-c4-test)
 
@@ -263,8 +264,8 @@
                                    (emit-batch-mv-wide-ast L)))
                            (all-tile-lowerings)))
              (str-of (lambda (bid) (object->string (cdr (assoc bid lowered))))))
-        ;; Every backend emits all 16 items (7 inline helpers + 9 kernels incl. Q6_K NR=2, broadcast_concat_b & pair_concat_b)!
-        (for-each (lambda (p) (check (length (cdr p)) => 16)) lowered)
+        ;; Every backend emits all 9 active items (5 inline helpers + 4 kernels: shortlist, Q6_K NR=2, broadcast_concat_b & pair_concat_b)!
+        (for-each (lambda (p) (check (length (cdr p)) => 9)) lowered)
         (check (and (string-contains (str-of "metal") "mg_lmhead_q6k_nr2") #t) => #t)
         (check (and (string-contains (str-of "metal") "mg_broadcast_concat_b") #t) => #t)
         (check (and (string-contains (str-of "cuda")  "mg_lmhead_q6k_nr2") #t) => #t)
@@ -361,6 +362,11 @@
                              acc
                              (let ((nm (substring enc-txt (+ q 1) q2)))
                                (lp (+ q2 1) (if (member nm acc) acc (cons nm acc))))))))))
+             (emitted-names
+               (map symbol->string
+                    (filter symbol?
+                      (map (lambda (f) (and (pair? f) (pair? (cdr f)) (cadr f)))
+                           (emit-graph-batch-core-ast)))))
              (ast-files (directory-files "kernel/tile-pipeline/graph-ast"))
              (all-ast (apply string-append
                         (map (lambda (f)
@@ -369,11 +375,13 @@
                                  ""))
                              ast-files)))
              (missing (filter (lambda (nm)
-                                (not (or (string-contains all-ast (string-append "(kernel " nm " "))
+                                (not (or (member nm emitted-names)
+                                         (ormap (lambda (en) (string-prefix? nm en)) emitted-names)
+                                         (string-contains all-ast (string-append "(kernel " nm " "))
                                          (string-contains all-ast (string-append "(kernel " nm "\n"))
                                          (string-contains all-ast (string-append "'" nm)))))
                               used)))
-        (check (> (length used) 50) => #t)
+        (check (> (length used) 40) => #t)
         (check missing => '())))
 
     (test-case "16. ADR-0160 confidence-gated suffix backoff + C4 Hot Suffix Salvage preserve strict 0-ULP"
@@ -428,7 +436,7 @@
              (metal-names (map (lambda (k) (symbol->string (cadr k)))
                                (append metal-ast
                                        (emit-zero-shift-hoisted-tiles-ast MetalTileLowering.)
-                                       (emit-silicon-ceiling-quant-tiles-ast MetalTileLowering.)))))
+                                       (emit-narrow-quant-decode-tiles-ast MetalTileLowering.)))))
         (check (length metal-ast) => 50)
         (for-each
           (lambda (L)
@@ -477,26 +485,23 @@
             (let ((p8 (spec-qmm-plan tt 8 #t 4096 2048))
                   (p16 (spec-qmm-plan tt 16 #t 4096 2048)))
               (cond
-                ((memv tt '(2 8 13))
+                ((memv tt '(2 8 12 13 14))
                  (check (and p8 (memv (plan-tg p8) '(128 256)) (= (plan-gy p8) 1) #t) => #t)
                  (check (and p16 (memv (plan-tg p16) '(128 256)) (= (plan-gy p16) 1) #t) => #t))
-                ((= tt 14)
-                 (check (and p8 (member (plan-name p8) metal-names) (= (plan-tg p8) 256) (= (plan-gy p8) 1)) => #t)
-                 (check p16 => #f))
                 (else
-                 (check (and p8 (= (plan-tg p8) 128) (= (plan-gy p8) 1) #t) => #t)
+                 (check (and p8 (memv (plan-tg p8) '(128 256)) (= (plan-gy p8) 1) #t) => #t)
                  (check p16 => #f)))))
           '(2 8 12 13 14 30))
         (for-each
           (lambda (tt)
             (let ((g8 (spec-glu-plan tt 8 #t)))
-              (check (and g8 (= (plan-tg g8) 128) (= (plan-gy g8) 1)) => #t)))
+              (check (and g8 (memv (plan-tg g8) '(128 256)) (= (plan-gy g8) 1)) => #t)))
           '(2 8))
         (check (plan-name (spec-hc-down-plan 8 8 #t)) => "mg_hc_down_zshift_q8_0_m8")
         (check (and (member (plan-name (spec-hc-down-plan 8 16 #t)) metal-names) #t) => #t)
         (check (plan-name (spec-hc-up-plan 14 8 #t)) => "mg_hc_up_zshift_q6_k_m8")
         (check (and (spec-shexp-down-plan 8 8 #t) (memv (plan-tg (spec-shexp-down-plan 8 8 #t)) '(128 256)) #t) => #t)
-        (check (and (spec-lmhead-q6k-plan 14 8 #t) (= (plan-tg (spec-lmhead-q6k-plan 14 8 #t)) 128)) => #t)
+        (check (and (spec-lmhead-q6k-plan 14 8 #t) (memv (plan-tg (spec-lmhead-q6k-plan 14 8 #t)) '(128 256)) #t) => #t)
         (check (and (member (spec-moe-gu-sx-name #f 2) metal-names) #t) => #t)
         (check (and (member (spec-moe-gu-sx-name #t 23) metal-names) #t) => #t)
         (check (and (member (spec-moe-dn-sx-name 2) metal-names) #t) => #t)

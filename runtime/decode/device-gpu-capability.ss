@@ -9,7 +9,7 @@
 ;;; Architectural Mandate:
 ;;;   - ZERO per-component FFI, ZERO domain/operator semantics in C/ObjC.
 ;;;   - ALL c-ast compilation, UMA buffer lifecycles, multi-kernel 1-CB batch
-;;;     dispatch encoding, 0-ULP differential verification, Roofline GB/s
+;;;     dispatch encoding, 0-ULP differential verification, BPAT telemetry
 ;;;     measurement, and CEGAR live-buffer continuation control live in Scheme!
 
 (import

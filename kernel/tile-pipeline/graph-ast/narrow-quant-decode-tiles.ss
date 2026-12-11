@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; 5-Backend Portable Zero-Spill Hyper-Connection Narrow-Batch Quant-Tile Kernels
-;;; (`kernel/tile-pipeline/graph-ast/silicon-ceiling-quant-tiles.ss`).
+;;; (`kernel/tile-pipeline/graph-ast/narrow-quant-decode-tiles.ss`).
 ;;;
 ;;; Formal Feature Name:        `hyperconnection-narrow-quant-tiles`
 ;;; Formal Implementation Name: `high-occupancy-four-lane-hc-down-and-register-resident-hc-up`
@@ -28,7 +28,7 @@
         "./spec-quant-formats.ss")
 
 (export
-  emit-silicon-ceiling-quant-tiles-ast)
+  emit-narrow-quant-decode-tiles-ast)
 
 (def (%emit-hoist-q8-4l L pfx row-ptrs nr)
   (apply append
@@ -379,7 +379,7 @@
                    (if (= m 0) `(scope ,@st) `(if (< (u ,m) B) ,st))))
                ms)))))
 
-(def (emit-silicon-ceiling-quant-tiles-ast (lowering MetalTileLowering.))
+(def (emit-narrow-quant-decode-tiles-ast (lowering MetalTileLowering.))
   (list
     (%emit-hc-down-zshift-q8 lowering 1)
     (%emit-hc-down-zshift-q8 lowering 2)

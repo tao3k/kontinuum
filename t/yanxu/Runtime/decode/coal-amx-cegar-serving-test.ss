@@ -4,7 +4,7 @@
 ;;;
 ;;; ADR-0166 Multi-Platform Unit & Adversarial Test Suite
 ;;; (`t/yanxu/Runtime/decode/coal-amx-cegar-serving-test.ss`):
-;;;   1. 5-Backend Portable Tile Lowering (`coal-amx-tiles`, `ptq-tglut-tiles`, `mg_pair_concat_b`)
+;;;   1. 5-Backend Portable Tile Lowering (`grouped-verify-attn-tiles`, `ptq-tglut-tiles`, `mg_pair_concat_b`)
 ;;;   2. 4-Regime Roofline Single-Pass Weight-Read Dispatch (`B = 1..64`) + `B=1` `0-ULP` Parity
 ;;;   3. `Qwen35Profile.` (`OpenJEV-4B`) Model Registration & POO Contract
 ;;;   4. `ConcurrentBatchServer.` `K <= 64` EMMU-KV Sibling Mask Isolation & Fail-Closed Gates
@@ -14,7 +14,7 @@
 (import :std/test
         (only-in :clan/poo/object .@ .o .+ .call)
         :tao3k/kontinuum/kernel/tile-pipeline/portable-tile-lowering
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/coal-amx-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/grouped-verify-attn-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/compact-amx-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/compact-moe-amx-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/compact-hc-amx-tiles
@@ -86,7 +86,7 @@
 (def coal-amx-cegar-serving-test
   (test-suite "ADR-0166 Coalesced AMX, PTQ1 TG-LUT, OpenJEV-4B, Concurrent Serving & CEGAR"
 
-    (test-case "1. 5-backend portable tile lowering for coal-amx (14), ptq-tglut (8) & pair_concat"
+    (test-case "1. 5-backend portable tile lowering for grouped-verify-attn (3), ptq-tglut (8) & pair_concat"
       (let ((backends (list MetalTileLowering.
                             CudaTileLowering.
                             RocmTileLowering.
@@ -94,17 +94,19 @@
                             VulkanTileLowering.)))
         (for-each
           (lambda (L)
-            (let ((ca  (emit-coal-amx-tiles-ast L))
+            (let ((gv  (emit-grouped-verify-attn-tiles-ast L))
                   (ptq (emit-ptq-tglut-tiles-ast L)))
-              (check (length ca) => 14)
+              (check (length gv) => 3)
               (check (length ptq) => 8)
-              (check (andmap pair? ca) => #t)
+              (check (andmap pair? gv) => #t)
               (check (andmap pair? ptq) => #t)))
           backends)
-        ;; Verify mg_pair_concat_b is present in batch-mv-wide AST
+        ;; Verify mg_pair_concat_b is present in batch-mv-wide AST (with legacy mv4-2d/mv8-nr1 purged!)
         (let* ((wide (emit-batch-mv-wide-ast))
                (names (map (lambda (f) (and (pair? f) (pair? (cdr f)) (cadr f))) wide)))
-          (check (and (memq 'mg_pair_concat_b names) #t) => #t))))
+          (check (and (memq 'mg_pair_concat_b names) #t) => #t)
+          (check (memq 'mg_qmm_mv4_2d names) => #f)
+          (check (memq 'mg_qmm_mv8_nr1 names) => #f))))
 
     (test-case "2. 4-regime roofline single-pass W dispatch (B=1..64) + B=1 0-ULP parity"
       ;; Every B in 1..64 on wide non-starved matrices (`N=4096`) hits single-pass `gy <= 2`!

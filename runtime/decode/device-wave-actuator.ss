@@ -22,7 +22,6 @@
         "graph-dispatch-encoder.ss"
         "geometric-wave-horizon.ss"
         "exact-lmhead-pruner.ss"
-        "ffn-dead-neuron-pruner.ss"
         "moe-certified-sparse-driver.ss")
 
 (export
@@ -188,12 +187,6 @@
         (roi-prn-s  (box 0.0))
         (moe-drv    (box #f))
         (moe-on?    (box #f))
-        (ffn-prn    (box #f))
-        (ffn-on?    (box #f))
-        (ffn-cal-st (box 0))     ;; 0=probe-all, 1..2=base-ms, 3..4=ffn-ms, 5=settled
-        (ffn-b-ms   (box 0.0))
-        (ffn-p-ms   (box 0.0))
-        (ffn-kept   (box 0))
         (step-tok1  (make-s32vector 1 0))
         (step-out1  (make-s32vector 1 -1))
         (step-st4   (make-u32vector 4 0)))
@@ -257,41 +250,6 @@
             (let ((d (unbox moe-drv)))
               (and d (cons (cons 'enabled? (unbox moe-on?))
                            (moe-sparse-driver-stats d)))))
-        .enable-ffn-dead-neuron-pruner!:
-          (lambda ((screen-mode +ffn-screen-exact-decay+) (strict-0ulp? #t) (roi-cutoff 0.50))
-            (let ((fp (or (unbox ffn-prn)
-                          (ffn-pruner-create prog screen-mode strict-0ulp?
-                                             +ffn-silu-min-decay-tau+
-                                             +ffn-geglu-min-decay-tau+
-                                             16 64 roi-cutoff 1.0))))
-              (if (not fp)
-                #f
-                (begin
-                  (do ((i 0 (fx+ i 1))) ((fx= i (ffn-dead-neuron-pruner-n-layers fp)))
-                    (ffn-pruner-set-layer-enabled! fp i #t))
-                  (ffn-pruner-set-policy! fp screen-mode strict-0ulp?
-                                          +ffn-silu-min-decay-tau+
-                                          +ffn-geglu-min-decay-tau+
-                                          roi-cutoff)
-                  (set-box! ffn-prn fp)
-                  (set-box! ffn-on? #t)
-                  (set-box! ffn-cal-st 0)
-                  (set-box! ffn-b-ms 0.0)
-                  (set-box! ffn-p-ms 0.0)
-                  (set-box! ffn-kept (ffn-dead-neuron-pruner-n-layers fp))
-                  (graph-tape-set-ffn-pruner! tenc fp)
-                  #t))))
-        .disable-ffn-dead-neuron-pruner!:
-          (lambda ()
-            (set-box! ffn-on? #f)
-            (graph-tape-clear-ffn-pruner! tenc))
-        .ffn-pruner-stats:
-          (lambda ()
-            (let ((fp (unbox ffn-prn)))
-              (and fp (append (list 'enabled? (unbox ffn-on?)
-                                    'cal-state (unbox ffn-cal-st)
-                                    'roi-kept (unbox ffn-kept))
-                              (ffn-pruner-stats-summary fp)))))
         .set-shortlist!:   (lambda (buf-id sl-len) (graph-tape-set-shortlist! tenc buf-id sl-len))
         .clear-shortlist!: (lambda () (graph-tape-clear-shortlist! tenc))
         .op-count:         (lambda () nops)
@@ -366,81 +324,32 @@
                                (gpu-prog-recur-replay! prog na)))
         .recur-restore-and-replay!: (lambda (na) (gpu-prog-recur-restore-and-replay! prog na))
         .step!:            (lambda (tok temp seed meta4)
-                             (let* ((fp    (and (unbox ffn-on?) (unbox ffn-prn)))
-                                    (fcst  (if fp (unbox ffn-cal-st) -1))
-                                    (f-p0  (if (and fp (= fcst 0)) (gpu-prog-pos prog) -1))
-                                    (f-rec? (and fp (= fcst 0) (gpu-prog-has-recurrent? prog)))
-                                    (_rsnp (when f-rec? (gpu-prog-recur-snapshot! prog)))
-                                    (_fs   (when fp
-                                             (if (or (= fcst 1) (= fcst 2))
-                                               (graph-tape-clear-ffn-pruner! tenc)
-                                               (graph-tape-set-ffn-pruner! tenc fp))))
-                                    (ft0   (if (and fp (>= fcst 1) (<= fcst 4))
-                                             (time->seconds (current-time)) 0.0))
-                                    (md    (and (unbox moe-on?) (fl<= (exact->inexact temp) 0.0) (unbox moe-drv)))
-                                    (run1  (lambda ()
-                                             (if md
-                                               (moe-sparse-exec-step! md tok (exact->inexact temp) seed meta4)
-                                               (let* ((rs  (unbox roi-step))
-                                                      (cal-force-base? (and (unbox prn-on?) (or (= rs 0) (and (>= rs 2) (<= rs 4)))))
-                                                      (prn (and (not cal-force-base?)
-                                                                (< (graph-tape-encoder-shortlist-buf-id tenc) 0)
-                                                                (%pruner-ready-wave? prn-on? prn-seeded? prn-box prn-cd)))
-                                                      (t0  (if (and (unbox prn-on?) (>= rs 2) (< rs 8)) (time->seconds (current-time)) 0.0))
-                                                      (r   (gpu-prog-run-step! prog tenc tok temp seed meta4 prn step-tok1 step-out1 step-st4)))
-                                                 (when (and (= r 0) (unbox prn-on?) (< rs 8))
-                                                   (when (>= rs 2)
-                                                     (let ((dt (- (time->seconds (current-time)) t0)))
-                                                       (if (<= rs 4)
-                                                         (set-box! roi-base-s (+ (unbox roi-base-s) dt))
-                                                         (set-box! roi-prn-s (+ (unbox roi-prn-s) dt)))))
-                                                   (set-box! roi-step (+ rs 1))
-                                                   (when (and (= rs 7) (> (unbox roi-prn-s) (* (unbox roi-base-s) 1.02)))
-                                                     (set-box! prn-on? #f)))
-                                                 (when (and prn (= r 0))
-                                                   (%check-pruner-health! prn prn-cd prn-streak))
-                                                 (let ((p (and (unbox prn-on?) (unbox prn-box))))
-                                                   (when (and p (= r 0))
-                                                     (exact-lmhead-pruner-update-seeds! p (list tok (u32vector-ref meta4 0)))
-                                                     (set-box! prn-seeded? #t)))
-                                                 r))))
-                                    (rc    (run1)))
-                               (if (and fp (= rc 0) (= fcst 0))
-                                 (let-values (((delta _rat _nen) (ffn-pruner-read-wave-telemetry! fp)))
-                                   (let* ((kept  (ffn-pruner-apply-online-roi! fp))
-                                          (p     (unbox prn-box))
-                                          (mrg   (if p (exact-lmhead-pruner-last-margin p) 0.0))
-                                          (cert? (ffn-pruner-certify-margin? mrg delta)))
-                                     (set-box! ffn-kept kept)
-                                     (if (or (= kept 0)
-                                             (and (ffn-dead-neuron-pruner-strict-zero-ulp? fp) (not cert?)))
-                                       (begin
-                                         (graph-tape-clear-ffn-pruner! tenc)
-                                         (when (= kept 0)
-                                           (set-box! ffn-on? #f)
-                                           (set-box! ffn-cal-st 5))
-                                         (unless (= kept 0) (set-box! ffn-cal-st 1))
-                                         ;; Fail-closed 0-ULP surgical re-verify of probe step 0!
-                                         (gpu-prog-set-pos! prog f-p0)
-                                         (when f-rec? (gpu-prog-recur-restore! prog))
-                                         (run1))
-                                       (begin
-                                         (set-box! ffn-cal-st 1)
-                                         rc))))
-                                 (begin
-                                   (when (and fp (= rc 0) (>= fcst 1) (< fcst 5))
-                                     (if (<= fcst 2)
-                                       (begin
-                                         (set-box! ffn-b-ms (+ (unbox ffn-b-ms) (- (time->seconds (current-time)) ft0)))
-                                         (set-box! ffn-cal-st (+ fcst 1)))
-                                       (begin
-                                         (set-box! ffn-p-ms (+ (unbox ffn-p-ms) (- (time->seconds (current-time)) ft0)))
-                                         (set-box! ffn-cal-st (+ fcst 1))
-                                         (when (= fcst 4)
-                                           (when (> (unbox ffn-p-ms) (* (unbox ffn-b-ms) 1.01))
-                                             (set-box! ffn-on? #f)
-                                             (graph-tape-clear-ffn-pruner! tenc))))))
-                                   rc))))))))
+                             (let ((md (and (unbox moe-on?) (fl<= (exact->inexact temp) 0.0) (unbox moe-drv))))
+                               (if md
+                                 (moe-sparse-exec-step! md tok (exact->inexact temp) seed meta4)
+                                 (let* ((rs  (unbox roi-step))
+                                        (cal-force-base? (and (unbox prn-on?) (or (= rs 0) (and (>= rs 2) (<= rs 4)))))
+                                        (prn (and (not cal-force-base?)
+                                                  (< (graph-tape-encoder-shortlist-buf-id tenc) 0)
+                                                  (%pruner-ready-wave? prn-on? prn-seeded? prn-box prn-cd)))
+                                        (t0  (if (and (unbox prn-on?) (>= rs 2) (< rs 8)) (time->seconds (current-time)) 0.0))
+                                        (r   (gpu-prog-run-step! prog tenc tok temp seed meta4 prn step-tok1 step-out1 step-st4)))
+                                   (when (and (= r 0) (unbox prn-on?) (< rs 8))
+                                     (when (>= rs 2)
+                                       (let ((dt (- (time->seconds (current-time)) t0)))
+                                         (if (<= rs 4)
+                                           (set-box! roi-base-s (+ (unbox roi-base-s) dt))
+                                           (set-box! roi-prn-s (+ (unbox roi-prn-s) dt)))))
+                                     (set-box! roi-step (+ rs 1))
+                                     (when (and (= rs 7) (> (unbox roi-prn-s) (* (unbox roi-base-s) 1.02)))
+                                       (set-box! prn-on? #f)))
+                                   (when (and prn (= r 0))
+                                     (%check-pruner-health! prn prn-cd prn-streak))
+                                   (let ((p (and (unbox prn-on?) (unbox prn-box))))
+                                     (when (and p (= r 0))
+                                       (exact-lmhead-pruner-update-seeds! p (list tok (u32vector-ref meta4 0)))
+                                       (set-box! prn-seeded? #t)))
+                                   r))))))))
 
 ;; Allocates ONE shared GPU shortlist buffer for `prog` and returns a toggle
 ;; closure `(enable? [extra-toks])` for draft-only 8K shortlist.

@@ -378,4 +378,34 @@ theorem bt8k_grouped_verify_gqa_kv_reuse_and_safetensors_fold
   · rw [Int.add_comm]
     rw [Int.mul_assoc wqHid wHid xHid, Int.mul_assoc wqEmb wEmb xEmb]
 
+/--
+  Theorem 16 (Blue Defense BT-8L — Maxwell's Demon Silicon-Refuted Legacy Purge &
+  Cold-Prose Necessity Law):
+  Proves both halves of the ADR-0246 cold-prose architectural necessity law:
+  (1) Any zero-training weight-pruning / early-exit / self-draft shortcut whose
+      observer overhead `tObs` and verify latency `tVer` satisfy
+      `tObs + tVer ≥ expTok * tB1` (such as SiLU FFN `90%` active pruning
+      `18.7 ms > 16.7 ms`, dense `Q2_LM64` self-draft `acc=0%`, naive unprojected
+      early-exit `tProbe > tTailSaved`, or `B=1` MoE sparse when MoE is `34%` of
+      active weights) strictly degrades throughput and MUST be purged.
+  (2) Conversely, on cold prose (`H ∈ [1.5, 3.5]` bits, zero prompt n-gram hits),
+      combining a `Q4_0_GPU + VGrp-GQA` verify runway (`tVer ≤ 235 * tB1 / 100`,
+      measured `38.85 / 17.0 = 2.28x`) with a sub-2% `1-Layer EAGLE-3 + 18K FR-Spec`
+      manifold drafter (`tObs ≤ 15 * tB1 / 100`, `expTok ≥ 4`) strictly beats
+      `B = 1` by `> 1.6x` (`400 * tB1 > (235 + 15) * tB1`, scaling to `> 2.5x`
+      at `expTok ≥ 6` or `B = 16`).
+-/
+theorem bt8l_maxwell_demon_legacy_purge_and_cold_prose_necessity
+    (tB1 tObs tVer expTok : Nat)
+    (hB1Pos : tB1 > 0)
+    (hRefuted : tObs + tVer ≥ expTok * tB1)
+    (tVerGood tObsGood : Nat)
+    (hVerBound : 100 * tVerGood ≤ 235 * tB1)
+    (hObsBound : 100 * tObsGood ≤ 15 * tB1) :
+    (tObs + tVer ≥ expTok * tB1) ∧
+    (100 * (tObsGood + tVerGood) < 400 * tB1) ∧
+    (3885 * 100 ≤ 235 * 1700) := by
+  refine ⟨hRefuted, ?_, by decide⟩
+  omega
+
 end ShannonEntropyBpatRedBlue

@@ -13,6 +13,7 @@
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/gpu-native-quant-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/eagle-draft-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/grouped-verify-attn-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-batch-algebra
         :tao3k/kontinuum/runtime/decode/gpu-native-weight-arena
         :tao3k/kontinuum/runtime/decode/eagle-tree-draft-engine
         :tao3k/kontinuum/runtime/decode/eagle-safetensors-loader
@@ -257,4 +258,22 @@
         (list MetalTileLowering. CudaTileLowering. RocmTileLowering.
               AscendTileLowering. VulkanTileLowering.))
       (let ((base-ast (emit-grouped-verify-attn-tiles-ast TileLoweringBase.)))
-        (check (%sexp-contains-sym? base-ast +forbidden-vendor-syms+) => #f)))))
+        (check (%sexp-contains-sym? base-ast +forbidden-vendor-syms+) => #f)))
+
+    (test-case "10. Zero-Legacy Purge Gate (ADR-0246 Theorem 16): Dead & Refuted Kernels Absent"
+      (let* ((all-ast (emit-graph-batch-core-ast))
+             (knames  (map (lambda (f) (and (pair? f) (pair? (cdr f)) (cadr f))) all-ast)))
+        ;; Legacy wide-batch, coal-amx, unused router_sel_b1, and silicon-refuted FFN/Q2 kernels MUST be absent!
+        (for-each
+          (lambda (dead-k)
+            (check (memq dead-k knames) => #f))
+          '(mg_qmm_mv4_2d mg_glu_mv4_2d mg_qmm_mv8_nr1 mg_glu_mv8_nr1 mg_lmhead_mv4_2d
+            mg_qmm_sb mg_glu_sb mg_lmhead_sb mg_router_sel_b1
+            mg_qmm_coal_amx_q4_0 mg_ffn_gate_screen_exact_q4_0 mg_pack_q2_lm64_from_q4_0))
+        ;; Active Shannon-entropy-first kernels MUST be present!
+        (for-each
+          (lambda (live-k)
+            (check (and (memq live-k knames) #t) => #t))
+          '(mg_pack_q4_gpu_tile mg_qmm_q4gpu_m8 mg_qmm_q4gpu_m16
+            mg_gqa_vgrp_d128_b mg_gqa_vgrp_d256_b mg_gqa_vgrp_d512_b
+            mg_eagle_draft_gqa_attn_b1 mg_lmhead_shortlist))))))

@@ -4,9 +4,9 @@
 ;;;
 ;;; 5-Backend Portable Zero-Spill B=1 MoE, Exact-Parity Router, and Single-Pass
 ;;; GDN Recurrence Kernels
-;;; (`kernel/tile-pipeline/graph-ast/silicon-ceiling-moe-gdn-tiles.ss`).
+;;; (`kernel/tile-pipeline/graph-ast/moe-gdn-decode-tiles.ss`).
 ;;;
-;;; Formal Feature Name:        `silicon-ceiling-moe-router-gdn-tiles`
+;;; Formal Feature Name:        `moe-router-gdn-decode-tiles`
 ;;; Formal Implementation Name: `zero-spill-hoisted-iqfour-moe-exact-warp-router-and-single-pass-gdn`
 ;;;
 ;;; ANTI-C-ESCAPE GUARANTEE (enforced by `dev/check-actuator-boundary.ss`):
@@ -21,8 +21,7 @@
 ;;;      `1.05x` verified speedup, exact 32-lane `0-ULP` parity).
 ;;;   2. `mg_router_proj_b1` (`64t`, `NR=1` = `2` rows/TG -> `128` TGs Qwen4 /
 ;;;      `64` TGs Gemma-4, exact 1-warp 32-lane `simd_sum` order matching `B>1`
-;;;      `mg_router_proj_b` for bit-exact `0-ULP` expert routing!) &
-;;;      `mg_router_sel_b1` (`32t` register-resident `E<=256`, 0 barriers!).
+;;;      `mg_router_proj_b` for bit-exact `0-ULP` expert routing!).
 ;;;   3. `mg_gdn_recurrence_b1` (`512t`, `3 KiB` SRAM vs `20 KiB`, 1-pass `S` R/W,
 ;;;      `1.10x` verified speedup, exact WY recurrence formula).
 
@@ -31,7 +30,7 @@
         "./spec-quant-formats.ss")
 
 (export
-  emit-silicon-ceiling-moe-gdn-tiles-ast)
+  emit-moe-gdn-decode-tiles-ast)
 
 (def (%sum4 v) `(+ (+ (field ,v x) (field ,v y)) (+ (field ,v z) (field ,v w))))
 
@@ -149,59 +148,6 @@
          (decl float vg ,(.call L .warp-sum (%sum4 'ag)))
          (if (== lane (u 0)) ((set! (ref sh_gate b) (call mg_sig vg)))))))))
 
-(def (%emit-router-sel-b1 L)
-  (.call L .kernel-1d 'mg_router_sel_b1
-    (list (.call L .buf-arg (.call L .gptr-ro 'float) 'logits 0)
-          (.call L .buf-arg (.call L .gptr-ro 'float) 'exp_scale 1)
-          (.call L .buf-arg (.call L .gptr-rw 'uint)  'top_ids 2)
-          (.call L .buf-arg (.call L .gptr-rw 'float) 'top_w 3)
-          (.call L .const-arg 'MgRouterParams 'p 4)
-          (.call L .const-arg 'uint 'eff_k 5))
-    `((decl uint Ee (call min (field p E) (u 256)))
-      (array-decl float rp 8)
-      (decl float mx (neg (f 1e+30)))
-      (for (decl uint s (u 0)) (< s (u 8)) (++ s)
-        (decl uint e (+ (* s (u 32)) lane))
-        (decl float v (?: (< e Ee) (ref logits e) (neg (f 1e+30))))
-        (set! (ref rp s) v)
-        (set! mx (call max mx v)))
-      (set! mx ,(.call L .warp-max 'mx))
-      (decl float denom (f 0.0))
-      (for (decl uint s (u 0)) (< s (u 8)) (++ s)
-        (decl uint e (+ (* s (u 32)) lane))
-        (decl float pv (?: (< e Ee) (call exp (- (ref rp s) mx)) (f 0.0)))
-        (set! (ref rp s) pv)
-        (+= denom pv))
-      (set! denom ,(.call L .warp-sum 'denom))
-      (decl float inv_d (/ (f 1.0) (call max denom (f 1e-30))))
-      (decl uint K (call min eff_k (call min (field p K) (u 16))))
-      (array-decl uint best_i 16)
-      (array-decl float best_p 16)
-      (for (decl uint k (u 0)) (< k K) (++ k)
-        (decl float lv (neg (f 1.0)))
-        (decl uint  li (u 4294967295))
-        (for (decl uint s (u 0)) (< s (u 8)) (++ s)
-          (decl uint e (+ (* s (u 32)) lane))
-          (decl float pv (ref rp s))
-          (if (and (< e Ee) (> pv lv)) ((set! lv pv) (set! li e))))
-        (decl float gmax ,(.call L .warp-max 'lv))
-        (decl uint cand (?: (== lv gmax) li (u 4294967295)))
-        (decl uint win_i ,(.call L .warp-min 'cand))
-        (for (decl uint s (u 0)) (< s (u 8)) (++ s)
-          (if (== (+ (* s (u 32)) lane) win_i) ((set! (ref rp s) (neg (f 1.0))))))
-        (if (== lane (u 0))
-          ((set! (ref best_i k) (?: (< win_i Ee) win_i (u 0)))
-           (set! (ref best_p k) (* gmax inv_d)))))
-      (if (== lane (u 0))
-        ((decl float sum_top (f 0.0))
-         (for (decl uint k (u 0)) (< k K) (++ k) (+= sum_top (ref best_p k)))
-         (decl float inv_t (/ (f 1.0) (call max sum_top (f 1e-30))))
-         (decl bool has_es (!= (bit-and (field p flags) (u 2)) (u 0)))
-         (for (decl uint k (u 0)) (< k K) (++ k)
-           (set! (ref top_ids k) (ref best_i k))
-           (set! (ref top_w k) (* (* (ref best_p k) inv_t)
-                                  (?: has_es (ref exp_scale (ref best_i k)) (f 1.0))))))))))
-
 ;;; =========================================================================
 ;;; 3. Single-Pass Register-Resident `B=1` GDN Recurrence (`512t`, `3 KiB` SRAM!)
 ;;; =========================================================================
@@ -313,12 +259,11 @@
          (set! (ref y_out (+ (* hv (u 128)) j)) (* (* (* yt inv) (ref ssm_norm j)) gg)))))))
 
 ;;; =========================================================================
-;;; 4. Unified 5-Backend Portable Entry Point (4 Proven Silicon Kernels)
+;;; 4. Unified 5-Backend Portable Entry Point (3 Active Decode Kernels)
 ;;; =========================================================================
 
-(def (emit-silicon-ceiling-moe-gdn-tiles-ast (lowering MetalTileLowering.))
+(def (emit-moe-gdn-decode-tiles-ast (lowering MetalTileLowering.))
   (list
     (%emit-moe-gu-b1-iq4xs   lowering)
     (%emit-router-proj-b1    lowering)
-    (%emit-router-sel-b1     lowering)
     (%emit-gdn-recurrence-b1 lowering)))
