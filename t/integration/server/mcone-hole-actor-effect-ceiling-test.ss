@@ -23,7 +23,7 @@
         :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
         :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
-        :tao3k/kontinuum/server/continuation-plane/effect-handlers
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/server/continuation-plane/hole-dag-effects
         :tao3k/kontinuum/server/actor-protocol/mcone-hole-actor
         :tao3k/kontinuum/server/http-plane/turn-span-compiler

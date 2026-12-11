@@ -16,7 +16,7 @@
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
         :tao3k/kontinuum/runtime/residency/cluster-capacity-gossip
         :tao3k/kontinuum/runtime/residency/lookahead-moe-routing-probe
-        :tao3k/kontinuum/server/continuation-plane/effect-handlers
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
         :tao3k/kontinuum/server/delta-strata/lookahead-plane)
 

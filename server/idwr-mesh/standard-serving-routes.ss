@@ -23,7 +23,7 @@
         :tao3k/kontinuum/server/idwr-mesh/packstore-restart-recovery
         :tao3k/kontinuum/server/idwr-mesh/packstore-cloud-daemon
         :tao3k/kontinuum/server/idwr-mesh/packstore-ratelimit-audit
-        :tao3k/kontinuum/server/idwr-mesh/protocol-registry
+        :tao3k/kontinuum/runtime/emmu-kv/features/protocol-registry/registry
         :tao3k/kontinuum/server/idwr-mesh/distributed-cache-affinity
         :tao3k/kontinuum/server/idwr-mesh/standard-serving-codec
         :tao3k/kontinuum/server/idwr-mesh/standard-serving-state)

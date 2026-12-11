@@ -26,7 +26,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/traffic
         :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/tenant-health
         :tao3k/kontinuum/server/idwr-mesh/controlplane-protocol-base
-        :tao3k/kontinuum/server/idwr-mesh/protocol-registry
+        :tao3k/kontinuum/runtime/emmu-kv/features/protocol-registry/registry
         :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle
         :tao3k/kontinuum/server/idwr-mesh/distributed-cache-affinity
         :tao3k/kontinuum/server/idwr-mesh/packstore-ratelimit-audit

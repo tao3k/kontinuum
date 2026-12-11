@@ -18,8 +18,8 @@
                  e2e-merge-cegar!)
         :tao3k/kontinuum/runtime/residency/latent-thought-graft-bridge
         :tao3k/kontinuum/runtime/residency/microkernel-cogov-async-policy
-        :tao3k/kontinuum/server/continuation-plane/effect-handlers
-        :tao3k/kontinuum/server/continuation-plane/oopp-effect-handlers
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
+        :tao3k/kontinuum/runtime/residency/features/oopp-effect-handlers/handlers
         :tao3k/kontinuum/server/delta-strata/subspace-wavefront
         :tao3k/kontinuum/server/delta-strata/epistemic-microkernel)
 

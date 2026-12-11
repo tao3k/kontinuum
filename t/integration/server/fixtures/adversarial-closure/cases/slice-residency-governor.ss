@@ -20,7 +20,7 @@
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-scope
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/graph-kv-serve
         :tao3k/kontinuum/server/compute-plane/spec-verify
-        :tao3k/kontinuum/server/scheduler-plane/pareto-kdt-governor
+        :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor
         :tao3k/kontinuum/server/scheduler-plane/scheduler-credit
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard

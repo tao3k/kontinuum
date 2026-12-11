@@ -22,7 +22,7 @@
         :tao3k/kontinuum/server/speculative-plane/spec-tree-actors
         :tao3k/kontinuum/server/speculative-plane/draft-provider
         :tao3k/kontinuum/server/speculative-plane/external-draft
-        :tao3k/kontinuum/server/continuation-plane/effect-handlers
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/server/compute-plane/worker-executor
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation)
 

@@ -15,7 +15,7 @@
         :tao3k/kontinuum/server/http-plane/emmu-distributed-handoff-serving
         :tao3k/kontinuum/server/http-plane/emmu-cluster-quorum-serving
         :tao3k/kontinuum/server/http-plane/emmu-federated-reconciler-serving
-        :tao3k/kontinuum/server/idwr-mesh/protocol-registry
+        :tao3k/kontinuum/runtime/emmu-kv/features/protocol-registry/registry
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
         :tao3k/kontinuum/server/delta-strata/cartridge-plane
         :tao3k/kontinuum/server/delta-strata/trap-syscall

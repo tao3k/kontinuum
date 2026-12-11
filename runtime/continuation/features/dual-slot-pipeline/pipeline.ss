@@ -2,8 +2,8 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Stage XIX-1 (ADR-0070): True-SMP Trinity Dual-Slot Async Wave Pipeline
-;;; (`server/scheduler-plane/dual-slot-pipeline.ss`) — SRFI-226 (Delimited Algebraic Effects)
+;;; stage (architectural contract): native actor Trinity Dual-Slot Async Wave Pipeline
+;;; (`runtime/continuation/features/dual-slot-pipeline/pipeline.ss`) — SRFI-226 (Delimited Algebraic Effects)
 ;;; x SRFI-230 (`:std/sync/atomic` Lock-Free Packed CAS) x Gerbil `:std/actor`
 ;;; (Supervised Lane-A GPU Actor & Lane-B CPU Prep/Lookahead/Retire Actor).
 ;;;
@@ -13,14 +13,16 @@
 ;;;
 ;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
 
-(import :gerbil/runtime/thread
+(import :std/interface
+        :gerbil/runtime/thread
         :std/sync/atomic
         :std/sync/completion
         (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate with-completion-fifo-gate)
         :std/sync/threads
         :std/actor
-        :tao3k/kontinuum/server/continuation-plane/effect-handlers)
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
+        "./types.ss")
 
 (export +SLOT-IDLE+ +SLOT-PREP+ +SLOT-READY+ +SLOT-GPU-EXEC+ +SLOT-RETIRE+
         pipe-pack-word pipe-word-state pipe-word-slot pipe-word-epoch
@@ -41,7 +43,9 @@
         dual-slot-live-begin!
         dual-slot-live-exec!
         dual-slot-live-retire!
-        dual-slot-live-abort!)
+        dual-slot-live-abort!
+        (struct-out runtime-dual-slot-pipeline-adapter)
+        make-dual-slot-pipeline-iface)
 
 (def +SLOT-IDLE+     0)
 (def +SLOT-PREP+     1)
@@ -185,7 +189,7 @@
                        (lambda ()
                          (let* ((s (fxand (:- slot :fixnum) 1))
                                 (done? #f))
-                           ;; RT-38a: Atomic single-GPU ownership CAS enforces Lean Theorem 3 under SMP!
+                           ;; RT-38a: Atomic single-GPU ownership CAS enforces Lean Theorem 3 under actor!
                            (when (dual-slot-pipeline-closed? p)
                              (error "dual-slot pipeline closed" s))
                            (unless (%pipe-try-claim-gpu-owner! p s)
@@ -193,7 +197,7 @@
                            (unless (pipe-slot-transition! p s +SLOT-READY+ +SLOT-GPU-EXEC+ #t)
                              (%pipe-release-gpu-owner! p s)
                              (error "dual-slot lane-a expected READY slot" s))
-                           ;; BUG D fix (ADR-0071 Step 1): dynamic-wind resets slot to IDLE on throw.
+                           ;; BUG D fix (architectural contract Step 1): dynamic-wind resets slot to IDLE on throw.
                            (dynamic-wind
                              void
                              (lambda ()
@@ -250,7 +254,7 @@
                        (lambda ()
                          (let ((s (fxand (:- slot :fixnum) 1))
                                (done? #f))
-                           ;; BUG D fix (ADR-0071 Step 1): verify slot is in RETIRE before reading payload!
+                           ;; BUG D fix (architectural contract Step 1): verify slot is in RETIRE before reading payload!
                            (unless (fx= (dual-slot-pipeline-slot-state p s) +SLOT-RETIRE+)
                              (error "dual-slot lane-b expected RETIRE slot" s))
                            (dynamic-wind
@@ -418,7 +422,7 @@
           (lp (fx+ k 1)))))
     (reverse results)))
 
-;;; ── Live HTTP Scheduler Zero-Hop SRFI-230 Dual-Slot Custody Hooks (ADR-0071 Step 1) ──
+;;; ── Live HTTP Scheduler Zero-Hop SRFI-230 Dual-Slot Custody Hooks (architectural contract Step 1) ──
 
 (def (ensure-default-dual-slot-pipeline!) => dual-slot-pipeline
   (:- (with-completion-fifo-gate *ds-default-pipe-mu*
@@ -502,3 +506,31 @@
         ("slot_flips"       (atomic-fxbox-ref *ds-slot-flips* (memory-order acquire)))
         ("aborted_unwinds"  (atomic-fxbox-ref *ds-aborted-unwinds* (memory-order acquire)))
         ("hot_path_wired"   #t)))
+
+(defstruct runtime-dual-slot-pipeline-adapter () final: #t)
+
+(defmethod {pack-word runtime-dual-slot-pipeline-adapter}
+  (lambda (_self st slot epoch) (pipe-pack-word st slot epoch)))
+(defmethod {word-state runtime-dual-slot-pipeline-adapter}
+  (lambda (_self w) (pipe-word-state w)))
+(defmethod {word-slot runtime-dual-slot-pipeline-adapter}
+  (lambda (_self w) (pipe-word-slot w)))
+(defmethod {word-epoch runtime-dual-slot-pipeline-adapter}
+  (lambda (_self w) (pipe-word-epoch w)))
+(defmethod {create-pipeline runtime-dual-slot-pipeline-adapter}
+  (lambda (_self) (create-dual-slot-pipeline)))
+(defmethod {slot-state runtime-dual-slot-pipeline-adapter}
+  (lambda (_self p slot) (dual-slot-pipeline-slot-state p slot)))
+(defmethod {epoch runtime-dual-slot-pipeline-adapter}
+  (lambda (_self p) (dual-slot-pipeline-epoch p)))
+(defmethod {gpu-owner runtime-dual-slot-pipeline-adapter}
+  (lambda (_self p) (dual-slot-pipeline-gpu-owner p)))
+(defmethod {closed? runtime-dual-slot-pipeline-adapter}
+  (lambda (_self p) (dual-slot-pipeline-closed? p)))
+(defmethod {close! runtime-dual-slot-pipeline-adapter}
+  (lambda (_self p) (dual-slot-pipeline-close! p)))
+(defmethod {telemetry runtime-dual-slot-pipeline-adapter}
+  (lambda (_self) (dual-slot-pipeline-telemetry)))
+
+(def (make-dual-slot-pipeline-iface)
+  (DualSlotPipelineIface (make-runtime-dual-slot-pipeline-adapter)))

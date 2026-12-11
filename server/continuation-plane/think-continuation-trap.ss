@@ -23,8 +23,8 @@
         :tao3k/kontinuum/reasoning/temporal-causality/think-deduction
         :tao3k/kontinuum/runtime/continuation/features/think-trap/types
         :tao3k/kontinuum/runtime/continuation/features/think-trap/governor
-        :tao3k/kontinuum/server/continuation-plane/effect-handlers
-        :tao3k/kontinuum/server/continuation-plane/effect-syntax
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/syntax
         (only-in :tao3k/kontinuum/runtime/residency/features/execution-residency/governor
                  exec-residency-live-think-step-budget))
 

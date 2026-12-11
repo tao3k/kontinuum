@@ -12,7 +12,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/graceful-drain-checkpoint
         :tao3k/kontinuum/runtime/emmu-kv/observability-quota-drain
         :tao3k/kontinuum/runtime/emmu-kv/audit-chain-policy-reload
-        :tao3k/kontinuum/server/continuation-plane/effect-handlers
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/server/http-plane/emmu-certified-continuation-orchestrator)
 
 (export emmu-certified-continuation-orchestrator-test)

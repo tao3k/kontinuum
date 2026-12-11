@@ -4,7 +4,7 @@
 ;;;
 ;;; Hygienic Compile-Time `gxc` Macro Frontend for Static 4-Mode Delimited
 ;;; Prompt Specialization & `Frame Demand Descriptor` Emission
-;;; (`server/continuation-plane/effect-syntax.ss`, C5 Compiler Pass C).
+;;; (`runtime/continuation/features/effect-handlers/syntax.ss`, contract Compiler Pass C).
 ;;;
 ;;; Executes `runtime/concurrency/prompt-compiler.ss` at **macro-expansion time**
 ;;; (`for-syntax`):
@@ -23,7 +23,7 @@
 
 (import (for-syntax :tao3k/kontinuum/runtime/concurrency/prompt-compiler)
         :tao3k/kontinuum/runtime/concurrency/continuation-core
-        :tao3k/kontinuum/server/continuation-plane/effect-handlers)
+        "./handlers.ss")
 
 (export with-certified-effects
         certified-effects-manifest

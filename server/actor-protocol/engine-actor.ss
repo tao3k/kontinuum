@@ -29,7 +29,7 @@
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/runtime/concurrency/continuation-registry
         :tao3k/kontinuum/runtime/residency/fabric-residency-governor
-        :tao3k/kontinuum/server/continuation-plane/effect-handlers
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
         :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/repair

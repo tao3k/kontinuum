@@ -39,7 +39,7 @@
         :tao3k/kontinuum/runtime/wave-compiler/gdn-chunk-wave-compiler
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
         :tao3k/kontinuum/runtime/residency/latent-thought-graft-bridge
-        :tao3k/kontinuum/server/continuation-plane/effect-handlers
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
         :tao3k/kontinuum/server/delta-strata/trap-syscall)
 

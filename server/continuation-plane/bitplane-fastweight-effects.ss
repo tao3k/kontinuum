@@ -25,8 +25,8 @@
         :std/sync/threads
         (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/telemetry/objects
-        :tao3k/kontinuum/server/continuation-plane/effect-handlers
-        :tao3k/kontinuum/server/continuation-plane/effect-syntax
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/syntax
         :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop)
 
 (export

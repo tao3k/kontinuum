@@ -406,7 +406,16 @@
         "server/actor-protocol/pd-slab-stage.ss"
         "server/idwr-mesh/packstore-ab-rotation.ss"
         "server/continuation-plane/continuation-demand-ascent.ss"
-        "server/scheduler-plane/plane-roots.ss"))
+        "server/scheduler-plane/plane-roots.ss"
+        "server/continuation-plane/effect-handlers.ss"
+        "server/continuation-plane/effect-syntax.ss"
+        "server/continuation-plane/oopp-effect-handlers.ss"
+        "server/continuation-plane/oopp-hybrid-wave-effects.ss"
+        "server/scheduler-plane/dual-slot-pipeline.ss"
+        "server/scheduler-plane/pareto-kdt-governor.ss"
+        "server/delta-strata/dag-effects.ss"
+        "server/delta-strata/pressure-policy.ss"
+        "server/idwr-mesh/protocol-registry.ss"))
     (for-each
       (lambda (sub)
         (%for-each-ss (string-append srcdir "/" sub) sub

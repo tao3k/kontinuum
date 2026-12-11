@@ -45,10 +45,10 @@
         :tao3k/kontinuum/server/speculative-plane/spec-tree-actors
         :tao3k/kontinuum/server/speculative-plane/draft-provider
         :tao3k/kontinuum/server/speculative-plane/external-draft
-        :tao3k/kontinuum/server/scheduler-plane/dual-slot-pipeline
-        :tao3k/kontinuum/server/scheduler-plane/pareto-kdt-governor
+        :tao3k/kontinuum/runtime/continuation/features/dual-slot-pipeline/pipeline
+        :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor
         :tao3k/kontinuum/reasoning/temporal-causality/objects
-        :tao3k/kontinuum/server/continuation-plane/effect-handlers
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/continuation/features/demand-ascent/engine
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/moe-strata-cache
         :tao3k/kontinuum/server/scheduler-plane/mode-selector

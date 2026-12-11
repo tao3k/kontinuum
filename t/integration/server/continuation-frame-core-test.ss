@@ -26,7 +26,7 @@
 (import :std/test
         :std/sync/atomic
         :tao3k/kontinuum/runtime/concurrency/control
-        :tao3k/kontinuum/server/continuation-plane/effect-handlers)
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers)
 
 (export continuation-frame-core-test)
 

@@ -16,7 +16,7 @@
         :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy
         :tao3k/kontinuum/runtime/residency/head-bank-budget-policy
         :tao3k/kontinuum/runtime/residency/tail-effect-wave-policy
-        :tao3k/kontinuum/server/continuation-plane/effect-handlers
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/server/delta-strata/cartridge-plane
         :tao3k/kontinuum/server/delta-strata/lookahead-plane
         :tao3k/kontinuum/server/delta-strata/lookahead-http

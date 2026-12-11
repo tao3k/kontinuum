@@ -37,7 +37,6 @@
         "packstore-ratelimit-audit"
         "packstore-tenant-auth-policy"
         "controlplane-protocol-base"
-        "protocol-registry"
         "cluster-router-policy"
         "state-handoff-codec"
         "state-handoff-state"

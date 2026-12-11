@@ -24,12 +24,10 @@
         "scheduler-wave-exec"
         "scheduler-core"
         "causal-dispatch"
-        "dual-slot-pipeline"
         "prefill-coalescer"
         "mode-selector"
         "online-cut-policy"
         "online-profile-tuner"
-        "pareto-kdt-governor"
         "runtime-profile"
         "hw-calibration"
         "cadence-evolution-bootstrap")))

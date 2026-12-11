@@ -1,0 +1,31 @@
+{
+  "protocol-id": "kontinuum-emmu-federated-reconciler-v1",
+  "extends": "kontinuum-emmu-quorum-failover-v1",
+  "vendor": "kontinuum-emmu-silicon",
+  "base-path": "/v1/protocols/reconcile",
+  "routes": [
+    "GET /v1/protocols/reconcile/telemetry",
+    "POST /v1/protocols/reconcile/evacuate-batch",
+    "POST /v1/protocols/reconcile/split-brain",
+    "POST /v1/protocols/reconcile/stream-reattach"
+  ],
+  "backpressure-status": 503,
+  "metrics-namespace": "kontinuum_emmu_federated_reconciler",
+  "prometheus-metrics": [
+    "kontinuum_emmu_evac_planned_total",
+    "kontinuum_emmu_evac_partial_total",
+    "kontinuum_emmu_evac_rejected_total",
+    "kontinuum_emmu_reconcile_resolved_total",
+    "kontinuum_emmu_reconcile_quarantined_total",
+    "kontinuum_emmu_stream_reattach_granted_total",
+    "kontinuum_emmu_stream_reattach_rejected_total"
+  ],
+  "extension-capabilities": [
+    "bounded-multi-session-batch-evacuation",
+    "conservation-zero-drop-deferred-accounting",
+    "post-partition-split-brain-reconciliation",
+    "dual-commit-quarantine-fence",
+    "fips-sha256-sse-reattach-resume-seal",
+    "live-sse-stream-transparent-reattach"
+  ]
+}

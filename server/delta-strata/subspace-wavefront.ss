@@ -27,9 +27,9 @@
         :tao3k/kontinuum/runtime/wave-compiler/vocab-wave-compiler
         :tao3k/kontinuum/runtime/wave-compiler/gdn-chunk-wave-compiler
         :tao3k/kontinuum/runtime/residency/subspace-vocab-wavefront
-        :tao3k/kontinuum/server/continuation-plane/effect-handlers
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/server/http-plane/route-contract
-        :tao3k/kontinuum/server/continuation-plane/oopp-effect-handlers
+        :tao3k/kontinuum/runtime/residency/features/oopp-effect-handlers/handlers
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing)
 
 (export +emmu-effect-subspace-narrow+

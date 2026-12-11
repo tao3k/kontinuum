@@ -50,7 +50,7 @@
         :tao3k/kontinuum/server/speculative-plane/draft-provider
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/moe-strata-cache
         :tao3k/kontinuum/server/scheduler-plane/runtime-profile
-        :tao3k/kontinuum/server/continuation-plane/effect-handlers)
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers)
 
 (export qwen4-moe-serve-and-reasoning-e2e-test)
 

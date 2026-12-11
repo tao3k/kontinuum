@@ -31,8 +31,8 @@
         :tao3k/kontinuum/server/scheduler-plane/scheduler-admission
         :tao3k/kontinuum/server/scheduler-plane/scheduler-ingress-admit
         :tao3k/kontinuum/server/scheduler-plane/scheduler-wave-exec
-        :tao3k/kontinuum/server/scheduler-plane/dual-slot-pipeline
-        :tao3k/kontinuum/server/scheduler-plane/pareto-kdt-governor
+        :tao3k/kontinuum/runtime/continuation/features/dual-slot-pipeline/pipeline
+        :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor
         :tao3k/kontinuum/server/scheduler-plane/mode-selector
         :tao3k/kontinuum/server/scheduler-plane/prefill-coalescer
         :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
@@ -46,7 +46,7 @@
         :tao3k/kontinuum/server/speculative-plane/self-spec-core
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
         :tao3k/kontinuum/server/speculative-plane/spec-batch
-        :tao3k/kontinuum/server/continuation-plane/effect-handlers
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
         :tao3k/kontinuum/server/continuation-plane/rollback-engine
         :tao3k/kontinuum/server/http-plane/metrics-routes

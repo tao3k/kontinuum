@@ -16,8 +16,8 @@
 
 (import :std/test
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
-        :tao3k/kontinuum/server/scheduler-plane/pareto-kdt-governor
-        :tao3k/kontinuum/server/scheduler-plane/dual-slot-pipeline
+        :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor
+        :tao3k/kontinuum/runtime/continuation/features/dual-slot-pipeline/pipeline
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/moe-strata-cache)
 (export server-ffi-boundary-test)
 
@@ -202,8 +202,8 @@
         (lambda (mod)
           (check (%file-has-exact-import? "server/http-plane/kontinuum-serve.ss" mod) => #t)
           (check (%file-has-exact-import? "server/scheduler-plane/scheduler-core.ss" mod) => #t))
-        '(":tao3k/kontinuum/server/scheduler-plane/pareto-kdt-governor"
-          ":tao3k/kontinuum/server/scheduler-plane/dual-slot-pipeline"
+        '(":tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor"
+          ":tao3k/kontinuum/runtime/continuation/features/dual-slot-pipeline/pipeline"
           ":tao3k/kontinuum/server/emmu-kv-tiering-plane/moe-strata-cache"))
       ;; Live lifecycle & wave execution smoke test for all 3 controllers:
       (install-live-pareto-kdt-governor! "metal" #f)

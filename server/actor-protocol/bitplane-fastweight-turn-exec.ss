@@ -19,7 +19,7 @@
         :tao3k/kontinuum/std/lease/objects
         :tao3k/kontinuum/std/algorithms/self-evolving-verifier
         :tao3k/kontinuum/std/algorithms/margin-certified-depth-exit
-        :tao3k/kontinuum/server/continuation-plane/effect-handlers
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/server/continuation-plane/hole-dag-effects
         :tao3k/kontinuum/server/continuation-plane/bitplane-fastweight-effects
         :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline

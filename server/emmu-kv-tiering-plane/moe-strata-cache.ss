@@ -29,7 +29,7 @@
         :tao3k/kontinuum/runtime/residency/hybrid-compute-offload-router
         :tao3k/kontinuum/runtime/residency/fabric-residency-governor
         :tao3k/kontinuum/runtime/residency/features/residency-guard/memory-floor-governor
-        :tao3k/kontinuum/server/continuation-plane/effect-handlers)
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers)
 
 (export +strata-cold+ +strata-warm+ +strata-hot+
         +strata-max-pins+ +strata-epoch-mask+

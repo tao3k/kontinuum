@@ -32,4 +32,7 @@
               memory-floor-guard
               frontier-governance
               epistemic-backbone
-              residency-guard))
+              residency-guard
+              pareto-kdt-governor
+              pressure-policy
+              oopp-effect-handlers))

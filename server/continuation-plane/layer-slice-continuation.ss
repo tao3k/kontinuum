@@ -27,8 +27,8 @@
         :tao3k/kontinuum/runtime/residency/slice-residency-governor
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/runtime/substrate-bridge/layer-slice-runtime
-        :tao3k/kontinuum/server/continuation-plane/effect-handlers
-        :tao3k/kontinuum/server/continuation-plane/effect-syntax
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/syntax
         :tao3k/kontinuum/server/continuation-plane/layer-stream-coherency
         :tao3k/kontinuum/server/compute-plane/worker-executor
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor

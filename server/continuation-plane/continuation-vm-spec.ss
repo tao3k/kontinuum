@@ -31,8 +31,8 @@
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/compiler/program-ir/core
         :tao3k/kontinuum/server/http-plane/http-json
-        :tao3k/kontinuum/server/continuation-plane/effect-handlers
-        :tao3k/kontinuum/server/continuation-plane/effect-syntax
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/syntax
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-scope
         :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
         :tao3k/kontinuum/server/scheduler-plane/serve-types

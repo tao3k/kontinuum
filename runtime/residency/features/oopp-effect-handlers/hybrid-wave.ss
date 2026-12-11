@@ -3,22 +3,22 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Unified Zero-C Algebraic-Effect Hybrid Wave Orchestrator
-;;; (`server/continuation-plane/oopp-hybrid-wave-effects.ss`, ADR-0066 x ADR-0093..0099).
+;;; (`runtime/residency/features/oopp-effect-handlers/hybrid-wave.ss`, architectural contract x architectural contract..0099).
 ;;;
 ;;; Unites ALL FIVE real C11 native engines under ONE policy-blind SRFI-226
 ;;; algebraic-effect wave with STRICTLY ZERO new C / Metal / CUDA lines:
-;;;   1. `gdn-chunk-wave-compiler.ss` (`ADR-0094`): stateless Chunked-WY GDN
+;;;   1. `gdn-chunk-wave-compiler.ss` (`architectural contract`): stateless Chunked-WY GDN
 ;;;      readonly speculative draft eval + zero-rollback prefix commit (`S_0`
 ;;;      untouched `0-ULP` when an effect handler aborts before commit!).
-;;;   2. `emmu-wave-executor.ss` (`ADR-0095/0096`): Red-Team hardened batched
+;;;   2. `emmu-wave-executor.ss` (`architectural contract/0096`): Red-Team hardened batched
 ;;;      EMMU Super32-pruned sparse block attention (`o_proj` PEFT LoRA).
-;;;   3. `moe-exfold-tripath.ss` + `heterogeneous-wave-graph.ss` (`ADR-0091/0097`):
+;;;   3. `moe-exfold-tripath.ss` + `heterogeneous-wave-graph.ss` (`architectural contract/0097`):
 ;;;      OOPP-3 Protected-Spine ExFold tri-path MoE routing + real ARM64 I8MM
-;;;      `Q4_K_M` True-SMP GEMM (`gate_proj` PEFT LoRA).
-;;;   4. `vocab-wave-compiler.ss` (`ADR-0093`): fused `RMSNorm -> Q8_0` +
+;;;      `Q4_K_M` native actor GEMM (`gate_proj` PEFT LoRA).
+;;;   4. `vocab-wave-compiler.ss` (`architectural contract`): fused `RMSNorm -> Q8_0` +
 ;;;      zero-logit-DRAM sparse-candidate `Q6_K` `I8MM` vocab-head + candidate-
 ;;;      indexed sparse `lm_head` PEFT LoRA (ZERO `[B, V]` allocation!).
-;;;   5. `peft-adapter-bundle.ss` (`ADR-0099`): whole-adapter multi-layer
+;;;   5. `peft-adapter-bundle.ss` (`architectural contract`): whole-adapter multi-layer
 ;;;      `F32`/`F16`/`BF16` PEFT bundles + single-base-pass RLVR sparse-KL +
 ;;;      on-demand Episodic-TTT `O(|C| * r)` candidate re-scoring.
 ;;;
@@ -28,7 +28,8 @@
 ;;;   - `'epistemic/vocab-epilogue`
 ;;;   - `'epistemic/ttt-escalate`
 
-(import (only-in :tao3k/kontinuum/std/ops/tensor-ops rmsnorm-rows-f32)
+(import :std/interface
+        (only-in :tao3k/kontinuum/std/ops/tensor-ops rmsnorm-rows-f32)
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/heterogeneous-wave-graph
         :tao3k/kontinuum/runtime/wave-compiler/vocab-wave-compiler
@@ -36,8 +37,9 @@
         :tao3k/kontinuum/runtime/emmu-kv/wave-executor
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
-        :tao3k/kontinuum/server/continuation-plane/effect-handlers
-        :tao3k/kontinuum/server/continuation-plane/oopp-effect-handlers)
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
+        "./handlers.ss"
+        "./types.ss")
 
 (export compute-candidate-epistemic-stats
         compute-sparse-reverse-kl
@@ -47,7 +49,9 @@
         make-episodic-ttt-escalation-handler
         execute-sparse-q6k-vocab-with-delta-effects!
         execute-sparse-q6k-rlvr-kl-wave!
-        execute-unified-hybrid-oopp-wave!)
+        execute-unified-hybrid-oopp-wave!
+        (struct-out runtime-oopp-effect-handlers-adapter)
+        make-oopp-effect-handlers-iface)
 
 ;; Exact numerically stable softmax epistemic statistics on row `row-idx` of
 ;; compact `[B, |C|]` candidate logits (ZERO `[B, V]` DRAM scan!).
@@ -290,18 +294,18 @@
 
 ;; Full 4-Stage Zero-C Unified Hybrid OOPP Wave (policy-blind body driven strictly
 ;; by SRFI-226 algebraic effects!):
-;;   Stage 1: Real C11 Chunked-WY GDN readonly speculative draft eval (`S_0` immutable!)
-;;   Stage 2: Real C11 Batched EMMU Super32 sparse block attention + `o_proj` PEFT LoRA
-;;   Stage 3: OOPP-3 `'cold-expert-miss` routing + real C11 `Q4_K_M` I8MM GEMM + `gate_proj` LoRA
-;;   Stage 4: Real C11 fused `RMSNorm -> Q8_0` + sparse `Q6_K` vocab-head + `lm_head` sparse LoRA
+;;   stage: Real C11 Chunked-WY GDN readonly speculative draft eval (`S_0` immutable!)
+;;   stage: Real C11 Batched EMMU Super32 sparse block attention + `o_proj` PEFT LoRA
+;;   stage: OOPP-3 `'cold-expert-miss` routing + real C11 `Q4_K_M` I8MM GEMM + `gate_proj` LoRA
+;;   stage: Real C11 fused `RMSNorm -> Q8_0` + sparse `Q6_K` vocab-head + `lm_head` sparse LoRA
 ;;   Epilogue: `'epistemic/vocab-epilogue` ->
-;;     * `'abort-on-high-entropy` aborts BEFORE Stage 5 (`S_0` untouched `0-ULP`!)
+;;     * `'abort-on-high-entropy` aborts BEFORE stage (`S_0` untouched `0-ULP`!)
 ;;     * `'escalate-ttt` applies `episodic-ttt` delta strictly on `cand-ids` (zero base rerun!)
-;;   Stage 5: `'gdn/commit-decision` -> `execute-gdn-wy-commit-prefix-smp!` (`0..T`)
+;;   stage: `'gdn/commit-decision` -> `execute-gdn-wy-commit-prefix-smp!` (`0..T`)
 (def (execute-unified-hybrid-oopp-wave! cfg)
   (let* ((pool        (hash-get cfg "slab_pool"))
          (dtag        (hash-get cfg "domain_tag"))
-         ;; Stage 1: GDN WY readonly eval
+         ;; stage: GDN WY readonly eval
          (gdn-plan    (hash-get cfg "gdn_plan"))
          (gdn-s       (hash-get cfg "gdn_s"))
          (gdn-q       (hash-get cfg "gdn_q"))
@@ -312,7 +316,7 @@
          (gdn-delta   (hash-get cfg "gdn_delta"))
          (gdn-out     (hash-get cfg "gdn_out"))
          (prop-commit (hash-get cfg "proposed_commit_len"))
-         ;; Stage 2: Batched EMMU Super32 sparse attention
+         ;; stage: Batched EMMU Super32 sparse attention
          (attn-plan   (hash-get cfg "attn_plan"))
          (attn-q      (hash-get cfg "attn_q"))
          (attn-k      (hash-get cfg "attn_k"))
@@ -322,7 +326,7 @@
          (attn-vis    (hash-get cfg "attn_vis"))
          (attn-out    (hash-get cfg "attn_out"))
          (oproj-ids   (or (hash-get cfg "oproj_delta_ids") '()))
-         ;; Stage 3: ExFold MoE probe + Q4_K_M I8MM FFN
+         ;; stage: ExFold MoE probe + Q4_K_M I8MM FFN
          (moe-probes  (or (hash-get cfg "moe_probes") '()))
          (ffn-plan    (hash-get cfg "ffn_plan"))
          (ffn-x       (hash-get cfg "ffn_x"))
@@ -330,7 +334,7 @@
          (ffn-out     (hash-get cfg "ffn_out"))
          (ffn-mode    (or (hash-get cfg "ffn_mode") 0))
          (ffn-ids     (or (hash-get cfg "ffn_delta_ids") '()))
-         ;; Stage 4: Fused RMSNorm->Q8_0 + Sparse Q6_K Vocab-Head
+         ;; stage: Fused RMSNorm->Q8_0 + Sparse Q6_K Vocab-Head
          (voc-plan    (hash-get cfg "vocab_plan"))
          (voc-x       (hash-get cfg "vocab_x"))
          (voc-wn      (hash-get cfg "vocab_wn"))
@@ -347,9 +351,9 @@
          (B-voc       (vocab-wave-plan-batch voc-plan))
          (K-voc       (vocab-wave-plan-hidden-dim voc-plan))
          (C-voc       (vocab-wave-plan-cand-count voc-plan)))
-    ;; Stage 1: Readonly GDN WY speculative draft evaluation (`gdn-s` NOT mutated!)
+    ;; stage: Readonly GDN WY speculative draft evaluation (`gdn-s` NOT mutated!)
     (execute-gdn-wy-eval-smp! gdn-plan gdn-s gdn-q gdn-k gdn-v gdn-a gdn-b gdn-delta gdn-out pool)
-    ;; Stage 2: Batched EMMU Super32 sparse attention + optional `o_proj` PEFT LoRA
+    ;; stage: Batched EMMU Super32 sparse attention + optional `o_proj` PEFT LoRA
     (execute-emmu-super32-batched-attn-smp!
       attn-plan attn-q attn-k attn-v attn-rdoms attn-kept attn-vis attn-out pool)
     (when (pair? oproj-ids)
@@ -359,13 +363,13 @@
               (hash ("n_blocks"              (emmu-batched-super32-plan-n-blocks attn-plan))
                     ("n_kept"                (emmu-batched-super32-plan-n-kept attn-plan))
                     ("compound_saving_milli" (emmu-batched-super32-plan-compound-saving-milli attn-plan))))
-    ;; Stage 3: OOPP-3 MoE routing effect + Q4_K_M I8MM GEMM + `gate_proj` PEFT LoRA
+    ;; stage: OOPP-3 MoE routing effect + Q4_K_M I8MM GEMM + `gate_proj` PEFT LoRA
     (let ((moe-routes (map (lambda (p) (perform! 'cold-expert-miss p)) moe-probes))
           (ffn-specs  (let lp ((b 0) (acc '()))
                         (if (fx>= b B-ffn) (reverse acc)
                           (lp (fx+ b 1) (cons (cons dtag ffn-ids) acc))))))
       (execute-q4k-gemm-with-delta-effects! ffn-plan ffn-x ffn-wq4k ffn-out pool ffn-specs ffn-mode)
-      ;; Stage 4: Fused RMSNorm->Q8_0 + Sparse Q6_K vocab-head + candidate-sparse `lm_head` LoRA
+      ;; stage: Fused RMSNorm->Q8_0 + Sparse Q6_K vocab-head + candidate-sparse `lm_head` LoRA
       (let ((voc-specs (let lp ((b 0) (acc '()))
                          (if (fx>= b B-voc) (reverse acc)
                            (lp (fx+ b 1) (cons (cons dtag voc-ids) acc))))))
@@ -390,7 +394,7 @@
                          (set! ttt-used? #t)))
                      (%summarize-batch-epistemic voc-out voc-cands B-voc C-voc))
                    epi0))
-               ;; Stage 5: Commit accepted prefix `[0, T]` into GDN `S_0` (single write sweep!)
+               ;; stage: Commit accepted prefix `[0, T]` into GDN `S_0` (single write sweep!)
                (T      (gdn-chunk-wave-plan-chunk-len gdn-plan))
                (commit (perform! 'gdn/commit-decision (list T prop-commit epi-final))))
           (execute-gdn-wy-commit-prefix-smp! gdn-plan gdn-s gdn-k gdn-delta gdn-a commit pool)
@@ -404,3 +408,27 @@
                 ("gdn_sweeps_saved"      (gdn-chunk-wave-plan-sweeps-saved gdn-plan))
                 ("attn_saving_milli"     (emmu-batched-super32-plan-compound-saving-milli attn-plan))
                 ("vocab_dram_saved_bytes" (vocab-wave-plan-dram-saved-bytes voc-plan))))))))
+
+(defstruct runtime-oopp-effect-handlers-adapter () final: #t)
+
+(defmethod {make-exfold-handler runtime-oopp-effect-handlers-adapter}
+  (lambda (_self spine-mask hot-expert-ids exfold-tbl)
+    (make-exfold-cold-expert-handler spine-mask hot-expert-ids exfold-tbl)))
+(defmethod {make-audit-handler runtime-oopp-effect-handlers-adapter}
+  (lambda (_self hot-expert-ids)
+    (make-audit-0ulp-cold-expert-handler hot-expert-ids)))
+(defmethod {make-delta-resolver-handler runtime-oopp-effect-handlers-adapter}
+  (lambda (_self reg)
+    (make-delta-strata-resolver-handler reg)))
+(defmethod {make-epistemic-alarm-handler runtime-oopp-effect-handlers-adapter}
+  (lambda (_self)
+    (make-epistemic-sink-alarm-handler)))
+(defmethod {compute-epistemic-stats runtime-oopp-effect-handlers-adapter}
+  (lambda (_self logits-f32 cand-ids-u32 cand-count row-idx)
+    (compute-candidate-epistemic-stats logits-f32 cand-ids-u32 cand-count row-idx)))
+(defmethod {compute-reverse-kl runtime-oopp-effect-handlers-adapter}
+  (lambda (_self actor-f32 ref-f32 cand-count row-idx)
+    (compute-sparse-reverse-kl actor-f32 ref-f32 cand-count row-idx)))
+
+(def (make-oopp-effect-handlers-iface)
+  (OoppEffectHandlersIface (make-runtime-oopp-effect-handlers-adapter)))

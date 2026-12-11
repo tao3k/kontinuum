@@ -1,0 +1,25 @@
+{
+  "protocol-id": "sglang-router-v1",
+  "standard-family": "sglang",
+  "spec-version": "0.4",
+  "vendor": "sglang-standard",
+  "base-path": "/",
+  "routes": [
+    "POST /flush_cache",
+    "GET /get_model_info",
+    "GET /get_server_info",
+    "POST /v1/routing/cache-affinity"
+  ],
+  "cache-affinity-routing": true,
+  "cache-affinity-header": "X-Cache-Affinity-Key",
+  "cache-node-header": "X-Cache-Node-ID",
+  "cache-cluster-header": "X-EMMU-Cluster-Fingerprint",
+  "metrics-namespace": "sglang",
+  "prometheus-metrics": [
+    "sglang:cache_hit_rate"
+  ],
+  "extension-capabilities": [
+    "cache-aware-sticky-routing",
+    "zero-secret-tenant-affinity-probe"
+  ]
+}

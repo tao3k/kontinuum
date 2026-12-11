@@ -3,8 +3,8 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Policy-Blind SRFI-226 Algebraic-Effect Verifier & Epistemic Branch Judge
-;;; for Policy-Bound DAG Merges (`server/delta-strata/dag-effects.ss`,
-;;; ADR-0066 x ADR-0099 x REQ-IDWR-47..48).
+;;; for Policy-Bound DAG Merges (`runtime/continuation/features/dag-effects/effects.ss`,
+;;; architectural contract x architectural contract x formal contract).
 ;;;
 ;;; Strictly ZERO new C / Metal / CUDA lines; ZERO edits to `server/delimited-control/`.
 ;;; Decouples verification & epistemic winner scoring from timeline mutation via
@@ -18,13 +18,17 @@
 ;;;      fires 1-shot `abort-effect-k!` returning `'pruned-low-confidence` BEFORE
 ;;;      touching `PolicyBoundTimelineProto.`!
 
-(import :clan/poo/object
-        :tao3k/kontinuum/server/continuation-plane/effect-handlers)
+(import :std/interface
+        :clan/poo/object
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
+        "./types.ss")
 
 (export make-branch-verifier-handler
         make-conjunctive-oracle-verifier-handler
         make-epistemic-merge-judge-handler
-        execute-judged-dag-merge!)
+        execute-judged-dag-merge!
+        (struct-out runtime-dag-effects-adapter)
+        make-dag-effects-iface)
 
 ;; Algebraic effect handler for `'dag/verify-branch`.
 ;; `verify-fn`: `(lambda (branch-id tip-cut meta) -> boolean)`.
@@ -44,7 +48,7 @@
               (when (box? prn-b) (set-box! prn-b (+ (unbox prn-b) 1))))
             (resume-effect-k! ek ok?)))))
 
-;; Conjunctive multi-oracle formal verifier handler (`REQ-IDWR-49..50` adaptation,
+;; Conjunctive multi-oracle formal verifier handler (`formal contract` adaptation,
 ;; e.g. `SysML v2 AND CBMC Z3 AND Lean 4`).
 ;; `named-oracles`: non-empty list of `(oracle-name-string . (lambda (bid tip meta) -> boolean))`.
 ;; Fail-closed:
@@ -89,7 +93,7 @@
                     (lp (cdr xs) (and all-ok? pass?) (cons rec recs))))))))))
 
 ;; Algebraic effect handler for `'dag/judge-merge-winner`.
-;; Mirrors `EpistemicBranchJudge.` (`REQ-IDWR-47`):
+;; Mirrors `EpistemicBranchJudge.` (`formal contract`):
 ;;   `score-fn`: `(lambda (branch-id tip-cut meta) -> integer in [0, 1000])`.
 ;; Tie-breaking is deterministic (`left-score >= right-score` -> `'left`).
 ;; When `winner-conf < prune-threshold-milli`, aborts via 1-shot `abort-effect-k!`,
@@ -134,7 +138,7 @@
 ;;   - Verifies both `left-sid` and `right-sid` tips via `'dag/verify-branch`.
 ;;   - Both fail  -> fail-closed hash `("ok" #f) ("code" 422) ("status" 'all-branches-failed-verification)`.
 ;;   - One passes -> selects the verified survivor as winner (prunes failed branch's cursor,
-;;                   still enforces dual-parent C4 diamond policy merge when `require-both-verified?: #f`,
+;;                   still enforces dual-parent contract diamond policy merge when `require-both-verified?: #f`,
 ;;                   or rejects `422 'branch-failed-verification` when `require-both-verified?: #t`!).
 ;;   - Both pass  -> performs `'dag/judge-merge-winner` (may abort via 1-shot `abort-effect-k!`
 ;;                   if `confidence_milli < prune_threshold_milli`), then calls
@@ -275,3 +279,18 @@
                       ("right_verified" rok?)
                       ("verdict" verdict)
                       ("merge_node" mres)))))))))))
+
+(defstruct runtime-dag-effects-adapter () final: #t)
+
+(defmethod {make-branch-verifier runtime-dag-effects-adapter}
+  (lambda (_self verify-fn) (make-branch-verifier-handler verify-fn)))
+(defmethod {make-conjunctive-verifier runtime-dag-effects-adapter}
+  (lambda (_self named-oracles) (make-conjunctive-oracle-verifier-handler named-oracles)))
+(defmethod {make-merge-judge runtime-dag-effects-adapter}
+  (lambda (_self score-fn) (make-epistemic-merge-judge-handler score-fn)))
+(defmethod {execute-judged-merge! runtime-dag-effects-adapter}
+  (lambda (_self tl cp target-sid left-sid right-sid req-domain)
+    (execute-judged-dag-merge! tl cp target-sid left-sid right-sid req-domain)))
+
+(def (make-dag-effects-iface)
+  (DagEffectsIface (make-runtime-dag-effects-adapter)))

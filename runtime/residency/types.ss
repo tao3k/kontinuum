@@ -19,6 +19,9 @@
         memory-floor-guard: [Object optional: #t]
         frontier-governance: [Object optional: #t]
         epistemic-backbone: [Object optional: #t]
-        residency-guard: [Object optional: #t])
+        residency-guard: [Object optional: #t]
+        pareto-kdt-governor: [Object optional: #t]
+        pressure-policy: [Object optional: #t]
+        oopp-effect-handlers: [Object optional: #t])
        identity: 'residency/scope
        sealed: #t))

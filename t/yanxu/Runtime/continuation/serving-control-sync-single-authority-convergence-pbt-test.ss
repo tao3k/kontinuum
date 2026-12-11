@@ -32,7 +32,7 @@
         :tao3k/kontinuum/server/delimited-control/ascent-workflow-planner
         :tao3k/kontinuum/server/delimited-control/checkpoint
         :tao3k/kontinuum/server/delimited-control/dag-auto-merge
-        :tao3k/kontinuum/server/scheduler-plane/pareto-kdt-governor
+        :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor
         :tao3k/kontinuum/server/scheduler-plane/mode-selector)
 
 (export serving-control-sync-single-authority-pbt-test

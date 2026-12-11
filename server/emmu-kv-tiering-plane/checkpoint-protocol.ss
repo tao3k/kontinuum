@@ -42,8 +42,8 @@
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/runtime/residency/vm-residency-governor
         :tao3k/kontinuum/server/http-plane/http-json
-        :tao3k/kontinuum/server/continuation-plane/effect-handlers
-        :tao3k/kontinuum/server/continuation-plane/effect-syntax)
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/syntax)
 
 (export (struct-out unified-checkpoint)
         (struct-out checkpoint-restore-view)

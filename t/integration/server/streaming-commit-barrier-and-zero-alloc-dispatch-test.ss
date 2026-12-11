@@ -18,7 +18,7 @@
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/protocols/types
         :tao3k/kontinuum/std/codec/objects
-        :tao3k/kontinuum/server/continuation-plane/effect-handlers
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
         :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop
         :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/store

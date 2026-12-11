@@ -1,0 +1,27 @@
+{
+  "protocol-id": "kubernetes-gie-epp-v1",
+  "standard-family": "kubernetes-gie",
+  "spec-version": "0.3",
+  "vendor": "kubernetes-sigs",
+  "base-path": "/metrics",
+  "routes": [
+    "GET /healthz",
+    "GET /readyz",
+    "GET /metrics",
+    "GET /v1/protocols",
+    "GET /v1/protocols/{id}"
+  ],
+  "backpressure-status": 503,
+  "metrics-namespace": "vllm",
+  "prometheus-metrics": [
+    "vllm:num_requests_running",
+    "vllm:num_requests_waiting",
+    "vllm:gpu_cache_usage_perc",
+    "vllm:prefix_cache_hit_rate"
+  ],
+  "extension-capabilities": [
+    "epp-load-aware-routing",
+    "graceful-drain-503-probe",
+    "declarative-json-protocol-discovery"
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "protocol-id": "kontinuum-emmu-silicon-control-v1",
+  "extends": "kontinuum-emmu-responses-v1",
+  "vendor": "kontinuum-emmu-silicon",
+  "base-path": "/v1/protocols",
+  "routes": [
+    "GET /v1/protocols",
+    "GET /v1/protocols/{id}",
+    "GET /v1/protocols/telemetry",
+    "POST /v1/protocols/load",
+    "POST /v1/protocols/negotiate",
+    "POST /v1/routing/cache-affinity"
+  ],
+  "backpressure-status": 429,
+  "metrics-namespace": "kontinuum_emmu",
+  "prometheus-metrics": [
+    "kontinuum_emmu_active_sessions",
+    "kontinuum_emmu_quota_rejected_total",
+    "kontinuum_emmu_audit_chain_seq",
+    "kontinuum_emmu_policy_epoch"
+  ],
+  "extension-capabilities": [
+    "durable-streaming-checkpoint",
+    "kernel-locked-graceful-drain",
+    "per-tenant-quota-backpressure",
+    "sha256-hash-chained-audit-trail",
+    "sighup-zero-downtime-policy-reload",
+    "unified-json-proto-negotiation",
+    "cluster-cache-affinity-drain-failover"
+  ]
+}

@@ -11,7 +11,7 @@
         (only-in :clan/poo/object .ref)
         :tao3k/kontinuum/runtime/emmu-kv/distributed-protocol-bridge
         :tao3k/kontinuum/runtime/emmu-kv/distributed-handoff-mesh
-        :tao3k/kontinuum/server/idwr-mesh/protocol-registry
+        :tao3k/kontinuum/runtime/emmu-kv/features/protocol-registry/registry
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy
         :tao3k/kontinuum/server/http-plane/emmu-distributed-handoff-serving
         :tao3k/kontinuum/server/delta-strata/cartridge-plane

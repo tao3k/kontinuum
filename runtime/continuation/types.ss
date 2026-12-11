@@ -205,6 +205,9 @@
                run-nested-prompt-composition: [(.cc Function. inputs: [Integer] outputs: [NestedControlReportValue])]
                control-sync-governor: [Object optional: #t]
                think-trap: [Object optional: #t]
-               demand-ascent: [Object optional: #t])
+               demand-ascent: [Object optional: #t]
+               effect-handlers: [Object optional: #t]
+               dual-slot-pipeline: [Object optional: #t]
+               dag-effects: [Object optional: #t])
        identity: 'continuation/scope
        sealed: #t))

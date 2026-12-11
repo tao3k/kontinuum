@@ -3,19 +3,19 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Zero-If-Else SRFI-226 Algebraic Effect Handlers for OOPP & Quantized
-;;; Delta-Strata (`server/continuation-plane/oopp-effect-handlers.ss`, ADR-0066 x ADR-0097 x ADR-0099).
+;;; Delta-Strata (`runtime/residency/features/oopp-effect-handlers/handlers.ss`, architectural contract x architectural contract x architectural contract).
 ;;;
 ;;; De-leveraging force-multiplier:
 ;;;   Model forward waves stay 100% pure, topology-blind, and policy-blind —
 ;;;   they simply `perform!` four declarative algebraic effects:
 ;;;     1. `'cold-expert-miss`    -> ExFold zero-I/O fold vs Audit0ULP exact load
-;;;     2. `'resolve-delta-strata` -> tenant-isolated C4 Delta-Stratum / RLVR Actor-vs-Ref
+;;;     2. `'resolve-delta-strata` -> tenant-isolated contract Delta-Stratum / RLVR Actor-vs-Ref
 ;;;     3. `'stream-prefill-slice` -> Weaver bounded lease & one-shot abort settlement
 ;;;     4. `'epistemic-alarm`      -> Sink-Collapse hallucination trap abort/escalation
 ;;;   Swapping execution semantics requires ZERO edits to the wave body and ZERO C lines.
 
 (import (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/server/continuation-plane/effect-handlers
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/residency/moe-exfold-tripath
         :tao3k/kontinuum/runtime/residency/quantized-delta-strata
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
@@ -69,7 +69,7 @@
                   (list 'gpu-hot src wbps 0)
                   (list 'cold-offload src wbps 10000))))))))
 
-;; 2. Tenant-isolated C4 `Delta-Stratum` handler for `'resolve-delta-strata`.
+;; 2. Tenant-isolated contract `Delta-Stratum` handler for `'resolve-delta-strata`.
 ;; Payload: `(list domain-tag delta-id-list)`.
 ;; Returns deduplicated strata list or aborts fail-closed on cross-tenant denial!
 (def (make-delta-strata-resolver-handler reg)
@@ -82,7 +82,7 @@
                 (resume-effect-k! ek res)
                 (begin (abort-effect-k! ek) (list 'delta-denied res))))))))
 
-;; 3. Weaver `Speculative-Stream-Prefill` bounded lease handler (`ADR-0097` OOPP-4).
+;; 3. Weaver `Speculative-Stream-Prefill` bounded lease handler (`architectural contract` OOPP-4).
 ;; Payload: micro-slice count `n`. Aborts immediately via one-shot `abort-effect-k!`
 ;; if `cancelled?-fn` fires or `executed > lease-quota`, settling `billed <= quota`.
 (def (make-weaver-lease-slice-handler lease-quota cancelled?-fn settled-box)
@@ -107,7 +107,7 @@
                   (set-box! settled-box nxt)
                   (resume-effect-k! ek nxt)))))))))
 
-;; 4. Epistemic Attention Sink-Collapse alarm handler (`ADR-0097` ATTN-4).
+;; 4. Epistemic Attention Sink-Collapse alarm handler (`architectural contract` ATTN-4).
 ;; Payload: `(list sink-mass-bps threshold-bps)`.
 (def (make-epistemic-sink-alarm-handler)
   (cons 'epistemic-alarm
@@ -118,11 +118,11 @@
               (begin (abort-effect-k! ek) (list 'sink-collapse-trap sink-bps))
               (resume-effect-k! ek 'ok))))))
 
-;; Declarative zero-if-else policy combinator built directly on `ADR-0066`.
+;; Declarative zero-if-else policy combinator built directly on `architectural contract`.
 (def (with-oopp-effect-policy handlers thunk)
   (with-effect-handlers (apply make-effect-handler-table handlers) thunk))
 
-;; Live Zero-C Coalesced `Q4_K_M` True-SMP ARM64 I8MM Base GEMM + Per-Row
+;; Live Zero-C Coalesced `Q4_K_M` native actor ARM64 I8MM Base GEMM + Per-Row
 ;; Multi-Tenant Hot-Loaded `Delta-Stratum` Algebraic Effect Dispatch:
 ;;   - Executes `execute-q4k-gemm-plan-smp!` ONCE across all `B` requests (reads
 ;;     quantized `w-q4k-u8` once, never mutating a single base weight byte!).

@@ -22,8 +22,8 @@
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-scope
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-disk-store
         :tao3k/kontinuum/server/scheduler-plane/scheduler-credit
-        :tao3k/kontinuum/server/scheduler-plane/dual-slot-pipeline
-        :tao3k/kontinuum/server/scheduler-plane/pareto-kdt-governor
+        :tao3k/kontinuum/runtime/continuation/features/dual-slot-pipeline/pipeline
+        :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor
         :tao3k/kontinuum/server/scheduler-plane/mode-selector
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-tiering
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor

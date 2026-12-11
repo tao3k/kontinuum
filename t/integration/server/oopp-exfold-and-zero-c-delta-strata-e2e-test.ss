@@ -32,8 +32,8 @@
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/wave-plan-compiler
         :tao3k/kontinuum/runtime/wave-compiler/heterogeneous-wave-graph
-        :tao3k/kontinuum/server/continuation-plane/effect-handlers
-        :tao3k/kontinuum/server/continuation-plane/oopp-effect-handlers)
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
+        :tao3k/kontinuum/runtime/residency/features/oopp-effect-handlers/handlers)
 
 (export oopp-exfold-and-zero-c-delta-strata-e2e-test)
 

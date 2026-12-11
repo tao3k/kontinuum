@@ -24,9 +24,9 @@
         :tao3k/kontinuum/runtime/residency/quantized-delta-strata
         :tao3k/kontinuum/runtime/residency/policy-device-async-bridge
         :tao3k/kontinuum/runtime/residency/policy-batched-tree-epistemic-bridge
-        :tao3k/kontinuum/server/continuation-plane/effect-handlers
-        :tao3k/kontinuum/server/continuation-plane/oopp-effect-handlers
-        (prefix-in :tao3k/kontinuum/server/delta-strata/pressure-policy pp-)
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
+        :tao3k/kontinuum/runtime/residency/features/oopp-effect-handlers/handlers
+        (prefix-in :tao3k/kontinuum/runtime/residency/features/pressure-policy/policy pp-)
         :tao3k/kontinuum/server/delta-strata/sse-bridge
         :tao3k/kontinuum/server/delta-strata/rest
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing

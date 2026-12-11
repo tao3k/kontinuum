@@ -50,9 +50,9 @@
         :tao3k/kontinuum/server/scheduler-plane/runtime-profile
         :tao3k/kontinuum/server/epistemic-plane/dag-compiler
         :tao3k/kontinuum/server/compute-plane/kernel-staging
-        :tao3k/kontinuum/server/scheduler-plane/dual-slot-pipeline
-        :tao3k/kontinuum/server/scheduler-plane/pareto-kdt-governor
-        :tao3k/kontinuum/server/continuation-plane/effect-handlers
+        :tao3k/kontinuum/runtime/continuation/features/dual-slot-pipeline/pipeline
+        :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/moe-strata-cache
         :tao3k/kontinuum/server/speculative-plane/external-draft
         :tao3k/kontinuum/server/continuation-plane/continuation-vm

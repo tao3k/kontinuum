@@ -28,7 +28,7 @@
         :tao3k/kontinuum/std/testing/live-suite-contract
         :tao3k/kontinuum/std/testing/live-suite-fixture
         :tao3k/kontinuum/std/testing/live-suite-runner
-        :tao3k/kontinuum/server/scheduler-plane/pareto-kdt-governor
+        :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor
         :tao3k/kontinuum/server/epistemic-plane/probationary-distiller
         :tao3k/kontinuum/runtime/emmu-kv/short-circuit-mmu
         :tao3k/kontinuum/runtime/emmu-kv/transport-single-flight

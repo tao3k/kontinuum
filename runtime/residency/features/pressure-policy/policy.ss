@@ -3,20 +3,21 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Host OS VM Pressure, Process-RSS Self-OOM Budget, TDP QoS Pacing &
-;;; Darwin Adaptive Zero-Copy MoE Mode Policies (`server/delta-strata/pressure-policy.ss`).
+;;; Darwin Adaptive Zero-Copy MoE Mode Policies (`runtime/residency/features/pressure-policy/policy.ss`).
 ;;;
 ;;; Extracted from `server/delta-strata/sse-bridge.ss` to keep every Plane-3 module
 ;;; concise and focused (`< 800L`), while adding two upstream Zero-C bridges:
-;;;   1. `ADR-0108` (`csrc/ffi-platform.ss` `proc_pidinfo` / `hw.memsize`):
+;;;   1. `architectural contract` (`csrc/ffi-platform.ss` `proc_pidinfo` / `hw.memsize`):
 ;;;      `sample-process-rss-oom-budget` & dual-gate `evaluate-adapter-oom-rss-admission`
 ;;;      joining host available-RAM/VM-pressure admission with self-process RSS ceilings.
-;;;   2. `REQ-IDWR-58` adaptive zero-copy direct-file MoE mode selection:
+;;;   2. `formal contract` adaptive zero-copy direct-file MoE mode selection:
 ;;;      `select-zerocopy-moe-pressure-mode` + `+emmu-effect-select-zerocopy-mode+`
 ;;;      (`'emmu/select-zerocopy-mode`) enforcing unload-before-load (`active_big <= 1`).
 ;;;
 ;;; Strictly ZERO new C / Metal / CUDA lines; re-exported by `delta-strata-sse-bridge.ss`.
 
-(import :clan/poo/object
+(import :std/interface
+        :clan/poo/object
         :tao3k/kontinuum/runtime/residency/features/residency-guard/objects
         (only-in :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
                  host-hw-ram-mb
@@ -24,7 +25,8 @@
                  host-hw-vm-pressure-level)
         (only-in :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
                  host-os-process-rss-bytes)
-        :tao3k/kontinuum/server/continuation-plane/effect-handlers)
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
+        "./types.ss")
 
 (export +emmu-effect-select-kv-tier+
         +emmu-effect-migrate-block-tiers+
@@ -46,9 +48,11 @@
         make-live-host-vm-pressure-kv-tier-handler
         make-tdp-paced-qos-effect-handler
         make-zerocopy-moe-pressure-effect-handler
-        make-fixed-kv-backend-handler)
+        make-fixed-kv-backend-handler
+        (struct-out runtime-pressure-policy-adapter)
+        make-pressure-policy-iface)
 
-;; Canonical unified EMMU algebraic effect tags (ADR-0066 x ADR-0081 x ADR-0097):
+;; Canonical unified EMMU algebraic effect tags (architectural contract x architectural contract x architectural contract):
 ;; Attention is demoted to a 25% EMMU payload subtype inside the unified OOPP wave graph,
 ;; so slab tier selection, migration, TDP QoS, and zero-copy mode live under `'emmu/*`.
 (def +emmu-effect-select-kv-tier+      'emmu/select-kv-tier)
@@ -56,7 +60,7 @@
 (def +emmu-effect-select-tdp-qos+       'emmu/select-tdp-qos)
 (def +emmu-effect-select-zerocopy-mode+ 'emmu/select-zerocopy-mode)
 
-;; `REQ-IDWR-57..58` zero-copy direct-file Metal 3 AMX MoE mode tags.
+;; `formal contract` zero-copy direct-file Metal 3 AMX MoE mode tags.
 (def +zc-mode-micro-stream+     0)
 (def +zc-mode-full-file-1cb+    1)
 (def +zc-mode-async-micro-ring+ 2)
@@ -64,7 +68,7 @@
 (def +mib-bytes+ 1048576)
 
 ;; Maps live OS available-memory percentage (`0..100`) to EMMU 4-tier pressure (`0..3`)
-;; via upstream `REQ-EMMU-57` `classify-os-pressure-from-avail-pct`:
+;; via upstream `formal contract` `classify-os-pressure-from-avail-pct`:
 ;;   - `>= 25%` (`'nominal`)            -> 0 (`fp32-batched-super32`)
 ;;   - `15..24%` (`'warn`)              -> 1 (`fp16-kv-2d-super32`)
 ;;   - `extreme-pct..14%` (`'critical`) -> 2 (`int8-i8mm-kv-2d-super32`)
@@ -98,7 +102,7 @@
                   ((eq? fallback 'fp16-kv-2d-super32)        rec-fp16)
                   (else '())))))))
 
-;; Algebraic effect handler for `'emmu/select-kv-tier` (ADR-0081 / 0096 / 0101..0103).
+;; Algebraic effect handler for `'emmu/select-kv-tier` (architectural contract / 0096 / 0101..0103).
 (def (make-pressure-adaptive-kv-backend-handler
        recovery-delta-ids-fp16: (rec-fp16 '())
        recovery-delta-ids-int8: (rec-int8 '())
@@ -109,7 +113,7 @@
                 (avail    (list-ref payload 1)))
             (resume-effect-k! ek (%pick-emmu-kv-tier pressure avail rec-fp16 rec-int8 rec-mq4))))))
 
-;; Live OS VM pressure oracle bridge (`REQ-EMMU-57` `classify-os-pressure-from-avail-pct`).
+;; Live OS VM pressure oracle bridge (`formal contract` `classify-os-pressure-from-avail-pct`).
 (def (make-os-vm-pressure-kv-tier-handler
        avail-pct-src
        extreme-pct: (ext-pct 8)
@@ -164,7 +168,7 @@
           ("emmu_pressure"   emmu-p)
           ("pressure_label"  (%emmu-pressure-label emmu-p)))))
 
-;; Zero-C, zero-fork native process RSS & host RAM budget probe (`ADR-0108`).
+;; Zero-C, zero-fork native process RSS & host RAM budget probe (`architectural contract`).
 ;; Uses `proc_pidinfo` (Darwin) / `/proc/<pid>/statm` (Linux) via `csrc/ffi-platform`.
 ;; Optional `rss-bytes:` / `host-total-bytes:` allow deterministic unit/adversarial injection.
 (def (sample-process-rss-oom-budget pid: (pid-in #f)
@@ -210,7 +214,7 @@
             (when (procedure? hook) (hook sample))
             (resume-effect-k! ek (%pick-emmu-kv-tier p avail rec-fp16 rec-int8 rec-mq4))))))
 
-;; Multi-session live available-RAM admission gate (`REQ-EMMU-60` `live-available-ram-admit?`)
+;; Multi-session live available-RAM admission gate (`formal contract` `live-available-ram-admit?`)
 ;; joined with conservative `hw-memory-sample->emmu-pressure`.
 ;; Fails closed (`400` on invalid bounds, `503` on critical/extreme pressure or low headroom).
 (def (evaluate-live-ram-adapter-admission (adapter-mib : :integer)
@@ -247,7 +251,7 @@
                        "insufficient-live-available-ram"))
           (values #f 503 rep))))))
 
-;; Dual-gate adapter OOM admission (`REQ-EMMU-60` host RAM + `ADR-0108` self-process RSS cap):
+;; Dual-gate adapter OOM admission (`formal contract` host RAM + `architectural contract` self-process RSS cap):
 ;; Admits IFF BOTH:
 ;;   1. Host-wide `evaluate-live-ram-adapter-admission` returns `#t` (pressure < 2 and
 ;;      `live_avail_mib >= adapter_mib + min_headroom_mib`), AND
@@ -302,7 +306,7 @@
           (hash-put! rep "error" "process-rss-budget-exceeded")
           (values #f 503 rep)))))))
 
-;; Power-proportional SoC TDP QoS tier selector (`REQ-EMMU-60` `TdpPowerEnvelopePolicy.`).
+;; Power-proportional SoC TDP QoS tier selector (`formal contract` `TdpPowerEnvelopePolicy.`).
 (def (select-policy-wave-tdp-qos-tier (cpu-e-core-us : :fixnum)
                                       (gpu-ffn-us : :fixnum)
                                       policy: (pol DesktopEfficiencyTdpPolicy.)
@@ -356,7 +360,7 @@
         ((fx= m +zc-mode-async-micro-ring+) 'zc-async-micro-ring)
         (else 'unknown)))
 
-;; Unified Darwin pressure-adaptive zero-copy direct-file MoE mode selector (`REQ-IDWR-57..58`).
+;; Unified Darwin pressure-adaptive zero-copy direct-file MoE mode selector (`formal contract`).
 ;;   - High pressure (`emmu_pressure >= 2`) OR `live_avail_mib < min_headroom_mib`
 ;;     -> Mode `2` (`'zc-async-micro-ring`, E-Core double-buffered ring, `<= 64 MiB mtlAlloc`).
 ;;   - Nominal / warm headroom (`emmu_pressure < 2` AND `live_avail_mib >= min_headroom_mib`)
@@ -428,3 +432,29 @@
   (cons +emmu-effect-select-kv-tier+
         (lambda (_payload ek)
           (resume-effect-k! ek (list backend extra-delta-ids)))))
+
+(defstruct runtime-pressure-policy-adapter () final: #t)
+
+(defmethod {avail-pct->pressure runtime-pressure-policy-adapter}
+  (lambda (_self avail-pct) (os-avail-pct->emmu-pressure avail-pct)))
+(defmethod {hw-memory->pressure runtime-pressure-policy-adapter}
+  (lambda (_self total-mb avail-bytes vm-level)
+    (hw-memory-sample->emmu-pressure total-mb avail-bytes vm-level)))
+(defmethod {sample-host-vm-pressure runtime-pressure-policy-adapter}
+  (lambda (_self) (sample-live-host-os-vm-pressure)))
+(defmethod {sample-rss-oom-budget runtime-pressure-policy-adapter}
+  (lambda (_self) (sample-process-rss-oom-budget)))
+(defmethod {evaluate-ram-admission runtime-pressure-policy-adapter}
+  (lambda (_self adapter-mib min-headroom-mib)
+    (evaluate-live-ram-adapter-admission adapter-mib min-headroom-mib)))
+(defmethod {evaluate-oom-rss-admission runtime-pressure-policy-adapter}
+  (lambda (_self adapter-mib min-headroom-mib)
+    (evaluate-adapter-oom-rss-admission adapter-mib min-headroom-mib)))
+(defmethod {select-tdp-qos-tier runtime-pressure-policy-adapter}
+  (lambda (_self cpu-e-core-us gpu-ffn-us)
+    (select-policy-wave-tdp-qos-tier cpu-e-core-us gpu-ffn-us)))
+(defmethod {select-zerocopy-mode runtime-pressure-policy-adapter}
+  (lambda (_self) (select-zerocopy-moe-pressure-mode)))
+
+(def (make-pressure-policy-iface)
+  (PressurePolicyIface (make-runtime-pressure-policy-adapter)))

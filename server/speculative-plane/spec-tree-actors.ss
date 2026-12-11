@@ -25,7 +25,7 @@
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/residency/vm-residency-governor
-        :tao3k/kontinuum/server/continuation-plane/effect-handlers)
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers)
 
 (export +spec-tree-max-nodes+ +spec-tree-max-depth+
         spec-tree-frontier create-spec-tree-frontier

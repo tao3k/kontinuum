@@ -7,11 +7,9 @@
   defbuild-script:
   (.o spec:
       '("timeline-binding"
-        "dag-effects"
         "ascent-policy-cone"
         "proof-audit"
         "incremental-witness"
-        "pressure-policy"
         "cartridge-plane"
         "subspace-wavefront"
         "trap-syscall"

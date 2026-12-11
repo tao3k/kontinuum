@@ -37,7 +37,7 @@
         :tao3k/kontinuum/server/scheduler-plane/hw-calibration
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-slice-worker
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
-        :tao3k/kontinuum/server/scheduler-plane/pareto-kdt-governor
+        :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor
         :tao3k/kontinuum/server/scheduler-plane/prefill-coalescer
         :tao3k/kontinuum/server/speculative-plane/self-spec-core
         :tao3k/kontinuum/server/actor-protocol/serve-ensemble)

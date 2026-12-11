@@ -2,8 +2,8 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Stage XIX-2 (ADR-0070): True-SMP Trinity `Governor-Actor` Online Auto-Pareto
-;;; KDT Calibration & Persistent Profile Cache (`server/scheduler-plane/pareto-kdt-governor.ss`).
+;;; stage (architectural contract): native actor Trinity `Governor-Actor` Online Auto-Pareto
+;;; KDT Calibration & Persistent Profile Cache (`runtime/residency/features/pareto-kdt-governor/governor.ss`).
 ;;;
 ;;; Unifies SRFI-226 (`'kdt-pareto-calibrated` algebraic effect) x SRFI-230
 ;;; (`:std/sync/atomic` packed `(custody:1 | segs:7 | gen:24)` lock-free CAS)
@@ -15,7 +15,8 @@
 ;;;
 ;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
 
-(import :gerbil/runtime/thread
+(import :std/interface
+        :gerbil/runtime/thread
         :std/sync/atomic
         :std/sync/completion
         (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
@@ -25,7 +26,8 @@
         :tao3k/kontinuum/runtime/continuation/control-sync-governor
         :tao3k/kontinuum/runtime/residency/slice-residency-governor
         (only-in :clan/poo/object .call)
-        :tao3k/kontinuum/server/continuation-plane/effect-handlers)
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
+        "./types.ss")
 
 (export +KDT-MAX-SRAM-BYTES+
         +KDT-MAX-GEN+
@@ -52,7 +54,9 @@
         live-pareto-kdt-observe-wave!
         register-live-wave-observer!
         pareto-kdt-couple-self-evolution!
-        shutdown-live-pareto-kdt-governor!)
+        shutdown-live-pareto-kdt-governor!
+        (struct-out runtime-pareto-kdt-governor-adapter)
+        make-pareto-kdt-governor-iface)
 
 (def +KDT-MAX-SRAM-BYTES+ 32768)
 (def +KDT-MAX-GEN+ #xFFFFFF)
@@ -364,14 +368,14 @@
   (atomic-box-set! *pkdt-wave-observer* fn (memory-order release))
   (void))
 
-;; Couple live Pareto-KDT kernel custody with ADR-0074 self-evolution 0-ULP state.
+;; Couple live Pareto-KDT kernel custody with architectural contract self-evolution 0-ULP state.
 (def (pareto-kdt-couple-self-evolution! (require-0ulp? : :boolean))
   (let ((tbl (atomic-box-ref *live-kdt-governor-box* (memory-order acquire))))
     (if (pareto-kdt-table? tbl)
       (governor-switch-custody! tbl require-0ulp?)
       #f)))
 
-;; ADR-0071 (`REQ-NO-UNWIRED-HOTPATH-SILOS`): install live Governor-Actor on server startup.
+;; architectural contract (`formal contract`): install live Governor-Actor on server startup.
 ;; Fixed RT-6a: `audit-0ulp? = #t` enforces Audit0ULP custody (`custody=1`) and 0-ULP baseline segments!
 (def (install-live-pareto-kdt-governor! (backend : :string) (audit-0ulp? : :boolean))
   (let ((prev (atomic-box-ref *live-kdt-governor-box* (memory-order acquire))))
@@ -422,3 +426,34 @@
           ("cas_generation_flips"  (atomic-fxbox-ref *pkdt-cas-flips* (memory-order acquire)))
           ("pareto_sweeps"         (atomic-fxbox-ref *pkdt-sweeps* (memory-order acquire)))
           ("profile_io_ops"        (atomic-fxbox-ref *pkdt-profile-io* (memory-order acquire))))))
+
+(defstruct runtime-pareto-kdt-governor-adapter () final: #t)
+
+(defmethod {pack-gen-word runtime-pareto-kdt-governor-adapter}
+  (lambda (_self custody segs gen) (kdt-pack-gen-word custody segs gen)))
+(defmethod {word-custody runtime-pareto-kdt-governor-adapter}
+  (lambda (_self w) (kdt-word-custody w)))
+(defmethod {word-segs runtime-pareto-kdt-governor-adapter}
+  (lambda (_self w) (kdt-word-segs w)))
+(defmethod {word-gen runtime-pareto-kdt-governor-adapter}
+  (lambda (_self w) (kdt-word-gen w)))
+(defmethod {create-segment runtime-pareto-kdt-governor-adapter}
+  (lambda (_self slot-id sram-bytes zero-ulp-ok? lat-us)
+    (create-kdt-segment slot-id sram-bytes zero-ulp-ok? lat-us)))
+(defmethod {create-table runtime-pareto-kdt-governor-adapter}
+  (lambda (_self backend init-segments require-audit?)
+    (create-pareto-kdt-table backend init-segments require-audit?)))
+(defmethod {gen-word runtime-pareto-kdt-governor-adapter}
+  (lambda (_self tbl) (pareto-kdt-table-gen-word tbl)))
+(defmethod {active-segment runtime-pareto-kdt-governor-adapter}
+  (lambda (_self tbl bucket) (pareto-kdt-table-active-segment tbl bucket)))
+(defmethod {admit-candidate! runtime-pareto-kdt-governor-adapter}
+  (lambda (_self tbl bucket slot-id sram-bytes zero-ulp-ok? lat-us)
+    (pareto-kdt-admit-candidate! tbl bucket slot-id sram-bytes zero-ulp-ok? lat-us)))
+(defmethod {switch-custody! runtime-pareto-kdt-governor-adapter}
+  (lambda (_self tbl require-audit?) (pareto-kdt-switch-custody! tbl require-audit?)))
+(defmethod {snapshot runtime-pareto-kdt-governor-adapter}
+  (lambda (_self tbl) (governor-snapshot tbl)))
+
+(def (make-pareto-kdt-governor-iface)
+  (ParetoKdtGovernorIface (make-runtime-pareto-kdt-governor-adapter)))

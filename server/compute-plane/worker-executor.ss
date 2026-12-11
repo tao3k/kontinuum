@@ -30,7 +30,7 @@
         :tao3k/kontinuum/server/compute-plane/worker-pool
         :tao3k/kontinuum/server/compute-plane/worker-io-lane
         :tao3k/kontinuum/server/compute-plane/worker-continuation-lane
-        :tao3k/kontinuum/server/continuation-plane/effect-handlers)
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers)
 
 (export
   (struct-out exec-policy-snapshot)

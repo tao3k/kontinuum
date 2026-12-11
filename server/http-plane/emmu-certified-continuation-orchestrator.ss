@@ -18,8 +18,8 @@
 ;;;      epoch ABA-free CAS (`invalidate-effect-k!`), and speculative peer
 ;;;      forking (`fork-effect-k!`).
 
-(import :tao3k/kontinuum/server/continuation-plane/effect-syntax
-        :tao3k/kontinuum/server/continuation-plane/effect-handlers
+(import :tao3k/kontinuum/runtime/continuation/features/effect-handlers/syntax
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/emmu-kv/topology-governor
         :tao3k/kontinuum/runtime/emmu-kv/federated-quorum-reconciler
         :tao3k/kontinuum/runtime/emmu-kv/cluster-quorum-failover

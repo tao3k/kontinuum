@@ -32,7 +32,7 @@
         :tao3k/kontinuum/std/algorithms/epistemic-governor
         :tao3k/kontinuum/runtime/residency/features/frontier-governance/coordinator
         :tao3k/kontinuum/runtime/emmu-kv/features/short-circuit-serving/engine
-        :tao3k/kontinuum/server/scheduler-plane/dual-slot-pipeline
+        :tao3k/kontinuum/runtime/continuation/features/dual-slot-pipeline/pipeline
         :tao3k/kontinuum/runtime/decode/features/epistemic-frame-scheduler/scheduler
         :tao3k/kontinuum/runtime/concurrency/credit-stock
         :tao3k/kontinuum/server/scheduler-plane/scheduler-credit

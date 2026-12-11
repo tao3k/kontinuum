@@ -8,8 +8,8 @@
 
 (import :std/test
         :std/sync/atomic
-        :tao3k/kontinuum/server/continuation-plane/effect-handlers
-        :tao3k/kontinuum/server/scheduler-plane/pareto-kdt-governor)
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
+        :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor)
 
 (export stage19-2-pareto-kdt-governor-test)
 

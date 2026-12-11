@@ -9,7 +9,7 @@
 ;;; imports and zero API breakage, bringing every authored module well under 700L.
 
 (import :tao3k/kontinuum/runtime/residency/lookahead-moe-routing-probe
-        :tao3k/kontinuum/server/continuation-plane/effect-handlers
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/server/http-plane/route-contract
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing)
 

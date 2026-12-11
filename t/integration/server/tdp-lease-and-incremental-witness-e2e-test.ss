@@ -34,8 +34,8 @@
         :tao3k/kontinuum/runtime/residency/features/residency-guard/objects
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
         :tao3k/kontinuum/runtime/residency/policy-device-async-bridge
-        :tao3k/kontinuum/server/continuation-plane/effect-handlers
-        :tao3k/kontinuum/server/continuation-plane/oopp-effect-handlers
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
+        :tao3k/kontinuum/runtime/residency/features/oopp-effect-handlers/handlers
         :tao3k/kontinuum/server/delta-strata/rest
         :tao3k/kontinuum/server/delta-strata/sse-bridge
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing

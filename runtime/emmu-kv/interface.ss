@@ -113,4 +113,5 @@
               plas-epistemic-wavefront
               endogenous-self-gate
               pd-slab-stage
-              packstore-ab-rotation))
+              packstore-ab-rotation
+              protocol-registry))

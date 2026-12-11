@@ -49,7 +49,7 @@
         :tao3k/kontinuum/std/lease/objects
         :tao3k/kontinuum/std/algorithms/suffix-automaton
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
-        :tao3k/kontinuum/server/continuation-plane/effect-handlers
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/server/continuation-plane/serving-effects
         :tao3k/kontinuum/server/actor-protocol/span-serving-actor
         (only-in :tao3k/kontinuum/server/http-plane/http-json string-contains?)
@@ -429,7 +429,7 @@
                           "server/continuation-plane/serving-effects.ss"
                           "server/actor-protocol/span-serving-actor.ss"))
              (mod-files (append new-files
-                                '("server/continuation-plane/effect-handlers.ss"
+                                '("runtime/continuation/features/effect-handlers/handlers.ss"
                                   "server/http-plane/kontinuum-serve.ss"
                                   "server/http-plane/metrics-routes.ss"))))
         (for-each
@@ -441,7 +441,7 @@
           mod-files)
         ;; `effect-handlers.ss` MUST have ZERO remaining `fx-counter`.
         (check (fx= (%count-code-occurrences
-                      (read-file-string "server/continuation-plane/effect-handlers.ss")
+                      (read-file-string "runtime/continuation/features/effect-handlers/handlers.ss")
                       "fx-counter")
                     0)
                => #t)

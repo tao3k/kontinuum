@@ -28,7 +28,7 @@
         :tao3k/kontinuum/std/pipelines/objects
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/packstore-daemon-lifecycle
-        :tao3k/kontinuum/server/idwr-mesh/protocol-registry
+        :tao3k/kontinuum/runtime/emmu-kv/features/protocol-registry/registry
         :tao3k/kontinuum/server/idwr-mesh/state-handoff-protocol)
 
 (def (%make-mock-gw (port 19688) (node-id "mock-handoff-node-a"))

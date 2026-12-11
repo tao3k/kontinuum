@@ -3,14 +3,14 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Certified Delimited-Continuation Algebraic
-;;; Effect Handler Core (`server/continuation-plane/effect-handlers.ss`, ADR-0066 + ADR-0073 §3.6).
+;;; Effect Handler Core (`runtime/continuation/features/effect-handlers/handlers.ss`, architectural contract + architectural contract §3.6).
 ;;;
 ;;; Integrated continuation & atomic epoch design (`ContinuationEpochHeaderSafety.lean`):
 ;;;   - Single inline 60-bit atomic header slot via compile-time MOP
 ;;;     `struct-atomic-cas!` / `struct-atomic-ref` / `struct-atomic-fx-set!`
 ;;;     (ZERO extra `AtomicFxBox` / `box` heap allocations per capture!):
 ;;;       `state:2 | mode:1 | dirty:1 | gen:12 | epoch:44`
-;;;     with bit-16 epoch parity to `C6` `moe-strata-cache.ss` (`#xFFFFFFFFFFF`).
+;;;     with bit-16 epoch parity to `contract` `moe-strata-cache.ss` (`#xFFFFFFFFFFF`).
 ;;;   - ABA-free `PENDING -> CLONING -> PENDING(gen+1)` and zero-TOCTOU atomic
 ;;;     async invalidation (`invalidate-effect-k!` sets `dirty=1, gen+1`;
 ;;;     `resume-effect-k!` & `clone-effect-k!` refuse `dirty=1` inside the SAME CAS).
@@ -308,7 +308,7 @@
 
 ;;; Detach `ek`'s 44-bit QSBR epoch pin (`HOT/WARM-PINNED -> WATCH-ONLY`) so a
 ;;; long-wait actor (> 10 ms tool call / remote wait) stops blocking MoE slab
-;;; reclamation while keeping its inverted demand watch active (`REQ-ANIP-7`).
+;;; reclamation while keeping its inverted demand watch active (`formal contract`).
 (def (detach-effect-k-epoch-pin! (ek : effect-continuation)) => :boolean
   (let ((lnk (struct-atomic-ref effect-continuation ek reg-link acquire)))
     (and (pair? lnk)
@@ -317,7 +317,7 @@
            (:- (cdr lnk) :fixnum)))))
 
 ;;; Re-attach a fresh 44-bit QSBR epoch pin (`WATCH-ONLY -> WARM-PINNED`) when
-;;; a long-wait actor wakes up before dereferencing MoE slabs (`REQ-ANIP-7`).
+;;; a long-wait actor wakes up before dereferencing MoE slabs (`formal contract`).
 ;;; RT-29b: Rejects dirty/settled continuations and non-monotonic backward epochs,
 ;;; and updates `ek.header` 44-bit epoch atomically in lockstep with the registry pin.
 (def (reattach-effect-k-epoch-pin! (ek : effect-continuation)
@@ -448,7 +448,7 @@
 ;;;     preserving `'one-shot` mode on failure!
 ;;;   - Unlocks `CLONING -> PENDING(mode=MULTI-SHOT, gen+1)` with `release` ordering.
 ;;;   - If `ek` is attached to a registry, automatically parks the clone in the same
-;;;     registry with the same pinned 44-bit QSBR epoch (`C5 x C6` safety!).
+;;;     registry with the same pinned 44-bit QSBR epoch (`contract x contract` safety!).
 (def (clone-effect-k! (ek : effect-continuation))
   (let-values (((status locked-w) (%claim-header! ek +EFFECT-K-CLONING+ #t)))
     (cond

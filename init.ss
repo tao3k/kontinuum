@@ -87,7 +87,10 @@
     (continuation
       +control-sync-governor
       +think-trap
-      +demand-ascent)
+      +demand-ascent
+      +effect-handlers
+      +dual-slot-pipeline
+      +dag-effects)
     (concurrency
       +actor-coordination
       +adaptive-actor-plan
@@ -191,7 +194,8 @@
       +plas-epistemic-wavefront
       +endogenous-self-gate
       +pd-slab-stage
-      +packstore-ab-rotation)
+      +packstore-ab-rotation
+      +protocol-registry)
     (recurrent-state)
     (inference-engine
       +execution-policy)
@@ -202,7 +206,10 @@
     (epistemic-attention)
     (oopp-prefill)
     (residency
-      +residency-guard)
+      +residency-guard
+      +pareto-kdt-governor
+      +pressure-policy
+      +oopp-effect-handlers)
     (substrate-bridge)
     (wave-compiler
       +int-matmul

@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Feature Namespace: JSON-Prototype-Driven Distributed Serving Protocol
-;;; Registry (`server/idwr-mesh/protocol-registry.ss`, `REQ-IDWR-94`,
+;;; Registry (`runtime/emmu-kv/features/protocol-registry/registry.ss`, `formal contract`,
 ;;; 269-Mutant / 41st SysML v2 Milestone, Pure Native EMMU Cache,
 ;;; Dimension-Agnostic POO, 100% `:std/encoding/json`, explicit CLI args only).
 ;;;
@@ -38,13 +38,17 @@
         protocol-registry-discovery-json
         protocol-registry-item-json
         protocol-registry-load-json-datum!
-        protocol-registry-load-json-file!)
+        protocol-registry-load-json-file!
+        (struct-out runtime-protocol-registry-adapter)
+        make-protocol-registry-iface)
 
-(import (only-in :clan/poo/object .def .o .@ .ref .slot?)
+(import :std/interface
+        (only-in :clan/poo/object .def .o .@ .ref .slot?)
         (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
-        :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor)
+        :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
+        "./types.ss")
 
 (def ServingProtocolContract
   (Record
@@ -315,3 +319,27 @@
             (%record-load-error! reg)
             `((ok . #f) (status . 400) (error . "missing_protocol_id")))
           (%protocol-registry-commit-layer! reg layer pid ext))))))
+
+(defstruct runtime-protocol-registry-adapter () final: #t)
+
+(defmethod {create-registry runtime-protocol-registry-adapter}
+  (lambda (_self) (make-protocol-registry)))
+(defmethod {ids runtime-protocol-registry-adapter}
+  (lambda (_self reg) (protocol-registry-ids reg)))
+(defmethod {get-entry runtime-protocol-registry-adapter}
+  (lambda (_self reg id) (protocol-registry-get reg id)))
+(defmethod {version runtime-protocol-registry-adapter}
+  (lambda (_self reg) (protocol-registry-version reg)))
+(defmethod {active-responses-proto runtime-protocol-registry-adapter}
+  (lambda (_self reg) (protocol-registry-active-responses-proto reg)))
+(defmethod {active-router-proto runtime-protocol-registry-adapter}
+  (lambda (_self reg) (protocol-registry-active-router-proto reg)))
+(defmethod {item-json runtime-protocol-registry-adapter}
+  (lambda (_self reg id) (protocol-registry-item-json reg id)))
+(defmethod {discovery-json runtime-protocol-registry-adapter}
+  (lambda (_self reg) (protocol-registry-discovery-json reg)))
+(defmethod {load-json-datum! runtime-protocol-registry-adapter}
+  (lambda (_self reg datum) (protocol-registry-load-json-datum! reg datum)))
+
+(def (make-protocol-registry-iface)
+  (ProtocolRegistryIface (make-runtime-protocol-registry-adapter)))

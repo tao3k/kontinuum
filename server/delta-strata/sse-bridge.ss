@@ -29,10 +29,10 @@
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
         :tao3k/kontinuum/runtime/residency/emmu-slab-demotion-governor
-        :tao3k/kontinuum/server/delta-strata/pressure-policy
-        :tao3k/kontinuum/server/continuation-plane/effect-handlers
-        :tao3k/kontinuum/server/continuation-plane/oopp-effect-handlers
-        :tao3k/kontinuum/server/continuation-plane/oopp-hybrid-wave-effects)
+        :tao3k/kontinuum/runtime/residency/features/pressure-policy/policy
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
+        :tao3k/kontinuum/runtime/residency/features/oopp-effect-handlers/handlers
+        :tao3k/kontinuum/runtime/residency/features/oopp-effect-handlers/hybrid-wave)
 
 (export +emmu-effect-select-kv-tier+
         +emmu-effect-migrate-block-tiers+

@@ -33,8 +33,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/offheap-tcp-wire
         :tao3k/kontinuum/runtime/emmu-kv/offheap-tcp-server
         :tao3k/kontinuum/runtime/emmu-kv/offheap-tcp-lane
-        :tao3k/kontinuum/server/scheduler-plane/dual-slot-pipeline
-        :tao3k/kontinuum/server/scheduler-plane/pareto-kdt-governor
+        :tao3k/kontinuum/runtime/continuation/features/dual-slot-pipeline/pipeline
+        :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/moe-strata-cache)
 
 (export actor-offheap-lane-pipeline-protocol-spec-pbt-test

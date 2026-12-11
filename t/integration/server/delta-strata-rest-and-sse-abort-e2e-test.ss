@@ -27,8 +27,8 @@
         :tao3k/kontinuum/runtime/residency/quantized-delta-strata
         :tao3k/kontinuum/runtime/residency/delta-strata-safetensors
         :tao3k/kontinuum/runtime/residency/peft-adapter-bundle
-        :tao3k/kontinuum/server/continuation-plane/oopp-effect-handlers
-        :tao3k/kontinuum/server/continuation-plane/oopp-hybrid-wave-effects
+        :tao3k/kontinuum/runtime/residency/features/oopp-effect-handlers/handlers
+        :tao3k/kontinuum/runtime/residency/features/oopp-effect-handlers/hybrid-wave
         :tao3k/kontinuum/server/delta-strata/rest
         :tao3k/kontinuum/server/delta-strata/sse-bridge)
 

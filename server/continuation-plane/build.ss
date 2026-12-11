@@ -6,14 +6,10 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '("effect-syntax"
-        "effect-handlers"
-        "serving-effects"
+      '("serving-effects"
         "think-continuation-trap"
         "hole-dag-effects"
         "bitplane-fastweight-effects"
-        "oopp-effect-handlers"
-        "oopp-hybrid-wave-effects"
         "continuation-vm-branches"
         "continuation-vm-prefill"
         "continuation-vm-spec"

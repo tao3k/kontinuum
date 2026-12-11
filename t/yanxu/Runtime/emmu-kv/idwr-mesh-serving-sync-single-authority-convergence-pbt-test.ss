@@ -37,7 +37,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/interface
         :tao3k/kontinuum/runtime/emmu-kv/features/mesh-serving-sync-governor/interface
         :tao3k/kontinuum/runtime/emmu-kv/features/mesh-serving-sync-governor/objects
-        :tao3k/kontinuum/server/idwr-mesh/protocol-registry
+        :tao3k/kontinuum/runtime/emmu-kv/features/protocol-registry/registry
         :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/cluster
         :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/tenant-health
         :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/traffic

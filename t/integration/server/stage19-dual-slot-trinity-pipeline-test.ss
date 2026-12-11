@@ -18,12 +18,12 @@
         :std/actor
         :std/sync/atomic
         :std/sync/completion
-        :tao3k/kontinuum/server/continuation-plane/effect-handlers
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/moe-strata-cache
         :tao3k/kontinuum/server/speculative-plane/spec-tree-actors
         :tao3k/kontinuum/server/speculative-plane/draft-provider
         :tao3k/kontinuum/server/speculative-plane/external-draft
-        :tao3k/kontinuum/server/scheduler-plane/dual-slot-pipeline)
+        :tao3k/kontinuum/runtime/continuation/features/dual-slot-pipeline/pipeline)
 
 (export stage19-dual-slot-trinity-pipeline-test)
 
