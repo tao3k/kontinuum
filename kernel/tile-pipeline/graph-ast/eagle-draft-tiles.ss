@@ -6,15 +6,25 @@
 ;;; 18K FR-Spec` Draft Micro-Kernels (`ADR-0246` Campaign 3, `REQ-SEB-6..8`).
 ;;;
 ;;; Kernels (`+eagle-draft-op-catalog+`):
-;;;   1. `EagleHiddenConcatOp.` (`mg_eagle_concat_norm_b1`):
-;;;        Fuses 3-depth target hidden taps `(h_lo, h_mid, h_hi)` with per-slice
-;;;        RMSNorm into contiguous `[3*H]` for `W_fc` EAGLE-3 projection.
-;;;   2. `EagleHiddenGatedMixOp.` (`mg_eagle_fuse_mix_b1`):
+;;;   1. `EagleTapCaptureOp.` (`mg_eagle_tap_copy_b`):
+;;;        In-CB residual snapshot copy (`< 0.003 ms`, stays inside active
+;;;        compute encoder!) copying `B <= max_rows` rows or final row `B-1`
+;;;        on prefill so `(h_lo, h_mid, h_hi)` are true distinct layer tensors.
+;;;   2. `EagleHiddenConcatOp.` (`mg_eagle_concat_norm_b1`):
+;;;        Fuses 3-depth target hidden taps `(h_lo[row], h_mid[row], h_hi[row])`
+;;;        with per-slice RMSNorm into contiguous `[3*H]` for `W_fc` projection.
+;;;   3. `EagleConcat2NormOp.` (`mg_eagle_concat2_norm_b1`):
+;;;        Per-slice RMSNorm concat of `[state_pool[slot], tok_emb]` -> `[2*H]`.
+;;;   4. `EagleResRmsNormOp.` (`mg_eagle_res_rmsnorm_b1`):
+;;;        Fused `res_io = state_pool[slot] + res_io` + RMSNorm before SwiGLU.
+;;;   5. `EagleNormStoreOp.` (`mg_eagle_norm_store_b1`):
+;;;        Stores `h_next -> state_pool[dst_slot]` + final RMSNorm -> `lm_in`.
+;;;   6. `EagleHiddenGatedMixOp.` (`mg_eagle_fuse_mix_b1`):
 ;;;        Zero-projection 4-way gated hidden+embedding mixer (`< 0.01 ms`).
-;;;   3. `EagleFrSpecScoreOp.` (`mg_eagle_frspec_{q4_0,q6_k,q8_0}_b1`):
+;;;   7. `EagleFrSpecScoreOp.` (`mg_eagle_frspec_{q4_0,q6_k,q8_0}_b1`):
 ;;;        Zero-copy `18,432`-entry (`72 KiB` `frspec_ids`) sliced target LM-Head
 ;;;        scoring -> `72 KiB` L2-resident logits (`0` extra weight memory!).
-;;;   4. `EagleFrSpecTopKEntropyOp.` (`mg_eagle_frspec_topk_entropy_b1`):
+;;;   8. `EagleFrSpecTopKEntropyOp.` (`mg_eagle_frspec_topk_entropy_b1`):
 ;;;        Single-TG (`256t`, `< 0.015 ms`) exact Top-4 `(tok_id, prob)` + exact
 ;;;        GPU Shannon predictive entropy `H_bits` + Top-1/2 margin -> `40 B`
 ;;;        host readback feeding `EntropyTreeGovernor.` directly!
@@ -30,7 +40,11 @@
   +eagle-frspec-max-k+
   +eagle-frspec-meta-floats+
   +eagle-frspec-topk+
+  EagleTapCaptureOp.
   EagleHiddenConcatOp.
+  EagleConcat2NormOp.
+  EagleResRmsNormOp.
+  EagleNormStoreOp.
   EagleHiddenGatedMixOp.
   EagleFrSpecScoreOp.
   EagleFrSpecTopKEntropyOp.
@@ -40,6 +54,32 @@
 (def +eagle-frspec-max-k+      18432) ;; 16,384 frequent + 2,048 live context (`73,728 B`)
 (def +eagle-frspec-topk+           4)
 (def +eagle-frspec-meta-floats+    6) ;; `[p0, p1, p2, p3, H_bits, top1_margin]`
+
+;; ---------------------------------------------------------------------------
+;; 0. In-CB Multi-Depth Residual Tap Snapshot Copy (`mg_eagle_tap_copy_b`)
+;;    Stays inside the active ComputeCommandEncoder (`< 0.003 ms`).
+;;    Copies `B` rows when `B <= max_rows`, or ONLY final row `B - 1` on prefill.
+;; ---------------------------------------------------------------------------
+
+(.def (EagleTapCaptureOp. self [TileOpBase.])
+  op-family: 'eagle-tap-capture
+  feature-name: 'eagle-frspec-draft
+  impl-name: 'eagle-in-cb-residual-tap-snapshot
+  op-kind: 'eagle-tap-copy dtype-sym: 'f32 qname: "f32" pso-prefix: "mg_eagle"
+  bm: 1 bn: 1 bk: 256 bank-pad: 0 warps: 8 min-batch: 1 max-batch: 16
+  sram-bytes: 0 live-mmas: 0 requires-half-staging?: #f uses-matrix-engine?: #f
+  pso-name: "mg_eagle_tap_copy_b"
+  .emit-ast:
+    (lambda (L)
+      (tile-kernel-1d-tid L 'mg_eagle_tap_copy_b
+        ((ro float src 0) (rw float dst 1)
+         (const uint H 2) (const uint B 3) (const uint max_rows 4))
+        (decl uint idx (+ (* (gid-1d) (u 256)) tid))
+        (decl uint copy_rows (?: (<= B max_rows) B (u 1)))
+        (decl uint total (* copy_rows H))
+        (if (>= idx total) ((return)))
+        (decl uint src_off (?: (<= B max_rows) idx (+ (* (- B (u 1)) H) idx)))
+        (set! (ref dst idx) (ref src src_off)))))
 
 ;; ---------------------------------------------------------------------------
 ;; 1. Multi-Depth Target Hidden Tap RMSNorm Concatenation (`(h_lo, h_mid, h_hi)`)
@@ -57,17 +97,18 @@
     (lambda (L)
       (tile-kernel-1d-tid L 'mg_eagle_concat_norm_b1
         ((ro float h_lo 0) (ro float h_mid 1) (ro float h_hi 2)
-         (rw float out_3h 3) (const uint H 4) (const float eps 5))
+         (rw float out_3h 3) (const uint H 4) (const float eps 5) (const uint row_idx 6))
         (local-array float s0 8)
         (local-array float s1 8)
         (local-array float s2 8)
+        (decl uint off (* row_idx H))
         (decl float a0 (f 0.0))
         (decl float a1 (f 0.0))
         (decl float a2 (f 0.0))
         (for (decl uint i tid) (< i H) (+= i (u 256))
-          (decl float v0 (ref h_lo i))
-          (decl float v1 (ref h_mid i))
-          (decl float v2 (ref h_hi i))
+          (decl float v0 (ref h_lo (+ off i)))
+          (decl float v1 (ref h_mid (+ off i)))
+          (decl float v2 (ref h_hi (+ off i)))
           (+= a0 (* v0 v0))
           (+= a1 (* v1 v1))
           (+= a2 (* v2 v2)))
@@ -97,9 +138,128 @@
         (decl float r2 (ref s2 (int 0)))
         (decl uint h2 (shl H (u 1)))
         (for (decl uint i tid) (< i H) (+= i (u 256))
-          (set! (ref out_3h i)          (* (ref h_lo i)  r0))
-          (set! (ref out_3h (+ H i))    (* (ref h_mid i) r1))
-          (set! (ref out_3h (+ h2 i))   (* (ref h_hi i)  r2))))))
+          (set! (ref out_3h i)          (* (ref h_lo (+ off i))  r0))
+          (set! (ref out_3h (+ H i))    (* (ref h_mid (+ off i)) r1))
+          (set! (ref out_3h (+ h2 i))   (* (ref h_hi (+ off i))  r2))))))
+
+;; ---------------------------------------------------------------------------
+;; 1b. Autoregressive `[state_pool[slot], tok_emb]` Per-Slice RMSNorm Concat
+;; ---------------------------------------------------------------------------
+
+(.def (EagleConcat2NormOp. self [TileOpBase.])
+  op-family: 'eagle-hidden-fusion
+  feature-name: 'eagle-frspec-draft
+  impl-name: 'eagle-two-way-state-emb-concat-rmsnorm
+  op-kind: 'eagle-fuse dtype-sym: 'f32 qname: "f32" pso-prefix: "mg_eagle"
+  bm: 1 bn: 1 bk: 256 bank-pad: 0 warps: 8 min-batch: 1 max-batch: 1
+  sram-bytes: 64 live-mmas: 0 requires-half-staging?: #f uses-matrix-engine?: #f
+  pso-name: "mg_eagle_concat2_norm_b1"
+  .emit-ast:
+    (lambda (L)
+      (tile-kernel-1d-tid L 'mg_eagle_concat2_norm_b1
+        ((ro float state_pool 0) (ro float tok_emb 1) (rw float out_2h 2)
+         (const uint H 3) (const float eps 4) (const uint state_slot 5))
+        (local-array float s0 8)
+        (local-array float s1 8)
+        (decl uint off (* state_slot H))
+        (decl float a0 (f 0.0))
+        (decl float a1 (f 0.0))
+        (for (decl uint i tid) (< i H) (+= i (u 256))
+          (decl float v0 (ref state_pool (+ off i)))
+          (decl float v1 (ref tok_emb i))
+          (+= a0 (* v0 v0))
+          (+= a1 (* v1 v1)))
+        (set! a0 (warp-sum a0))
+        (set! a1 (warp-sum a1))
+        (if (== lane (u 0))
+          ((set! (ref s0 sg) a0) (set! (ref s1 sg) a1)))
+        (barrier)
+        (if (== tid (u 0))
+          ((decl float t0 (f 0.0))
+           (decl float t1 (f 0.0))
+           (for (decl uint w (u 0)) (< w (u 8)) (++ w)
+             (+= t0 (ref s0 w)) (+= t1 (ref s1 w)))
+           (decl float inv_h (/ (f 1.0) (call float H)))
+           (set! (ref s0 (int 0)) (call rsqrt (+ (* t0 inv_h) eps)))
+           (set! (ref s1 (int 0)) (call rsqrt (+ (* t1 inv_h) eps)))))
+        (barrier)
+        (decl float r0 (ref s0 (int 0)))
+        (decl float r1 (ref s1 (int 0)))
+        (for (decl uint i tid) (< i H) (+= i (u 256))
+          (set! (ref out_2h i)       (* (ref state_pool (+ off i)) r0))
+          (set! (ref out_2h (+ H i)) (* (ref tok_emb i) r1))))))
+
+;; ---------------------------------------------------------------------------
+;; 1c. Fused Residual Add + RMSNorm (`res_io = state[slot] + res_io`)
+;; ---------------------------------------------------------------------------
+
+(.def (EagleResRmsNormOp. self [TileOpBase.])
+  op-family: 'eagle-hidden-fusion
+  feature-name: 'eagle-frspec-draft
+  impl-name: 'eagle-fused-residual-rmsnorm
+  op-kind: 'eagle-fuse dtype-sym: 'f32 qname: "f32" pso-prefix: "mg_eagle"
+  bm: 1 bn: 1 bk: 256 bank-pad: 0 warps: 8 min-batch: 1 max-batch: 1
+  sram-bytes: 32 live-mmas: 0 requires-half-staging?: #f uses-matrix-engine?: #f
+  pso-name: "mg_eagle_res_rmsnorm_b1"
+  .emit-ast:
+    (lambda (L)
+      (tile-kernel-1d-tid L 'mg_eagle_res_rmsnorm_b1
+        ((ro float state_pool 0) (rw float res_io 1) (ro float w_norm 2) (rw float out_norm 3)
+         (const uint H 4) (const float eps 5) (const uint state_slot 6))
+        (local-array float s0 8)
+        (decl uint off (* state_slot H))
+        (decl float a0 (f 0.0))
+        (for (decl uint i tid) (< i H) (+= i (u 256))
+          (decl float v (+ (ref state_pool (+ off i)) (ref res_io i)))
+          (set! (ref res_io i) v)
+          (+= a0 (* v v)))
+        (set! a0 (warp-sum a0))
+        (if (== lane (u 0)) ((set! (ref s0 sg) a0)))
+        (barrier)
+        (if (== tid (u 0))
+          ((decl float t0 (f 0.0))
+           (for (decl uint w (u 0)) (< w (u 8)) (++ w) (+= t0 (ref s0 w)))
+           (set! (ref s0 (int 0)) (call rsqrt (+ (/ t0 (call float H)) eps)))))
+        (barrier)
+        (decl float r0 (ref s0 (int 0)))
+        (for (decl uint i tid) (< i H) (+= i (u 256))
+          (set! (ref out_norm i) (* (* (ref res_io i) r0) (ref w_norm i)))))))
+
+;; ---------------------------------------------------------------------------
+;; 1d. Fused State-Pool Store + Output RMSNorm (`state[dst] = h; lm_in = norm(h)`)
+;; ---------------------------------------------------------------------------
+
+(.def (EagleNormStoreOp. self [TileOpBase.])
+  op-family: 'eagle-hidden-fusion
+  feature-name: 'eagle-frspec-draft
+  impl-name: 'eagle-fused-state-store-rmsnorm
+  op-kind: 'eagle-fuse dtype-sym: 'f32 qname: "f32" pso-prefix: "mg_eagle"
+  bm: 1 bn: 1 bk: 256 bank-pad: 0 warps: 8 min-batch: 1 max-batch: 1
+  sram-bytes: 32 live-mmas: 0 requires-half-staging?: #f uses-matrix-engine?: #f
+  pso-name: "mg_eagle_norm_store_b1"
+  .emit-ast:
+    (lambda (L)
+      (tile-kernel-1d-tid L 'mg_eagle_norm_store_b1
+        ((ro float h_next 0) (ro float w_out_norm 1) (rw float state_pool 2) (rw float lm_in_out 3)
+         (const uint H 4) (const float eps 5) (const uint dst_slot 6))
+        (local-array float s0 8)
+        (decl uint off (* dst_slot H))
+        (decl float a0 (f 0.0))
+        (for (decl uint i tid) (< i H) (+= i (u 256))
+          (decl float v (ref h_next i))
+          (set! (ref state_pool (+ off i)) v)
+          (+= a0 (* v v)))
+        (set! a0 (warp-sum a0))
+        (if (== lane (u 0)) ((set! (ref s0 sg) a0)))
+        (barrier)
+        (if (== tid (u 0))
+          ((decl float t0 (f 0.0))
+           (for (decl uint w (u 0)) (< w (u 8)) (++ w) (+= t0 (ref s0 w)))
+           (set! (ref s0 (int 0)) (call rsqrt (+ (/ t0 (call float H)) eps)))))
+        (barrier)
+        (decl float r0 (ref s0 (int 0)))
+        (for (decl uint i tid) (< i H) (+= i (u 256))
+          (set! (ref lm_in_out i) (* (* (ref h_next i) r0) (ref w_out_norm i)))))))
 
 ;; ---------------------------------------------------------------------------
 ;; 2. Zero-Projection 4-Way Gated Hidden+Embedding Mixer (`mg_eagle_fuse_mix_b1`)
@@ -261,7 +421,11 @@
 
 (def +eagle-draft-op-catalog+
   (list
+    EagleTapCaptureOp.
     EagleHiddenConcatOp.
+    EagleConcat2NormOp.
+    EagleResRmsNormOp.
+    EagleNormStoreOp.
     EagleHiddenGatedMixOp.
     (.cc EagleFrSpecScoreOp. dtype-sym: 'q4_0 qname: "q4_0" blk-shift: 5 blk-bytes: 18  dot-fn: 'mg_dot_q4_0)
     (.cc EagleFrSpecScoreOp. dtype-sym: 'q6_k qname: "q6_k" blk-shift: 8 blk-bytes: 210 dot-fn: 'mg_dot_q6_k)

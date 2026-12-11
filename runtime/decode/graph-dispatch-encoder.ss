@@ -24,6 +24,7 @@
   graph-tape-invalidate-library! graph-tape-invalidate-tapes! graph-tape-cache-stats
   graph-tape-set-shortlist! graph-tape-clear-shortlist! graph-tape-set-ffn-pruner! graph-tape-clear-ffn-pruner!
   graph-tape-set-op-rewriter! graph-tape-clear-op-rewriter!
+  graph-tape-set-post-op-hook! graph-tape-clear-post-op-hook!
   graph-tape-set-moe-rho-buf! graph-tape-clear-moe-rho-buf!
   graph-tape-set-moe-verify-count! graph-tape-clear-moe-verify-count! graph-tape-reset-wave-cursor!
   graph-tape-set-oopp-kv-hooks! graph-tape-begin-oopp-wave! graph-tape-emit-oopp-tg!
@@ -52,7 +53,7 @@
    last-E last-k last-tw-buf gdn-idx ws4
    shortlist-buf-id shortlist-len runtime-bufs-fn ffn-pruner
    moe-rho-buf-id moe-router-seen moe-verify-count moe-confine-buf-id moe-confine-seen
-   oopp-kv-pos-fn oopp-compacted-fn oopp-attn-lidx-fn last-glu-out-buf last-glu-n op-rewriter)
+   oopp-kv-pos-fn oopp-compacted-fn oopp-attn-lidx-fn last-glu-out-buf last-glu-n op-rewriter post-op-hook)
   transparent: #t
   id: tao3k/kontinuum#graph-tape-encoder)
 
@@ -70,7 +71,7 @@
       (make-hash-table) (create-tape-patch-collector) policy psnap
       lst tst p-anc (object-state-revision lst) (object-state-revision tst) p-rev
       0 0 0 0 256 8 #xFFFFFFFF 0 (make-u32vector 4 0) -1 0 runtime-bufs-fn #f -1 0 0 -1 0
-      #f #f #f -1 0 #f)))
+      #f #f #f -1 0 #f #f)))
 
 (def (%sync-poo-caches! (enc : graph-tape-encoder))
   (let* ((lrev (object-state-revision (graph-tape-encoder-lib-state enc)))
@@ -117,24 +118,21 @@
 (def (graph-tape-clear-ffn-pruner! (enc : graph-tape-encoder)) (when (graph-tape-encoder-ffn-pruner enc) (set! (graph-tape-encoder-ffn-pruner enc) #f) (graph-tape-invalidate-tapes! enc)))
 (def (graph-tape-set-op-rewriter! (enc : graph-tape-encoder) tag fn) (set! (graph-tape-encoder-op-rewriter enc) (cons tag fn)))
 (def (graph-tape-clear-op-rewriter! (enc : graph-tape-encoder)) (set! (graph-tape-encoder-op-rewriter enc) #f))
+(def (graph-tape-set-post-op-hook! (enc : graph-tape-encoder) tag fn) (set! (graph-tape-encoder-post-op-hook enc) (cons tag fn)))
+(def (graph-tape-clear-post-op-hook! (enc : graph-tape-encoder)) (set! (graph-tape-encoder-post-op-hook enc) #f))
 (def (graph-tape-set-moe-rho-buf! (enc : graph-tape-encoder) (buf-id : :fixnum))
-  (unless (fx= (graph-tape-encoder-moe-rho-buf-id enc) buf-id)
-    (set! (graph-tape-encoder-moe-rho-buf-id enc) buf-id) (graph-tape-invalidate-tapes! enc)))
+  (unless (fx= (graph-tape-encoder-moe-rho-buf-id enc) buf-id) (set! (graph-tape-encoder-moe-rho-buf-id enc) buf-id) (graph-tape-invalidate-tapes! enc)))
 (def (graph-tape-clear-moe-rho-buf! (enc : graph-tape-encoder))
-  (when (fx>= (graph-tape-encoder-moe-rho-buf-id enc) 0)
-    (set! (graph-tape-encoder-moe-rho-buf-id enc) -1) (graph-tape-invalidate-tapes! enc)))
+  (when (fx>= (graph-tape-encoder-moe-rho-buf-id enc) 0) (set! (graph-tape-encoder-moe-rho-buf-id enc) -1) (graph-tape-invalidate-tapes! enc)))
 (def (graph-tape-set-moe-verify-count! (enc : graph-tape-encoder) (v-cnt : :fixnum) (drops-buf-id : :fixnum := -1))
   (set! (graph-tape-encoder-moe-verify-count enc) (fxmax 0 v-cnt)) (set! (graph-tape-encoder-moe-confine-buf-id enc) drops-buf-id))
 (def (graph-tape-clear-moe-verify-count! (enc : graph-tape-encoder))
   (set! (graph-tape-encoder-moe-verify-count enc) 0) (set! (graph-tape-encoder-moe-confine-buf-id enc) -1))
 (def (graph-tape-set-oopp-kv-hooks! (enc : graph-tape-encoder) kv-pos-fn compacted-fn attn-lidx-fn)
-  (set! (graph-tape-encoder-oopp-kv-pos-fn enc) kv-pos-fn) (set! (graph-tape-encoder-oopp-compacted-fn enc) compacted-fn)
-  (set! (graph-tape-encoder-oopp-attn-lidx-fn enc) attn-lidx-fn))
+  (set! (graph-tape-encoder-oopp-kv-pos-fn enc) kv-pos-fn) (set! (graph-tape-encoder-oopp-compacted-fn enc) compacted-fn) (set! (graph-tape-encoder-oopp-attn-lidx-fn enc) attn-lidx-fn))
 (def (graph-tape-reset-wave-cursor! (enc : graph-tape-encoder))
-  (set! (graph-tape-encoder-last-E enc) 256) (set! (graph-tape-encoder-last-k enc) 8)
-  (set! (graph-tape-encoder-last-tw-buf enc) #xFFFFFFFF) (set! (graph-tape-encoder-gdn-idx enc) 0)
-  (set! (graph-tape-encoder-moe-router-seen enc) 0) (set! (graph-tape-encoder-moe-confine-seen enc) 0)
-  (set! (graph-tape-encoder-last-glu-out-buf enc) -1))
+  (set! (graph-tape-encoder-last-E enc) 256) (set! (graph-tape-encoder-last-k enc) 8) (set! (graph-tape-encoder-last-tw-buf enc) #xFFFFFFFF)
+  (set! (graph-tape-encoder-gdn-idx enc) 0) (set! (graph-tape-encoder-moe-router-seen enc) 0) (set! (graph-tape-encoder-moe-confine-seen enc) 0) (set! (graph-tape-encoder-last-glu-out-buf enc) -1))
 
 (def (%put-u32! (u : :u8vector) (off : :fixnum) v) (u8-put-u32-le! u off v))
 (def (%ensure-tape-slot! (enc : graph-tape-encoder))
@@ -697,20 +695,23 @@
       (graph-tape-reset-wave-cursor! enc)
       (cond ((fx> gdn-ro-mode 0) (when has-ple-snap? (%emit-snap-rec! enc #t)))
             (save-rec? (%emit-snap-rec! enc #f))))
-    (let ((ffn-pr (and (fx= B 1) (graph-tape-encoder-ffn-pruner enc)))
-          (rw-fn  (let ((rw (graph-tape-encoder-op-rewriter enc))) (and rw (cdr rw))))
-          (emit-t (lambda (pso gx gy gz bx by bz bufs imms) (%emit-tg! enc pso gx gy gz bx by bz bufs imms))))
+    (let ((ffn-pr  (and (fx= B 1) (graph-tape-encoder-ffn-pruner enc)))
+          (rw-fn   (let ((rw (graph-tape-encoder-op-rewriter enc))) (and rw (cdr rw))))
+          (post-fn (let ((ph (graph-tape-encoder-post-op-hook enc))) (and ph (cdr ph))))
+          (emit-t  (lambda (pso gx gy gz bx by bz bufs imms) (%emit-tg! enc pso gx gy gz bx by bz bufs imms)))
+          (ndy!    (lambda () (tape-patch-collector-mark-non-dyadic! col))))
       (let lp ((i op-start))
         (when (fx< i op-end)
           (let* ((op   (%get-op enc i))
                  (rw-n (if rw-fn (rw-fn i op B emit-t) 0))
                  (frec (and (fx= rw-n 0) ffn-pr (fx< (fx+ i 1) op-end) (ffn-pruner-lookup-glu-op ffn-pr i))))
             (cond
-              ((fx> rw-n 0) (lp (fx+ i rw-n)))
+              ((fx> rw-n 0) (when post-fn (post-fn i op B emit-t ndy!)) (lp (fx+ i rw-n)))
               (frec
-               (tape-patch-collector-mark-non-dyadic! col)
+               (ndy!)
                (ffn-pruner-emit-layer-records! ffn-pr frec emit-t
                  (lambda (pso ibuf ioff bx by bz bufs imms) (%emit-indir! enc pso ibuf ioff bx by bz bufs imms)))
+               (when post-fn (post-fn i op B emit-t ndy!))
                (lp (fx+ i 2)))
               (else
                (let* ((k (u32vector-ref op 0))
@@ -734,6 +735,7 @@
                             (%emit-blit-batch! enc col (%h-scratch (u32vector-ref op2 2)) (%rt-vec-slot enc 5 gi) B (u32vector-ref op2 38)))))
                       (set! (graph-tape-encoder-gdn-idx enc) (fx+ gi 1)))))
                  (%encode-one-op! enc ps col op B eff-pos run-lm? active-topk expert-budget gdn-ro-mode comp?)
+                 (when post-fn (post-fn i op B emit-t ndy!))
                  (lp (fx+ i 1)))))))))
     (graph-tape-encoder-tape-len enc)))
 
@@ -755,7 +757,8 @@
                (rh-b   (graph-tape-encoder-moe-rho-buf-id enc))
                (vc-tag (let ((vc (graph-tape-encoder-moe-verify-count enc)))
                          (if (and (fx> vc 0) (fx< vc B)) (cons vc (graph-tape-encoder-moe-confine-buf-id enc)) #f)))
-               (rw-tag (let ((rw (graph-tape-encoder-op-rewriter enc))) (and rw (car rw))))
+               (rw-tag (let ((rw (graph-tape-encoder-op-rewriter enc)) (ph (graph-tape-encoder-post-op-hook enc)))
+                         (and (or rw ph) (cons (and rw (car rw)) (and ph (car ph))))))
                (dkey   (list 'dyadic op-start op-end b-cls run-lm? akb sl-b sl-l save-r gdn-ro mtmp gdn0 fp-tag rh-b vc-tag rw-tag (prefill-audit-exact?) comp?))
                (ekey   (list 'exact  op-start op-end B     run-lm? akb sl-b sl-l save-r gdn-ro mtmp gdn0 fp-tag rh-b vc-tag rw-tag (prefill-audit-exact?) comp?))
                (ht     (graph-tape-encoder-tape-cache enc)) (hit (or (hash-get ht dkey) (hash-get ht ekey))))
@@ -788,12 +791,6 @@
                   (hash-put! ht (if non-dyadic? ekey dkey) tpl)
                   (values cp nd save-r))))))))))
 
-(def (graph-tape-submit-range! (enc : graph-tape-encoder)
-                               (op-start : :fixnum) (op-end : :fixnum)
-                               (B : :fixnum) (pos0 : :fixnum)
-                               (run-lmhead : :fixnum) (akb : :fixnum))
-  (let-values (((tape nd save-r)
-                (graph-tape-compile-or-patch-range!
-                  enc op-start op-end B pos0 (not (fx= run-lmhead 0)) akb)))
-    (let ((mark (if (and (not (fx= save-r 0)) (fx= op-end (graph-tape-encoder-n-ops enc))) 1 0)))
-      ((graph-tape-encoder-submit-tape-fn enc) tape nd mark))))
+(def (graph-tape-submit-range! (enc : graph-tape-encoder) (op-start : :fixnum) (op-end : :fixnum) (B : :fixnum) (pos0 : :fixnum) (run-lmhead : :fixnum) (akb : :fixnum))
+  (let-values (((tape nd save-r) (graph-tape-compile-or-patch-range! enc op-start op-end B pos0 (not (fx= run-lmhead 0)) akb)))
+    ((graph-tape-encoder-submit-tape-fn enc) tape nd (if (and (not (fx= save-r 0)) (fx= op-end (graph-tape-encoder-n-ops enc))) 1 0))))

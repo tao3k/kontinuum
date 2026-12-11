@@ -27,6 +27,7 @@
         "../../exact-lmhead-pruner.ss"
         "../../cegar-early-exit-driver.ss"
         "../../moe-certified-sparse-driver.ss"
+        "../../eagle-tree-draft-engine.ss"
         "../structural-grammar/types.ss"
         "../structural-grammar/engine.ss"
         "types.ss"
@@ -44,7 +45,7 @@
   (struct-out epistemic-wave-session)
   create-epistemic-wave-session pb-session-reset! pb-session-begin-turn!
   pb-session-seed-tokens! pb-session-seed-delta-tokens!
-  pb-session-attach-grammar! pb-session-flush! pb-session-discard-pending-r1!
+  pb-session-attach-grammar! pb-session-attach-eagle! pb-session-flush! pb-session-discard-pending-r1!
   pb-session-try-r0-cst-reuse! pb-session-step! pb-session-stats
   EpistemicWaveDriver.)
 
@@ -60,58 +61,41 @@
 ;; `(parent, tok)` sibling pairs) bounded by hardware Zero-Blit capacity
 ;; (`<= 8` on recurrent GDN Tree-WY, `<= 16` on pure-attention).
 ;; Returns `(values v-n branch-count grammar-nodes-added)`.
-(def (jacobi-build-multibranch-tree-v! (pool : multi-branch-draft-pool)
-                                       (p2 : :fixnum)
-                                       (p1 : :fixnum)
-                                       (root-tok : :fixnum)
-                                       (out-toks : :s32vector)
-                                       (out-pars : :s32vector)
-                                       (cap : :fixnum)
-                                       (has-rec? : :boolean)
-                                       (grammar-opt #f)
-                                       (sub-ms-slot-opt #f)
-                                       (roi-budget : :fixnum := 0))
+(def (jacobi-build-multibranch-tree-v! (pool : multi-branch-draft-pool) (p2 : :fixnum) (p1 : :fixnum)
+                                       (root-tok : :fixnum) (out-toks : :s32vector) (out-pars : :s32vector)
+                                       (cap : :fixnum) (has-rec? : :boolean) (grammar-opt #f)
+                                       (sub-ms-slot-opt #f) (roi-budget : :fixnum := 0))
   (let* ((hw-lim (if has-rec? +jacobi-gdn-zero-blit-cap+ +jacobi-pure-attn-tree-cap+))
          (lim    (fxmax 1 (fxmin (fxmin cap hw-lim)
                                  (fxmin (s32vector-length out-toks) (s32vector-length out-pars)))))
-         (n      1)
-         (branches 0)
-         (gram-n 0))
+         (n 1) (branches 0) (gram-n 0))
     (s32vector-set! out-toks 0 root-tok)
     (s32vector-set! out-pars 0 -1)
     (letrec ((has-child?
                (lambda ((par : :fixnum) (tok : :fixnum)) => :boolean
                  (let lp ((i (fx+ par 1))) => :boolean
-                   (cond
-                     ((fx>= i n) #f)
-                     ((and (fx= (s32vector-ref out-pars i) par)
-                           (fx= (s32vector-ref out-toks i) tok))
-                      #t)
-                     (else (lp (fx+ i 1)))))))
+                   (cond ((fx>= i n) #f)
+                         ((and (fx= (s32vector-ref out-pars i) par) (fx= (s32vector-ref out-toks i) tok)) #t)
+                         (else (lp (fx+ i 1)))))))
              (child-count
                (lambda ((par : :fixnum)) => :fixnum
                  (let lp ((i (fx+ par 1)) (c 0 :- :fixnum)) => :fixnum
-                   (if (fx>= i n)
-                     c
+                   (if (fx>= i n) c
                      (lp (fx+ i 1) (if (fx= (s32vector-ref out-pars i) par) (fx+ c 1) c))))))
              (add-node!
                (lambda ((par : :fixnum) (tok : :fixnum))
                  (if (or (fx>= n lim) (fx< par 0) (fx>= par n) (fx< tok 0) (has-child? par tok))
                    #f
-                   (let ((idx n)
-                         (prev-c (child-count par)))
-                     (s32vector-set! out-toks idx tok)
-                     (s32vector-set! out-pars idx par)
+                   (let ((idx n) (prev-c (child-count par)))
+                     (s32vector-set! out-toks idx tok) (s32vector-set! out-pars idx par)
                      (set! n (fx+ n 1))
-                     (when (fx> prev-c 0)
-                       (set! branches (fx+ branches 1)))
+                     (when (fx> prev-c 0) (set! branches (fx+ branches 1)))
                      idx))))
              (append-chain!
                (lambda ((start-par : :fixnum) (vec : :s32vector) (max-k : :fixnum)) => :fixnum
                  (let ((vlen (fxmin max-k (s32vector-length vec))))
                    (let lp ((i 0) (par start-par :- :fixnum)) => :fixnum
-                     (if (or (fx>= i vlen) (fx>= n lim))
-                       par
+                     (if (or (fx>= i vlen) (fx>= n lim)) par
                        (let ((idx (add-node! par (s32vector-ref vec i))))
                          (if idx (lp (fx+ i 1) (:- idx :fixnum)) par))))))))
       (if (fx<= lim 1)
@@ -239,6 +223,7 @@
    (grammar-hard-r1?  : :boolean) ;; `#t` = R1 0-DRAM forced strides; `#f` = unconstrained 0-ULP soft branching
    (moe-sparse-opt    : :t)       ;; optional `moe-certified-sparse-driver` (Campaign 2B)
    (cegar-opt         : :t)       ;; optional `cegar-live-session` (Campaign 2A)
+   (eagle-opt         : :t)       ;; optional `eagle-tree-draft-engine` (ADR-0246 Campaign 3)
    (entropy-gov       : entropy-tree-governor) ;; ADR-0246 Shannon Entropy & BPAT Governor
    (v-toks-buf        : :s32vector)
    (v-pars-buf        : :s32vector)
@@ -279,20 +264,19 @@
                                     grammar-hard-r1?: (grammar-hard-r1? #f)
                                     moe-sparse-opt:   (moe-sparse-opt #f)
                                     cegar-opt:        (cegar-opt #f)
+                                    eagle-opt:        (eagle-opt #f)
                                     pool-cap:         (pool-cap : :fixnum := +mb-pool-default-cap+))
   => epistemic-wave-session
   (let* ((prog (jacobi-metal-driver-prog jdrv))
-         (mbuf (with-catch (lambda (_e) -1)
-                           (lambda () (gpu-prog-alloc-raw-buf! prog 256 0)))))
+         (mbuf (with-catch (lambda (_e) -1) (lambda () (gpu-prog-alloc-raw-buf! prog 256 0)))))
     (make-epistemic-wave-session
-      jdrv
-      (create-multi-branch-draft-pool pool-cap)
-      (create-suffix-window-drafter)
+      jdrv (create-multi-branch-draft-pool pool-cap) (create-suffix-window-drafter)
       (and grammar-opt (StructuralGrammarOracleIface? grammar-opt) grammar-opt)
       (and (lr-structural-oracle? grammar-raw-opt) grammar-raw-opt)
       (and grammar-hard-r1? #t)
       (and (moe-certified-sparse-driver? moe-sparse-opt) moe-sparse-opt)
       (and (cegar-live-session? cegar-opt) cegar-opt)
+      (and (eagle-tree-draft-engine? eagle-opt) eagle-opt)
       (create-entropy-tree-governor 2380000000.0
                                     (jacobi-metal-driver-has-moe? jdrv)
                                     (jacobi-metal-driver-has-rec? jdrv))
@@ -300,15 +284,15 @@
       (make-s32vector 64 0) (make-u32vector 64 0) (if (fixnum? mbuf) mbuf -1) (make-u32vector 4 0)
       -1 -1 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0)))
 
-(def (pb-session-attach-grammar! (sess : epistemic-wave-session)
-                                 grammar-opt
-                                 (hard-r1? : :boolean := #f)
-                                 (raw-opt #f)) => :void
+(def (pb-session-attach-grammar! (sess : epistemic-wave-session) grammar-opt (hard-r1? : :boolean := #f) (raw-opt #f)) => :void
   (using (s sess :- epistemic-wave-session)
     (set! s.grammar-opt (and grammar-opt (StructuralGrammarOracleIface? grammar-opt) grammar-opt))
     (set! s.grammar-raw-opt (and (lr-structural-oracle? raw-opt) raw-opt))
-    (set! s.grammar-hard-r1? hard-r1?))
-  (void))
+    (set! s.grammar-hard-r1? hard-r1?)) (void))
+
+(def (pb-session-attach-eagle! (sess : epistemic-wave-session) eagle-opt) => :void
+  (using (s sess :- epistemic-wave-session)
+    (set! s.eagle-opt (and (eagle-tree-draft-engine? eagle-opt) eagle-opt))) (void))
 
 (def (pb-session-discard-pending-r1! (sess : epistemic-wave-session)) => :fixnum
   (using (s sess :- epistemic-wave-session)
@@ -343,6 +327,7 @@
     (when s.grammar-opt (StructuralGrammarOracleIface-reset-oracle! s.grammar-opt))
     (when s.moe-sparse-opt (moe-sparse-driver-reset-stats! s.moe-sparse-opt))
     (when s.cegar-opt (cegar-live-reset! s.cegar-opt))
+    (when s.eagle-opt (eagle-engine-invalidate-taps! s.eagle-opt))
     (entropy-governor-reset! s.entropy-gov)
     (set! s.pending-r1-len 0) (set! s.prev2-tok -1) (set! s.prev1-tok -1) (set! s.step-seed 1)
     (set! s.turn-tokens-emitted 0) (set! s.accept-streak 0) (set! s.total-waves 0) (set! s.total-tokens 0)
@@ -354,16 +339,14 @@
 
 (def (pb-session-begin-turn! (sess : epistemic-wave-session)) => :void
   (using (s sess :- epistemic-wave-session)
-    (set! s.turn-tokens-emitted 0)
-    (set! s.accept-streak 0))
-  (void))
+    (set! s.turn-tokens-emitted 0) (set! s.accept-streak 0)
+    (when s.eagle-opt (eagle-engine-invalidate-taps! s.eagle-opt))) (void))
 
 (def (pb-session-seed-tokens! (sess : epistemic-wave-session) toks) => :fixnum
   (using (s sess :- epistemic-wave-session)
-    (let* ((vec (any-seq->s32 toks))
-           (n   (s32vector-length vec)))
-      (set! s.turn-tokens-emitted 0)
-      (set! s.accept-streak 0)
+    (let* ((vec (any-seq->s32 toks)) (n (s32vector-length vec)))
+      (set! s.turn-tokens-emitted 0) (set! s.accept-streak 0)
+      (when s.eagle-opt (eagle-engine-invalidate-taps! s.eagle-opt))
       (jacobi-metal-seed-tokens! s.jdrv vec)
       (suffix-drafter-seed-tokens! s.suffix-drv vec)
       (let ((ins (mb-pool-seed-tokens! s.mb-pool vec)))
@@ -371,18 +354,11 @@
         (when (fx>= n 2) (set! s.prev1-tok (s32vector-ref vec (fx- n 2))))
         ins))))
 
-;; Incremental multi-turn seeding: indexes ONLY the new delta tokens `[start-idx .. n)`
-;; while re-synchronizing the rolling tail ring to the end of `full-toks`, avoiding
-;; redundant O(L) re-indexing and 16K suffix-history eviction across turns!
-(def (pb-session-seed-delta-tokens! (sess : epistemic-wave-session)
-                                    full-toks
-                                    (start-idx : :fixnum)) => :fixnum
+(def (pb-session-seed-delta-tokens! (sess : epistemic-wave-session) full-toks (start-idx : :fixnum)) => :fixnum
   (using (s sess :- epistemic-wave-session)
-    (let* ((vec (any-seq->s32 full-toks))
-           (n   (s32vector-length vec))
-           (lo  (fxmax 0 (fxmin n start-idx))))
-      (set! s.turn-tokens-emitted 0)
-      (set! s.accept-streak 0)
+    (let* ((vec (any-seq->s32 full-toks)) (n (s32vector-length vec)) (lo (fxmax 0 (fxmin n start-idx))))
+      (set! s.turn-tokens-emitted 0) (set! s.accept-streak 0)
+      (when s.eagle-opt (eagle-engine-invalidate-taps! s.eagle-opt))
       (do ((i lo (fx+ i 1))) ((fx>= i n))
         (suffix-drafter-observe-token! s.suffix-drv (s32vector-ref vec i)))
       (let ((ins (mb-pool-seed-delta-tokens! s.mb-pool vec lo)))
@@ -569,6 +545,9 @@
                       (let* ((n-em (if want-lm? (fx+ tot-k 1) tot-k))
                              (w-us (flmax 1.0 (fl- (%now-us) t0))))
                         (when want-lm? (s32vector-set! out-accepted tot-k nt))
+                        (when s.eagle-opt
+                          (if lazy-done? (eagle-engine-invalidate-taps! s.eagle-opt)
+                            (eagle-engine-set-win-slot! s.eagle-opt (if (fx<= sync-n +eagle-max-tap-rows+) (fx- sync-n 1) 0))))
                         (%pb-record-emitted! s cur-tok out-accepted n-em tot-k)
                         (jacobi-metal-observe-external-tokens! d cur-tok out-accepted n-em w-us)
                         (entropy-governor-observe-wave!
@@ -600,6 +579,7 @@
                     (let ((nt (u32vector-ref s.meta4 0))
                           (w-us (flmax 1.0 (fl- (%now-us) t0))))
                       (s32vector-set! out-accepted 0 nt)
+                      (when s.eagle-opt (eagle-engine-set-win-slot! s.eagle-opt 0))
                       (%pb-record-emitted! s cur-tok out-accepted 1)
                       (jacobi-metal-observe-external-tokens! d cur-tok out-accepted 1 w-us)
                       (set! s.r1-closed-masked-steps (fx+ s.r1-closed-masked-steps 1))
@@ -642,6 +622,13 @@
                                                  s.turn-tokens-emitted)))
                                    (values n8 b8 0))
                                  (values sx-n-eff sx-br-eff 0)))
+                              ((and s.eagle-opt (eagle-tree-draft-engine-has-weights? s.eagle-opt)
+                                    (eagle-tree-draft-engine-tap-valid? s.eagle-opt))
+                               (let-values (((en _el _hb)
+                                             (eagle-engine-propose-tree!
+                                               s.eagle-opt cur-tok s.v-toks-buf s.v-pars-buf
+                                               (fxmin (if has-r? 8 16) room))))
+                                 (values en (if (fx> en 2) 1 0) 0)))
                               ((and slot (SubMsDraftSlotIface? slot))
                                (jacobi-build-multibranch-tree-v!
                                  s.mb-pool s.prev2-tok s.prev1-tok cur-tok
@@ -679,6 +666,7 @@
                          (let ((nt (u32vector-ref s.meta4 0))
                                (w-us (flmax 1.0 (fl- (%now-us) t0))))
                            (s32vector-set! out-accepted 0 nt)
+                           (when s.eagle-opt (eagle-engine-set-win-slot! s.eagle-opt 0))
                            (%pb-record-emitted! s cur-tok out-accepted 1)
                            (jacobi-metal-observe-external-tokens! d cur-tok out-accepted 1 w-us)
                            (entropy-governor-observe-wave! s.entropy-gov 1 1 (fl/ w-us 1000.0))
@@ -694,6 +682,7 @@
                          (values 0 1 'cegar-error)
                          (let ((w-us (flmax 1.0 (fl- (%now-us) t0))))
                            (s32vector-set! out-accepted 0 nt)
+                           (when s.eagle-opt (eagle-engine-set-win-slot! s.eagle-opt 0))
                            (%pb-record-emitted! s cur-tok out-accepted 1)
                            (jacobi-metal-observe-external-tokens! d cur-tok out-accepted 1 w-us)
                            (entropy-governor-observe-wave! s.entropy-gov 1 1 (fl/ w-us 1000.0))
@@ -715,6 +704,7 @@
                          (let ((nt (u32vector-ref s.meta4 0))
                                (w-us (flmax 1.0 (fl- (%now-us) t0))))
                            (s32vector-set! out-accepted 0 nt)
+                           (when s.eagle-opt (eagle-engine-set-win-slot! s.eagle-opt 0))
                            (%pb-record-emitted! s cur-tok out-accepted 1)
                            (jacobi-metal-observe-external-tokens! d cur-tok out-accepted 1 w-us)
                            (entropy-governor-observe-wave! s.entropy-gov 1 1 (fl/ w-us 1000.0))
@@ -731,6 +721,9 @@
                          (values 0 1 'wave-error)
                          (begin
                            (%pb-record-emitted! s cur-tok out-accepted n-acc)
+                           (when s.eagle-opt
+                             (let ((acc (emmu-kv-tree-state-acc-nodes (jacobi-metal-driver-kv-tree d))))
+                               (eagle-engine-set-win-slot! s.eagle-opt (u32vector-ref acc (fx- n-acc 1)))))
                            (entropy-governor-observe-wave! s.entropy-gov v-n n-acc (fl/ (flmax 1.0 (fl- (%now-us) t0)) 1000.0))
                            (when (fx> jn 0)
                              (let* ((st    (jacobi-metal-driver-kv-tree d))
@@ -783,6 +776,7 @@
       (jacobi              . ,(jacobi-metal-driver-stats s.jdrv))
       (moe-sparse          . ,(and s.moe-sparse-opt (moe-sparse-driver-stats s.moe-sparse-opt)))
       (cegar               . ,(and s.cegar-opt (cegar-live-stats s.cegar-opt)))
+      (eagle               . ,(and s.eagle-opt (eagle-engine-stats s.eagle-opt)))
       (entropy             . ,(entropy-governor-stats s.entropy-gov)))))
 
 (.def (EpistemicWaveDriver. self [AlgorithmEngineBase.])

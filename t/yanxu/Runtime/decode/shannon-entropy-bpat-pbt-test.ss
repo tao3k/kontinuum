@@ -98,18 +98,43 @@
       ;; 60 MB 1-layer EAGLE-3 is admissible; 400 MB external 0.8B model is REJECTED!
       (check (eagle-budget-admissible? (* 60 1048576)) => #t)
       (check (eagle-budget-admissible? (* 400 1048576)) => #f)
-      ;; FR-Spec 18K builder preserves recent unique context tokens & deduplicates cleanly
-      (let-values (((ids cnt) (eagle-build-frspec-ids-u32 151936 '#s32(99001 42 99001 120005) 18432)))
+      ;; FR-Spec 18K builder preserves recent unique context tokens & frequency-ranked high-ID tokens!
+      (let-values (((ids cnt) (eagle-build-frspec-ids-u32
+                                248320 '#s32(99001 42 99001 120005) 18432
+                                '#u32(79475 135000 42 88888))))
         (check (= cnt 18432) => #t)
         (check (= (u32vector-ref ids 0) 120005) => #t)
         (check (= (u32vector-ref ids 1) 99001) => #t)
-        (check (= (u32vector-ref ids 2) 42) => #t))
-      ;; All 5 backends lower `eagle-draft-tiles.ss` cleanly with zero vendor leaks in base!
+        (check (= (u32vector-ref ids 2) 42) => #t)
+        ;; Frequency-ranked high-ID tokens follow live context with dedup of `42`!
+        (check (= (u32vector-ref ids 3) 79475) => #t)
+        (check (= (u32vector-ref ids 4) 135000) => #t)
+        (check (= (u32vector-ref ids 5) 88888) => #t))
+      ;; All 5 backends lower all 10 `eagle-draft-tiles.ss` kernels cleanly with zero vendor leaks in base!
       (for-each
         (lambda (L)
           (let ((ast (emit-eagle-draft-tiles-ast L)))
-            (check (= (length ast) 6) => #t)))
+            (check (= (length ast) 10) => #t)))
         (list MetalTileLowering. CudaTileLowering. RocmTileLowering.
               AscendTileLowering. VulkanTileLowering.))
       (let ((base-ast (emit-eagle-draft-tiles-ast TileLoweringBase.)))
-        (check (%sexp-contains-sym? base-ast +forbidden-vendor-syms+) => #f)))))
+        (check (%sexp-contains-sym? base-ast +forbidden-vendor-syms+) => #f)))
+
+    (test-case "6. KEG3 1-Layer EAGLE-3 payload codec & 110 MiB headroom guard (REQ-SEB-8)"
+      ;; OpenJEV-4B (`H=2560, I_d=1536`) in Q8_0 (~47.4 MiB) and Q4_0 (~25.1 MiB)
+      (let ((sz-q8 (eagle-keg3-payload-bytes 2560 1536 +eagle-dt-q8-0+))
+            (sz-q4 (eagle-keg3-payload-bytes 2560 1536 +eagle-dt-q4-0+))
+            (sz-g4 (eagle-keg3-payload-bytes 2816 2048 +eagle-dt-q8-0+))
+            (sz-big (eagle-keg3-payload-bytes 4096 8192 +eagle-dt-q8-0+)))
+        (check (> sz-q8 40000000) => #t)
+        (check (< sz-q8 55000000) => #t)
+        (check (> sz-q4 20000000) => #t)
+        (check (< sz-q4 30000000) => #t)
+        (check (eagle-budget-admissible? sz-q8) => #t)
+        (check (eagle-budget-admissible? sz-q4) => #t)
+        (check (eagle-budget-admissible? sz-g4) => #t)
+        ;; Oversized draft layer (`> 110 MiB`) MUST be rejected!
+        (check (eagle-budget-admissible? sz-big) => #f)
+        ;; Invalid non-32-aligned dims or unsupported quant type return 0
+        (check (= (eagle-keg3-payload-bytes 2561 1536 +eagle-dt-q8-0+) 0) => #t)
+        (check (= (eagle-keg3-payload-bytes 2560 1536 99) 0) => #t)))))

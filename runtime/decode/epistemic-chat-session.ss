@@ -26,6 +26,7 @@
         "exact-lmhead-pruner.ss"
         "moe-certified-sparse-driver.ss"
         "gpu-native-weight-arena.ss"
+        "eagle-tree-draft-engine.ss"
         "cross-turn-cartridge.ss"
         "features/structural-grammar/types.ss"
         "features/structural-grammar/registry.ss"
@@ -76,6 +77,7 @@
    (grammar-reg     : :t)
    (bpe-codec       : :t)
    (q4gpu-arena     : :t)
+   (eagle-engine    : :t)
    (cur-tok         : :fixnum)
    (turn-seq        : :fixnum)
    (last-plan       : :t)
@@ -129,6 +131,7 @@
                                  enable-moe-sp?:  (enable-moe-sp? : :boolean := #f)
                                  moe-active-k:    (moe-active-k : :fixnum := 5)
                                  enable-q4gpu?:   (enable-q4gpu? : :boolean := #f)
+                                 keg3-path:       (keg3-path #f)
                                  sub-ms-slot:     (sub-ms-slot #f))
   => epistemic-chat-driver
   (let* ((g      (model-session-graph sess))
@@ -145,10 +148,17 @@
          (jdrv   (create-jacobi-metal-driver g tenc max-j: 0 init-budget: 0
                                              pruner-opt: prn sub-ms-slot: sub-ms-slot))
          (ws     (create-epistemic-wave-session jdrv moe-sparse-opt: moe-sp))
+         (eagle  (and keg3-path
+                      (let ((e (eagle-engine-create g governor: (epistemic-wave-session-entropy-gov ws))))
+                        (and e (eagle-engine-load-keg3! e keg3-path)
+                             (begin
+                               (eagle-engine-install-tap-hook! e tenc)
+                               (pb-session-attach-eagle! ws e)
+                               e)))))
          (greg   (create-grammar-catalog-registry))
          (codec  (make-model-session-bpe-codec sess)))
     (make-epistemic-chat-driver
-      sess cart jdrv ws greg codec q4ar 0 0 #f
+      sess cart jdrv ws greg codec q4ar eagle 0 0 #f
       (make-s32vector 64 0) (make-s32vector 65 0)
       '() #f #f
       0.0 0.0 0)))
@@ -264,6 +274,8 @@
           ;; (full seed ONLY on cold prefill; delta-only on live-continue & cartridge-restore!).
           (let ((ora (epistemic-wave-session-grammar-opt d.wave-sess)))
             (when ora (StructuralGrammarOracleIface-reset-oracle! ora)))
+          (when d.eagle-engine
+            (eagle-engine-update-frspec-context! d.eagle-engine s32))
           (if (or (not d.drafter-seeded?) (fx= eff-st 0))
             (begin
               (mb-pool-reset! (epistemic-wave-session-mb-pool d.wave-sess))
@@ -426,6 +438,7 @@
                                          (flmax 0.001 d.total-dec-ms)))
           (bpat-gb               . ,(cdr (assq 'bpat-gb es)))
           (bpat-reduction-x      . ,(cdr (assq 'bpat-reduction-x es)))
+          (eagle                 . ,(and d.eagle-engine (eagle-engine-stats d.eagle-engine)))
           (cartridge             . ,cs)
           (wave                  . ,ws)))))
 
