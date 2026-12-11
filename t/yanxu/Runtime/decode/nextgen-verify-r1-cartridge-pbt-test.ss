@@ -109,7 +109,7 @@
               (check (ok-head? (.call p8-op .emit-ast L)) => #t)
               (check (ok-head? (.call w4-op .emit-ast L)) => #t)
               (check (ok-head? (.call p0-op .emit-ast L)) => #t))
-            (check (length (emit-paired-k-verify-tiles-ast L)) => 36)
+            (check (length (emit-paired-k-verify-tiles-ast L)) => 54)
             (check (length (emit-paired-k-shortlist-tiles-ast L)) => 2)
             (check (length (emit-bitplane-self-draft-tiles-ast L)) => 3))
           (all-tile-lowerings)))
@@ -123,9 +123,9 @@
     (test-case "2. Single-Source Dispatch Solver Selects Paired-K Verify POO Winners"
       (let ((p (active-accelerator-profile)))
         (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'linear 'q4_0 8 4096 2560 #t #f))
-               => "mg_qmm_pk_v8_f16_q4_0")
+               => "mg_qmm_cbn_m8_q4_0")
         (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'linear 'q4_0 8 4096 2560 #t #t))
-               => "mg_qmm_pk_v8_f32_q4_0")
+               => "mg_qmm_cbn_m8_q4_0")
         (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'linear 'q4_0 16 8192 2560 #t #f))
                => "mg_qmm_pk_v16_f16_q4_0")
         (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'gated-linear-unit 'q4_0 16 9216 2560 #t #f))
@@ -300,9 +300,14 @@
               (when (fx= (s32vector-ref vt i) 32) (set! saw-32 #t)))
             (check saw-31 => #t)
             (check saw-32 => #t)))
-        ;; (b) Certified >=75% 2-token empirical consensus promotes `mlen=1` anchor (`700 -> 701, 702`)
+        ;; (b) Certified >=75% 2-token empirical consensus (<4 occs): caps cold probe at B=2, expands full when hot!
         (s32vector-set! vt 0 700) (s32vector-set! vp 0 -1)
         (let-values (((n _br ml) (suffix-drafter-propose-from-root! drv (s32vector 999) 1 700 0 vt vp 1 8 2 #t 4 #f)))
+          (check n => 2)
+          (check ml => 2)
+          (check (s32vector-ref vt 1) => 701))
+        (s32vector-set! vt 0 700) (s32vector-set! vp 0 -1)
+        (let-values (((n _br ml) (suffix-drafter-propose-from-root! drv (s32vector 999) 1 700 0 vt vp 1 8 2 #t 4 #t)))
           (check (> n 2) => #t)
           (check (= ml 2) => #t)
           (check (s32vector-ref vt 1) => 701)
@@ -327,7 +332,7 @@
                  #f)))
         (c-tree-validate! u)
         (check (> (string-length (c-tree->string u)) 50000) => #t))
-      ;; (d) Physically calibrated Roofline solver selects silicon champions across B=1, 2, 4, 8!
+      ;; (d) Physically calibrated Roofline solver selects silicon champions across B=1..64!
       (let ((p (active-accelerator-profile)))
         (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'gated-linear-unit 'q4_0 1 9216 2560 #t #f))
                => "mg_glu_zshift_q4_0_m1")
@@ -336,7 +341,15 @@
         (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'gated-linear-unit 'q4_0 4 9216 2560 #t #f))
                => "mg_glu_spec_q4_0_m4")
         (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'gated-linear-unit 'q4_0 8 9216 2560 #t #f))
-               => "mg_glu_pk_v8_f16_q4_0")))
+               => "mg_glu_cbn_m8_q4_0")
+        (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'linear 'q4_0 8 2560 9216 #t #f))
+               => "mg_qmm_cbn_m8_q4_0")
+        (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'linear 'q4_0 32 2560 9216 #t #f))
+               => "mg_qmm_pk_v32_f16_q4_0")
+        (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'gated-linear-unit 'q4_0 32 9216 2560 #t #f))
+               => "mg_glu_pk_v32_f16_q4_0")
+        (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'linear 'q4_0 32 2560 9216 #t #t))
+               => "mg_qmm_pk_v32_f32_q4_0")))
 
     (test-case "8. Zero-Leak max-j=0 Planner, Deep Verbatim B=16 Spine Priority & FP16 Magic-Bias Q4_0 Lowering"
       ;; (a) `max-j = 0` planner MUST stay strictly at `budget = 0, lookahead = 0, canary = #f` even after
@@ -369,13 +382,45 @@
           (check (>= ml 4) => #t)
           (do ((i 1 (fx+ i 1))) ((fx>= i 16))
             (check (s32vector-ref vp i) => (fx- i 1)))))
-      ;; (c) 5-backend lowering of FP16 magic-bias `Q4_0` Paired-K tiles + Metal `c-tree-validate!` + pruner guard
+      ;; (c) Turn-boundary lookback clamp & strong vs weak empirical consensus gating:
+      ;;     - At `turn-emitted = 1`, a turn-start word (`42`) preceded by repeated chat header
+      ;;       tokens `[901, 902]` MUST NOT match Turn 1's header (`n = 1`, zero false B=8 wave!).
+      ;;     - A weak 2-occurrence consensus (`600 -> 601 602` x2) caps cold probes strictly at `B=2`.
+      ;;     - A strong >=85% consensus over >=4 occurrences (`500 -> 501 502 ...` x4) unlocks full width.
+      (let* ((drv (create-suffix-window-drafter))
+             (vt  (make-s32vector 16 0))
+             (vp  (make-s32vector 16 -1)))
+        (suffix-drafter-seed-tokens! drv
+          '(901 902 42 43 44 45 46 47 48
+            600 601 602 603 604 605 606 607
+            600 601 602 603 604 605 606 607
+            500 501 502 503 504 505 506 507
+            500 501 502 503 504 505 506 507
+            500 501 502 503 504 505 506 507
+            500 501 502 503 504 505 506 507))
+        (s32vector-set! vt 0 42) (s32vector-set! vp 0 -1)
+        (let-values (((n _br ml) (suffix-drafter-propose-from-root!
+                                   drv (s32vector 901 902) 2 42 0 vt vp 1 8 2 #t 4 #f 1)))
+          (check n => 1)
+          (check ml => 0))
+        (s32vector-set! vt 0 600) (s32vector-set! vp 0 -1)
+        (let-values (((n _br _ml) (suffix-drafter-propose-from-root!
+                                    drv (s32vector 999) 1 600 0 vt vp 1 8 2 #t 4 #f 1)))
+          (check n => 2))
+        (s32vector-set! vt 0 500) (s32vector-set! vp 0 -1)
+        (let-values (((n _br _ml) (suffix-drafter-propose-from-root!
+                                    drv (s32vector 999) 1 500 0 vt vp 1 8 2 #t 4 #f 1)))
+          (check n => 8)))
+      ;; (d) 5-backend lowering of FP16 magic-bias `Q4_0` Paired-K (`BM=8/16/32`) & Coalesced Narrow-BN
+      ;;     tiles + Metal `c-tree-validate!` + pruner guard
       (check (exact-lmhead-pruner-q6k? #f) => #f)
+      (check (length +cbn-verify-op-catalog+) => 2)
+      (for-each (lambda (op) (validate-tile-op op)) +cbn-verify-op-catalog+)
       (for-each
         (lambda (L)
           (let ((ast (emit-paired-k-verify-tiles-ast L)))
-            (check (fx> (length ast) 20) => #t)))
+            (check (fx>= (length ast) 40) => #t)))
         (all-tile-lowerings))
       (let ((u (sexpr->c-tree (cons 'msl-unit (emit-paired-k-verify-tiles-ast MetalTileLowering.)) #f)))
         (c-tree-validate! u)
-        (check (fx> (string-length (c-tree->string u)) 40000) => #t)))))
+        (check (fx> (string-length (c-tree->string u)) 60000) => #t)))))

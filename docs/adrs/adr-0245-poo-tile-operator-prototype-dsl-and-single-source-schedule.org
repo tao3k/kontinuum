@@ -96,26 +96,35 @@ contracts, ZERO =Any=, ZERO CLOS-MOP overhead on hot paths, ZERO C/FFI, ZERO raw
      =FusedTransformOp.=, =fused-matvec-f32!=) validated under sealed =StdOpsScopeType= and
      =TransformChainContract=.
 6. *Zero-Legacy Native POO Tile Emitters, Multi-Branch Prefix-Trie Tree Decode & OOPP Closure*:
-   - Both =zero-shift-hoisted-tiles.ss= (=15= ops: =Q4ZeroShift{Linear,Glu,LmHead}Op.=,
+   - =zero-shift-hoisted-tiles.ss= (=15= ops: =Q4ZeroShift{Linear,Glu,LmHead}Op.=,
      =Q4NarrowBn{Linear,Glu}Op.=, =Q4KHoistedMoeDownOp.=, =NarrowF32GemvOp.=) and
      =bitplane-self-draft-tiles.ss= (=3= ops: =PackQ2Lm64Op.=, =GemvQ2Lm64Op.=, =GluQ2Lm64Op.=)
-     emit strictly via native POO catalogs + =tile-op-dsl.ss=, with physically calibrated
-     dual-weight GLU accounting in =tile-dispatch-solver.ss= (=zshift_m1/m2= at =B=1..2=,
-     =spec_m4= at =B=3..4=, =pk_v8_f16= at =B=5..8=).
+     emit strictly via native POO catalogs + =tile-op-dsl.ss=. =Q4ZeroShift*= =M=4= and
+     =Q4NarrowBn*= =M=8= (=+cbn-verify-op-catalog+=, =coalesced-narrow-mma=, 1 full =Q4_0=
+     block/thread, =#pragma unroll=, 0-ULP FP32 accumulators) share IEEE-754 FP16 magic-bias
+     (=0x64006400=, =.u32-as-f16x2=) zero-convert unpack and fused =half4= FMAs;
+     =PairedKVerifyMatrixOp.= spans =BM in {8, 16, 32}= (=NarrowVerify32Pad4Schedule.=, 4 live
+     MMA tiles/warp, =13.05 KiB= SRAM = 2 TGs/core, warp-uniform =sg_m < bm= pruning matching
+     =paired-k-amx-tiles.ss=). =tile-dispatch-solver.ss= consumes all POO catalogs directly with
+     physical =coalesced-narrow-mma= coalescing (=0.88=) and FP32 MMA epilogue traffic (=1.03=)
+     accounting, automatically selecting silicon champions across =B=1..64+= (=zshift_m1/m2= ->
+     =zshift_m4/spec_m4= -> =cbn_m8= -> =pk_v16= -> =pk_v32= -> =pk_m64=).
    - =paired-k-dequant-helpers.ss= & =portable-tile-lowering.ss= emit 5-backend portable
      IEEE-754 FP16 magic-bias (=0x64006400=, =.u32-as-f16x2=) zero-convert =Q4_0= unpack
      across Metal, CUDA, ROCm, Ascend CANN, and Vulkan Compute.
    - =suffix-tree-drafter.ss=, =engine.ss=, =device-driver.ss=, & =tree-grammar-driver.ss=
      implement a =16K=-window prefix-trie multi-branch drafter with same-depth tie fork
      budgeting (preserving full =B=16= linear verbatim spines on deep =best-m >= 4= matches),
-     empirical >=75% 2-token consensus anchor promotion, strict =max-j=0= zero-leak ROI
-     gating (zero phantom =B=2= waves on pure prose), =B=16= locked linear GDN chains with
-     zero-replay commit (keeping branching Tree-WY =<= 8=), MoE Coupon-Collector exponential
-     width ramp (=2 -> 8 -> 16= at =streak >= 2=), multi-segment CPU =R1= forced-span
-     coalescing (collapsing multi-field JSON schemas into 2 GPU waves), turn-entry header
-     guard, incremental delta seeding (=pb-session-seed-delta-tokens!=), 1-CB fused
-     =ExactBitplaneLmHeadPruner.= (=exact-lmhead-pruner-submit-fused!=), and session-open
-     CPU PSO pre-warming (=epistemic-chat-session.ss=).
+     turn-boundary lookback clamping (=turn-emitted <= 2=, blocking cross-turn chat-header
+     false triggers), two-tier empirical consensus (=>= 85%= over =>= 4= occs =strong-cons?=
+     for deterministic subword/code-fence anchors vs =B=2=-capped weak consensus), strict
+     =max-j=0= zero-leak ROI gating, =direct-b1= / low-acceptance =accept-streak= reset,
+     =B=16= locked linear GDN chains (keeping branching Tree-WY =<= 8=), MoE exponential width
+     ramp (=2 -> 8 -> 16= at =streak >= 2=), multi-segment CPU =R1= forced-span coalescing
+     (collapsing multi-field JSON schemas into 2 GPU waves), incremental delta seeding
+     (=pb-session-seed-delta-tokens!=), 1-CB fused =ExactBitplaneLmHeadPruner.=
+     (=exact-lmhead-pruner-submit-fused!=), and session-open =B=1..32= PSO pre-warming
+     (=epistemic-chat-session.ss=).
    - Full =16384=-slot =MgMoeBuckets= pair routing (=moe-buckets-and-small.ss=), =512=-token
      lossless OOPP tail spine (=oopp-wave-planner.ss=), 1-CB wave commit (=gpu-prog-commit-wave-1cb!=),
      prefix-aware GPU-native Closed-Set =R1= Shortlist + =$EOF=-only LR(1) single-object accept

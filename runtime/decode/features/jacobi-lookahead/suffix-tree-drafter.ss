@@ -346,8 +346,9 @@
 ;; Compute exact backward suffix match length `>= 1` at `history[pos] == cur-tok`
 ;; comparing `history[pos - 1 - k]` against `tail-vec[tail-len - 1 - k]`.
 (def (%match-backward-len (hist : :s32vector) (pos : :fixnum)
-                          (tail-vec : :s32vector) (tail-len : :fixnum)) => :fixnum
-  (let ((lim (fxmin +suffix-drafter-max-match-back+ (fxmin pos tail-len))))
+                          (tail-vec : :s32vector) (tail-len : :fixnum)
+                          (max-back : :fixnum := +suffix-drafter-max-match-back+)) => :fixnum
+  (let ((lim (fxmin max-back (fxmin pos tail-len))))
     (let lp ((k 0 :- :fixnum)) => :fixnum
       (if (fx>= k lim)
         (fx+ 1 k)
@@ -358,7 +359,7 @@
 
 ;; Append longest-suffix primary spine + competing prefix-trie multi-branch forks
 ;; (supporting arbitrary-depth internal bifurcation `d >= 1` via `follow-or-add-node!`
-;; and empirical `>= 75%` 2-token consensus 1-token anchor promotion) rooted at
+;; and empirical `>= 75%` / `100%` unanimous 2-token consensus promotion) rooted at
 ;; `root-slot` (where `out-toks[root-slot] == cur-tok`).
 ;; Returns `(values new-n added-branches best-match-len)`.
 (def (suffix-drafter-propose-from-root! (drv : suffix-window-drafter)
@@ -373,7 +374,8 @@
                                         (min-match-len : :fixnum := 2)
                                         (allow-consensus-1? : :boolean := #f)
                                         (cold-cap : :fixnum := 0)
-                                        (hot-streak? : :boolean := #f))
+                                        (hot-streak? : :boolean := #f)
+                                        (turn-emitted : :fixnum := 999))
   (using (d drv :- suffix-window-drafter)
     (set! d.queries (fx+ d.queries 1))
     (if (or (fx>= cur-n lim) (fx< cur-tok 0) (fx< root-slot 0) (fx>= root-slot cur-n) (fx<= d.len 1))
@@ -398,6 +400,11 @@
                  (tot-occ 0)
                  (maj-t1  -1)
                  (maj-t2  -1)
+                 ;; Clamp lookback to in-turn tokens so turn-start words never match
+                 ;; boilerplate chat role headers from earlier turns (`turn-emitted <= 2`).
+                 (max-back (if (fx<= turn-emitted 2)
+                             (fxmax 0 (fx- turn-emitted 1))
+                             +suffix-drafter-max-match-back+))
                  (maj-bal 0))
             (do ((i 0 (fx+ i 1))) ((fx>= i cnt))
               (let ((pos (s32vector-ref rv (fx+ 1 i))))
@@ -405,7 +412,7 @@
                   (let* ((t1   (s32vector-ref hist (fx+ pos 1)))
                          (t2   (if (fx< (fx+ pos 2) hlen) (s32vector-ref hist (fx+ pos 2)) -1))
                          (t3   (if (fx< (fx+ pos 3) hlen) (s32vector-ref hist (fx+ pos 3)) -1))
-                         (mlen (%match-backward-len hist pos tail-vec tail-len)))
+                         (mlen (%match-backward-len hist pos tail-vec tail-len max-back)))
                     (when (fx>= t2 0)
                       (set! tot-occ (fx+ tot-occ 1))
                       (cond
@@ -463,9 +470,12 @@
                       (s32vector-set! c-t1 b x1) (s32vector-set! c-t2 b x2) (s32vector-set! c-t3 b x3))))))
             (let* ((best-m (if (fx> c-cnt 0) (s32vector-ref c-mlen 0) 0))
                    (min-m  (fxmax 1 min-match-len))
-                   ;; Certified empirical 2-token consensus promotion when `best-m == 1` (`>= 75%` over `>= 2` occs)
-                   (cons-pos
-                     (if (and allow-consensus-1? (fx= best-m 1) (fx>= tot-occ 2) (fx>= maj-t1 0))
+                   ;; Empirical 2-token consensus promotion (`best-m <= 2`):
+                   ;; - `cons-hit?`: `>= 75%` over `>= 2` occs (caps cold probe to B=2)
+                   ;; - `strong-cons?`: `>= 85%` over `>= 4` occs (deterministic
+                   ;;   subword/code-fence anchor -> safe for full wave width even cold!)
+                   (cons-mc-mp
+                     (if (and allow-consensus-1? (fx>= best-m 1) (fx<= best-m 2) (fx>= tot-occ 2) (fx>= maj-t1 0))
                        (let ((mc 0) (mp -1))
                          (do ((i 0 (fx+ i 1))) ((fx>= i cnt))
                            (let ((pos (s32vector-ref rv (fx+ 1 i))))
@@ -474,14 +484,22 @@
                                         (fx= (s32vector-ref hist (fx+ pos 2)) maj-t2))
                                (set! mc (fx+ mc 1))
                                (when (fx> pos mp) (set! mp pos)))))
-                         (if (fx>= (fx* 100 mc) (fx* 75 tot-occ)) mp -1))
-                       -1))
-                   (cons-hit? (fx>= cons-pos 0)))
+                         (cons mc mp))
+                       (cons 0 -1)))
+                   (cons-mc (car cons-mc-mp))
+                   (cons-pos (if (fx>= (fx* 100 cons-mc) (fx* 75 tot-occ)) (cdr cons-mc-mp) -1))
+                   (cons-hit? (and (fx= best-m 1) (fx>= cons-pos 0)))
+                   (strong-cons? (and (fx>= cons-pos 0) (fx>= tot-occ 4)
+                                      (fx>= (fx* 100 cons-mc) (fx* 85 tot-occ)))))
               (if (or (fx= c-cnt 0) (and (fx< best-m min-m) (not cons-hit?)))
                 (values cur-n 0 0)
-                (let* ((eff-lim  (if (or hot-streak? cons-hit? (fx>= best-m 3) (fx<= cold-cap 0))
-                                   lim
-                                   (fxmin lim (fx+ cur-n (fxmax 1 (fx- cold-cap 1))))))
+                (let* ((eff-lim  (cond
+                                   ((or hot-streak? strong-cons? (fx>= best-m 3) (fx<= cold-cap 0))
+                                    lim)
+                                   (cons-hit?
+                                    (fxmin lim (fx+ cur-n 1)))
+                                   (else
+                                    (fxmin lim (fx+ cur-n (fxmax 1 (fx- cold-cap 1)))))))
                        (n        cur-n)
                        (branches 0)
                        ;; Reserve fork budget ONLY when a competing branch ties at the same

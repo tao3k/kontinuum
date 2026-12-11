@@ -22,6 +22,8 @@
         :std/sync/spinlock
         :tao3k/kontinuum/std/algorithms/smooth-roofline
         :tao3k/kontinuum/kernel/tile-pipeline/tile-op-prototypes
+        (only-in :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/zero-shift-hoisted-tiles
+                 +cbn-verify-op-catalog+)
         "./tile-engine-contract.ss")
 
 (export
@@ -157,8 +159,9 @@
 
 (def +unified-tile-descriptors+
   (append
-    ;; Single-Source-of-Truth POO Operator Prototype Catalogs (Paired-K Verify, Mega-Wave, Zero-Shift)
+    ;; Single-Source-of-Truth POO Operator Prototype Catalogs (Paired-K Verify, Coalesced-Narrow, Mega-Wave, Zero-Shift)
     (tile-op-catalog-descriptors +paired-k-verify-op-catalog+)
+    (tile-op-catalog-descriptors +cbn-verify-op-catalog+)
     (tile-op-catalog-descriptors +paired-k-mega-op-catalog+)
     (tile-op-catalog-descriptors +zshift-hoisted-op-catalog+)
 
@@ -367,6 +370,7 @@
                       ((and mma? (fx>= bn 64) (< row-chunk 32.0))
                        (+ 1.0 (* 0.65 (/ (- 32.0 row-chunk) 32.0))))
                       ((eq? fam 'zero-shift-hoisted-gemv) 0.78)
+                      ((eq? fam 'coalesced-narrow-mma) 0.88)
                       (else 1.0)))
          ;; Heavy K-quant (`q5_k`/`q6_k`) `sX-half` SIMD & wide scalar register GEMV
          ;; (`bm * rows_per_warp >= 16`, e.g. `spec_m4` holding 16 live FP32 accs/thread)
@@ -429,8 +433,10 @@
                      simd-tf))
          (flops    (* w-mult 2.0 pad-m pad-n kf))
          (t-comp   (/ (* flops 1e-6) (max 0.05 eff-tf)))
-         ;; Smooth Roofline combines critical bottleneck + non-overlapped residual traffic
-         (t-smooth (+ (max t-mem t-comp) (* ov-res (min t-mem t-comp))))
+         ;; Smooth Roofline combines critical bottleneck + non-overlapped residual traffic;
+         ;; FP32 MMA accumulators double register-to-SRAM epilogue traffic vs FP16 `half`.
+         (fp32-epi-pen (if (and mma? (not fp16?)) 1.03 1.0))
+         (t-smooth (* (+ (max t-mem t-comp) (* ov-res (min t-mem t-comp))) fp32-epi-pen))
          ;; Little's Law SRAM occupancy penalty based on resident warps/core (`tgs-core * warps`)
          ;; rather than raw TG count (so 2x 256t/8-warp TGs = 16 warps/core == 4x 128t/4-warp TGs!).
          (tgs-core   (if (fx> sram 0) (max 1 (fxquotient core-sr sram)) min-tgs))

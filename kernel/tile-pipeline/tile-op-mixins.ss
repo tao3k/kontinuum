@@ -64,6 +64,7 @@
   ScheduleProfileBase.
   NarrowVerify8Pad4Schedule.
   NarrowVerify16Pad4Schedule.
+  NarrowVerify32Pad4Schedule.
   MegaPrefill64Schedule.
   HoistedGemv1Schedule.
   HoistedGemv2Schedule.
@@ -235,44 +236,56 @@
     (lambda (L)
       (let* ((bm   (.@ self bm))
              (m8?  (fx= bm 8))
+             (m32? (fx= bm 32))
              (f16? (eq? (.@ self accum-prec) 'fp16-high-throughput))
              (src  (if f16? 'sA 'sC))
              (xfs  (.@ self transforms))
-             (wr-stmts
-               (tile-ir-stmts L
-                 (decl uint r (shr tid (u 4)))
-                 (decl uint c (shl (bit-and tid (u 15)) (u 2)))
-                 (if (< r bm)
-                   ((decl uint nc (+ n0 c))
-                    (if (<= (+ nc (u 4)) N)
-                      ((if-compile f16?
-                         ((decl float4 v (call float4 (ld-local half4 (+ ,src (+ (* r (u 64)) c))))))
-                         ((decl float4 v (ld-local float4 (+ ,src (+ (* r (u 64)) c))))))
-                       (splice (%emit-vec4-transform-chain L 'v xfs))
-                       (decl (gptr-rw float) yp (+ Y (+ (* (call ulong (+ b0 r)) (call ulong N)) (call ulong nc))))
-                       (if (!= add_y (u 0))
-                         ((set! (deref-cast (gptr-rw float4) yp) (+ (deref-cast (gptr-ro float4) yp) v)))
-                         ((set! (deref-cast (gptr-rw float4) yp) v))))
-                      ((for (decl uint j (u 0)) (< j (u 4)) (++ j)
-                         (if (< (+ nc j) N)
-                           ((decl ulong idx (+ (* (call ulong (+ b0 r)) (call ulong N)) (call ulong (+ nc j))))
-                            (if-compile f16?
-                              ((decl float sv (f16->f32 (ref ,src (+ (+ (* r (u 64)) c) j)))))
-                              ((decl float sv (ref ,src (+ (+ (* r (u 64)) c) j)))))
-                            (splice (emit-epilogue-transform-chain L 'sv xfs))
-                            (set! (ref Y idx) (?: (!= add_y (u 0)) (+ (ref Y idx) sv) sv))))))))))))
+             (wr-pass
+               (lambda (r-expr)
+                 (tile-ir-stmts L
+                   (scope
+                     (decl uint r ,r-expr)
+                     (decl uint c (shl (bit-and tid (u 15)) (u 2)))
+                     (if (< r bm)
+                       ((decl uint nc (+ n0 c))
+                        (if (<= (+ nc (u 4)) N)
+                          ((if-compile f16?
+                             ((decl float4 v (call float4 (ld-local half4 (+ ,src (+ (* r (u 64)) c))))))
+                             ((decl float4 v (ld-local float4 (+ ,src (+ (* r (u 64)) c))))))
+                           (splice (%emit-vec4-transform-chain L 'v xfs))
+                           (decl (gptr-rw float) yp (+ Y (+ (* (call ulong (+ b0 r)) (call ulong N)) (call ulong nc))))
+                           (if (!= add_y (u 0))
+                             ((set! (deref-cast (gptr-rw float4) yp) (+ (deref-cast (gptr-ro float4) yp) v)))
+                             ((set! (deref-cast (gptr-rw float4) yp) v))))
+                          ((for (decl uint j (u 0)) (< j (u 4)) (++ j)
+                             (if (< (+ nc j) N)
+                               ((decl ulong idx (+ (* (call ulong (+ b0 r)) (call ulong N)) (call ulong (+ nc j))))
+                                (if-compile f16?
+                                  ((decl float sv (f16->f32 (ref ,src (+ (+ (* r (u 64)) c) j)))))
+                                  ((decl float sv (ref ,src (+ (+ (* r (u 64)) c) j)))))
+                                (splice (emit-epilogue-transform-chain L 'sv xfs))
+                                (set! (ref Y idx) (?: (!= add_y (u 0)) (+ (ref Y idx) sv) sv))))))))))))))
         (tile-ir-stmts L
           (when-compile (not f16?)
             (decl (lptr-rw float) sC (lcast float sB)))
           (if-compile m8?
             ((mma-store c0 ,src 64 sg_n (u 0)))
-            ((if (< sg_m bm)
-               ((mma-store c0 ,src 64 sg_n sg_m)
-                (mma-store c1 ,src 64 (+ sg_n (u 8)) sg_m)))))
+            ((if-compile m32?
+               ((if (< sg_m bm)
+                  ((mma-store c0 ,src 64 sg_n sg_m)
+                   (mma-store c1 ,src 64 (+ sg_n (u 8)) sg_m)
+                   (mma-store c2 ,src 64 (+ sg_n (u 16)) sg_m)
+                   (mma-store c3 ,src 64 (+ sg_n (u 24)) sg_m))))
+               ((if (< sg_m bm)
+                  ((mma-store c0 ,src 64 sg_n sg_m)
+                   (mma-store c1 ,src 64 (+ sg_n (u 8)) sg_m)))))))
           (barrier)
           (if-compile m8?
-            ((if (< tid (u 128)) ((splice wr-stmts))))
-            ((splice wr-stmts)))))))
+            ((if (< tid (u 128)) ((splice (wr-pass '(shr tid (u 4)))))))
+            ((if-compile m32?
+               ((splice (wr-pass '(shr tid (u 4))))
+                (splice (wr-pass '(+ (shr tid (u 4)) (u 16)))))
+               ((splice (wr-pass '(shr tid (u 4))))))))))))
 
 (.def (SwiGluEpilogue. self [EpilogueBase.])
   epilogue-id:    'swiglu
@@ -289,10 +302,13 @@
     (lambda (L)
       (let* ((bm   (.@ self bm))
              (m8?  (fx= bm 8))
+             (m32? (fx= bm 32))
              (f16? (eq? (.@ self accum-prec) 'fp16-high-throughput))
              (cg   (if f16? 'sA 'sCg))
-             (cu   (if f16? (if m8? '(+ sA (u 256)) '(+ sA (u 512))) 'sCu))
-             (tlim (if m8? 64 128))
+             (cu   (if f16?
+                     (cond (m8? '(+ sA (u 256))) (m32? '(+ sA (u 1024))) (else '(+ sA (u 512))))
+                     'sCu))
+             (tlim (cond (m8? 64) (m32? 256) (else 128)))
              (xfs  (.@ self transforms)))
         (tile-ir-stmts L
           (when-compile (not f16?)
@@ -302,9 +318,15 @@
             ((if (== is_u_sg (u 0))
                ((mma-store c0 ,cg 32 sg_n (u 0)))
                ((mma-store c0 ,cu 32 sg_n (u 0)))))
-            ((if (< sg_m bm)
-               ((mma-store g0 ,cg 32 sg_n sg_m)
-                (mma-store u0 ,cu 32 sg_n sg_m)))))
+            ((if-compile m32?
+               ((if (< sg_m bm)
+                  ((mma-store g0 ,cg 32 sg_n sg_m)
+                   (mma-store g1 ,cg 32 (+ sg_n (u 8)) sg_m)
+                   (mma-store u0 ,cu 32 sg_n sg_m)
+                   (mma-store u1 ,cu 32 (+ sg_n (u 8)) sg_m))))
+               ((if (< sg_m bm)
+                  ((mma-store g0 ,cg 32 sg_n sg_m)
+                   (mma-store u0 ,cu 32 sg_n sg_m)))))))
           (barrier)
           (if (< tid (u ,tlim))
             ((decl uint r (shr tid (u 3)))
@@ -355,18 +377,25 @@
     (lambda (L)
       (let* ((bm     (.@ self bm))
              (m8?    (fx= bm 8))
+             (m32?   (fx= bm 32))
              (f16?   (eq? (.@ self accum-prec) 'fp16-high-throughput))
              (src    (if f16? 'sA 'sC))
-             (passes (if m8? '(0) '(0 8)))
+             (passes (cond (m8? '(0)) (m32? '(0 8 16 24)) (else '(0 8))))
              (xfs    (.@ self transforms)))
         (tile-ir-stmts L
           (when-compile (not f16?)
             (decl (lptr-rw float) sC (lcast float sB)))
           (if-compile m8?
             ((mma-store c0 ,src 64 sg_n (u 0)))
-            ((if (< sg_m bm)
-               ((mma-store c0 ,src 64 sg_n sg_m)
-                (mma-store c1 ,src 64 (+ sg_n (u 8)) sg_m)))))
+            ((if-compile m32?
+               ((if (< sg_m bm)
+                  ((mma-store c0 ,src 64 sg_n sg_m)
+                   (mma-store c1 ,src 64 (+ sg_n (u 8)) sg_m)
+                   (mma-store c2 ,src 64 (+ sg_n (u 16)) sg_m)
+                   (mma-store c3 ,src 64 (+ sg_n (u 24)) sg_m))))
+               ((if (< sg_m bm)
+                  ((mma-store c0 ,src 64 sg_n sg_m)
+                   (mma-store c1 ,src 64 (+ sg_n (u 8)) sg_m)))))))
           (barrier)
           (for-unroll (poff passes)
             (if (< ,(if (fx= poff 0) 'sg `(+ sg (u ,poff))) bm)
@@ -441,7 +470,8 @@
 
 (.def (NarrowVerify8Pad4Schedule.  self [ScheduleProfileBase.]) profile-id: 'narrow-verify-8-pad4  bm: 8        bk: 64  bank-pad: 4 warps: 8 min-batch: 2  max-batch: 8)
 (.def (NarrowVerify16Pad4Schedule. self [ScheduleProfileBase.]) profile-id: 'narrow-verify-16-pad4 bm: 16       bk: 64  bank-pad: 4 warps: 8 min-batch: 9  max-batch: 16)
-(.def (MegaPrefill64Schedule.      self [ScheduleProfileBase.]) profile-id: 'mega-prefill-64       bm: 64       bk: 64  bank-pad: 0 warps: 8 min-batch: 17 max-batch: 4096)
+(.def (NarrowVerify32Pad4Schedule. self [ScheduleProfileBase.]) profile-id: 'narrow-verify-32-pad4 bm: 32       bk: 64  bank-pad: 4 warps: 8 min-batch: 17 max-batch: 32)
+(.def (MegaPrefill64Schedule.      self [ScheduleProfileBase.]) profile-id: 'mega-prefill-64       bm: 64       bk: 64  bank-pad: 0 warps: 8 min-batch: 33 max-batch: 4096)
 (.def (HoistedGemv1Schedule.       self [ScheduleProfileBase.]) profile-id: 'hoisted-gemv-1        bm: 1  bn: 4 bk: 512 bank-pad: 0 warps: 2 min-batch: 1  max-batch: 1)
 (.def (HoistedGemv2Schedule.       self [ScheduleProfileBase.]) profile-id: 'hoisted-gemv-2        bm: 2  bn: 8 bk: 512 bank-pad: 0 warps: 2 min-batch: 2  max-batch: 2)
 (.def (HoistedGemv4Schedule.       self [ScheduleProfileBase.]) profile-id: 'hoisted-gemv-4        bm: 4  bn: 8 bk: 512 bank-pad: 0 warps: 4 min-batch: 3  max-batch: 4)
@@ -453,6 +483,7 @@
   (case id
     ((narrow-verify-8-pad4)  NarrowVerify8Pad4Schedule.)
     ((narrow-verify-16-pad4) NarrowVerify16Pad4Schedule.)
+    ((narrow-verify-32-pad4) NarrowVerify32Pad4Schedule.)
     ((mega-prefill-64)       MegaPrefill64Schedule.)
     ((hoisted-gemv-1)        HoistedGemv1Schedule.)
     ((hoisted-gemv-2)        HoistedGemv2Schedule.)

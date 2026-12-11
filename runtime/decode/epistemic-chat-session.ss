@@ -102,7 +102,7 @@
                       (lambda ()
                         (graph-tape-compile-or-patch-range! tenc 0 nops B 0 #t 0)
                         (void))))
-        '(1 2 4 8 16))
+        '(1 2 4 8 16 32))
       (with-catch (lambda (_e) (void))
                   (lambda ()
                     (graph-tape-compile-or-patch-range! tenc 0 (fx- nops 1) 1 0 #f 0)

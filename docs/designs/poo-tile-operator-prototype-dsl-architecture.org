@@ -93,29 +93,35 @@ Every spec passes four static microsecond gates before admission:
 - =kernel/tile-pipeline/tile-op-dsl.ss=: Hygienic =defrules= kernel forms & single
   table-driven =tile-ir= macro compiler with native =scope= / =for-unroll= / =splice= (=218L=).
 - =kernel/tile-pipeline/tile-op-mixins.ss=: Composable =Record= contracts (composing
-  =TransformChainContract=), precision, quantizer, epilogue (inheriting =TransformChainMixin.=),
-  and pure hardware-agnostic algebraic schedule mixins (=463L=; device/host mapping
-  stays strictly in =profiles/= and =runtime/decode/platforms/=).
-- =kernel/tile-pipeline/tile-op-prototypes.ss=: =TileOpBase.=, =PairedKVerifyMatrixOp.=,
-  =PairedKMegaMatrixOp.=, =ZeroShiftHoistedGemvOp.=, =RecurrentGdnTileOp.=,
-  =AttentionSuperTileOp.=, and canonical Single-Source catalogs (=384L=).
+  =TransformChainContract=), precision, quantizer, epilogue (inheriting =TransformChainMixin.=,
+  supporting =BM in {8, 16, 32}=), and pure hardware-agnostic algebraic schedule mixins
+  including =NarrowVerify32Pad4Schedule.= (=494L=; device/host mapping stays strictly in
+  =profiles/= and =runtime/decode/platforms/=).
+- =kernel/tile-pipeline/tile-op-prototypes.ss=: =TileOpBase.=, =PairedKVerifyMatrixOp.=
+  (=BM in {8, 16, 32}=), =PairedKMegaMatrixOp.=, =ZeroShiftHoistedGemvOp.=,
+  =RecurrentGdnTileOp.=, =AttentionSuperTileOp.=, and canonical Single-Source catalogs (=429L=).
 - =kernel/tile-pipeline/tile-op-spec-frontend.ss=: 4-Gate safe =dsl/tile-op-spec-v1=
   JSON/S-expr synthesis frontend delegating transform validation to =Std.Ops= (=340L=).
 - =kernel/tile-pipeline/graph-ast/paired-k-verify-tiles.ss=: 27-line POO catalog facade.
 - =kernel/tile-pipeline/graph-ast/bitplane-self-draft-tiles.ss=: Native POO + =tile-op-dsl.ss=
   =Q2_LM64= self-draft packer & GEMV/GLU catalog (=215L=, 3 ops).
 - =kernel/tile-pipeline/graph-ast/zero-shift-hoisted-tiles.ss=: Native POO + =tile-op-dsl.ss=
-  Zero-Shift FP32 GEMV, Narrow-BN MMA, Hoisted =Q4_K= MoE Down & Narrow FP32 catalog (=614L=, 15 ops).
+  Zero-Shift FP32 / magic-bias =M=4= GEMV, =+cbn-verify-op-catalog+= (=coalesced-narrow-mma=
+  1-block/thread magic-bias 0-ULP FP32 MMA), Hoisted =Q4_K= MoE Down & Narrow FP32 catalog
+  (=720L=, 15 ops).
 - =kernel/tile-schedule/tile-dispatch-solver.ss=: Consumes =tile-op-catalog-descriptors=
-  directly from POO operator prototypes with physically calibrated dual-weight GLU accounting.
+  directly from POO operator prototypes (=+paired-k-verify-op-catalog+=, =+cbn-verify-op-catalog+=,
+  =+paired-k-mega-op-catalog+=, =+zshift-hoisted-op-catalog+=) with physical =coalesced-narrow-mma=
+  coalescing (=0.88=) and FP32 MMA epilogue traffic (=1.03=) accounting.
 - =kernel/tile-pipeline/{portable-tile-lowering,graph-ast/paired-k-dequant-helpers}.ss=:
   5-backend portable =.u32-as-f16x2= lowering and IEEE-754 FP16 magic-bias (=0x64006400=)
   zero-convert =Q4_0= dequantization across Metal, CUDA, ROCm, Ascend, and Vulkan.
 - =runtime/decode/features/jacobi-lookahead/{engine,device-driver,suffix-tree-drafter,tree-grammar-driver}.ss=:
-  16K prefix-trie multi-branch drafter with same-depth tie fork budgeting, empirical >=75%
-  2-token consensus anchors, strict =max-j=0= zero-leak ROI gating, =B=16= locked linear GDN
-  chains (`Tree-WY <= 8`), MoE exponential width ramp (`2 -> 8 -> 16`), and multi-segment
-  CPU =R1= forced-span coalescing.
+  16K prefix-trie multi-branch drafter with same-depth tie fork budgeting, turn-boundary
+  lookback clamping (=turn-emitted <= 2=), two-tier empirical consensus (=>= 85%= over =>= 4=
+  occs vs =B=2=-capped weak consensus), strict =max-j=0= zero-leak ROI gating, =direct-b1= /
+  low-acceptance =accept-streak= reset, =B=16= locked linear GDN chains (`Tree-WY <= 8`), MoE
+  exponential width ramp (`2 -> 8 -> 16`), and multi-segment CPU =R1= forced-span coalescing.
 - =runtime/decode/{exact-lmhead-pruner,device-wave-actuator,moe-certified-sparse-driver}.ss=:
   Single-CB fused =ExactBitplaneLmHeadPruner.= (=exact-lmhead-pruner-submit-fused!=) eliminating
   inter-CB sync bubbles on =Q6_K= =B=1= and certified sparse MoE steps.

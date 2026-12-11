@@ -169,7 +169,8 @@
           ,@(%emit-pk-load-sa-contig L 'X 'K 'k0 'b0 'bm)
           ,@(%emit-pk-load-w-row qname L 'W '(+ n0 lr) 'N 'nk64 'kp 'wq `(+ sB (* lr (u ,+pk-stride+))))
           ,(.call L .local-sync)
-          ,@(%emit-pk-mma-linear L 'sA 'sB "c" 'sg_m 'sg_n)
+          (if (< sg_m bm)
+            (,@(%emit-pk-mma-linear L 'sA 'sB "c" 'sg_m 'sg_n)))
           ,(.call L .local-sync))
         ,@(if f16?
             ;; 1-pass coalesced epilogue directly via `sA` (`64x64` halfs = 8,192 B)!
@@ -308,7 +309,8 @@
           ,@(%emit-pk-load-sa-contig L 'X 'K 'k0 'b0 'bm)
           ,@(%emit-pk-load-w-row qname L 'wptr '(+ n0 lr) 'N 'nk64 'kp 'wq `(+ wdst (* lr (u ,+pk-stride+))))
           ,(.call L .local-sync)
-          ,@(%emit-pk-mma-glu L 'sA 'sBg 'sBu "g" "u" 'sg_m 'sg_n)
+          (if (< sg_m bm)
+            (,@(%emit-pk-mma-glu L 'sA 'sBg 'sBu "g" "u" 'sg_m 'sg_n)))
           ,(.call L .local-sync))
         ,@(if f16?
             ;; 1-pass fused SwiGLU/GeGLU + K64 block-energy emission for block-sparse FFN_DOWN!

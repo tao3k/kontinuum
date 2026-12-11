@@ -633,7 +633,8 @@
                             (values 1 0 0)
                             (suffix-drafter-propose-from-root!
                               s.suffix-drv ring tlen cur-tok 0
-                              s.v-toks-buf s.v-pars-buf 1 wave-cap 2 #t cold-cap hot?))))
+                              s.v-toks-buf s.v-pars-buf 1 wave-cap 2 #t cold-cap hot?
+                              s.turn-tokens-emitted))))
               (let-values (((v-n br-cnt g-nodes)
                             (cond
                               ((fx> sx-n 1)
@@ -641,7 +642,8 @@
                                  (let-values (((n8 b8 _m8)
                                                (suffix-drafter-propose-from-root!
                                                  s.suffix-drv ring tlen cur-tok 0
-                                                 s.v-toks-buf s.v-pars-buf 1 (fxmin 8 wave-cap) 2 #t cold-cap hot?)))
+                                                 s.v-toks-buf s.v-pars-buf 1 (fxmin 8 wave-cap) 2 #t cold-cap hot?
+                                                 s.turn-tokens-emitted)))
                                    (values n8 b8 0))
                                  (values sx-n sx-br 0)))
                               (turn-0? (values 1 0 0))
@@ -679,6 +681,7 @@
                            (s32vector-set! out-accepted 0 nt)
                            (%pb-record-emitted! s cur-tok out-accepted 1)
                            (jacobi-metal-observe-external-tokens! d cur-tok out-accepted 1 w-us)
+                           (set! s.accept-streak 0)
                            (set! s.moe-sparse-b1-steps (fx+ s.moe-sparse-b1-steps 1))
                            (set! s.total-waves (fx+ s.total-waves 1))
                            (set! s.total-tokens (fx+ s.total-tokens 1))
@@ -692,6 +695,7 @@
                            (s32vector-set! out-accepted 0 nt)
                            (%pb-record-emitted! s cur-tok out-accepted 1)
                            (jacobi-metal-observe-external-tokens! d cur-tok out-accepted 1 w-us)
+                           (set! s.accept-streak 0)
                            (set! s.cegar-b1-steps (fx+ s.cegar-b1-steps 1))
                            (set! s.total-waves (fx+ s.total-waves 1))
                            (set! s.total-tokens (fx+ s.total-tokens 1))
@@ -711,6 +715,7 @@
                            (s32vector-set! out-accepted 0 nt)
                            (%pb-record-emitted! s cur-tok out-accepted 1)
                            (jacobi-metal-observe-external-tokens! d cur-tok out-accepted 1 w-us)
+                           (set! s.accept-streak 0)
                            (set! s.total-waves (fx+ s.total-waves 1))
                            (set! s.total-tokens (fx+ s.total-tokens 1))
                            (values 1 0 'direct-b1)))))
@@ -745,8 +750,7 @@
                              (set! s.tree-branch-wins (fx+ s.tree-branch-wins 1)))
                            (if (or (fx>= n-acc 3) (and (fx= v-n 2) (fx= n-acc 2)))
                              (set! s.accept-streak (fx+ s.accept-streak 1))
-                             (when (fx<= n-acc 1)
-                               (set! s.accept-streak 0)))
+                             (set! s.accept-streak 0))
                            (set! s.total-waves (fx+ s.total-waves 1))
                            (set! s.total-tokens (fx+ s.total-tokens n-acc))
                            (values n-acc 0 (if (fx> br-cnt 0) 'tree-branch 'linear-wave))))))))))))))))))

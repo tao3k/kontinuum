@@ -34,6 +34,7 @@
   Q4KHoistedMoeDownOp.
   NarrowF32GemvOp.
   +zero-shift-hoisted-ast-catalog+
+  +cbn-verify-op-catalog+
   emit-zero-shift-hoisted-tiles-ast)
 
 (def +cbn-s64+  68)
@@ -94,34 +95,40 @@
                                         (bit-and ,q3 (u 3840)) (bit-and ,q3 (u 61440))) y3)))
                 xs))))))
 
-;; Hoist & dequantize `Q4_0` rows `0..NR-1` ONCE into `4 x half4` (`M=4` shares unpack across 4 tokens!).
+;; Hoist & dequantize `Q4_0` rows `0..NR-1` ONCE into `4 x half4` via IEEE-754 FP16
+;; magic-bias `0x64006400` (`u32-as-f16x2`, ZERO scalar `ushort->half` casts!).
 (def (%emit-hoist-deq-q4-f16 L pfx row-ptrs nr)
-  (tile-ir-stmts L
-    (for-unroll (r (%iota nr))
-      (decl (gptr-ro uchar) ,(%sym "bp_" pfx r) (+ ,(vector-ref row-ptrs r) bo))
-      (decl half ,(%sym "hd_" pfx r) (ld-f16-raw ,(%sym "bp_" pfx r)))
-      (decl half ,(%sym "md_" pfx r) (* (f16-lit -8.0) ,(%sym "hd_" pfx r)))
-      (decl (gptr-ro ushort) ,(%sym "qp_" pfx r) (cast-ro ushort (+ (+ ,(%sym "bp_" pfx r) (u 2)) off)))
-      (decl ushort ,(%sym "q0_" pfx r) (ref ,(%sym "qp_" pfx r) (int 0)))
-      (decl ushort ,(%sym "q1_" pfx r) (ref ,(%sym "qp_" pfx r) (int 1)))
-      (decl ushort ,(%sym "q2_" pfx r) (ref ,(%sym "qp_" pfx r) (int 2)))
-      (decl ushort ,(%sym "q3_" pfx r) (ref ,(%sym "qp_" pfx r) (int 3)))
-      (decl half4 ,(%sym "w0_" pfx r)
-        (+ (* (call half4 (call half (bit-and ,(%sym "q0_" pfx r) (u 15))) (call half (bit-and (shr ,(%sym "q0_" pfx r) (u 8)) (u 15)))
-                          (call half (bit-and ,(%sym "q1_" pfx r) (u 15))) (call half (bit-and (shr ,(%sym "q1_" pfx r) (u 8)) (u 15))))
-              ,(%sym "hd_" pfx r)) ,(%sym "md_" pfx r)))
-      (decl half4 ,(%sym "w1_" pfx r)
-        (+ (* (call half4 (call half (bit-and ,(%sym "q2_" pfx r) (u 15))) (call half (bit-and (shr ,(%sym "q2_" pfx r) (u 8)) (u 15)))
-                          (call half (bit-and ,(%sym "q3_" pfx r) (u 15))) (call half (bit-and (shr ,(%sym "q3_" pfx r) (u 8)) (u 15))))
-              ,(%sym "hd_" pfx r)) ,(%sym "md_" pfx r)))
-      (decl half4 ,(%sym "w2_" pfx r)
-        (+ (* (call half4 (call half (bit-and (shr ,(%sym "q0_" pfx r) (u 4)) (u 15))) (call half (shr ,(%sym "q0_" pfx r) (u 12)))
-                          (call half (bit-and (shr ,(%sym "q1_" pfx r) (u 4)) (u 15))) (call half (shr ,(%sym "q1_" pfx r) (u 12))))
-              ,(%sym "hd_" pfx r)) ,(%sym "md_" pfx r)))
-      (decl half4 ,(%sym "w3_" pfx r)
-        (+ (* (call half4 (call half (bit-and (shr ,(%sym "q2_" pfx r) (u 4)) (u 15))) (call half (shr ,(%sym "q2_" pfx r) (u 12)))
-                          (call half (bit-and (shr ,(%sym "q3_" pfx r) (u 4)) (u 15))) (call half (shr ,(%sym "q3_" pfx r) (u 12))))
-              ,(%sym "hd_" pfx r)) ,(%sym "md_" pfx r))))))
+  (let* ((h10 (%sym "h1032_" pfx))
+         (h06 (%sym "h0625_" pfx))
+         (h72 (%sym "h72_" pfx))
+         (lo2 (lambda (u hd)
+                `(* (- ,(.call L .u32-as-f16x2
+                          `(bit-or (bit-or (bit-and ,u (u 15))
+                                           (shl (bit-and ,u (u 3840)) (u 8)))
+                                   (u 1677747200)))
+                       ,h10) ,hd)))
+         (hi2 (lambda (u hd)
+                `(* (- (* ,(.call L .u32-as-f16x2
+                             `(bit-or (bit-or (bit-and ,u (u 240))
+                                              (shl (bit-and ,u (u 61440)) (u 8)))
+                                      (u 1677747200)))
+                          ,h06) ,h72) ,hd))))
+    (tile-ir-stmts L
+      (decl half2 ,h10 (call half2 (f16-lit 1032.0)))
+      (decl half2 ,h06 (call half2 (f16-lit 0.0625)))
+      (decl half2 ,h72 (call half2 (f16-lit 72.0)))
+      (for-unroll (r (%iota nr))
+        (decl (gptr-ro uchar) ,(%sym "bp_" pfx r) (+ ,(vector-ref row-ptrs r) bo))
+        (decl half2 ,(%sym "hd_" pfx r) (call half2 (ld-f16-raw ,(%sym "bp_" pfx r))))
+        (decl (gptr-ro ushort) ,(%sym "qp_" pfx r) (cast-ro ushort (+ (+ ,(%sym "bp_" pfx r) (u 2)) off)))
+        (decl uint ,(%sym "q0_" pfx r) (call uint (ref ,(%sym "qp_" pfx r) (int 0))))
+        (decl uint ,(%sym "q1_" pfx r) (call uint (ref ,(%sym "qp_" pfx r) (int 1))))
+        (decl uint ,(%sym "q2_" pfx r) (call uint (ref ,(%sym "qp_" pfx r) (int 2))))
+        (decl uint ,(%sym "q3_" pfx r) (call uint (ref ,(%sym "qp_" pfx r) (int 3))))
+        (decl half4 ,(%sym "w0_" pfx r) (call half4 ,(lo2 (%sym "q0_" pfx r) (%sym "hd_" pfx r)) ,(lo2 (%sym "q1_" pfx r) (%sym "hd_" pfx r))))
+        (decl half4 ,(%sym "w1_" pfx r) (call half4 ,(lo2 (%sym "q2_" pfx r) (%sym "hd_" pfx r)) ,(lo2 (%sym "q3_" pfx r) (%sym "hd_" pfx r))))
+        (decl half4 ,(%sym "w2_" pfx r) (call half4 ,(hi2 (%sym "q0_" pfx r) (%sym "hd_" pfx r)) ,(hi2 (%sym "q1_" pfx r) (%sym "hd_" pfx r))))
+        (decl half4 ,(%sym "w3_" pfx r) (call half4 ,(hi2 (%sym "q2_" pfx r) (%sym "hd_" pfx r)) ,(hi2 (%sym "q3_" pfx r) (%sym "hd_" pfx r))))))))
 
 (def (%emit-load-x-f16 L xp)
   (tile-ir-stmts L
@@ -132,9 +139,10 @@
 
 (def (%emit-dot-deq-q4-f16 L pfx r acc-sym)
   (tile-ir-stmts L
-    (+= ,acc-sym
-        (f16->f32 (+ (+ (dot ,(%sym "w0_" pfx r) x0) (dot ,(%sym "w1_" pfx r) x1))
-                     (+ (dot ,(%sym "w2_" pfx r) x2) (dot ,(%sym "w3_" pfx r) x3)))))))
+    (scope
+      (decl half4 s (+ (+ (* ,(%sym "w0_" pfx r) x0) (* ,(%sym "w1_" pfx r) x1))
+                       (+ (* ,(%sym "w2_" pfx r) x2) (* ,(%sym "w3_" pfx r) x3))))
+      (+= ,acc-sym (f16->f32 (+ (+ (field s x) (field s y)) (+ (field s z) (field s w))))))))
 
 ;; Complete K-loop for `M` batch slots x `NR` hoisted rows (`half-dot?` chooses FP16-hoist vs 0-ULP FP32).
 (def (%emit-zshift-kloop L nr M xp-vec rp-vec acc-pfx half-dot?)
@@ -153,23 +161,34 @@
             (splice ((if half-dot? %emit-dot-deq-q4-f16 %emit-dot-q4-f32)
                      L acc-pfx r (%sym acc-pfx r "_" m)))))))))
 
-;; Dequantize 1 full `Q4_0` block (32 elems) into `dst[0..31]` (`half4` vectorized).
+;; Dequantize 1 full `Q4_0` block (32 elems) into `dst[0..31]` via IEEE-754 FP16
+;; magic-bias `0x64006400` (`u32-as-f16x2`, ZERO scalar `ushort->half` casts!).
 (def (%emit-deq-q4-full-blk L bp-expr dst-expr)
-  (tile-ir-stmts L
-    (decl (gptr-ro uchar) bp ,bp-expr)
-    (decl half d (ld-f16-raw bp))
-    (decl half m (* (f16-lit -8.0) d))
-    (decl (gptr-ro ushort) qp (cast-ro ushort (+ bp (u 2))))
-    (for-unroll (j '(0 1 2 3))
-      (scope
-        (decl ushort q0 (ref qp (int ,(* j 2))))
-        (decl ushort q1 (ref qp (int ,(+ (* j 2) 1))))
-        (st-local half4 (+ ,dst-expr (u ,(* j 4)))
-          (+ (* (call half4 (call half (bit-and q0 (u 15))) (call half (bit-and (shr q0 (u 8)) (u 15)))
-                            (call half (bit-and q1 (u 15))) (call half (bit-and (shr q1 (u 8)) (u 15)))) d) m))
-        (st-local half4 (+ ,dst-expr (u ,(+ (* j 4) 16)))
-          (+ (* (call half4 (call half (bit-and (shr q0 (u 4)) (u 15))) (call half (shr q0 (u 12)))
-                            (call half (bit-and (shr q1 (u 4)) (u 15))) (call half (shr q1 (u 12)))) d) m))))))
+  (let ((lo2 (lambda (u)
+               `(* (- ,(.call L .u32-as-f16x2
+                         `(bit-or (bit-or (bit-and ,u (u 15))
+                                          (shl (bit-and ,u (u 3840)) (u 8)))
+                                  (u 1677747200)))
+                      h1032) hd)))
+        (hi2 (lambda (u)
+               `(* (- (* ,(.call L .u32-as-f16x2
+                            `(bit-or (bit-or (bit-and ,u (u 240))
+                                             (shl (bit-and ,u (u 61440)) (u 8)))
+                                     (u 1677747200)))
+                         h0625) h72) hd))))
+    (tile-ir-stmts L
+      (decl (gptr-ro uchar) bp ,bp-expr)
+      (decl half2 hd (call half2 (ld-f16-raw bp)))
+      (decl half2 h1032 (call half2 (f16-lit 1032.0)))
+      (decl half2 h0625 (call half2 (f16-lit 0.0625)))
+      (decl half2 h72   (call half2 (f16-lit 72.0)))
+      (decl (gptr-ro ushort) qp (cast-ro ushort (+ bp (u 2))))
+      (for-unroll (j '(0 1 2 3))
+        (scope
+          (decl uint q0 (call uint (ref qp (int ,(* j 2)))))
+          (decl uint q1 (call uint (ref qp (int ,(+ (* j 2) 1)))))
+          (st-local half4 (+ ,dst-expr (u ,(* j 4)))         (call half4 ,(lo2 'q0) ,(lo2 'q1)))
+          (st-local half4 (+ ,dst-expr (u ,(+ (* j 4) 16)))  (call half4 ,(hi2 'q0) ,(hi2 'q1))))))))
 
 ;; Hoisted-scale `Q4_K` 64-weight row dot (32-bit aligned `uint4` scale header).
 (def (%emit-q4k-row-dot-hoisted L hd-sym q-sym acc-sym)
@@ -377,17 +396,23 @@
             (splice (%emit-lmhead-m-reduce L m rs warps)))))))
 
 (.def (Q4NarrowBnLinearOp. self [TileOpBase.])
-  op-family: 'coalesced-narrow-bn-mma op-kind: 'linear dtype-sym: 'q4_0 qname: "q4_0"
-  bm: 8 bn: 32 bk: 128 bank-pad: 4 warps: 4
-  pso-name: (string-append "mg_qmm_cbn_m" (number->string (.@ self bm)) "_q4_0")
+  op-family: 'coalesced-narrow-bn-mma feature-name: 'coalesced-narrow-bn-mma
+  tile-family: 'coalesced-narrow-mma op-kind: 'linear staged-weights: 1 dtype-sym: 'q4_0 qname: "q4_0"
+  accum-prec: 'fp32-zero-ulp
+  bm: 8 bn: 32 bk: 128 bank-pad: 4 warps: 4 min-batch: 5 max-batch: 8
+  operand-a-reuse: 2
+  pso-name: (string-append "mg_qmm_cbn_m" (number->string (.@ self bm))
+                           (if (eq? (.@ self accum-prec) 'fp16-high-throughput) "_f16" "")
+                           "_q4_0")
   .emit-ast:
     (lambda (L)
       (let* ((BM   (.@ self bm))
              (m16? (fx= BM 16))
+             (f16? (eq? (.@ self accum-prec) 'fp16-high-throughput))
              (sk   (if m16? +cbn-s64+ +cbn-s128+))
              (bk   (if m16? 64 128))
              (ntg  (if m16? 256 128))
-             (nm   (if m16? 'mg_qmm_cbn_m16_q4_0 'mg_qmm_cbn_m8_q4_0)))
+             (nm   (string->symbol (.@ self pso-name))))
         (tile-kernel-2d-tid L nm
           ((ro uchar W 0) (ro float X 1) (rw float Y 2)
            (const uint N 3) (const uint K 4) (const uint B 5) (const uint add_y 6))
@@ -398,7 +423,7 @@
           (decl uint nb (shr K (int 5)))
           (local-array half sA (* BM sk))
           (local-array half sB (* 32 sk))
-          (mma-acc c0)
+          (mma-acc-typed f16? c0)
           (decl uint sg_m ,(if m16? '(* (shr sg (int 2)) (u 8)) '(u 0)))
           (decl uint sg_n ,(if m16? '(* (bit-and sg (u 3)) (u 8)) '(* sg (u 8))))
           (decl uint a_r (shr tid (int 4)))
@@ -444,33 +469,50 @@
                  ((for (decl uint j (u 0)) (< j (u 8)) (++ j)
                     (st-local half4 (+ sb_dst (* j (u 4))) (call half4 (f16-lit 0.0))))))))
             (barrier)
+            (pragma-unroll)
             (for (decl uint kk (u 0)) (< kk (u ,bk)) (+= kk (u 8))
               (mma-frag ma) (mma-frag mb)
               (mma-load ma sA sk kk sg_m #f)
               (mma-load mb sB sk kk sg_n #t)
               (mma-mulacc c0 ma mb))
             (barrier))
-          (decl (lptr-rw float) sC (lcast float sB))
-          (mma-store c0 sC 32 sg_n sg_m)
-          (barrier)
-          (for (decl uint i tid) (< i (* bm (u 32))) (+= i (u ,ntg))
-            (decl uint r (shr i (int 5)))
-            (decl uint c (bit-and i (u 31)))
-            (if (< (+ n0 c) N)
-              ((decl ulong idx (+ (* (call ulong (+ b0 r)) (call ulong N)) (call ulong (+ n0 c))))
-               (decl float v (ref sC i))
-               (set! (ref Y idx) (?: (!= add_y (u 0)) (+ (ref Y idx) v) v)))))))))
+          (if-compile f16?
+            ((mma-store c0 sB 32 sg_n sg_m)
+             (barrier)
+             (for (decl uint i tid) (< i (* bm (u 32))) (+= i (u ,ntg))
+               (decl uint r (shr i (int 5)))
+               (decl uint c (bit-and i (u 31)))
+               (if (< (+ n0 c) N)
+                 ((decl ulong idx (+ (* (call ulong (+ b0 r)) (call ulong N)) (call ulong (+ n0 c))))
+                  (decl float v (f16->f32 (ref sB i)))
+                  (set! (ref Y idx) (?: (!= add_y (u 0)) (+ (ref Y idx) v) v))))))
+            ((decl (lptr-rw float) sC (lcast float sB))
+             (mma-store c0 sC 32 sg_n sg_m)
+             (barrier)
+             (for (decl uint i tid) (< i (* bm (u 32))) (+= i (u ,ntg))
+               (decl uint r (shr i (int 5)))
+               (decl uint c (bit-and i (u 31)))
+               (if (< (+ n0 c) N)
+                 ((decl ulong idx (+ (* (call ulong (+ b0 r)) (call ulong N)) (call ulong (+ n0 c))))
+                  (decl float v (ref sC i))
+                  (set! (ref Y idx) (?: (!= add_y (u 0)) (+ (ref Y idx) v) v)))))))))))
 
 (.def (Q4NarrowBnGluOp. self [TileOpBase.])
-  op-family: 'coalesced-narrow-bn-mma op-kind: 'gated-linear-unit staged-weights: 2 dtype-sym: 'q4_0 qname: "q4_0"
-  bm: 8 bn: 32 bk: 64 bank-pad: 4 warps: 4
-  pso-name: (string-append "mg_glu_cbn_m" (number->string (.@ self bm)) "_q4_0")
+  op-family: 'coalesced-narrow-bn-mma feature-name: 'coalesced-narrow-bn-mma
+  tile-family: 'coalesced-narrow-mma op-kind: 'gated-linear-unit staged-weights: 2 dtype-sym: 'q4_0 qname: "q4_0"
+  accum-prec: 'fp32-zero-ulp
+  bm: 8 bn: 32 bk: 64 bank-pad: 4 warps: 4 min-batch: 5 max-batch: 8
+  operand-a-reuse: 2
+  pso-name: (string-append "mg_glu_cbn_m" (number->string (.@ self bm))
+                           (if (eq? (.@ self accum-prec) 'fp16-high-throughput) "_f16" "")
+                           "_q4_0")
   .emit-ast:
     (lambda (L)
       (let* ((BM   (.@ self bm))
              (m16? (fx= BM 16))
+             (f16? (eq? (.@ self accum-prec) 'fp16-high-throughput))
              (ntg  (if m16? 256 128))
-             (nm   (if m16? 'mg_glu_cbn_m16_q4_0 'mg_glu_cbn_m8_q4_0)))
+             (nm   (string->symbol (.@ self pso-name))))
         (tile-kernel-2d-tid L nm
           ((ro uchar Wg 0) (ro uchar Wu 1) (ro float X 2) (rw float Y 3)
            (const uint N 4) (const uint K 5) (const uint B 6) (const uint act_kind 7))
@@ -482,7 +524,7 @@
           (local-array half sA  (* BM +cbn-s64+))
           (local-array half sBg (* 32 +cbn-s64+))
           (local-array half sBu (* 32 +cbn-s64+))
-          (mma-acc cg) (mma-acc cu)
+          (mma-acc-typed f16? cg) (mma-acc-typed f16? cu)
           (decl uint sg_m ,(if m16? '(* (shr sg (int 2)) (u 8)) '(u 0)))
           (decl uint sg_n ,(if m16? '(* (bit-and sg (u 3)) (u 8)) '(* sg (u 8))))
           (decl uint a_r (shr tid (int 4)))
@@ -535,6 +577,7 @@
                  ((for (decl uint j (u 0)) (< j (u 8)) (++ j)
                     (st-local half4 (+ sb_dst (* j (u 4))) (call half4 (f16-lit 0.0))))))))
             (barrier)
+            (pragma-unroll)
             (for (decl uint kk (u 0)) (< kk (u 64)) (+= kk (u 8))
               (mma-frag ma) (mma-frag mg) (mma-frag mu)
               (mma-load ma sA  +cbn-s64+ kk sg_m #f)
@@ -543,17 +586,27 @@
               (mma-mulacc cg ma mg)
               (mma-mulacc cu ma mu))
             (barrier))
-          (decl (lptr-rw float) sCg (lcast float sBg))
-          (decl (lptr-rw float) sCu (lcast float sBu))
-          (mma-store cg sCg 32 sg_n sg_m)
-          (mma-store cu sCu 32 sg_n sg_m)
-          (barrier)
-          (for (decl uint i tid) (< i (* bm (u 32))) (+= i (u ,ntg))
-            (decl uint r (shr i (int 5)))
-            (decl uint c (bit-and i (u 31)))
-            (if (< (+ n0 c) N)
-              ((set! (ref Y (+ (* (call ulong (+ b0 r)) (call ulong N)) (call ulong (+ n0 c))))
-                     (* (call mg_act (ref sCg i) act_kind) (ref sCu i))))))))))
+          (if-compile f16?
+            ((mma-store cg sBg 32 sg_n sg_m)
+             (mma-store cu sBu 32 sg_n sg_m)
+             (barrier)
+             (for (decl uint i tid) (< i (* bm (u 32))) (+= i (u ,ntg))
+               (decl uint r (shr i (int 5)))
+               (decl uint c (bit-and i (u 31)))
+               (if (< (+ n0 c) N)
+                 ((set! (ref Y (+ (* (call ulong (+ b0 r)) (call ulong N)) (call ulong (+ n0 c))))
+                        (* (call mg_act (f16->f32 (ref sBg i)) act_kind) (f16->f32 (ref sBu i))))))))
+            ((decl (lptr-rw float) sCg (lcast float sBg))
+             (decl (lptr-rw float) sCu (lcast float sBu))
+             (mma-store cg sCg 32 sg_n sg_m)
+             (mma-store cu sCu 32 sg_n sg_m)
+             (barrier)
+             (for (decl uint i tid) (< i (* bm (u 32))) (+= i (u ,ntg))
+               (decl uint r (shr i (int 5)))
+               (decl uint c (bit-and i (u 31)))
+               (if (< (+ n0 c) N)
+                 ((set! (ref Y (+ (* (call ulong (+ b0 r)) (call ulong N)) (call ulong (+ n0 c))))
+                        (* (call mg_act (ref sCg i) act_kind) (ref sCu i))))))))))))
 
 (.def (Q4KHoistedMoeDownOp. self [ZeroShiftHoistedGemvOp.])
   op-kind: 'moe-down dtype-sym: 'q4_k qname: "q4_k" bm: 1 bn: 4 warps: 2
@@ -641,23 +694,28 @@
 ;;; 3. Canonical Single-Source-of-Truth POO Catalog (15 Proven Kernels)
 ;;; =========================================================================
 
-(def +zero-shift-hoisted-ast-catalog+
+(def +cbn-verify-op-catalog+
   (list
-    (.cc Q4ZeroShiftLinearOp. bm: 1 nr: 2 warps: 2 half-dot?: #f)
-    (.cc Q4ZeroShiftLinearOp. bm: 2 nr: 4 warps: 2 half-dot?: #f)
-    (.cc Q4ZeroShiftLinearOp. bm: 4 nr: 2 warps: 4 half-dot?: #t)
-    (.cc Q4ZeroShiftGluOp.    bm: 1 nr: 2 warps: 2 half-dot?: #f)
-    (.cc Q4ZeroShiftGluOp.    bm: 2 nr: 2 warps: 2 half-dot?: #f)
-    (.cc Q4ZeroShiftGluOp.    bm: 4 nr: 1 warps: 4 half-dot?: #t)
-    (.cc Q4ZeroShiftLmHeadOp. bm: 1 nr: 4 warps: 2 half-dot?: #f)
-    (.cc Q4ZeroShiftLmHeadOp. bm: 2 nr: 4 warps: 2 half-dot?: #f)
-    (.cc Q4ZeroShiftLmHeadOp. bm: 4 nr: 2 warps: 4 half-dot?: #t)
-    (.cc Q4NarrowBnLinearOp.  bm: 8  bk: 128 warps: 4)
-    (.cc Q4NarrowBnLinearOp.  bm: 16 bk: 64  warps: 8)
-    (.cc Q4NarrowBnGluOp.     bm: 8  bk: 64  warps: 4)
-    (.cc Q4NarrowBnGluOp.     bm: 16 bk: 64  warps: 8)
-    Q4KHoistedMoeDownOp.
-    NarrowF32GemvOp.))
+    (.cc Q4NarrowBnLinearOp. bm: 8 bk: 128 warps: 4 accum-prec: 'fp32-zero-ulp min-batch: 5 max-batch: 8)
+    (.cc Q4NarrowBnGluOp.    bm: 8 bk: 64  warps: 4 accum-prec: 'fp32-zero-ulp min-batch: 5 max-batch: 8)))
+
+(def +zero-shift-hoisted-ast-catalog+
+  (append
+    (list
+      (.cc Q4ZeroShiftLinearOp. bm: 1 nr: 2 warps: 2 half-dot?: #f)
+      (.cc Q4ZeroShiftLinearOp. bm: 2 nr: 4 warps: 2 half-dot?: #f)
+      (.cc Q4ZeroShiftLinearOp. bm: 4 nr: 2 warps: 4 half-dot?: #t)
+      (.cc Q4ZeroShiftGluOp.    bm: 1 nr: 2 warps: 2 half-dot?: #f)
+      (.cc Q4ZeroShiftGluOp.    bm: 2 nr: 2 warps: 2 half-dot?: #f)
+      (.cc Q4ZeroShiftGluOp.    bm: 4 nr: 1 warps: 4 half-dot?: #t)
+      (.cc Q4ZeroShiftLmHeadOp. bm: 1 nr: 4 warps: 2 half-dot?: #f)
+      (.cc Q4ZeroShiftLmHeadOp. bm: 2 nr: 4 warps: 2 half-dot?: #f)
+      (.cc Q4ZeroShiftLmHeadOp. bm: 4 nr: 2 warps: 4 half-dot?: #t)
+      (.cc Q4NarrowBnLinearOp.  bm: 16 bk: 64 warps: 8 accum-prec: 'fp32-zero-ulp min-batch: 9 max-batch: 16)
+      (.cc Q4NarrowBnGluOp.     bm: 16 bk: 64 warps: 8 accum-prec: 'fp32-zero-ulp min-batch: 9 max-batch: 16)
+      Q4KHoistedMoeDownOp.
+      NarrowF32GemvOp.)
+    +cbn-verify-op-catalog+))
 
 (def (emit-zero-shift-hoisted-tiles-ast (lowering MetalTileLowering.))
   (emit-tile-op-catalog-ast +zero-shift-hoisted-ast-catalog+ lowering))

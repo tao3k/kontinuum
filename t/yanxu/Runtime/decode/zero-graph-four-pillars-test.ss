@@ -78,7 +78,7 @@
         (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'linear 'q4_0 4 4096 2560 #t #t))
                => "mg_qmm_zshift_q4_0_m4")
         (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'linear 'q4_0 8 4096 2560 #t #t))
-               => "mg_qmm_pk_v8_f32_q4_0")
+               => "mg_qmm_cbn_m8_q4_0")
         (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'linear 'q4_0 16 8192 2560 #t #t))
                => "mg_qmm_pk_v16_f32_q4_0")
         (check (tile-dispatch-plan-pso-name (solve-tile-dispatch-plan p 'linear 'q8_0 1 64 2048 #t #t))
