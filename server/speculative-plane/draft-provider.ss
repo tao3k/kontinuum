@@ -29,7 +29,7 @@
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
-        :tao3k/kontinuum/server/speculative-plane/spec-tree-actors)
+        :tao3k/kontinuum/runtime/residency/features/spec-tree-actors/actors)
 
 (export (struct-out draft-provider)
         default-spec-draft-coordinator

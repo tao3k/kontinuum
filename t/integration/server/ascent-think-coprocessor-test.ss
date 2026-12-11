@@ -19,7 +19,7 @@
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/reasoning/temporal-causality/objects
         :tao3k/kontinuum/server/speculative-plane/draft-provider
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/moe-strata-cache
+        :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools)
 
 (export ascent-think-coprocessor-test)

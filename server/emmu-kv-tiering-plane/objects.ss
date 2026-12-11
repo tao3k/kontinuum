@@ -31,5 +31,5 @@
     "memory-governor-policy"
     "memory-governor"
     "checkpoint-protocol"
-    "moe-strata-cache"
+    :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache
     "prompt-prefix-cache"))

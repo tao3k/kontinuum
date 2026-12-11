@@ -22,6 +22,10 @@
         residency-guard: [Object optional: #t]
         pareto-kdt-governor: [Object optional: #t]
         pressure-policy: [Object optional: #t]
-        oopp-effect-handlers: [Object optional: #t])
+        oopp-effect-handlers: [Object optional: #t]
+        moe-strata-cache: [Object optional: #t]
+        spec-tree-actors: [Object optional: #t]
+        think-continuation-trap: [Object optional: #t]
+        oopp-wave-bridge: [Object optional: #t])
        identity: 'residency/scope
        sealed: #t))

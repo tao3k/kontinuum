@@ -34,7 +34,7 @@
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-scope
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-slice-worker
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-disk-store
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/moe-strata-cache
+        :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
         :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/repair

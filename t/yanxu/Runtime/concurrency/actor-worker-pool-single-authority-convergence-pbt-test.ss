@@ -20,7 +20,7 @@
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/objects
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/interface
         :tao3k/kontinuum/server/compute-plane/worker-pool
-        :tao3k/kontinuum/server/compute-plane/worker-io-lane
+        :tao3k/kontinuum/runtime/concurrency/features/worker-io-lane/lane
         :tao3k/kontinuum/server/compute-plane/worker-continuation-lane
         :tao3k/kontinuum/server/compute-plane/worker-executor)
 

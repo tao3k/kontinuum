@@ -18,7 +18,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/strata-residency/types
         :tao3k/kontinuum/runtime/emmu-kv/features/strata-residency/objects
         :tao3k/kontinuum/runtime/emmu-kv/features/strata-residency/interface
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/moe-strata-cache)
+        :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache)
 
 (export emmu-kv-strata-residency-core-spec-test
         emmu-kv-strata-residency-convergence-pbt-test)

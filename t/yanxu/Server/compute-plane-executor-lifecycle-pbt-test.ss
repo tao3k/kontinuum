@@ -17,7 +17,7 @@
         :tao3k/kontinuum/std/pipelines/objects
         :tao3k/kontinuum/runtime/concurrency/continuation-core
         :tao3k/kontinuum/profiles/inference/concurrency-core
-        :tao3k/kontinuum/server/compute-plane/worker-io-lane
+        :tao3k/kontinuum/runtime/concurrency/features/worker-io-lane/lane
         :tao3k/kontinuum/server/compute-plane/worker-continuation-lane
         :tao3k/kontinuum/server/compute-plane/worker-executor)
 

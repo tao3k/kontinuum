@@ -27,7 +27,7 @@
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/features/emmu-kv-projection/types
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/features/emmu-kv-projection/objects
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor-policy
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/moe-strata-cache
+        :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-scope
         :tao3k/kontinuum/server/continuation-plane/layer-stream-coherency
         :tao3k/kontinuum/server/speculative-plane/spec-wave-cascade

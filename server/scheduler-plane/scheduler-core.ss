@@ -42,7 +42,7 @@
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-disk-store
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-tiering
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/moe-strata-cache
+        :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache
         :tao3k/kontinuum/server/speculative-plane/self-spec-core
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
         :tao3k/kontinuum/server/speculative-plane/spec-batch

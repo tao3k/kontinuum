@@ -30,7 +30,7 @@
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
         :tao3k/kontinuum/server/scheduler-plane/prefill-coalescer
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/moe-strata-cache
+        :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache
         :tao3k/kontinuum/server/scheduler-plane/online-profile-tuner
         :tao3k/kontinuum/server/http-plane/metrics-routes
         :tao3k/kontinuum/server/continuation-plane/rollback-engine

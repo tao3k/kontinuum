@@ -16,7 +16,7 @@
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/syntax
         :tao3k/kontinuum/runtime/continuation/features/demand-ascent/engine
         :tao3k/kontinuum/reasoning/temporal-causality/store
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/moe-strata-cache
+        :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache
         :tao3k/kontinuum/server/compute-plane/worker-executor
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/checkpoint-protocol

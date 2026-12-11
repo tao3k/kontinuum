@@ -106,7 +106,7 @@
                  mcone-stratum-run-receipt-status
                  mcone-stratum-run-receipt-total-waves
                  exec-stratified-mcone-dag!)
-        (only-in :tao3k/kontinuum/server/continuation-plane/think-continuation-trap
+        (only-in :tao3k/kontinuum/runtime/residency/features/think-continuation-trap/trap
                  make-exact-lossless-think-policy
                  make-initial-think-trap-session
                  make-closure-think-fact-oracle-iface

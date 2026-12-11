@@ -20,6 +20,5 @@
         "async-microkernel-wave"
         "http-framing"
         "rest"
-        "sse-bridge"
         "microkernel-serving"
         "unified-http-listener")))

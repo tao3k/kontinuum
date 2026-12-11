@@ -14,7 +14,7 @@
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
         :tao3k/kontinuum/server/continuation-plane/rollback-engine
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/prompt-prefix-cache
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/moe-strata-cache
+        :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache
         :tao3k/kontinuum/server/compute-plane/worker-executor
         :tao3k/kontinuum/server/compute-plane/batch-prep
         :tao3k/kontinuum/runtime/decode/features/structural-cone-spec/oracle

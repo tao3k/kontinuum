@@ -42,7 +42,7 @@
         :tao3k/kontinuum/server/http-plane/epistemic-wire-codec
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/http-plane/metrics-routes
-        :tao3k/kontinuum/server/compute-plane/worker-io-lane
+        :tao3k/kontinuum/runtime/concurrency/features/worker-io-lane/lane
         :tao3k/kontinuum/server/compute-plane/worker-continuation-lane
         :tao3k/kontinuum/server/compute-plane/worker-executor
         :tao3k/kontinuum/server/scheduler-plane/runtime-profile
@@ -255,7 +255,7 @@
                                (%code-contains-token? txt ":clan/poo/types/object-contract"))))
                        all-ss))
              (hot-modules
-               '("server/compute-plane/worker-io-lane.ss"
+               '("runtime/concurrency/features/worker-io-lane/lane.ss"
                  "server/compute-plane/worker-continuation-lane.ss"
                  "server/compute-plane/worker-executor.ss"
                  "server/scheduler-plane/runtime-profile.ss"

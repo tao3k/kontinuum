@@ -14,8 +14,8 @@
         :std/sync/atomic
         :std/sync/completion
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/moe-strata-cache
-        :tao3k/kontinuum/server/speculative-plane/spec-tree-actors)
+        :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache
+        :tao3k/kontinuum/runtime/residency/features/spec-tree-actors/actors)
 
 (export stage18-beyond-polystrata-levers-test)
 

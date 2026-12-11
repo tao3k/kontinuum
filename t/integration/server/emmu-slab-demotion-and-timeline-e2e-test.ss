@@ -49,7 +49,7 @@
         :tao3k/kontinuum/runtime/residency/features/oopp-effect-handlers/handlers
         :tao3k/kontinuum/runtime/residency/features/oopp-effect-handlers/hybrid-wave
         :tao3k/kontinuum/server/delta-strata/rest
-        :tao3k/kontinuum/server/delta-strata/sse-bridge
+        :tao3k/kontinuum/runtime/residency/features/oopp-wave-bridge/bridge
         :tao3k/kontinuum/server/delta-strata/timeline-binding)
 
 (export emmu-slab-demotion-and-timeline-e2e-test)

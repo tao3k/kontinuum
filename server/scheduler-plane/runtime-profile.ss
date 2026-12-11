@@ -30,7 +30,7 @@
         :tao3k/kontinuum/server/compute-plane/worker-executor
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/speculative-plane/draft-provider
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/moe-strata-cache)
+        :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache)
 
 (export install-server-runtime-profile!
         hotswap-server-runtime-profile!

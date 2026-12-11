@@ -90,13 +90,15 @@
       +demand-ascent
       +effect-handlers
       +dual-slot-pipeline
-      +dag-effects)
+      +dag-effects
+      +certified-orchestrator)
     (concurrency
       +actor-coordination
       +adaptive-actor-plan
       +actor-dispatch-pool
       +adaptive-actor-supervisor
       +actor-worker-pool
+      +worker-io-lane
       +thread-scenarios)
     (batch-coalescer)
     (decode
@@ -209,7 +211,11 @@
       +residency-guard
       +pareto-kdt-governor
       +pressure-policy
-      +oopp-effect-handlers)
+      +oopp-effect-handlers
+      +moe-strata-cache
+      +spec-tree-actors
+      +think-continuation-trap
+      +oopp-wave-bridge)
     (substrate-bridge)
     (wave-compiler
       +int-matmul

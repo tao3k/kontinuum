@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: tao3k/kontinuum/server/emmu-kv-tiering-plane/moe-strata-cache
+;;; Namespace: tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache
 ;;; Feature:   ServerEmmuKvProjection
 ;;;
 ;;; Thin serving-plane adapter over authoritative
@@ -15,7 +15,8 @@
 ;;; `lazy-overclock-ctx` coupling, route coalescing, speculative traffic gating,
 ;;; and exact-once close fences to `runtime/emmu-kv/moe-strata-engine`.
 
-(import :gerbil/runtime/thread
+(import "./types.ss"
+        :gerbil/runtime/thread
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :std/sync/atomic
         :std/sync/completion
@@ -31,7 +32,9 @@
         :tao3k/kontinuum/runtime/residency/features/residency-guard/memory-floor-governor
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers)
 
-(export +strata-cold+ +strata-warm+ +strata-hot+
+(export
+        (interface-out MoeStrataCacheIface)
+        make-moe-strata-cache-iface +strata-cold+ +strata-warm+ +strata-hot+
         +strata-max-pins+ +strata-epoch-mask+
         strata-pack-word strata-word-tier strata-word-pins strata-word-epoch
         moe-strata-dual-epoch-reclaim-ok?
@@ -576,3 +579,38 @@
       (hash-put! base "active_wave_leases"
                  (length (:- (atomic-box-ref *moe-strata-leases-box* (memory-order acquire)) :list)))
       base)))
+
+(defstruct %moe-strata-cache-adapter () final: #t)
+
+(defmethod {pack-word %moe-strata-cache-adapter}
+  (lambda (_self tier pins epoch) (strata-pack-word tier pins epoch)))
+(defmethod {word-tier %moe-strata-cache-adapter}
+  (lambda (_self w) (strata-word-tier w)))
+(defmethod {word-pins %moe-strata-cache-adapter}
+  (lambda (_self w) (strata-word-pins w)))
+(defmethod {word-epoch %moe-strata-cache-adapter}
+  (lambda (_self w) (strata-word-epoch w)))
+(defmethod {current-epoch %moe-strata-cache-adapter}
+  (lambda (_self tbl) (moe-strata-current-epoch tbl)))
+(defmethod {prefetch-suppressions %moe-strata-cache-adapter}
+  (lambda (_self) (moe-strata-prefetch-suppressions)))
+(defmethod {install-cache! %moe-strata-cache-adapter}
+  (lambda (_self n-layers n-routed-experts n-experts-per-tok expert-bytes)
+    (install-moe-strata-cache! n-layers n-routed-experts n-experts-per-tok expert-bytes)))
+(defmethod {wave-step! %moe-strata-cache-adapter}
+  (lambda (_self layer active-count) (moe-strata-wave-step! layer active-count)))
+(defmethod {shutdown-cache! %moe-strata-cache-adapter}
+  (lambda (_self) (shutdown-moe-strata-cache!)))
+(defmethod {begin-wave! %moe-strata-cache-adapter}
+  (lambda (_self tbl seed batch-tokens phase)
+    (moe-strata-begin-wave! tbl seed batch-tokens phase)))
+(defmethod {end-wave! %moe-strata-cache-adapter}
+  (lambda (_self tbl receipt aborted?)
+    (moe-strata-end-wave! tbl receipt aborted?)))
+(defmethod {reclaim-idle! %moe-strata-cache-adapter}
+  (lambda (_self tbl model reg) (moe-strata-reclaim-idle! tbl model reg)))
+(defmethod {telemetry %moe-strata-cache-adapter}
+  (lambda (_self model) (moe-strata-telemetry model)))
+
+(def (make-moe-strata-cache-iface)
+  (MoeStrataCacheIface (make-%moe-strata-cache-adapter)))

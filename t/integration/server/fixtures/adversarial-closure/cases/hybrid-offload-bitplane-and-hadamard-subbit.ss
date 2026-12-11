@@ -17,7 +17,7 @@
         :tao3k/kontinuum/runtime/residency/hadamard-subbit-codec
         :tao3k/kontinuum/runtime/emmu-kv/features/bitplane-pager/pager
         :tao3k/kontinuum/runtime/emmu-kv/features/predictive-pager/pager
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/moe-strata-cache)
+        :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache)
 
 (export hybrid-offload-bitplane-and-hadamard-subbit-test)
 

@@ -28,7 +28,7 @@
         :tao3k/kontinuum/runtime/residency/fabric-residency-governor
         :tao3k/kontinuum/profiles/inference/concurrency-core
         :tao3k/kontinuum/server/compute-plane/worker-pool
-        :tao3k/kontinuum/server/compute-plane/worker-io-lane
+        :tao3k/kontinuum/runtime/concurrency/features/worker-io-lane/lane
         :tao3k/kontinuum/server/compute-plane/worker-continuation-lane
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers)
 

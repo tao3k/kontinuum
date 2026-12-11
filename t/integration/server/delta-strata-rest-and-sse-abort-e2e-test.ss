@@ -30,7 +30,7 @@
         :tao3k/kontinuum/runtime/residency/features/oopp-effect-handlers/handlers
         :tao3k/kontinuum/runtime/residency/features/oopp-effect-handlers/hybrid-wave
         :tao3k/kontinuum/server/delta-strata/rest
-        :tao3k/kontinuum/server/delta-strata/sse-bridge)
+        :tao3k/kontinuum/runtime/residency/features/oopp-wave-bridge/bridge)
 
 (export delta-strata-rest-and-sse-abort-e2e-test)
 

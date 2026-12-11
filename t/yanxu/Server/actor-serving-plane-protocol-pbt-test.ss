@@ -37,7 +37,7 @@
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-scope
         :tao3k/kontinuum/server/scheduler-plane/serve-types
         :tao3k/kontinuum/server/speculative-plane/spec-egress-broker
-        :tao3k/kontinuum/server/speculative-plane/spec-tree-actors)
+        :tao3k/kontinuum/runtime/residency/features/spec-tree-actors/actors)
 
 (export actor-serving-plane-protocol-spec-test
         actor-serving-plane-protocol-pbt-test)

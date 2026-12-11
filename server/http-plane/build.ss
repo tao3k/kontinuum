@@ -53,7 +53,6 @@
         "emmu-federated-reconciler-serving"
         "emmu-topology-governor-serving"
         "emmu-federated-bloom-serving"
-        "emmu-certified-continuation-orchestrator"
         "emmu-unified-serving-plane"
         "features/decision-stream/types"
         "features/decision-stream/objects"

@@ -35,7 +35,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/offheap-tcp-lane
         :tao3k/kontinuum/runtime/continuation/features/dual-slot-pipeline/pipeline
         :tao3k/kontinuum/runtime/residency/features/pareto-kdt-governor/governor
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/moe-strata-cache)
+        :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache)
 
 (export actor-offheap-lane-pipeline-protocol-spec-pbt-test
         actor-offheap-lane-pipeline-protocol-adversarial-test)

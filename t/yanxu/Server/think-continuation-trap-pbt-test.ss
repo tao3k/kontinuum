@@ -15,7 +15,7 @@
         :tao3k/kontinuum/runtime/continuation/features/think-trap/governor
         :tao3k/kontinuum/runtime/continuation/features/think-trap/objects
         (prefix-in :tao3k/kontinuum/runtime/continuation/features/think-trap/interface tt-feat-)
-        :tao3k/kontinuum/server/continuation-plane/think-continuation-trap
+        :tao3k/kontinuum/runtime/residency/features/think-continuation-trap/trap
         (only-in :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
                  make-sync-buffer-span-emitter-iface)
         :tao3k/kontinuum/server/http-plane/http-five-tier-router
@@ -61,7 +61,7 @@
         (check (.@ ThinkContinuationTrapGovernor. min-stable-convergence-k) => 3)
         (check (.@ ThinkContinuationTrapGovernor. six-guard-fact-receipt-required?) => #t)
         (assert-pure-scheme-control-plane-boundary!
-          "server/continuation-plane/think-continuation-trap.ss")))
+          "runtime/residency/features/think-continuation-trap/trap.ss")))
 
     ;; ------------------------------------------------------------------------
     ;; 2. Lossless Firewall & 200-Trial Randomized Triple-Barrier PBT

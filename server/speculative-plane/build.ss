@@ -16,5 +16,4 @@
         "self-spec-coalesced"
         "self-spec"
         "spec-batch"
-        "spec-tree-actors"
         "spec-wave-cascade")))

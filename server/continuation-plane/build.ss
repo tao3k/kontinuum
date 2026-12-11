@@ -7,7 +7,6 @@
   defbuild-script:
   (.o spec:
       '("serving-effects"
-        "think-continuation-trap"
         "hole-dag-effects"
         "bitplane-fastweight-effects"
         "continuation-vm-branches"

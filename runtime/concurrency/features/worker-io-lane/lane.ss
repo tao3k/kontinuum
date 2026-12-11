@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/server/compute-plane/worker-io-lane
+;;; Namespace: :tao3k/kontinuum/runtime/concurrency/features/worker-io-lane/lane
 ;;; Feature:   Lane B Drain-Safe Async IO & Memory-Tiering Pool
 ;;;
 ;;;   Provides the unified non-blocking `:std/sync/channel` + `:std/sync/completion`
@@ -17,7 +17,8 @@
 ;;;
 ;;; Strictly ZERO C/FFI imports, ZERO `Any`, ZERO `(thread-sleep!)`.
 
-(import :std/sync/atomic
+(import "./types.ss"
+        :std/sync/atomic
         :std/sync/channel
         :std/sync/completion
         (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
@@ -25,6 +26,8 @@
         :tao3k/kontinuum/std/telemetry/objects)
 
 (export
+        (interface-out WorkerIoLaneIface)
+        make-worker-io-lane-iface
   with-io-lock
   io-lane-register-handler!
   io-lane-start!
@@ -45,7 +48,7 @@
   ((_ mu body ...)
    (with-completion-fifo-gate mu body ...)))
 
-(def %exec-io-mu                 (make-completion-fifo-gate 'kont-smp-exec-io))
+(def %exec-io-mu                 (make-completion-fifo-gate 'kont-exec-io))
 (def %exec-io-chan-box           (make-atomic-box #f))
 (def %exec-io-threads            '())
 (def %exec-io-closing-b          (make-atomic-fxbox 0))
@@ -161,7 +164,7 @@
                                   (unless (or (eq? msg 'shutdown) (eof-object? msg))
                                     (%io-lane-dispatch-msg! msg)
                                     (wloop)))))
-                            'kont-smp-exec-io-worker)))
+                            'kont-exec-io-worker)))
                   (thread-start! th)
                   (set! ths (cons th ths)))
                 (lp (fx+ i 1))))
@@ -283,3 +286,26 @@
   (io-lane-shutdown!)
   (atomic-box-set! %io-lane-sink-box (%make-io-lane-sink) (memory-order release))
   (void))
+
+(defstruct %worker-io-lane-adapter () final: #t)
+
+(defmethod {active-count %worker-io-lane-adapter} (lambda (_self) (io-lane-active-count)))
+(defmethod {submitted-count %worker-io-lane-adapter} (lambda (_self) (io-lane-submitted-count)))
+(defmethod {completed-count %worker-io-lane-adapter} (lambda (_self) (io-lane-completed-count)))
+(defmethod {error-count %worker-io-lane-adapter} (lambda (_self) (io-lane-error-count)))
+(defmethod {rejected-count %worker-io-lane-adapter} (lambda (_self) (io-lane-rejected-count)))
+(defmethod {closing? %worker-io-lane-adapter} (lambda (_self) (io-lane-closing?)))
+(defmethod {submit-in-flight-count %worker-io-lane-adapter} (lambda (_self) (io-lane-submit-in-flight-count)))
+(defmethod {telemetry-entries %worker-io-lane-adapter} (lambda (_self) (io-lane-telemetry-entries)))
+(defmethod {register-handler! %worker-io-lane-adapter}
+  (lambda (_self tag handler-fn) (io-lane-register-handler! tag handler-fn)))
+(defmethod {start! %worker-io-lane-adapter}
+  (lambda (_self n-lanes) (io-lane-start! n-lanes)))
+(defmethod {submit! %worker-io-lane-adapter}
+  (lambda (_self tag thunk comp-opt default-lanes)
+    (io-lane-submit! tag thunk comp-opt default-lanes)))
+(defmethod {shutdown! %worker-io-lane-adapter} (lambda (_self) (io-lane-shutdown!)))
+(defmethod {reset! %worker-io-lane-adapter} (lambda (_self) (io-lane-reset!)))
+
+(def (make-worker-io-lane-iface)
+  (WorkerIoLaneIface (make-%worker-io-lane-adapter)))

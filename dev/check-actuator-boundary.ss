@@ -415,7 +415,13 @@
         "server/scheduler-plane/pareto-kdt-governor.ss"
         "server/delta-strata/dag-effects.ss"
         "server/delta-strata/pressure-policy.ss"
-        "server/idwr-mesh/protocol-registry.ss"))
+        "server/idwr-mesh/protocol-registry.ss"
+        "server/compute-plane/worker-io-lane.ss"
+        "server/http-plane/emmu-certified-continuation-orchestrator.ss"
+        "server/emmu-kv-tiering-plane/moe-strata-cache.ss"
+        "server/speculative-plane/spec-tree-actors.ss"
+        "server/continuation-plane/think-continuation-trap.ss"
+        "server/delta-strata/sse-bridge.ss"))
     (for-each
       (lambda (sub)
         (%for-each-ss (string-append srcdir "/" sub) sub

@@ -7,7 +7,6 @@
   defbuild-script:
   (.o spec:
       '("worker-pool"
-        "worker-io-lane"
         "worker-continuation-lane"
         "worker-executor"
         "batch-prep-core"

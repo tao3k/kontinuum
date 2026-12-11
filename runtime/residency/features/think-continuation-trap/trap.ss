@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/server/continuation-plane/think-continuation-trap
+;;; Namespace: :tao3k/kontinuum/runtime/residency/features/think-continuation-trap/trap
 ;;; Feature:   ThinkContinuationTrapGovernor (Thin Algebraic-Effect Leaf Adapter)
 ;;;
 ;;; Thin serving-plane algebraic-effect leaf adapter over the authoritative
@@ -18,7 +18,8 @@
 ;;; Strictly pure Gerbil Scheme: ZERO C/FFI, ZERO vendor coupling, ZERO HTTP
 ;;; imports, ZERO raw mutex locks, ZERO `Any`.
 
-(import :std/interface
+(import "./types.ss"
+        :std/interface
         (only-in :clan/poo/object .def)
         :tao3k/kontinuum/reasoning/temporal-causality/think-deduction
         :tao3k/kontinuum/runtime/continuation/features/think-trap/types
@@ -29,6 +30,8 @@
                  exec-residency-live-think-step-budget))
 
 (export
+        (interface-out ThinkContinuationTrapIface)
+        make-think-continuation-trap-iface
   ;; Re-exported runtime `(continuation +think-trap)` Feature contracts & policy
   (import: :tao3k/kontinuum/runtime/continuation/features/think-trap/types)
   (import: :tao3k/kontinuum/runtime/continuation/features/think-trap/governor)
@@ -249,3 +252,24 @@
   evaluate-convergence:             evaluate-think-convergence-gate
   governor-iface:                   default-think-trap-governor-iface
   run-think-loop!:                  run-governed-think-loop!)
+
+(defstruct %think-continuation-trap-adapter () final: #t)
+
+(defmethod {perform-fact-trap! %think-continuation-trap-adapter}
+  (lambda (_self subject-key query-vt query-kt bitemporal-events)
+    (perform-think-fact-trap! subject-key query-vt query-kt bitemporal-events)))
+(defmethod {perform-step-probe! %think-continuation-trap-adapter}
+  (lambda (_self token-id hidden-summary)
+    (perform-think-step-probe! token-id hidden-summary)))
+(defmethod {perform-force-close! %think-continuation-trap-adapter}
+  (lambda (_self close-text reason think-steps stable-count)
+    (perform-think-force-close! close-text reason think-steps stable-count)))
+(defmethod {with-trap-effects %think-continuation-trap-adapter}
+  (lambda (_self sess oracle probe on-close-fn thunk on-open-hook)
+    (with-think-continuation-trap-effects sess oracle probe on-close-fn thunk on-open-hook)))
+(defmethod {run-governed-loop! %think-continuation-trap-adapter}
+  (lambda (_self pol oracle probe step-producer max-steps on-open-hook)
+    (run-governed-think-loop! pol oracle probe step-producer max-steps on-open-hook)))
+
+(def (make-think-continuation-trap-iface)
+  (ThinkContinuationTrapIface (make-%think-continuation-trap-adapter)))

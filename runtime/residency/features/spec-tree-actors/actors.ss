@@ -5,10 +5,10 @@
 ;;; Namespace: Server.SpeculativePlane
 ;;; Feature:   ActorServingPlaneProtocol
 ;;;
-;;; Native Gerbil-SMP `:std/actor` Parallel Sibling Branch Builders x 128-Byte
+;;; Native Gerbil-Actor `:std/actor` Parallel Sibling Branch Builders x 128-Byte
 ;;; Cache-Line-Isolated Inline MOP Atomics (`struct-atomic-*`) x Zero-Thread
 ;;; Static `DirectReplyPeer` Gather x SRFI-226 Delimited Algebraic Effect
-;;; Verification (`server/speculative-plane/spec-tree-actors.ss`).
+;;; Verification (`runtime/residency/features/spec-tree-actors/actors.ss`).
 ;;;
 ;;; Formal grounding:
 ;;;   - Lean 4: `dev/proofs/lean/ActorServingPlaneProtocolSafety.lean`
@@ -16,7 +16,8 @@
 ;;;
 ;;; Typed AOT hot-path module: ZERO `Any`/`:t`, ZERO `(thread-sleep!`, ZERO condvars.
 
-(import :gerbil/runtime/thread
+(import "./types.ss"
+        :gerbil/runtime/thread
         :std/actor
         :std/actor/state
         :std/actor/interaction
@@ -27,7 +28,9 @@
         :tao3k/kontinuum/runtime/residency/vm-residency-governor
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers)
 
-(export +spec-tree-max-nodes+ +spec-tree-max-depth+
+(export
+        (interface-out SpecTreeActorsIface)
+        make-spec-tree-actors-iface +spec-tree-max-nodes+ +spec-tree-max-depth+
         spec-tree-frontier create-spec-tree-frontier
         spec-tree-frontier-parents
         spec-tree-frontier-tokens
@@ -63,7 +66,7 @@
     (fxmin 8 (fxmax 2 procs))))
 
 ;; Wait-free 128-byte cache-line-isolated inline MOP Speculative Tree Frontier
-;; (ZERO mutexes, ZERO boxed AtomicFxBox indirection across SMP branch actors!).
+;; (ZERO mutexes, ZERO boxed AtomicFxBox indirection across Actor branch actors!).
 (defstruct spec-tree-frontier
   ((max-nodes     :  :fixnum)
    (next-idx      :- :fixnum)   ;; inline atomic cursor (starts at 1 after root 0)
@@ -107,7 +110,7 @@
                              1 ps ts ds am lb)))
 
 ;; Wait-free inline MOP CAS slot reservation enforcing topological causality `0 <= parent < idx`.
-;; Multiple SMP Gerbil Actors append sibling branches concurrently with ZERO mutexes!
+;; Multiple Actor Gerbil Actors append sibling branches concurrently with ZERO mutexes!
 (def (spec-tree-atomic-append! (f : spec-tree-frontier) (parent-idx : :fixnum) (tok : :fixnum)) => :fixnum
   (let ((cap (spec-tree-frontier-max-nodes f))
         (ds  (spec-tree-frontier-depths f)))
@@ -208,7 +211,7 @@
         ("direct_reply_dup_drops" (atomic-fxbox-ref *st-direct-reply-dup-drops* (memory-order acquire)))
         ("pressure_denials" (atomic-fxbox-ref *st-pressure-denials* (memory-order acquire)))))
 
-;;; ── Native Gerbil-SMP `:std/actor` Parallel Sibling Branch Builders ──────
+;;; ── Native Gerbil-Actor `:std/actor` Parallel Sibling Branch Builders ──────
 
 (def proto:/kontinuum-spec-tree "/tao3k/kontinuum/spec-tree/v1")
 
@@ -316,12 +319,12 @@
           (lambda () (actor-call (:- (vector-ref pool i) Peer) 'stop proto:/kontinuum-spec-tree timeout: 5.0)))
         (lp (fx+ i 1))))))
 
-;; Fan out `K` sibling speculative branches in parallel across the True-SMP Actor Pool
+;; Fan out `K` sibling speculative branches in parallel across the Native-Actor Actor Pool
 ;; into ONE 128B-isolated inline-atomic frontier using zero-thread static `DirectReplyPeer`
 ;; callbacks + `thread-send-fast!`, then finalize & emit SRFI-226 algebraic effect!
 (def (build-spec-tree-parallel! (pool : :vector) (root-tok : :fixnum)
                                 (branches : :list) (max-nodes : :fixnum := 16))
-  ;; RT-170: Clamp speculative tree frontier capacity & suppress actor fanout under pressure/OPEN.
+  ;; Clamp speculative tree frontier capacity & suppress actor fanout under pressure/OPEN.
   (let* ((eff-max (:- (let-values (((ag? ma? lvl) (vm-residency-live-state)))
                         (vm-residency-spec-tree-node-cap max-nodes ag? ma? lvl))
                       :fixnum))
@@ -389,7 +392,7 @@
                                  (f : spec-tree-frontier)
                                  (det : :fixnum)
                                  out-acc-s32)
-  ;; RT-170: Fail-closed residency firewall before C11/Metal spec-tree verification.
+  ;; Fail-closed residency firewall before C11/Metal spec-tree verification.
   (if (not (vm-residency-live-gpu-wave-admissible?))
     (begin
       (atomic-fxbox-fetch-add! *st-pressure-denials* 1 (memory-order relaxed))
@@ -414,3 +417,30 @@
         (atomic-fxbox-fetch-add! *st-bonus-tokens-vs-linear*
                                  (fx- n-acc lin-a) (memory-order relaxed)))
       (values n-acc win-n lin-a)))))
+
+(defstruct %spec-tree-actors-adapter () final: #t)
+
+(defmethod {default-worker-count %spec-tree-actors-adapter}
+  (lambda (_self) (spec-tree-default-worker-count)))
+(defmethod {create-frontier %spec-tree-actors-adapter}
+  (lambda (_self root-tok max-nodes) (create-spec-tree-frontier root-tok max-nodes)))
+(defmethod {frontier-node-count %spec-tree-actors-adapter}
+  (lambda (_self f) (spec-tree-frontier-node-count f)))
+(defmethod {atomic-append! %spec-tree-actors-adapter}
+  (lambda (_self f parent-idx tok) (spec-tree-atomic-append! f parent-idx tok)))
+(defmethod {finalize! %spec-tree-actors-adapter}
+  (lambda (_self f) (spec-tree-finalize! f)))
+(defmethod {extract-winning-path %spec-tree-actors-adapter}
+  (lambda (_self f target-next) (spec-tree-extract-winning-path f target-next)))
+(defmethod {telemetry %spec-tree-actors-adapter}
+  (lambda (_self) (spec-tree-telemetry)))
+(defmethod {spawn-actor-pool! %spec-tree-actors-adapter}
+  (lambda (_self n-workers) (spawn-spec-tree-actor-pool! n-workers)))
+(defmethod {stop-actor-pool! %spec-tree-actors-adapter}
+  (lambda (_self pool) (stop-spec-tree-actor-pool! pool)))
+(defmethod {build-parallel! %spec-tree-actors-adapter}
+  (lambda (_self pool root-tok branches max-nodes)
+    (build-spec-tree-parallel! pool root-tok branches max-nodes)))
+
+(def (make-spec-tree-actors-iface)
+  (SpecTreeActorsIface (make-%spec-tree-actors-adapter)))

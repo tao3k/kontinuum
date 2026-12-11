@@ -15,7 +15,6 @@
         "memory-governor-policy"
         "memory-governor"
         "checkpoint-protocol"
-        "moe-strata-cache"
         "prompt-prefix-cache"
         "lineage-pool"
         "emmu-kv-server-plane")))

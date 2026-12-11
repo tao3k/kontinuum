@@ -3,11 +3,11 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Stage-Ordered SSE-Disconnect Zero-Rollback Algebraic Effect Bridge
-;;; (`server/delta-strata/sse-bridge.ss`, ADR-0066 x ADR-0094 x ADR-0099 x REQ-IDWR-36).
+;;; (`runtime/residency/features/oopp-wave-bridge/bridge.ss`, formal contract x architecture invariant).
 ;;;
 ;;; Strictly ZERO new C / Metal / CUDA lines. Bridges:
 ;;;   1. Client disconnect / SSE socket close -> 1-shot SRFI-226 `abort-effect-k!`
-;;;      via `'sse/check-alive` before Stages 2, 3, 4, and 5 (`commit_len = 0`,
+;;;      via `'sse/check-alive` before downstream steps (`commit_len = 0`,
 ;;;      GDN recurrent state `S_0` preserved literally `0-ULP` with zero 60 MiB
 ;;;      COW rollback copy, skipping `5 - k` downstream compute stages!).
 ;;;   2. Pre-cached `x_norm` pass-through (`"vocab_x_norm"`) eliminating duplicate
@@ -15,7 +15,8 @@
 ;;;   3. OpenAI `"base:a1+a2"` multi-adapter live sparse `Q6_K` execution with
 ;;;      fail-closed HTTP `403` tenant isolation BEFORE touching any C11 kernel.
 
-(import :clan/poo/object
+(import "./types.ss"
+        :clan/poo/object
         (only-in :tao3k/kontinuum/std/ops/tensor-ops rmsnorm-rows-f32)
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/heterogeneous-wave-graph
@@ -34,7 +35,9 @@
         :tao3k/kontinuum/runtime/residency/features/oopp-effect-handlers/handlers
         :tao3k/kontinuum/runtime/residency/features/oopp-effect-handlers/hybrid-wave)
 
-(export +emmu-effect-select-kv-tier+
+(export
+        (interface-out OoppWaveBridgeIface)
+        make-oopp-wave-bridge-iface +emmu-effect-select-kv-tier+
         +emmu-effect-migrate-block-tiers+
         +emmu-effect-select-tdp-qos+
         +emmu-effect-select-zerocopy-mode+
@@ -102,9 +105,9 @@
                  (hot?    (fx= (u8vector-ref btier (fx+ (fx* kh nb) b)) +emmu-kv-tier-q8-hot+)))
             (b-lp (fx+ b 1) (if (and (not anchor?) hot?) (fx+ c 1) c))))))))
 
-;; Algebraic effect handler for `'emmu/migrate-block-tiers` (ADR-0066 x ADR-0081 x ADR-0104):
+;; Algebraic effect handler for `'emmu/migrate-block-tiers` (formal contract):
 ;; Applies formally proved `decide-emmu-block-tier-migration` hysteresis rules
-;; (deadband, cooldown, hot-interior budget, RT-1 sink/local anchor immunity) and
+;; (deadband, cooldown, hot-interior budget, sink/local anchor immunity) and
 ;; invokes real C11 Seqlock `(.call gov .migrate-block-tier! ...)` (`+4` seq commit!).
 ;; Payload: `(list gov wave-domain probes)` where each probe is
 ;; `(list kv-head blk attn-mass-bps elapsed-waves)`.
@@ -187,16 +190,16 @@
             (flmin min-mg (hash-get st "margin")))))))
 
 ;; 5-Stage SSE-Guarded Unified Hybrid OOPP Wave (policy-blind SRFI-226 body!):
-;;   Stage 1: Real C11 Chunked-WY GDN readonly draft eval (`S_0` immutable)
+;;   Step: Real C11 Chunked-WY GDN readonly draft eval (`S_0` immutable)
 ;;     -> perform! `'sse/check-alive` (1 'after-gdn-eval)   [skips 4 stages]
-;;   Stage 2: Real C11 Batched EMMU Super32 sparse attention + `o_proj` PEFT LoRA
+;;   Step: Real C11 Batched EMMU Super32 sparse attention + `o_proj` PEFT LoRA
 ;;     -> perform! `'sse/check-alive` (2 'after-super32)    [skips 3 stages]
-;;   Stage 3: OOPP-3 ExFold routing + real C11 `Q4_K_M` I8MM FFN + `gate_proj` LoRA
+;;   Step: OOPP-3 ExFold routing + real C11 `Q4_K_M` I8MM FFN + `gate_proj` LoRA
 ;;     -> perform! `'sse/check-alive` (3 'after-q4k-ffn)    [skips 2 stages]
-;;   Stage 4: Real C11 fused `RMSNorm->Q8_0` + sparse `Q6_K` vocab + cached `x_norm` LoRA
+;;   Step: Real C11 fused `RMSNorm->Q8_0` + sparse `Q6_K` vocab + cached `x_norm` LoRA
 ;;     -> Epistemic vocab epilogue (may abort or escalate Episodic-TTT reusing `x_norm`!)
 ;;     -> perform! `'sse/check-alive` (4 'before-gdn-commit) [skips 1 stage]
-;;   Stage 5: `'gdn/commit-decision` -> `execute-gdn-wy-commit-prefix-smp!` (`0..T`)
+;;   Step: `'gdn/commit-decision` -> `execute-gdn-wy-commit-prefix-smp!` (`0..T`)
 (def (execute-unified-hybrid-oopp-wave/sse-guarded! cfg)
   (let* ((pool        (hash-get cfg "slab_pool"))
          (dtag        (hash-get cfg "domain_tag"))
@@ -260,13 +263,13 @@
                         (hash-put! h "gdn_commit_ran" #f)
                         (hash-put! h "xnorm_computed_count" 0)
                         h)))
-    ;; Stage 1: Readonly GDN WY speculative draft evaluation (`S_0` untouched!)
+    ;; Step: Readonly GDN WY speculative draft evaluation (`S_0` untouched!)
     (execute-gdn-wy-eval-smp! gdn-plan gdn-s gdn-q gdn-k gdn-v gdn-a gdn-b gdn-delta gdn-out pool)
     (hash-put! trace "gdn_eval_ran" #t)
     (perform! 'sse/check-alive (list 1 'after-gdn-eval trace))
 
-    ;; Stage 2: Quad-tier EMMU Super32 sequence-mixing slab (FP32 / FP16 ADR-0101 /
-    ;; Q8_0 INT8 I8MM ADR-0102 / mixed Q8+Q4 ADR-0103) selected via `'emmu/select-kv-tier`
+    ;; Step: Quad-tier EMMU Super32 sequence-mixing slab (FP32 / FP16 formal contract /
+    ;; Q8_0 INT8 I8MM formal contract / mixed Q8+Q4 formal contract) selected via `'emmu/select-kv-tier`
     ;; + `o_proj` LoRA inside the unified OOPP hybrid wave.
     ;; When `"kv_slab_governor"` is supplied, lazily demotes the single active slab
     ;; on demand (zero triple-residency bloat!) and retires the prior slab via GPU QSBR.
@@ -403,7 +406,7 @@
       (perform! 'epistemic/attention-epilogue mix-epilogue)
       (perform! 'sse/check-alive (list 2 'after-super32 trace)))
 
-    ;; Stage 3: OOPP-3 MoE ExFold + real C11 Q4_K_M I8MM FFN + `gate_proj` PEFT LoRA
+    ;; Step: OOPP-3 MoE ExFold + real C11 Q4_K_M I8MM FFN + `gate_proj` PEFT LoRA
     (let ((moe-routes (map (lambda (p) (perform! 'cold-expert-miss p)) moe-probes))
           (ffn-specs  (let lp ((b 0) (acc '()))
                         (if (fx>= b B-ffn) (reverse acc)
@@ -412,7 +415,7 @@
       (hash-put! trace "ffn_ran" #t)
       (perform! 'sse/check-alive (list 3 'after-q4k-ffn trace))
 
-      ;; Stage 4: Fused RMSNorm->Q8_0 + sparse Q6_K vocab + single cached `x_norm`
+      ;; Step: Fused RMSNorm->Q8_0 + sparse Q6_K vocab + single cached `x_norm`
       (execute-rmsnorm-to-q8-smp! voc-x voc-wn B-voc K-voc voc-eps voc-pre pool
                                   (vocab-wave-plan-workers voc-plan))
       (execute-vocab-sparse-rows-smp! voc-plan voc-pre voc-wq6k voc-cands voc-out pool voc-mode)
@@ -444,7 +447,7 @@
                    epi0)))
           ;; Final SSE guard right BEFORE mutating GDN recurrent state `S_0`!
           (perform! 'sse/check-alive (list 4 'before-gdn-commit trace))
-          ;; Stage 5: Commit exact accepted prefix into `gdn-s`
+          ;; Step: Commit exact accepted prefix into `gdn-s`
           (let* ((T      (gdn-chunk-wave-plan-chunk-len gdn-plan))
                  (commit (perform! 'gdn/commit-decision (list T prop-commit epi1))))
             (execute-gdn-wy-commit-prefix-smp! gdn-plan gdn-s gdn-k gdn-delta gdn-a commit pool)
@@ -483,3 +486,29 @@
               plan x-f32 wn-f32 eps prepack-u8 w-q6k-u8 cand-ids out-cand-f32 slab-pool rs
               override-mode base-calls-box: bcalls-b)))
         (values 200 base-or-rsn dids)))))
+
+(defstruct %oopp-wave-bridge-adapter () final: #t)
+
+(defmethod {compute-cached-rmsnorm %oopp-wave-bridge-adapter}
+  (lambda (_self x-f32 wn-f32 b k eps)
+    (compute-cached-rmsnorm-f32 x-f32 wn-f32 b k eps)))
+(defmethod {make-disconnect-abort-handler %oopp-wave-bridge-adapter}
+  (lambda (_self client-alive?-fn abort-count-box)
+    (make-sse-disconnect-abort-handler client-alive?-fn abort-count-box: abort-count-box)))
+(defmethod {make-hysteresis-migration-handler %oopp-wave-bridge-adapter}
+  (lambda (_self policy)
+    (make-hysteresis-block-migration-handler policy)))
+(defmethod {execute-guarded-wave! %oopp-wave-bridge-adapter}
+  (lambda (_self cfg)
+    (execute-unified-hybrid-oopp-wave/sse-guarded! cfg)))
+(defmethod {execute-sparse-vocab! %oopp-wave-bridge-adapter}
+  (lambda (_self cp model-spec req-domain plan x-f32 wn-f32 eps
+                 prepack-u8 w-q6k-u8 cand-ids out-cand-f32 slab-pool
+                 override-mode base-calls-box)
+    (execute-adapted-model-sparse-vocab!
+      cp model-spec req-domain plan x-f32 wn-f32 eps
+      prepack-u8 w-q6k-u8 cand-ids out-cand-f32 slab-pool
+      override-mode base-calls-box: base-calls-box)))
+
+(def (make-oopp-wave-bridge-iface)
+  (OoppWaveBridgeIface (make-%oopp-wave-bridge-adapter)))

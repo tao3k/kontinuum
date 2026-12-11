@@ -3,8 +3,8 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Plane-3 Native Certified Delimited-Continuation Distributed EMMU Effect
-;;; Orchestrator (`server/http-plane/emmu-certified-continuation-orchestrator.ss`,
-;;; ADR-0156).
+;;; Orchestrator (`runtime/continuation/features/certified-orchestrator/orchestrator.ss`,
+;;; formal contract).
 ;;;
 ;;; Demonstrates the full architectural payoff of Kontinuum's Pure Gerbil-Scheme
 ;;; vs Minimal-C boundary: because all 7 distributed & durable EMMU domains
@@ -18,7 +18,8 @@
 ;;;      epoch ABA-free CAS (`invalidate-effect-k!`), and speculative peer
 ;;;      forking (`fork-effect-k!`).
 
-(import :tao3k/kontinuum/runtime/continuation/features/effect-handlers/syntax
+(import "./types.ss"
+        :tao3k/kontinuum/runtime/continuation/features/effect-handlers/syntax
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/emmu-kv/topology-governor
         :tao3k/kontinuum/runtime/emmu-kv/federated-quorum-reconciler
@@ -26,7 +27,9 @@
         :tao3k/kontinuum/runtime/emmu-kv/federated-bloom-inventory
         :tao3k/kontinuum/runtime/emmu-kv/durable-checkpoint-codec)
 
-(export +emmu-certified-schema-epoch+
+(export
+        (interface-out CertifiedOrchestratorIface)
+        make-certified-orchestrator-iface +emmu-certified-schema-epoch+
         emmu-certified-tail-manifest
         emmu-certified-failover-guard-manifest
         emmu-certified-migration-manifest
@@ -294,3 +297,55 @@
 
 (def (invalidate-emmu-certified-evacuation! (sess : CertifiedEvacuationSession))
   (invalidate-effect-k! (CertifiedEvacuationSession-effect-k sess)))
+
+(defstruct %certified-orchestrator-adapter () final: #t)
+
+(defmethod {schema-epoch %certified-orchestrator-adapter}
+  (lambda (_self) +emmu-certified-schema-epoch+))
+(defmethod {tail-manifest %certified-orchestrator-adapter}
+  (lambda (_self) (emmu-certified-tail-manifest)))
+(defmethod {failover-guard-manifest %certified-orchestrator-adapter}
+  (lambda (_self) (emmu-certified-failover-guard-manifest)))
+(defmethod {migration-manifest %certified-orchestrator-adapter}
+  (lambda (_self) (emmu-certified-migration-manifest)))
+(defmethod {run-tail-routing %certified-orchestrator-adapter}
+  (lambda (_self tenant-domain session-id bloom-hex prefix-hi prefix-lo
+                 shared-pfx total-pfx free-kv min-kv active-s max-s
+                 geom-digest epoch-gen total-tokens committed-seq chunk-tokens)
+    (run-emmu-certified-tail-routing
+      tenant-domain session-id bloom-hex prefix-hi prefix-lo
+      shared-pfx total-pfx free-kv min-kv active-s max-s
+      geom-digest epoch-gen total-tokens committed-seq chunk-tokens)))
+(defmethod {run-failover-guard %certified-orchestrator-adapter}
+  (lambda (_self tenant-domain cluster-size votes-granted current-votes
+                 cur-term proposed-term cand-hash ttl-ms
+                 term-a epoch-a phase-a term-b epoch-b phase-b digests-eq?)
+    (run-emmu-certified-failover-guard
+      tenant-domain cluster-size votes-granted current-votes
+      cur-term proposed-term cand-hash ttl-ms
+      term-a epoch-a phase-a term-b epoch-b phase-b digests-eq?)))
+(defmethod {start-evacuation-migration %certified-orchestrator-adapter}
+  (lambda (_self tenant-domain session-id geom-digest epoch-gen
+                 total-tokens committed-seq chunk-tokens cont-epoch)
+    (start-emmu-certified-evacuation-migration
+      tenant-domain session-id geom-digest epoch-gen
+      total-tokens committed-seq chunk-tokens
+      cont-epoch: cont-epoch)))
+(defmethod {evacuation-transparent? %certified-orchestrator-adapter}
+  (lambda (_self sess) (emmu-certified-evacuation-transparent? sess)))
+(defmethod {evacuation-migration-admitted? %certified-orchestrator-adapter}
+  (lambda (_self sess exp-dig schema-epoch)
+    (emmu-certified-evacuation-migration-admitted?
+      sess expected-digest: exp-dig schema-epoch: schema-epoch)))
+(defmethod {resume-evacuation-migration! %certified-orchestrator-adapter}
+  (lambda (_self sess target-peer-id exp-dig schema-epoch)
+    (resume-emmu-certified-evacuation-migration!
+      sess target-peer-id expected-digest: exp-dig schema-epoch: schema-epoch)))
+(defmethod {fork-evacuation-shadow! %certified-orchestrator-adapter}
+  (lambda (_self sess shadow-peer-id)
+    (fork-emmu-certified-evacuation-shadow! sess shadow-peer-id)))
+(defmethod {invalidate-evacuation! %certified-orchestrator-adapter}
+  (lambda (_self sess) (invalidate-emmu-certified-evacuation! sess)))
+
+(def (make-certified-orchestrator-iface)
+  (CertifiedOrchestratorIface (make-%certified-orchestrator-adapter)))

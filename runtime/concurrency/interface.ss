@@ -44,6 +44,7 @@
               actor-dispatch-pool
               adaptive-actor-supervisor
               actor-worker-pool
+              worker-io-lane
               thread-scenarios
               event-latch
               topic-directory))

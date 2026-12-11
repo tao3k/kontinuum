@@ -48,4 +48,5 @@
               demand-ascent
               effect-handlers
               dual-slot-pipeline
-              dag-effects))
+              dag-effects
+              certified-orchestrator))

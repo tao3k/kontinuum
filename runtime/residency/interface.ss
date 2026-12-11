@@ -35,4 +35,8 @@
               residency-guard
               pareto-kdt-governor
               pressure-policy
-              oopp-effect-handlers))
+              oopp-effect-handlers
+              moe-strata-cache
+              spec-tree-actors
+              think-continuation-trap
+              oopp-wave-bridge))
