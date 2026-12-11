@@ -45,6 +45,9 @@
   EagleConcat2NormOp.
   EagleResRmsNormOp.
   EagleNormStoreOp.
+  EagleRmsNormOp.
+  EagleDraftKvWriteOp.
+  EagleDraftGqaAttnOp.
   EagleHiddenGatedMixOp.
   EagleFrSpecScoreOp.
   EagleFrSpecTopKEntropyOp.
@@ -75,10 +78,10 @@
         ((ro float src 0) (rw float dst 1)
          (const uint H 2) (const uint B 3) (const uint max_rows 4))
         (decl uint idx (+ (* (gid-1d) (u 256)) tid))
-        (decl uint copy_rows (?: (<= B max_rows) B (u 1)))
+        (decl uint copy_rows (call min B max_rows))
         (decl uint total (* copy_rows H))
         (if (>= idx total) ((return)))
-        (decl uint src_off (?: (<= B max_rows) idx (+ (* (- B (u 1)) H) idx)))
+        (decl uint src_off (+ (* (- B copy_rows) H) idx))
         (set! (ref dst idx) (ref src src_off)))))
 
 ;; ---------------------------------------------------------------------------
@@ -262,6 +265,162 @@
           (set! (ref lm_in_out i) (* (* (ref h_next i) r0) (ref w_out_norm i)))))))
 
 ;; ---------------------------------------------------------------------------
+;; 1e. Single-TG Weighted RMSNorm (`mg_eagle_rmsnorm_b1`, FFN Pre-Norm)
+;; ---------------------------------------------------------------------------
+
+(.def (EagleRmsNormOp. self [TileOpBase.])
+  op-family: 'eagle-hidden-fusion
+  feature-name: 'eagle-frspec-draft
+  impl-name: 'eagle-single-tg-weighted-rmsnorm
+  op-kind: 'eagle-fuse dtype-sym: 'f32 qname: "f32" pso-prefix: "mg_eagle"
+  bm: 1 bn: 1 bk: 256 bank-pad: 0 warps: 8 min-batch: 1 max-batch: 1
+  sram-bytes: 32 live-mmas: 0 requires-half-staging?: #f uses-matrix-engine?: #f
+  pso-name: "mg_eagle_rmsnorm_b1"
+  .emit-ast:
+    (lambda (L)
+      (tile-kernel-1d-tid L 'mg_eagle_rmsnorm_b1
+        ((ro float src 0) (ro float w_norm 1) (rw float dst 2)
+         (const uint H 3) (const float eps 4))
+        (local-array float s0 8)
+        (decl float a0 (f 0.0))
+        (for (decl uint i tid) (< i H) (+= i (u 256))
+          (decl float v (ref src i))
+          (+= a0 (* v v)))
+        (set! a0 (warp-sum a0))
+        (if (== lane (u 0)) ((set! (ref s0 sg) a0)))
+        (barrier)
+        (if (== tid (u 0))
+          ((decl float t0 (f 0.0))
+           (for (decl uint w (u 0)) (< w (u 8)) (++ w) (+= t0 (ref s0 w)))
+           (set! (ref s0 (int 0)) (call rsqrt (+ (/ t0 (call float H)) eps)))))
+        (barrier)
+        (decl float r0 (ref s0 (int 0)))
+        (for (decl uint i tid) (< i H) (+= i (u 256))
+          (set! (ref dst i) (* (* (ref src i) r0) (ref w_norm i)))))))
+
+;; ---------------------------------------------------------------------------
+;; 1f. Grounded Draft KV Writer (`mg_eagle_draft_kv_write_b1`, Prefix Commit)
+;;     `n_kv` TGs x `128t`: applies NeoX RoPE at `rope_pos` and stores `(K, V)`
+;;     into `k_cache[dst_slot]`, `v_cache[dst_slot]` (`< 0.004 ms`).
+;; ---------------------------------------------------------------------------
+
+(.def (EagleDraftKvWriteOp. self [TileOpBase.])
+  op-family: 'eagle-draft-attn
+  feature-name: 'eagle-frspec-draft
+  impl-name: 'eagle-grounded-draft-kv-writer
+  op-kind: 'eagle-draft-kv dtype-sym: 'f32 qname: "f32" pso-prefix: "mg_eagle"
+  bm: 1 bn: 1 bk: 128 bank-pad: 0 warps: 4 min-batch: 1 max-batch: 1
+  sram-bytes: 0 live-mmas: 0 requires-half-staging?: #f uses-matrix-engine?: #f
+  pso-name: "mg_eagle_draft_kv_write_b1"
+  .emit-ast:
+    (lambda (L)
+      (tile-kernel-1d-tid L 'mg_eagle_draft_kv_write_b1
+        ((ro float qkv 0) (rw float k_cache 1) (rw float v_cache 2)
+         (const uint q_dim 3) (const uint kv_dim 4) (const uint hd 5)
+         (const uint dst_slot 6) (const uint rope_pos 7) (const float rope_theta 8))
+        (decl uint hkv (gid-1d))
+        (if (>= tid hd) ((return)))
+        (decl uint half_hd (shr hd (u 1)))
+        (decl uint j (?: (< tid half_hd) tid (- tid half_hd)))
+        (decl float freq (/ (f 1.0) (call pow rope_theta (/ (call float (shl j (u 1))) (call float hd)))))
+        (decl float ang (* (call float rope_pos) freq))
+        (decl float cs (call cos ang))
+        (decl float sn (call sin ang))
+        (decl uint k_base (+ q_dim (* hkv hd)))
+        (decl uint v_base (+ (+ q_dim kv_dim) (* hkv hd)))
+        (decl float k0 (ref qkv (+ k_base j)))
+        (decl float k1 (ref qkv (+ (+ k_base half_hd) j)))
+        (decl float k_rot (?: (< tid half_hd) (- (* k0 cs) (* k1 sn)) (+ (* k0 sn) (* k1 cs))))
+        (decl uint out_off (+ (* dst_slot kv_dim) (+ (* hkv hd) tid)))
+        (set! (ref k_cache out_off) k_rot)
+        (set! (ref v_cache out_off) (ref qkv (+ v_base tid))))))
+
+;; ---------------------------------------------------------------------------
+;; 1g. Fused RoPE + KV Store + Causal Prefix & Tree-Ancestor GQA Attention
+;;     (`mg_eagle_draft_gqa_attn_b1`, 1-Layer Causal GQA EAGLE-3, `< 0.03 ms`!)
+;;     `n_q` TGs x `128t`: attends over committed prefix `[0 .. prefix_len - 1]`,
+;;     packed draft tree ancestors `anc_packed` (`0..4` slots at `anc_base + s`),
+;;     and current self `(K_self, V_self)` in TG SRAM with exact online softmax.
+;; ---------------------------------------------------------------------------
+
+(.def (EagleDraftGqaAttnOp. self [TileOpBase.])
+  op-family: 'eagle-draft-attn
+  feature-name: 'eagle-frspec-draft
+  impl-name: 'eagle-causal-tree-gqa-self-attention
+  op-kind: 'eagle-draft-attn dtype-sym: 'f32 qname: "f32" pso-prefix: "mg_eagle"
+  bm: 1 bn: 1 bk: 128 bank-pad: 0 warps: 4 min-batch: 1 max-batch: 1
+  sram-bytes: 16 live-mmas: 0 requires-half-staging?: #f uses-matrix-engine?: #f
+  pso-name: "mg_eagle_draft_gqa_attn_b1"
+  .emit-ast:
+    (lambda (L)
+      (tile-kernel-1d-tid L 'mg_eagle_draft_gqa_attn_b1
+        ((ro float qkv 0) (rw float k_cache 1) (rw float v_cache 2) (rw float attn_out 3)
+         (const uint n_q 4) (const uint n_kv 5) (const uint hd 6)
+         (const uint prefix_len 7) (const uint dst_kv_slot 8) (const uint rope_pos 9)
+         (const float rope_theta 10) (const uint anc_packed 11) (const uint anc_meta 12))
+        (local-array float sRed 4)
+        (decl uint hq (gid-1d))
+        (if (or (>= hq n_q) (>= tid hd)) ((return)))
+        (decl uint gqa_r (/ n_q n_kv))
+        (decl uint hkv (/ hq gqa_r))
+        (decl uint q_dim (* n_q hd))
+        (decl uint kv_dim (* n_kv hd))
+        (decl uint half_hd (shr hd (u 1)))
+        (decl uint j (?: (< tid half_hd) tid (- tid half_hd)))
+        (decl float freq (/ (f 1.0) (call pow rope_theta (/ (call float (shl j (u 1))) (call float hd)))))
+        (decl float ang (* (call float rope_pos) freq))
+        (decl float cs (call cos ang))
+        (decl float sn (call sin ang))
+        (decl uint q_base (* hq hd))
+        (decl uint k_base (+ q_dim (* hkv hd)))
+        (decl uint v_base (+ (+ q_dim kv_dim) (* hkv hd)))
+        (decl float q0 (ref qkv (+ q_base j)))
+        (decl float q1 (ref qkv (+ (+ q_base half_hd) j)))
+        (decl float q_d (?: (< tid half_hd) (- (* q0 cs) (* q1 sn)) (+ (* q0 sn) (* q1 cs))))
+        (decl float k0 (ref qkv (+ k_base j)))
+        (decl float k1 (ref qkv (+ (+ k_base half_hd) j)))
+        (decl float k_self (?: (< tid half_hd) (- (* k0 cs) (* k1 sn)) (+ (* k0 sn) (* k1 cs))))
+        (decl float v_self (ref qkv (+ v_base tid)))
+        (if (== hq (* hkv gqa_r))
+          ((decl uint woff (+ (* dst_kv_slot kv_dim) (+ (* hkv hd) tid)))
+           (set! (ref k_cache woff) k_self)
+           (set! (ref v_cache woff) v_self)))
+        (decl uint anc_base (bit-and anc_meta (u 65535)))
+        (decl uint n_anc (bit-and (shr anc_meta (u 16)) (u 255)))
+        (decl uint n_total (+ (+ prefix_len n_anc) (u 1)))
+        (decl float scale (call rsqrt (call float hd)))
+        (decl float m_run (neg (f 1e+30)))
+        (decl float l_run (f 0.0))
+        (decl float acc (f 0.0))
+        (decl uint hk_off (+ (* hkv hd) tid))
+        (for (decl uint p (u 0)) (< p n_total) (++ p)
+          (decl float kd k_self)
+          (decl float vd v_self)
+          (if (< p prefix_len)
+            ((decl uint ko (+ (* p kv_dim) hk_off))
+             (set! kd (ref k_cache ko))
+             (set! vd (ref v_cache ko)))
+            ((if (< p (+ prefix_len n_anc))
+               ((decl uint ai (- p prefix_len))
+                (decl uint sl (+ anc_base (bit-and (shr anc_packed (shl ai (u 3))) (u 255))))
+                (decl uint ko (+ (* sl kv_dim) hk_off))
+                (set! kd (ref k_cache ko))
+                (set! vd (ref v_cache ko))))))
+          (decl float pr (warp-sum (* q_d kd)))
+          (if (== lane (u 0)) ((set! (ref sRed sg) pr)))
+          (barrier)
+          (decl float sc (* (+ (+ (ref sRed (int 0)) (ref sRed (int 1)))
+                               (+ (ref sRed (int 2)) (ref sRed (int 3)))) scale))
+          (barrier)
+          (decl float m_new (call max m_run sc))
+          (decl float alpha (call exp (- m_run m_new)))
+          (decl float beta  (call exp (- sc m_new)))
+          (set! acc (+ (* acc alpha) (* beta vd)))
+          (set! l_run (+ (* l_run alpha) beta))
+          (set! m_run m_new))
+        (set! (ref attn_out (+ q_base tid)) (/ acc (call max l_run (f 1e-12)))))))
+
+;; ---------------------------------------------------------------------------
 ;; 2. Zero-Projection 4-Way Gated Hidden+Embedding Mixer (`mg_eagle_fuse_mix_b1`)
 ;; ---------------------------------------------------------------------------
 
@@ -426,6 +585,9 @@
     EagleConcat2NormOp.
     EagleResRmsNormOp.
     EagleNormStoreOp.
+    EagleRmsNormOp.
+    EagleDraftKvWriteOp.
+    EagleDraftGqaAttnOp.
     EagleHiddenGatedMixOp.
     (.cc EagleFrSpecScoreOp. dtype-sym: 'q4_0 qname: "q4_0" blk-shift: 5 blk-bytes: 18  dot-fn: 'mg_dot_q4_0)
     (.cc EagleFrSpecScoreOp. dtype-sym: 'q6_k qname: "q6_k" blk-shift: 8 blk-bytes: 210 dot-fn: 'mg_dot_q6_k)

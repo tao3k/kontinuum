@@ -12,8 +12,11 @@
         :tao3k/kontinuum/kernel/tile-pipeline/portable-tile-lowering
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/gpu-native-quant-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/eagle-draft-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/grouped-verify-attn-tiles
         :tao3k/kontinuum/runtime/decode/gpu-native-weight-arena
-        :tao3k/kontinuum/runtime/decode/eagle-tree-draft-engine)
+        :tao3k/kontinuum/runtime/decode/eagle-tree-draft-engine
+        :tao3k/kontinuum/runtime/decode/eagle-safetensors-loader
+        :tao3k/kontinuum/runtime/decode/graph-dispatch-spec)
 
 (export shannon-entropy-bpat-pbt-test)
 
@@ -110,31 +113,148 @@
         (check (= (u32vector-ref ids 3) 79475) => #t)
         (check (= (u32vector-ref ids 4) 135000) => #t)
         (check (= (u32vector-ref ids 5) 88888) => #t))
-      ;; All 5 backends lower all 10 `eagle-draft-tiles.ss` kernels cleanly with zero vendor leaks in base!
+      ;; All 5 backends lower all 13 `eagle-draft-tiles.ss` kernels cleanly with zero vendor leaks in base!
       (for-each
         (lambda (L)
           (let ((ast (emit-eagle-draft-tiles-ast L)))
-            (check (= (length ast) 10) => #t)))
+            (check (= (length ast) 13) => #t)))
         (list MetalTileLowering. CudaTileLowering. RocmTileLowering.
               AscendTileLowering. VulkanTileLowering.))
       (let ((base-ast (emit-eagle-draft-tiles-ast TileLoweringBase.)))
         (check (%sexp-contains-sym? base-ast +forbidden-vendor-syms+) => #f)))
 
-    (test-case "6. KEG3 1-Layer EAGLE-3 payload codec & 110 MiB headroom guard (REQ-SEB-8)"
-      ;; OpenJEV-4B (`H=2560, I_d=1536`) in Q8_0 (~47.4 MiB) and Q4_0 (~25.1 MiB)
-      (let ((sz-q8 (eagle-keg3-payload-bytes 2560 1536 +eagle-dt-q8-0+))
-            (sz-q4 (eagle-keg3-payload-bytes 2560 1536 +eagle-dt-q4-0+))
-            (sz-g4 (eagle-keg3-payload-bytes 2816 2048 +eagle-dt-q8-0+))
-            (sz-big (eagle-keg3-payload-bytes 4096 8192 +eagle-dt-q8-0+)))
-        (check (> sz-q8 40000000) => #t)
-        (check (< sz-q8 55000000) => #t)
-        (check (> sz-q4 20000000) => #t)
-        (check (< sz-q4 30000000) => #t)
-        (check (eagle-budget-admissible? sz-q8) => #t)
-        (check (eagle-budget-admissible? sz-q4) => #t)
-        (check (eagle-budget-admissible? sz-g4) => #t)
+    (test-case "6. KEG3 1-Layer GQA Attention + SwiGLU codec, Draft KV & 110 MiB guard (REQ-SEB-8)"
+      ;; OpenJEV-4B (`H=2560, I_d=1024, n_q=8, n_kv=2, hd=128`) in Q8_0 (~47.9 MiB) and Q4_0 (~25.4 MiB)
+      (let ((sz-q8  (eagle-keg3-payload-bytes 2560 1024 +eagle-dt-q8-0+ 8 2 128))
+            (sz-q4  (eagle-keg3-payload-bytes 2560 1024 +eagle-dt-q4-0+ 8 2 128))
+            (sz-g4  (eagle-keg3-payload-bytes 2816 1024 +eagle-dt-q8-0+ 8 2 128))
+            (sz-big (eagle-keg3-payload-bytes 4096 8192 +eagle-dt-q8-0+ 8 2 128))
+            (kv-sz  (eagle-draft-kv-bytes 2 128 4096)))
+        (check (= kv-sz (* 2 4112 256 4)) => #t)
+        (check (> sz-q8 48000000) => #t)
+        (check (< sz-q8 52000000) => #t)
+        (check (> sz-q4 25000000) => #t)
+        (check (< sz-q4 28000000) => #t)
+        (check (eagle-budget-admissible? sz-q8 (+ kv-sz 2500000)) => #t)
+        (check (eagle-budget-admissible? sz-q4 (+ kv-sz 2500000)) => #t)
+        (check (eagle-budget-admissible? sz-g4 (+ kv-sz 2500000)) => #t)
         ;; Oversized draft layer (`> 110 MiB`) MUST be rejected!
-        (check (eagle-budget-admissible? sz-big) => #f)
-        ;; Invalid non-32-aligned dims or unsupported quant type return 0
-        (check (= (eagle-keg3-payload-bytes 2561 1536 +eagle-dt-q8-0+) 0) => #t)
-        (check (= (eagle-keg3-payload-bytes 2560 1536 99) 0) => #t)))))
+        (check (eagle-budget-admissible? sz-big kv-sz) => #f)
+        ;; Invalid non-32-aligned dims, bad GQA ratio, or unsupported quant type return 0
+        (check (= (eagle-keg3-payload-bytes 2561 1024 +eagle-dt-q8-0+ 8 2 128) 0) => #t)
+        (check (= (eagle-keg3-payload-bytes 2560 1024 +eagle-dt-q8-0+ 7 2 128) 0) => #t)
+        (check (= (eagle-keg3-payload-bytes 2560 1024 99 8 2 128) 0) => #t)
+        ;; File size includes 48 B header + payload + trailing 16K FR-Spec table
+        (check (= (eagle-keg3-file-bytes 2560 1024 +eagle-dt-q4-0+ 8 2 128 16384)
+                  (+ 48 sz-q4 65536)) => #t)))
+
+    (test-case "7. Q4_0 narrow-batch LM-Head enforces FP32 0-ULP & Pareto B=4/8/16 dispatch"
+      (check (plan-name (spec-lmhead-q6k-plan 2 4  #t 248320 2560)) => "mg_lmhead_spec_q4_0_m4")
+      (check (plan-name (spec-lmhead-q6k-plan 2 8  #t 248320 2560)) => "mg_lmhead_pk_v8_f32_q4_0")
+      (check (plan-name (spec-lmhead-q6k-plan 2 16 #t 248320 2560)) => "mg_lmhead_pk_v16_f32_q4_0"))
+
+    (test-case "8. Pure-Scheme Safetensors EAGLE-3 loader, IEEE-754 codecs, d2t FR-Spec & direct-2H fold"
+      ;; 8A. IEEE-754 F16 / BF16 / F32 bit codecs
+      (check (< (abs (- (ieee754-f16-u16->flonum (ieee754-flonum->f16-u16 -2.5)) -2.5)) 1e-4) => #t)
+      (check (< (abs (- (ieee754-f16-u16->flonum (ieee754-flonum->f16-u16 0.125)) 0.125)) 1e-5) => #t)
+      (check (< (abs (- (ieee754-bf16-u16->flonum #x3F80) 1.0)) 1e-6) => #t)
+      (check (< (abs (- (ieee754-bf16-u16->flonum #xC020) -2.5)) 1e-5) => #t)
+      (check (< (abs (- (ieee754-f32-u32->flonum #x3FC00000) 1.5)) 1e-6) => #t)
+      ;; 8B. Synthetic official HuggingFace direct-2H `.safetensors` + `I64 d2t` -> canonical `KEG3`
+      (let* ((join-comma (lambda (xs) (if (null? xs) "" (let lp ((r (cdr xs)) (acc (car xs)))
+                                                          (if (null? r) acc (lp (cdr r) (string-append acc "," (car r))))))))
+             (mk-st
+               (lambda (specs)
+                 (let* ((off 0)
+                        (parts '())
+                        (jparts
+                          (map (lambda (sp)
+                                 (let* ((nm (car sp)) (dt (cadr sp)) (sh (caddr sp)) (bs (cadddr sp))
+                                        (nb (u8vector-length bs)) (s0 off) (s1 (+ off nb)))
+                                   (set! off s1)
+                                   (set! parts (cons bs parts))
+                                   (string-append
+                                     "\"" nm "\":{\"dtype\":\"" dt "\",\"shape\":["
+                                     (join-comma (map number->string sh))
+                                     "],\"data_offsets\":[" (number->string s0) "," (number->string s1) "]}")))
+                               specs))
+                        (hdr-u8 (string->bytes (string-append "{" (join-comma jparts) "}")))
+                        (hlen   (u8vector-length hdr-u8))
+                        (out    (make-u8vector (+ 8 hlen off) 0)))
+                   (u8vector-set! out 0 (fxand hlen #xFF))
+                   (u8vector-set! out 1 (fxand (fxarithmetic-shift-right hlen 8) #xFF))
+                   (u8vector-set! out 2 (fxand (fxarithmetic-shift-right hlen 16) #xFF))
+                   (u8vector-set! out 3 (fxand (fxarithmetic-shift-right hlen 24) #xFF))
+                   (subu8vector-move! hdr-u8 0 hlen out 8)
+                   (let ((p (+ 8 hlen)))
+                     (for-each (lambda (b)
+                                 (let ((n (u8vector-length b)))
+                                   (subu8vector-move! b 0 n out p)
+                                   (set! p (+ p n))))
+                               (reverse parts)))
+                   out)))
+             (mk-f16 (lambda (cnt val)
+                       (let ((u (make-u8vector (* cnt 2) 0)) (b (ieee754-flonum->f16-u16 val)))
+                         (do ((i 0 (+ i 1))) ((>= i cnt) u)
+                           (u8vector-set! u (* i 2) (fxand b #xFF))
+                           (u8vector-set! u (+ (* i 2) 1) (fxand (fxarithmetic-shift-right b 8) #xFF))))))
+             (mk-bf16 (lambda (cnt bits)
+                        (let ((u (make-u8vector (* cnt 2) 0)))
+                          (do ((i 0 (+ i 1))) ((>= i cnt) u)
+                            (u8vector-set! u (* i 2) (fxand bits #xFF))
+                            (u8vector-set! u (+ (* i 2) 1) (fxand (fxarithmetic-shift-right bits 8) #xFF))))))
+             (mk-f32-one (lambda (cnt)
+                           (let ((u (make-u8vector (* cnt 4) 0)))
+                             (do ((i 0 (+ i 1))) ((>= i cnt) u)
+                               (u8vector-set! u (+ (* i 4) 2) #x80)
+                               (u8vector-set! u (+ (* i 4) 3) #x3F)))))
+             (mk-i64 (lambda (vals)
+                       (let* ((n (length vals)) (u (make-u8vector (* n 8) 0)))
+                         (let lp ((xs vals) (i 0))
+                           (if (null? xs) u
+                             (let ((v (car xs)))
+                               (u8vector-set! u (* i 8) (fxand v #xFF))
+                               (u8vector-set! u (+ (* i 8) 1) (fxand (fxarithmetic-shift-right v 8) #xFF))
+                               (lp (cdr xs) (+ i 1))))))))
+             ;; Direct-2H official EAGLE-3: H=64, I_d=64, n_q=2, n_kv=1, hd=32 -> q_dim=64, kv_dim=32
+             (st-dir2h
+               (mk-st (list
+                        (list "fc.weight"                          "F16"  '(64 192) (mk-f16 (* 64 192) 0.5))
+                        (list "midlayer.input_layernorm.weight"    "F32"  '(64)     (mk-f32-one 64))
+                        (list "midlayer.hidden_norm.weight"        "F32"  '(64)     (mk-f32-one 64))
+                        (list "midlayer.self_attn.q_proj.weight"   "F16"  '(64 128) (mk-f16 (* 64 128) 0.25))
+                        (list "midlayer.self_attn.k_proj.weight"   "F16"  '(32 128) (mk-f16 (* 32 128) -0.25))
+                        (list "midlayer.self_attn.v_proj.weight"   "F16"  '(32 128) (mk-f16 (* 32 128) 0.5))
+                        (list "midlayer.self_attn.o_proj.weight"   "BF16" '(64 64)  (mk-bf16 (* 64 64) #x3F00))
+                        (list "midlayer.post_attention_layernorm.weight" "F32" '(64) (mk-f32-one 64))
+                        (list "midlayer.mlp.gate_proj.weight"      "BF16" '(64 64)  (mk-bf16 (* 64 64) #x3F00))
+                        (list "midlayer.mlp.up_proj.weight"        "BF16" '(64 64)  (mk-bf16 (* 64 64) #x3F00))
+                        (list "midlayer.mlp.down_proj.weight"      "BF16" '(64 64)  (mk-bf16 (* 64 64) #x3F00))
+                        (list "norm.weight"                        "F32"  '(64)     (mk-f32-one 64))
+                        ;; d2t offsets: tid[i] = i + d2t[i] -> [100, 200, 300, 500]
+                        (list "d2t"                                "I64"  '(4)      (mk-i64 '(100 199 298 497))))))
+             (keg (eagle-safetensors->keg3-u8vector st-dir2h 64 2048 +eagle-dt-q4-0+ 2 1 32 1000000.0))
+             (hdr (and keg (eagle-keg3-parse-header keg 64))))
+        (check (safetensors-buffer? st-dir2h) => #t)
+        (check (u8vector? keg) => #t)
+        (check (safetensors-buffer? keg) => #f)
+        (check (eagle-keg3-header? hdr) => #t)
+        (check (eagle-keg3-header-flags hdr) => +eagle-flag-direct-2h-qkv+)
+        (check (eagle-keg3-header-frspec-cnt hdr) => 4)
+        (let ((fr (eagle-keg3-extract-frspec-u32 keg (+ +eagle-keg3-header-bytes+ (eagle-keg3-header-weight-bytes hdr)) 4)))
+          (check (u32vector-ref fr 0) => 100)
+          (check (u32vector-ref fr 1) => 200)
+          (check (u32vector-ref fr 2) => 300)
+          (check (u32vector-ref fr 3) => 500))
+        ;; Wrong expected hidden dimension MUST fail closed (`#f`)
+        (check (eagle-safetensors->keg3-u8vector st-dir2h 128 2048 +eagle-dt-q4-0+ 2 1 32 1000000.0) => #f)))
+
+    (test-case "9. Grouped Verify GQA (`T_BLK=8`, `8x` KV reuse) 5-backend lowering"
+      (for-each
+        (lambda (L)
+          (let ((ast (emit-grouped-verify-attn-tiles-ast L)))
+            (check (= (length ast) 3) => #t)))
+        (list MetalTileLowering. CudaTileLowering. RocmTileLowering.
+              AscendTileLowering. VulkanTileLowering.))
+      (let ((base-ast (emit-grouped-verify-attn-tiles-ast TileLoweringBase.)))
+        (check (%sexp-contains-sym? base-ast +forbidden-vendor-syms+) => #f)))))

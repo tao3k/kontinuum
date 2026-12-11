@@ -113,15 +113,24 @@
         '("mg_lmhead_shortlist" "mg_kv_compact_tree" "mg_compact_rows_by_plan"
           "mg_gdn_conv1d_silu_b" "mg_gdn_l2norm_qk_b" "mg_gdn_recurrence_b"
           "mg_gdn_recurrence_b1" "mg_gqa_attn_d128_b" "mg_gqa_attn_d256_b"
-          "mg_gqa_attn_d512_b" "mg_router_sel_mass_b"))))
+          "mg_gqa_attn_d512_b" "mg_gqa_vgrp_d128_b" "mg_gqa_vgrp_d256_b"
+          "mg_gqa_vgrp_d512_b" "mg_router_sel_mass_b"))))
   (void))
 
 (def (%warmup-decode-gpu-residency! sess prog tenc prn) => :void
   (when (and (fx= (gpu-prog-pos prog) 0) (fx> (gpu-prog-op-count prog) 0))
     (with-catch (lambda (_e) (void))
       (lambda ()
-        (let ((m4 (make-u32vector 4 0)))
+        (let ((m4 (make-u32vector 4 0)) (nops (gpu-prog-op-count prog)))
           (gpu-prog-run-step! prog tenc 0 0.0 0 m4 prn)
+          ;; Warm narrow-batch `B=8` GPU residency & verify-GQA PSOs once before Turn 1
+          (gpu-prog-ensure-batch-capacity! prog 8)
+          (let ((tok8 (make-s32vector 8 0)) (out8 (make-s32vector 8 -1)) (st4 (make-u32vector 4 0)))
+            (when (fx= (gpu-prog-begin-wave! prog tok8 8 0 #f) 0)
+              (let ((tk (graph-tape-submit-range! tenc 0 nops 8 0 1 0)))
+                (when (fx>= tk 0) (gpu-prog-wait-ticket! prog tk))
+                (gpu-prog-release-tickets! prog)
+                (gpu-prog-end-wave! prog 8 1 1 out8 st4))))
           (model-session-reset! sess)))))
   (void))
 
@@ -275,7 +284,12 @@
           (let ((ora (epistemic-wave-session-grammar-opt d.wave-sess)))
             (when ora (StructuralGrammarOracleIface-reset-oracle! ora)))
           (when d.eagle-engine
-            (eagle-engine-update-frspec-context! d.eagle-engine s32))
+            (eagle-engine-update-frspec-context! d.eagle-engine s32)
+            (let* ((pf-slice-n (fx+ (fx- n-pf eff-st) 1))
+                   (pf-slice   (make-s32vector pf-slice-n 0)))
+              (do ((k 0 (fx+ k 1))) ((fx>= k pf-slice-n))
+                (s32vector-set! pf-slice k (s32vector-ref s32 (fx+ eff-st k))))
+              (eagle-engine-commit-prefill! d.eagle-engine pf-slice (fx= eff-st 0))))
           (if (or (not d.drafter-seeded?) (fx= eff-st 0))
             (begin
               (mb-pool-reset! (epistemic-wave-session-mb-pool d.wave-sess))

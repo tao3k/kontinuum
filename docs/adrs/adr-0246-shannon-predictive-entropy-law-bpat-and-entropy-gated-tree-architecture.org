@@ -119,6 +119,33 @@ contaminates the architectural mental model.
 - =std/algorithms/entropy-tree-governor.ss= becomes the single pure-Scheme
   authority governing dynamic tree width $B^*$, calibration $\kappa$, MoE
   marginal-expert priority, and Maxwell's Demon observer throttling.
-- =runtime/decode/gpu-native-weight-arena.ss= and
-  =runtime/decode/semantic-tree-draft-engine.ss= implement Pillars 2 and 1
+- =runtime/decode/gpu-native-weight-arena.ss=,
+  =kernel/tile-pipeline/graph-ast/grouped-verify-attn-tiles.ss=,
+  =runtime/decode/eagle-keg3-codec.ss=,
+  =runtime/decode/eagle-safetensors-loader.ss=, and
+  =runtime/decode/eagle-tree-draft-engine.ss= implement Pillars 2 and 1
   purely in POO + 5-backend portable =tile-op-dsl.ss= with zero C/FFI edits.
+
+** 5. Future Phase: Pure-Scheme Periodic Vertical-Domain Self-Distillation
+
+The inference engine mainline strictly excludes training loops and external
+Python dependencies: it natively loads published community EAGLE-3 draft heads
+(GGUF/Safetensors/KEG3) and delivers zero-training acceleration on arbitrary
+target models via =Q4_0_GPU=, =ExactBitplaneLmHeadPruner.=, and entropy-gated
+structured/suffix trees.
+
+As a dedicated future subsystem built purely in Gerbil Scheme atop Kontinuum's
+own GPU graph executor (zero Python/PyTorch/MLX dependency), Kontinuum will
+support *periodic vertical-domain self-distillation* for enterprise deployments:
+- *Scenario*: Vertical industries (finance, legal, healthcare, private
+  engineering repositories, industrial SOPs) operate on bounded, proprietary
+  domain corpora whose real conditional entropy $H(Y \mid \text{Domain})$ is
+  dramatically lower than open-domain web text.
+- *Mechanism*: During scheduled off-peak windows, an enterprise node replays
+  retained private hidden-tap trajectories =(h_lo, h_mid, h_hi)= through a
+  pure-Scheme GPU graph optimizer to periodically refresh its compact
+  (=<= 48 MiB=) 1-Layer GQA Attention + embedded Frequency-Ranked =18K FR-Spec=
+  draft head without data ever leaving the premises.
+- *Guarantee*: Because target verification remains unconditionally =0-ULP=
+  exact, domain-distilled draft heads monotonically drive =BPAT= downward on
+  proprietary enterprise workloads while preserving 100% target fidelity.

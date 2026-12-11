@@ -401,7 +401,6 @@
       #t
       ;; Cold match-len <= 2: estimate geometric chain alpha from match-len & kappa
       (let* ((alpha (fl* g.kappa-ewma (if (fx>= match-len 2) 0.58 0.35)))
-             (k     (fx- cand-width 1))
              (el    (if (fl>= alpha 0.999)
                       (exact->inexact cand-width)
                       (fl/ (fl- 1.0 (:- (expt alpha (exact->inexact cand-width)) :flonum))

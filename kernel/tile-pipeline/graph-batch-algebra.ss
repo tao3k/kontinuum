@@ -30,7 +30,8 @@
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/ffn-bitplane-pruning-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/bitplane-self-draft-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/moe-router-mass-tiles
-        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/moe-lookahead-confinement-tiles)
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/moe-lookahead-confinement-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/grouped-verify-attn-tiles)
 
 (export emit-graph-batch-core-ast)
 
@@ -63,4 +64,5 @@
           (emit-ffn-bitplane-pruning-tiles-ast)
           (emit-bitplane-self-draft-tiles-ast)
           (emit-moe-router-mass-tiles-ast)
-          (emit-moe-lookahead-confinement-tiles-ast)))
+          (emit-moe-lookahead-confinement-tiles-ast)
+          (emit-grouped-verify-attn-tiles-ast)))

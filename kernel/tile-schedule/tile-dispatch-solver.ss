@@ -329,9 +329,11 @@
          (or sxhalf? (not (tile-kernel-descriptor-requires-half-staging? desc)))
          (fx<= (tile-kernel-descriptor-sram-bytes desc) core-sram)
          (fx<= (tile-kernel-descriptor-live-mma-accumulators desc) max-live)
-         (or (not require-0ulp-body?)
-             (eq? op-kind 'lm-head)
-             (eq? (tile-kernel-descriptor-accumulator-precision desc) 'fp32-zero-ulp)))))
+         (and (or (not (and (eq? op-kind 'lm-head) (eq? dtype 'q4_0) (fx<= B 16)))
+                  (eq? (tile-kernel-descriptor-accumulator-precision desc) 'fp32-zero-ulp))
+              (or (not require-0ulp-body?)
+                  (eq? op-kind 'lm-head)
+                  (eq? (tile-kernel-descriptor-accumulator-precision desc) 'fp32-zero-ulp))))))
 
 ;; Extract an immutable physics snapshot ONCE per solve cache miss (zero POO lookups in inner loop).
 (def (snapshot-profile-physics profile) => profile-physics-snapshot
@@ -389,6 +391,9 @@
          (coal-pen  (cond
                       ((and mma? (fx>= bn 64) (< row-chunk 32.0))
                        (+ 1.0 (* 0.65 (/ (- 32.0 row-chunk) 32.0))))
+                      ((and (eq? fam 'zero-shift-hoisted-gemv)
+                            (eq? d.op-kind 'lm-head) (eq? dt 'q4_0) (fx>= bm 4))
+                       1.22)
                       ((eq? fam 'zero-shift-hoisted-gemv) c.zero-shift-factor)
                       ((eq? fam 'coalesced-narrow-mma)    c.coalesced-narrow-factor)
                       (else 1.0)))
@@ -401,6 +406,7 @@
                             (memq dt '(q5_k q6_k)))
                        1.65)
                       ((and (eq? fam 'register-specialized-gemv)
+                            (not (and (eq? d.op-kind 'lm-head) (eq? dt 'q4_0) (fx<= bm 4)))
                             (fx>= (fx* bm rpw) 16))
                        1.65)
                       (else 1.0)))

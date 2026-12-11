@@ -18,15 +18,23 @@
   +eagle-frspec-ctx-cap+
   +eagle-max-tap-rows+
   +eagle-state-pool-slots+
+  +eagle-draft-kv-max-seq+
+  +eagle-draft-kv-tree-slots+
   +eagle-keg3-magic+
   +eagle-keg3-header-bytes+
+  +eagle-flag-direct-2h-qkv+
   +eagle-dt-q4-0+
   +eagle-dt-q8-0+
   +eagle-dt-q6-k+
   (struct-out eagle-hidden-taps)
+  (struct-out eagle-keg3-header)
   eagle-read-u32-le
   eagle-qrow-bytes
   eagle-keg3-payload-bytes
+  eagle-draft-kv-bytes
+  eagle-keg3-file-bytes
+  eagle-keg3-extract-frspec-u32
+  eagle-keg3-parse-header
   eagle-budget-admissible?
   eagle-frspec-pso-name
   discover-eagle-hidden-taps
@@ -36,10 +44,13 @@
 (def +eagle-frspec-max-entries+      18432) ;; 16,384 frequent + 2,048 live context (`72 KiB`)
 (def +eagle-frspec-freq-cap+         16384)
 (def +eagle-frspec-ctx-cap+           2048)
-(def +eagle-max-tap-rows+               16)
-(def +eagle-state-pool-slots+            8)
+(def +eagle-max-tap-rows+                64) ;; captures all <=64 prompt/verify rows (`1.875 MiB` @ H=2560)
+(def +eagle-state-pool-slots+            16) ;; tree draft hidden-state pool slots
+(def +eagle-draft-kv-max-seq+          4096) ;; grounded prefix Draft KV capacity
+(def +eagle-draft-kv-tree-slots+         16) ;; scratch tree-branch Draft KV slots (`max_seq .. max_seq+15`)
 (def +eagle-keg3-magic+          #x3347454B) ;; "KEG3" little-endian
-(def +eagle-keg3-header-bytes+          32)
+(def +eagle-keg3-header-bytes+           48) ;; canonical 1-Layer GQA Attention + SwiGLU + FR-Spec header
+(def +eagle-flag-direct-2h-qkv+           1) ;; bit 0: official EAGLE-3 direct-2H QKV (`norm_emb`/`norm_hid` folded)
 
 ;; Wire dtype constants matching `device-program.ss` / GGUF
 (def +eagle-dt-q4-0+  2)
@@ -58,20 +69,97 @@
           ((fx= qtype +eagle-dt-q8-0+) (fx* nb 34))
           (else 0))))
 
-;; Exact payload byte size (excluding 32 B header) for a `KEG3` 1-layer EAGLE-3 head:
-;;   `W_fc[H, 3H]`, `W_in[H, 2H]`, `W_norm1[H] (f32)`,
-;;   `W_gate[Id, H]`, `W_up[Id, H]`, `W_down[H, Id]`, `W_out_norm[H] (f32)`.
-(def (eagle-keg3-payload-bytes (H : :fixnum) (I-d : :fixnum) (qtype : :fixnum)) => :fixnum
-  (if (or (fx<= H 0) (fx<= I-d 0) (not (fx= (fxmodulo H 32) 0)) (not (fx= (fxmodulo I-d 32) 0))
-          (and (not (fx= qtype +eagle-dt-q4-0+)) (not (fx= qtype +eagle-dt-q8-0+))))
+;; Exact weight payload byte size (excluding 48 B header & trailing FR-Spec table)
+;; for the 1-Layer Causal GQA Self-Attention + SwiGLU EAGLE-3 draft head:
+;;   - `flags & 1 == 0` (`in_proj` layout): `W_fc[H,3H]`, `W_in[H,2H]`, `W_norm_attn[H]`,
+;;     `W_qkv[qkv_dim,H]`, `W_o[H,q_dim]`, `W_norm_ffn[H]`, `W_gate/up/down`, `W_norm_out[H]`.
+;;   - `flags & 1 == 1` (official `direct-2H` layout): `W_fc[H,3H]`, `W_qkv[qkv_dim,2H]`
+;;     (with `input_layernorm` & `hidden_norm` algebraically folded), `W_o`, `W_norm_ffn`, `MLP`, `W_norm_out`.
+(def (eagle-keg3-payload-bytes (H : :fixnum) (I-d : :fixnum) (qtype : :fixnum)
+                               (n-q : :fixnum := 8) (n-kv : :fixnum := 2) (hd : :fixnum := 128)
+                               (flags : :fixnum := 0)) => :fixnum
+  (let* ((q-dim    (fx* n-q hd))
+         (kv-dim   (fx* n-kv hd))
+         (qkv-dim  (fx+ q-dim (fx* 2 kv-dim)))
+         (dir-2h?  (not (fx= (fxand flags +eagle-flag-direct-2h-qkv+) 0))))
+    (if (or (fx<= H 0) (fx<= I-d 0) (fx<= n-q 0) (fx<= n-kv 0) (fx<= hd 0)
+            (fx> hd 128) (not (fx= (fxmodulo n-q n-kv) 0))
+            (not (fx= (fxmodulo H 32) 0)) (not (fx= (fxmodulo I-d 32) 0))
+            (not (fx= (fxmodulo q-dim 32) 0)) (not (fx= (fxmodulo kv-dim 32) 0))
+            (and (not (fx= qtype +eagle-dt-q4-0+)) (not (fx= qtype +eagle-dt-q8-0+))))
+      0
+      (+ (* H       (eagle-qrow-bytes (* 3 H) qtype))
+         (if dir-2h?
+           (* qkv-dim (eagle-qrow-bytes (* 2 H) qtype))
+           (+ (* H       (eagle-qrow-bytes (* 2 H) qtype))
+              (* H       4)
+              (* qkv-dim (eagle-qrow-bytes H qtype))))
+         (* H       (eagle-qrow-bytes q-dim qtype))
+         (* H       4)
+         (* I-d     (eagle-qrow-bytes H qtype))
+         (* I-d     (eagle-qrow-bytes H qtype))
+         (* H       (eagle-qrow-bytes I-d qtype))
+         (* H       4)))))
+
+;; Exact Draft KV Cache byte size (`K + V` FP32 across `max_seq + 16` slots).
+(def (eagle-draft-kv-bytes (n-kv : :fixnum) (hd : :fixnum)
+                           (max-seq : :fixnum := +eagle-draft-kv-max-seq+)) => :fixnum
+  (if (or (fx<= n-kv 0) (fx<= hd 0) (fx<= max-seq 0))
     0
-    (+ (* H (eagle-qrow-bytes (* 3 H) qtype))
-       (* H (eagle-qrow-bytes (* 2 H) qtype))
-       (* H 4)
-       (* I-d (eagle-qrow-bytes H qtype))
-       (* I-d (eagle-qrow-bytes H qtype))
-       (* H (eagle-qrow-bytes I-d qtype))
-       (* H 4))))
+    (* 2 (+ max-seq +eagle-draft-kv-tree-slots+) n-kv hd 4)))
+
+(def (eagle-keg3-file-bytes (H : :fixnum) (I-d : :fixnum) (qtype : :fixnum)
+                            (n-q : :fixnum := 8) (n-kv : :fixnum := 2) (hd : :fixnum := 128)
+                            (frspec-cnt : :fixnum := 0) (flags : :fixnum := 0)) => :fixnum
+  (let ((wb (eagle-keg3-payload-bytes H I-d qtype n-q n-kv hd flags)))
+    (if (or (fx<= wb 0) (fx< frspec-cnt 0) (fx> frspec-cnt +eagle-frspec-freq-cap+))
+      0
+      (+ +eagle-keg3-header-bytes+ wb (* frspec-cnt 4)))))
+
+(def (eagle-keg3-extract-frspec-u32 (u8 : :u8vector) (off : :fixnum) (cnt : :fixnum)) => :u32vector
+  (let ((out (make-u32vector cnt 0)))
+    (do ((i 0 (fx+ i 1))) ((fx>= i cnt) out)
+      (u32vector-set! out i (eagle-read-u32-le u8 (fx+ off (fx* i 4)))))))
+
+(defstruct eagle-keg3-header
+  ((H            : :fixnum)
+   (I-d          : :fixnum)
+   (qtype        : :fixnum)
+   (eps-u32      : :fixnum)
+   (n-q          : :fixnum)
+   (n-kv         : :fixnum)
+   (hd           : :fixnum)
+   (rope-u32     : :fixnum)
+   (frspec-cnt   : :fixnum)
+   (flags        : :fixnum)
+   (weight-bytes : :fixnum)
+   (kv-bytes     : :fixnum)
+   (total-bytes  : :fixnum))
+  transparent: #t
+  final: #t)
+
+(def (eagle-keg3-parse-header (u8 : :u8vector) (H-exp : :fixnum))
+  (let ((len (u8vector-length u8)))
+    (if (fx< len +eagle-keg3-header-bytes+)
+      #f
+      (let* ((magic (eagle-read-u32-le u8 0))
+             (fmt   (eagle-read-u32-le u8 4))
+             (H     (eagle-read-u32-le u8 8))
+             (I-d   (eagle-read-u32-le u8 12))
+             (qtype (eagle-read-u32-le u8 16))
+             (n-q   (eagle-read-u32-le u8 20))
+             (n-kv  (eagle-read-u32-le u8 24))
+             (hd    (eagle-read-u32-le u8 28))
+             (rt    (let ((x (eagle-read-u32-le u8 32))) (if (fx= x 0) #x49742400 x)))
+             (fcnt  (eagle-read-u32-le u8 36))
+             (eps   (let ((x (eagle-read-u32-le u8 40))) (if (fx= x 0) #x358637BD x)))
+             (flags (eagle-read-u32-le u8 44))
+             (wsz   (eagle-keg3-payload-bytes H I-d qtype n-q n-kv hd flags))
+             (kvsz  (eagle-draft-kv-bytes n-kv hd))
+             (tot   (eagle-keg3-file-bytes H I-d qtype n-q n-kv hd fcnt flags)))
+        (and (fx= magic +eagle-keg3-magic+) (fx= fmt 1) (fx= H H-exp)
+             (fx> wsz 0) (fx> tot 0) (fx= len tot)
+             (make-eagle-keg3-header H I-d qtype eps n-q n-kv hd rt fcnt flags wsz kvsz tot))))))
 
 (def (eagle-budget-admissible? (draft-weight-bytes : :fixnum)
                                (workspace-bytes : :fixnum := 262144)) => :boolean
