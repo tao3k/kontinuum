@@ -19,6 +19,7 @@
 (import :std/interface
         (only-in :clan/poo/object .def)
         :tao3k/kontinuum/std/contracts/objects
+        :tao3k/kontinuum/std/algorithms/entropy-tree-governor
         :tao3k/kontinuum/runtime/emmu-kv/types
         "../../device-program.ss"
         "../../graph-dispatch-encoder.ss"
@@ -34,35 +35,17 @@
         "suffix-tree-drafter.ss")
 
 (export
-  ;; 1. Multi-Branch Trigram + Top-3 Bigram Context Pool
-  +mb-pool-max-branches+
-  +mb-pool-max-chain+
-  +mb-pool-default-cap+
+  +mb-pool-max-branches+ +mb-pool-max-chain+ +mb-pool-default-cap+
   (struct-out multi-branch-draft-pool)
-  create-multi-branch-draft-pool
-  mb-pool-reset!
-  mb-pool-seed-tokens!
-  mb-pool-observe-token!
-  mb-pool-observe-pair!
-  mb-pool-query-trigram
-  mb-pool-query-bigram-branches
-  mb-pool-stats
-
-  ;; 2. True Multi-Branch Tree-First `V` Builder (`is_tree = 1`)
+  create-multi-branch-draft-pool mb-pool-reset! mb-pool-seed-tokens!
+  mb-pool-observe-token! mb-pool-observe-pair!
+  mb-pool-query-trigram mb-pool-query-bigram-branches mb-pool-stats
   jacobi-build-multibranch-tree-v!
-
-  ;; 3. Unified Epistemic Wave Session (`R1` + Tree `V ∪ J` + CEGAR + MoE Sparse)
   (struct-out epistemic-wave-session)
-  create-epistemic-wave-session
-  pb-session-reset!
-  pb-session-begin-turn!
-  pb-session-seed-tokens!
-  pb-session-seed-delta-tokens!
-  pb-session-attach-grammar!
-  pb-session-flush!
-  pb-session-try-r0-cst-reuse!
-  pb-session-step!
-  pb-session-stats
+  create-epistemic-wave-session pb-session-reset! pb-session-begin-turn!
+  pb-session-seed-tokens! pb-session-seed-delta-tokens!
+  pb-session-attach-grammar! pb-session-flush! pb-session-discard-pending-r1!
+  pb-session-try-r0-cst-reuse! pb-session-step! pb-session-stats
   EpistemicWaveDriver.)
 
 (def (%now-us) => :flonum
@@ -256,10 +239,12 @@
    (grammar-hard-r1?  : :boolean) ;; `#t` = R1 0-DRAM forced strides; `#f` = unconstrained 0-ULP soft branching
    (moe-sparse-opt    : :t)       ;; optional `moe-certified-sparse-driver` (Campaign 2B)
    (cegar-opt         : :t)       ;; optional `cegar-live-session` (Campaign 2A)
+   (entropy-gov       : entropy-tree-governor) ;; ADR-0246 Shannon Entropy & BPAT Governor
    (v-toks-buf        : :s32vector)
    (v-pars-buf        : :s32vector)
    (r1-probe-buf      : :s32vector)
    (r1-sync-buf       : :s32vector)
+   (pending-r1-len    : :fixnum)
    (r1-closed-s32     : :s32vector)
    (r1-mask-u32       : :u32vector)
    (r1-mask-buf-id    : :fixnum)
@@ -308,16 +293,12 @@
       (and grammar-hard-r1? #t)
       (and (moe-certified-sparse-driver? moe-sparse-opt) moe-sparse-opt)
       (and (cegar-live-session? cegar-opt) cegar-opt)
-      (make-s32vector 32 0)
-      (make-s32vector 32 -1)
-      (make-s32vector 64 0)
-      (make-s32vector 65 0)
-      (make-s32vector 64 0)
-      (make-u32vector 64 0)
-      (if (fixnum? mbuf) mbuf -1)
-      (make-u32vector 4 0)
-      -1 -1 1 0 0
-      0 0 0 0 0 0 0 0 0 0 0 0 0 0 0)))
+      (create-entropy-tree-governor 2380000000.0
+                                    (jacobi-metal-driver-has-moe? jdrv)
+                                    (jacobi-metal-driver-has-rec? jdrv))
+      (make-s32vector 32 0) (make-s32vector 32 -1) (make-s32vector 64 0) (make-s32vector 65 0) 0
+      (make-s32vector 64 0) (make-u32vector 64 0) (if (fixnum? mbuf) mbuf -1) (make-u32vector 4 0)
+      -1 -1 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0)))
 
 (def (pb-session-attach-grammar! (sess : epistemic-wave-session)
                                  grammar-opt
@@ -329,15 +310,27 @@
     (set! s.grammar-hard-r1? hard-r1?))
   (void))
 
-(def (pb-session-flush! (sess : epistemic-wave-session)) => :fixnum
+(def (pb-session-discard-pending-r1! (sess : epistemic-wave-session)) => :fixnum
+  (using (s sess :- epistemic-wave-session)
+    (let ((n s.pending-r1-len)) (set! s.pending-r1-len 0) n)))
+
+(def (pb-session-flush! (sess : epistemic-wave-session) (force-moe-kv? : :boolean := #f)) => :fixnum
   (using (s sess :- epistemic-wave-session)
     (let ((fl (if (and s.cegar-opt (cegar-live-has-pending-tail? s.cegar-opt))
                 (let ((n (cegar-canonical-flush-before-r1-or-wave! s.cegar-opt)))
                   (when (fx> n 0) (set! s.g5-tail-flushes (fx+ s.g5-tail-flushes 1)))
                   n)
                 0)))
+      (when (fx> s.pending-r1-len 0)
+        (let ((n s.pending-r1-len))
+          (set! s.pending-r1-len 0)
+          (gpu-prog-sync-forced-span!
+            (jacobi-metal-driver-prog s.jdrv) (jacobi-metal-driver-tenc s.jdrv) s.r1-sync-buf n 0)))
+      ;; ADR-0246 RB-8E/BT-8E: never pay eager short-burst MoE KV flush (< 12 dirty tokens) mid-turn!
       (when (and s.moe-sparse-opt
-                 (fx> (moe-certified-sparse-driver-dirty-sparse-hits s.moe-sparse-opt) 0))
+                 (fx> (moe-certified-sparse-driver-dirty-sparse-hits s.moe-sparse-opt) 0)
+                 (or force-moe-kv?
+                     (fx>= (moe-certified-sparse-driver-dirty-count s.moe-sparse-opt) 12)))
         (moe-sparse-flush-dirty-kv! s.moe-sparse-opt))
       fl)))
 
@@ -350,26 +343,13 @@
     (when s.grammar-opt (StructuralGrammarOracleIface-reset-oracle! s.grammar-opt))
     (when s.moe-sparse-opt (moe-sparse-driver-reset-stats! s.moe-sparse-opt))
     (when s.cegar-opt (cegar-live-reset! s.cegar-opt))
-    (set! s.prev2-tok -1)
-    (set! s.prev1-tok -1)
-    (set! s.step-seed 1)
-    (set! s.turn-tokens-emitted 0)
-    (set! s.accept-streak 0)
-    (set! s.total-waves 0)
-    (set! s.total-tokens 0)
-    (set! s.r1-hard-waves 0)
-    (set! s.r1-forced-tokens 0)
-    (set! s.r1-fused-waves 0)
-    (set! s.r1-fused-spec-bonus 0)
-    (set! s.r1-closed-masked-steps 0)
-    (set! s.r0-cst-waves 0)
-    (set! s.r0-cst-tokens 0)
-    (set! s.tree-branch-waves 0)
-    (set! s.tree-branch-wins 0)
-    (set! s.grammar-tree-nodes 0)
-    (set! s.moe-sparse-b1-steps 0)
-    (set! s.cegar-b1-steps 0)
-    (set! s.g5-tail-flushes 0))
+    (entropy-governor-reset! s.entropy-gov)
+    (set! s.pending-r1-len 0) (set! s.prev2-tok -1) (set! s.prev1-tok -1) (set! s.step-seed 1)
+    (set! s.turn-tokens-emitted 0) (set! s.accept-streak 0) (set! s.total-waves 0) (set! s.total-tokens 0)
+    (set! s.r1-hard-waves 0) (set! s.r1-forced-tokens 0) (set! s.r1-fused-waves 0) (set! s.r1-fused-spec-bonus 0)
+    (set! s.r1-closed-masked-steps 0) (set! s.r0-cst-waves 0) (set! s.r0-cst-tokens 0)
+    (set! s.tree-branch-waves 0) (set! s.tree-branch-wins 0) (set! s.grammar-tree-nodes 0)
+    (set! s.moe-sparse-b1-steps 0) (set! s.cegar-b1-steps 0) (set! s.g5-tail-flushes 0))
   (void))
 
 (def (pb-session-begin-turn! (sess : epistemic-wave-session)) => :void
@@ -567,18 +547,23 @@
                          (acc-done? (and s.grammar-raw-opt (lr-structural-oracle-accepted? s.grammar-raw-opt)))
                          (want-lm?  (and (fx< tot-k room) (not acc-done?)))
                          (sync-n    (if want-lm? (fx+ tot-k 1) tot-k))
+                         (lazy-done? (and (not want-lm?) acc-done?))
                          (n-cl      (if (and want-lm? s.grammar-raw-opt (fx>= s.r1-mask-buf-id 0))
                                       (lr-structural-oracle-probe-strict-closed-set! s.grammar-raw-opt s.r1-closed-s32 64)
                                       0))
-                         (nt        (if (fx> n-cl 0)
-                                      (begin
-                                        (%pb-upload-r1-shortlist! s prog n-cl)
-                                        (set! s.r1-closed-masked-steps (fx+ s.r1-closed-masked-steps 1))
-                                        (dynamic-wind
-                                          (lambda () (graph-tape-set-shortlist! tenc s.r1-mask-buf-id n-cl))
-                                          (lambda () (gpu-prog-sync-forced-span! prog tenc s.r1-sync-buf sync-n 1))
-                                          (lambda () (graph-tape-clear-shortlist! tenc))))
-                                      (gpu-prog-sync-forced-span! prog tenc s.r1-sync-buf sync-n (if want-lm? 1 0)))))
+                         (nt        (cond
+                                      (lazy-done?
+                                       (set! s.pending-r1-len sync-n)
+                                       0)
+                                      ((fx> n-cl 0)
+                                       (%pb-upload-r1-shortlist! s prog n-cl)
+                                       (set! s.r1-closed-masked-steps (fx+ s.r1-closed-masked-steps 1))
+                                       (dynamic-wind
+                                         (lambda () (graph-tape-set-shortlist! tenc s.r1-mask-buf-id n-cl))
+                                         (lambda () (gpu-prog-sync-forced-span! prog tenc s.r1-sync-buf sync-n 1))
+                                         (lambda () (graph-tape-clear-shortlist! tenc))))
+                                      (else
+                                       (gpu-prog-sync-forced-span! prog tenc s.r1-sync-buf sync-n (if want-lm? 1 0))))))
                     (if (fx< nt 0)
                       (values 0 1 'r1-error)
                       (let* ((n-em (if want-lm? (fx+ tot-k 1) tot-k))
@@ -586,11 +571,15 @@
                         (when want-lm? (s32vector-set! out-accepted tot-k nt))
                         (%pb-record-emitted! s cur-tok out-accepted n-em tot-k)
                         (jacobi-metal-observe-external-tokens! d cur-tok out-accepted n-em w-us)
+                        (entropy-governor-observe-wave!
+                          s.entropy-gov sync-n n-em (fl/ w-us 1000.0) 0.0 (if lazy-done? 0.0 -1.0))
                         (set! s.r1-hard-waves (fx+ s.r1-hard-waves 1))
                         (set! s.r1-forced-tokens (fx+ s.r1-forced-tokens tot-k))
                         (set! s.total-waves (fx+ s.total-waves 1))
                         (set! s.total-tokens (fx+ s.total-tokens n-em))
-                        (values n-em 0 (if (fx> n-cl 0) 'r1-forced-shortlist 'r1-forced)))))))))
+                        (values n-em 0 (cond (lazy-done? 'r1-forced-lazy)
+                                             ((fx> n-cl 0) 'r1-forced-shortlist)
+                                             (else 'r1-forced))))))))))
           ;; Regime 1b: GPU-Native Hard Closed-Set `R1` Shortlist (`|O(C)| > 1`, `< 0.05 ms` LM-Head)!
           (let ((n-cl-direct (if (and s.grammar-hard-r1? s.grammar-raw-opt (fx>= s.r1-mask-buf-id 0))
                                (lr-structural-oracle-probe-strict-closed-set!
@@ -628,32 +617,43 @@
                  (cold-cap (if has-m? 2 4)))
             (s32vector-set! s.v-toks-buf 0 cur-tok)
             (s32vector-set! s.v-pars-buf 0 -1)
-            (let-values (((sx-n sx-br _sx-ml)
+            (let-values (((sx-n sx-br sx-ml)
                           (if turn-0?
                             (values 1 0 0)
                             (suffix-drafter-propose-from-root!
                               s.suffix-drv ring tlen cur-tok 0
                               s.v-toks-buf s.v-pars-buf 1 wave-cap 2 #t cold-cap hot?
                               s.turn-tokens-emitted))))
+              ;; ADR-0246 RB-8A/BT-8A: Entropy-gated cold-probe guard blocks negative-ROI
+              ;; high-surprisal probes when calibrated E[L] does not beat live tau(B)!
+              (let* ((sx-admit? (and (fx> sx-n 1)
+                                     (entropy-governor-admit-cold-probe?
+                                       s.entropy-gov sx-ml sx-n hot? #f)))
+                     (sx-n-eff  (if sx-admit? sx-n 1))
+                     (sx-br-eff (if sx-admit? sx-br 0)))
               (let-values (((v-n br-cnt g-nodes)
                             (cond
-                              ((fx> sx-n 1)
-                               (if (and has-r? (fx> sx-br 0) (fx> sx-n 8))
+                              ((fx> sx-n-eff 1)
+                               (if (and has-r? (fx> sx-br-eff 0) (fx> sx-n-eff 8))
                                  (let-values (((n8 b8 _m8)
                                                (suffix-drafter-propose-from-root!
                                                  s.suffix-drv ring tlen cur-tok 0
                                                  s.v-toks-buf s.v-pars-buf 1 (fxmin 8 wave-cap) 2 #t cold-cap hot?
                                                  s.turn-tokens-emitted)))
                                    (values n8 b8 0))
-                                 (values sx-n sx-br 0)))
-                              (turn-0? (values 1 0 0))
-                              ((or (and s.grammar-opt (not s.grammar-hard-r1?))
-                                   (and slot (SubMsDraftSlotIface? slot)))
+                                 (values sx-n-eff sx-br-eff 0)))
+                              ((and slot (SubMsDraftSlotIface? slot))
                                (jacobi-build-multibranch-tree-v!
                                  s.mb-pool s.prev2-tok s.prev1-tok cur-tok
                                  s.v-toks-buf s.v-pars-buf (fxmin (if has-r? 8 16) room) has-r?
                                  (and s.grammar-opt (not s.grammar-hard-r1?) s.grammar-opt)
-                                 slot budget))
+                                 slot (fxmax 1 budget)))
+                              (turn-0? (values 1 0 0))
+                              ((and s.grammar-opt (not s.grammar-hard-r1?))
+                               (jacobi-build-multibranch-tree-v!
+                                 s.mb-pool s.prev2-tok s.prev1-tok cur-tok
+                                 s.v-toks-buf s.v-pars-buf (fxmin (if has-r? 8 16) room) has-r?
+                                 s.grammar-opt #f budget))
                               (else (values 1 0 0)))))
                 (set! s.grammar-tree-nodes (fx+ s.grammar-tree-nodes g-nodes))
                 ;; Check if we are in pure incompressible `B=1` prose.
@@ -681,6 +681,7 @@
                            (s32vector-set! out-accepted 0 nt)
                            (%pb-record-emitted! s cur-tok out-accepted 1)
                            (jacobi-metal-observe-external-tokens! d cur-tok out-accepted 1 w-us)
+                           (entropy-governor-observe-wave! s.entropy-gov 1 1 (fl/ w-us 1000.0))
                            (set! s.accept-streak 0)
                            (set! s.moe-sparse-b1-steps (fx+ s.moe-sparse-b1-steps 1))
                            (set! s.total-waves (fx+ s.total-waves 1))
@@ -695,6 +696,7 @@
                            (s32vector-set! out-accepted 0 nt)
                            (%pb-record-emitted! s cur-tok out-accepted 1)
                            (jacobi-metal-observe-external-tokens! d cur-tok out-accepted 1 w-us)
+                           (entropy-governor-observe-wave! s.entropy-gov 1 1 (fl/ w-us 1000.0))
                            (set! s.accept-streak 0)
                            (set! s.cegar-b1-steps (fx+ s.cegar-b1-steps 1))
                            (set! s.total-waves (fx+ s.total-waves 1))
@@ -715,6 +717,7 @@
                            (s32vector-set! out-accepted 0 nt)
                            (%pb-record-emitted! s cur-tok out-accepted 1)
                            (jacobi-metal-observe-external-tokens! d cur-tok out-accepted 1 w-us)
+                           (entropy-governor-observe-wave! s.entropy-gov 1 1 (fl/ w-us 1000.0))
                            (set! s.accept-streak 0)
                            (set! s.total-waves (fx+ s.total-waves 1))
                            (set! s.total-tokens (fx+ s.total-tokens 1))
@@ -728,6 +731,7 @@
                          (values 0 1 'wave-error)
                          (begin
                            (%pb-record-emitted! s cur-tok out-accepted n-acc)
+                           (entropy-governor-observe-wave! s.entropy-gov v-n n-acc (fl/ (flmax 1.0 (fl- (%now-us) t0)) 1000.0))
                            (when (fx> jn 0)
                              (let* ((st    (jacobi-metal-driver-kv-tree d))
                                     (eff-n (emmu-kv-tree-state-eff-n st))
@@ -753,7 +757,7 @@
                              (set! s.accept-streak 0))
                            (set! s.total-waves (fx+ s.total-waves 1))
                            (set! s.total-tokens (fx+ s.total-tokens n-acc))
-                           (values n-acc 0 (if (fx> br-cnt 0) 'tree-branch 'linear-wave))))))))))))))))))
+                           (values n-acc 0 (if (fx> br-cnt 0) 'tree-branch 'linear-wave)))))))))))))))))))
 
 (def (pb-session-stats (sess : epistemic-wave-session)) => :list
   (using (s sess :- epistemic-wave-session)
@@ -778,7 +782,8 @@
       (pool                . ,(mb-pool-stats s.mb-pool))
       (jacobi              . ,(jacobi-metal-driver-stats s.jdrv))
       (moe-sparse          . ,(and s.moe-sparse-opt (moe-sparse-driver-stats s.moe-sparse-opt)))
-      (cegar               . ,(and s.cegar-opt (cegar-live-stats s.cegar-opt))))))
+      (cegar               . ,(and s.cegar-opt (cegar-live-stats s.cegar-opt)))
+      (entropy             . ,(entropy-governor-stats s.entropy-gov)))))
 
 (.def (EpistemicWaveDriver. self [AlgorithmEngineBase.])
   feature-name:        'decode-epistemic-tree-grammar-cegar-moe-driver

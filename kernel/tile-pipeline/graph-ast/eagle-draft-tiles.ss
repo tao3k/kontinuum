@@ -1,0 +1,272 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; 5-Backend Portable Single-CB Tail-Fused `1-Layer EAGLE-3 + Zero-Copy 72 KiB
+;;; 18K FR-Spec` Draft Micro-Kernels (`ADR-0246` Campaign 3, `REQ-SEB-6..8`).
+;;;
+;;; Kernels (`+eagle-draft-op-catalog+`):
+;;;   1. `EagleHiddenConcatOp.` (`mg_eagle_concat_norm_b1`):
+;;;        Fuses 3-depth target hidden taps `(h_lo, h_mid, h_hi)` with per-slice
+;;;        RMSNorm into contiguous `[3*H]` for `W_fc` EAGLE-3 projection.
+;;;   2. `EagleHiddenGatedMixOp.` (`mg_eagle_fuse_mix_b1`):
+;;;        Zero-projection 4-way gated hidden+embedding mixer (`< 0.01 ms`).
+;;;   3. `EagleFrSpecScoreOp.` (`mg_eagle_frspec_{q4_0,q6_k,q8_0}_b1`):
+;;;        Zero-copy `18,432`-entry (`72 KiB` `frspec_ids`) sliced target LM-Head
+;;;        scoring -> `72 KiB` L2-resident logits (`0` extra weight memory!).
+;;;   4. `EagleFrSpecTopKEntropyOp.` (`mg_eagle_frspec_topk_entropy_b1`):
+;;;        Single-TG (`256t`, `< 0.015 ms`) exact Top-4 `(tok_id, prob)` + exact
+;;;        GPU Shannon predictive entropy `H_bits` + Top-1/2 margin -> `40 B`
+;;;        host readback feeding `EntropyTreeGovernor.` directly!
+;;;
+;;; Strictly ZERO raw vendor GPU tokens, ZERO C/FFI, ZERO `Any`, ZERO raw mutex.
+
+(import (only-in :clan/poo/object .def .@ .cc)
+        :tao3k/kontinuum/kernel/tile-pipeline/portable-tile-lowering
+        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-dsl
+        :tao3k/kontinuum/kernel/tile-pipeline/tile-op-prototypes)
+
+(export
+  +eagle-frspec-max-k+
+  +eagle-frspec-meta-floats+
+  +eagle-frspec-topk+
+  EagleHiddenConcatOp.
+  EagleHiddenGatedMixOp.
+  EagleFrSpecScoreOp.
+  EagleFrSpecTopKEntropyOp.
+  +eagle-draft-op-catalog+
+  emit-eagle-draft-tiles-ast)
+
+(def +eagle-frspec-max-k+      18432) ;; 16,384 frequent + 2,048 live context (`73,728 B`)
+(def +eagle-frspec-topk+           4)
+(def +eagle-frspec-meta-floats+    6) ;; `[p0, p1, p2, p3, H_bits, top1_margin]`
+
+;; ---------------------------------------------------------------------------
+;; 1. Multi-Depth Target Hidden Tap RMSNorm Concatenation (`(h_lo, h_mid, h_hi)`)
+;; ---------------------------------------------------------------------------
+
+(.def (EagleHiddenConcatOp. self [TileOpBase.])
+  op-family: 'eagle-hidden-fusion
+  feature-name: 'eagle-frspec-draft
+  impl-name: 'eagle-three-depth-concat-rmsnorm
+  op-kind: 'eagle-fuse dtype-sym: 'f32 qname: "f32" pso-prefix: "mg_eagle"
+  bm: 1 bn: 1 bk: 256 bank-pad: 0 warps: 8 min-batch: 1 max-batch: 1
+  sram-bytes: 96 live-mmas: 0 requires-half-staging?: #f uses-matrix-engine?: #f
+  pso-name: "mg_eagle_concat_norm_b1"
+  .emit-ast:
+    (lambda (L)
+      (tile-kernel-1d-tid L 'mg_eagle_concat_norm_b1
+        ((ro float h_lo 0) (ro float h_mid 1) (ro float h_hi 2)
+         (rw float out_3h 3) (const uint H 4) (const float eps 5))
+        (local-array float s0 8)
+        (local-array float s1 8)
+        (local-array float s2 8)
+        (decl float a0 (f 0.0))
+        (decl float a1 (f 0.0))
+        (decl float a2 (f 0.0))
+        (for (decl uint i tid) (< i H) (+= i (u 256))
+          (decl float v0 (ref h_lo i))
+          (decl float v1 (ref h_mid i))
+          (decl float v2 (ref h_hi i))
+          (+= a0 (* v0 v0))
+          (+= a1 (* v1 v1))
+          (+= a2 (* v2 v2)))
+        (set! a0 (warp-sum a0))
+        (set! a1 (warp-sum a1))
+        (set! a2 (warp-sum a2))
+        (if (== lane (u 0))
+          ((set! (ref s0 sg) a0)
+           (set! (ref s1 sg) a1)
+           (set! (ref s2 sg) a2)))
+        (barrier)
+        (if (== tid (u 0))
+          ((decl float t0 (f 0.0))
+           (decl float t1 (f 0.0))
+           (decl float t2 (f 0.0))
+           (for (decl uint w (u 0)) (< w (u 8)) (++ w)
+             (+= t0 (ref s0 w))
+             (+= t1 (ref s1 w))
+             (+= t2 (ref s2 w)))
+           (decl float inv_h (/ (f 1.0) (call float H)))
+           (set! (ref s0 (int 0)) (call rsqrt (+ (* t0 inv_h) eps)))
+           (set! (ref s1 (int 0)) (call rsqrt (+ (* t1 inv_h) eps)))
+           (set! (ref s2 (int 0)) (call rsqrt (+ (* t2 inv_h) eps)))))
+        (barrier)
+        (decl float r0 (ref s0 (int 0)))
+        (decl float r1 (ref s1 (int 0)))
+        (decl float r2 (ref s2 (int 0)))
+        (decl uint h2 (shl H (u 1)))
+        (for (decl uint i tid) (< i H) (+= i (u 256))
+          (set! (ref out_3h i)          (* (ref h_lo i)  r0))
+          (set! (ref out_3h (+ H i))    (* (ref h_mid i) r1))
+          (set! (ref out_3h (+ h2 i))   (* (ref h_hi i)  r2))))))
+
+;; ---------------------------------------------------------------------------
+;; 2. Zero-Projection 4-Way Gated Hidden+Embedding Mixer (`mg_eagle_fuse_mix_b1`)
+;; ---------------------------------------------------------------------------
+
+(.def (EagleHiddenGatedMixOp. self [TileOpBase.])
+  op-family: 'eagle-hidden-fusion
+  feature-name: 'eagle-frspec-draft
+  impl-name: 'eagle-four-way-gated-mix
+  op-kind: 'eagle-fuse dtype-sym: 'f32 qname: "f32" pso-prefix: "mg_eagle"
+  bm: 1 bn: 1 bk: 256 bank-pad: 0 warps: 8 min-batch: 1 max-batch: 1
+  sram-bytes: 0 live-mmas: 0 requires-half-staging?: #f uses-matrix-engine?: #f
+  pso-name: "mg_eagle_fuse_mix_b1"
+  .emit-ast:
+    (lambda (L)
+      (tile-kernel-1d-tid L 'mg_eagle_fuse_mix_b1
+        ((ro float h_lo 0) (ro float h_mid 1) (ro float h_hi 2) (ro float tok_emb 3)
+         (ro float gates4 4) (rw float out_h 5) (const uint H 6))
+        (decl uint i (+ (* (gid-1d) (u 256)) tid))
+        (if (>= i H) ((return)))
+        (decl uint h2 (shl H (u 1)))
+        (decl uint h3 (+ h2 H))
+        (set! (ref out_h i)
+              (+ (+ (* (ref gates4 i)       (ref h_lo i))
+                    (* (ref gates4 (+ H i)) (ref h_mid i)))
+                 (+ (* (ref gates4 (+ h2 i)) (ref h_hi i))
+                    (* (ref gates4 (+ h3 i)) (ref tok_emb i))))))))
+
+;; ---------------------------------------------------------------------------
+;; 3. Zero-Copy `72 KiB` `18K FR-Spec` Sliced Target LM-Head Scorer (`Q4_0/Q6_K/Q8_0`)
+;;    `128t` (`4` warps = `4` shortlist rows/TG -> `4,608` TGs for `18,432` rows!)
+;;    ZERO extra LM-Head weight memory (`0` copy of target `W_lm`!).
+;; ---------------------------------------------------------------------------
+
+(.def (EagleFrSpecScoreOp. self [TileOpBase.])
+  op-family: 'eagle-frspec-lmhead
+  feature-name: 'eagle-frspec-draft
+  impl-name: 'eagle-zero-copy-frspec-sliced-lmhead
+  op-kind: 'eagle-frspec dtype-sym: 'q4_0 qname: "q4_0" pso-prefix: "mg_eagle_frspec"
+  blk-shift: 5 blk-bytes: 18 dot-fn: 'mg_dot_q4_0
+  bm: 1 bn: 4 bk: 256 bank-pad: 0 warps: 4 min-batch: 1 max-batch: 1
+  sram-bytes: 0 live-mmas: 0 requires-half-staging?: #f uses-matrix-engine?: #f
+  pso-name: (string-append "mg_eagle_frspec_" (.@ self qname) "_b1")
+  .emit-ast:
+    (lambda (L)
+      (let ((nm   (string->symbol (.@ self pso-name)))
+            (sh   (.@ self blk-shift))
+            (bb   (.@ self blk-bytes))
+            (dfn  (.@ self dot-fn)))
+        (tile-kernel-1d L nm
+          ((ro uchar W_lm 0) (ro float X 1) (ro uint frspec_ids 2) (rw float out_logits 3)
+           (const uint K_fr 4) (const uint H 5) (const float softcap 6))
+          (decl uint s (+ (* (gid-1d) (u 4)) sg))
+          (if (>= s K_fr) ((return)))
+          (decl uint tok (ref frspec_ids s))
+          (decl ulong rb (* (call ulong (shr H (int ,sh))) (ul ,bb)))
+          (decl (gptr-ro uchar) row (+ W_lm (* (call ulong tok) rb)))
+          (decl float lv (call ,dfn row X H lane))
+          (if (== lane (u 0))
+            ((decl float rv (?: (> softcap (f 0.0))
+                                (* softcap (call tanh (call clamp (/ lv softcap) (neg (f 20.0)) (f 20.0))))
+                                lv))
+             (set! (ref out_logits s) rv)))))))
+
+;; ---------------------------------------------------------------------------
+;; 4. Single-TG (`256t`, `< 0.015 ms`) Exact Top-4 + Shannon Entropy `H_bits`
+;;    Reads L2-resident `out_logits[0..K_fr-1]` (`72 KiB`), outputs ONLY `40 B`:
+;;      `out_toks[0..3]` = top-4 token IDs (mapped via `frspec_ids`)
+;;      `out_meta[0..5]` = `[p0, p1, p2, p3, H_bits, top1_margin]`
+;; ---------------------------------------------------------------------------
+
+(.def (EagleFrSpecTopKEntropyOp. self [TileOpBase.])
+  op-family: 'eagle-frspec-reduce
+  feature-name: 'eagle-frspec-draft
+  impl-name: 'eagle-single-tg-topk-shannon-entropy
+  op-kind: 'eagle-reduce dtype-sym: 'f32 qname: "f32" pso-prefix: "mg_eagle_frspec"
+  bm: 1 bn: 4 bk: 256 bank-pad: 0 warps: 8 min-batch: 1 max-batch: 1
+  sram-bytes: 2112 live-mmas: 0 requires-half-staging?: #f uses-matrix-engine?: #f
+  pso-name: "mg_eagle_frspec_topk_entropy_b1"
+  .emit-ast:
+    (lambda (L)
+      (tile-kernel-1d-tid L 'mg_eagle_frspec_topk_entropy_b1
+        ((ro float logits 0) (ro uint frspec_ids 1)
+         (rw uint out_toks 2) (rw float out_meta 3)
+         (const uint K_fr 4) (const float inv_temp 5))
+        (local-array float sV 256)
+        (local-array uint  sI 256)
+        (local-array float sZ 8)
+        (local-array float sE 8)
+        (local-array float sTopV 4)
+        ;; Pass 1: per-thread top-4 scan across `logits[0..K_fr-1]`
+        (decl float v0 (neg (f 1e+30))) (decl uint i0 (u 0))
+        (decl float v1 (neg (f 1e+30))) (decl uint i1 (u 0))
+        (decl float v2 (neg (f 1e+30))) (decl uint i2 (u 0))
+        (decl float v3 (neg (f 1e+30))) (decl uint i3 (u 0))
+        (for (decl uint i tid) (< i K_fr) (+= i (u 256))
+          (decl float v (ref logits i))
+          (if (> v v0)
+            ((set! v3 v2) (set! i3 i2) (set! v2 v1) (set! i2 i1)
+             (set! v1 v0) (set! i1 i0) (set! v0 v)  (set! i0 i))
+            ((if (> v v1)
+               ((set! v3 v2) (set! i3 i2) (set! v2 v1) (set! i2 i1)
+                (set! v1 v)  (set! i1 i))
+               ((if (> v v2)
+                  ((set! v3 v2) (set! i3 i2) (set! v2 v) (set! i2 i))
+                  ((if (> v v3)
+                     ((set! v3 v) (set! i3 i))))))))))
+        ;; Extract exact global Top-4 via 4 rounds of 256-thread tree argmax
+        (for (decl uint k (u 0)) (< k (u 4)) (++ k)
+          (set! (ref sV tid) v0)
+          (set! (ref sI tid) i0)
+          (barrier)
+          (for (decl uint st (u 128)) (> st (u 0)) (set! st (shr st (u 1)))
+            (if (< tid st)
+              ((decl float rv (ref sV (+ tid st)))
+               (decl uint  ri (ref sI (+ tid st)))
+               (if (or (> rv (ref sV tid)) (and (== rv (ref sV tid)) (< ri (ref sI tid))))
+                 ((set! (ref sV tid) rv) (set! (ref sI tid) ri)))))
+            (barrier))
+          (decl float win_v (ref sV (int 0)))
+          (decl uint  win_i (ref sI (int 0)))
+          (if (== tid (u 0))
+            ((set! (ref sTopV k) win_v)
+             (set! (ref out_toks k) (?: (< win_i K_fr) (ref frspec_ids win_i) (u 0)))))
+          ;; Thread owning `win_i` promotes its next local runner-up!
+          (if (and (== i0 win_i) (== v0 win_v))
+            ((set! v0 v1) (set! i0 i1) (set! v1 v2) (set! i1 i2)
+             (set! v2 v3) (set! i2 i3) (set! v3 (neg (f 1e+30))) (set! i3 (u 0))))
+          (barrier))
+        ;; Pass 2: numerically stable Softmax partition `Z` & Shannon entropy `H_bits`
+        (decl float m (* (ref sTopV (int 0)) inv_temp))
+        (decl float z_loc (f 0.0))
+        (decl float e_loc (f 0.0))
+        (for (decl uint i tid) (< i K_fr) (+= i (u 256))
+          (decl float x (- (* (ref logits i) inv_temp) m))
+          (if (> x (neg (f 40.0)))
+            ((decl float ex (call exp x))
+             (+= z_loc ex)
+             (+= e_loc (* ex x)))))
+        (set! z_loc (warp-sum z_loc))
+        (set! e_loc (warp-sum e_loc))
+        (if (== lane (u 0))
+          ((set! (ref sZ sg) z_loc) (set! (ref sE sg) e_loc)))
+        (barrier)
+        (if (== tid (u 0))
+          ((decl float Z (f 0.0))
+           (decl float E (f 0.0))
+           (for (decl uint w (u 0)) (< w (u 8)) (++ w)
+             (+= Z (ref sZ w))
+             (+= E (ref sE w)))
+           (decl float inv_z (/ (f 1.0) (call max Z (f 1e-30))))
+           (for (decl uint k (u 0)) (< k (u 4)) (++ k)
+             (decl float dx (- (* (ref sTopV k) inv_temp) m))
+             (set! (ref out_meta k) (?: (> dx (neg (f 40.0))) (* (call exp dx) inv_z) (f 0.0))))
+           ;; `H_bits = (ln(Z) - E / Z) / ln(2)` (exact, zero `0*log(0)` NaN!)
+           (decl float h_nats (call max (f 0.0) (- (call log (call max Z (f 1e-30))) (* E inv_z))))
+           (set! (ref out_meta (int 4)) (* h_nats (f 1.44269504)))
+           (set! (ref out_meta (int 5)) (- (ref sTopV (int 0)) (ref sTopV (int 1)))))))))
+
+(def +eagle-draft-op-catalog+
+  (list
+    EagleHiddenConcatOp.
+    EagleHiddenGatedMixOp.
+    (.cc EagleFrSpecScoreOp. dtype-sym: 'q4_0 qname: "q4_0" blk-shift: 5 blk-bytes: 18  dot-fn: 'mg_dot_q4_0)
+    (.cc EagleFrSpecScoreOp. dtype-sym: 'q6_k qname: "q6_k" blk-shift: 8 blk-bytes: 210 dot-fn: 'mg_dot_q6_k)
+    (.cc EagleFrSpecScoreOp. dtype-sym: 'q8_0 qname: "q8_0" blk-shift: 5 blk-bytes: 34  dot-fn: 'mg_dot_q8_0)
+    EagleFrSpecTopKEntropyOp.))
+
+(def (emit-eagle-draft-tiles-ast (lowering MetalTileLowering.))
+  (emit-tile-op-catalog-ast +eagle-draft-op-catalog+ lowering))

@@ -1,0 +1,124 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0246: Shannon Predictive Entropy Law, BPAT Metric of Truth, and Entropy-Gated Dynamic Tree Decoding
+#+PROPERTY: ARTIFACT_CLASS adr
+#+OPTIONS: toc:2
+
+* ADR-0246: Shannon Predictive Entropy Law, BPAT Metric of Truth, and Entropy-Gated Dynamic Tree Decoding :adr:architecture:decode:entropy:
+:PROPERTIES:
+:ID: kont-adr-0246-shannon-predictive-entropy-law-bpat
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:SDD_STATUS: accepted
+:PARENT_ADR: [[id:kont-adr-0245-poo-tile-operator-prototype-dsl-and-single-source-schedule][ADR-0245]]
+:LEAN_PROOF: dev/proofs/lean/ShannonEntropyBpatRedBlueSafety.lean
+:QUINT_SPEC: dev/proofs/quint/shannon_entropy_bpat_red_blue_spec.qnt
+:SYSML_MODEL: dev/sysml/compiler/structural-context/shannon-entropy-bpat-tree-red-blue.sysml
+:END:
+
+** 1. Context
+
+Hardware Roofline / memory-bandwidth framing implicitly assumes that every
+emitted token is informationally uniform (one full-weight serial sweep per
+token), which artificially caps decode throughput at a single-token weight
+transfer ceiling and encourages blind, uniform verification waves regardless
+of local predictive uncertainty.
+
+Kontinuum's span-first, continuation-driven runtime operates under a
+fundamentally different physical regime: causal context, formal grammar
+structures (=gerbil-parser= / =ASP x Marlin=), lineage suffix tries, and
+hidden-state manifold drafters reduce the conditional uncertainty of most
+emitted tokens far below uniform full-vocabulary entropy. Continuing to
+benchmark or govern decode by single-token memory bandwidth utilization
+contaminates the architectural mental model.
+
+** 2. Decisions
+
+1. *First-Principles Axiom — Shannon Predictive Entropy Law*:
+   Memory traffic and compute MUST pay exclusively for irreducible predictive
+   information gain (surprisal), never for syntactic or semantic redundancy:
+   - Effective weight traffic per committed token scales with conditional
+     predictive entropy plus drafter divergence:
+     $$\text{BPAT} = \frac{\text{Bytes}_{\text{wave}} + \text{Bytes}_{\text{observer}}}{\mathbb{E}[L_{\text{acc}}]} \propto H(P_{\text{target}} \mid \mathcal{K}) + D_{\text{KL}}(P_{\text{target}} \parallel Q_{\text{draft}})$$
+   - Where =BPAT= (*Bytes-per-Accepted-Token*) replaces single-token =GB/s=
+     bandwidth utilization as Kontinuum's primary decode efficiency metric.
+
+2. *Four-Tier Entropy-Cascaded Decode Scheduler*:
+   Every decode step routes strictly by local conditional predictive entropy
+   $H_t$ into four lossless tiers unified over =EmmuKvBranchingTree.=
+   (=is_tree = 1=) and Zero-Blit GDN Tree-WY:
+   - *Tier 0 ($H_t \approx 0$ bits)*: =ASP x Marlin= =R0= causal reuse and
+     =gerbil-parser= =R1= deterministic spans with lazy terminal GPU sync
+     (folding terminal =want-lm? = #f= spans directly into Turn $k+1$ prefill).
+   - *Tier 1 ($0 < H_t \le 1.0$ bits)*: 16K prefix-trie suffix and lineage
+     retrieval spans (=B in {8, 16}=).
+   - *Tier 2 ($1.0 < H_t \le 3.5$ bits — Pure Prose Manifold)*: GPU-native
+     endogenous semantic tree drafter (=1-Layer EAGLE-3= fused at Verify-CB
+     tail over live =(h_{L/3}, h_{2L/3}, h_L)= with zero-copy =72 KiB=
+     =FR-Spec 18K= sliced vocabulary, total extra RAM =<= 110 MB=) feeding
+     dynamic probability trees (=B in {4, 8, 12}=) with Root-Exact,
+     Branch-Capped MoE Affinity-Union budgeting.
+   - *Tier 3 ($H_t > 3.5$ bits — High-Surprisal Bifurcation)*: Gate cleanly
+     to narrow tree or =B = 1= (=1-CB ExactBitplaneLmHeadPruner.= /
+     =MoECertifiedSparseDriver.=) to prevent negative-ROI verify spikes.
+
+3. *Exact Linearity-of-Expectation Entropy-Gated Tree Width (=EntropyTreeGovernor.=)*:
+   Given calibrated node path-acceptance probabilities $\pi_0 = 1$,
+   $\pi_v = \pi_{\text{parent}(v)} \cdot \hat{\alpha}(v)$, the exact expected
+   accepted length of any speculative tree $T$ is:
+   $$\mathbb{E}[L(T)] = 1 + \sum_{v \in T \setminus \{0\}} \pi_v$$
+   The governor selects optimal wave width
+   $B^* = \arg\max_{B \in \mathcal{B}_{\text{hw}}} \frac{\mathbb{E}[L(T_B)]}{\tau(B) + c_{\text{obs}}(K(B)) / t_1}$
+   (falling back to $B^* = 1$ unless gain strictly exceeds $1 + \epsilon$),
+   and on MoE topologies ranks candidate tree nodes by marginal expected token
+   gain per marginal unique expert byte $\pi_v / (1 + \lambda_{\text{moe}} \Delta U(v))$.
+
+4. *GPU-Native Pre-Swizzled =Q4_0_GPU= Cold-Arena Layout*:
+   Replace CPU row-major 18-byte misaligned =Q4_0= block reads on narrow
+   verify waves (=B in {4, 8}=) with one-time cold-arena GPU-native tile-blocked
+   SoA packing (=16B=-aligned pre-swizzled =uint2= nibbles + contiguous =half=
+   scales per =32 x 64= tile, zero extra logical weight bytes, exact =0-ULP=
+   dequantization) to collapse $\tau(B)$ across verify widths.
+
+5. *Two Non-Negotiable Constitutional Guardrails*:
+   - *Guardrail 1 (Target Distribution Sanctity)*: Target distribution
+     $P_{\text{target}}$ MUST NEVER be corrupted to artificially lower
+     apparent entropy; all decode paths enforce strict =0-ULP= greedy exactness
+     or mathematically lossless speculative rejection sampling.
+   - *Guardrail 2 (Maxwell's Demon Observer Cost Bound)*: Every drafter,
+     pruner, or entropy estimator MUST satisfy
+     $C_{\text{observer}} / C_{\text{full-model}} \ll \Delta \mathbb{E}[L] / \mathbb{E}[L]$
+     online; observers that violate this bound automatically throttle depth
+     or disengage.
+
+** 3. Rejected Alternatives
+
+- *Hardware Memory-Bandwidth Ceiling as Primary Decode Target*: Rejected
+  because single-token =GB/s= ratios treat zero-entropy syntax tokens and
+  high-surprisal semantic forks identically and obscure multi-token wave
+  information rate.
+- *Co-Resident External Micro-Draft Model (=0.5B--0.8B=)*: Rejected by
+  unified-memory headroom (500+ MB permanent footprint, SLC thrashing),
+  dual-KV maintenance debt, and Maxwell's Demon observer overhead.
+- *Eager Short-Burst MoE Dirty-KV Flushing*: Rejected by Lean =RB-8E=;
+  flushing dirty sparse KV on short 2--4 token switches costs more than
+  full =top-K= execution.
+- *Full-Depth Same-Model Serial Self-Drafting (=30..32= Layers)*: Rejected by
+  Guardrail 2; empirical measurement showed observer cost exceeds
+  $40\%\text{--}75\%$ of full-model latency per draft token, violating the
+  thermodynamic inequality.
+- *Lossy Expert/Logit Truncation Without Exact Verification*: Rejected by
+  Guardrail 1; compromises target model fidelity.
+
+** 4. Consequences
+
+- All decode drivers, benchmarks, and platform profiles report =BPAT=
+  (Bytes-per-Accepted-Token) and =tok/wave= alongside end-to-end =tok/s=.
+- =std/algorithms/entropy-tree-governor.ss= becomes the single pure-Scheme
+  authority governing dynamic tree width $B^*$, calibration $\kappa$, MoE
+  marginal-expert priority, and Maxwell's Demon observer throttling.
+- =runtime/decode/gpu-native-weight-arena.ss= and
+  =runtime/decode/semantic-tree-draft-engine.ss= implement Pillars 2 and 1
+  purely in POO + 5-backend portable =tile-op-dsl.ss= with zero C/FFI edits.

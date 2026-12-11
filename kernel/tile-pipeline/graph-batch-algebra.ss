@@ -21,6 +21,8 @@
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/exact-lmhead-pruning-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/exact-lloyd-lmhead-pruning-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/zero-shift-hoisted-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/gpu-native-quant-tiles
+        :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/eagle-draft-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/coalesced-lmhead-mma-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/silicon-ceiling-quant-tiles
         :tao3k/kontinuum/kernel/tile-pipeline/graph-ast/silicon-ceiling-moe-gdn-tiles
@@ -52,6 +54,8 @@
           (emit-exact-lmhead-pruning-tiles-ast)
           (emit-exact-q40-lmhead-pruning-tiles-ast)
           (emit-zero-shift-hoisted-tiles-ast)
+          (emit-gpu-native-quant-tiles-ast)
+          (emit-eagle-draft-tiles-ast)
           (emit-coalesced-lmhead-mma-tiles-ast)
           (emit-silicon-ceiling-quant-tiles-ast)
           (emit-silicon-ceiling-moe-gdn-tiles-ast)

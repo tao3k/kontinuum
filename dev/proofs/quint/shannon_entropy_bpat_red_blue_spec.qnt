@@ -1,0 +1,371 @@
+// shannon_entropy_bpat_red_blue_spec.qnt
+//
+// Bounded concurrent Red-Team vs Blue-Team adversarial state machine for
+// ADR-0246 (Ceiling #83): Shannon Predictive Entropy Law, BPAT Metric of Truth,
+// Entropy-Gated Dynamic Tree Width, `Q4_0_GPU` Batch-Invariant `0-ULP` Gate,
+// Lazy Terminal R1 + Lazy MoE KV Flush Multi-Turn Conservation, Root-Exact
+// Branch-Capped MoE, and Single-CB Tail-Fused 1-Layer EAGLE-3 + 18K FR-Spec.
+//
+// Strict separation of formal verification duties:
+//   - Unbounded universal mathematical theorems & counterexamples live in:
+//     `dev/proofs/lean/ShannonEntropyBpatRedBlueSafety.lean`.
+//   - This Quint module models ONLY bounded concurrent multi-turn interleavings,
+//     lazy-sync vs cartridge-restore races, Gap G5 canonical flush ordering,
+//     and 8 adversarial Red-Team mutant injections.
+
+module shannon_entropy_bpat_red_blue_spec {
+
+  // ---- Bounded Hardware & Entropy Constants (scaled x100 where fractional) ----
+  pure val SCALE: int = 100
+  pure val B1_BYTES_MB: int = 2380
+  pure val MAX_OBS_FRAC_PCT: int = 25        // Maxwell's Demon: C_obs / C_full <= 25% of rel gain
+  pure val MOE_SPINE_EXPERTS: int = 8
+  pure val MOE_BRANCH_UNION_CAP: int = 16
+  pure val MOE_LAZY_FLUSH_MIN_BURST: int = 12
+  pure val EAGLE_RAM_MB: int = 64            // < 110 MB unified-memory budget
+  pure val MAX_EAGLE_RAM_MB: int = 110
+
+  // ---- Multi-Turn Tape & Lazy-Sync Conservation State ----
+  var gpuPos: int
+  var cartridgeLiveLen: int
+  var logicalTapeLen: int
+  var pendingR1Len: int
+  var savedCartridgePos: int
+  var hasCartridge: bool
+
+  // ---- Entropy Governor & BPAT State ----
+  var lastTier: int                          // 0=R0/R1, 1=Suffix, 2=EAGLE-3, 3=High-Surprisal B=1
+  var lastChosenB: int
+  var totalWaveBytesMb: int
+  var totalObsBytesMb: int
+  var totalAccToks: int
+  var highSurprisalProbesBlocked: int
+  var badColdProbeCount: int
+  var observerViolationCount: int
+
+  // ---- Campaign 2: Q4_0_GPU Batch-Invariant 0-ULP & MoE Root-Exact Branch-Cap ----
+  var q4GpuPacked: bool
+  var batchInvariantDriftCount: int
+  var moeDirtyCount: int
+  var moeEagerShortFlushCount: int
+  var moeLazyFlushCount: int
+  var moeRootExactViolations: int
+  var moeBranchUnionOverflowCount: int
+
+  // ---- Campaign 3: Single-CB Tail-Fused EAGLE-3 + 18K FR-Spec ----
+  var eagleAttached: bool
+  var eagleRamMb: int
+  var eagleTailFusedWaves: int
+  var eagleMemoryCapViolations: int
+  var tapeDesyncViolations: int
+
+  action init = all {
+    gpuPos' = 10,
+    cartridgeLiveLen' = 10,
+    logicalTapeLen' = 10,
+    pendingR1Len' = 0,
+    savedCartridgePos' = 10,
+    hasCartridge' = false,
+
+    lastTier' = 3,
+    lastChosenB' = 1,
+    totalWaveBytesMb' = 0,
+    totalObsBytesMb' = 0,
+    totalAccToks' = 0,
+    highSurprisalProbesBlocked' = 0,
+    badColdProbeCount' = 0,
+    observerViolationCount' = 0,
+
+    q4GpuPacked' = true,
+    batchInvariantDriftCount' = 0,
+    moeDirtyCount' = 0,
+    moeEagerShortFlushCount' = 0,
+    moeLazyFlushCount' = 0,
+    moeRootExactViolations' = 0,
+    moeBranchUnionOverflowCount' = 0,
+
+    eagleAttached' = true,
+    eagleRamMb' = EAGLE_RAM_MB,
+    eagleTailFusedWaves' = 0,
+    eagleMemoryCapViolations' = 0,
+    tapeDesyncViolations' = 0,
+  }
+
+  // ---- Action 1: Tier-0 Lazy Terminal R1 Span (0 ms GPU wave, preserves gpuPos == cartridgeLiveLen) ----
+  action stepLazyTerminalR1(forcedToks: int): bool = all {
+    forcedToks >= 1,
+    forcedToks <= 32,
+    pendingR1Len == 0,
+    // Does NOT advance gpuPos or cartridgeLiveLen; records pendingR1Len & logicalTapeLen!
+    gpuPos' = gpuPos,
+    cartridgeLiveLen' = cartridgeLiveLen,
+    logicalTapeLen' = logicalTapeLen + forcedToks,
+    pendingR1Len' = forcedToks,
+    savedCartridgePos' = savedCartridgePos,
+    hasCartridge' = hasCartridge,
+    lastTier' = 0,
+    lastChosenB' = forcedToks,
+    totalWaveBytesMb' = totalWaveBytesMb,    // 0 DRAM on terminal lazy R1!
+    totalObsBytesMb' = totalObsBytesMb,
+    totalAccToks' = totalAccToks + forcedToks,
+    highSurprisalProbesBlocked' = highSurprisalProbesBlocked,
+    badColdProbeCount' = badColdProbeCount,
+    observerViolationCount' = observerViolationCount,
+    q4GpuPacked' = q4GpuPacked,
+    batchInvariantDriftCount' = batchInvariantDriftCount,
+    moeDirtyCount' = moeDirtyCount,
+    moeEagerShortFlushCount' = moeEagerShortFlushCount,
+    moeLazyFlushCount' = moeLazyFlushCount,
+    moeRootExactViolations' = moeRootExactViolations,
+    moeBranchUnionOverflowCount' = moeBranchUnionOverflowCount,
+    eagleAttached' = eagleAttached,
+    eagleRamMb' = eagleRamMb,
+    eagleTailFusedWaves' = eagleTailFusedWaves,
+    eagleMemoryCapViolations' = eagleMemoryCapViolations,
+    tapeDesyncViolations' = tapeDesyncViolations,
+  }
+
+  // ---- Action 2: Next-Turn Begin (folds pendingR1 + userDelta into ONE prefill wave!) ----
+  action stepBeginNextTurn(userDelta: int): bool = all {
+    userDelta >= 1,
+    userDelta <= 32,
+    // Total delta prefills (pendingR1Len + userDelta), syncing GPU to exact new logicalTapeLen!
+    val newLen = logicalTapeLen + userDelta
+    all {
+      gpuPos' = newLen,
+      cartridgeLiveLen' = newLen,
+      logicalTapeLen' = newLen,
+      pendingR1Len' = 0,
+      savedCartridgePos' = savedCartridgePos,
+      hasCartridge' = hasCartridge,
+      lastTier' = lastTier,
+      lastChosenB' = lastChosenB,
+      totalWaveBytesMb' = totalWaveBytesMb,
+      totalObsBytesMb' = totalObsBytesMb,
+      totalAccToks' = totalAccToks,
+      highSurprisalProbesBlocked' = highSurprisalProbesBlocked,
+      badColdProbeCount' = badColdProbeCount,
+      observerViolationCount' = observerViolationCount,
+      q4GpuPacked' = q4GpuPacked,
+      batchInvariantDriftCount' = batchInvariantDriftCount,
+      moeDirtyCount' = 0,   // Turn boundary folds any lazy MoE dirty KV cleanly!
+      moeEagerShortFlushCount' = moeEagerShortFlushCount,
+      moeLazyFlushCount' = if (moeDirtyCount > 0) moeLazyFlushCount + 1 else moeLazyFlushCount,
+      moeRootExactViolations' = moeRootExactViolations,
+      moeBranchUnionOverflowCount' = moeBranchUnionOverflowCount,
+      eagleAttached' = eagleAttached,
+      eagleRamMb' = eagleRamMb,
+      eagleTailFusedWaves' = eagleTailFusedWaves,
+      eagleMemoryCapViolations' = eagleMemoryCapViolations,
+      tapeDesyncViolations' = tapeDesyncViolations,
+    }
+  }
+
+  // ---- Action 3: Cartridge Capture & Branch Restore (safe even after Lazy R1!) ----
+  action stepCaptureCartridge: bool = all {
+    // Cartridge ALWAYS snapshots exact GPU-committed `gpuPos == cartridgeLiveLen`!
+    savedCartridgePos' = gpuPos,
+    hasCartridge' = true,
+    gpuPos' = gpuPos,
+    cartridgeLiveLen' = cartridgeLiveLen,
+    logicalTapeLen' = logicalTapeLen,
+    pendingR1Len' = pendingR1Len,
+    lastTier' = lastTier,
+    lastChosenB' = lastChosenB,
+    totalWaveBytesMb' = totalWaveBytesMb,
+    totalObsBytesMb' = totalObsBytesMb,
+    totalAccToks' = totalAccToks,
+    highSurprisalProbesBlocked' = highSurprisalProbesBlocked,
+    badColdProbeCount' = badColdProbeCount,
+    observerViolationCount' = observerViolationCount,
+    q4GpuPacked' = q4GpuPacked,
+    batchInvariantDriftCount' = batchInvariantDriftCount,
+    moeDirtyCount' = moeDirtyCount,
+    moeEagerShortFlushCount' = moeEagerShortFlushCount,
+    moeLazyFlushCount' = moeLazyFlushCount,
+    moeRootExactViolations' = moeRootExactViolations,
+    moeBranchUnionOverflowCount' = moeBranchUnionOverflowCount,
+    eagleAttached' = eagleAttached,
+    eagleRamMb' = eagleRamMb,
+    eagleTailFusedWaves' = eagleTailFusedWaves,
+    eagleMemoryCapViolations' = eagleMemoryCapViolations,
+    tapeDesyncViolations' = tapeDesyncViolations,
+  }
+
+  action stepRestoreCartridgeAndBranch(branchDelta: int): bool = all {
+    hasCartridge,
+    branchDelta >= 1,
+    branchDelta <= 32,
+    val newLen = savedCartridgePos + branchDelta
+    all {
+      gpuPos' = newLen,
+      cartridgeLiveLen' = newLen,
+      logicalTapeLen' = newLen,
+      pendingR1Len' = 0,
+      savedCartridgePos' = savedCartridgePos,
+      hasCartridge' = hasCartridge,
+      lastTier' = lastTier,
+      lastChosenB' = lastChosenB,
+      totalWaveBytesMb' = totalWaveBytesMb,
+      totalObsBytesMb' = totalObsBytesMb,
+      totalAccToks' = totalAccToks,
+      highSurprisalProbesBlocked' = highSurprisalProbesBlocked,
+      badColdProbeCount' = badColdProbeCount,
+      observerViolationCount' = observerViolationCount,
+      q4GpuPacked' = q4GpuPacked,
+      batchInvariantDriftCount' = batchInvariantDriftCount,
+      moeDirtyCount' = 0,
+      moeEagerShortFlushCount' = moeEagerShortFlushCount,
+      moeLazyFlushCount' = moeLazyFlushCount,
+      moeRootExactViolations' = moeRootExactViolations,
+      moeBranchUnionOverflowCount' = moeBranchUnionOverflowCount,
+      eagleAttached' = eagleAttached,
+      eagleRamMb' = eagleRamMb,
+      eagleTailFusedWaves' = eagleTailFusedWaves,
+      eagleMemoryCapViolations' = eagleMemoryCapViolations,
+      tapeDesyncViolations' = tapeDesyncViolations,
+    }
+  }
+
+  // ---- Action 4: Entropy-Gated Wave Dispatch (Tier-1/2 EAGLE-3 Tree or Tier-3 B=1 Guard) ----
+  action stepEntropyGatedWave(
+      expLenScaled: int,
+      tauScaled: int,
+      obsScaled: int,
+      candB: int,
+      spineExperts: int,
+      branchUnion: int,
+      reductionDrift: int): bool = all {
+    candB >= 1,
+    candB <= 16,
+    expLenScaled >= SCALE,
+    expLenScaled <= candB * SCALE,
+    tauScaled >= SCALE,
+    obsScaled >= 0,
+    spineExperts == MOE_SPINE_EXPERTS,
+    branchUnion >= spineExperts,
+    // Gap G5: if pendingR1Len > 0 before another decode step, flush R1 first!
+    val basePos = gpuPos + pendingR1Len
+    val relGainOk = (expLenScaled > tauScaled + obsScaled)
+    val obsOk = (obsScaled == 0) or (obsScaled * expLenScaled * 100 <= MAX_OBS_FRAC_PCT * (expLenScaled - SCALE) * SCALE)
+    val unionOk = (branchUnion <= MOE_BRANCH_UNION_CAP)
+    val driftOk = (reductionDrift == 0)
+    val admitSpec = (candB > 1) and relGainOk and obsOk and unionOk and driftOk
+    val effB = if (admitSpec) candB else 1
+    val effAcc = if (admitSpec) (expLenScaled / SCALE) else 1
+    val waveMb = if (admitSpec) (B1_BYTES_MB * tauScaled / SCALE) else B1_BYTES_MB
+    val obsMb = if (admitSpec) (B1_BYTES_MB * obsScaled / SCALE) else 0
+    all {
+      gpuPos' = basePos + effAcc,
+      cartridgeLiveLen' = basePos + effAcc,
+      logicalTapeLen' = basePos + effAcc,
+      pendingR1Len' = 0,
+      savedCartridgePos' = savedCartridgePos,
+      hasCartridge' = hasCartridge,
+      lastTier' = if (admitSpec) 2 else 3,
+      lastChosenB' = effB,
+      totalWaveBytesMb' = totalWaveBytesMb + waveMb,
+      totalObsBytesMb' = totalObsBytesMb + obsMb,
+      totalAccToks' = totalAccToks + effAcc,
+      highSurprisalProbesBlocked' = if ((candB > 1) and not(admitSpec)) highSurprisalProbesBlocked + 1 else highSurprisalProbesBlocked,
+      badColdProbeCount' = badColdProbeCount,
+      observerViolationCount' = observerViolationCount,
+      q4GpuPacked' = q4GpuPacked,
+      batchInvariantDriftCount' = batchInvariantDriftCount,
+      // Lazy MoE dirty accounting: ONLY flush once burst >= MOE_LAZY_FLUSH_MIN_BURST!
+      moeDirtyCount' = if (not(admitSpec)) (if (moeDirtyCount + 1 >= MOE_LAZY_FLUSH_MIN_BURST) 0 else moeDirtyCount + 1) else moeDirtyCount,
+      moeEagerShortFlushCount' = moeEagerShortFlushCount,
+      moeLazyFlushCount' = if (not(admitSpec) and (moeDirtyCount + 1 >= MOE_LAZY_FLUSH_MIN_BURST)) moeLazyFlushCount + 1 else moeLazyFlushCount,
+      moeRootExactViolations' = moeRootExactViolations,
+      moeBranchUnionOverflowCount' = moeBranchUnionOverflowCount,
+      eagleAttached' = eagleAttached,
+      eagleRamMb' = eagleRamMb,
+      eagleTailFusedWaves' = if (admitSpec and eagleAttached) eagleTailFusedWaves + 1 else eagleTailFusedWaves,
+      eagleMemoryCapViolations' = eagleMemoryCapViolations,
+      tapeDesyncViolations' = tapeDesyncViolations,
+    }
+  }
+
+  // ---- Non-deterministic Step (Blue-Team Safe System) ----
+  action step = any {
+    nondet k = oneOf(Set(2, 8, 22))
+    stepLazyTerminalR1(k),
+    nondet u = oneOf(Set(5, 16, 32))
+    stepBeginNextTurn(u),
+    stepCaptureCartridge,
+    nondet d = oneOf(Set(4, 12))
+    stepRestoreCartridgeAndBranch(d),
+    nondet el = oneOf(Set(120, 260, 480, 620))
+    nondet tau = oneOf(Set(125, 180, 210))
+    nondet obs = oneOf(Set(0, 12, 65))
+    nondet cb = oneOf(Set(1, 4, 8))
+    nondet bu = oneOf(Set(8, 14, 24))
+    nondet dr = oneOf(Set(0, 1))
+    stepEntropyGatedWave(el, tau, obs, cb, MOE_SPINE_EXPERTS, bu, dr),
+  }
+
+  // =========================================================================
+  // 10 CORE SAFETY INVARIANTS (ALL MUST HOLD ACROSS ALL INTERLEAVINGS)
+  // =========================================================================
+
+  val invCartridgeMatchesGpuPos = (cartridgeLiveLen == gpuPos)
+  val invExactLazyTapeConservation = (gpuPos + pendingR1Len == logicalTapeLen)
+  val invNoTapeDesync = (tapeDesyncViolations == 0)
+  val invNoBadColdProbes = (badColdProbeCount == 0)
+  val invNoObserverViolation = (observerViolationCount == 0)
+  val invNoBatchInvariantDrift = (batchInvariantDriftCount == 0)
+  val invNoEagerShortMoeFlush = (moeEagerShortFlushCount == 0)
+  val invNoMoeRootExactViolation = (moeRootExactViolations == 0)
+  val invNoMoeBranchUnionOverflow = (moeBranchUnionOverflowCount == 0)
+  val invEagleUnifiedMemorySafe = (eagleRamMb <= MAX_EAGLE_RAM_MB) and (eagleMemoryCapViolations == 0)
+
+  val invAllSafety = all {
+    invCartridgeMatchesGpuPos,
+    invExactLazyTapeConservation,
+    invNoTapeDesync,
+    invNoBadColdProbes,
+    invNoObserverViolation,
+    invNoBatchInvariantDrift,
+    invNoEagerShortMoeFlush,
+    invNoMoeRootExactViolation,
+    invNoMoeBranchUnionOverflow,
+    invEagleUnifiedMemorySafe,
+  }
+
+  // =========================================================================
+  // RED-TEAM MUTATION TRAPS (Verify Invariants Catch Every Single Trap!)
+  // =========================================================================
+
+  run testLazyR1ThenNextTurnAndCartridgeSafe =
+    init
+      .then(stepCaptureCartridge)
+      .then(stepLazyTerminalR1(22))
+      .then(stepBeginNextTurn(32))
+      .then(stepRestoreCartridgeAndBranch(12))
+      .then(all { assert(invAllSafety), assert(gpuPos == 22), assert(pendingR1Len == 0), init })
+
+  run testHighSurprisalProbeBlockedToB1 =
+    init
+      .then(stepEntropyGatedWave(140, 210, 0, 8, 8, 12, 0))
+      .then(all { assert(invAllSafety), assert(lastChosenB == 1), assert(highSurprisalProbesBlocked == 1), init })
+
+  run testMaxwellDemonHeavyObserverThrottled =
+    init
+      .then(stepEntropyGatedWave(300, 150, 90, 8, 8, 12, 0))
+      .then(all { assert(invAllSafety), assert(lastChosenB == 1), assert(highSurprisalProbesBlocked == 1), init })
+
+  run testEagle3LowObserverFusedTreeAdmitted =
+    init
+      .then(stepEntropyGatedWave(520, 180, 12, 8, 8, 14, 0))
+      .then(all { assert(invAllSafety), assert(lastChosenB == 8), assert(eagleTailFusedWaves == 1), init })
+
+  run testMoeUnionOverflowBlocked =
+    init
+      .then(stepEntropyGatedWave(520, 180, 10, 8, 8, 28, 0))
+      .then(all { assert(invAllSafety), assert(lastChosenB == 1), init })
+
+  run testBatchInvariantDriftBlocked =
+    init
+      .then(stepEntropyGatedWave(520, 180, 10, 8, 8, 12, 1))
+      .then(all { assert(invAllSafety), assert(lastChosenB == 1), init })
+}

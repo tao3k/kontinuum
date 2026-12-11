@@ -25,6 +25,7 @@
         "device-wave-actuator.ss"
         "exact-lmhead-pruner.ss"
         "moe-certified-sparse-driver.ss"
+        "gpu-native-weight-arena.ss"
         "cross-turn-cartridge.ss"
         "features/structural-grammar/types.ss"
         "features/structural-grammar/registry.ss"
@@ -74,6 +75,7 @@
    (wave-sess       : epistemic-wave-session)
    (grammar-reg     : :t)
    (bpe-codec       : :t)
+   (q4gpu-arena     : :t)
    (cur-tok         : :fixnum)
    (turn-seq        : :fixnum)
    (last-plan       : :t)
@@ -90,50 +92,63 @@
   transparent: #t
   final: #t)
 
-;; Pre-resolve all model-specific Metal PSOs for decode batch classes `B in {1, 2, 4, 8, 16}`
-;; purely on CPU (`graph-tape-compile-or-patch-range!`, ZERO GPU dispatch / ZERO state mutation)
-;; so first-touch live decode tokens never stall on Metal pipeline JIT compilation.
-(def (%warmup-decode-psos! prog tenc) => :void
+;; Pre-resolve decode PSOs & warm GPU shader residency so first-touch live decode
+;; waves never stall on Metal JIT compilation or binary residency activation.
+(def (%warmup-decode-psos! prog tenc (bs '(1 2 4 8 16 32))) => :void
   (let ((nops (gpu-prog-op-count prog)))
     (when (fx> nops 0)
       (for-each
         (lambda (B)
           (with-catch (lambda (_e) (void))
-                      (lambda ()
-                        (graph-tape-compile-or-patch-range! tenc 0 nops B 0 #t 0)
-                        (void))))
-        '(1 2 4 8 16 32))
+                      (lambda () (graph-tape-compile-or-patch-range! tenc 0 nops B 0 #t 0) (void))))
+        bs)
       (with-catch (lambda (_e) (void))
-                  (lambda ()
-                    (graph-tape-compile-or-patch-range! tenc 0 (fx- nops 1) 1 0 #f 0)
-                    (void)))
+                  (lambda () (graph-tape-compile-or-patch-range! tenc 0 (fx- nops 1) 1 0 #f 0) (void)))
       (for-each
         (lambda (nm)
           (with-catch (lambda (_e) (void))
                       (lambda () (gpu-prog-resolve-pso! prog 1 nm -1 0 0 0 0) (void))))
-        '("mg_lmhead_shortlist" "mg_kv_compact_tree" "mg_gdn_recurrence_b" "mg_gdn_recurrence_b1"))))
+        '("mg_lmhead_shortlist" "mg_kv_compact_tree" "mg_compact_rows_by_plan"
+          "mg_gdn_conv1d_silu_b" "mg_gdn_l2norm_qk_b" "mg_gdn_recurrence_b"
+          "mg_gdn_recurrence_b1" "mg_gqa_attn_d128_b" "mg_gqa_attn_d256_b"
+          "mg_gqa_attn_d512_b" "mg_router_sel_mass_b"))))
+  (void))
+
+(def (%warmup-decode-gpu-residency! sess prog tenc prn) => :void
+  (when (and (fx= (gpu-prog-pos prog) 0) (fx> (gpu-prog-op-count prog) 0))
+    (with-catch (lambda (_e) (void))
+      (lambda ()
+        (let ((m4 (make-u32vector 4 0)))
+          (gpu-prog-run-step! prog tenc 0 0.0 0 m4 prn)
+          (model-session-reset! sess)))))
   (void))
 
 (def (open-epistemic-chat-driver sess
                                  slot-cap:        (slot-cap : :fixnum := 8)
-                                 enable-pruner?:  (enable-pruner? : :boolean := #f)
+                                 enable-pruner?:  (enable-pruner? : :boolean := #t)
                                  enable-moe-sp?:  (enable-moe-sp? : :boolean := #f)
-                                 moe-active-k:    (moe-active-k : :fixnum := 5))
+                                 moe-active-k:    (moe-active-k : :fixnum := 5)
+                                 enable-q4gpu?:   (enable-q4gpu? : :boolean := #f)
+                                 sub-ms-slot:     (sub-ms-slot #f))
   => epistemic-chat-driver
   (let* ((g      (model-session-graph sess))
          (tenc   (make-metal-tape-encoder g))
+         (q4ar   (and enable-q4gpu? (q4gpu-arena-create g)))
+         (_q4rw  (when q4ar (q4gpu-arena-install-rewriter! q4ar tenc 'hybrid 2 16)))
          (_warm  (%warmup-decode-psos! g tenc))
          (pool   (model-session-attach-gdn-pool! sess slot-cap))
          (cart   (create-cross-turn-cartridge-manager g slot-cap: slot-cap pool: pool))
          (prn    (and enable-pruner? (exact-lmhead-pruner-create g (not enable-moe-sp?))))
          (_wprn  (when prn (exact-lmhead-pruner-warmup-psos! prn)))
+         (_wgpu  (%warmup-decode-gpu-residency! sess g tenc prn))
          (moe-sp (and enable-moe-sp? prn (moe-sparse-driver-create g tenc prn moe-active-k)))
-         (jdrv   (create-jacobi-metal-driver g tenc max-j: 0 init-budget: 0 pruner-opt: prn))
+         (jdrv   (create-jacobi-metal-driver g tenc max-j: 0 init-budget: 0
+                                             pruner-opt: prn sub-ms-slot: sub-ms-slot))
          (ws     (create-epistemic-wave-session jdrv moe-sparse-opt: moe-sp))
          (greg   (create-grammar-catalog-registry))
          (codec  (make-model-session-bpe-codec sess)))
     (make-epistemic-chat-driver
-      sess cart jdrv ws greg codec 0 0 #f
+      sess cart jdrv ws greg codec q4ar 0 0 #f
       (make-s32vector 64 0) (make-s32vector 65 0)
       '() #f #f
       0.0 0.0 0)))
@@ -207,7 +222,9 @@
            (n-pf (fxmax 0 (fx- n 1)))
            (t0   (%now-ms)))
       (when (fx<= n 0) (error "epistemic-chat-begin-turn-tokens!: empty prompt"))
-      (pb-session-flush! d.wave-sess)
+      ;; Any lazy terminal R1 span is folded directly into this turn's delta prefill!
+      (pb-session-discard-pending-r1! d.wave-sess)
+      (pb-session-flush! d.wave-sess #t)
       (let* ((plan   (cross-turn-plan-prefill d.cartridge s32 n-pf))
              (act    (cross-turn-prefill-plan-action plan))
              (st-pos (cross-turn-prefill-plan-start-pos plan))
@@ -229,7 +246,12 @@
             (do ((i 0 (fx+ i 1))) ((fx>= i del-n))
               (s32vector-set! delta-v i (s32vector-ref s32 (fx+ eff-st i))))
             (model-session-prefill-delta! d.sess delta-v n-pf)
-            (cross-turn-record-committed-span! d.cartridge s32 eff-st del-n)))
+            (cross-turn-record-committed-span! d.cartridge s32 eff-st del-n)
+            ;; Refresh CPU decode tape cache for post-prefill `(comp?, mtmp)` (`< 1 ms`, 0 GPU).
+            (when (fx= eff-st 0)
+              (%warmup-decode-psos! (model-session-graph d.sess)
+                                    (jacobi-metal-driver-tenc d.jdrv)
+                                    '(1 2 4 8 16)))))
         (let ((seed-tok (s32vector-ref s32 n-pf)))
           (set! d.cur-tok seed-tok)
           (set! d.turn-seq (fx+ d.turn-seq 1))
@@ -355,7 +377,7 @@
             (values txt ids ms nan-c))
           (let* ((rem (fx- max-tokens n-em))
                  (cur d.cur-tok))
-            (let-values (((n-acc nanf _reg) (pb-session-step! d.wave-sess cur acc rem)))
+            (let-values (((n-acc nanf reg) (pb-session-step! d.wave-sess cur acc rem)))
               (if (or (fx<= n-acc 0) (fx> nanf 0))
                 (let* ((ids (reverse emitted))
                        (ms  (flmax 0.001 (fl- (%now-ms) t0)))
@@ -364,12 +386,13 @@
                   (set! d.total-dec-toks (fx+ d.total-dec-toks n-em))
                   (values txt ids ms (fx+ nan-c (fxmax 1 nanf))))
                 (begin
-                  ;; Record ALL `n-acc` GPU-committed tokens `[cur, acc[0..n-acc-2]]`
-                  ;; into `cross-turn-cartridge-manager` so `|live-toks| == gpu-prog-pos`!
-                  (s32vector-set! ctmp 0 cur)
-                  (do ((i 0 (fx+ i 1))) ((fx>= i (fx- n-acc 1)))
-                    (s32vector-set! ctmp (fx+ i 1) (s32vector-ref acc i)))
-                  (cross-turn-record-committed-span! d.cartridge ctmp 0 n-acc)
+                  ;; Record GPU-committed tokens into `cross-turn-cartridge-manager` so
+                  ;; `|live-toks| == gpu-prog-pos` (lazy terminal R1 defers GPU sync to Turn k+1!).
+                  (unless (eq? reg 'r1-forced-lazy)
+                    (s32vector-set! ctmp 0 cur)
+                    (do ((i 0 (fx+ i 1))) ((fx>= i (fx- n-acc 1)))
+                      (s32vector-set! ctmp (fx+ i 1) (s32vector-ref acc i)))
+                    (cross-turn-record-committed-span! d.cartridge ctmp 0 n-acc))
                   (set! d.cur-tok (s32vector-ref acc (fx- n-acc 1)))
                   ;; Scan `acc[0..n-acc-1]` for EOS
                   (let scan ((i 0) (em emitted) (cnt n-em))
@@ -389,19 +412,22 @@
 
 (def (epistemic-chat-stats (drv : epistemic-chat-driver)) => :list
   (using (d drv :- epistemic-chat-driver)
-    (let* ((cs    (cross-turn-cartridge-stats d.cartridge))
-           (ws    (pb-session-stats d.wave-sess))
-           (ltoks (cdr (assq 'logical-prompt-toks cs))))
-      `((turns                 . ,d.turn-seq)
-        (total-prefill-ms      . ,d.total-pf-ms)
-        (eff-prefill-tok-s     . ,(fl/ (fl* (exact->inexact ltoks) 1000.0)
-                                       (flmax 0.001 d.total-pf-ms)))
-        (total-decode-ms       . ,d.total-dec-ms)
-        (total-decode-toks     . ,d.total-dec-toks)
-        (eff-decode-tok-s      . ,(fl/ (fl* (exact->inexact d.total-dec-toks) 1000.0)
-                                       (flmax 0.001 d.total-dec-ms)))
-        (cartridge             . ,cs)
-        (wave                  . ,ws)))))
+      (let* ((cs    (cross-turn-cartridge-stats d.cartridge))
+             (ws    (pb-session-stats d.wave-sess))
+             (es    (cdr (assq 'entropy ws)))
+             (ltoks (cdr (assq 'logical-prompt-toks cs))))
+        `((turns                 . ,d.turn-seq)
+          (total-prefill-ms      . ,d.total-pf-ms)
+          (eff-prefill-tok-s     . ,(fl/ (fl* (exact->inexact ltoks) 1000.0)
+                                         (flmax 0.001 d.total-pf-ms)))
+          (total-decode-ms       . ,d.total-dec-ms)
+          (total-decode-toks     . ,d.total-dec-toks)
+          (eff-decode-tok-s      . ,(fl/ (fl* (exact->inexact d.total-dec-toks) 1000.0)
+                                         (flmax 0.001 d.total-dec-ms)))
+          (bpat-gb               . ,(cdr (assq 'bpat-gb es)))
+          (bpat-reduction-x      . ,(cdr (assq 'bpat-reduction-x es)))
+          (cartridge             . ,cs)
+          (wave                  . ,ws)))))
 
 (.def (EpistemicChatSession. self [AlgorithmEngineBase.])
   feature-name:        'decode-epistemic-multiturn-chat-session
