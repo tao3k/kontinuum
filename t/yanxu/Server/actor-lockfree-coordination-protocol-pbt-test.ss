@@ -33,7 +33,7 @@
         :tao3k/kontinuum/server/actor-protocol/offheap-data-lane
         :tao3k/kontinuum/server/actor-protocol/idwr-ascent-mesh
         :tao3k/kontinuum/server/actor-protocol/idwr-mesh-actor
-        :tao3k/kontinuum/server/actor-protocol/adaptive-actor-supervisor
+        :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/supervisor
         :tao3k/kontinuum/server/actor-protocol/span-serving-actor
         :tao3k/kontinuum/server/actor-protocol/mcone-hole-actor
         :tao3k/kontinuum/server/actor-protocol/bitplane-fastweight-actor)

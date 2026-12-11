@@ -31,8 +31,8 @@
         :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop
         :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/store
         :tao3k/kontinuum/server/actor-protocol/mcone-hole-actor
-        :tao3k/kontinuum/server/actor-protocol/actor-dispatch-pool
-        :tao3k/kontinuum/server/actor-protocol/serving-supervisor-runtime
+        :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/pool
+        :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/serving-runtime
         :tao3k/kontinuum/server/actor-protocol/bitplane-fastweight-turn-exec)
 
 (export

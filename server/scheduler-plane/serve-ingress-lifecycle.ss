@@ -16,7 +16,7 @@
 (import :std/sync/atomic
         :std/sync/completion
         :std/sync/concurrent
-        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/concurrency/micro-stream
         :tao3k/kontinuum/server/scheduler-plane/serve-record-defs)

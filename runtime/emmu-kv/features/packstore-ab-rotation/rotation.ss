@@ -4,8 +4,8 @@
 ;;;
 ;;; Feature Namespace: Dual-Slot A/B Atomic Manifest Rotation (`primary` +
 ;;; `previous`), Automatic Cryptographic Fallback & Primary Self-Healing
-;;; (`server/idwr-mesh/packstore-ab-rotation.ss`, `REQ-IDWR-86`,
-;;; 245-Mutant / 33rd Verified IDWR SysML v2 Milestone!).
+;;; (`runtime/emmu-kv/features/packstore-ab-rotation/rotation.ss`, `formal contract`,
+;;; verified SysML v2 contract).
 ;;;   Pure Native EMMU Cache + 100% `:std/encoding/json`:
 ;;;     - Before atomically replacing `<manifest-path>` (Slot A / `primary`),
 ;;;       verifies the existing primary via `packstore-manifest-verify-doc`
@@ -24,12 +24,16 @@
         packstore-ab-write-atomic-bytes!
         packstore-ab-rotate-before-write!
         packstore-ab-self-heal-primary!
-        packstore-ab-rotation-contract-admitted?)
+        packstore-ab-rotation-contract-admitted?
+        (struct-out runtime-packstore-ab-rotation-adapter)
+        make-packstore-ab-rotation-iface)
 
-(import (only-in :clan/poo/object .def)
+(import :std/interface
+        (only-in :clan/poo/object .def)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/cluster
-        :tao3k/kontinuum/runtime/emmu-kv/features/packstore-integrity-guard/guard)
+        :tao3k/kontinuum/runtime/emmu-kv/features/packstore-integrity-guard/guard
+        "./types.ss")
 
 (def (%alist-ref a k)
   (let ((p (assoc k a))) (if p (cdr p) (error "packstore-ab-rotation missing key" k))))
@@ -89,7 +93,7 @@
         #t)
       #f)))
 
-;; C11 Formal Contract Admission Wrapper (`REQ-IDWR-86` — 245-Mutant / 33rd SysML v2!)
+;; C11 Formal Contract Admission Wrapper (`formal contract` — verified SysML v2 contract)
 (def (packstore-ab-rotation-contract-admitted?
       emmu-native planes-disjoint ab-rotations prev-sealed
       corrupt-fb-ok tamper-fb-ok both-bad-409 partial-leaks crashes
@@ -102,3 +106,28 @@
                       primary-healed exit-ckpt-ok disk-reads native-json cli-ok
                       distinct-models reloads aux-ram peak-phys peak-mtl darwin-hr nan-inf)))
     (= (c-kont-idwr-packstore-ab-rotation-admitted v) 1)))
+
+(defstruct runtime-packstore-ab-rotation-adapter () final: #t)
+
+(defmethod {prev-path runtime-packstore-ab-rotation-adapter}
+  (lambda (_self mpath)
+    (packstore-ab-prev-path mpath)))
+
+(defmethod {read-file-string runtime-packstore-ab-rotation-adapter}
+  (lambda (_self path)
+    (packstore-ab-read-file-string path)))
+
+(defmethod {write-atomic-bytes! runtime-packstore-ab-rotation-adapter}
+  (lambda (_self dst-path raw-str)
+    (packstore-ab-write-atomic-bytes! dst-path raw-str)))
+
+(defmethod {rotate-before-write! runtime-packstore-ab-rotation-adapter}
+  (lambda (_self mpath pack-stats-alist)
+    (packstore-ab-rotate-before-write! mpath pack-stats-alist)))
+
+(defmethod {self-heal-primary! runtime-packstore-ab-rotation-adapter}
+  (lambda (_self mpath prev-path)
+    (packstore-ab-self-heal-primary! mpath prev-path)))
+
+(def (make-packstore-ab-rotation-iface)
+  (PackstoreAbRotationIface (make-runtime-packstore-ab-rotation-adapter)))

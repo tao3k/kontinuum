@@ -35,7 +35,7 @@
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/compiler/stratum-graph-kv/ascent-live
         :tao3k/kontinuum/runtime/concurrency/continuation-registry
-        :tao3k/kontinuum/server/continuation-plane/continuation-demand-ascent
+        :tao3k/kontinuum/runtime/continuation/features/demand-ascent/engine
         :tao3k/kontinuum/server/delimited-control/ascent-workflow-planner
         :tao3k/kontinuum/server/delimited-control/checkpoint
         :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop

@@ -16,7 +16,7 @@
 ;;; optional `strict-sse?: #t` fail-closed `502` abort on bare non-finite floats),
 ;;; and graceful shutdown with automatic head-bank drain.
 
-(import (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+(import (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/residency/subspace-head-bank-policy
         :tao3k/kontinuum/runtime/residency/head-bank-budget-policy

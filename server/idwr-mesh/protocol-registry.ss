@@ -41,7 +41,7 @@
         protocol-registry-load-json-file!)
 
 (import (only-in :clan/poo/object .def .o .@ .ref .slot?)
-        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate)
         :tao3k/kontinuum/profiles/inference/json-proto-codec
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor)

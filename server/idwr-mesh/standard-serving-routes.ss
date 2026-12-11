@@ -15,7 +15,7 @@
 (export standard-protocol-try-http-route!)
 
 (import (only-in :clan/poo/object .@)
-        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/emmu-kv/features/mesh-emmu-cache/cache
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router

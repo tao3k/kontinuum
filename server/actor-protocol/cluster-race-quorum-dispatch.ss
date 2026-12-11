@@ -28,7 +28,7 @@
         :std/sync/threads
         :tao3k/kontinuum/runtime/concurrency/micro-stream
         :tao3k/kontinuum/runtime/concurrency/race-coordinator
-        :tao3k/kontinuum/server/actor-protocol/actor-dispatch-pool
+        :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/pool
         :tao3k/kontinuum/server/actor-protocol/engine-actor
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/cluster-placement)

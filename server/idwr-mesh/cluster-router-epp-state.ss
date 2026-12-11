@@ -40,7 +40,7 @@
 
 (import (only-in :clan/poo/object .o .@ .ref)
         :std/sync/atomic
-        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-policy

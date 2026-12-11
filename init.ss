@@ -86,10 +86,13 @@
     :test-dir "./t"
     (continuation
       +control-sync-governor
-      +think-trap)
+      +think-trap
+      +demand-ascent)
     (concurrency
       +actor-coordination
       +adaptive-actor-plan
+      +actor-dispatch-pool
+      +adaptive-actor-supervisor
       +actor-worker-pool
       +thread-scenarios)
     (batch-coalescer)
@@ -186,7 +189,9 @@
       +ascent-governance
       +wire-frame-codec
       +plas-epistemic-wavefront
-      +endogenous-self-gate)
+      +endogenous-self-gate
+      +pd-slab-stage
+      +packstore-ab-rotation)
     (recurrent-state)
     (inference-engine
       +execution-policy)

@@ -398,7 +398,15 @@
         "server/actor-protocol/fast-rpc-codec.ss"
         "server/idwr-mesh/plas-wavefront-actor.ss"
         "server/idwr-mesh/plas-epistemic-wavefront.ss"
-        "server/idwr-mesh/mesh-runtime.ss"))
+        "server/idwr-mesh/mesh-runtime.ss"
+        "server/actor-protocol/actor-dispatch-pool.ss"
+        "server/actor-protocol/adaptive-actor-types.ss"
+        "server/actor-protocol/adaptive-actor-supervisor.ss"
+        "server/actor-protocol/serving-supervisor-runtime.ss"
+        "server/actor-protocol/pd-slab-stage.ss"
+        "server/idwr-mesh/packstore-ab-rotation.ss"
+        "server/continuation-plane/continuation-demand-ascent.ss"
+        "server/scheduler-plane/plane-roots.ss"))
     (for-each
       (lambda (sub)
         (%for-each-ss (string-append srcdir "/" sub) sub

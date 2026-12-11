@@ -2,11 +2,11 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: Server.ActorProtocol
+;;; Namespace: Runtime.Concurrency
 ;;; Feature:   ActorZeroAllocProtocol
 ;;;
-;;; Native Gerbil-SMP Zero-Allocation Supervised `:std/actor` Pool Runtime
-;;; (`REQ-ASAP-2..5`, `REQ-NAZAP-1..4`):
+;;; Native Gerbil runtime Zero-Allocation Supervised `:std/actor` Pool Runtime
+;;; (`formal contract`, `formal contract`):
 ;;;   - Shard-persistent tail-resumptive effect handler & O(1) lexical capability
 ;;;     installed once per shard Actor epoch.
 ;;;   - Zero-capture uncontended admission, Release-Before-Reply linearizability,
@@ -25,9 +25,9 @@
         :gerbil/runtime/util
         (only-in :clan/poo/object .@)
         :tao3k/kontinuum/std/telemetry/objects
-        :tao3k/kontinuum/server/actor-protocol/actor-dispatch-pool
+        :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/pool
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-plan/plan
-        :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types)
+        "./actor-types.ss")
 
 (export
   (import: :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-plan/plan)
@@ -285,7 +285,7 @@
       indices))
   (void))
 
-;; Lock-free CAS sliding-window restart budget (`REQ-NADPLP-3`, zero mutexes).
+;; Lock-free CAS sliding-window restart budget (`formal contract`, zero mutexes).
 (def (%supervisor-handle-shard-fault! (sup :- adaptive-actor-supervisor)
                                       (shard-idx : :fixnum)
                                       _reason)

@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: :tao3k/kontinuum/server/actor-protocol/serving-supervisor-runtime
+;;; Namespace: :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/serving-runtime
 ;;; Feature:   ActorServingSupervisorProtocol
 ;;;
 ;;; Reusable hardware-adaptive native `:std/actor` serving supervisor primitives:
@@ -21,7 +21,8 @@
 ;;;
 ;;; Strictly pure Scheme: ZERO C/FFI, ZERO condition variables, ZERO raw mutexes.
 
-(import :gerbil/runtime/thread
+(import :std/interface
+        :gerbil/runtime/thread
         :std/actor
         :std/error
         :std/sync/atomic
@@ -29,7 +30,9 @@
         :std/sync/threads
         (only-in :clan/poo/object .def .@)
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-plan/plan
-        :tao3k/kontinuum/server/actor-protocol/actor-dispatch-pool)
+        :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/pool
+        "./types.ss"
+        "./supervisor.ss")
 
 (export
   NativeServingSupervisorPolicy.
@@ -39,7 +42,9 @@
   make-serving-supervisor-dispatch-pool
   (struct-out native-event-burst-actor)
   spawn-native-event-burst-actor!
-  stop-native-event-burst-actor!)
+  stop-native-event-burst-actor!
+  (struct-out runtime-adaptive-actor-supervisor-adapter)
+  make-adaptive-actor-supervisor-iface)
 
 ;; ============================================================================
 ;; 1. POO Policy & Unbounded Hardware-Adaptive Shard Sizing
@@ -178,3 +183,48 @@
       (with-catch void (lambda () (thread-send-fast! a.thread +native-event-burst-stop-sentinel+))))
     (with-catch void (lambda () (thread-join! a.thread))))
   (void))
+
+(defstruct runtime-adaptive-actor-supervisor-adapter () final: #t)
+
+(defmethod {start-supervisor! runtime-adaptive-actor-supervisor-adapter}
+  (lambda (_self)
+    (start-adaptive-actor-supervisor!)))
+
+(defmethod {stop-supervisor! runtime-adaptive-actor-supervisor-adapter}
+  (lambda (_self sup)
+    (stop-adaptive-actor-supervisor! sup)))
+
+(defmethod {supervisor-closed? runtime-adaptive-actor-supervisor-adapter}
+  (lambda (_self sup)
+    (adaptive-actor-supervisor-closed? sup)))
+
+(defmethod {supervisor-stats runtime-adaptive-actor-supervisor-adapter}
+  (lambda (_self sup)
+    (adaptive-actor-supervisor-stats sup)))
+
+(defmethod {dispatch-call! runtime-adaptive-actor-supervisor-adapter}
+  (lambda (_self sup payload)
+    (adaptive-actor-dispatch-call! sup payload)))
+
+(defmethod {dispatch-batch! runtime-adaptive-actor-supervisor-adapter}
+  (lambda (_self sup payloads)
+    (adaptive-actor-dispatch-batch! sup payloads)))
+
+(defmethod {compute-coordinator-shards runtime-adaptive-actor-supervisor-adapter}
+  (lambda (_self cores avail-mib pressure-pct max-cap)
+    (compute-adaptive-coordinator-shards cores avail-mib pressure-pct max-cap)))
+
+(defmethod {compute-distiller-shards runtime-adaptive-actor-supervisor-adapter}
+  (lambda (_self cores avail-mib pressure-pct max-cap)
+    (compute-adaptive-distiller-shards cores avail-mib pressure-pct max-cap)))
+
+(defmethod {spawn-event-burst-actor! runtime-adaptive-actor-supervisor-adapter}
+  (lambda (_self name handler)
+    (spawn-native-event-burst-actor! name handler)))
+
+(defmethod {stop-event-burst-actor! runtime-adaptive-actor-supervisor-adapter}
+  (lambda (_self actor)
+    (stop-native-event-burst-actor! actor)))
+
+(def (make-adaptive-actor-supervisor-iface)
+  (AdaptiveActorSupervisorIface (make-runtime-adaptive-actor-supervisor-adapter)))

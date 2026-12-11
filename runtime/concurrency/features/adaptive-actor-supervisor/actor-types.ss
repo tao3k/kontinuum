@@ -2,12 +2,12 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: Server.ActorProtocol
+;;; Namespace: Runtime.Concurrency
 ;;; Feature:   ActorZeroAllocProtocol
 ;;;
 ;;; Inline MOP Atomic Structs, Cache-Line Isolated Shards, Release-Before-Reply
 ;;; Primitives & Native `:std/control` Algebraic Effects / O(1) Capabilities
-;;; (`REQ-NAZAP-1..3`).
+;;; (`formal contract`).
 ;;;
 ;;; Strictly 100% pure Gerbil/Gambit Scheme, ZERO C/FFI, ZERO raw mutex ops.
 
@@ -20,7 +20,7 @@
         :gerbil/runtime/thread
         :gerbil/runtime/util
         :tao3k/kontinuum/std/telemetry/objects
-        :tao3k/kontinuum/server/actor-protocol/actor-dispatch-pool
+        :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/pool
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-plan/plan)
 
 (export

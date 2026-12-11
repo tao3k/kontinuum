@@ -32,5 +32,4 @@
         "pareto-kdt-governor"
         "runtime-profile"
         "hw-calibration"
-        "cadence-evolution-bootstrap"
-        "plane-roots")))
+        "cadence-evolution-bootstrap")))

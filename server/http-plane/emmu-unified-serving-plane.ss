@@ -14,9 +14,8 @@
 ;;;     - `POST /v1/emmu/sessions/wave`       (13-Lever calibrated multi-session wave)
 ;;;     - `GET  /v1/emmu/sessions/telemetry`  (per-tenant calibrated EMA + CEGAR state)
 ;;;
-;;; Declaratively registered in `server/scheduler-plane/plane-roots.ss`.
 
-(import (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+(import (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/runtime/residency/serving-manifest-verify
                  %has-prefix?)

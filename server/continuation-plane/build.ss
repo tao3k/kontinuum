@@ -14,7 +14,6 @@
         "bitplane-fastweight-effects"
         "oopp-effect-handlers"
         "oopp-hybrid-wave-effects"
-        "continuation-demand-ascent"
         "continuation-vm-branches"
         "continuation-vm-prefill"
         "continuation-vm-spec"

@@ -21,7 +21,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/serving-lifecycle-governor
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
         :tao3k/kontinuum/profiles/inference/concurrency-core
-        :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+        :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
         :tao3k/kontinuum/server/compute-plane/worker-executor
         :tao3k/kontinuum/server/compute-plane/worker-continuation-lane
         :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop

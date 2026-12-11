@@ -7,7 +7,6 @@
   defbuild-script:
   (.o spec:
       '("serve-ensemble"
-        "actor-dispatch-pool"
         "ensemble-peer-rx"
         "cluster-router"
         "shm-slab-lane"
@@ -31,9 +30,6 @@
         "idwr-nested-triplane"
         "expert-mesh-directory"
         "expert-raw-slab-lane"
-        "adaptive-actor-types"
-        "adaptive-actor-supervisor"
-        "serving-supervisor-runtime"
         "residency-mesh-bridge"
         "span-serving-turn-exec"
         "span-serving-actor"

@@ -26,7 +26,7 @@
         packstore-daemon-lifecycle-contract-admitted?)
 
 (import (only-in :clan/poo/object .def .o .@ .ref)
-        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate)
         :tao3k/kontinuum/runtime/emmu-kv/idwr-engine
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor

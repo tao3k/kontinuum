@@ -2,26 +2,28 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: server/actor-protocol
+;;; Namespace: runtime/concurrency
 ;;; Feature:   ActorDataPlaneLifecycleProtocol
 ;;;
 ;;; Zero-Mutex Zero-Condvar Lock-Free Inline-Atomic Treiber KV-Slab Staging &
-;;; Disconnect Purge (`server/actor-protocol/pd-slab-stage.ss`, companion to
+;;; Disconnect Purge (`runtime/emmu-kv/features/pd-slab-stage/stage.ss`, companion to
 ;;; `engine-actor.ss`).
 ;;;
 ;;; Eliminates all 16 raw shard mutexes and 9 heap-boxed global atomic counters:
 ;;;   - 16-shard 128B-isolated inline `struct-atomic-cas!` immutable alist
-;;;     directory paired with `ConcurrentTable` hot lookup (`REQ-NADPLP-2`).
+;;;     directory paired with `ConcurrentTable` hot lookup (`formal contract`).
 ;;;   - Sealed `%pd-slab-entry` with single-CAS Treiber `slabs-slot` push-vs-steal
 ;;;     and native 4-state `:std/sync/completion` `%completion-wait-deadline!`.
 ;;;   - Single 128B-isolated inline `struct-atomic-*` `%pd-slab-telemetry` record.
 ;;; Grounded in `dev/proofs/lean/ActorDataPlaneLifecycleProtocolSafety.lean`
-;;; and `dev/proofs/quint/actor_data_plane_lifecycle_spec.qnt` (`REQ-NADPLP-2`).
+;;; and `dev/proofs/quint/actor_data_plane_lifecycle_spec.qnt` (`formal contract`).
 
-(import :std/sync/atomic
+(import :std/interface
+        :std/sync/atomic
         :std/sync/completion
         :std/sync/concurrent
-        :tao3k/kontinuum/runtime/emmu-kv/features/slab-buffer-pool/pool)
+        :tao3k/kontinuum/runtime/emmu-kv/features/slab-buffer-pool/pool
+        "./types.ss")
 
 (export pd-slab-stage-bind-pool!
         pd-slab-stage-bind-release-hook!
@@ -33,7 +35,9 @@
         pd-slab-stage-purge-peer!
         pd-slab-stage-purge-stage!
         pd-slab-stage-purge-stream!
-        pd-slab-stage-stats)
+        pd-slab-stage-stats
+        (struct-out runtime-pd-slab-stage-adapter)
+        make-pd-slab-stage-iface)
 
 (def %slab-closed-sentinel  '#(pd-slab-closed))
 (def %slab-timeout-sentinel '#(pd-slab-timeout))
@@ -387,3 +391,48 @@
     (recycled-total . ,(%tel-ref recycled))
     (shm-staged-total . ,(%tel-ref shm-staged))
     (shm-released-total . ,(%tel-ref shm-released))))
+
+(defstruct runtime-pd-slab-stage-adapter () final: #t)
+
+(defmethod {bind-pool! runtime-pd-slab-stage-adapter}
+  (lambda (_self stage-id pool)
+    (pd-slab-stage-bind-pool! stage-id pool)))
+
+(defmethod {bind-release-hook! runtime-pd-slab-stage-adapter}
+  (lambda (_self stage-id hook)
+    (pd-slab-stage-bind-release-hook! stage-id hook)))
+
+(defmethod {release-slabs! runtime-pd-slab-stage-adapter}
+  (lambda (_self stage-id slabs)
+    (pd-slab-stage-release-slabs! stage-id slabs)))
+
+(defmethod {put! runtime-pd-slab-stage-adapter}
+  (lambda (_self stage-id peer-did stream-id block-idx payload)
+    (pd-slab-stage-put! stage-id peer-did stream-id block-idx payload)))
+
+(defmethod {try-take-ready! runtime-pd-slab-stage-adapter}
+  (lambda (_self stage-id stream-id expected)
+    (pd-slab-stage-try-take-ready! stage-id stream-id expected)))
+
+(defmethod {take! runtime-pd-slab-stage-adapter}
+  (lambda (_self stage-id stream-id expected timeout-s peer-did)
+    (pd-slab-stage-take! stage-id stream-id expected timeout-s: timeout-s peer-did: peer-did)))
+
+(defmethod {purge-peer! runtime-pd-slab-stage-adapter}
+  (lambda (_self peer-did stage-opt)
+    (pd-slab-stage-purge-peer! peer-did stage-id: stage-opt)))
+
+(defmethod {purge-stage! runtime-pd-slab-stage-adapter}
+  (lambda (_self stage-id)
+    (pd-slab-stage-purge-stage! stage-id)))
+
+(defmethod {purge-stream! runtime-pd-slab-stage-adapter}
+  (lambda (_self stage-id stream-id)
+    (pd-slab-stage-purge-stream! stage-id stream-id)))
+
+(defmethod {stats runtime-pd-slab-stage-adapter}
+  (lambda (_self)
+    (pd-slab-stage-stats)))
+
+(def (make-pd-slab-stage-iface)
+  (PdSlabStageIface (make-runtime-pd-slab-stage-adapter)))

@@ -30,7 +30,6 @@
         "paged-multiturn-bank"
         "multitenant-paged-stress"
         "online-compaction-stress"
-        "packstore-ab-rotation"
         "packstore-restart-recovery"
         "packstore-daemon-lifecycle"
         "packstore-cloud-daemon"

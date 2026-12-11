@@ -32,8 +32,8 @@
         :tao3k/kontinuum/std/contracts/objects
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
-        :tao3k/kontinuum/server/actor-protocol/actor-dispatch-pool
-        :tao3k/kontinuum/server/actor-protocol/serving-supervisor-runtime
+        :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/pool
+        :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/serving-runtime
         :tao3k/kontinuum/server/actor-protocol/span-serving-actor
         :tao3k/kontinuum/server/actor-protocol/mcone-hole-actor
         :tao3k/kontinuum/server/actor-protocol/bitplane-fastweight-actor

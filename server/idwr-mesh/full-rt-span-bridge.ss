@@ -12,7 +12,7 @@
 
 (import :std/interface
         :std/sync/atomic
-        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/std/algorithms/suffix-automaton

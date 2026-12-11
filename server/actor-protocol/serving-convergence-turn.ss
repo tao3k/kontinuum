@@ -30,7 +30,7 @@
         :tao3k/kontinuum/runtime/decode/features/kbp-bilinear-decoder/decoder
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
         :tao3k/kontinuum/server/scheduler-plane/substrate-wave-actuator
-        :tao3k/kontinuum/server/actor-protocol/actor-dispatch-pool
+        :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/pool
         :tao3k/kontinuum/server/actor-protocol/span-serving-actor
         :tao3k/kontinuum/server/actor-protocol/mcone-hole-actor
         :tao3k/kontinuum/server/actor-protocol/bitplane-fastweight-actor)

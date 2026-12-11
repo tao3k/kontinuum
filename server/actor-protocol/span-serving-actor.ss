@@ -22,8 +22,8 @@
         :tao3k/kontinuum/server/continuation-plane/serving-effects
         :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
-        :tao3k/kontinuum/server/actor-protocol/actor-dispatch-pool
-        :tao3k/kontinuum/server/actor-protocol/adaptive-actor-supervisor
+        :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/pool
+        :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/supervisor
         :tao3k/kontinuum/server/actor-protocol/span-serving-turn-exec)
 
 (export

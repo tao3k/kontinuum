@@ -25,7 +25,7 @@
 ;;;        - `POST /v1/lookahead/slack-plan`
 ;;;        - `POST /v1/lookahead/cooldown-reset`
 
-(import (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+(import (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/residency/lookahead-moe-routing-probe
         :tao3k/kontinuum/server/continuation-plane/effect-handlers

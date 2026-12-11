@@ -2,18 +2,19 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Namespace: server/actor-protocol
+;;; Namespace: runtime/concurrency
 ;;; Feature:   ActorDirectForwardDispatchProtocol
 ;;;
 ;;; Hardware-Adaptive Persistent Native `spawn-actor` Request Dispatch Pool
 ;;; with 128B-Isolated Packed Lock-Free Admission, Strict 4-Step Drain-Before-Stop
 ;;; Shutdown, and Zero-Thread `DirectReplyPeer` Single-Hop Proxy Reply Forwarding
-;;; (`REQ-NADFDP-1..6`).
+;;; (`formal contract`).
 ;;;
 ;;; Strictly 100% pure Gerbil/Gambit Scheme, ZERO C/FFI, ZERO condition variables,
 ;;; ZERO raw mutexes, ZERO hardcoded worker counts.
 
-(import :gerbil/runtime/thread
+(import :std/interface
+        :gerbil/runtime/thread
         :std/actor
         :std/actor/state
         :std/actor/interaction
@@ -23,7 +24,7 @@
         :std/sync/threads
         (only-in :clan/poo/object .def .@)
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-plan/plan
-        :tao3k/kontinuum/server/actor-protocol/ensemble-peer-tx)
+        "./types.ss")
 
 (export
   NativeActorDispatchPolicy.
@@ -46,14 +47,16 @@
   direct-forward-target-stats
   native-actor-direct-forward-reply!
   native-actor-direct-call
-  native-actor-direct-call-async)
+  native-actor-direct-call-async
+  (struct-out runtime-actor-dispatch-pool-adapter)
+  make-actor-dispatch-pool-iface)
 
 ;; ============================================================================
 ;; 1. POO Policy Prototype & Hardware-Adaptive Worker Cardinality
 ;; ============================================================================
 
 (.def (NativeActorDispatchPolicy. self)
-  namespace:       'server/actor-protocol
+  namespace:       'runtime/concurrency/features/actor-dispatch-pool
   feature:         'actor-direct-forward-dispatch-protocol
   scheduler-tier:  'p-core-optimal
   max-workers-cap: 32
@@ -251,7 +254,7 @@
                (th    (spawn-actor
                         (lambda ()
                           ;; Eager ActorState unlocks O(1) actor-thread-state-acquire
-                          ;; and Gerbil-SMP's 96-iteration SMP spin-before-park.
+                          ;; and Gerbil runtime's 96-iteration actor spin-before-park.
                           (actor-local-state)
                           (let ((run-worker
                                  (lambda ()
@@ -409,7 +412,7 @@
       (%fwd-inc-stale! t)
       (if (fx= (:- (struct-atomic-cas! direct-forward-target t handled 0 1 acquire-release) :fixnum) 0)
         (let* ((out
-                (if (peer-disconnected-reply? msg)
+                (if (%actor-peer-disconnected-reply? msg)
                   (if (procedure? t.disconnect-fn)
                     (with-catch (lambda (_e) msg) (lambda () (t.disconnect-fn msg)))
                     msg)
@@ -480,7 +483,7 @@
   (completion-try-post! compl msg)
   (void))
 
-;; Zero-thread async direct call (`REQ-NADPLP-4`): alive `LocalActor` receives
+;; Zero-thread async direct call (`formal contract`): alive `LocalActor` receives
 ;; an `Envelope` whose `source` is a static zero-closure `DirectReplyPeer` bound
 ;; to a lock-free `Completion` via `thread-send-fast!` (0 caller-mailbox scan).
 ;; Remote `Handle` peers fall through transparently to `actor-call-async`.
@@ -507,8 +510,8 @@
 (def (%direct-call-deadline-fl (timeo : :real)) => :flonum
   (:- (+ (exact->inexact (time->seconds (current-time))) (exact->inexact timeo)) :flonum))
 
-;; Zero-thread synchronous direct call (`REQ-NADPLP-4`) bypassing caller-mailbox
-;; scanning via `%completion-wait-deadline!` (32-iter SMP spin-before-park).
+;; Zero-thread synchronous direct call (`formal contract`) bypassing caller-mailbox
+;; scanning via `%completion-wait-deadline!` (32-iter actor spin-before-park).
 (def (native-actor-direct-call (peer : Peer) msg (protocol : :string)
                                timeout: (timeo : :real := 30.0))
   (if (LocalActor? peer)
@@ -519,3 +522,55 @@
         (error "native actor direct call timed out" protocol timeo))
       res)
     (actor-call peer msg protocol timeout: timeo)))
+
+(def (%actor-peer-disconnected-reply? msg) => :boolean
+  (and (pair? msg) (eq? (car msg) '__kont_peer_disconnected) (pair? (cdr msg))))
+
+(defstruct runtime-actor-dispatch-pool-adapter () final: #t)
+
+(defmethod {compute-workers runtime-actor-dispatch-pool-adapter}
+  (lambda (_self pcores ecores pressure max-cap heterogeneous?)
+    (compute-adaptive-dispatch-workers pcores ecores pressure max-cap heterogeneous?)))
+
+(defmethod {resolve-workers runtime-actor-dispatch-pool-adapter}
+  (lambda (_self)
+    (resolve-adaptive-dispatch-workers)))
+
+(defmethod {start-pool! runtime-actor-dispatch-pool-adapter}
+  (lambda (_self name workers-opt)
+    (start-native-actor-dispatch-pool! name workers: workers-opt)))
+
+(defmethod {pool-closed? runtime-actor-dispatch-pool-adapter}
+  (lambda (_self pool)
+    (native-actor-dispatch-pool-closed? pool)))
+
+(defmethod {pool-inflight runtime-actor-dispatch-pool-adapter}
+  (lambda (_self pool)
+    (native-actor-dispatch-pool-inflight pool)))
+
+(defmethod {pool-worker-count runtime-actor-dispatch-pool-adapter}
+  (lambda (_self pool)
+    (native-actor-dispatch-pool-worker-count pool)))
+
+(defmethod {pool-stats runtime-actor-dispatch-pool-adapter}
+  (lambda (_self pool)
+    (native-actor-dispatch-pool-stats pool)))
+
+(defmethod {pool-close! runtime-actor-dispatch-pool-adapter}
+  (lambda (_self pool)
+    (native-actor-dispatch-pool-close! pool)))
+
+(defmethod {make-direct-forward-target runtime-actor-dispatch-pool-adapter}
+  (lambda (_self orig-envelope expected-seqno)
+    (make-direct-forward-target-record orig-envelope expected-seqno)))
+
+(defmethod {direct-forward-invoke! runtime-actor-dispatch-pool-adapter}
+  (lambda (_self tgt seqno msg)
+    (direct-forward-invoke-callback! tgt seqno msg)))
+
+(defmethod {direct-forward-stats runtime-actor-dispatch-pool-adapter}
+  (lambda (_self tgt)
+    (direct-forward-target-stats tgt)))
+
+(def (make-actor-dispatch-pool-iface)
+  (ActorDispatchPoolIface (make-runtime-actor-dispatch-pool-adapter)))

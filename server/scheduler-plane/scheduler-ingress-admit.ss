@@ -15,7 +15,7 @@
 
 (import :std/sync/atomic
         :std/sync/completion
-        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  with-completion-fifo-gate)
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime

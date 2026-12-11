@@ -31,8 +31,8 @@
         :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
         :tao3k/kontinuum/server/actor-protocol/span-serving-actor
         :tao3k/kontinuum/server/actor-protocol/bitplane-fastweight-actor
-        :tao3k/kontinuum/server/actor-protocol/actor-dispatch-pool
-        :tao3k/kontinuum/server/actor-protocol/serving-supervisor-runtime
+        :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/pool
+        :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/serving-runtime
         :tao3k/kontinuum/server/actor-protocol/serving-convergence-turn)
 
 (export

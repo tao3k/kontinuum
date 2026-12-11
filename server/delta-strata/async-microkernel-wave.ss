@@ -26,7 +26,7 @@
 ;;;   - F10: Consumes `plan-8d-endogenous-microkernel` & `probe-all-upstream-emmu-caps`.
 ;;;   - Normalized canonical 3-value IoC HTTP router `dispatch-async-microkernel-route`.
 
-(import (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+(import (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+)
         :tao3k/kontinuum/runtime/residency/gdn-cartridge-row-quant-codec

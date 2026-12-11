@@ -14,7 +14,7 @@
         (only-in :tao3k/kontinuum/runtime/emmu-kv/platform-catalog
                  probe-model-format-kind resolve-linear-det-flag)
         :std/sync/atomic
-        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate)
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/runtime/residency/features/wave-arbiter/arbiter

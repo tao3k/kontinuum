@@ -16,7 +16,7 @@
 ;;;   - `start-delta-strata-loopback-server!` / `stop-delta-strata-loopback-server!`
 ;;;     (ephemeral `127.0.0.1:0` HTTP/1.1 TCP server for live loopback serving)
 
-(import (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+(import (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate with-completion-fifo-gate)
         :std/encoding/json
         :clan/poo/object

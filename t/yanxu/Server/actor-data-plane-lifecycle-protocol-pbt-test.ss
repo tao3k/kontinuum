@@ -28,11 +28,11 @@
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-plan/plan
-        :tao3k/kontinuum/server/actor-protocol/adaptive-actor-supervisor
+        :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/supervisor
         :tao3k/kontinuum/runtime/emmu-kv/features/branch-lease-lane/lane
         :tao3k/kontinuum/server/actor-protocol/shm-slab-lane
-        :tao3k/kontinuum/server/actor-protocol/pd-slab-stage
-        :tao3k/kontinuum/server/actor-protocol/actor-dispatch-pool)
+        :tao3k/kontinuum/runtime/emmu-kv/features/pd-slab-stage/stage
+        :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/pool)
 
 (export actor-data-plane-lifecycle-spec-test
         actor-data-plane-lifecycle-protocol-pbt-test)

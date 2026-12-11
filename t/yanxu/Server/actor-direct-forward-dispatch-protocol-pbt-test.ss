@@ -34,7 +34,7 @@
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/server/actor-protocol/engine-actor
-        :tao3k/kontinuum/server/actor-protocol/actor-dispatch-pool
+        :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/pool
         :tao3k/kontinuum/server/actor-protocol/cluster-router)
 
 (def (%al/nadfdp al k (defval #f))

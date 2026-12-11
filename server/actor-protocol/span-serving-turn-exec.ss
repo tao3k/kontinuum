@@ -22,7 +22,7 @@
         :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline
         :tao3k/kontinuum/runtime/decode/features/serving-regime-mop/engine
         :tao3k/kontinuum/runtime/decode/features/structural-cone-spec/drafter
-        :tao3k/kontinuum/server/actor-protocol/adaptive-actor-supervisor)
+        :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/supervisor)
 
 (export
   proto:/kontinuum-span-kernel

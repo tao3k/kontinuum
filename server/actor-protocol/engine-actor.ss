@@ -42,8 +42,8 @@
         :tao3k/kontinuum/server/actor-protocol/shm-slab-lane
         :tao3k/kontinuum/server/actor-protocol/expert-mesh-directory
         :tao3k/kontinuum/server/actor-protocol/engine-fast-lanes
-        :tao3k/kontinuum/server/actor-protocol/actor-dispatch-pool
-        :tao3k/kontinuum/server/actor-protocol/pd-slab-stage
+        :tao3k/kontinuum/runtime/concurrency/features/actor-dispatch-pool/pool
+        :tao3k/kontinuum/runtime/emmu-kv/features/pd-slab-stage/stage
         :tao3k/kontinuum/runtime/emmu-kv/features/slab-buffer-pool/pool
         :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor
         :tao3k/kontinuum/server/actor-protocol/portable-checkpoint-actor

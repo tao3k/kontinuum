@@ -14,7 +14,7 @@
 ;;; Strictly ZERO direct C/FFI imports.
 
 (import :std/sync/atomic
-        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops +fnv32-offset+ fnv32-string)
         :tao3k/kontinuum/runtime/emmu-kv/gambit-emmu-slab

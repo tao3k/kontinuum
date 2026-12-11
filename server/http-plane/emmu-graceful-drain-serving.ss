@@ -14,7 +14,7 @@
 ;;;   - `POST /v1/emmu/sessions/durable-stream/drain/admit`
 ;;;   - `GET  /v1/emmu/sessions/durable-stream/drain/telemetry`
 
-(import (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+(import (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/emmu-kv/resumable-silicon-bank
         :tao3k/kontinuum/runtime/emmu-kv/durable-streaming-checkpoint

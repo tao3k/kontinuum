@@ -15,7 +15,7 @@
         (only-in :tao3k/kontinuum/server/idwr-mesh/idwr-mesh-serve parse-idwr-mesh-serve-args)
         :tao3k/kontinuum/server/idwr-mesh/multitenant-paged-stress
         :tao3k/kontinuum/runtime/emmu-kv/features/packstore-integrity-guard/guard
-        :tao3k/kontinuum/server/idwr-mesh/packstore-ab-rotation
+        :tao3k/kontinuum/runtime/emmu-kv/features/packstore-ab-rotation/rotation
         :tao3k/kontinuum/server/idwr-mesh/packstore-restart-recovery)
 
 (def (%alist-ref a k)

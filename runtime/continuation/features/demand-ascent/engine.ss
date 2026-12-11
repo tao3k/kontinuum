@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Live Embedded `:gerbil-ascent` Semi-Naive Datalog Demand Bridge for Parked
-;;; Delimited Continuations (`server/continuation-plane/continuation-demand-ascent.ss`, Scope A).
+;;; Delimited Continuations (`runtime/continuation/features/demand-ascent/engine.ss`, Scope A).
 ;;;
 ;;; Ingests zero-resume `registry-export-ascent-edb` projections directly into a
 ;;; compiled, lazily cached `:gerbil-ascent` program:
@@ -14,27 +14,21 @@
 ;;;
 ;;; Typed AOT module: ZERO `Any`/`:t`, ZERO `(thread-sleep!`, ZERO umbrella `csrc/ffi`.
 
-(import :gerbil-ascent/program/api
+(import :std/interface
+        :gerbil-ascent/program/api
         :tao3k/kontinuum/runtime/continuation/control-sync-governor
         :tao3k/kontinuum/runtime/concurrency/continuation-core
         :tao3k/kontinuum/runtime/concurrency/continuation-registry
-        :tao3k/kontinuum/reasoning/temporal-causality/store)
+        :tao3k/kontinuum/reasoning/temporal-causality/store
+        "./types.ss")
 
 (export (struct-out cont-ascent-demand-report)
         ascent-analyze-parked-continuations
         invalidation-decisions->json-hash
         invalidate-continuations-from-fact-response!
-        fact-store-retract-and-invalidate-continuations!)
-
-(defstruct cont-ascent-demand-report
-  ((dirty-facts           : :list)
-   (affected-cont-ids     : :list)
-   (immune-cont-ids       : :list)
-   (frontier-closed-ids   : :list)
-   (opaque-cont-ids       : :list)
-   (edb-row-count         : :fixnum))
-  final: #t
-  id: tao3k/kontinuum#cont-ascent-demand-report)
+        fact-store-retract-and-invalidate-continuations!
+        (struct-out runtime-continuation-demand-ascent-adapter)
+        make-continuation-demand-ascent-iface)
 
 (def (%make-cont-demand-datalog-program)
   (relational-program
@@ -74,7 +68,7 @@
      (cont_live ?k)
      (not (affected_cont ?k)))
 
-   ;; 4. Stratified-negation frontier closure (`C7 x C5` Thm 5: requires `not cont_opaque`)
+   ;; 4. Stratified-negation frontier closure (`closed-world` Thm 5: requires `not cont_opaque`)
    (rule (unclosed_read ?k)
      (cont_read ?k ?f)
      (not (closed_fact ?f)))
@@ -254,3 +248,24 @@
     (let-values (((decisions immune mode)
                   (registry-invalidate-facts! reg roots auto-abort?)))
       (values resp decisions immune mode))))
+
+(defstruct runtime-continuation-demand-ascent-adapter () final: #t)
+
+(defmethod {analyze-parked runtime-continuation-demand-ascent-adapter}
+  (lambda (_self reg retracted-facts closed-facts deriv-edges)
+    (ascent-analyze-parked-continuations reg retracted-facts closed-facts deriv-edges)))
+
+(defmethod {decisions->json-hash runtime-continuation-demand-ascent-adapter}
+  (lambda (_self roots decisions immune mode)
+    (invalidation-decisions->json-hash roots decisions immune mode)))
+
+(defmethod {invalidate-from-fact-response! runtime-continuation-demand-ascent-adapter}
+  (lambda (_self reg fact-id resp valid? supersedes auto-abort?)
+    (invalidate-continuations-from-fact-response! reg fact-id resp valid? supersedes auto-abort?)))
+
+(defmethod {retract-and-invalidate! runtime-continuation-demand-ascent-adapter}
+  (lambda (_self fs reg fact-id auto-abort? valid-time knowledge-time)
+    (fact-store-retract-and-invalidate-continuations! fs reg fact-id auto-abort? valid-time knowledge-time)))
+
+(def (make-continuation-demand-ascent-iface)
+  (ContinuationDemandAscentIface (make-runtime-continuation-demand-ascent-adapter)))

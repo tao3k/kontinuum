@@ -179,6 +179,8 @@
         ascent-governance:           [Object optional: #t]
         wire-frame-codec:            [Object optional: #t]
         plas-epistemic-wavefront:    [Object optional: #t]
-        endogenous-self-gate:        [Object optional: #t])
+        endogenous-self-gate:        [Object optional: #t]
+        pd-slab-stage:               [Object optional: #t]
+        packstore-ab-rotation:       [Object optional: #t])
        identity: 'emmu-kv/scope
        sealed: #t))

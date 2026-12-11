@@ -26,7 +26,7 @@
         :tao3k/kontinuum/std/testing/objects
         :tao3k/kontinuum/std/testing/macros
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-plan/plan
-        :tao3k/kontinuum/server/actor-protocol/adaptive-actor-supervisor
+        :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/supervisor
         :tao3k/kontinuum/server/actor-protocol/idwr-mesh-actor)
 
 (def %nazap-hw (make-adaptive-hardware-sample 4 2 6 8192 16384 8192 64 0))

@@ -24,7 +24,7 @@
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/shm-slab-lane
         :tao3k/kontinuum/server/actor-protocol/expert-mesh-directory
-        :tao3k/kontinuum/server/actor-protocol/pd-slab-stage
+        :tao3k/kontinuum/runtime/emmu-kv/features/pd-slab-stage/stage
         :tao3k/kontinuum/server/actor-protocol/tree-repair-actor)
 
 (export engine-shm-audit-rejects

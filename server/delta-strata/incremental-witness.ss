@@ -24,7 +24,7 @@
 ;;;   3. `dispatch-policy-incremental-proof-route`: composable read-only IoC HTTP route
 ;;;      `POST /v1/timelines/diff-snapshots`.
 
-(import (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+(import (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate with-completion-fifo-gate)
         :std/algorithm/graph
         :std/algorithm/witness

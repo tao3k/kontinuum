@@ -57,6 +57,8 @@
                call-with-control-barrier: [(.cc Function. inputs: [ConcurrencyProcedureType] outputs: [ConcurrencyAnyType])]
                actor-coordination: [Object optional: #t]
                adaptive-actor-plan: [Object optional: #t]
+               actor-dispatch-pool: [Object optional: #t]
+               adaptive-actor-supervisor: [Object optional: #t]
                actor-worker-pool: [Object optional: #t]
                thread-scenarios: [Object optional: #t]
                event-latch: [Object optional: #t]

@@ -25,7 +25,7 @@
         :tao3k/kontinuum/runtime/continuation/features/control-sync-governor/interface
         :tao3k/kontinuum/runtime/concurrency/continuation-core
         :tao3k/kontinuum/runtime/concurrency/continuation-registry
-        :tao3k/kontinuum/server/continuation-plane/continuation-demand-ascent
+        :tao3k/kontinuum/runtime/continuation/features/demand-ascent/engine
         :tao3k/kontinuum/server/epistemic-plane/bitplane-fastweight-mop
         :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/store
         :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline

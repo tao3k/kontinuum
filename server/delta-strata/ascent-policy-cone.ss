@@ -12,7 +12,7 @@
 ;;; `compact-graph-dirty-cone` (failing closed on cycle, leak, or divergence).
 
 (import :std/sync/atomic
-        (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+        (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate with-completion-fifo-gate)
         :gerbil-ascent/program/api
         :tao3k/kontinuum/server/http-plane/route-contract

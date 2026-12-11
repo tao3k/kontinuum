@@ -32,7 +32,7 @@
         :tao3k/kontinuum/server/idwr-mesh/cluster-rollout-orchestrator
         :tao3k/kontinuum/server/idwr-mesh/cluster-state-snapshot
         :tao3k/kontinuum/server/idwr-mesh/cluster-router-epp
-        :tao3k/kontinuum/server/idwr-mesh/packstore-ab-rotation
+        :tao3k/kontinuum/runtime/emmu-kv/features/packstore-ab-rotation/rotation
         :tao3k/kontinuum/server/idwr-mesh/packstore-restart-recovery)
 
 (export ascent-cluster-governance-wavefour-emmu-hardening-and-atomic-persistence-test)

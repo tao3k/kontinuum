@@ -30,7 +30,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc
         :tao3k/kontinuum/server/actor-protocol/expert-mesh-directory
         :tao3k/kontinuum/server/actor-protocol/shm-slab-lane
-        :tao3k/kontinuum/server/actor-protocol/serving-supervisor-runtime)
+        :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/serving-runtime)
 
 (export ClusterResidencyMeshBridgeProto.
         make-cluster-residency-mesh-bridge

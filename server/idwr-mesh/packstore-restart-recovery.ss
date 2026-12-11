@@ -34,7 +34,7 @@
         :tao3k/kontinuum/server/idwr-mesh/mesh-http-router
         :tao3k/kontinuum/runtime/emmu-kv/features/ascent-governance/cluster
         :tao3k/kontinuum/runtime/emmu-kv/features/packstore-integrity-guard/guard
-        :tao3k/kontinuum/server/idwr-mesh/packstore-ab-rotation)
+        :tao3k/kontinuum/runtime/emmu-kv/features/packstore-ab-rotation/rotation)
 
 (def (%alist-ref a k)
   (let ((p (assoc k a))) (if p (cdr p) (error "packstore-restart-recovery missing key" k))))

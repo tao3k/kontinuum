@@ -14,7 +14,7 @@
         :tao3k/kontinuum/runtime/concurrency/prompt-compiler
         :tao3k/kontinuum/server/continuation-plane/effect-handlers
         :tao3k/kontinuum/server/continuation-plane/effect-syntax
-        :tao3k/kontinuum/server/continuation-plane/continuation-demand-ascent
+        :tao3k/kontinuum/runtime/continuation/features/demand-ascent/engine
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/moe-strata-cache
         :tao3k/kontinuum/server/compute-plane/worker-executor

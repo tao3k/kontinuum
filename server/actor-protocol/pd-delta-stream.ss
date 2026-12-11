@@ -22,7 +22,7 @@
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/offheap-data-lane
         :tao3k/kontinuum/server/actor-protocol/offheap-session
-        :tao3k/kontinuum/server/actor-protocol/pd-slab-stage
+        :tao3k/kontinuum/runtime/emmu-kv/features/pd-slab-stage/stage
         :tao3k/kontinuum/server/actor-protocol/shm-slab-lane)
 
 (export pd-delta-stream

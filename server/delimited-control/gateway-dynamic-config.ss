@@ -30,7 +30,7 @@
         :tao3k/kontinuum/profiles/config/objects
         :tao3k/kontinuum/runtime/config/dynamic-config
         :tao3k/kontinuum/server/http-plane/route-contract
-        :tao3k/kontinuum/server/actor-protocol/adaptive-actor-supervisor)
+        :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/supervisor)
 
 (export
   proto:/kontinuum-delimited-gateway-config

@@ -23,7 +23,7 @@
 ;;;   - F5: Exercises `'emmu/graft-latent-capsule` directly via `perform!` inside
 ;;;         the grand-loop and exposes joint cross-plane conservation telemetry.
 
-(import (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+(import (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate with-completion-fifo-gate)
         (only-in :tao3k/kontinuum/std/ops/hash-ops +fnv64-offset+)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops str-prefix?)

@@ -31,7 +31,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/wire-frame-codec/fast-rpc
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/shm-slab-lane
-        :tao3k/kontinuum/server/actor-protocol/pd-slab-stage
+        :tao3k/kontinuum/runtime/emmu-kv/features/pd-slab-stage/stage
         :tao3k/kontinuum/server/actor-protocol/engine-fast-lanes
         :tao3k/kontinuum/server/actor-protocol/offheap-data-lane)
 

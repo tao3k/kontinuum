@@ -111,4 +111,6 @@
               ascent-governance
               wire-frame-codec
               plas-epistemic-wavefront
-              endogenous-self-gate))
+              endogenous-self-gate
+              pd-slab-stage
+              packstore-ab-rotation))

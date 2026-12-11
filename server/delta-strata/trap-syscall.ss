@@ -22,7 +22,7 @@
 ;;;   4. Composable IoC HTTP routes:
 ;;;      `GET /v1/traps/telemetry`, `POST /v1/traps/tax-savings`, `POST /v1/traps/reap`.
 
-(import (only-in :tao3k/kontinuum/server/actor-protocol/adaptive-actor-types
+(import (only-in :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
                  make-completion-fifo-gate with-completion-fifo-gate)
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
         :tao3k/kontinuum/runtime/wave-compiler/gdn-chunk-wave-compiler

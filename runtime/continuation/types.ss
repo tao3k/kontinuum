@@ -204,6 +204,7 @@
                run-semantic-rollback-verification: [(.cc Function. inputs: [Integer] outputs: [SemanticRollbackReportValue])]
                run-nested-prompt-composition: [(.cc Function. inputs: [Integer] outputs: [NestedControlReportValue])]
                control-sync-governor: [Object optional: #t]
-               think-trap: [Object optional: #t])
+               think-trap: [Object optional: #t]
+               demand-ascent: [Object optional: #t])
        identity: 'continuation/scope
        sealed: #t))
