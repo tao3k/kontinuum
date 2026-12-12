@@ -6,13 +6,7 @@
 
 (def module-name 'delta-strata)
 (def module-runtime-plane 'true-smp)
-(def library-roots
-  '("epistemic-microkernel"
-    "async-microkernel-wave"
-    "microkernel-serving"
-    "unified-http-listener"
-    "rest"
-    :tao3k/kontinuum/runtime/residency/features/oopp-wave-bridge/bridge))
+(def library-roots '("epistemic-microkernel" "async-microkernel-wave" "microkernel-serving" "unified-http-listener" "rest"))
 (def formal-requirements
   '("REQ-CART-1" "REQ-CART-2" "REQ-CART-3" "REQ-CART-4" "REQ-CART-5" "REQ-CART-6"
     "REQ-SUBW-1" "REQ-SUBW-2" "REQ-SUBW-3" "REQ-SUBW-4" "REQ-SUBW-5"

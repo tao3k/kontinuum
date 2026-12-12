@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Bounded O(1) COW Sub-Block Exact-Prompt Prefix Cache Backed by `Std.Cache`
-;;; & `Std.Telemetry` (`server/emmu-kv-tiering-plane/prompt-prefix-cache.ss`).
+;;; & `Std.Telemetry` (`runtime/emmu-kv/features/prompt-prefix-cache/cache.ss`).
 ;;;
 ;;; Eliminates redundant 96-layer short-prompt prefill on `tpb=64` models where
 ;;; prompts `< 64` tokens (or unaligned tails `plen % 64 != 0`) cannot enter the
@@ -12,8 +12,11 @@
 ;;;     `on-evict!` releasing `emmu-seq-release-all!` on every eviction/sweep).
 ;;;   - Backed by `Std.Telemetry` (`SubblockPrefixCacheCollector.` + 128B
 ;;;     `still` metric slab for zero-GC `saved_prefill_tokens` tracking).
+;;;
+;;; Strictly ZERO server imports, ZERO raw mutexes, ZERO `Any`.
 
 (import :std/sync/atomic
+        "./types.ss"
         (only-in :clan/poo/object .def)
         (only-in :clan/poo/mop .defmethod)
         :tao3k/kontinuum/std/cache/objects
@@ -21,7 +24,6 @@
         :tao3k/kontinuum/runtime/residency/fabric-residency-governor
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines)
 
@@ -32,7 +34,13 @@
         reset-subblock-prompt-cache-metrics!
         subblock-prompt-cache-metrics
         subblock-prompt-cache-pressure-suppressions
-        SubblockPrefixCacheCollector.)
+        SubblockPrefixCacheCollector.
+        (interface-out PromptPrefixCacheIface)
+        make-prompt-prefix-cache-iface)
+
+;; Monotonic wall-clock milliseconds for TTL-first eviction.
+(def (%prefix-now-ms) => :integer
+  (:- (inexact->exact (floor (* (:- (##current-time-point) :flonum) 1000.0))) :integer))
 
 (def +subblock-ttl-ms+ +frg-subblock-ttl-normal-ms+)
 (def *sb-pressure-suppressions* (make-atomic-fxbox 0))
@@ -170,7 +178,7 @@
                  (fx>= first-tok 0)
                  (not (fx= first-tok eos)))
         (let-values (((adm? madm? plvl) (fabric-residency-live-state)))
-          (let ((now (now-ms)))
+          (let ((now (%prefix-now-ms)))
             (if (not (fabric-residency-subblock-store-admissible? adm? madm? plvl))
               ;; RT-175: Suppress new HBM COW forks and actively sweep unpinned snapshots
               ;; under high pressure (`lvl >= 2`) or breaker OPEN!
@@ -309,3 +317,19 @@
           ("evictions" evictions)
           ("pressure_suppressions" (subblock-prompt-cache-pressure-suppressions))
           ("saved_prefill_tokens" (fxmax 0 saved-sum)))))
+
+(defstruct %prompt-prefix-cache-adapter () final: #t)
+
+(defmethod {store! %prompt-prefix-cache-adapter}
+  (lambda (_self st req first-tok eos) (store-subblock-prompt-prefix! st req first-tok eos)))
+(defmethod {lookup! %prompt-prefix-cache-adapter}
+  (lambda (_self st req now) (lookup-subblock-prompt-prefix! st req now)))
+(defmethod {lookup-extension! %prompt-prefix-cache-adapter}
+  (lambda (_self st req now) (lookup-subblock-prefix-extension! st req now)))
+(defmethod {sweep! %prompt-prefix-cache-adapter}
+  (lambda (_self force-all? now) (sweep-subblock-prompt-cache! force-all? now)))
+(defmethod {metrics %prompt-prefix-cache-adapter}
+  (lambda (_self) (subblock-prompt-cache-metrics)))
+
+(def (make-prompt-prefix-cache-iface)
+  (PromptPrefixCacheIface (make-%prompt-prefix-cache-adapter)))

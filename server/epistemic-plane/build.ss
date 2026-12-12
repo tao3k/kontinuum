@@ -9,5 +9,4 @@
       '("dag-compiler"
         "dfa-tools"
         "multi-choice"
-        "probationary-distiller"
         "program-verifiers")))

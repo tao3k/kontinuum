@@ -37,16 +37,16 @@
         (check (and (memq 'serving (dynamic-config-domain-ids rt)) #t) => #t)
         (check (and (memq 'headroom (dynamic-config-domain-ids rt)) #t) => #t)
         (check (and (memq 'concurrency (dynamic-config-domain-ids rt)) #t) => #t)
-        ;; 1. Declarative domain alias (`serving-policy` -> `serving`) + slot aliases (`slice-ms`, `bw-cap-pct`)
+        ;; 1. Declarative domain alias (`serving-policy` -> `serving`) + slot aliases (`slice-ms`, `share-pct`)
         (let-values (((ok? gen _us)
                       (dynamic-config-reload-json!
-                        rt 'serving-policy "{\"slice-ms\": 0.95, \"bw-cap-pct\": 65}")))
+                        rt 'serving-policy "{\"slice-ms\": 0.95, \"share-pct\": 65}")))
           (check ok? => #t)
           (check gen => 2)
           (let ((p (dynamic-config-active-proto rt 'serving))
                 (t (dynamic-config-telemetry rt 'serving)))
             (check (.@ p slice-us) => 950)
-            (check (.@ p bandwidth-cap-pct) => 65)
+            (check (.@ p host-share-pct) => 65)
             (check (> (length (%aget t 'migration-notes)) 0) => #t)))
         ;; 2. Declarative retired domain tombstone (`static-beam`) fails closed
         (let-values (((ok? _g _err)
@@ -78,16 +78,16 @@
                         "(poo-overlay
                            ($computed slice-us
                              (lambda (self super)
-                               (if (< (.@ self bandwidth-cap-pct) 65) 900 (super))))
+                               (if (< (.@ self host-share-pct) 65) 900 (super))))
                            ($computed compute-wave-pacing
                              (lambda (self super)
                                (let ((base-fn (super)))
                                  (lambda (p jitter) (+ 40 (base-fn p jitter)))))))")))
           (check ok? => #t)
           (check (.@ (dynamic-config-active-proto rt 'serving) slice-us) => 1200)
-          ;; Reload JSON (`bandwidth-cap-pct: 55`): reactive `$computed` recomputes slice-us -> 900!
+          ;; Reload JSON (`host-share-pct: 55`): reactive `$computed` recomputes slice-us -> 900!
           (let-values (((ok2 _g2 _us2)
-                        (dynamic-config-reload-json! rt 'serving "{\"bandwidth-cap-pct\": 55}")))
+                        (dynamic-config-reload-json! rt 'serving "{\"host-share-pct\": 55}")))
             (check ok2 => #t)
             (let ((p (dynamic-config-active-proto rt 'serving)))
               (check (.@ p slice-us) => 900)
@@ -146,17 +146,17 @@
             ;; 4. Evolution persists winning partial delta directly to user's declared `./auto-tuned/chat-120hz.json`!
             (let* ((trial-fn
                      (lambda (_g p _d)
-                       (let ((bw (.@ p bandwidth-cap-pct))
+                       (let ((share (.@ p host-share-pct))
                              (mg (.@ p max-gen-tokens)))
                          (cond
                           ((= mg 1)  (values #f 4 9999 100 1024))
-                          ((> bw 88) (values #t 26 9500 500 2048))
-                          (else      (values #t 6 (* bw 10) 300 1536))))))
+                          ((> share 88) (values #t 26 9500 500 2048))
+                          (else      (values #t 6 (* share 10) 300 1536))))))
                    (cands
-                     (list (vector "c1-base"     "{\"bandwidth-cap-pct\": 70, \"max-gen-tokens\": 16}" #f)
+                     (list (vector "c1-base"     "{\"host-share-pct\": 70, \"max-gen-tokens\": 16}" #f)
                            (vector "c2-goodhart" "{\"max-gen-tokens\": 1}" #f)
-                           (vector "c3-stutter"  "{\"bandwidth-cap-pct\": 95}" #f)
-                           (vector "c4-winner"   "{\"bandwidth-cap-pct\": 80, \"vsync-yield-us\": 220}" #f)))
+                           (vector "c3-stutter"  "{\"host-share-pct\": 95}" #f)
+                           (vector "c4-winner"   "{\"host-share-pct\": 80, \"vsync-yield-us\": 220}" #f)))
                    (tr (config-evo-adapt-case! drv 'serving 'chat-120hz cands trial-fn)))
               (check (cadr (list-ref tr 0)) => 'promoted)
               (check (cadr (list-ref tr 1)) => 'goodhart-rolled-back)
@@ -172,7 +172,7 @@
             ;; 6. `bootstrap-serve-dynamic-config!` boots fresh server directly from `<dir>/interface.ss`!
             (let-values (((rt2 n-loaded) (bootstrap-serve-dynamic-config! cdir)))
               (check (>= n-loaded 3) => #t)
-              (check (.@ (dynamic-config-active-proto rt2 'serving) bandwidth-cap-pct) => 80)
+              (check (.@ (dynamic-config-active-proto rt2 'serving) host-share-pct) => 80)
               (check (.@ (dynamic-config-active-proto rt2 'serving) slice-us) => 880)
               (check (.@ (dynamic-config-active-proto rt2 'serving) prompt-prefix) => "FREE-LAYOUT-SCHEME:")))
           ;; 7. HTTP Admin dispatch works cleanly

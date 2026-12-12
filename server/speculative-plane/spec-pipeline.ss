@@ -18,8 +18,8 @@
         :tao3k/kontinuum/std/telemetry/objects
         :tao3k/kontinuum/std/pipelines/objects
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/lineage-pool
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/prompt-prefix-cache
+        :tao3k/kontinuum/runtime/emmu-kv/features/lineage-session/session
+        :tao3k/kontinuum/runtime/emmu-kv/features/prompt-prefix-cache/cache
         "spec-egress-broker.ss"
         "spec-prefix-admission.ss"
         "spec-decode-step.ss")

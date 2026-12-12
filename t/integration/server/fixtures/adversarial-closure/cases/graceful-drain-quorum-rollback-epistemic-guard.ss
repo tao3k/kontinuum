@@ -17,7 +17,8 @@
         :tao3k/kontinuum/server/http-plane/emmu-graceful-drain-serving
         :tao3k/kontinuum/server/http-plane/emmu-cluster-quorum-serving
         :tao3k/kontinuum/runtime/emmu-kv/features/dag-sealing/sealing
-        :tao3k/kontinuum/server/epistemic-plane/probationary-distiller
+        :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/types
+        :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/distiller
         :tao3k/kontinuum/runtime/decode/features/mcone-hole-mop/engine
         :tao3k/kontinuum/runtime/residency/features/frontier-governance/vsync-guard
         :tao3k/kontinuum/server/scheduler-plane/online-cut-policy)

@@ -124,8 +124,8 @@ candidates satisfying host jitter (`<= 15%`) and M7 quality bounds
 (`paretoJitterViolations == 0`, `unverifiedPromotions == 0`).
 
 **** Scenario: Single-Model Pareto Evolution Rejects High-Jitter Candidate and Promotes Smooth Winner
-- WHEN a Pareto trial proposes `bandwidth-cap-pct: 100` exhibiting `18%` host jitter
-- THEN Evolution rejects it cleanly and promotes the smooth `85%`-bandwidth candidate (`jitter <= 15%`) with zero weight reloads.
+- WHEN a Pareto trial proposes `host-share-pct: 100` exhibiting `18%` host jitter
+- THEN Evolution rejects it cleanly and promotes the smooth `85%`-host-share candidate (`jitter <= 15%`) with zero weight reloads.
 
 ** 3. Budget, Latency & Invariant Guarantees
 

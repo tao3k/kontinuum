@@ -24,12 +24,4 @@
     fabric-session
     mesh-serving-sync-governor
     dram-residency))
-(def library-roots
-  '("emmu-kv-server-plane"
-    "kv-tiering"
-    "kv-disk-store"
-    :tao3k/kontinuum/runtime/residency/features/memory-governor-policy/policy
-    "memory-governor"
-    :tao3k/kontinuum/runtime/residency/features/checkpoint-protocol/protocol
-    :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache
-    "prompt-prefix-cache"))
+(def library-roots '("emmu-kv-server-plane" "kv-tiering" "kv-disk-store" "memory-governor"))

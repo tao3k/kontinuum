@@ -17,7 +17,8 @@
         :tao3k/kontinuum/std/algorithms/decision-head-uma-lease-governor
         :tao3k/kontinuum/std/algorithms/coherent-serving-lease-governor
         :tao3k/kontinuum/runtime/config/dynamic-config
-        :tao3k/kontinuum/server/epistemic-plane/probationary-distiller
+        :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/types
+        :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/distiller
         :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
         :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
         :tao3k/kontinuum/server/http-plane/http-json
@@ -247,13 +248,13 @@
         (check (uma-lease-safe? ul) => #t)))
 
     (test-case "M29c: Prefix-anchor cache evicts fail-closed on draining watermark, world/policy drift & ABA recycle"
-      ;; Build a lightweight synthetic pool matching `gdn-lineage-pool.ss` vector layout (6 slots)
+      ;; Build a lightweight synthetic pool matching `gdn-lineage-pool.ss` vector layout (7 slots)
       ;; so we can test `decision-head-prefix-cache-validate!` without requiring Metal GPU weights.
       (let* ((cap   8)
              (svec  (make-vector cap #f))
              (_init (do ((s 0 (fx+ s 1))) ((fx>= s cap))
                       (vector-set! svec s (vector #f 0 0 0 -1 -1 '()))))
-             (pool  (vector #f cap svec (make-s64vector 8 0) (make-mutex 'syn-pool) cap))
+             (pool  (vector #f cap svec (make-s64vector 8 0) (make-mutex 'syn-pool) cap '()))
              (cache (make-decision-head-prefix-cache #f pool 5 '(10 20 30) 0 0 0 0 7 1 1 (uma-lease-create))))
         ;; Slot 5 allocated with refcount=1, epoch=7, soft-limit=8 -> clean hit!
         (vector-set! svec 5 (vector #t 1 7 3 -1 -1 '()))

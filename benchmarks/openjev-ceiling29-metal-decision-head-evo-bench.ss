@@ -15,7 +15,7 @@
 ;;;         * M19 Post-Close `</think>` De-Echo Hygiene (`0` duplicate tags)
 ;;;       vs Flat Unexcised Multi-Turn `<think>` Baseline!
 ;;;   - Part 3 (M21): Real `.data/config/interface.ss` POO Dynamic Config
-;;;       Hot-Reload + Single-Model `OpenJEV-4B` Bandwidth/Throughput Pareto
+;;;       Hot-Reload + Single-Model `OpenJEV-4B` Host-Share/Throughput Pareto
 ;;;       Evolution Sweep (live Metal tok/s + host jitter + M7 parity).
 
 (import (only-in :clan/poo/object .@)
@@ -425,14 +425,14 @@
                         (values (/ (* nt 1000.0) ms) ms nt))))
                    (cands
                     (list
-                      (vector "pareto-high-jitter-98pct-bw"
-                              "{\"slice-us\": 1450, \"bandwidth-cap-pct\": 98, \"thinking-max-tokens\": 128, \"answer-max-tokens\": 64}"
+                      (vector "pareto-high-jitter-98pct-share"
+                              "{\"slice-us\": 1450, \"host-share-pct\": 98, \"thinking-max-tokens\": 128, \"answer-max-tokens\": 64}"
                               #f)
                       (vector "pareto-bad-think-24"
-                              "{\"thinking-max-tokens\": 24, \"bandwidth-cap-pct\": 85}"
+                              "{\"thinking-max-tokens\": 24, \"host-share-pct\": 85}"
                               #f)
                       (vector "pareto-smooth-openjev-85bw"
-                              "{\"slice-us\": 900, \"bandwidth-cap-pct\": 85, \"thinking-max-tokens\": 128, \"answer-max-tokens\": 64, \"fact-projection-mode\": \"decision-head\"}"
+                              "{\"slice-us\": 900, \"host-share-pct\": 85, \"thinking-max-tokens\": 128, \"answer-max-tokens\": 64, \"fact-projection-mode\": \"decision-head\"}"
                               #f)))
                    (seed-box (box 5000))
                    (ev-trace
@@ -442,9 +442,9 @@
                       (lambda (_g p _d)
                         (let* ((sd (unbox seed-box))
                                (_  (set-box! seed-box (+ sd 50)))
-                               (bw (.@ p bandwidth-cap-pct))
+                               (share (.@ p host-share-pct))
                                (sl (.@ p slice-us))
-                               (jit (if (> bw 92) 18 9)))
+                               (jit (if (> share 92) 18 9)))
                           (let-values (((tps _ms _nt) (measure-decode-tps sd)))
                             (values (and (<= jit 15) (>= (.@ p thinking-max-tokens) 64))
                                     4 sl jit (inexact->exact (round (* tps 100.0))))))))))

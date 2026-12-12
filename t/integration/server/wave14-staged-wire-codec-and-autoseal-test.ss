@@ -23,7 +23,8 @@
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/http-plane/epistemic-wire-codec
         :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
-        :tao3k/kontinuum/server/epistemic-plane/probationary-distiller
+        :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/types
+        :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/distiller
         :tao3k/kontinuum/runtime/emmu-kv/features/short-circuit-serving/engine
         :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge)
 
@@ -240,7 +241,7 @@
         ;; Disable fact projection live -> disables short-circuit AND advances TurnConfigFence.
         (dynamic-config-reload-json! rt 'serving
           (json->string (hash ("fact-projection-mode" "disabled")
-                              ("bandwidth-cap-pct" 50))))
+                              ("host-share-pct" 50))))
         (check (epistemic-sync-dynamic-config! br) => #t)
         (let ((m1 (epistemic-live-metrics-payload br)))
           (check (json-get m1 "short_circuit_enabled") => #f)

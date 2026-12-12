@@ -3,7 +3,7 @@
   "slice-us": 1200,
   "max-tree-width": 8,
   "policy-bits": 0,
-  "bandwidth-cap-pct": 75,
+  "host-share-pct": 75,
   "vsync-yield-us": 200,
   "max-gen-tokens": 20,
   "enable-thinking": true,

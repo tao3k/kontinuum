@@ -62,7 +62,7 @@
    (slice-us             :fixnum  ProtoInteger 1200)
    (max-tree-width       :fixnum  ProtoInteger 8)
    (policy-bits          :fixnum  ProtoInteger 0)
-   (bandwidth-cap-pct    :fixnum  ProtoInteger 75)
+   (host-share-pct    :fixnum  ProtoInteger 75)
    (vsync-yield-us       :fixnum  ProtoInteger 200)
    (max-gen-tokens       :fixnum  ProtoInteger 20)
    ;; Ceiling XXVIII (M13-M16): Decoupled thinking/answer budgets, certified
@@ -94,7 +94,7 @@
   (let ((sl (.@ proto slice-us))
         (tw (.@ proto max-tree-width))
         (pb (.@ proto policy-bits))
-        (bw (.@ proto bandwidth-cap-pct))
+        (hs (.@ proto host-share-pct))
         (vy (.@ proto vsync-yield-us))
         (mg (.@ proto max-gen-tokens))
         (et (.@ proto enable-thinking))
@@ -115,8 +115,8 @@
       (error "HostSymbioticServing: max-tree-width violates [1, 16] clamp" tw))
     (unless (and (fixnum? pb) (fx= pb 0))
       (error "HostSymbioticServing: policy-bits must be strictly 0" pb))
-    (unless (and (fixnum? bw) (fx>= bw 10) (fx<= bw 100))
-      (error "HostSymbioticServing: bandwidth-cap-pct violates [10, 100]" bw))
+    (unless (and (fixnum? hs) (fx>= hs 10) (fx<= hs 100))
+      (error "HostSymbioticServing: host-share-pct violates [10, 100]" hs))
     (unless (and (fixnum? vy) (fx>= vy 0) (fx<= vy 5000))
       (error "HostSymbioticServing: vsync-yield-us violates [0, 5000]" vy))
     (unless (and (fixnum? mg) (fx>= mg 1) (fx<= mg 2048))
@@ -171,10 +171,10 @@
   compute-wave-pacing:
     (lambda (p jitter-pct)
       (let ((base-y (.@ p vsync-yield-us))
-            (bw-pct (.@ p bandwidth-cap-pct)))
+            (share-pct (.@ p host-share-pct)))
         (cond
          ((fx> jitter-pct 15) (fx+ base-y 800))
-         ((fx< bw-pct 60)     (fx+ base-y 300))
+         ((fx< share-pct 60)     (fx+ base-y 300))
          (else                base-y))))
   format-prompt:
     (lambda (p ep-id core-q)
@@ -194,8 +194,8 @@
                               (cons 'slice-us
                                     (lambda (v)
                                       (if (real? v) (inexact->exact (round (* v 1000))) v))))
-                        (cons 'bw-cap-pct
-                              (cons 'bandwidth-cap-pct #f)))
+                        (cons 'share-pct
+                              (cons 'host-share-pct #f)))
   ;; Declarative slot tombstones (fail-closed diagnostic, never silently dropped):
   retired-slots:  (list (cons 'unbounded-beam-width
                               (cons "Removed: unbounded beams violate macOS 120Hz VSync budget"

@@ -2,18 +2,20 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Thin Serving-Plane Leaf Adapter over Single-Authority
-;;; `:tao3k/kontinuum/std/algorithms/lineage-pool` (`(algorithms +lineage-pool)`).
+;;; Namespace: :tao3k/kontinuum/runtime/emmu-kv/features/lineage-session/session
+;;; Feature:   `(emmu-kv +lineage-session)` request-lineage session binding over
+;;;            the single-authority `:tao3k/kontinuum/std/algorithms/lineage-pool`
+;;;            ledger: scope-salted lineage keys, residency-gated trajectory and
+;;;            stream publication, per-request speculative control, and decoded
+;;;            speculative option projection.
 ;;;
-;;; Bridges `gen-req`, `kv-scope-composite-scope-key`, and HTTP request spec
-;;; options directly onto one authoritative `lineage-session-ledger`.
-;;; Strictly ZERO local mutable state tables, ZERO raw mutexes, ZERO `Any`/`:t`.
+;;; Strictly ZERO server imports, ZERO local mutable tables, ZERO raw mutexes, ZERO `Any`.
 
 (import :std/sync/atomic
+        "./types.ss"
         :tao3k/kontinuum/runtime/residency/mesh-residency-governor
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/profiles/inference/spec-profile
-        :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines)
 
@@ -40,7 +42,16 @@
         publish-req-trajectory!
         publish-recent-verified-slice!
         publish-prompt-gen-seam!
-        lineage-pool-pressure-suppressions)
+        lineage-pool-pressure-suppressions
+        (interface-out LineageSessionIface)
+        make-lineage-session-iface)
+
+;; Request option lookup over a decoded option map (string keys).
+(def (%lineage-opt-get obj (key : :string))
+  (if (hash-table? obj)
+    (let ((v (hash-get obj key)))
+      (if (void? v) #f v))
+    #f))
 
 ;; Single authoritative session ledger eagerly initialized at load time
 ;; (eliminating check-then-act init races and server-local hash tables).
@@ -164,13 +175,13 @@
 ;; Extracts speculative request options:
 ;;   (values spec-w spec-branches adaptive-cutoff verify-logits? disable-sharing?)
 ;; `spec-w`: 0..63 fixed window, -1 => "auto", -2 => "ridge_cap".
-;; Antitonely contracts `(spec-w, spec-b)` under live residency pressure (`RT-186`).
+;; Antitonely contracts `(spec-w, spec-b)` under live residency pressure.
 (def (parse-spec-options (obj :~ hash-table?) (req-id :? :string))
-  (when (and req-id (eq? (json-get obj "disable_lineage_draft") #t))
+  (when (and req-id (eq? (%lineage-opt-get obj "disable_lineage_draft") #t))
     (mark-disable-lineage-draft! req-id))
   (let-values (((adm? madm? plvl) (mesh-residency-live-state)))
-    (let* ((em-raw (json-get obj "execution_mode"))
-           (sw-raw (or (json-get obj "speculative_w") (json-get obj "speculative_k")))
+    (let* ((em-raw (%lineage-opt-get obj "execution_mode"))
+           (sw-raw (or (%lineage-opt-get obj "speculative_w") (%lineage-opt-get obj "speculative_k")))
            (def-em (or (getenv "KONTINUUM_DEFAULT_SPEC_MODE" #f) "off"))
            (raw-w (cond
                    ((and (string? em-raw) (string=? em-raw "auto")) -1)
@@ -182,15 +193,33 @@
                    ((string=? def-em "ridge_cap") -2)
                    (else 0)))
            (spec-w (mesh-residency-effective-lineage-spec-w raw-w adm? madm? plvl))
-           (sb-raw (json-get obj "speculative_branches"))
+           (sb-raw (%lineage-opt-get obj "speculative_branches"))
            (raw-b (if (and (real? sb-raw) (> sb-raw 1)) (fxmin 4 (inexact->exact (floor sb-raw))) 1))
            (spec-b (mesh-residency-effective-lineage-spec-branches raw-b adm? madm? plvl))
-           (ac-raw (json-get obj "adaptive_cutoff_milli"))
-           (ad-flag (eq? (json-get obj "adaptive_spec") #t))
+           (ac-raw (%lineage-opt-get obj "adaptive_cutoff_milli"))
+           (ad-flag (eq? (%lineage-opt-get obj "adaptive_spec") #t))
            (adaptive-cut (cond
                           ((and (real? ac-raw) (> ac-raw 0)) (inexact->exact (floor ac-raw)))
                           (ad-flag 1350)
                           (else 0)))
-           (verify-logits? (eq? (json-get obj "verify_logits_hash") #t))
-           (disable-sharing? (eq? (json-get obj "disable_sharing") #t)))
+           (verify-logits? (eq? (%lineage-opt-get obj "verify_logits_hash") #t))
+           (disable-sharing? (eq? (%lineage-opt-get obj "disable_sharing") #t)))
       (values spec-w spec-b adaptive-cut verify-logits? disable-sharing?))))
+
+(defstruct %lineage-session-adapter () final: #t)
+
+(defmethod {session-ledger %lineage-session-adapter}
+  (lambda (_self) (lineage-pool-session-ledger)))
+(defmethod {metrics %lineage-session-adapter}
+  (lambda (_self) (lineage-pool-metrics)))
+(defmethod {spec-options %lineage-session-adapter}
+  (lambda (_self obj req-id) (parse-spec-options obj req-id)))
+(defmethod {lineage-key %lineage-session-adapter}
+  (lambda (_self req) (req-lineage-key req)))
+(defmethod {publish-trajectory! %lineage-session-adapter}
+  (lambda (_self req ordered-ids reason) (publish-req-trajectory! req ordered-ids reason)))
+(defmethod {pressure-suppressions %lineage-session-adapter}
+  (lambda (_self) (lineage-pool-pressure-suppressions)))
+
+(def (make-lineage-session-iface)
+  (LineageSessionIface (make-%lineage-session-adapter)))

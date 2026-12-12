@@ -181,7 +181,7 @@
         serving-patch:
           (hash ("slice-us" 700)
                 ("max-tree-width" 4)
-                ("bandwidth-cap-pct" 55)
+                ("host-share-pct" 55)
                 ("enable-thinking" #f)
                 ("thinking-max-tokens" 0)
                 ("answer-max-tokens" 128)))

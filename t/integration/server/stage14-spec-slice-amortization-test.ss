@@ -21,7 +21,7 @@
         :tao3k/kontinuum/server/compute-plane/worker-executor
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
         :tao3k/kontinuum/server/compute-plane/spec-verify
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/prompt-prefix-cache
+        :tao3k/kontinuum/runtime/emmu-kv/features/prompt-prefix-cache/cache
         :tao3k/kontinuum/server/speculative-plane/self-spec
         :tao3k/kontinuum/server/speculative-plane/self-spec-coalesced)
 

@@ -71,7 +71,7 @@ new C/FFI bindings and strict preservation of the sealed 5-route HTTP surface:
      into =PostBandwidthLiveBridge= and =/health= / =/metrics= telemetry.
 3. *Pillar C — Live =Runtime.config= POO Hot-Reload Closed-Loop Control*:
    - Map =ServingConfigDomain.= POO prototypes purely via
-     =serving-config-proto->bridge-params= (=bandwidth-cap-pct [10..100] ->
+     =serving-config-proto->bridge-params= (=host-share-pct [10..100] ->
      thermal-cap-mw [8200..28000] mW=, =fact-projection-mode == 'disabled ->
      short-circuit-enabled = #f=, =slice-us [100..1500] us=, =k-max [1..16]=).
    - Wire =post-bandwidth-attach-dynamic-config!= and

@@ -184,6 +184,8 @@
         packstore-ab-rotation:       [Object optional: #t]
         protocol-registry:           [Object optional: #t]
         kv-scope:                    [Object optional: #t]
-        graph-kv-session:            [Object optional: #t])
+        graph-kv-session:            [Object optional: #t]
+        lineage-session:             [Object optional: #t]
+        prompt-prefix-cache:         [Object optional: #t])
        identity: 'emmu-kv/scope
        sealed: #t))

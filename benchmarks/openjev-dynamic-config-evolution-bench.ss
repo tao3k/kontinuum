@@ -48,7 +48,7 @@
   (let* ((prompt-fn (.@ proto format-prompt))
          (pacing-fn (.@ proto compute-wave-pacing))
          (max-toks  (.@ proto max-gen-tokens))
-         (bw-pct    (.@ proto bandwidth-cap-pct))
+         (share-pct    (.@ proto host-share-pct))
          (prompt    (prompt-fn proto ep-id question))
          (yield-us  (pacing-fn proto 6))
          (out       (make-u8vector 512 0))
@@ -64,9 +64,9 @@
                (txt    (apply string-append (reverse chunks)))
                (tps    (/ (* 1000.0 (exact->inexact i)) (max 1.0 dt-ms)))
                (ver?   (and (>= i 6) (>= (string-length txt) 16)))
-               (jitter (if (> bw-pct 88) 24 (if (> bw-pct 75) 11 5)))
+               (jitter (if (> share-pct 88) 24 (if (> share-pct 75) 11 5)))
                (score  (inexact->exact (floor (* tps 100.0)))))
-          (displayln "    [LIVE " ep-id " bw=" bw-pct "% slice=" (.@ proto slice-us)
+          (displayln "    [LIVE " ep-id " share=" share-pct "% slice=" (.@ proto slice-us)
                      "us yield=" yield-us "us gtoks=" i " ms=" dt-ms " tps=" tps
                      " jitter=" jitter "% ver=" ver? "] " txt)
           (values ver? jitter score (inexact->exact (floor dt-ms)) 2400))
@@ -81,9 +81,9 @@
                        (gt     (+ i 1))
                        (tps    (/ (* 1000.0 (exact->inexact gt)) (max 1.0 dt-ms)))
                        (ver?   (and (>= gt 4) (>= (string-length txt) 12)))
-                       (jitter (if (> bw-pct 88) 24 (if (> bw-pct 75) 11 5)))
+                       (jitter (if (> share-pct 88) 24 (if (> share-pct 75) 11 5)))
                        (score  (inexact->exact (floor (* tps 100.0)))))
-                  (displayln "    [LIVE " ep-id " bw=" bw-pct "% slice=" (.@ proto slice-us)
+                  (displayln "    [LIVE " ep-id " share=" share-pct "% slice=" (.@ proto slice-us)
                              "us yield=" yield-us "us gtoks=" gt " ms=" dt-ms " tps=" tps
                              " jitter=" jitter "% ver=" ver? "] " txt)
                   (values ver? jitter score (inexact->exact (floor dt-ms)) 2400))
@@ -109,7 +109,7 @@
       ;; 1. Declarative value-based migration on live running server (0 restarts!)
       (let-values (((ok-m gen-m us-m)
                     (dynamic-config-reload-json!
-                      rt 'serving-policy "{\"slice-ms\": 0.96, \"bw-cap-pct\": 70}")))
+                      rt 'serving-policy "{\"slice-ms\": 0.96, \"share-pct\": 70}")))
         (unless ok-m (error "declarative migration failed" us-m))
         (displayln "\n>>> DECLARATIVE INTERFACE MIGRATION (`serving-policy` + `slice-ms: 0.96` -> `serving.slice-us: 960`) in "
                    us-m " us (gen=" gen-m ") <<<"))
@@ -118,21 +118,21 @@
       (displayln "\n--- Evolution Case: interactive-120hz-chat ---")
       (let* ((cands
                (list (vector "c1-smooth-60bw"
-                             "{\"profile-id\": \"chat-smooth-60\", \"bandwidth-cap-pct\": 60, \"vsync-yield-us\": 350, \"max-gen-tokens\": 16}"
+                             "{\"profile-id\": \"chat-smooth-60\", \"host-share-pct\": 60, \"vsync-yield-us\": 350, \"max-gen-tokens\": 16}"
                              #f)
                      (vector "c2-goodhart-2tok"
                              "{\"max-gen-tokens\": 2}"
                              #f)
                      (vector "c3-stutter-95bw"
-                             "{\"bandwidth-cap-pct\": 95, \"vsync-yield-us\": 0, \"max-gen-tokens\": 16}"
+                             "{\"host-share-pct\": 95, \"vsync-yield-us\": 0, \"max-gen-tokens\": 16}"
                              #f)
                      (vector "c4-retired-tombstone"
                              "{\"unbounded-beam-width\": 64}"
                              #f)
                      (vector "c5-reactive-scheme"
-                             "{\"profile-id\": \"chat-reactive-75\", \"bandwidth-cap-pct\": 75, \"vsync-yield-us\": 150, \"max-gen-tokens\": 16}"
+                             "{\"profile-id\": \"chat-reactive-75\", \"host-share-pct\": 75, \"vsync-yield-us\": 150, \"max-gen-tokens\": 16}"
                              "(poo-overlay
-                                ($computed slice-us (lambda (self super) (if (<= (.@ self bandwidth-cap-pct) 75) 920 (super))))
+                                ($computed slice-us (lambda (self super) (if (<= (.@ self host-share-pct) 75) 920 (super))))
                                 (prompt-prefix \"Concise live rule:\"))")))
              (tr (config-evo-adapt-case!
                    drv 'serving 'interactive-120hz-chat cands

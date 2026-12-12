@@ -18,7 +18,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/byte-dfa
         :tao3k/kontinuum/runtime/config/dynamic-config
         :tao3k/kontinuum/runtime/emmu-kv/features/short-circuit-serving/engine
-        :tao3k/kontinuum/server/epistemic-plane/probationary-distiller
+        :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/types
+        :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/distiller
         :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
         :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter
         :tao3k/kontinuum/server/http-plane/route-contract
@@ -219,7 +220,7 @@
              (ch   (epistemic-string-hash-unboxed "sha256:cfg-contract"))
              (_sl  (epistemic-install-short-circuit!
                      br ph ch 0 (lambda (_ctx) "CACHED_CFG_OK") 303 303)))
-        ;; Initial attach syncs default ServingConfigDomain (bandwidth-cap-pct=75 -> 22500 mW).
+        ;; Initial attach syncs default ServingConfigDomain (host-share-pct=75 -> 22500 mW).
         (check (epistemic-attach-dynamic-config! br rt) => #t)
         (check (epistemic-bridge-thermal-cap-mw br) => 22500)
         ;; Repeat sync with unchanged generation is an O(1) no-op returning #f.
@@ -228,11 +229,11 @@
                       (epistemic-try-http-short-circuit-fast! br ph ch 0 #t "q")))
           (check st => 'l0-short-circuit)
           (check ans => "CACHED_CFG_OK"))
-        ;; Live JSON hot-reload: throttle bandwidth-cap-pct to 40 (14800 mW), slice-us to 600,
+        ;; Live JSON hot-reload: throttle host-share-pct to 40 (14800 mW), slice-us to 600,
         ;; and set fact-projection-mode to "disabled" (disables L0 short-circuit live!).
         (dynamic-config-reload-json!
           rt 'serving
-          "{\"bandwidth-cap-pct\": 40, \"slice-us\": 600, \"fact-projection-mode\": \"disabled\", \"k-max\": 4}")
+          "{\"host-share-pct\": 40, \"slice-us\": 600, \"fact-projection-mode\": \"disabled\", \"k-max\": 4}")
         ;; Scheduler tick automatically syncs the hot-reloaded generation with zero restart!
         (epistemic-scheduler-tick! br 0.8 2 1)
         (check (epistemic-bridge-thermal-cap-mw br) => 14800)

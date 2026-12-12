@@ -150,46 +150,46 @@
       (let* ((rt  (make-dynamic-config-runtime))
              (drv (make-config-evolution-driver rt))
              (gen-init (dynamic-config-active-gen rt 'serving))
-             (bw-init  (.@ (dynamic-config-active-proto rt 'serving) bandwidth-cap-pct))
+             (share-init  (.@ (dynamic-config-active-proto rt 'serving) host-share-pct))
              (seen-live-during-bad-trial #f))
         ;; 1. High-jitter stuttering candidate: live head MUST stay untouched DURING trial!
         (let-values (((st g _msg)
                       (config-evo-trial-candidate!
-                        drv 'serving 'chat-case "{\"bandwidth-cap-pct\": 95}" #f
+                        drv 'serving 'chat-case "{\"host-share-pct\": 95}" #f
                         (lambda (sh-gen sh-proto _sh-desc)
                           (set! seen-live-during-bad-trial
                                 (cons (dynamic-config-active-gen rt 'serving)
-                                      (.@ (dynamic-config-active-proto rt 'serving) bandwidth-cap-pct)))
+                                      (.@ (dynamic-config-active-proto rt 'serving) host-share-pct)))
                           ;; Verify shadow prototype sees 95 while live head stays untouched
-                          (check (.@ sh-proto bandwidth-cap-pct) => 95)
+                          (check (.@ sh-proto host-share-pct) => 95)
                           (values #t 24 9000 500 2048)))))
           (check st => 'stutter-rolled-back)
           (check g => gen-init)
-          (check seen-live-during-bad-trial => (cons gen-init bw-init))
+          (check seen-live-during-bad-trial => (cons gen-init share-init))
           (check (dynamic-config-active-gen rt 'serving) => gen-init)
-          (check (.@ (dynamic-config-active-proto rt 'serving) bandwidth-cap-pct) => bw-init))
+          (check (.@ (dynamic-config-active-proto rt 'serving) host-share-pct) => share-init))
         ;; 2. Concurrent operator reload during trial MUST trigger CAS `stale-base-gen-conflict`
         (let-values (((st g _msg)
                       (config-evo-trial-candidate!
-                        drv 'serving 'chat-case "{\"bandwidth-cap-pct\": 60}" #f
+                        drv 'serving 'chat-case "{\"host-share-pct\": 60}" #f
                         (lambda (_sh-gen _sh-proto _sh-desc)
                           ;; Simulate operator live reload mid-trial
-                          (dynamic-config-reload-json! rt 'serving "{\"bandwidth-cap-pct\": 55}")
+                          (dynamic-config-reload-json! rt 'serving "{\"host-share-pct\": 55}")
                           (values #t 6 9500 400 2048)))))
           (check st => 'stale-base-gen-conflict)
           (check g => (fx+ gen-init 1))
           ;; Operator's 55 MUST remain intact (zero rollback corruption!)
-          (check (.@ (dynamic-config-active-proto rt 'serving) bandwidth-cap-pct) => 55))
+          (check (.@ (dynamic-config-active-proto rt 'serving) host-share-pct) => 55))
         ;; 3. Clean verified smooth Pareto winner promotes cleanly via CAS
         (let-values (((st g _json)
                       (config-evo-trial-candidate!
-                        drv 'serving 'chat-case "{\"bandwidth-cap-pct\": 65}" #f
+                        drv 'serving 'chat-case "{\"host-share-pct\": 65}" #f
                         (lambda (_sh-gen sh-proto _sh-desc)
-                          (check (.@ sh-proto bandwidth-cap-pct) => 65)
+                          (check (.@ sh-proto host-share-pct) => 65)
                           (values #t 7 9800 350 2048)))))
           (check st => 'promoted)
           (check g => (fx+ gen-init 2))
-          (check (.@ (dynamic-config-active-proto rt 'serving) bandwidth-cap-pct) => 65))
+          (check (.@ (dynamic-config-active-proto rt 'serving) host-share-pct) => 65))
         (let ((sm (config-evo-summary drv)))
           (check (cdr (assq 'stale-base-gen-conflicts sm)) => 1)
           (check (cdr (assq 'unverified-trial-traffic-leaks sm)) => 0))))

@@ -6,5 +6,4 @@
 
 (def module-name 'epistemic-plane)
 (def module-runtime-plane 'true-smp)
-(def library-roots '("dag-compiler" "dfa-tools" :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/types
-        :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/mop "multi-choice" "probationary-distiller" "program-verifiers"))
+(def library-roots '("dag-compiler" "dfa-tools" "multi-choice" "program-verifiers"))

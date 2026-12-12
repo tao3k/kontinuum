@@ -12,6 +12,4 @@
         "kv-offload"
         "kv-slice-worker"
         "memory-governor"
-        "prompt-prefix-cache"
-        "lineage-pool"
         "emmu-kv-server-plane")))

@@ -179,14 +179,14 @@
       (suite-export vm-residency-governor-test))
     (fixture "fabric-residency-governor"
       (requirement "REQ-DELC-55")
-      (domain "residency/fabric-residency-governor, continuation-plane/rollback-engine, emmu-kv-tiering-plane/prompt-prefix-cache, emmu-kv-tiering-plane/moe-strata-cache, compute-plane/worker-executor, compute-plane/batch-prep, epistemic-plane/structural-cone-oracle, actor-protocol/engine-actor")
+      (domain "residency/fabric-residency-governor, continuation-plane/rollback-engine, emmu-kv/prompt-prefix-cache, emmu-kv-tiering-plane/moe-strata-cache, compute-plane/worker-executor, compute-plane/batch-prep, epistemic-plane/structural-cone-oracle, actor-protocol/engine-actor")
       (lean-proof "dev/proofs/lean/FabricResidencyGovernorSafety.lean")
       (quint-spec "dev/proofs/quint/fabric_residency_governor_spec.qnt")
       (case-file "t/integration/server/fixtures/adversarial-closure/cases/fabric-residency-governor.ss")
       (suite-export fabric-residency-governor-test))
     (fixture "mesh-residency-governor"
       (requirement "REQ-DELC-56")
-      (domain "residency/mesh-residency-governor, actor-protocol/branch-steal-mesh, actor-protocol/triple-overlap-scheduler, actor-protocol/spec-memo-tree, actor-protocol/single-flight-forest, actor-protocol/offheap-session, emmu-kv-tiering-plane/lineage-pool")
+      (domain "residency/mesh-residency-governor, actor-protocol/branch-steal-mesh, actor-protocol/triple-overlap-scheduler, actor-protocol/spec-memo-tree, actor-protocol/single-flight-forest, actor-protocol/offheap-session, emmu-kv/lineage-session")
       (lean-proof "dev/proofs/lean/MeshResidencyGovernorSafety.lean")
       (quint-spec "dev/proofs/quint/mesh_residency_governor_spec.qnt")
       (case-file "t/integration/server/fixtures/adversarial-closure/cases/mesh-residency-governor.ss")

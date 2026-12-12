@@ -41,7 +41,7 @@
         :tao3k/kontinuum/server/compute-plane/spec-verify
         :tao3k/kontinuum/server/speculative-plane/self-spec
         :tao3k/kontinuum/server/speculative-plane/self-spec-coalesced
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/lineage-pool
+        :tao3k/kontinuum/runtime/emmu-kv/features/lineage-session/session
         :tao3k/kontinuum/server/continuation-plane/continuation-vm-prefill)
 
 (export decoupled-ssm-spine-cartridge-and-spec-test)

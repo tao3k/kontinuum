@@ -54,7 +54,7 @@
   serving-patch:
     (hash ("slice-us"            800)
           ("max-tree-width"      4)
-          ("bandwidth-cap-pct"   75)
+          ("host-share-pct"   75)
           ("vsync-yield-us"      200)
           ("enable-thinking"     #f)
           ("thinking-max-tokens" 0)
@@ -76,7 +76,7 @@
   serving-patch:
     (hash ("slice-us"             1200)
           ("max-tree-width"       8)
-          ("bandwidth-cap-pct"    80)
+          ("host-share-pct"    80)
           ("vsync-yield-us"       200)
           ("enable-thinking"      #t)
           ("thinking-max-tokens"  1024)
@@ -99,7 +99,7 @@
   serving-patch:
     (hash ("slice-us"            900)
           ("max-tree-width"      4)
-          ("bandwidth-cap-pct"   85)
+          ("host-share-pct"   85)
           ("vsync-yield-us"      250)
           ("enable-thinking"     #f)
           ("thinking-max-tokens" 0)
@@ -121,7 +121,7 @@
   serving-patch:
     (hash ("slice-us"            600)
           ("max-tree-width"      4)
-          ("bandwidth-cap-pct"   45)
+          ("host-share-pct"   45)
           ("vsync-yield-us"      600)
           ("enable-thinking"     #t)
           ("thinking-max-tokens" 256)

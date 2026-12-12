@@ -32,6 +32,7 @@
   probationary-distiller-candidate-count
   probationary-distiller-telemetry
   serving-config-proto->semantic-params
+  serving-config-proto->bridge-params
   ProbationaryDistillerEngine.
   (struct-out runtime-probationary-distiller-adapter)
   make-probationary-distiller-iface)
@@ -270,6 +271,23 @@
                         (else 1)))
            (cl-g  (fxmax 1 (fxmin 32 (if (fixnum? gdn) gdn 8)))))
       (values eth pcode cl-g))))
+
+;; Live bridge parameter projection from a `ServingConfigDomain.` prototype:
+;; (values thermal-mw enabled? slice-us k-threshold fact-projection-mode).
+;; The host share percentage scales the thermal envelope linearly.
+(def (serving-config-proto->bridge-params proto)
+  (if (not (object? proto))
+    (values 28000 #t 1200 +distiller-default-k+ 'dfa-constrained)
+    (let* ((share  (if (.slot? proto 'host-share-pct) (.@ proto host-share-pct) 100))
+           (sl-us  (if (.slot? proto 'slice-us) (.@ proto slice-us) 1200))
+           (fmode  (if (.slot? proto 'fact-projection-mode) (.@ proto fact-projection-mode) 'dfa-constrained))
+           (k-raw  (if (.slot? proto 'k-max) (.@ proto k-max) +distiller-default-k+))
+           (cl-sh  (fxmax 10 (fxmin 100 (if (fixnum? share) share 100))))
+           (mw     (fx+ 6000 (fx* cl-sh 220)))
+           (en?    (not (eq? fmode 'disabled)))
+           (cl-sl  (fxmax 100 (fxmin 1500 (if (fixnum? sl-us) sl-us 1200))))
+           (cl-k   (fxmax 1 (fxmin 16 (if (fixnum? k-raw) k-raw +distiller-default-k+)))))
+      (values mw en? cl-sl cl-k fmode))))
 
 (.def (ProbationaryDistillerEngine. self)
   feature-name:        'probationary-upward-distiller

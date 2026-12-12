@@ -65,7 +65,7 @@ from its write footprint (`LeanPoo.Proof.Patch.frame`), guaranteeing
 `weightReloads == 0` across arbitrary hot-reload and Evolution trial traces.
 
 **** Scenario: Zero-Restart Orthogonal JSON Edit Preserves Pinned Weights
-- WHEN an operator or Evolution edits Layer 2 JSON (`bandwidth-cap-pct: 55`)
+- WHEN an operator or Evolution edits Layer 2 JSON (`host-share-pct: 55`)
 - THEN `json-proto-text` validates all keys and types fail-closed, `.weightHandle` remains untouched, and `weightReloads == 0`.
 
 *** Requirement: Single-Source `json-proto` & Orthogonal `$computed(self, super)` POO
@@ -81,7 +81,7 @@ type violations fail-closed while preserving orthogonal Layer 3 Scheme
 `$computed(self, super)` slots.
 
 **** Scenario: Reactive Scheme `$computed` Slot Updates Automatically on JSON Reload
-- WHEN Layer 3 installs `($computed slice-us (lambda (self super) (if (< (.@ self bandwidth-cap-pct) 65) 900 (super))))` and Layer 2 reloads `{"bandwidth-cap-pct": 55}`
+- WHEN Layer 3 installs `($computed slice-us (lambda (self super) (if (< (.@ self host-share-pct) 65) 900 (super))))` and Layer 2 reloads `{"host-share-pct": 55}`
 - THEN `(.@ active slice-us) == 900` immediately without reloading Layer 3 or losing `super` advice.
 
 *** Requirement: Atomic `ComponentPublication` & In-Flight Wave Pinning

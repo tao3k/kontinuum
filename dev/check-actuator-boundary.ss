@@ -444,7 +444,10 @@
         "server/scheduler-plane/serve-req-lifecycle.ss"
         "server/scheduler-plane/serve-types-records.ss"
         "server/scheduler-plane/serve-types.ss"
-        "server/scheduler-plane/scheduler-credit.ss"))
+        "server/scheduler-plane/scheduler-credit.ss"
+        "server/epistemic-plane/probationary-distiller.ss"
+        "server/emmu-kv-tiering-plane/lineage-pool.ss"
+        "server/emmu-kv-tiering-plane/prompt-prefix-cache.ss"))
     (for-each
       (lambda (sub)
         (%for-each-ss (string-append srcdir "/" sub) sub

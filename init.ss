@@ -199,7 +199,9 @@
       +packstore-ab-rotation
       +protocol-registry
       +kv-scope
-      +graph-kv-session)
+      +graph-kv-session
+      +lineage-session
+      +prompt-prefix-cache)
     (recurrent-state)
     (inference-engine
       +execution-policy)

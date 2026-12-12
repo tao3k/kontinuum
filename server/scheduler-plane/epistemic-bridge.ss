@@ -26,7 +26,8 @@
         :tao3k/kontinuum/runtime/decode/features/epistemic-slot-slab/slab
         :tao3k/kontinuum/runtime/residency/features/frontier-governance/coordinator
         :tao3k/kontinuum/runtime/emmu-kv/features/short-circuit-serving/engine
-        :tao3k/kontinuum/server/epistemic-plane/probationary-distiller
+        :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/types
+        :tao3k/kontinuum/runtime/evolution/features/probationary-distiller/distiller
         :tao3k/kontinuum/reasoning/lineage/long-horizon-coordinator
         :tao3k/kontinuum/std/algorithms/single-node-lowmem-energy-engine
         :tao3k/kontinuum/std/algorithms/long-horizon-resumable-branch-governor

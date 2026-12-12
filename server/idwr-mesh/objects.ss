@@ -6,11 +6,7 @@
 
 (def module-name 'idwr-mesh)
 (def module-runtime-plane 'true-smp)
-(def library-roots
-  '("epoch-burst-decoder"
-    "remote-moe-worker"
-    "desktop-session"
-    "gguf-tokenizer"))
+(def library-roots '("epoch-burst-decoder" "remote-moe-worker" "desktop-session"))
 (def formal-requirements
   '("REQ-IDWR-19" "REQ-IDWR-20" "REQ-IDWR-21" "REQ-IDWR-22" "REQ-IDWR-23"
     "REQ-IDWR-24" "REQ-IDWR-25" "REQ-IDWR-26" "REQ-IDWR-27" "REQ-IDWR-28"

@@ -21,7 +21,7 @@
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
-        :tao3k/kontinuum/server/emmu-kv-tiering-plane/lineage-pool
+        :tao3k/kontinuum/runtime/emmu-kv/features/lineage-session/session
         "spec-egress-broker.ss")
 
 (export spec-estimate-verify-slice-us
