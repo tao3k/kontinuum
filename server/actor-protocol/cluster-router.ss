@@ -150,7 +150,7 @@
            (th (spawn-actor
                 (lambda ()
                   ;; Eagerly initialize `ActorState` so `thread-send-fast!` bumps `inbox-seq`
-                  ;; and `<-` runs Gerbil-SMP's 96-iteration SMP adaptive spin-before-park.
+                  ;; and `<-` runs Gerbil-Actor's 96-iteration fan-out adaptive spin-before-park.
                   (actor-local-state)
                   (let ((serve-loop
                          (lambda ()

@@ -65,7 +65,7 @@ theorem requestAndScoreValid_ensuresSafeIndex
     ======================================================================== -/
 
 /-- Red-Team 1: Non-atomic concurrent Tier-Zero fast hits reading the same
-    counter value lose increments on parallel SMP cores. -/
+    counter value lose increments on parallel fan-out cores. -/
 def legacyConcurrentFastHitCount (beforeCount : Nat) : Nat :=
   beforeCount + 1
 

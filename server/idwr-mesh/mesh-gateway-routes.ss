@@ -8,7 +8,7 @@
 ;;; Exception-safe EMMU admin routing, fail-closed chat/SSE routing, bounded-admission
 ;;; HTTP client dispatcher, and four-state CAS TCP server lifecycle (`start-mesh-gateway-http!`,
 ;;; `stop-mesh-gateway-http!`).
-;;; Pure-Scheme, ZERO raw mutex locking, ZERO custom SMP wrappers, ZERO C/FFI, strictly typed.
+;;; Pure-Scheme, ZERO raw mutex locking, ZERO custom fan-out wrappers, ZERO C/FFI, strictly typed.
 
 (export mesh-gateway-handle-emmu-route!
         mesh-gateway-handle-dynamic-config-route!

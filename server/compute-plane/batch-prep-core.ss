@@ -2,56 +2,57 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; True Gambit-SMP Core Parallel Map, Draft/Bitset Staging & Host Batch Sampling
+;;; True Gambit-Multicore Core Parallel Map, Draft/Bitset Staging & Host Batch Sampling
 ;;; (`server/compute-plane/batch-prep-core.ss`, split from `server/compute-plane/batch-prep.ss`).
 
 (import :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/concurrency/nursery
         :tao3k/kontinuum/models/oracles/core-oracles
         :tao3k/kontinuum/std/algorithms/lineage-pool
-        :tao3k/kontinuum/server/compute-plane/worker-pool
+        :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
+        :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/draft-staging
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime)
 
-(export *smp-parallel-bitset-waves*
-        *smp-parallel-sample-waves*
-        *smp-parallel-prefix-hash-waves*
-        *smp-parallel-tokenize-waves*
-        smp-parallel-bitset-waves-count
-        smp-parallel-sample-waves-count
-        smp-parallel-prefix-hash-waves-count
-        smp-parallel-tokenize-waves-count
-        smp-tokenize-waves-count
-        smp-prep-runtime-kind
-        smp-adaptive-worker-count
-        smp-parallel-map-vector
-        smp-parallel-propose-drafts
-        smp-parallel-propose-drafts-c11
-        smp-parallel-stage-spec-drafts!
-        smp-parallel-stage-step-bitsets!
-        smp-parallel-sample-batch!
-        smp-parallel-sample-logits-f32!)
+(export *fanout-bitset-waves*
+        *fanout-sample-waves*
+        *fanout-prefix-hash-waves*
+        *fanout-tokenize-waves*
+        fanout-bitset-waves-count
+        fanout-sample-waves-count
+        fanout-prefix-hash-waves-count
+        fanout-parallel-tokenize-waves-count
+        fanout-tokenize-waves-count
+        fanout-prep-runtime-kind
+        fanout-adaptive-worker-count
+        fanout-map-vector
+        fanout-propose-drafts
+        fanout-propose-drafts-c11
+        fanout-stage-spec-drafts!
+        fanout-stage-step-bitsets!
+        fanout-sample-batch!
+        fanout-sample-logits-f32!)
 
-(def *smp-parallel-bitset-waves* (make-fx-counter 0))
-(def *smp-parallel-sample-waves* (make-fx-counter 0))
-(def *smp-parallel-prefix-hash-waves* (make-fx-counter 0))
-(def *smp-parallel-tokenize-waves* (make-fx-counter 0))
+(def *fanout-bitset-waves* (make-fx-counter 0))
+(def *fanout-sample-waves* (make-fx-counter 0))
+(def *fanout-prefix-hash-waves* (make-fx-counter 0))
+(def *fanout-tokenize-waves* (make-fx-counter 0))
 
-(def (smp-parallel-bitset-waves-count) => :fixnum
-  (fx-counter-ref *smp-parallel-bitset-waves*))
+(def (fanout-bitset-waves-count) => :fixnum
+  (fx-counter-ref *fanout-bitset-waves*))
 
-(def (smp-parallel-sample-waves-count) => :fixnum
-  (fx-counter-ref *smp-parallel-sample-waves*))
+(def (fanout-sample-waves-count) => :fixnum
+  (fx-counter-ref *fanout-sample-waves*))
 
-(def (smp-parallel-prefix-hash-waves-count) => :fixnum
-  (fx-counter-ref *smp-parallel-prefix-hash-waves*))
+(def (fanout-prefix-hash-waves-count) => :fixnum
+  (fx-counter-ref *fanout-prefix-hash-waves*))
 
-(def (smp-parallel-tokenize-waves-count) => :fixnum
-  (fx-counter-ref *smp-parallel-tokenize-waves*))
+(def (fanout-parallel-tokenize-waves-count) => :fixnum
+  (fx-counter-ref *fanout-tokenize-waves*))
 
-(def (smp-tokenize-waves-count) => :fixnum
-  (fx-counter-ref *smp-parallel-tokenize-waves*))
+(def (fanout-tokenize-waves-count) => :fixnum
+  (fx-counter-ref *fanout-tokenize-waves*))
 
 ;; Monotonic acquire/release atomic per-lane zero-allocation sampler scratch
 ;; registry (`tid -> #(hist-s32-512 fp64-6 meta-f64-2 top-ids-20 top-lps-20)`).
@@ -67,13 +68,13 @@
 (def (%ensure-sampler-lanes! (n-lanes : :fixnum)) => :vector
   (lane-scratch-registry-ensure! %sampler-lane-registry n-lanes))
 
-(def (smp-prep-runtime-kind) => :symbol
+(def (fanout-prep-runtime-kind) => :symbol
   (thread-runtime-kind))
 
-;; Adaptive SMP worker selector: avoids nursery/thread wakeup overhead for
+;; Adaptive fan-out worker selector: avoids nursery/thread wakeup overhead for
 ;; small batches (`n-items < min-parallel-items`) while capping concurrency at
 ;; `max-workers` (typically 4 P-cores on Apple Silicon) for L2 locality.
-(def (smp-adaptive-worker-count (n-items : :fixnum)
+(def (fanout-adaptive-worker-count (n-items : :fixnum)
                                 (min-parallel-items : :fixnum)
                                 (max-workers : :fixnum))
   => :fixnum
@@ -87,7 +88,7 @@
 ;; Deterministic, contention-free parallel map over a vector using static
 ;; disjoint index slices `[lo, hi)`. Guarantees exact index-order equivalence
 ;; between `workers = 1` and arbitrary `workers = W >= 1` (`p1 == p4 == p8`).
-(def (smp-parallel-map-vector (fn : :procedure)
+(def (fanout-map-vector (fn : :procedure)
                               (items : :vector)
                               (workers : :fixnum))
   => :vector
@@ -124,12 +125,12 @@
 
 ;; Pure-Scheme concurrent speculative N-gram proposal across `N` request
 ;; histories (`histories-vec` of token-ID vectors).
-(def (smp-parallel-propose-drafts (histories-vec : :vector)
+(def (fanout-propose-drafts (histories-vec : :vector)
                                   (max-w : :fixnum)
                                   (min-ngram : :fixnum)
                                   (workers : :fixnum))
   => :vector
-  (smp-parallel-map-vector
+  (fanout-map-vector
    (lambda (_idx hist)
      (oracle-spec-propose-ngram hist max-w min-ngram))
    histories-vec
@@ -137,12 +138,12 @@
 
 ;; Pure zero-FFI `Std.Algorithms` `spec-propose-ngram!` concurrent proposal across `N`
 ;; request histories (each item in `s32-histories-vec` is an `s32vector`).
-(def (smp-parallel-propose-drafts-c11 (s32-histories-vec : :vector)
+(def (fanout-propose-drafts-c11 (s32-histories-vec : :vector)
                                       (max-w : :fixnum)
                                       (min-ngram : :fixnum)
                                       (workers : :fixnum))
   => :vector
-  (smp-parallel-map-vector
+  (fanout-map-vector
    (lambda (_idx hist-s32)
      (let* ((hlen (s32vector-length hist-s32))
             (buf (make-s32vector (if (fx> max-w 0) max-w 1) 0))
@@ -162,10 +163,10 @@
 ;; Writes each request's proposed tokens into its disjoint slice
 ;; `out-drafts[i*stride .. i*stride + nw - 1]` and records `nw` in `out-lens[i]`.
 ;; When `W > 1`, dispatches through the persistent zero-allocation 4-P-core
-;; Gambit-SMP worker pool (`server/compute-plane/worker-pool.ss`) to eliminate per-wave nursery
+;; Gambit-Multicore worker pool (`runtime/concurrency/features/actor-worker-pool/pool.ss`) to eliminate per-wave nursery
 ;; creation and per-request scratch allocation.
 ;; Returns the adaptive worker count `W` actually used (`1` when below threshold).
-(def (smp-parallel-stage-spec-drafts! (jobs : :vector)
+(def (fanout-stage-spec-drafts! (jobs : :vector)
                                       (out-drafts : :s32vector)
                                       (out-lens : :s32vector)
                                       (stride : :fixnum)
@@ -173,7 +174,7 @@
                                       (max-workers : :fixnum))
   => :fixnum
   (let* ((n (vector-length jobs))
-         (w (smp-adaptive-worker-count n min-parallel max-workers))
+         (w (fanout-adaptive-worker-count n min-parallel max-workers))
          (cap (if (fx> stride 0) stride 16)))
     (if (fx= w 1)
       (let ((local-buf (make-s32vector cap 0)))
@@ -212,9 +213,9 @@
 ;; allowed-token popcount (`-1` if unconstrained, `0` if fail-closed UNSAT) into
 ;; `out-pop[idx]`. Thread-safe via acquire-release `kont_dfa_get_state_mask` +
 ;; strictly disjoint `step-bs` buffers (`workers=1 == workers=4` bit-exact).
-;; When `W > 1`, dispatches through the persistent zero-allocation Gambit-SMP
-;; worker pool (`server/compute-plane/worker-pool.ss`) to avoid ephemeral nursery wakeup overhead.
-(def (smp-parallel-stage-step-bitsets! (jobs : :vector)
+;; When `W > 1`, dispatches through the persistent zero-allocation Gambit-Multicore
+;; worker pool (`runtime/concurrency/features/actor-worker-pool/pool.ss`) to avoid ephemeral nursery wakeup overhead.
+(def (fanout-stage-step-bitsets! (jobs : :vector)
                                        (out-bs : :vector)
                                        (out-pop : :s32vector)
                                        (vocab-size : :fixnum)
@@ -223,7 +224,7 @@
                                        (max-workers : :fixnum))
   => :fixnum
   (let* ((n (vector-length jobs))
-         (w (smp-adaptive-worker-count n min-parallel max-workers))
+         (w (fanout-adaptive-worker-count n min-parallel max-workers))
          (stage-one!
           (lambda (idx)
             (let ((job (vector-ref jobs idx)))
@@ -260,12 +261,12 @@
               (stage-one! idx)
               (lp (fx+ idx 1)))))))
     (when (fx> w 1)
-      (fx-counter-add! *smp-parallel-bitset-waves* 1))
+      (fx-counter-add! *fanout-bitset-waves* 1))
     w))
 
 ;; Helper: fill per-lane scratch buffers and invoke either engine-row or direct f32vector
 ;; C11 deterministic sampler, copying results into disjoint per-request output arrays.
-(def (%smp-sample-one! eng
+(def (%fanout-sample-one! eng
                        (vocab-size : :fixnum)
                        (lane-scratch : :vector)
                        (idx : :fixnum)
@@ -342,11 +343,11 @@
             (cp (fx+ k 1))))))))
 
 ;; Live serving multi-request 152k-248k vocab batch sampling via persistent
-;; zero-allocation Gambit-SMP worker pool (`server/compute-plane/worker-pool.ss`).
+;; zero-allocation Gambit-Multicore worker pool (`runtime/concurrency/features/actor-worker-pool/pool.ss`).
 ;; Guarantees 100% bit-exact parity (`workers=1 == workers=4 == workers=8`)
 ;; because every row reads a disjoint engine logits slice and uses only its
 ;; own `(seed, step)` SplitMix64 stream plus its lane-private scratch slot.
-(def (smp-parallel-sample-batch! eng
+(def (fanout-sample-batch! eng
                                  (jobs : :vector)
                                  (out-toks : :s32vector)
                                  (out-chosen-lps : :f64vector)
@@ -357,13 +358,13 @@
                                  (max-workers : :fixnum))
   => :fixnum
   (let* ((n (vector-length jobs))
-         (w (smp-adaptive-worker-count n min-parallel max-workers))
+         (w (fanout-adaptive-worker-count n min-parallel max-workers))
          (lanes (%ensure-sampler-lanes! w)))
     (if (fx= w 1)
       (let ((ls (vector-ref lanes 0)))
         (let lp ((idx 0))
           (when (fx< idx n)
-            (%smp-sample-one! eng 0 ls idx (vector-ref jobs idx)
+            (%fanout-sample-one! eng 0 ls idx (vector-ref jobs idx)
                               out-toks out-chosen-lps out-top-cnts out-top-ids out-top-lps)
             (lp (fx+ idx 1)))))
       (with-default-actor-pool
@@ -376,17 +377,17 @@
                 (let ((ls (vector-ref lanes tid)))
                   (let lp ((idx lo))
                     (when (fx< idx hi)
-                      (%smp-sample-one! eng 0 ls idx (vector-ref jobs idx)
+                      (%fanout-sample-one! eng 0 ls idx (vector-ref jobs idx)
                                         out-toks out-chosen-lps out-top-cnts out-top-ids out-top-lps)
                       (lp (fx+ idx 1))))))
               active-w: w)))))
     (when (fx> w 1)
-      (fx-counter-add! *smp-parallel-sample-waves* 1))
+      (fx-counter-add! *fanout-sample-waves* 1))
     w))
 
-;; Direct `f32vector` batch sampler over the same persistent zero-alloc SMP pool
+;; Direct `f32vector` batch sampler over the same persistent zero-alloc fan-out pool
 ;; (enables standalone AOT 152k/248k silicon benchmarks & PBT parity tests).
-(def (smp-parallel-sample-logits-f32! (vocab-size : :fixnum)
+(def (fanout-sample-logits-f32! (vocab-size : :fixnum)
                                       (jobs : :vector)
                                       (out-toks : :s32vector)
                                       (out-chosen-lps : :f64vector)
@@ -397,13 +398,13 @@
                                       (max-workers : :fixnum))
   => :fixnum
   (let* ((n (vector-length jobs))
-         (w (smp-adaptive-worker-count n min-parallel max-workers))
+         (w (fanout-adaptive-worker-count n min-parallel max-workers))
          (lanes (%ensure-sampler-lanes! w)))
     (if (fx= w 1)
       (let ((ls (vector-ref lanes 0)))
         (let lp ((idx 0))
           (when (fx< idx n)
-            (%smp-sample-one! #f vocab-size ls idx (vector-ref jobs idx)
+            (%fanout-sample-one! #f vocab-size ls idx (vector-ref jobs idx)
                               out-toks out-chosen-lps out-top-cnts out-top-ids out-top-lps)
             (lp (fx+ idx 1)))))
       (with-default-actor-pool
@@ -416,16 +417,16 @@
                 (let ((ls (vector-ref lanes tid)))
                   (let lp ((idx lo))
                     (when (fx< idx hi)
-                      (%smp-sample-one! #f vocab-size ls idx (vector-ref jobs idx)
+                      (%fanout-sample-one! #f vocab-size ls idx (vector-ref jobs idx)
                                         out-toks out-chosen-lps out-top-cnts out-top-ids out-top-lps)
                       (lp (fx+ idx 1))))))
               active-w: w)))))
     (when (fx> w 1)
-      (fx-counter-add! *smp-parallel-sample-waves* 1))
+      (fx-counter-add! *fanout-sample-waves* 1))
     w))
 
 ;; Persistent zero-allocation multi-request lock-free BPE tokenization +
-;; chained FNV-64 prefix-block Merkle hashing across real Gambit-SMP OS threads.
+;; chained FNV-64 prefix-block Merkle hashing across real Gambit-Multicore OS threads.
 ;; Each request `idx` writes strictly to its disjoint flat slices:
 ;;   - `out-toks[idx*tok-stride .. idx*tok-stride + nt - 1]`
 ;;   - `out-tok-lens[idx] = nt`

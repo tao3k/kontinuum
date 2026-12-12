@@ -380,7 +380,7 @@
                 (check (hash-get dtel "closed") => 1)
                 (check (hash-get dtel "leaked_handles") => 0)))))))
 
-    (test-case "REQ-BANK-5b: 8-thread True-SMP spin-barrier contention on max_slots=2 (live C11)"
+    (test-case "REQ-BANK-5b: 8-thread Actor-Fanout spin-barrier contention on max_slots=2 (live C11)"
       (let* ((n-thr   8)
              (rounds  6)
              (hbk     (new-i8mm-head-bank max-slots: 2 idle-ttl-ms: 60000))

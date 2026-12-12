@@ -20,7 +20,7 @@ benchmarks immediately exposed three concrete silicon and closed-loop gaps:
 1. *Graduated-Slot Seqlock Write Storm*: =gambit-emmu-slab-record-clean-hit!=
    unconditionally acquired =s.mu= and flipped the slot's seqlock (=even -> odd -> even=)
    on *every* L0 hit even after the slot had already graduated (=word[+10] == 1=).
-   Across 8 SMP threads reading the same graduated hot slot, this serialized readers,
+   Across 8 fan-out threads reading the same graduated hot slot, this serialized readers,
    caused 128B cache-line invalidation storms, produced =2/24,000= bounded-retry
    misses, and capped HTTP short-circuit throughput at =15.7 kops/s= (=w=4=) /
    =13.6 kops/s= (=w=8=).
@@ -38,7 +38,7 @@ benchmarks immediately exposed three concrete silicon and closed-loop gaps:
 
 * Decision
 
-Implement Wave-13 in 100% pure True-SMP Gerbil/Gambit Scheme with strictly *ZERO*
+Implement Wave-13 in 100% pure Actor-Fanout Gerbil/Gambit Scheme with strictly *ZERO*
 new C/FFI bindings and strict preservation of the sealed 5-route HTTP surface:
 
 1. *Pillar A — Lock-Free Graduated L0 Quiescence & 128B Per-CPU Striped Counters*:
@@ -87,5 +87,5 @@ new C/FFI bindings and strict preservation of the sealed 5-route HTTP surface:
   - SysML v2: =dev/sysml/compiler/structural-context/lockfree-graduated-l0-and-distiller-protocols.sysml=
     (=sysml -validate -strict=, =0 errors=, =AuditWaveThirteenSafety() = true=, 5 witnesses).
 - *Gate 2 Silicon (=Apple M2 Pro, -:p8=)*:
-  - True-SMP =--no-cache= suite =t/integration/server/wave13-lockfree-l0-distiller-and-config-test.ss=
+  - Actor-Fanout =--no-cache= suite =t/integration/server/wave13-lockfree-l0-distiller-and-config-test.ss=
     plus full regression battery and Before-vs-After M2 Pro 8-core throughput/scaling proof.

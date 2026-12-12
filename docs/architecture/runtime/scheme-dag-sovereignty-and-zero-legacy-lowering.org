@@ -36,7 +36,7 @@ This charter is enforced structurally in [[file:../../../project.sysml][project.
    one-time startup operator overrides live in compiled Gerbil Scheme
    ([[file:../../../compiler/graph-ir/dag-lowerer.ss][compiler/graph-ir/dag-lowerer.ss]]
    + [[file:../../../server/dag-compiler.ss][server/dag-compiler.ss]]), compiled
-   directly into =kontinuum-serve= via [[file:../../../dev/build-smp-serve.ss][dev/build-smp-serve.ss]].
+   directly into =kontinuum-serve= via [[file:../../../dev/build-fanout-serve.ss][dev/build-fanout-serve.ss]].
 2. *Strict Four-Role Ceiling on =csrc/=* (Zero Legacy Carve-Outs):
    Code under =csrc/= is strictly restricted to:
    - *(Role 1) Silicon Kernels*: Metal MSL shaders, CUDA device kernels, and
@@ -65,7 +65,7 @@ An exhaustive repository audit identified both the exact Scheme-vs-C balance
 
 | Former Boundary Violation | Location(s) | Zero-Legacy Resolution |
 |---------------------------+-------------+------------------------|
-| Unlinked Scheme DAG compiler | =compiler/graph-ir/= missing from =dev/build-smp-serve.ss= and =bin/kontinuum-serve.ss= | Added zero-=:clan/poo= [[file:../../../compiler/graph-ir/dag-lowerer.ss][dag-lowerer.ss]] & [[file:../../../server/dag-compiler.ss][dag-compiler.ss]] to =dev/build-smp-serve.ss=, installed live on startup right after =calibrate-hardware-wave-curve!=, and exposed live ="scheme_dag"= telemetry on =/health= & =/metrics=. |
+| Unlinked Scheme DAG compiler | =compiler/graph-ir/= missing from =dev/build-fanout-serve.ss= and =bin/kontinuum-serve.ss= | Added zero-=:clan/poo= [[file:../../../compiler/graph-ir/dag-lowerer.ss][dag-lowerer.ss]] & [[file:../../../server/dag-compiler.ss][dag-compiler.ss]] to =dev/build-fanout-serve.ss=, installed live on startup right after =calibrate-hardware-wave-curve!=, and exposed live ="scheme_dag"= telemetry on =/health= & =/metrics=. |
 | Hot-loop CPU =getenv()= scans | =cpu_kernels.c= (GQA opt/force), =mla_moe_scratch.h= (MLA/MoE opt/force) | Deleted all 4 =getenv()= helpers; =cpu_submit_ticket= stamps =bc->active_dag = plan->dag=; CPU GQA, MLA/MoE, and Hybrid SSM read O(1) =kont_dag_cpu_*_parallel(&bc->active_dag, ops)= directly. |
 | Hot-loop Metal =getenv()= scans | =metal_mla_moe.m= (4sg, fused-GU, fused-RMS, MLA-AMX), =metal_hybrid_ssm.m= (lineage-GQA) | Deleted all 5 =getenv()= calls; =submit_locked= stamps =mc->active_dag = plan->dag=; Metal encoders read =kont_dag_metal_*(&mc->active_dag, ...)=, =metal_multi_proj_max_b=, and =metal_fused_swiglu_max_b=. |
 | CUDA untracked graph/fusion knobs | =cuda_exec.cuh= hardcoded graph eligibility & cross-layer RMSNorm | =cuda_submit_ticket= stamps =cc->active_dag = plan->dag=, folds =dag_digest_fnv64= into CUDA Graph cache invalidation keys, gates capture on =KONT_DAG_CUDA_GRAPH_CAPTURE= & =cuda_graph_max_batch=, and gates cross-layer MoE Reduce+RMSNorm on =KONT_DAG_CUDA_CROSS_LAYER_RMS=. |
@@ -117,14 +117,14 @@ Key ABI contracts in [[file:../../../csrc/include/kont_dag_desc.h][kont_dag_desc
 | Pillar | Artifact | Verified Guarantees |
 |--------+----------+---------------------|
 | *SysML v2* | [[file:../../../project.sysml][project.sysml]] (=REQ-SCHEME-DAG-SOVEREIGNTY=) | Architectural requirement + dependency edge =compilerPlane::graphIr -> kernelPlane::engineRegistryAbi=. |
-| *Lean 4* | [[file:../../../dev/proofs/lean/SchemeDagLowering.lean][SchemeDagLowering.lean]] (=Kontinuum.Compiler.SchemeDagLowering=) | 7 unbounded zero-import theorems (=lean -DwarningAsError=true=, 0 =sorry=): custody non-downgrade & digest soundness, atomic refcounted hot-swap conservation, exact elimination of hot-loop =getenv()= scans (=0 < nSteps * nLayers * kPerLayer=), bounded fail-closed thresholds, incremental regime repair == cold lowering equivalence, =Audit0ULP= exclusion of non-deterministic FastCommodity B=1 decode, and True-SMP concurrent overlap latency bound. |
+| *Lean 4* | [[file:../../../dev/proofs/lean/SchemeDagLowering.lean][SchemeDagLowering.lean]] (=Kontinuum.Compiler.SchemeDagLowering=) | 7 unbounded zero-import theorems (=lean -DwarningAsError=true=, 0 =sorry=): custody non-downgrade & digest soundness, atomic refcounted hot-swap conservation, exact elimination of hot-loop =getenv()= scans (=0 < nSteps * nLayers * kPerLayer=), bounded fail-closed thresholds, incremental regime repair == cold lowering equivalence, =Audit0ULP= exclusion of non-deterministic FastCommodity B=1 decode, and Actor-Fanout concurrent overlap latency bound. |
 | *Quint + Yuanxu* | [[file:../../../dev/proofs/quint/scheme-dag-lowering/scheme_dag_lowering.qnt][scheme_dag_lowering.qnt]] + [[file:../../../dev/proofs/quint/scheme-dag-lowering/scheme_dag_lowering_adversarial.qnt][adversarial]] + [[file:../../../t/yanxu/Proofs.Quint/scheme-dag-lowering/scheme-dag-lowering-test.ss][Yuanxu test]] | 7 invariants (=invDagCustodyNonDowngrade=, =invHotLoopZeroEnvScans=, =invDagRefcountConserved=, =invNoDagUseAfterDestroy=, =invFailClosedInvalidThreshold=, =invIncrementalRepairEqualsCold=, =invCrossBackendDagApplied=), 2,000 randomized traces (0 violations), 7/7 negative-control mutants caught (8/8 passing). |
 | *CBMC C11 + PSO* | [[file:../../../dev/proofs/cbmc/scheme-dag-desc-c11/harness.c][scheme-dag-desc-c11/harness.c]] + [[file:../../../dev/proofs/cbmc/exec-dag-hotswap-pso/harness.c][exec-dag-hotswap-pso/harness.c]] | Bit-accurate symbolic C11 verification directly over production [[file:../../../csrc/core/dag_desc.c][dag_desc.c]] and inline hot-loop predicates (4/4 negative mutants caught) PLUS weak-memory =--mm pso= concurrent reader/writer proof of refcounted atomic DAG hot-swap & PSO store-buffer visibility (3/3 negative mutants caught). |
 
 ** 5. Measured Apple M2 Pro Hardware Benchmarks (Compiled Gambit AOT + Metal + CPU)
 
 All measurements below were recorded on *Apple M2 Pro (12 CPU cores, 19-core
-Metal GPU, 32 GB Unified Memory)* using a compiled True-SMP Gambit AOT binary
+Metal GPU, 32 GB Unified Memory)* using a compiled Actor-Fanout Gambit AOT binary
 (=gxc -O -exe=, =-:p8=) linking directly against =compiler/graph-ir/dag-lowerer.ss=
 and =libkontinuum_substrate.dylib= (recorded under concurrent multi-session host
 load average =34.08=; zero hot-loop =getenv()= calls):

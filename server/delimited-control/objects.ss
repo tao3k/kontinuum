@@ -3,8 +3,8 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 ;;; Pure metadata publication for the `Server.delimited-control` Yuanxu module.
-;;; Intentionally free of True-SMP runtime imports so cold Yuanxu discovery and
-;;; `(.get Server delimited-control __std-make-spec)` stay fast across host & SMP Gerbil.
+;;; Intentionally free of Actor-Fanout runtime imports so cold Yuanxu discovery and
+;;; `(.get Server delimited-control __std-make-spec)` stay fast across host & fan-out Gerbil.
 (export module-name
         module-runtime-plane
         control-substrate
@@ -13,7 +13,7 @@
         formal-requirements)
 
 (def module-name 'delimited-control)
-(def module-runtime-plane 'true-smp)
+(def module-runtime-plane 'actor-plane)
 (def control-substrate 'std-control-native-prompts)
 
 (def capabilities

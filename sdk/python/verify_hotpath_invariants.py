@@ -27,7 +27,7 @@ from chat_bench_presets import (
     DEFAULT_SERVE_BIN,
     PRESETS,
     build_server_env,
-    discover_smp_gerbil_home,
+    discover_toolchain_gerbil_home,
     preset_missing_paths,
 )
 
@@ -64,11 +64,11 @@ def check_kontinuum_serve_preset(
     spec = PRESETS[preset_name]
     if preset_missing_paths(spec):
         raise RuntimeError(f"Preset `{preset_name}` missing local weights: {preset_missing_paths(spec)}")
-    smp_home = discover_smp_gerbil_home()
+    toolchain_home = discover_toolchain_gerbil_home()
     port = pick_free_port()
-    env = build_server_env(_dummy_args(), spec, port, smp_home)
+    env = build_server_env(_dummy_args(), spec, port, toolchain_home)
     srv = ManagedServer(
-        spec, DEFAULT_SERVE_BIN, False, False, smp_home, env, "127.0.0.1", port, 120.0, "-:p4,max-heap=2G"
+        spec, DEFAULT_SERVE_BIN, False, False, toolchain_home, env, "127.0.0.1", port, 120.0, "-:p4,max-heap=2G"
     )
     with srv:
         client = make_openai_client(srv.base_url, "kontinuum", False)
@@ -120,11 +120,11 @@ def check_idwr_gateway(min_qwen_tps: float = 6.0, min_gemma_tps: float = 8.0) ->
     spec = PRESETS["idwr"]
     if preset_missing_paths(spec):
         raise RuntimeError(f"Preset `idwr` missing local weights: {preset_missing_paths(spec)}")
-    smp_home = discover_smp_gerbil_home()
+    toolchain_home = discover_toolchain_gerbil_home()
     port = pick_free_port(adjacent_pair=True)
-    env = build_server_env(_dummy_args(), spec, port, smp_home)
+    env = build_server_env(_dummy_args(), spec, port, toolchain_home)
     srv = ManagedServer(
-        spec, DEFAULT_SERVE_BIN, False, False, smp_home, env, "127.0.0.1", port, 120.0, "-:p4,max-heap=2G"
+        spec, DEFAULT_SERVE_BIN, False, False, toolchain_home, env, "127.0.0.1", port, 120.0, "-:p4,max-heap=2G"
     )
     with srv:
         client = make_openai_client(srv.base_url, "kontinuum", True)

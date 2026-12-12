@@ -22,7 +22,7 @@
 ;;;             breaker state + blind speculative/async lookahead prefetch under
 ;;;             high pressure / breaker OPEN while keeping shed/evict open.
 ;;;   - RT-177: Compute-plane `worker-executor.ss` & `batch-prep.ss` pressure-blind
-;;;             8x SMP fanout storms, unguarded IO prefetch submissions, and
+;;;             8x fan-out fanout storms, unguarded IO prefetch submissions, and
 ;;;             non-unwind-safe off-heap C `emmu-bitset-create` allocation leaks.
 ;;;   - RT-178: Structural cone oracle static `cap = 64` bank growth and
 ;;;             pressure-blind tokenization under breaker OPEN while keeping
@@ -213,7 +213,7 @@
                                                 (lvl : :fixnum)) => :boolean
   (and admit-gpu? mem-admit? (fx<= (%clamp-lvl lvl) 1)))
 
-;; RT-177: Compute-plane antitone SMP worker fanout (`req -> req/2 -> 1` inline serial
+;; RT-177: Compute-plane antitone fan-out worker fanout (`req -> req/2 -> 1` inline serial
 ;; on `lvl >= 2` or breaker OPEN — eliminates 8x concurrent scratch allocation bursts)
 ;; + IO prefetch tag suppression (while keeping reclaim/evict/offload tags ALWAYS open!).
 (def (fabric-residency-effective-workers (req-w : :fixnum)
@@ -337,7 +337,7 @@
     fail-closed-breaker-deny
     antitone-radix-subblock-ttl
     live-moe-pressure-and-prefetch-gate
-    antitone-smp-worker-and-actor-fanout
+    antitone-fanout-worker-and-actor-fanout
     bounded-cone-bank-and-pd-firewall))
 
 (defmethod/tracked (fabric-residency-policy-admissible?

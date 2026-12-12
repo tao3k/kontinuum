@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; True-SMP Integration Test for `Profiles.Config` (Declarative Interface Repo)
+;;; Actor-Fanout Integration Test for `Profiles.Config` (Declarative Interface Repo)
 ;;; + `Runtime.config` (Dynamic Configuration Interface + `--config-dir` Sync +
 ;;; Value-Based Declarative Migration + Closed-Loop Evolution).
 

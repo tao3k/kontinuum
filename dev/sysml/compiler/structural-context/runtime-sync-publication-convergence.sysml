@@ -25,7 +25,7 @@ package RuntimeSyncPublicationConvergence {
            `.dsc.<pid>.<seq>.tmp` sequence numbers via lock-free `:std/sync/atomic`
            (`atomic-fxbox+/fetch!` with acquire-release ordering), eliminating
            `%dsc-tmp-mu` while guaranteeing strictly positive, globally injective
-           temp-file paths under concurrent SMP writers. */
+           temp-file paths under concurrent fan-out writers. */
   }
 
   requirement def EscapeSafeEmmuOwnedMutexGuardsReq {
@@ -35,7 +35,7 @@ package RuntimeSyncPublicationConvergence {
            `topology-governor.ss`, `federated-quorum-reconciler.ss`) MUST replace
            continuation-unsafe `with-catch` and raw `dynamic-wind`/`unwind-protect`
            mutex wrappers directly with Gerbil native `:std/sync/mutex-guard`
-           (`with-owned-mutex-wait`) with zero custom SMP wrapper layer. */
+           (`with-owned-mutex-wait`) with zero custom fan-out wrapper layer. */
   }
 
   requirement def RecurrentStateOwnedMutexGuardReq {

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-# Thin command facade over native Gerbil v0.19 True-SMP tooling (`gerbil deps`,
+# Thin command facade over native Gerbil v0.19 Actor-Fanout tooling (`gerbil deps`,
 # `gerbil build`, `gerbil test`, `gerbil clean`, `gerbil env`), where CAS,
 # parallel compilation, workspace daemon attach, incremental test caching,
 # copy-on-write zygote workers, and DRR host scheduling are all ON by default.

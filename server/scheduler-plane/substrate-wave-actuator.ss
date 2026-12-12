@@ -11,7 +11,7 @@
 ;;;                 `WaveActuatorIface` AND `BatchedWaveActuatorIface`;
 ;;;              3. Plane-1 CLOS-MOP (`LiveSubstrateEngine.`, `DfaForcedSpanRegime.`,
 ;;;                 `LiveKbpBitPlaneRegime.`, `.mix` only) + Plane-2 lock-free
-;;;                 symbol-keyed `clos-epoch-box-for` True-SMP fast paths;
+;;;                 symbol-keyed `clos-epoch-box-for` Actor-Fanout fast paths;
 ;;;              4. Live Executable Quint Trace-Refinement Checker matching
 ;;;                 `substrate_dfa_span_convergence.qnt` (`invMaster`).
 ;;;
@@ -49,7 +49,7 @@
   (struct-out substrate-wave-actuator)
   make-substrate-wave-actuator-ifaces
 
-  ;; 3. Plane-1 CLOS-MOP Prototypes & Plane-2 Lock-Free True-SMP Fast Paths
+  ;; 3. Plane-1 CLOS-MOP Prototypes & Plane-2 Lock-Free Actor-Fanout Fast Paths
   DfaForcedSpanRegime.
   LiveKbpBitPlaneRegime.
   LiveSubstrateEngine.
@@ -361,7 +361,7 @@
             raw)))
 
 ;; ============================================================================
-;; 4. Plane-1 CLOS-MOP Prototypes & Plane-2 Lock-Free True-SMP Dispatch
+;; 4. Plane-1 CLOS-MOP Prototypes & Plane-2 Lock-Free Actor-Fanout Dispatch
 ;; ============================================================================
 
 (def DfaForcedSpanRegime.

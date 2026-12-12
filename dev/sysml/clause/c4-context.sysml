@@ -703,7 +703,7 @@ package C4ContextClause {
 
     calc def ElasticRegionService {
         doc /* Different measurements for successive phases of one logical home.
-           A carrier announcement only contributes after the SMP resize commit.
+           A carrier announcement only contributes after the fan-out resize commit.
            Incarnations and prepared output cells survive a service reduction. */
         return : Boolean;
         item partialRoster : ThreadActorWake::OwnerServiceWindow {

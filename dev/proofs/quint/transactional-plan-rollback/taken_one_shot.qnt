@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 module taken_one_shot {
   import timer_park_transfer as P from "./timer_park_transfer"
-  import srfi226_lockfree_oneshot_smp as O from "./srfi226_lockfree_oneshot_smp"
+  import srfi226_lockfree_oneshot_fanout as O from "./srfi226_lockfree_oneshot_fanout"
 
   // 1 and 2 are dispatch activations on the same logical home. A pin
   // addresses one immutable cell generation, never the recyclable FIFO node.

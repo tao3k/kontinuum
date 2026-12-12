@@ -15,7 +15,7 @@
 ;;;   - All export/accept fencing, hop-loop `508` prevention, peer scoring,
 ;;;     and FIPS 180-4 SHA-256 envelope sealing/verification (`:std/crypto/digest`)
 ;;;     execute natively inside Gerbil-Scheme (`policy_bits == 0`).
-;;;   - Thread-safe True-SMP mutex protecting per-session monotonic epoch
+;;;   - Thread-safe Actor-Fanout mutex protecting per-session monotonic epoch
 ;;;     fencing ledger and cluster handoff counters.
 
 (import (only-in :std/crypto/digest sha256)

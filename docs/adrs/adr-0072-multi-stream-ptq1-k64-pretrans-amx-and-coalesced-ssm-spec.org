@@ -165,7 +165,7 @@ policies onto the Three-Plane architecture codified in
      as ~spec_policy~ with ~c11_digest~ & ~c11_generation~) and provides
      ~(hotswap-server-spec-policy!)~.
    - All ~csrc/core/{lineage_pool,spec_frontier,spec_frontier_wave}.c~ and
-     ~server/{mode-selector,spec-batch,spec-pipeline,lineage-pool,smp-spec-verify}.ss~
+     ~server/{mode-selector,spec-batch,spec-pipeline,lineage-pool,fanout-spec-verify}.ss~
      read strictly from the compiled active policy (zero hardcoded ~15/16/63/64~).
 4. *Formal Verification Extended*:
    - *Lean 4*: *10/10 zero-sorry theorems* (~LEAN_10_OF_10_OK~), adding
@@ -266,7 +266,7 @@ were eliminated through pure POO/MOP + C-AST/CST synthesis:
    - Replaced greedy stream-starving Pass 2a allocation in ~server/mode-selector.ss~ with Fair-Share Collective
      Allocation (Pass A equal floor + Pass B surplus) and propagated the 384-row verify budget end-to-end
      through ~bin/kontinuum-serve.ss~, ~server/runtime-profile.ss~, ~server/spec-batch.ss~,
-     ~server/smp-spec-verify.ss~, and ~server/continuation-vm-spec.ss~.
+     ~server/fanout-spec-verify.ss~, and ~server/continuation-vm-spec.ss~.
    - Fixed ~select-adaptive-prefill-chunk~ in ~server/hw-calibration.ss~ so non-streaming, non-urgent concurrent
      batches (~(and (not stream-dec?) (not urgent-dec?))~) stay at full ~256~-token prefill chunks instead of
      clamping to ~32~ tokens once Stream 0 enters decode (eliminating ~450 fragmented prefill waves while

@@ -14,7 +14,7 @@
 ;;;     3. `kont_msl_moe_grouped_amx_8x16_<dt>` (all 10 weight dtypes)
 ;;;     4. `kont_msl_moe_canonical_reduce_0ulp`
 ;;;
-;;; Compiled AOT True-SMP & standalone `gxi` shader CST module (composable with POO prototypes).
+;;; Compiled AOT Actor-Fanout & standalone `gxi` shader CST module (composable with POO prototypes).
 
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c-ast

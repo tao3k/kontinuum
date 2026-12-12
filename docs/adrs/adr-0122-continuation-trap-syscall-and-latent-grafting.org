@@ -79,11 +79,11 @@ Numbering note: =ADR-0122= and =REQ-TRAP-1..5= occupy a collision-free namespace
      cross-model, or =uint32_t= modular collision (e.g., =42= vs =2^32 + 42=) fails closed with
      HTTP =403= before any projection, buffer write, or continuation resumption.
 5. *=REQ-TRAP-5= Closed-Loop =ADR-0094= GDN State Coupling (=commit = 0= / =commit = k=)*:
-   - Evaluates against immutable =S_0= (=execute-gdn-wy-eval-smp!=, =0= COW rollback bytes).
+   - Evaluates against immutable =S_0= (=execute-gdn-wy-eval-fanout!=, =0= COW rollback bytes).
    - On tool exception, invalid/tampered capsule (=422=), tenant/policy mismatch (=403=),
      shape mismatch (=400=), expiry/replay (=409=), or =commit?: #f=, aborts =ek= (=leaked_k = 0=)
      and commits =0= tokens (=0-ULP= untouched =S_0=). Commits =k in [1, T]= via
-     =execute-gdn-wy-commit-prefix-smp!= strictly after verified resumption.
+     =execute-gdn-wy-commit-prefix-fanout!= strictly after verified resumption.
 
 ** 3. Formal Trinity & Runtime Artifacts
 

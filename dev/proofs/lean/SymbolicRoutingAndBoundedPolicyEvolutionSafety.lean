@@ -3,7 +3,7 @@
 
   Formal verification for:
     - `Compiler` & `Reasoning` (`contract-decoder`, `ascent-think`, `graph-ir`)
-    - `Server.scheduler-plane` / `Server.smp-plane` / `Server.http-plane`
+    - `Server.scheduler-plane` / `Server.fanout-plane` / `Server.http-plane`
       (Epistemic Request Router: `unresolvedBifurcations == 0` -> P-core direct
       execution, `0` GPU submits, `0 B` DRAM weights; batch only genuine L3 faults)
     - `Runtime.evolution` (Local `VCV / NSR / EAS` Policy Evolver strictly confined

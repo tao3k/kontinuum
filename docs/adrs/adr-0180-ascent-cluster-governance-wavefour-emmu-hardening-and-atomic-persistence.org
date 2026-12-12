@@ -5,7 +5,7 @@
 
 * Context
 
-Following ADR-0175 (Wave-4 pure-Scheme replacement of Radix, Epoch Continuation Ring, Transport/Single-Flight, IDWR Router, and Platform Catalog FFI bindings) and ADR-0177 (embedded =:gerbil-ascent= Stratified Datalog lineage & ensemble governance across =runtime/evolution/=), an end-to-end security, concurrency, and formal-governance audit of =server/idwr-mesh/=, =runtime/emmu-kv/=, and =server/smp-plane/= uncovered five production hazards:
+Following ADR-0175 (Wave-4 pure-Scheme replacement of Radix, Epoch Continuation Ring, Transport/Single-Flight, IDWR Router, and Platform Catalog FFI bindings) and ADR-0177 (embedded =:gerbil-ascent= Stratified Datalog lineage & ensemble governance across =runtime/evolution/=), an end-to-end security, concurrency, and formal-governance audit of =server/idwr-mesh/=, =runtime/emmu-kv/=, and =server/fanout-plane/= uncovered five production hazards:
 
 1. *Last-Healthy-Node Drain Bypass & Sticky =draining-map= Leak (=server/idwr-mesh/cluster-membership-drain.ss=)*:
    - =cluster-router-drain-node!= filtered alternative evacuation peers solely by =(router-aref p 'healthy #f)= without excluding already-=draining=, =drained=, =sleeping=, or =quarantined= peers, enabling a drain to proceed against the last genuinely routable healthy backend when the only peer was already draining, sleeping, or quarantined.
@@ -20,7 +20,7 @@ Following ADR-0175 (Wave-4 pure-Scheme replacement of Radix, Epoch Continuation 
    - =runtime/emmu-kv/radix-prefix-cache.ss= lacked post-destroy closed-state rejection and fail-closed exact =u64= input guards.
    - =runtime/emmu-kv/transport-single-flight.ss= lacked exact =u64=/=u32=/non-negative input validation in =mkv-compute-chain!=, =sf-compute-key!=, and =tp-select-driver=.
 4. *Remaining Static =.tmp= & Pre-Delete Gaps + PackStore HTTP Path Traversal*:
-   - =server/idwr-mesh/packstore-ab-rotation.ss=, =server/idwr-mesh/packstore-restart-recovery.ss=, and =server/smp-plane/kernel-staging.ss= used static =<path>.tmp= temp filenames without PID + mutex-sequence uniqueness or =finally= cleanup, and PackStore's HTTP checkpoint/rehydrate routes accepted unvalidated =manifest_path= values.
+   - =server/idwr-mesh/packstore-ab-rotation.ss=, =server/idwr-mesh/packstore-restart-recovery.ss=, and =server/fanout-plane/kernel-staging.ss= used static =<path>.tmp= temp filenames without PID + mutex-sequence uniqueness or =finally= cleanup, and PackStore's HTTP checkpoint/rehydrate routes accepted unvalidated =manifest_path= values.
 
 * Decision
 
@@ -39,7 +39,7 @@ We introduce *ADR-0180 (REQ-JPROTO-96..100)* in pure Scheme (=C=0=, =README=0=, 
 - *REQ-JPROTO-99 (=runtime/emmu-kv/{epoch-continuation-ring,radix-prefix-cache,transport-single-flight}.ss=)*:
   - Wrap all =epoch-ring= critical sections in =try ... finally (mutex-unlock! mu)=, enforce exact non-negative =u64= bounds, cap power-of-2 capacity at =2^20=, implement real =epoch-ring-destroy!= closed-state zeroing + =epoch-ring-destroyed?= + stale-epoch-rejecting =epoch-ring-dequeue-fresh-checksum!=.
   - Add post-destroy closed-state fail-closed guards and exact =u64= checks to =radix-prefix-cache.ss= (=radix-cache-destroyed?=) and exact =u64=/=u32=/non-negative payload bounds to =transport-single-flight.ss=.
-- *REQ-JPROTO-100 (=packstore-ab-rotation.ss=, =packstore-restart-recovery.ss=, =server/smp-plane/kernel-staging.ss=)*:
+- *REQ-JPROTO-100 (=packstore-ab-rotation.ss=, =packstore-restart-recovery.ss=, =server/fanout-plane/kernel-staging.ss=)*:
   - Replace all static =.tmp= / pre-delete persistence paths with PID + mutex-sequence atomic temp files + =finally= cleanup and guard PackStore HTTP =manifest_path= routes with =cluster-safe-fs-path?=.
 
 * Formal Verification & Acceptance Criteria

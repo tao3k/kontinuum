@@ -267,7 +267,7 @@
               (%destroy-live-cpu-env! m tok arena eng bctx bctx-pf radix))))))
 
     ;; ------------------------------------------------------------------------
-    (test-case "4. 8-thread True-SMP concurrent scheduler-credit conservation stress"
+    (test-case "4. 8-thread Actor-Fanout concurrent scheduler-credit conservation stress"
       (let-values (((st m tok arena eng bctx bctx-pf radix) (%mk-live-cpu-env 32 8)))
         (unwind-protect
           (let ((bad (make-fx-counter 0)))
@@ -276,7 +276,7 @@
                      (if (fx>= t 8) acc
                        (let ((tid t))
                          (mk (fx+ t 1)
-                             (cons (spawn/name (list 'sc-smp tid)
+                             (cons (spawn/name (list 'sc-fanout tid)
                                      (lambda ()
                                        (let lp ((i 0))
                                          (when (fx< i 50)

@@ -103,7 +103,7 @@ fabric exposed three global ceilings:
     - `hd=512` (=Gemma-4= global): `324.9 -> 252.5 us` (**`1.29x`**, up to `1.39x`)
   - *32-Wide NEON `Q8_0` KV Quantizer* (`kv=2048`, `0ULP_OK`):
     - `3.245 -> 0.798 us` (**`4.07x--4.73x`**)
-- *True-SMP Stress & Full Regression*:
+- *Actor-Fanout Stress & Full Regression*:
   - =t/integration/server/lockfree-pool-gqa-kv-and-rope-test.ss=: `8x GAMBOPT=p8`
     concurrent stress `STRESS_8X_PARALLEL_OK`; full `just test-server-unit`
     `93/93` suites PASS; `just build-serve` + `OTOOL_ZERO_CRYPTO_SSL_OK`.

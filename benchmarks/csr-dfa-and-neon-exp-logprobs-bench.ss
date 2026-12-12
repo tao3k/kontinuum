@@ -13,7 +13,8 @@
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/csrc/ffi-verify
         :tao3k/kontinuum/server/compute-plane/batch-prep
-        :tao3k/kontinuum/server/compute-plane/worker-pool)
+        :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
+        :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/draft-staging)
 
 (export main)
 
@@ -60,8 +61,8 @@
           (c1 (make-f64vector R 0.0)) (c2 (make-f64vector R 0.0))
           (t1 (make-s32vector R 0)) (t2 (make-s32vector R 0))
           (i1 (make-s32vector (fx* R 20) 0)) (l1 (make-f64vector (fx* R 20) 0.0)))
-      (smp-parallel-sample-logits-f32! V jobs-lp o1 c1 t1 i1 l1 2 8)
-      (smp-parallel-sample-logits-f32! V jobs-nolp o2 c2 t2 i1 l1 2 8)
+      (fanout-sample-logits-f32! V jobs-lp o1 c1 t1 i1 l1 2 8)
+      (fanout-sample-logits-f32! V jobs-nolp o2 c2 t2 i1 l1 2 8)
       (displayln "=== " label " (V=" V " R=" R " peaked=" peaked? " exact=" (equal? o1 o2) " lp0=" (fmt2 (f64vector-ref c1 0)) ") ===")
       (let tr ((t 1))
         (when (fx<= t trials)
@@ -70,13 +71,13 @@
                  (t0 (now-us))
                  (_ (let lp ((i 0))
                       (when (fx< i iters)
-                        (smp-parallel-sample-logits-f32! V jobs-lp o1 c1 t1 i1 l1 2 8)
+                        (fanout-sample-logits-f32! V jobs-lp o1 c1 t1 i1 l1 2 8)
                         (lp (fx+ i 1)))))
                  (t1 (now-us))
                  (g1 (gc-count))
                  (_ (let lp ((i 0))
                       (when (fx< i iters)
-                        (smp-parallel-sample-logits-f32! V jobs-nolp o2 c2 t2 i1 l1 2 8)
+                        (fanout-sample-logits-f32! V jobs-nolp o2 c2 t2 i1 l1 2 8)
                         (lp (fx+ i 1)))))
                  (t2 (now-us))
                  (g2 (gc-count))
@@ -101,7 +102,7 @@
         (lp (fx+ s 1))))
     dfa))
 
-(def (bench-smp-dfa-compile)
+(def (bench-fanout-dfa-compile)
   (let* ((tok (c-kont-tok-create-synthetic-bpe))
          (V   (c-kont-tok-vocab-size tok))
          (N   64)
@@ -122,10 +123,10 @@
                (d8 (make-bench-dfa N))
                (g0 (gc-count))
                (t0 (now-us))
-               (_ (smp-parallel-compile-dfa-states! d1 tok V states N p1 active-w: 1))
+               (_ (fanout-compile-dfa-states! d1 tok V states N p1 active-w: 1))
                (t1 (now-us))
                (g1 (gc-count))
-               (_ (smp-parallel-compile-dfa-states! d8 tok V states N p8 active-w: 8))
+               (_ (fanout-compile-dfa-states! d8 tok V states N p8 active-w: 8))
                (t2 (now-us))
                (g2 (gc-count)))
           (displayln "  trial " t
@@ -141,6 +142,6 @@
   (bench-pass2-logprobs "Qwen4-35B-A3B Peaked Logprobs (M15b Tail Skip + NEON)" 151665 #t)
   (bench-pass2-logprobs "Gemma-4-26B/31B Dense Logprobs (M15b NEON FP64 exp)" 262144 #f)
   (bench-pass2-logprobs "Gemma-4-26B/31B Peaked Logprobs (M15b Tail Skip + NEON)" 262144 #t)
-  (bench-smp-dfa-compile)
-  (shutdown-default-smp-pool!)
+  (bench-fanout-dfa-compile)
+  (shutdown-default-actor-pool!)
   (displayln "BENCH_R19_M15_DONE"))

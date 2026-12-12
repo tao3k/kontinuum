@@ -2,7 +2,7 @@
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 --
 -- Lean 4 Machine-Checked Safety Proofs for ADR-0164 (REQ-JPROTO-56..60):
---   1. True-SMP native CAS default & `(json-proto ...)` `extra-inputs:` digest soundness
+--   1. Actor-Fanout native CAS default & `(json-proto ...)` `extra-inputs:` digest soundness
 --   2. Exact-anchored HTTP/1.1 route matching across all 10 sibling IDWR dispatchers
 --   3. Authenticated fail-closed tenant-domain resolution (`http-resolve-tenant-domain`)
 --      preventing cross-tenant `8801 -> 1001` omitted-field escalation & malformed fallback

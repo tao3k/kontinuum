@@ -20,7 +20,7 @@
 ;;;        automatically restores `previous-incumbent`, reverts Plane-3 C11 `cooldown_epochs`
 ;;;        & live `host-reserve-bytes`, adds failed mutation to `taboo`, and proves the
 ;;;        next evolution cycle NEVER re-selects the taboo strategy!
-;;;   4. Background Async Slow-Cadence SMP Actor Daemon + Durable JSON Lineage Persistence
+;;;   4. Background Async Slow-Cadence fan-out Actor Daemon + Durable JSON Lineage Persistence
 ;;;      (`:std/encoding/json` + `path-expand`) + Live Apple Metal `B=1 == B=4` 0-ULP Parity!
 
 (import
@@ -321,7 +321,7 @@
                       (check (.call gov .current-host-reserve) => reserve))
 
                     ;; Step D: Anti-Oscillation Verification + Background Async Slow-Cadence Daemon!
-                    ;; Even if `'custom-thrash-cd5` is re-offered via background SMP daemon, taboo
+                    ;; Even if `'custom-thrash-cd5` is re-offered via background fan-out daemon, taboo
                     ;; blocks it; auto-synthesized `'auto-zipf-amx-boost` wins cleanly and is confirmed
                     ;; on the subsequent healthy window!
                     (let* ((ctrl   (.@ gov evo-controller))

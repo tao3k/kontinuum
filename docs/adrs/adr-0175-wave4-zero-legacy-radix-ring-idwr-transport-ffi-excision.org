@@ -54,4 +54,4 @@ and =0= =pure-= prefixed filenames):
     =dev/sysml/compiler/structural-context/radix-ring-idwr-transport-ffi-protocols.sysml=
     (=KontinuumZeroLegacyRadixRingIdwrTransportFfiProtocols::Audit() = true=, =0= errors).
 - **Gate 2 (Real Apple M2 Pro)**:
-  - Clean =libkontinuum_substrate.dylib= relink without the 3 deleted =.c= files (=nm -gU= zero excised symbols, =otool -L= zero crypto/SSL) + True-SMP =just build-serve= + =dev/check-actuator-boundary.ss= + comprehensive =--no-cache= True-SMP & official =:clan/poo/testing/property= PBT suites + live M2 Pro microbenchmarks.
+  - Clean =libkontinuum_substrate.dylib= relink without the 3 deleted =.c= files (=nm -gU= zero excised symbols, =otool -L= zero crypto/SSL) + Actor-Fanout =just build-serve= + =dev/check-actuator-boundary.ss= + comprehensive =--no-cache= Actor-Fanout & official =:clan/poo/testing/property= PBT suites + live M2 Pro microbenchmarks.

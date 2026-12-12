@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Standalone True-SMP P/D `Delta-KV` Handoff, 4D `Stock` Credit
+;;; Standalone Actor-Fanout P/D `Delta-KV` Handoff, 4D `Stock` Credit
 ;;; Backpressure, `COLD-HIBERNATED` Tier Offload & `TimeoutHomeTakeover` Suite
 ;;; (`REQ-ANIP-2` data plane, `REQ-ANIP-6`, `REQ-ANIP-7`):
 ;;;   1. 4D `Stock` conservation, overdraft rejection & idempotent double-release.
@@ -14,7 +14,7 @@
 ;;;      MoE hot-expert locality, zero-byte repeat hit & `Audit0ULP` fail-closed.
 ;;;   5. `TimeoutHomeTakeover` disconnect hook, zero-sleep mailbox wakeup, stale late-reply
 ;;;      rejection, and live crashing decode worker automatic failover.
-;;;   6. 8-thread True-SMP concurrent 4D conservation + 50×8-thread single-owner CAS stress.
+;;;   6. 8-thread Actor-Fanout concurrent 4D conservation + 50×8-thread single-owner CAS stress.
 
 (import :std/test
         :std/actor
@@ -319,11 +319,11 @@
             (with-catch void (lambda () (cluster-call router 'stop timeout: 2.0)))))))
 
     ;; ------------------------------------------------------------------------
-    (test-case "6. 8-thread True-SMP 4D conservation + 50x8 single-owner takeover stress"
+    (test-case "6. 8-thread Actor-Fanout 4D conservation + 50x8 single-owner takeover stress"
       (let ((lg (new-credit-ledger 32))
             (cap (make-stock-4d 2048 8192 16 256))
             (bad-cons (make-fx-counter 0)))
-        (credit-ledger-set-capacity! lg "smp0" cap)
+        (credit-ledger-set-capacity! lg "fanout0" cap)
         (let ((ths
                (let mk ((t 0) (acc '()))
                  (if (fx>= t 8) acc
@@ -335,22 +335,22 @@
                                      (when (fx< i 80)
                                        (let-values (((ls _h)
                                                      (credit-lease-acquire!
-                                                       lg "smp0" "s" (make-stock-4d 64 512 1 16)
+                                                       lg "fanout0" "s" (make-stock-4d 64 512 1 16)
                                                        priority: (fxmodulo (fx+ tid i) 4)
                                                        hibernatable?: (fx= (fxmodulo tid 2) 0)
                                                        auto-hibernate?: #t)))
-                                         (unless (credit-ledger-node-conserved? lg "smp0")
+                                         (unless (credit-ledger-node-conserved? lg "fanout0")
                                            (fx-counter-add! bad-cons 1))
                                          (when ls
                                            (credit-lease-release! lg ls)
-                                           ;; Deliberate duplicate release under SMP contention.
+                                           ;; Deliberate duplicate release under fan-out contention.
                                            (credit-lease-release! lg ls)))
                                        (lp (fx+ i 1))))))
                                acc)))))))
           (for-each thread-join! ths))
         (check (fx-counter-ref bad-cons) => 0)
         (check (credit-ledger-all-conserved? lg) => #t)
-        (check (stock-4d-equal? (credit-ledger-node-free lg "smp0") cap) => #t))
+        (check (stock-4d-equal? (credit-ledger-node-free lg "fanout0") cap) => #t))
       ;; 50 rounds × 8 threads racing `flight-try-complete!` vs `flight-try-takeover!`.
       (let ((tr (new-takeover-tracker 64))
             (total-wins (make-fx-counter 0))

@@ -244,13 +244,13 @@
 
 ;; Closed-loop Directions #1 + #5 Wavefront Executor (`ADR-0121` / `REQ-SUBW-1..5`):
 ;;   1. Exact 64-bit `(domain_tag, policy_seal)` gate (`403` incl. `u32` collision, `0-ULP` `gdn-s`).
-;;   2. Read-only ARM64 NEON `ADR-0094` GDN evaluation (`execute-gdn-wy-eval-smp!`, `S_0` immutable!).
+;;   2. Read-only ARM64 NEON `ADR-0094` GDN evaluation (`execute-gdn-wy-eval-fanout!`, `S_0` immutable!).
 ;;   3. Pre-GEMV multi-plane active-subspace sparse `Q6_K` `LM-Head` (+ optional sparse LoRA).
 ;;   4. Real SRFI-226 multi-shot `fork-effect-k!` across Top-`W` candidates inside pinned
 ;;      `with-continuation-epoch`, running `branch-probe-fn` inside each forked continuation
 ;;      followed by conjunctive multi-oracle relational/logic pruning.
 ;;   5. Total prune (`422`) or `commit?: #f` (`200`) -> `committed_len = 0` (literal `0-ULP` `gdn-s`!).
-;;      Verified winner with `commit?: #t` -> single-sweep NEON `execute-gdn-wy-commit-prefix-smp!`.
+;;      Verified winner with `commit?: #t` -> single-sweep NEON `execute-gdn-wy-commit-prefix-fanout!`.
 ;; Returns `(values ok? code report-hash)`.
 (def (execute-subspace-continuation-wavefront!
        (gdn-plan : gdn-chunk-wave-plan)
@@ -308,7 +308,7 @@
             (hash-put! err "gdn_mutated" #f)
             (values #f lcode err))
           ;; Step 2: Read-only NEON `ADR-0094` GDN evaluation (`gdn-s` strictly immutable!)
-          (let* ((_ev-sl (execute-gdn-wy-eval-smp!
+          (let* ((_ev-sl (execute-gdn-wy-eval-fanout!
                            gdn-plan gdn-s gdn-q gdn-k gdn-v gdn-alpha gdn-beta
                            gdn-delta gdn-out slab-pool))
                  (cands  (vector-ref (hash-get lrep "topk_per_row") 0))
@@ -346,7 +346,7 @@
               ;; Verified winner survived all conjunctive relational oracles!
               (let ((eff-commit (if commit? proposed-commit 0)))
                 (when (fx> eff-commit 0)
-                  (execute-gdn-wy-commit-prefix-smp!
+                  (execute-gdn-wy-commit-prefix-fanout!
                     gdn-plan gdn-s gdn-k gdn-delta gdn-alpha eff-commit slab-pool))
                 (values #t 200
                         (hash ("status"         (if commit? 'committed 'readonly-aborted))

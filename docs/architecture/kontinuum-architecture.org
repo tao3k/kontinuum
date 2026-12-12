@@ -21,7 +21,7 @@
 ** Executive Summary
 
 =Kontinuum= is a *Continuation-Native, POO-Typed, Ascent-Scheduled* inference
-engine built on true-SMP Gambit/Gerbil Scheme and the =tao3k/agentic-ai-lab=
+engine built on actor-fanout Gambit/Gerbil Scheme and the =tao3k/agentic-ai-lab=
 modular ecosystem.
 
 Rather than rewriting vLLM in another language, Kontinuum targets the
@@ -33,7 +33,7 @@ Companion artifacts:
 - SysML v2 System Model: [[file:../../project.sysml][project.sysml]]
 - ADR-0002 (Sealed Direct Native C11/Accelerate/CUDA Substrate — Zero Rust Sidecar): [[file:../adrs/adr-0002-native-c-cuda-vs-rust-sidecar.org][adr-0002-native-c-cuda-vs-rust-sidecar.org]]
 - Phase-0.5 / Phase-1 Evidence Report: [[file:../../dev/evidence/phase0-value-report.org][dev/evidence/phase0-value-report.org]]
-- Phase-1B True-SMP Fiber & Accelerate Evidence Report: [[file:../../dev/evidence/phase1b-fiber-native-report.org][dev/evidence/phase1b-fiber-native-report.org]]
+- Phase-1B Actor-Fanout Fiber & Accelerate Evidence Report: [[file:../../dev/evidence/phase1b-fiber-native-report.org][dev/evidence/phase1b-fiber-native-report.org]]
 - Kernel Moat Roadmap: [[file:../rfcs/kernel-moat-roadmap.org][docs/kernel-moat-roadmap.org]]
 - Formal Verification Plane: [[file:../../dev/proofs/README.org][dev/proofs/README.org]]
 
@@ -74,7 +74,7 @@ flowchart TB
         ASCENT["Gerbil-Ascent: Retained Incremental Datalog Scheduler & Proof-Carrying Planner"]
     end
 
-    subgraph P3["3. True-SMP Continuation, Thread-Nursery & Actor Runtime Plane (Runtime)"]
+    subgraph P3["3. Actor-Fanout Continuation, Thread-Nursery & Actor Runtime Plane (Runtime)"]
         CONT["SRFI-226 Delimited Continuations & Lexa O(1) Caps: decode / fork / suspend / backtrack"]
         FIBER["Unified N:M Thread Nurseries & ActorNursery (:std/sync/nursery, :std/sync/channel, :std/actor/nursery, SRFI-230)"]
         STATE["POO RecurrentState.: PagedKV / MLA / HybridSSM with O(1) C11 Atomic COW Slabs"]
@@ -120,7 +120,7 @@ flowchart TB
 - Kontinuum fuses =gerbil-parser='s live checkpointed LR states
   (=lr-initial-checkpoint=, =lr-checkpoint-lexical-mode=,
   =lr-lexical-mode-terminals=) with =gerbil-poo='s strict =ObjectContract.=
-  and cross-field dependent predicates inside the *same SMP address space*:
+  and cross-field dependent predicates inside the *same fan-out address space*:
   1. Syntactically illegal tokens are masked *before* sampling via LR state;
   2. At every structural boundary, parsed prefixes project into live POO
      objects for incremental semantic validation (e.g. cumulative budget
@@ -136,8 +136,8 @@ flowchart TB
 - *Offline / JIT*: Synthesizes SM-level dependency barriers and fusion plans
   with full derivation provenance.
 
-*** Shift 4: True-SMP Single Address Space + Direct Audited C11 / Accelerate / CUDA Substrate
-- With true multi-core Gambit-SMP (unified N:M native threads via
+*** Shift 4: Actor-Fanout Single Address Space + Direct Audited C11 / Accelerate / CUDA Substrate
+- With true multi-core Gambit-Multicore (unified N:M native threads via
   =:std/sync/nursery= + lock-free =:std/sync/channel=, =:std/control= SRFI-226,
   =:std/sync/atomic= SRFI-230, =:std/actor/nursery=) and Gambit's native C
   compilation target, API ingress, grammar/contract verification, Ascent
@@ -158,7 +158,7 @@ flowchart TB
 - *Tier-2 (Asymmetric Kernel Moat)*: Focus kernel research strictly on three
   hardware-software co-design frontiers where standard engines are weak:
   1. Ascent-synthesized *Persistent Megakernels* pulling micro-tasks from
-     Gambit-SMP pinned ring buffers;
+     Gambit-Multicore pinned ring buffers;
   2. *DAG-Aware Continuation Tree Attention* & fused COW SSM state kernels;
   3. *Batch-Invariant Deterministic Kernels* for RLVR/GRPO rollouts.
 
@@ -174,7 +174,7 @@ flowchart TB
 ** 3. Three Workloads Where Kontinuum Creates a Generational Gap Over vLLM
 
 1. *Test-Time Compute & Neuro-Symbolic Search (MCTS / Proof Search / Code Repair)*:
-   O(1) COW continuation forks + in-process SMP POO/Parser/Ascent verifiers +
+   O(1) COW continuation forks + in-process fan-out POO/Parser/Ascent verifiers +
    immediate pruning reclamation eliminate HTTP orchestration and redundant KV
    prefill.
 2. *Long-Horizon Agentic Serving (=agentic-ai-lab= / =marlin-agent-core=)*:

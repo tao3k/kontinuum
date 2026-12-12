@@ -7,7 +7,7 @@
 
 * 1. Architectural Motivation
 
-With all 76 modules in =server/actor-protocol/= modularized at or below 650 lines and zero raw =spawn=, zero legacy =(thread-receive)=, and zero production condition variables across the server stack, profiling exposed two remaining contention sources in native Gerbil-SMP =:std/actor= coordination:
+With all 76 modules in =server/actor-protocol/= modularized at or below 650 lines and zero raw =spawn=, zero legacy =(thread-receive)=, and zero production condition variables across the server stack, profiling exposed two remaining contention sources in native Gerbil-Actor =:std/actor= coordination:
 
 1. *Residual Coordination Raw Mutexes (9 Locks Across 6 Hot Modules)*:
    - =server/actor-protocol/offheap-data-lane.ss= serialized page-buffer address tracking behind =%m5b-mu= + hash table.
@@ -20,7 +20,7 @@ With all 76 modules in =server/actor-protocol/= modularized at or below 650 line
 
 * 2. Six Protocol Requirements (=REQ-ALFCP-1..6=)
 
-| Requirement | Module(s) | Native Gerbil-SMP Mechanism | Hard Invariant |
+| Requirement | Module(s) | Native Gerbil-Actor Mechanism | Hard Invariant |
 |-------------+-----------+-----------------------------+----------------|
 | =REQ-ALFCP-1= | =offheap-data-lane.ss= | 16-shard inline =struct-atomic-cas!= immutable alist directory (=%m5b-page-dir=) | Strictly at-most-once linearizable CAS pop; zero double =still-arena-close=, zero raw mutexes |
 | =REQ-ALFCP-2= | =idwr-ascent-mesh.ss= | 3-slot inline =struct-atomic-cas!= =%ascent-prog-cache= + sealed =cdcl-clause-store= CAS deduplicating union | Wait-free steady-state reads, zero duplicate clauses, zero lost writes, zero raw mutexes |

@@ -28,7 +28,7 @@ core provides zero-copy COW KV prefix forking (=kont_seq_fork_prefix=),
 single-pass Lineage-Batched FlashGQA (=lineage_cow4= / =lineage_cow8=),
 unified speculative co-execution (=csrc/core/spec_batch.c=), sliced pipelined
 HBM<->DRAM tiering, and multi-architecture (Qwen2.5/Qwen3/Llama-3) parity across
-Portable C11 SMP CPU, Apple Metal, and CUDA VMM CI.
+Portable C11 fan-out CPU, Apple Metal, and CUDA VMM CI.
 
 An audit of the sealed 5-route OpenAI surface (=/v1/chat/completions= and
 =/v1/completions=) identified two closely related production gaps sitting
@@ -145,7 +145,7 @@ routes; =n == 1= retains the exact zero-overhead fast path):
     mask dominance, and =kont_verify_spec_coexec_0ulp= (=w=4 == w=0= across
     =F32/F16/Q4_0/Q8_0= with all ADR-0018 sampling parameters active simultaneously).
 - *Live Pure-Scheme HTTP/SSE E2E (=just test-e2e-multi-choice=)*:
-  - Passed 100% on BOTH Portable C11 SMP CPU and Apple Metal: 7 fail-closed =400=
+  - Passed 100% on BOTH Portable C11 fan-out CPU and Apple Metal: 7 fail-closed =400=
     validation gates, =presence_penalty/frequency_penalty/min_p/logit_bias= +
     Byte-DFA mask dominance over =+100.0= bias + =w=4 == w=0= exact parity,
     =n=4= zero-copy COW fan-out (=14= prompt slabs shared, =42= slabs saved),

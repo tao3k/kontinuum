@@ -3,8 +3,8 @@
 
 // SysML v2 Structural & Security Verification Contract for ADR-0168 (REQ-JPROTO-61..65):
 //   - Deterministic `.toolchain.stamp` (`gsc -v` + `cksum`) in `dev/just/build.just`
-//     eliminates spurious APFS CAS `clonefile` mtime wipes (`0` spurious wipes; `4s` warm `build-smp-ffi`)
-//   - Multi-core `-O1 optimize: #t parallelize: #t` True-SMP `build-smp-upstream`
+//     eliminates spurious APFS CAS `clonefile` mtime wipes (`0` spurious wipes; `4s` warm `build-fanout-ffi`)
+//   - Multi-core `-O1 optimize: #t parallelize: #t` Actor-Fanout `build-fanout-upstream`
 //     with `0` `optimize: #f` and `0` `(string=? (substring` in `dev/just/build.just`
 //   - Unified `rc-opt-exact-int` & `rc-any-invalid?` in `server/http-plane/route-contract.ss`
 //   - 0 remaining unchecked `(or (hash-get ...) NUM)` sites across all 6

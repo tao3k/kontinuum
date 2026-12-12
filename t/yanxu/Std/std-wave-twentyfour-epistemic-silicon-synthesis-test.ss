@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Wave-24 (ADR-0214, Ceiling XIII) True-SMP Adversarial Verification Suite:
+;;; Wave-24 (ADR-0214, Ceiling XIII) Actor-Fanout Adversarial Verification Suite:
 ;;;   - `Std.Testing` Property-Based Testing (`REQ-ESJS-1..4`, Cross-Plane Defect M2)
 ;;;   - `complexity-law` empirical `O(1)` verification on L1 immortal `still` slab
 ;;;   - Compositional multi-stage affine fusion, 4-gate lock-free precheck + SRFI-230
@@ -12,7 +12,7 @@
 ;;;   - `Std.Codec` staged RFC-8259 JSON round-trip, `Std.Protocols` CLOS-MOP
 ;;;     fast cache, native `EpistemicStage`, `Std.Telemetry` collector, and
 ;;;     sealed explicit POO `EsjsEngineContract`
-;;;   - 8-worker True-SMP concurrent seqlock + 4-gate adversarial flood stress (`0` torn reads)
+;;;   - 8-worker Actor-Fanout concurrent seqlock + 4-gate adversarial flood stress (`0` torn reads)
 
 (import :std/test
         :std/interface
@@ -130,7 +130,7 @@
   EsjsStillSlabSpec.)
 
 ;; ============================================================================
-;; 2. Full Adversarial, Bridge, Codec/MOP/Telemetry & 8-Worker True-SMP Suite
+;; 2. Full Adversarial, Bridge, Codec/MOP/Telemetry & 8-Worker Actor-Fanout Suite
 ;; ============================================================================
 
 (def std-wave-twentyfour-epistemic-silicon-synthesis-test
@@ -336,7 +336,7 @@
           (check (clos-gen-cache-call-fast! cache ColdNoveltyServingRegime. 1600 0)
                  => 'reject-cold-unsafe))))
 
-    (test-case "8-Worker True-SMP Seqlock + 4-Gate Adversarial Flood Stress (0 torn reads)"
+    (test-case "8-Worker Actor-Fanout Seqlock + 4-Gate Adversarial Flood Stress (0 torn reads)"
       (let* ((st      (esjs-store-create 64))
              (scales  (s64vector 2 3 1 2))
              (biases  (s64vector 1 2 4 5))

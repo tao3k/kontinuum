@@ -23,7 +23,7 @@
 ;;;   Strictly FastCommodity-only (`fastMathEnabled = YES`), fail-closed forbidden
 ;;;   under `Audit0ULP` by `kont_dag_metal_ptq1_amx_allowed`.
 ;;;
-;;; Compiled AOT True-SMP shader CST module (composable with POO prototypes).
+;;; Compiled AOT Actor-Fanout shader CST module (composable with POO prototypes).
 
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c-ast

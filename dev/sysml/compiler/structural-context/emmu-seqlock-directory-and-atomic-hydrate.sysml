@@ -17,7 +17,7 @@ package EmmuSeqlockDirectoryAndAtomicHydrateArchitecture {
          * issue an ARM64 release fence after publishing odd sequence parity and
          * before mutating payload words; every lock-free reader MUST issue an
          * ARM64 acquire fence after reading payload words and before reading s2,
-         * guaranteeing zero weak-memory torn reads under True-SMP GAMBOPT=p4. */
+         * guaranteeing zero weak-memory torn reads under Actor-Fanout GAMBOPT=p4. */
   }
 
   requirement def ReqTombstoneFreeBackwardShiftDir {

@@ -2,9 +2,9 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; True Gambit-SMP Concurrent Host Preparation Pipeline (ADR-0040 &
-;;; `REQ-TRUE-SMP-CONCURRENT-COMPUTE`). Typed AOT module compiling cleanly into
-;;; BOTH Yuanxu test suites AND AOT True-SMP `gsc -O` binaries. Re-exports core
+;;; True Gambit-Multicore Concurrent Host Preparation Pipeline (ADR-0040 &
+;;; `REQ-ACTOR-FANOUT-CONCURRENT-COMPUTE`). Typed AOT module compiling cleanly into
+;;; BOTH Yuanxu test suites AND AOT Actor-Fanout `gsc -O` binaries. Re-exports core
 ;;; parallel map, draft/bitset staging & host batch sampling from `server/compute-plane/batch-prep-core.ss`.
 
 (import :tao3k/kontinuum/std/ops/hash-ops
@@ -14,7 +14,8 @@
         :tao3k/kontinuum/runtime/residency/fabric-residency-governor
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
         :tao3k/kontinuum/models/oracles/core-oracles
-        :tao3k/kontinuum/server/compute-plane/worker-pool
+        :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
+        :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/draft-staging
         :tao3k/kontinuum/server/compute-plane/batch-prep-lanes
         :tao3k/kontinuum/server/compute-plane/batch-prep-core
         :tao3k/kontinuum/server/actor-protocol/offheap-data-lane
@@ -22,43 +23,43 @@
         :tao3k/kontinuum/runtime/emmu-kv/logits-sampler
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime)
 
-(export smp-prep-runtime-kind
-        smp-adaptive-worker-count
-        smp-parallel-map-vector
-        smp-parallel-propose-drafts
-        smp-parallel-propose-drafts-c11
-        smp-parallel-stage-spec-drafts!
-        smp-parallel-stage-step-bitsets!
-        smp-parallel-bitset-waves-count
-        smp-parallel-sample-batch!
-        smp-parallel-sample-logits-f32!
-        smp-parallel-sample-waves-count
-        smp-pool-hash-prefix-blocks!
-        smp-parallel-hash-prefix-batch!
-        smp-parallel-hash-prefix-packed!
-        smp-parallel-h21-compact-batch!
-        smp-parallel-sample-packed-f32!
-        smp-parallel-sample-penalized-f32!
-        smp-parallel-compile-dfa-states!
-        smp-parallel-tokenize-packed-u8!
-        smp-parallel-prefix-hash-waves-count
-        smp-parallel-tokenize-batch!
-        smp-parallel-tokenize-u8-batch!
-        smp-parallel-tokenize-waves-count
-        smp-parallel-tokenize-and-hash-batch!
-        smp-tokenize-waves-count
-        smp-parallel-hash-tensor-spans!
-        smp-parallel-span-hash-waves-count
-        smp-parallel-compile-c4-dags!
-        smp-c4-compile-waves-count
-        smp-parallel-plas-schedule-shards!
-        smp-parallel-plas-waves-count
-        smp-parallel-propose-and-plan
-        smp-parallel-compile-bitsets
-        smp-parallel-eval-oracles
-        smp-prep-result-checksum)
+(export fanout-prep-runtime-kind
+        fanout-adaptive-worker-count
+        fanout-map-vector
+        fanout-propose-drafts
+        fanout-propose-drafts-c11
+        fanout-stage-spec-drafts!
+        fanout-stage-step-bitsets!
+        fanout-bitset-waves-count
+        fanout-sample-batch!
+        fanout-sample-logits-f32!
+        fanout-sample-waves-count
+        fanout-pool-hash-prefix-blocks!
+        fanout-hash-prefix-batch!
+        fanout-hash-prefix-packed!
+        fanout-h21-compact-batch!
+        fanout-sample-packed-f32!
+        fanout-sample-penalized-f32!
+        fanout-compile-dfa-states!
+        fanout-tokenize-packed-u8!
+        fanout-prefix-hash-waves-count
+        fanout-tokenize-batch!
+        fanout-tokenize-u8-batch!
+        fanout-parallel-tokenize-waves-count
+        fanout-tokenize-and-hash-batch!
+        fanout-tokenize-waves-count
+        fanout-hash-tensor-spans!
+        fanout-span-hash-waves-count
+        fanout-compile-c4-dags!
+        fanout-c4-compile-waves-count
+        fanout-plas-schedule-shards!
+        fanout-plas-waves-count
+        fanout-propose-and-plan
+        fanout-compile-bitsets
+        fanout-eval-oracles
+        fanout-prep-result-checksum)
 
-(def (smp-parallel-tokenize-and-hash-batch! tok
+(def (fanout-tokenize-and-hash-batch! tok
                                             (prompts : :vector)
                                             (salts : :u64vector)
                                             (tpb : :fixnum)
@@ -73,7 +74,7 @@
   => :fixnum
   (let* ((n (vector-length prompts))
          (n-salts (u64vector-length salts))
-         (w (smp-adaptive-worker-count n min-parallel max-workers))
+         (w (fanout-adaptive-worker-count n min-parallel max-workers))
          (run-one!
           (lambda (idx)
             (let ((text (vector-ref prompts idx)))
@@ -108,7 +109,7 @@
               (run-one! idx)
               (lp (fx+ idx 1)))))))
     (when (fx> w 1)
-      (fx-counter-add! *smp-parallel-tokenize-waves* 1))
+      (fx-counter-add! *fanout-tokenize-waves* 1))
     w))
 
 ;; Concurrent speculative draft proposal + pure-Scheme Compute DAG lowering
@@ -116,12 +117,12 @@
 ;; Each item in `req-vec` is
 ;; `(vector history-vec attn-kind ffn-kind n-layers hidden-dim weight-dtype backend-name require-0ulp? hw-b-ridge regime epoch)`.
 ;; Returns vector of `(cons draft-vec lowered-dag)`.
-(def (smp-parallel-propose-and-plan (req-vec : :vector)
+(def (fanout-propose-and-plan (req-vec : :vector)
                                     (max-w : :fixnum)
                                     (min-ngram : :fixnum)
                                     (workers : :fixnum))
   => :vector
-  (smp-parallel-map-vector
+  (fanout-map-vector
    (lambda (_idx req)
      (let* ((hist (vector-ref req 0))
             (attn-kind (vector-ref req 1))
@@ -160,12 +161,12 @@
         (fabric-residency-governor-record-worker-throttle!))
       w)))
 
-(def (smp-parallel-compile-bitsets (vocab-size : :fixnum)
+(def (fanout-compile-bitsets (vocab-size : :fixnum)
                                    (masks-spec-vec : :vector)
                                    (workers : :fixnum))
   => :vector
   (let ((eff-w (%bp-governed-workers workers)))
-    (smp-parallel-map-vector
+    (fanout-map-vector
      (lambda (_idx spec)
        (let* ((allows (car spec))
               (bans (cdr spec))
@@ -200,9 +201,9 @@
 ;; Each job in `jobs-vec` is `(vector x-vec w-vec gate-vec up-vec b17-vec pos)`.
 ;; Returns exact quantized integer signature per job (100% bit-exact across
 ;; worker counts `p1 == p4 == p8`).
-(def (smp-parallel-eval-oracles (jobs-vec : :vector) (workers : :fixnum))
+(def (fanout-eval-oracles (jobs-vec : :vector) (workers : :fixnum))
   => :vector
-  (smp-parallel-map-vector
+  (fanout-map-vector
    (lambda (_idx job)
      (let* ((x (vector-ref job 0))
             (w (vector-ref job 1))
@@ -226,15 +227,15 @@
    jobs-vec
    workers))
 
-;; Adaptive persistent-pool Gambit-SMP batch prefix-block Merkle hashing (ADR-0046):
+;; Adaptive persistent-pool Gambit-Multicore batch prefix-block Merkle hashing (ADR-0046):
 ;; Each entry in `jobs` is `#(tok-s32vec n-toks scope-salt)` or `#f`.
 ;; Writes chained 64-bit FNV-1a block hashes directly into caller-supplied flat
 ;; `out-hashes-u64` (stride `blk-stride`) and per-request block counts into
-;; `out-counts-s32`. Uses persistent `ensure-default-smp-pool!` when `R >= 2`
+;; `out-counts-s32`. Uses persistent `ensure-default-actor-pool!` when `R >= 2`
 ;; Zero-allocation multi-request chained FNV-64 prefix-block Merkle hashing
-;; over a persistent Gambit-SMP worker pool (ADR-0045; housed in `smp-prep.ss`
-;; so `smp-pool.ss` stays decoupled from `:tao3k/kontinuum/csrc/ffi-verify`).
-(def (smp-pool-hash-prefix-blocks! (pool : actor-worker-pool)
+;; over a persistent Gambit-Multicore worker pool (ADR-0045; housed in `fanout-prep.ss`
+;; so `fanout-pool.ss` stays decoupled from `:tao3k/kontinuum/csrc/ffi-verify`).
+(def (fanout-pool-hash-prefix-blocks! (pool : actor-worker-pool)
                                    (jobs : :vector)
                                    (tpb : :fixnum)
                                    (out-hashes : :u64vector)
@@ -242,7 +243,7 @@
                                    (blk-stride : :fixnum))
   => :fixnum
   (let ((n (vector-length jobs)))
-    (smp-pool-for-each-range!
+    (actor-pool-for-each-range!
      pool n
      (lambda (_tid _sbuf lo hi)
        (let lp ((idx lo))
@@ -261,7 +262,7 @@
            (lp (fx+ idx 1))))))))
 
 ;; and total prompt tokens >= 2048; runs inline C11 leaf for tiny bursts.
-(def (smp-parallel-hash-prefix-batch! (jobs : :vector)
+(def (fanout-hash-prefix-batch! (jobs : :vector)
                                       (tpb : :fixnum)
                                       (out-hashes-u64 : :u64vector)
                                       (out-counts-s32 : :s32vector)
@@ -276,11 +277,11 @@
     (cond
      ((fx<= n 0) 0)
      ((and (fx>= n 2) (fx>= total-toks 2048) (fx> workers 1))
-      (fx-counter-add! *smp-parallel-prefix-hash-waves* 1)
+      (fx-counter-add! *fanout-prefix-hash-waves* 1)
       (with-default-actor-pool
         workers
         (lambda (pool)
-          (smp-pool-hash-prefix-blocks!
+          (fanout-pool-hash-prefix-blocks!
             pool jobs tpb out-hashes-u64 out-counts-s32 blk-stride))))
      (else
       (let lp ((i 0))
@@ -300,8 +301,8 @@
       n))))
 
 ;; Unified Gerbil-thread parallel canonical FNV-1a 64-bit prefix-block hashing
-;; over packed `s32vector` prompts (`std/ops/hash-ops.ss` + `smp-pool.ss`, ZERO C pools!).
-(def (smp-parallel-hash-prefix-packed! all-toks-s32 req-offs-u32 req-lens-u32 req-salts-u64
+;; over packed `s32vector` prompts (`std/ops/hash-ops.ss` + `fanout-pool.ss`, ZERO C pools!).
+(def (fanout-hash-prefix-packed! all-toks-s32 req-offs-u32 req-lens-u32 req-salts-u64
                                        (n-reqs : :fixnum) (tpb : :fixnum) (blk-stride : :fixnum)
                                        out-hashes-u64 out-counts-s32
                                        active-w: (aw : :fixnum := 0)) => :fixnum
@@ -325,7 +326,7 @@
           0
           (let* ((eff-w (if (fx> aw 0) aw (m10-select-active-workers n-reqs 500 4 8)))
                  (target-w (fxmax 8 eff-w)))
-            (fx-counter-add! *smp-parallel-prefix-hash-waves* 1)
+            (fx-counter-add! *fanout-prefix-hash-waves* 1)
             (default-actor-pool-for-each-range!
               target-w n-reqs
               (lambda (_tid _sbuf lo hi)
@@ -345,8 +346,8 @@
               active-w: eff-w)
             n-reqs))))))
 
-;; Native True-SMP parallel fused H19 Boehm-seqlock + H21 Byte-DFA compaction.
-(def (smp-parallel-h21-compact-batch! (idx : spec-memo-index)
+;; Native Actor-Fanout parallel fused H19 Boehm-seqlock + H21 Byte-DFA compaction.
+(def (fanout-h21-compact-batch! (idx : spec-memo-index)
                                       model-digest (quant-mode : :fixnum)
                                       tails-4b-u32 forced-toks-u32 forced-lens-u32
                                       (forced-stride : :fixnum) (batch-size : :fixnum)
@@ -395,8 +396,8 @@
           active-w: eff-w)
         (fx-counter-ref total)))))
 
-;; Native True-SMP parallel NEON batch logits sampling over packed `all-logits-f32`.
-(def (smp-parallel-sample-packed-f32! all-logits-f32 (n-reqs : :fixnum) (vocab-size : :fixnum)
+;; Native Actor-Fanout parallel NEON batch logits sampling over packed `all-logits-f32`.
+(def (fanout-sample-packed-f32! all-logits-f32 (n-reqs : :fixnum) (vocab-size : :fixnum)
                                       temps-f64 top-ps-f64 min-ps-f64 top-ks-s32
                                       seeds-u64 steps-u32 out-toks-s32
                                       active-w: (aw : :fixnum := 0)) => :fixnum
@@ -406,7 +407,7 @@
     0
     (let* ((eff-w (if (fx> aw 0) aw (m10-select-active-workers n-reqs 40000 4 8)))
            (target-w (fxmax 8 eff-w)))
-      (fx-counter-add! *smp-parallel-sample-waves* 1)
+      (fx-counter-add! *fanout-sample-waves* 1)
       (default-actor-pool-for-each-range!
         target-w n-reqs
         (lambda (_tid _sbuf lo hi)
@@ -437,8 +438,8 @@
         active-w: eff-w)
       n-reqs)))
 
-;; Native True-SMP parallel sparse-NEON penalized & logit-biased packed batch sampling.
-(def (smp-parallel-sample-penalized-f32! all-logits-f32 (n-reqs : :fixnum) (vocab-size : :fixnum)
+;; Native Actor-Fanout parallel sparse-NEON penalized & logit-biased packed batch sampling.
+(def (fanout-sample-penalized-f32! all-logits-f32 (n-reqs : :fixnum) (vocab-size : :fixnum)
                                          params-f64 top-ks-s32 seeds-u64 steps-u32
                                          hist-ids-s32 bias-ids-s32 bias-vals-f64 spans-u32
                                          out-toks-s32
@@ -470,7 +471,7 @@
         (let* ((raw-w (if (fx> aw 0) aw (m10-select-active-workers n-reqs 40000 4 8)))
                (eff-w (%bp-governed-workers raw-w))
                (target-w (if (fx<= eff-w 1) 1 (fxmax 8 eff-w))))
-          (fx-counter-add! *smp-parallel-sample-waves* 1)
+          (fx-counter-add! *fanout-sample-waves* 1)
           (default-actor-pool-for-each-range!
             target-w n-reqs
             (lambda (_tid _sbuf lo hi)
@@ -519,8 +520,8 @@
             active-w: eff-w)
           n-reqs)))))
 
-;; Native True-SMP parallel First-Byte CSR cold Byte-DFA state mask compilation.
-(def (smp-parallel-compile-dfa-states! dfa tok (vocab-size : :fixnum)
+;; Native Actor-Fanout parallel First-Byte CSR cold Byte-DFA state mask compilation.
+(def (fanout-compile-dfa-states! dfa tok (vocab-size : :fixnum)
                                        states-s32 (n-states : :fixnum)
                                        out-pop-u32
                                        active-w: (aw : :fixnum := 0)) => :fixnum
@@ -532,7 +533,7 @@
            (raw-w (if (fx> aw 0) aw (m10-select-active-workers n-states 15000 4 8)))
            (eff-w (%bp-governed-workers raw-w))
            (target-w (if (fx<= eff-w 1) 1 (fxmax 8 eff-w))))
-      (fx-counter-add! *smp-parallel-bitset-waves* 1)
+      (fx-counter-add! *fanout-bitset-waves* 1)
       (default-actor-pool-for-each-range!
         target-w n-states
         (lambda (_tid _sbuf lo hi)
@@ -547,8 +548,8 @@
         active-w: eff-w)
       n-states)))
 
-;; Native True-SMP parallel O(N log N) Byte-Level BPE tokenization over packed UTF-8 `u8vector`.
-(def (smp-parallel-tokenize-packed-u8! tok
+;; Native Actor-Fanout parallel O(N log N) Byte-Level BPE tokenization over packed UTF-8 `u8vector`.
+(def (fanout-tokenize-packed-u8! tok
                                        (utf8-buf : :u8vector)
                                        (src-offs-u32 : :u32vector)
                                        (src-lens-u32 : :u32vector)
@@ -567,7 +568,7 @@
       (let* ((raw-w (if (fx> aw 0) aw (m10-select-active-workers n-reqs 20000 4 8)))
              (eff-w (%bp-governed-workers raw-w))
              (target-w (if (fx<= eff-w 1) 1 (fxmax 8 eff-w))))
-        (fx-counter-add! *smp-parallel-tokenize-waves* 1)
+        (fx-counter-add! *fanout-tokenize-waves* 1)
         (default-actor-pool-for-each-range!
           target-w n-reqs
           (lambda (_tid _sbuf lo hi)
@@ -584,13 +585,13 @@
           active-w: eff-w)
         n-reqs))))
 
-;; Adaptive persistent-pool Gambit-SMP lock-free batch BPE tokenization (ADR-0047):
+;; Adaptive persistent-pool Gambit-Multicore lock-free batch BPE tokenization (ADR-0047):
 ;; Encodes `R` independent prompt strings in `texts-vec` directly into caller-owned
 ;; disjoint slices `[r * tok-stride, (r + 1) * tok-stride)` of `out-ids-s32`,
 ;; recording each request's token count into `out-lens-s32[r]`.
-;; Uses persistent `ensure-default-smp-pool!` when `R >= 2` and total UTF-8 bytes
+;; Uses persistent `ensure-default-actor-pool!` when `R >= 2` and total UTF-8 bytes
 ;; >= 1024; runs inline with zero wakeup overhead for tiny bursts.
-(def (smp-parallel-tokenize-batch! tok
+(def (fanout-tokenize-batch! tok
                                    (texts-vec : :vector)
                                    (out-ids-s32 : :s32vector)
                                    (out-lens-s32 : :s32vector)
@@ -616,7 +617,7 @@
         (let ((eff-w (%bp-governed-workers workers)))
           (if (and (fx>= n 2) (fx>= total-bytes 1024) (fx> eff-w 1))
             (begin
-              (fx-counter-add! *smp-parallel-tokenize-waves* 1)
+              (fx-counter-add! *fanout-tokenize-waves* 1)
               (default-actor-pool-for-each-range!
                 eff-w n
                 (lambda (_tid _sbuf lo hi)
@@ -630,11 +631,11 @@
                 (lp (fx+ idx 1))))))
         n))))
 
-;; Zero-copy `u8vector` persistent-pool Gambit-SMP batch BPE tokenization (ADR-0048):
+;; Zero-copy `u8vector` persistent-pool Gambit-Multicore batch BPE tokenization (ADR-0048):
 ;; Eliminates per-call Gambit `nonnull-char-string` UTF-8 marshaling copies on
-;; SMP workers by slicing `(off . len)` views directly out of a shared UTF-8
+;; fan-out workers by slicing `(off . len)` views directly out of a shared UTF-8
 ;; `u8vector` into disjoint `[r * tok-stride, (r + 1) * tok-stride)` slices.
-(def (smp-parallel-tokenize-u8-batch! tok
+(def (fanout-tokenize-u8-batch! tok
                                       (utf8-buf : :u8vector)
                                       (spans-vec : :vector)
                                       (out-ids-s32 : :s32vector)
@@ -661,7 +662,7 @@
         (let ((eff-w (%bp-governed-workers workers)))
           (if (and (fx>= n 2) (fx>= total-bytes 1024) (fx> eff-w 1))
             (begin
-              (fx-counter-add! *smp-parallel-tokenize-waves* 1)
+              (fx-counter-add! *fanout-tokenize-waves* 1)
               (default-actor-pool-for-each-range!
                 eff-w n
                 (lambda (_tid _sbuf lo hi)
@@ -677,7 +678,7 @@
 
 ;; Deterministic FNV-like mixing checksum over an integer result vector to
 ;; verify bit-exact parity across `p1`, `p4`, and `p8` runs.
-(def (smp-prep-result-checksum (vals : :vector)) => :fixnum
+(def (fanout-prep-result-checksum (vals : :vector)) => :fixnum
   (let ((n (vector-length vals)))
     (let lp ((i 0) (h 216613626))
       (if (fx= i n)

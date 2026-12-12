@@ -15,5 +15,5 @@
   "disk-query-no-cache?": true,
   "default-required-streams": 1,
   "recurrent-required-streams": 4,
-  "description": "Declarative ADR-0151 policy for Scheme True-SMP fiber & SRFI-226 delimited-continuation batch execution (zero hardcoded hardware names)"
+  "description": "Declarative ADR-0151 policy for Scheme Actor-Fanout fiber & SRFI-226 delimited-continuation batch execution (zero hardcoded hardware names)"
 }

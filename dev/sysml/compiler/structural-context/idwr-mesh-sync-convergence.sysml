@@ -16,7 +16,7 @@ package KontinuumIdwrMeshSyncConvergence {
            and across all nineteen repository trees MUST contain zero raw
            `mutex-lock!` and zero raw `mutex-unlock!` calls, converging directly
            onto native `:std/sync/mutex-guard` and `:std/sync/atomic` with zero
-           custom SMP wrapper layers. */
+           custom fan-out wrapper layers. */
   }
 
   requirement def IdwrMeshBpeCacheUnwindAndOutOfLockGcReq {
@@ -74,7 +74,7 @@ package KontinuumIdwrMeshSyncConvergence {
     attribute quintSpec : String = "dev/proofs/quint/idwr_mesh_sync_spec.qnt";
     attribute rawMutexLocks : Integer = 0;
     attribute rawMutexUnlocks : Integer = 0;
-    attribute customSmpWrapperLayers : Integer = 0;
+    attribute customFanoutWrapperLayers : Integer = 0;
     attribute convergedModules : Integer = 21;
     attribute repoWideZeroRawMutexTrees : Integer = 19;
     attribute waitFreeAtomicSingletons : Integer = 7;

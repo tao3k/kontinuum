@@ -2,7 +2,7 @@
 module home_entry_read {
   import taken_one_shot as K from "./taken_one_shot"
   import timer_kv_first_read as R from "./timer_kv_first_read"
-  import srfi226_lockfree_oneshot_smp as O from "./srfi226_lockfree_oneshot_smp"
+  import srfi226_lockfree_oneshot_fanout as O from "./srfi226_lockfree_oneshot_fanout"
 
   type Key={gen:int,cell:int,rev:int,pc:int,fx:int,root:int,page:int,offset:int}
   pure def key(g:int):Key={gen:g,cell:70+g,rev:3,pc:8,fx:0,root:8,page:2,offset:1+2}

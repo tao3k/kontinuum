@@ -33,7 +33,7 @@ masking.
 
 | System / Paper | Venue / Year | Key Mechanism | Structural Boundary | Kontinuum Synthesis & Advantage |
 |----------------+--------------+---------------+---------------------+---------------------------------|
-| *vLLM* & *vLLM V1* | SOSP 2023; 2025 | PagedAttention + multiprocess API/EngineCore/Worker over ZeroMQ + Token-Budget scheduler | Python GIL + ZMQ IPC; flattens non-linear reasoning to passive request loops | Single-address-space True-SMP Fibers + direct C11 ABI (*162.49 M ops/s* 8-core ring FFI) |
+| *vLLM* & *vLLM V1* | SOSP 2023; 2025 | PagedAttention + multiprocess API/EngineCore/Worker over ZeroMQ + Token-Budget scheduler | Python GIL + ZMQ IPC; flattens non-linear reasoning to passive request loops | Single-address-space Actor-Fanout Fibers + direct C11 ABI (*162.49 M ops/s* 8-core ring FFI) |
 | *SGLang* | NeurIPS 2024 | RadixAttention prefix tree + Compressed FSM jump-forward decoding | Python/backend boundary; LRU eviction blind to tool ETA; CFG-only constraints | First-class SRFI-226 continuations + POO dependent semantic contracts + O(1) rollback |
 | *Pie* | SOSP 2025 (arXiv:2510.24051) | Programmable serving via WebAssembly "inferlets" (1.3x–3.4x gains) | Wasm sandbox lacks native multi-shot continuations and zero-copy shared Fibers | Native SRFI-226 =resume-multishot= (*1.05 us/leaf*) + work-stealing Fibers over C11 COW slabs |
 | *Autellix* | arXiv:2502.13965 (2025) | PLAS / ATLAS program-level scheduling eliminates agent HoL blocking (4x–15x throughput) | External scheduling wrapper without in-engine continuation rollback | Integrated directly into Kontinuum's Fast-Path C11 scheduler (*10.72x* p95 agent speedup) |
@@ -64,5 +64,5 @@ masking.
 | *P0* | Individual Fiber =sgemv= lacked cross-Fiber Continuous Batching GEMM | *Landed*: =Runtime.batch-coalescer= + C11 =kont_batch_exec= (=cblas_sgemm= AMX, *8.13x* B=1->64 scaling; [[file:../../dev/evidence/coalesced-batching-plas-report.org][evidence]]) |
 | *P0* | 64-bit toy mask + synthetic-only weights | *Landed*: 151,936-vocab C11 bitset (*3.86 us/step*) + C11 POSIX =mmap= =safetensors= v1 loader/writer (F32/F16/BF16) |
 | *P1* | Missing Autellix PLAS & Continuum Radix-TTL in Fast-Path scheduler | *Landed*: C11 =kont_plas_t= (*10.72x* p95 agent speedup) + =kont_radix_t= TTL pinning + hybrid slab state kinds (=PAGED_KV=/=MLA_LATENT=/=SSM_SNAPSHOT=) |
-| *P0* | Stock Gerbil vs. True-SMP Gerbil single-process cohort unification | *Verified feasible* (=gerbil-poo= compiles & loads cleanly inside True-SMP Gerbil =-:p4= with =:std/sync/fiber=); full cohort cutover next |
+| *P0* | Stock Gerbil vs. Actor-Fanout Gerbil single-process cohort unification | *Verified feasible* (=gerbil-poo= compiles & loads cleanly inside Actor-Fanout Gerbil =-:p4= with =:std/sync/fiber=); full cohort cutover next |
 | *P2* | GPU/Metal real-model hardware backend | Next: Apple Metal Tree-Attention shader & NVIDIA CUDA VMM + FlashInfer + NIXL C ABI with real Qwen2.5/Llama weights |

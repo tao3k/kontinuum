@@ -25,7 +25,7 @@
 Two architectural priorities converged:
 1. *Explicit Yuanxu Runtime DI (Zero =mode: auto= & Drop Catch-All =runtime/framework/=)*: Previously =init.ss= mounted =./runtime= with =mode: auto= and grouped unrelated compilers under =runtime/framework/=. Adopting the explicit organizational model of =poo-flow/init.ss= (=sandbox=), =runtime/framework/= is dropped completely and replaced by focused, domain-named independent DI modules under =mode: explicit=:
    - =(substrate-bridge)= (=runtime/substrate-bridge/=): C-Substrate capability manifest & zero-policy boundary bridge.
-   - =(wave-pipeline)= (=runtime/wave-pipeline/=): True-SMP Chase-Lev synchronous & asynchronous dynamic wave executor.
+   - =(wave-pipeline)= (=runtime/wave-pipeline/=): Actor-Fanout Chase-Lev synchronous & asynchronous dynamic wave executor.
    - =(emmu +super32 +strat-gdn +pipeline)= (=runtime/emmu/=): Independent EMMU Runtime DI module owning its own =+super32=, =+strat-gdn=, and =+pipeline= features under =runtime/emmu/features/=.
    - =(wave-compiler +i8mm +heterogeneous-glu +mixed-quant +vocab-head +gdn-chunk)= (=runtime/wave-compiler/=): Independent quantized & heterogeneous wave-compiler Runtime DI module owning its own features under =runtime/wave-compiler/features/=.
 2. *Closing the Plane-A->Plane-B Seam & Serial CPU/GPU Bottleneck*: Separating Plane-A EMMU Super32 pruning from Plane-B batched attention left a Red-Team tampered-=kept_blocks= surface and cross-call overhead, while serial CPU-EMMU + GPU-VPT dispatch capped throughput at =1 / (T_cpu + T_gpu)= instead of =1 / max(T_cpu, T_gpu)=.
@@ -41,7 +41,7 @@ Two architectural priorities converged:
 *** Gerbil-Scheme Dynamic Concurrency Framework & Explicit Yuanxu Runtime DI
 - =init.ss=: Switch =./runtime= from =mode: auto= to =mode: explicit= with explicit independent DI modules =(substrate-bridge)=, =(wave-pipeline)=, =(emmu +super32 +strat-gdn +pipeline)=, and =(wave-compiler +i8mm +heterogeneous-glu +mixed-quant +vocab-head +gdn-chunk)= (dropping =runtime/framework/= completely).
 - =runtime/substrate-bridge/=, =runtime/wave-pipeline/=, =runtime/emmu/= (+ =features/{super32,strat-gdn,pipeline}/=), and =runtime/wave-compiler/= (+ =features/{i8mm,heterogeneous-glu,mixed-quant,vocab-head,gdn-chunk}/=).
-- =runtime/emmu/pipeline-compiler.ss=: Compiles and executes fused Plane-A->Plane-B EMMU pipelines (=execute-emmu-fused-pipeline-smp!=) and asynchronous dual-engine CPU-EMMU / GPU-VPT overlap waves (=execute-emmu-overlap-wave-smp!=) using =dynamic-wave-execute-async!= / =dynamic-wave-await!= with fail-closed Weaver tenant, epoch-fence, and disjoint write-region guards.
+- =runtime/emmu/pipeline-compiler.ss=: Compiles and executes fused Plane-A->Plane-B EMMU pipelines (=execute-emmu-fused-pipeline-fanout!=) and asynchronous dual-engine CPU-EMMU / GPU-VPT overlap waves (=execute-emmu-overlap-wave-fanout!=) using =dynamic-wave-execute-async!= / =dynamic-wave-await!= with fail-closed Weaver tenant, epoch-fence, and disjoint write-region guards.
 - =server/spec-batch.ss=: Export =spec-batch-compile-emmu-fused-pipeline-plan= and =spec-batch-compile-emmu-dual-engine-overlap-plan=.
 
 ** 3. Formal Verification & Consequences

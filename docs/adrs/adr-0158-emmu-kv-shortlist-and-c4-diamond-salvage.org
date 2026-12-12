@@ -56,5 +56,5 @@ Unify all three breakthroughs across all 6 backends (=metal=, =cuda=, =rocm=, =a
 ** Verification
 - Lean 4: [[file:../../dev/proofs/lean/EmmuShortlistC4DiamondSafety.lean][EmmuShortlistC4DiamondSafety.lean]] (=lean -DwarningAsError=true=, 0 =sorry=/=admit=/=axiom=).
 - Quint: [[file:../../dev/proofs/quint/emmu-shortlist-c4-diamond/emmu_shortlist_c4_diamond.qnt][emmu_shortlist_c4_diamond.qnt]] & adversarial mutant suite [[file:../../dev/proofs/quint/emmu-shortlist-c4-diamond/emmu_shortlist_c4_diamond_adversarial.qnt][emmu_shortlist_c4_diamond_adversarial.qnt]] across all 6 backends.
-- True-SMP unit & adversarial suite: =t/yanxu/Runtime/decode/emmu-shortlist-c4-test.ss=.
+- Actor-Fanout unit & adversarial suite: =t/yanxu/Runtime/decode/emmu-shortlist-c4-test.ss=.
 - Live M2 Pro silicon measurement: Gemma-4-26B (=B=1..16=, =majflt=0=, =0-ULP= exactness) & Qwen4-35B =blk.40= MTP shortlist + prompt KV latency & acceptance length.

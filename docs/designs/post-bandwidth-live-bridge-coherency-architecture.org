@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-#+TITLE: Engineering Design Spec: Unified PostBandwidthLiveBridge & EpistemicServingPlane Coherency, Seqlock Still-Slab Slot Metadata, Epoch-Stamped L2 Distillation & Atomic SMP Hardening
+#+TITLE: Engineering Design Spec: Unified PostBandwidthLiveBridge & EpistemicServingPlane Coherency, Seqlock Still-Slab Slot Metadata, Epoch-Stamped L2 Distillation & Atomic fan-out Hardening
 #+DATE: 2026-12-09
 #+PROPERTY: ARTIFACT_CLASS design
 #+OPTIONS: toc:3
@@ -59,17 +59,17 @@ and lifecycle defects:
      `post-bandwidth-install-short-circuit!`; atomically reject promotion on policy drift, dirty
      cone overlap, or `bit-epochs[b] > compile-world-epoch`; and graduate inside the locked seqlock install.
 
-4. *Atomic True-SMP Telemetry, Locked Elevator/DFA Publication, Bridge-Scoped Observers & Monotonic Sync (`AtomicSmpTelemetry` / `BridgeScopedObserver`)*:
-   - `short-circuit-serving.ss` incremented `telemetry-u64` non-atomically under True-SMP `-:p8`,
+4. *Atomic Actor-Fanout Telemetry, Locked Elevator/DFA Publication, Bridge-Scoped Observers & Monotonic Sync (`AtomicFanoutTelemetry` / `BridgeScopedObserver`)*:
+   - `short-circuit-serving.ss` incremented `telemetry-u64` non-atomically under Actor-Fanout `-:p8`,
      raced `flush-elevator!` drain/re-enqueue without locking, and published `perm-dfa` via bare `set!`.
    - `post-bandwidth-live-bridge.ss` used a single global `%pb-fact-observers` list (leaking
      Bridge A mutations into Bridge B) and unsynchronized `post-bandwidth-sync-dynamic-config!`.
-   - *Closure*: Replace `telemetry-u64` RMW with 10 SRFI-230 `atomic-fxbox` counters (`0` lost SMP
+   - *Closure*: Replace `telemetry-u64` RMW with 10 SRFI-230 `atomic-fxbox` counters (`0` lost fan-out
      increments), synchronize `flush-elevator!` with `unwind-protect` mutex, add release-acquire
      version fence for `perm-dfa`, add bridge-scoped observers (`post-bandwidth-register-bridge-observer!` /
      `unregister-bridge-observer!`), and serialize monotonic `post-bandwidth-sync-dynamic-config!`.
 
-5. *Formal Verification Trinity & True-SMP `-:p4` PBT / O(1) Complexity Verification*:
+5. *Formal Verification Trinity & Actor-Fanout `-:p4` PBT / O(1) Complexity Verification*:
    - Lean 4: [[file:../../dev/proofs/lean/PostBandwidthBridgeCoherencySafety.lean]] (15 zero-import theorems)
    - Quint: [[file:../../dev/proofs/quint/post_bandwidth_bridge_coherency_spec.qnt]] (2 adversarial runs + Rust `100,000 x 60` `invAll`)
    - SysML v2: [[file:../../dev/sysml/compiler/structural-context/post-bandwidth-bridge-coherency.sysml]] (`REQ-PBLBC-1..5`)
@@ -81,10 +81,10 @@ and lifecycle defects:
 |--------------------+--------+---------------------|
 | Mid-turn config reloads across `sp`/`br` | `0` | Lean 4 + Quint + Coherency PBT |
 | Split-brain metrics drifts (`br` vs `sp`) | `0` | Lean 4 + Quint + Coherency PBT |
-| Seqlock torn slot reads / post-lookup TOCTOU serves | `0` | Lean 4 + Quint + `-:p4` SMP Stress |
+| Seqlock torn slot reads / post-lookup TOCTOU serves | `0` | Lean 4 + Quint + `-:p4` fan-out Stress |
 | Pre-mutation zombie resurrections on `mutated?=#t` | `0` | Lean 4 + Quint + Coherency PBT |
 | Stale in-flight L2 completion promotions | `0` | Lean 4 + Quint + Coherency PBT |
 | Cross-bridge scoped observer leaks | `0` | Lean 4 + Quint + Coherency PBT |
-| Lost True-SMP `-:p4` `EpistemicServingPlane` telemetry increments | `0` | Lean 4 + Quint + `-:p4` SMP Stress |
+| Lost Actor-Fanout `-:p4` `EpistemicServingPlane` telemetry increments | `0` | Lean 4 + Quint + `-:p4` fan-out Stress |
 | Unprotected `mutex-lock!` without `unwind-protect` | `0` | Static scan + exception resilience test |
 | Explicit FFI / Metal `.m` / `STD_ANY` / `OVER_800` | `<=13` / `<=1` / `0` / `0` | Boundary & hygiene gates |

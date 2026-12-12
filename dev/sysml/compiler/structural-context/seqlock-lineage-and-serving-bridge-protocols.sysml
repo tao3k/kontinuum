@@ -52,11 +52,11 @@ package KontinuumSeqlockLineageLiveBridge {
 
     attribute def PureSchemeBoundarySpec {
         attribute newFfiBindings : Integer = 0;
-        attribute prodSmpFilenames : Integer = 0;
+        attribute prodFanoutFilenames : Integer = 0;
         attribute maxSourceLinesPerFile : Integer = 800;
         attribute compliant : Boolean =
             newFfiBindings == 0 and
-            prodSmpFilenames == 0 and
+            prodFanoutFilenames == 0 and
             maxSourceLinesPerFile <= 800;
     }
 

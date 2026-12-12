@@ -47,8 +47,8 @@ or =docs/README.org= (=C_METAL_CUDA_FILES_CHANGED = 0=).
    - Cuts =Q6_K= weight reads by =(V - |C|) / V= (at =|C| = 128, V = 151,665, H = 2048=:
      =254.8 MiB -> 215.0 KiB=, => 1,180x= reduction!).
 2. *=REQ-SUBW-2= Sparse =Q6_K= Projection + Candidate-Indexed Sparse LoRA Parity*:
-   - Executes real =ADR-0093= fused =RMSNorm -> Q8_0= (=execute-rmsnorm-to-q8-smp!=) and indexed
-     =Q6_K= =I8MM/SMMLA= (=execute-vocab-sparse-rows-smp!=) strictly on active rows (zero =[B, V]=
+   - Executes real =ADR-0093= fused =RMSNorm -> Q8_0= (=execute-rmsnorm-to-q8-fanout!=) and indexed
+     =Q6_K= =I8MM/SMMLA= (=execute-vocab-sparse-rows-fanout!=) strictly on active rows (zero =[B, V]=
      logit DRAM write-back).
    - Overlays tenant-authenticated sparse =lm_head= PEFT deltas via
      =apply-composed-sparse-vocab-deltas-batch-f32!= after exact 64-bit =(domain_tag, policy_seal)=
@@ -67,10 +67,10 @@ or =docs/README.org= (=C_METAL_CUDA_FILES_CHANGED = 0=).
      cleanly drops rejected branches, and selects the deterministic best surviving branch.
    - Total prune (all =W= branches rejected) returns =422= (=all-wavefront-branches-pruned=).
 5. *=REQ-SUBW-5= Zero-Rollback =ADR-0094= GDN Coupling (=commit = 0= / =commit = k=)*:
-   - Evaluates speculative drafts against *immutable* =S_0= (=execute-gdn-wy-eval-smp!=, zero
+   - Evaluates speculative drafts against *immutable* =S_0= (=execute-gdn-wy-eval-fanout!=, zero
      60 MiB COW rollback copy). On total prune, oracle rejection, =403=, or =commit?: #f=,
      commits =0= tokens (literal =0-ULP= preservation of =S_0=). Commits =k in [1, T]= via
-     =execute-gdn-wy-commit-prefix-smp!= strictly after a surviving branch clears every oracle.
+     =execute-gdn-wy-commit-prefix-fanout!= strictly after a surviving branch clears every oracle.
 
 ** 3. Formal Trinity & Runtime Artifacts
 

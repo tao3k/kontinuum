@@ -5,12 +5,12 @@
   Causal-Cone Commit & Cross-Plane Defect M8 (Cross-Branch Side-Effect /
   Stale-Fact Pollution) Firewall (0 sorry, 0 custom axioms).
 
-  Breaks sequential trial-and-error latency across B parallel SMP sub-horizon
+  Breaks sequential trial-and-error latency across B parallel fan-out sub-horizon
   branches while mathematically neutralizing Cross-Plane Defect M8:
     - Unisolated shared-table parallel exploration leaks losing-branch dirty
       bits into committed state (`crossBranchLeaks > 0`).
     - Epoch-sandboxed branch cones + atomic winning-cone commit guarantee:
-      1. `activeBranches <= maxBranches` (bounded SMP fan-out).
+      1. `activeBranches <= maxBranches` (bounded fan-out fan-out).
       2. `crossBranchLeaks == 0` across arbitrary fork/step/commit/abort traces.
       3. Winning commit is strictly fenced to `branchBaseEpoch == committedEpoch`
          and `verified == true`, atomically advancing `committedEpoch` to bulk-excise
@@ -229,11 +229,11 @@ theorem committed_mask_bit_monotonic
 /-- Sequential latency for exploring `b` sub-horizon branches of length `kMax`. -/
 def sequentialBranchLatency (b kMax : Nat) : Nat := b * kMax
 
-/-- Parallel SMP latency for exploring `b` isolated branches of length `kMax`. -/
+/-- Parallel fan-out latency for exploring `b` isolated branches of length `kMax`. -/
 def parallelBranchLatency (kMax : Nat) : Nat := kMax
 
 /-- Theorem 8 (Strict B-Fold Wall-Clock Latency Dominance):
-    For any `b >= 2` parallel SMP branches and sub-horizon budget `kMax > 0`,
+    For any `b >= 2` parallel fan-out branches and sub-horizon budget `kMax > 0`,
     sandboxed parallel exploration finishes strictly faster than sequential search
     by factor `b`. -/
 theorem parallel_branch_strict_latency_dominance

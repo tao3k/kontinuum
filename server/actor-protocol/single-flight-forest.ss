@@ -80,7 +80,7 @@
    (live-alist : :list))
   final: #t)
 
-;; 128B-padded inline-atomic shard cell (eliminates false sharing across SMP cores).
+;; 128B-padded inline-atomic shard cell (eliminates false sharing across fan-out cores).
 (defstruct %sf-shard
   ((state :- :t)
    (p0 :- :fixnum) (p1 :- :fixnum) (p2 :- :fixnum) (p3 :- :fixnum)

@@ -321,7 +321,7 @@ from passive metadata into the *single active configuration compiler* driving
   - =spine-ssm-slot-cap=: guarantees reserved SSM slot headroom for active
     decoding streams so pinned C4 spines never starve concurrent agents.
   - =prefix-publish-policy=, =tier3-cartridge-enabled?=, =tier3-max-bytes=,
-    =spec-window=, =prefill-chunk-tokens=, =smp-pool-workers=.
+    =spec-window=, =prefill-chunk-tokens=, =fanout-pool-workers=.
 
 **** Concrete Hardware x Model Composition Example
 #+begin_src scheme
@@ -459,7 +459,7 @@ This charter is paired with machine-checked formal models verified directly via
 
 ** 6. Prioritized Incremental Migration Roadmap (Zero Big-Bang)
 
-Each priority increment is independently shippable, passes all True-SMP server
+Each priority increment is independently shippable, passes all Actor-Fanout server
 unit suites and live E2E tests, preserves bit-exact =memcmp == 0= parity
 against existing paths, and strictly reduces native boilerplate:
 

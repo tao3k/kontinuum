@@ -176,7 +176,7 @@
   ssm-pool-mib: 4096
   ssm-ring-max-mib: 512
   tier3-disk-mib: 8192
-  smp-workers: 8
+  host-workers: 8
   .lower: (lambda ()
             (.call self .validate)
             (hardware-profile-desc
@@ -188,7 +188,7 @@
               (.@ self ssm-pool-mib)
               (.@ self ssm-ring-max-mib)
               (.@ self tier3-disk-mib)
-              (.@ self smp-workers))))
+              (.@ self host-workers))))
 
 (.def (KernelDispatchProfile. self [ProfileBase.])
   .contract: KernelDispatchProfileContract
@@ -352,7 +352,7 @@
 
 (.def (ConcurrencyProfile. self [ProfileBase.])
   .contract: ConcurrencyProfileContract
-  profile-id: 'default-smp-4
+  profile-id: 'default-fanout-4
   pool-workers: 4
   pool-scratch-cap: 64
   min-batch-tokenize: 4

@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Same-Process True-SMP A/B Benchmark (`ADR-0089`):
+;;; Same-Process Actor-Fanout A/B Benchmark (`ADR-0089`):
 ;;;   Gerbil-Scheme Dynamic Concurrency Framework (Chase-Lev `ws-steal-pool` +
 ;;;   per-worker zero-alloc `cascade-worker-slab`) vs. Serial Global-Scratch
 ;;;   Baseline (`W=1`) across `R = 16, 32, 64` heterogeneous concurrent waves
@@ -72,8 +72,8 @@
           (vector-set! jobs i (vector (string-append "req-" (number->string i)) #f -1 42 max-w 0 h hlen)))
         (init (fx+ i 1))))
     ;; Warmup & bit-exact parity check (1W == par-workers)
-    (spec-cascade-propose-wave-smp! jobs #f #f 0 2 #f mdig qmode out1 len1 stride 1)
-    (spec-cascade-propose-wave-smp! jobs #f #f 0 2 #f mdig qmode outP lenP stride par-workers)
+    (spec-cascade-propose-wave-fanout! jobs #f #f 0 2 #f mdig qmode out1 len1 stride 1)
+    (spec-cascade-propose-wave-fanout! jobs #f #f 0 2 #f mdig qmode outP lenP stride par-workers)
     (let ((tot-drafts 0))
       (let ck ((i 0 :- :fixnum))
         (when (fx< i R)
@@ -97,23 +97,23 @@
             (let ((a0 (now-us)))
               (let rep ((k 0 :- :fixnum))
                 (when (fx< k 10)
-                  (spec-cascade-propose-wave-smp! jobs #f #f 0 2 #f mdig qmode out1 len1 stride 1)
+                  (spec-cascade-propose-wave-fanout! jobs #f #f 0 2 #f mdig qmode out1 len1 stride 1)
                   (rep (fx+ k 1))))
               (set! t1s (cons (/ (- (now-us) a0) 10.0) t1s)))
             (let ((b0 (now-us)))
               (let rep ((k 0 :- :fixnum))
                 (when (fx< k 10)
-                  (spec-cascade-propose-wave-smp! jobs #f #f 0 2 #f mdig qmode outP lenP stride par-workers)
+                  (spec-cascade-propose-wave-fanout! jobs #f #f 0 2 #f mdig qmode outP lenP stride par-workers)
                   (rep (fx+ k 1))))
               (set! tPs (cons (/ (- (now-us) b0) 10.0) tPs)))
             (lp (fx+ t 1))))
         (let* ((m1 (median-fl t1s))
                (mP (median-fl tPs))
                (sp (/ m1 mP)))
-          (displayln "SMP_CASCADE " label
+          (displayln "FANOUT_CASCADE " label
                      "  R=" R " maxW=" max-w " W=" par-workers
                      "  serial_1W=" (/ (round (* m1 10.0)) 10.0) " us"
-                     "  smp_" par-workers "W=" (/ (round (* mP 10.0)) 10.0) " us"
+                     "  fanout_" par-workers "W=" (/ (round (* mP 10.0)) 10.0) " us"
                      "  speedup=" (/ (round (* sp 100.0)) 100.0) "x"
                      "  drafts=" tot-drafts "  EXACT_1W_EQ_NW_OK"))))))
 
@@ -153,8 +153,8 @@
                           (s32vector-set! buf slot (fxand (fx+ a k) #xFFFF))
                           (lp (fx+ k 1)
                               (fxand (fx+ (fx* a 33) (s32vector-ref buf slot)) #xFFFFFF))))))))))
-        (dynamic-wave-execute-smp! R spool (work-fn out1) 1 1)
-        (dynamic-wave-execute-smp! R spool (work-fn outP) w 1)
+        (dynamic-wave-execute-fanout! R spool (work-fn out1) 1 1)
+        (dynamic-wave-execute-fanout! R spool (work-fn outP) w 1)
         (let ck ((i 0 :- :fixnum))
           (when (fx< i R)
             (unless (fx= (s32vector-ref out1 i) (s32vector-ref outP i))
@@ -164,17 +164,17 @@
           (let lp ((t 0 :- :fixnum))
             (when (fx< t 11)
               (let ((a0 (now-us)))
-                (dynamic-wave-execute-smp! R spool (work-fn out1) 1 1)
+                (dynamic-wave-execute-fanout! R spool (work-fn out1) 1 1)
                 (set! t1s (cons (- (now-us) a0) t1s)))
               (let ((b0 (now-us)))
-                (dynamic-wave-execute-smp! R spool (work-fn outP) w 1)
+                (dynamic-wave-execute-fanout! R spool (work-fn outP) w 1)
                 (set! tPs (cons (- (now-us) b0) tPs)))
               (lp (fx+ t 1))))
           (let* ((m1 (median-fl t1s))
                  (mP (median-fl tPs))
                  (sp (/ m1 mP)))
-            (displayln "SMP_DYNAMIC_PIPELINE Skewed_32R_8xImbalance  W=" w
+            (displayln "FANOUT_DYNAMIC_PIPELINE Skewed_32R_8xImbalance  W=" w
                        "  serial_1W=" (/ (round (* m1 10.0)) 10.0) " us"
-                       "  smp_" w "W=" (/ (round (* mP 10.0)) 10.0) " us"
+                       "  fanout_" w "W=" (/ (round (* mP 10.0)) 10.0) " us"
                        "  speedup=" (/ (round (* sp 100.0)) 100.0) "x  EXACT_1W_EQ_NW_OK"))))
       (displayln "ALL_ADR0089_BENCH_AND_PARITY_OK"))))

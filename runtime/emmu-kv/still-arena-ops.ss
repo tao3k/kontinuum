@@ -6,7 +6,7 @@
 ;;; (`runtime/emmu-kv/still-arena-ops.ss`, ADR-0207 / Wave-22 Ceiling XL).
 ;;;
 ;;; Replaces all 5 `c-kont-mmap-*` bindings from deleted `csrc/ffi-shm.ss`:
-;;;   - Anonymous True-SMP arenas (`mode == 2`): non-moving Gambit `##still-copy`
+;;;   - Anonymous Actor-Fanout arenas (`mode == 2`): non-moving Gambit `##still-copy`
 ;;;     `u8vector`s backed by 4 GiB-strided 16 KiB-aligned synthetic addresses
 ;;;     (`id << 32 | off`, `size <= +arena-max-bytes+ < 2^32`) with O(1)
 ;;;     bounds-checked interior resolution and inlined `subu8vector-move!`
@@ -148,7 +148,7 @@
   (cond
     ((fx< (u64vector-length out-u64) 2) 0)
     ((not (integer? total-bytes)) 0)
-    ;; Mode 2: anonymous page-aligned still `u8vector` in True-SMP heap (0 syscalls).
+    ;; Mode 2: anonymous page-aligned still `u8vector` in Actor-Fanout heap (0 syscalls).
     ((fx= mode 2)
      (if (or (< total-bytes 0) (> total-bytes +arena-max-bytes+))
        0

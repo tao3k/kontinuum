@@ -88,7 +88,7 @@ verification (`B<=63`), and multi-actor batched execution:
   - `Q4_0` `4b32r` (`0ULP_MEMCMP_OK`): `Qwen4 H=2048 B=4` *1.96x* (`1,904.0 -> 972.0 us`), `B=16` *2.25x* (`8,721.0 -> 3,879.0 us`), `Gemma-4-26B H=3840 B=4` *1.84x* (`3,615.0 -> 1,960.0 us`), `Gemma-4-31B H=5376 B=4` *1.90x* (`5,081.0 -> 2,679.0 us`).
   - `Q8_0` `4b4r` (`0ULP_MEMCMP_OK`): `Qwen4 LM Head K=2048 B=4` *1.49x* (`1,577.0 -> 1,055.0 us`), `B=16` *1.75x* (`6,354.0 -> 3,636.0 us`), `Gemma-4 LM Head K=3840 B=4` *1.72x* (`3,052.0 -> 1,776.0 us`).
   - `Qwen4-35B-A3B` Gated DeltaNet (`32` heads x `128x128` 1-layer sweep, `0ULP_MEMCMP_OK`): *2.91x* (`341.0 -> 117.0 us`).
-- *True-SMP Integration & Regression* (=t/integration/server/gemm-4b4r-and-deltanet16-test.ss=):
+- *Actor-Fanout Integration & Regression* (=t/integration/server/gemm-4b4r-and-deltanet16-test.ss=):
   `8x GAMBOPT=p8` parallel stress `8/8 PASS` (`STRESS_8X_PARALLEL_OK`) including
   live `Q4_0`/`Q8_0` 0-ULP parity across `Qwen4`/`Gemma-4` dims and live Hybrid
   SSM Gated DeltaNet 0-ULP + SIMD lineage verification.

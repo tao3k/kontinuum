@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Wave-22 (ADR-0212, Ceiling XII) True-SMP Adversarial Verification Suite:
+;;; Wave-22 (ADR-0212, Ceiling XII) Actor-Fanout Adversarial Verification Suite:
 ;;;   - `Std.Testing` Property-Based Testing (`REQ-SEOG-1..4`, `REQ-LECQC-4`)
 ;;;   - `complexity-law` empirical `O(1)` verification on L1 dual `still` bitset
 ;;;   - Live bridges to Wave-21 CCCR (#37), Wave-19 Byzantine Mesh (#35), and
@@ -10,7 +10,7 @@
 ;;;   - `Std.Codec` staged RFC-8259 JSON round-trip, `Std.Protocols` CLOS-MOP
 ;;;     fast cache, native `EpistemicStage`, `Std.Telemetry` collector, and
 ;;;     sealed Zero-`Any` `SevEngineContract`
-;;;   - 8-worker True-SMP concurrent seqlock stress (`0` torn reads, `0` hacks)
+;;;   - 8-worker Actor-Fanout concurrent seqlock stress (`0` torn reads, `0` hacks)
 
 (import :std/test
         :std/interface
@@ -130,7 +130,7 @@
   SevStillBitsetSpec.)
 
 ;; ============================================================================
-;; 2. Full Unit, Cross-Engine Bridge, Codec/MOP/Stage & 8-Worker True-SMP Suite
+;; 2. Full Unit, Cross-Engine Bridge, Codec/MOP/Stage & 8-Worker Actor-Fanout Suite
 ;; ============================================================================
 
 (def std-wave-twentytwo-self-evolving-verifier-test
@@ -306,7 +306,7 @@
         (check (pair? (engine-capabilities SelfEvolvingVerifierEngine.)) => #t)
         (check (pair? (engine-specialize SelfEvolvingVerifierEngine. EpistemicServingRegime.)) => #t)))
 
-    (test-case "True-SMP 8-Worker Concurrent Seqlock & Monotonic Tactic Stress (`0` torn reads)"
+    (test-case "Actor-Fanout 8-Worker Concurrent Seqlock & Monotonic Tactic Stress (`0` torn reads)"
       (let* ((st   (sev-store-create 512 1))
              (errs (make-atomic-fxbox 0)))
         ;; Seed words 0..7 (states 0..255) as root-valid; states 256..511 stay unsafe

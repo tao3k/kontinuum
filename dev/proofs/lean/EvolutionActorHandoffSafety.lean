@@ -4,7 +4,7 @@ import Srfi230AtomicPairCasAndOrderRefinement
 import GambitActorHandoff
 
 /-!
-Formal verification of Gambit-SMP (SRFI-230 atomic pair CAS + SRFI-226
+Formal verification of Gambit-Multicore (SRFI-230 atomic pair CAS + SRFI-226
 lock-free one-shot continuations + Dekker cross-scheduler wake) handed off
 to Gerbil Scheme Actors across a Live Evolution epoch switch.
 
@@ -113,7 +113,7 @@ def actorEpochTurn (guard : EpochGuard) (p : Parked) (self : Nat) (reply : Epoch
   else
     (p.cell, none)
 
-/-- Zero lost wakeups across SMP schedulers even while a live epoch transition
+/-- Zero lost wakeups across fan-out schedulers even while a live epoch transition
     is in flight (inherited directly from Dekker seqCst proof). -/
 theorem epoch_wake_never_lost (order : ScOrder) (carrier : Option Nat) (p : Parked) :
     (notice order carrier p).map noticeTarget = some p.home :=

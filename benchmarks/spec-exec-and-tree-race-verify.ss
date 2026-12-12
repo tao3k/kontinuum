@@ -93,7 +93,7 @@
                (car wake-pair) (cdr wake-pair) #f
                (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
-    (start-smp-post-worker! st)
+    (start-fanout-post-worker! st)
     st))
 
 (def (run-worker-proc node-id ks-dir ucan-db mdir)

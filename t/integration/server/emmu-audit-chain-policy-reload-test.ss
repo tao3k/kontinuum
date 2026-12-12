@@ -5,7 +5,7 @@
 ;;; Gate-2 Live Loopback TCP/HTTP1.1 + Real POSIX SIGHUP Zero-Downtime Policy
 ;;; Hot-Reload (429 -> 200) + FIPS 180-4 SHA-256 Hash-Chained Audit Trail +
 ;;; Atomic `.1` Rotation Continuity + Red-Team 1-Bit Tamper Detection (422) +
-;;; 8-Thread True-SMP Concurrent Chain Integrity Integration Test for ADR-0136:
+;;; 8-Thread Actor-Fanout Concurrent Chain Integrity Integration Test for ADR-0136:
 ;;;   `Runtime.emmu +audit-chain-policy-reload`.
 
 (import :std/test
@@ -288,8 +288,8 @@
             (restore-emmu-sighup-handler!)
             (%clean-dir! dir)))))
 
-    (test-case "True-SMP 8-thread concurrent audit append preserves unbroken 32-entry SHA-256 chain"
-      (let* ((dir  (string-append "/tmp/kont-adr0136-smp-" (number->string (##os-getpid))))
+    (test-case "Actor-Fanout 8-thread concurrent audit append preserves unbroken 32-entry SHA-256 chain"
+      (let* ((dir  (string-append "/tmp/kont-adr0136-fanout-" (number->string (##os-getpid))))
              (ctrl (begin (%clean-dir! dir)
                           (make-audit-chain-policy-controller dir max-audit-bytes: (* 1024 1024)))))
         (unwind-protect
@@ -304,7 +304,7 @@
                                       (when (< k 4)
                                         (append-emmu-audit-entry!
                                           ctrl (+ 5000 tid) 'quota-admit 200
-                                          (string-append "smp-t" (number->string tid) "-k" (number->string k)))
+                                          (string-append "fanout-t" (number->string tid) "-k" (number->string k)))
                                         (lp (+ k 1))))))
                                 acc))))))
             (for-each thread-join! threads)

@@ -18,7 +18,7 @@
 ;;;     guaranteeing `total-requests == served-qwen + served-gemma`, monotonic peaks,
 ;;;     anti-monotonic headroom, and zero reloads.
 ;;;   - Reverse-order partial-init unwind helper (`mesh-gateway-unwind-resources!`).
-;;; Pure-Scheme, ZERO raw mutex locking, ZERO custom SMP wrappers, ZERO C/FFI, strictly typed.
+;;; Pure-Scheme, ZERO raw mutex locking, ZERO custom fan-out wrappers, ZERO C/FFI, strictly typed.
 
 (export +mesh-gateway-phase-idle+
         +mesh-gateway-phase-starting+
@@ -609,7 +609,7 @@
   role:      'dual-model-42g-endogenous-8d-openai-sse-gateway)
 
 ;; Eagerly materialize prototype POO slots at module load time so concurrent
-;; SMP Actors never race on lazy slot computation.
+;; fan-out Actors never race on lazy slot computation.
 (let ((_e (.@ UnifiedMeshServingGateway. engine-id))
       (_r (.@ UnifiedMeshServingGateway. role)))
   (void))

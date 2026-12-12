@@ -100,7 +100,7 @@
           tao3k/kontinuum/dev/proofs/quint/async-metal-pipeline/interface
           tao3k/kontinuum/dev/proofs/quint/engine-plugin-dispatch/interface
           tao3k/kontinuum/dev/proofs/quint/c4-graph-kv-cache/interface
-          tao3k/kontinuum/dev/proofs/quint/smp-speculative-cow-pipeline/interface
+          tao3k/kontinuum/dev/proofs/quint/fanout-speculative-cow-pipeline/interface
           tao3k/kontinuum/dev/proofs/quint/cow-speculative-tree-verifier/interface
           tao3k/kontinuum/dev/proofs/quint/lineage-batched-attention/interface
           tao3k/kontinuum/dev/proofs/quint/concurrent-spec-batch/interface
@@ -129,14 +129,14 @@
           tao3k/kontinuum/dev/proofs/quint/parallel-attention-and-fusion/interface
           tao3k/kontinuum/dev/proofs/quint/scheme-dag-lowering/interface
           tao3k/kontinuum/dev/proofs/quint/closed-loop-dag-and-splitk/interface
-          tao3k/kontinuum/dev/proofs/quint/smp-batch-sampler-and-cuda-ptq1/interface
-          tao3k/kontinuum/dev/proofs/quint/smp-spec-coexec-and-cuda-looped-selective/interface
-          tao3k/kontinuum/dev/proofs/quint/smp-tokenizer-and-cuda-q2t-gdn/interface
+          tao3k/kontinuum/dev/proofs/quint/fanout-batch-sampler-and-cuda-ptq1/interface
+          tao3k/kontinuum/dev/proofs/quint/fanout-spec-coexec-and-cuda-looped-selective/interface
+          tao3k/kontinuum/dev/proofs/quint/fanout-tokenizer-and-cuda-q2t-gdn/interface
           tao3k/kontinuum/dev/proofs/quint/mmap-decoupled-ssm-pool/interface
           tao3k/kontinuum/dev/proofs/quint/looped-self-spec-dynamic-depth/interface
-          tao3k/kontinuum/dev/proofs/quint/container-safety-cuda-lineage-and-smp-c4/interface
+          tao3k/kontinuum/dev/proofs/quint/container-safety-cuda-lineage-and-fanout-c4/interface
           tao3k/kontinuum/dev/proofs/quint/q2t-mmap-and-prelude-skip/interface
-          tao3k/kontinuum/dev/proofs/quint/frontier-loaders-tier3-smp-and-cuda-split-mla-q8/interface
+          tao3k/kontinuum/dev/proofs/quint/frontier-loaders-tier3-fanout-and-cuda-split-mla-q8/interface
           tao3k/kontinuum/dev/proofs/quint/dfa-lockfree-cas-lineage-mla-and-format-bounds/interface
           tao3k/kontinuum/dev/proofs/quint/ptq1-q2t-b1-tglut-custody/interface
           tao3k/kontinuum/dev/proofs/quint/composable-continuation-program-and-plan-ir/interface

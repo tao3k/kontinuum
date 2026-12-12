@@ -17,7 +17,7 @@ package CausalIrServingBridgeSyncLifecycle {
          * Hybrid Renderer) MUST converge directly onto native Gerbil
          * `:std/sync/mutex-guard` (`with-owned-mutex-wait`) with zero raw
          * `mutex-lock!` / `mutex-unlock!` calls, guaranteeing unwind-safe
-         * lock release on any fault under True-SMP `GAMBOPT=p4`. */
+         * lock release on any fault under Actor-Fanout `GAMBOPT=p4`. */
   }
 
   requirement def <'REQ-CIRB-2'> ExactOnceThreeStateLifecycleAndSlotRelease {

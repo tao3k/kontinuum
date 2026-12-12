@@ -58,7 +58,7 @@
 (def (%read-f32-le (u8 : :u8vector) (off : :fixnum)) (u8-ref-f32-le u8 off))
 (def (%write-f32-le! (u8 : :u8vector) (off : :fixnum) (val : :flonum)) (u8-put-f32-le! u8 off val))
 
-;; Capability manifest: pure-Gambit native True-SMP engine (zero C SIMD sidecar)
+;; Capability manifest: pure-Gambit native Actor-Fanout engine (zero C SIMD sidecar)
 (def (substrate-framework-caps-u64! (out-u64 : :u64vector))
   (let ((n (u64vector-length out-u64)))
     (when (fx>= n 1) (u64vector-set! out-u64 0 1))       ;; pure-scheme-emmu active

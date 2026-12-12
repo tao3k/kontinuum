@@ -47,7 +47,7 @@ specification delivers:
 |--------+------+-------------|
 | [[file:../../csrc/include/kont_emmu_packstore.h][csrc/include/kont_emmu_packstore.h]] | Single-source C11 Pack-Store ABI, directory layout & CBMC predicates | =< 250L= |
 | [[file:../../csrc/core/emmu_packstore.c][csrc/core/emmu_packstore.c]] | Single-=mmap= Pack-Store, ARMv8 CRC32C dedup & crash-atomic compaction | =< 780L= |
-| [[file:../../server/actor-protocol/epistemic-mmu-coordinator.ss][server/actor-protocol/epistemic-mmu-coordinator.ss]] | True-SMP Pack-Store wrappers & unified fail-closed session coordinator | =< 260L= |
+| [[file:../../server/actor-protocol/epistemic-mmu-coordinator.ss][server/actor-protocol/epistemic-mmu-coordinator.ss]] | Actor-Fanout Pack-Store wrappers & unified fail-closed session coordinator | =< 260L= |
 
 ** 2. Formal Requirements & Executable SysML v2 Contracts
 
@@ -126,4 +126,4 @@ without mutating Plane-A or Pack-Store state.
 - *Real-Weight Apple M2 Pro Qualification (=Qwen3.5-4B=, =backbone-q4_0.gguf=, 32L = 24 GDN + 8 GQA)*:
   - *GDN 768 Real Trained Heads*: =405= slow FP16, =42= mid Q8_0, =321= fast-elided (=41.8%= naturally elidable). Pack-Store 32-branch footprint =55.42 MiB= vs =427.49 MiB= cartridges (=7.71x= dedup) and =1,536.00 MiB= FP32 (=27.72x=). Hardware ARMv8 CRC32C sped =pack_put= by =11.28x= (=106.58 ms -> 9.45 ms=) and exact-range =msync= sped atomic compaction by =6.55x= (=913.64 ms -> 139.42 ms=). Hot restore =2.86 ms= (=0= syscalls) vs =3.96 ms= cartridge (=1.39x=). Max abs error: slow FP16 =6.1e-5=, mid Q8_0 =9.95e-4=.
   - *Attention =blk.3= Real Trained Weights (=d=256=, 16K context / 512 blocks)*: =kont_emmu_super32_prune_neon= runs in =26.44 us= vs =118.19 us= scalar (=4.47x=, bit-exact), pruning =7,867/8,192= (=96.03%=) cold blocks with =0= false negatives across 262,144 real projected keys and exact softmax =avg_KL = 2.08e-5= (=max_KL = 9.88e-5 < 1e-4=).
-  - *True-SMP Integration*: [[file:../../t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test][epistemic-mmu-test.ss]] PASS across =-:p1=, =-:p4=, and =-:p8=.
+  - *Actor-Fanout Integration*: [[file:../../t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test][epistemic-mmu-test.ss]] PASS across =-:p1=, =-:p4=, and =-:p8=.

@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; True-SMP `Delta-KV` P/D Handoff, 4D `Stock` Credit Backpressure,
+;;; Actor-Fanout `Delta-KV` P/D Handoff, 4D `Stock` Credit Backpressure,
 ;;; `COLD-HIBERNATED` Tier Offload & `TimeoutHomeTakeover` Benchmark
 ;;; (`benchmarks/pd-credit-takeover-bench.ss`, ADR-0073 §3.9 Laws 2 & 6 / `REQ-ANIP-2/6/7`).
 
@@ -50,7 +50,7 @@
                  " | stream=" (number->string sent-kb) "/" (number->string tot-kb) "KB"
                  " | bw_saved=" (%fmt1 saved-pct) "%\n")))))
 
-(def (%bench-credit-smp (workers : :fixnum) (iters-per-w : :fixnum))
+(def (%bench-credit-fanout (workers : :fixnum) (iters-per-w : :fixnum))
   (let* ((lg (new-credit-ledger 32))
          (cap (make-stock-4d 32768 131072 128 8192))
          (need (make-stock-4d 128 512 1 16)))
@@ -168,7 +168,7 @@
   (%bench-delta-kv 64 48 2000)
   (%bench-delta-kv 64 60 2000)
   (%bench-delta-kv 64 64 2000)
-  (%bench-credit-smp 8 2000)
+  (%bench-credit-fanout 8 2000)
   (%bench-hibernation 128)
   (%bench-takeover 64)
   (display "PD_CREDIT_TAKEOVER_BENCH_OK\n")

@@ -15,7 +15,7 @@
 //        exact avoided latent KV slab reads `(cnt - 1) * sh`).
 //     3. Frontier Safetensors MLA (`kv_a`/`kv_b`) + Hybrid-SSM (`in_proj_qkv`) +
 //        2D FP8 Checked Span Safety (`kont_container_bounds.h`) and Persistent-Pool
-//        True-SMP Shared-DFA Multi-State Pre-Compilation (`server/dfa-tools.ss`).
+//        Actor-Fanout Shared-DFA Multi-State Pre-Compilation (`server/dfa-tools.ss`).
 
 module dfa_lockfree_cas_lineage_mla_and_format_bounds {
   // Byte-DFA lock-free CAS & security state
@@ -42,15 +42,15 @@ module dfa_lockfree_cas_lineage_mla_and_format_bounds {
   var mlaCtaSharedBlks: int
   var mlaSavedSlabs: int
 
-  // Frontier Safetensors checked span bounds & True-SMP DFA wave state
+  // Frontier Safetensors checked span bounds & Actor-Fanout DFA wave state
   var stMlaSsmSpanSafe: bool
-  // smpPhase: 0 = IDLE, 1 = DISPATCHED, 2 = JOINED
-  var smpPhase: int
-  var smpEpoch: int
-  var smpWorkers: int
-  var smpDispatched: int
-  var smpCompleted: int
-  var smpDfaBitExact: bool
+  // fanoutPhase: 0 = IDLE, 1 = DISPATCHED, 2 = JOINED
+  var fanoutPhase: int
+  var fanoutEpoch: int
+  var hostWorkers: int
+  var fanoutDispatched: int
+  var fanoutCompleted: int
+  var fanoutDfaBitExact: bool
 
   action init = all {
     dfaStatesBounded' = true,
@@ -74,12 +74,12 @@ module dfa_lockfree_cas_lineage_mla_and_format_bounds {
     mlaCtaSharedBlks' = 5,
     mlaSavedSlabs' = 15,
     stMlaSsmSpanSafe' = true,
-    smpPhase' = 0,
-    smpEpoch' = 1,
-    smpWorkers' = 4,
-    smpDispatched' = 0,
-    smpCompleted' = 0,
-    smpDfaBitExact' = true,
+    fanoutPhase' = 0,
+    fanoutEpoch' = 1,
+    hostWorkers' = 4,
+    fanoutDispatched' = 0,
+    fanoutCompleted' = 0,
+    fanoutDfaBitExact' = true,
   }
 
   // Concurrent CAS race on a cold DFA state by `racers` OS threads (1 winner, racers-1 freed).
@@ -107,12 +107,12 @@ module dfa_lockfree_cas_lineage_mla_and_format_bounds {
     mlaCtaSharedBlks' = mlaCtaSharedBlks,
     mlaSavedSlabs' = mlaSavedSlabs,
     stMlaSsmSpanSafe' = stMlaSsmSpanSafe,
-    smpPhase' = smpPhase,
-    smpEpoch' = smpEpoch,
-    smpWorkers' = smpWorkers,
-    smpDispatched' = smpDispatched,
-    smpCompleted' = smpCompleted,
-    smpDfaBitExact' = smpDfaBitExact,
+    fanoutPhase' = fanoutPhase,
+    fanoutEpoch' = fanoutEpoch,
+    hostWorkers' = hostWorkers,
+    fanoutDispatched' = fanoutDispatched,
+    fanoutCompleted' = fanoutCompleted,
+    fanoutDfaBitExact' = fanoutDfaBitExact,
   }
 
   // Destroy cached DFA and reclaim all installed winner bitsets -> 0 live bitsets.
@@ -139,12 +139,12 @@ module dfa_lockfree_cas_lineage_mla_and_format_bounds {
     mlaCtaSharedBlks' = mlaCtaSharedBlks,
     mlaSavedSlabs' = mlaSavedSlabs,
     stMlaSsmSpanSafe' = stMlaSsmSpanSafe,
-    smpPhase' = smpPhase,
-    smpEpoch' = smpEpoch,
-    smpWorkers' = smpWorkers,
-    smpDispatched' = smpDispatched,
-    smpCompleted' = smpCompleted,
-    smpDfaBitExact' = smpDfaBitExact,
+    fanoutPhase' = fanoutPhase,
+    fanoutEpoch' = fanoutEpoch,
+    hostWorkers' = hostWorkers,
+    fanoutDispatched' = fanoutDispatched,
+    fanoutCompleted' = fanoutCompleted,
+    fanoutDfaBitExact' = fanoutDfaBitExact,
   }
 
   // Toggle DAG Bit 27 (`KONT_DAG_CUDA_LINEAGE_MLA`) cleanly.
@@ -172,12 +172,12 @@ module dfa_lockfree_cas_lineage_mla_and_format_bounds {
       mlaCtaCnt' = mlaCtaCnt,
       mlaCtaSharedBlks' = mlaCtaSharedBlks,
       stMlaSsmSpanSafe' = stMlaSsmSpanSafe,
-      smpPhase' = smpPhase,
-      smpEpoch' = smpEpoch,
-      smpWorkers' = smpWorkers,
-      smpDispatched' = smpDispatched,
-      smpCompleted' = smpCompleted,
-      smpDfaBitExact' = smpDfaBitExact,
+      fanoutPhase' = fanoutPhase,
+      fanoutEpoch' = fanoutEpoch,
+      hostWorkers' = hostWorkers,
+      fanoutDispatched' = fanoutDispatched,
+      fanoutCompleted' = fanoutCompleted,
+      fanoutDfaBitExact' = fanoutDfaBitExact,
     }
   }
 
@@ -213,26 +213,26 @@ module dfa_lockfree_cas_lineage_mla_and_format_bounds {
       audit0Ulp' = audit0Ulp,
       bit27LineageMla' = bit27LineageMla,
       stMlaSsmSpanSafe' = stMlaSsmSpanSafe,
-      smpPhase' = smpPhase,
-      smpEpoch' = smpEpoch,
-      smpWorkers' = smpWorkers,
-      smpDispatched' = smpDispatched,
-      smpCompleted' = smpCompleted,
-      smpDfaBitExact' = smpDfaBitExact,
+      fanoutPhase' = fanoutPhase,
+      fanoutEpoch' = fanoutEpoch,
+      hostWorkers' = hostWorkers,
+      fanoutDispatched' = fanoutDispatched,
+      fanoutCompleted' = fanoutCompleted,
+      fanoutDfaBitExact' = fanoutDfaBitExact,
     }
   }
 
-  // Persistent-pool True-SMP shared-DFA pre-compilation wave dispatch.
-  action dispatchSmpDfaWave(nWorkers: int): bool = all {
-    smpPhase == 0,
+  // Persistent-pool Actor-Fanout shared-DFA pre-compilation wave dispatch.
+  action dispatchFanoutDfaWave(nWorkers: int): bool = all {
+    fanoutPhase == 0,
     nWorkers >= 1,
     nWorkers <= 4,
-    smpPhase' = 1,
-    smpEpoch' = smpEpoch + 1,
-    smpWorkers' = nWorkers,
-    smpDispatched' = nWorkers,
-    smpCompleted' = 0,
-    smpDfaBitExact' = true,
+    fanoutPhase' = 1,
+    fanoutEpoch' = fanoutEpoch + 1,
+    hostWorkers' = nWorkers,
+    fanoutDispatched' = nWorkers,
+    fanoutCompleted' = 0,
+    fanoutDfaBitExact' = true,
     dfaStatesBounded' = dfaStatesBounded,
     dfaSpecialsPinned' = dfaSpecialsPinned,
     dfaSpecialsOomSafe' = dfaSpecialsOomSafe,
@@ -256,15 +256,15 @@ module dfa_lockfree_cas_lineage_mla_and_format_bounds {
     stMlaSsmSpanSafe' = stMlaSsmSpanSafe,
   }
 
-  // Complete & join the persistent-pool True-SMP shared-DFA wave.
-  action joinSmpDfaWave = all {
-    smpPhase == 1,
-    smpPhase' = 2,
-    smpCompleted' = smpDispatched,
-    smpDfaBitExact' = true,
-    smpEpoch' = smpEpoch,
-    smpWorkers' = smpWorkers,
-    smpDispatched' = smpDispatched,
+  // Complete & join the persistent-pool Actor-Fanout shared-DFA wave.
+  action joinFanoutDfaWave = all {
+    fanoutPhase == 1,
+    fanoutPhase' = 2,
+    fanoutCompleted' = fanoutDispatched,
+    fanoutDfaBitExact' = true,
+    fanoutEpoch' = fanoutEpoch,
+    hostWorkers' = hostWorkers,
+    fanoutDispatched' = fanoutDispatched,
     dfaStatesBounded' = dfaStatesBounded,
     dfaSpecialsPinned' = dfaSpecialsPinned,
     dfaSpecialsOomSafe' = dfaSpecialsOomSafe,
@@ -288,15 +288,15 @@ module dfa_lockfree_cas_lineage_mla_and_format_bounds {
     stMlaSsmSpanSafe' = stMlaSsmSpanSafe,
   }
 
-  // Reset SMP wave to idle for next compilation wave.
-  action resetSmpDfaWave = all {
-    smpPhase == 2,
-    smpPhase' = 0,
-    smpDispatched' = 0,
-    smpCompleted' = 0,
-    smpEpoch' = smpEpoch,
-    smpWorkers' = smpWorkers,
-    smpDfaBitExact' = smpDfaBitExact,
+  // Reset fan-out wave to idle for next compilation wave.
+  action resetFanoutDfaWave = all {
+    fanoutPhase == 2,
+    fanoutPhase' = 0,
+    fanoutDispatched' = 0,
+    fanoutCompleted' = 0,
+    fanoutEpoch' = fanoutEpoch,
+    hostWorkers' = hostWorkers,
+    fanoutDfaBitExact' = fanoutDfaBitExact,
     dfaStatesBounded' = dfaStatesBounded,
     dfaSpecialsPinned' = dfaSpecialsPinned,
     dfaSpecialsOomSafe' = dfaSpecialsOomSafe,
@@ -330,10 +330,10 @@ module dfa_lockfree_cas_lineage_mla_and_format_bounds {
     dispatchCudaLineageMla(6, 0, false, 5),
     dispatchCudaLineageMla(10, 0, true, 6),
     dispatchCudaLineageMla(8, 2, false, 5),
-    dispatchSmpDfaWave(1),
-    dispatchSmpDfaWave(4),
-    joinSmpDfaWave,
-    resetSmpDfaWave,
+    dispatchFanoutDfaWave(1),
+    dispatchFanoutDfaWave(4),
+    joinFanoutDfaWave,
+    resetFanoutDfaWave,
   }
 
   // Invariant 1: Byte-DFA security bounds, special-token bijection & zero-leak CAS conservation.
@@ -359,22 +359,22 @@ module dfa_lockfree_cas_lineage_mla_and_format_bounds {
   // Invariant 3: Frontier Safetensors MLA/SSM/FP8 checked spans.
   val invFrontierFormatBounds: bool = stMlaSsmSpanSafe
 
-  // Invariant 4: Persistent-pool True-SMP shared-DFA barrier & bit-exact parity.
-  val invSmpDfaBarrier: bool = and {
-    smpPhase >= 0,
-    smpPhase <= 2,
-    (smpPhase == 2) implies (smpCompleted == smpDispatched),
-    smpDfaBitExact,
+  // Invariant 4: Persistent-pool Actor-Fanout shared-DFA barrier & bit-exact parity.
+  val invFanoutDfaBarrier: bool = and {
+    fanoutPhase >= 0,
+    fanoutPhase <= 2,
+    (fanoutPhase == 2) implies (fanoutCompleted == fanoutDispatched),
+    fanoutDfaBitExact,
   }
 
-  // Invariant 5: Monotone SMP epoch.
-  val invEpochMonotone: bool = smpEpoch >= 1
+  // Invariant 5: Monotone fan-out epoch.
+  val invEpochMonotone: bool = fanoutEpoch >= 1
 
   val invAll: bool = and {
     invDfaLockFreeCasSecurity,
     invCudaLineageMlaSafety,
     invFrontierFormatBounds,
-    invSmpDfaBarrier,
+    invFanoutDfaBarrier,
     invEpochMonotone,
   }
 }

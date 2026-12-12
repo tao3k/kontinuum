@@ -9,7 +9,7 @@ Following Wave-20 (Ceiling XXXVIII), which established ARM64 textbook seqlock
 fencing and dual-generation A/B PackStore fallback for ~Std.Algorithms~ decision
 collapse, an audit of the core Post-Bandwidth Short-Circuit EMMU substrate
 (~runtime/emmu-kv/gambit-emmu-slab.ss~ and ~runtime/emmu-kv/short-circuit-mmu.ss~)
-uncovered five concrete True-SMP concurrency and lifecycle defects:
+uncovered five concrete Actor-Fanout concurrency and lifecycle defects:
 
 1. *M38a — ARM64 Weak-Memory Seqlock Fence Gap*:
    All four seqlock writers (~dir-put!~, ~dir-clear!~, ~%seqlock-write!~,
@@ -94,4 +94,4 @@ uncovered five concrete True-SMP concurrency and lifecycle defects:
 | Gate 1 (Lean 4) | ~dev/proofs/lean/EmmuSeqlockDirectoryAndAtomicHydrateSafety.lean~ | 13/13 theorems (M38a--M38e Red-Team counterexamples + Blue-Team soundness & inductive exact-once invariants), ~-DwarningAsError=true~, 0 sorry |
 | Gate 2 (Quint) | ~dev/proofs/quint/emmu_seqlock_directory_atomic_hydrate_spec.qnt~ | 5/5 adversarial runs + 100,000 Rust-backend steps (~invAll~, 0 violations) |
 | Gate 3 (SysML v2) | ~dev/sysml/compiler/structural-context/emmu-seqlock-directory-and-atomic-hydrate.sysml~ | ~REQ-ESDH-1..5~, ~sysml -strict -no-record-cache -validate~ (0 errors) |
-| Gate 4 (Scheme + SMP) | ~runtime/emmu-kv/{gambit-emmu-slab,short-circuit-mmu}.ss~ + ~t/yanxu/Runtime/runtime-wave-twentyone-emmu-seqlock-directory-pbt-test.ss~ | Native ~gxc -O~ (~.o1/.o2~), 0 warnings, ~< 800L~, Zero-~Any~, Zero-FFI, ~GAMBOPT=p4~ SMP stress, Actuator Boundary v8 PASS |
+| Gate 4 (Scheme + fan-out) | ~runtime/emmu-kv/{gambit-emmu-slab,short-circuit-mmu}.ss~ + ~t/yanxu/Runtime/runtime-wave-twentyone-emmu-seqlock-directory-pbt-test.ss~ | Native ~gxc -O~ (~.o1/.o2~), 0 warnings, ~< 800L~, Zero-~Any~, Zero-FFI, ~GAMBOPT=p4~ fan-out stress, Actuator Boundary v8 PASS |

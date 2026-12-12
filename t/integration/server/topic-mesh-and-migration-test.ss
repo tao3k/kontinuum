@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Standalone True-SMP Distributed Actor Mesh & Migration Suite
+;;; Standalone Actor-Fanout Distributed Actor Mesh & Migration Suite
 ;;; (`REQ-ANIP-2`, `REQ-ANIP-4` partitioned remote mesh, `REQ-ANIP-5` MoE expert
 ;;; affinity, and `PortableCheckpointDescriptor` demand + `capture-kt` catch-up):
 ;;;   1. 4-node live binary `:std/actor` cluster router: partitioned `route-fact-retract`

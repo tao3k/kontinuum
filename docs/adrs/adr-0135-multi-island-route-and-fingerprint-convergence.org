@@ -1,5 +1,5 @@
 #+TITLE: ADR-0135: Multi-Island Probe & Checkpoint Route Convergence, Audit F20 PackStore Tenant Seal & Zero-Bignum Fingerprint Propagation
-#+AUTHOR: Kontinuum True-SMP Systems Team
+#+AUTHOR: Kontinuum Actor-Fanout Systems Team
 #+DATE: 2026-12-07
 #+STATUS: Accepted
 #+SCHEMA: kontinuum.sdd.adr.v1

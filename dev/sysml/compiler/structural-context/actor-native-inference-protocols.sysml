@@ -9,7 +9,7 @@
 // Grounds directly in existing downstream refinement modules verified by
 // `just verify-gambit-actor-handoff` (`GambitActorHandoff`, `TwoQueueReceiptMerge`,
 // `PoolAdmissionWake`, `ShardTicketPublication`, `PhaseShardAdmission`,
-// `ActorPermitCalendar`, `ActorSmpZeroSleepWakeup`, `CowWatchAdmission`,
+// `ActorPermitCalendar`, `ActorFanoutZeroSleepWakeup`, `CowWatchAdmission`,
 // `CowWatchCancellation`, `CowWakeHelp`, `DistributedActorCluster`,
 // `TimeoutHomeTakeover`, `TimerParkTransfer`) and `InvertedWatchIndexSafety.lean`.
 //

@@ -25,7 +25,7 @@
 Following =ADR-0077= (=M12= + =M13=), profiling the *live production sampling
 pipeline* (=csrc/core/sampler.c=, =csrc/ffi-engine.ss=, =csrc/ffi-verify.ss=,
 =server/scheduler-core.ss=, =server/sampler-config.ss=, and
-=server/smp-spec-verify-lanes.ss=) on OpenAI-compatible workloads with penalties
+=server/fanout-spec-verify-lanes.ss=) on OpenAI-compatible workloads with penalties
 (=repetition_penalty=, =presence_penalty=, =frequency_penalty=), sparse
 =logit_bias=, and =top_k > 0= exposed *three compounding 10x--155x bottlenecks*
 on Apple Silicon M2 Pro across *=Qwen4-35B-A3B=* (`V=151,665`) and
@@ -33,8 +33,8 @@ on Apple Silicon M2 Pro across *=Qwen4-35B-A3B=* (`V=151,665`) and
 
 1. *Unconditional Pass-2 Full-Vocab =exp()= Waste (=M14b=)*:
    Non-logprobs requests passed =top_n = 0= from =server/scheduler-core.ss:713=,
-   =server/sampler-config.ss:279=, and =server/smp-spec-verify-lanes.ss:256=,
-   and immediately discarded =smp-clps= when =(not p.logprobs?)=. Yet all four
+   =server/sampler-config.ss:279=, and =server/fanout-spec-verify-lanes.ss:256=,
+   and immediately discarded =fanout-clps= when =(not p.logprobs?)=. Yet all four
    FFI shims in =csrc/ffi-engine.ss= and =csrc/ffi-verify.ss= unconditionally
    passed =&clp= (=out_chosen_logprob != NULL=) into =kont_sample_logits_ex=,
    forcing a full `151,665--262,144`-element =exp()= Pass 2 on *every token of
@@ -88,14 +88,14 @@ strictly ascending by =token_id=, a single linear two-pointer merge
   - =tn == 0=: 100% legacy compatible (=out_chosen_logprob = &clp=).
   - =tn > 0=: chosen logprob + `min(tn, 20)` top logprobs.
 - Wired directly into live serving hot paths: =server/scheduler-core.ss:713=,
-  =server/sampler-config.ss:279=, and =server/smp-spec-verify-lanes.ss:256=.
+  =server/sampler-config.ss:279=, and =server/fanout-spec-verify-lanes.ss:256=.
 
 *** 2.3 =M14c=: Wait-Free =16 KiB= SPSC Penalized & Biased Batch Sampler (=REQ-SHHK-6=)
 
 - Added =KONT_SPSC_OP_SAMPLE_PENALIZED_BATCH = 7u= and
   =kont_spsc_dispatch_sample_penalized_f32= (=csrc/include/kont_spsc_worker_ring.h=,
-  =csrc/core/spsc_worker_ring.c=) wired to =smp-spsc-sample-penalized-f32!= in
-  =server/smp-prep.ss= (1 FFI call, 0 Gambit GC allocations, =M10= auto P-core sub-wake).
+  =csrc/core/spsc_worker_ring.c=) wired to =fanout-spsc-sample-penalized-f32!= in
+  =server/fanout-prep.ss= (1 FFI call, 0 Gambit GC allocations, =M10= auto P-core sub-wake).
 
 *** 2.4 =M14d=: Exact =0-ULP= Bounded =top_k= Min-Heap + Live NEON Threshold Raising (=REQ-SHHK-6=)
 
@@ -122,7 +122,7 @@ strictly ascending by =token_id=, a single linear two-pointer merge
 
 All *80/80* timed blocks recorded *=gc=0=* and *=20/20 exact=#t=* (`R=16, H=256, B=16`):
 
-| Workload (=R=16, H=256, B=16=) | Pre-M14d =smp_top-1= | =smp_top0= (med) | Live =smp_M14b_top-1= (med / peak) | =M14c_w1= (med) | =M14c_w8= (med / peak) | Peak BW / Speedup |
+| Workload (=R=16, H=256, B=16=) | Pre-M14d =fanout_top-1= | =fanout_top0= (med) | Live =fanout_M14b_top-1= (med / peak) | =M14c_w1= (med) | =M14c_w8= (med / peak) | Peak BW / Speedup |
 |--------------------------------+----------------------+------------------+------------------------------------+-----------------+------------------------+-------------------|
 | Qwen4 (`151,665`) Greedy       | —                    | `3,127.2 us`     | `209.3 / 186.9 us` (`10.1x--16.4x`)| `494.9 us`      | `197.1 / 194.8 us`     | *49.83 GB/s* (`18.2x` vs top0) |
 | Qwen4 (`151,665`) Stoch        | `40,975.5 us`        | `2,572.9 us`     | `396.0 / 383.6 us` (*103.5x* vs pre-heap) | `1,418.4 us` | `447.1 / 328.5 us` | *29.55 GB/s* (`133.4x` w1 vs pre-heap) |

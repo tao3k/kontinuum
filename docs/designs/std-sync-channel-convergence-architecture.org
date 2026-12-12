@@ -15,7 +15,7 @@
 
 After converging =engine/=, =profiles/=, and =runtime/= to strictly zero raw
 =mutex-lock!= / =mutex-unlock!= calls, nine files in =std/= still retained
-=43= raw mutex operations harboring real True-SMP concurrency hazards:
+=43= raw mutex operations harboring real Actor-Fanout concurrency hazards:
 
 1. =std/algorithms/latent-micro-propagator.ss= (=15= raw mutex calls + =2=
    manual condition variables):
@@ -48,8 +48,8 @@ After converging =engine/=, =profiles/=, and =runtime/= to strictly zero raw
 
 * Post-Bandwidth Native Scheme Convergence Design
 
-Every synchronized site across =std/= converges directly onto Gerbil-SMP's native
-=:std/sync/*= primitives with zero custom SMP wrapper layer:
+Every synchronized site across =std/= converges directly onto Gerbil-Actor's native
+=:std/sync/*= primitives with zero custom fan-out wrapper layer:
 
 | Module | Native Primitive Convergence | Hazard Eliminated |
 |---|---|---|

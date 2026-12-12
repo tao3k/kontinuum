@@ -6,7 +6,7 @@
 ;;; Feature:   ServerCorePlanesZeroMutexClosure
 ;;;
 ;;; Fast zero-GPU PBT, O(1) complexity, microbenchmark, POO projection, and
-;;; multi-Actor True-SMP verification suite for zero-mutex closure across
+;;; multi-Actor Actor-Fanout verification suite for zero-mutex closure across
 ;;; `server/emmu-kv-tiering-plane/`, `server/continuation-plane/`,
 ;;; `server/speculative-plane/`, per-request egress/invalidation lifecycle,
 ;;; and `server/delimited-control/`.

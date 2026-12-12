@@ -605,7 +605,7 @@
           (member dtype-name '("f16" "bf16" "f32")))
      "mps-external")
     ((string=? backend "metal") "metal-blind-tape-0ulp")
-    (else "scheme-smp-0ulp")))
+    (else "scheme-fanout-0ulp")))
 
 (def (linear-active-is-0ulp backend dtype-name req0)
   (if (and (string=? backend "metal")
@@ -626,4 +626,4 @@
   (cond
     ((string=? backend "metal")
      (if (and (fx= req0 0) (string=? state-name "gqa")) "metal-flash-gqa" "metal-blind-0ulp"))
-    (else "scheme-smp-0ulp")))
+    (else "scheme-fanout-0ulp")))

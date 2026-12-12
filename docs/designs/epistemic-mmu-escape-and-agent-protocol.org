@@ -120,4 +120,4 @@ window (=1 <= max-draft-w <= 63=), and automatic fail-closed demotion from
 - *Live Apple M2 Pro Closed-Loop Results*:
   - =Qwen4-35B-A3B= (=d=256=, 16K ctx / 512 blk, all 10/10 QSA layers real-weight verified =91.75%= pruned / =0= false neg): =1,297.3 effective task-tok/s= (=5.41x= vs =240.0= baseline, =ctrl=24.40 us=).
   - =Gemma-4-26B-A4B= (=d=512=, 16K ctx / 512 blk, all 5/5 Global =K=V= layers real-weight verified =92.97%= pruned / =0= false neg): =1,249.9 effective task-tok/s= (=6.94x= vs =180.0= baseline, =ctrl=87.53 us=).
-  - True-SMP integration: [[file:../../t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test][epistemic-mmu-test.ss]] PASS across =-:p1=, =-:p4=, and =-:p8=.
+  - Actor-Fanout integration: [[file:../../t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test][epistemic-mmu-test.ss]] PASS across =-:p1=, =-:p4=, and =-:p8=.

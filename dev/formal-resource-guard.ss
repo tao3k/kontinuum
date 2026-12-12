@@ -30,7 +30,7 @@
         formal-family-weight-mb
         run-process-guarded
         run-cmd-sequence-guarded
-        execute-frontier-guarded-smp!)
+        execute-frontier-guarded-fanout!)
 
 (def (now-ms) (inexact->exact (round (* (##current-time-point) 1000.0))))
 
@@ -164,10 +164,10 @@
            ((not (= rc exp-rc))    (list 'failed     rc (- (now-ms) t0) tail pk))
            (else (lp (cdr rest) tail rc pk))))))))
 
-;; FunFlow Memory-Budgeted & Family-Capped SMP Frontier Executor:
+;; FunFlow Memory-Budgeted & Family-Capped fan-out Frontier Executor:
 ;;   Enforces BOTH `active-mem-mb <= host-budget-mb` AND `active-cbmc <= cbmc-max-workers`
 ;;   in addition to `strategy-admit-frontier` + per-process kernel RSS watchdog!
-(def (execute-frontier-guarded-smp! ready-ids task-map fp-table strategy cas-dir
+(def (execute-frontier-guarded-fanout! ready-ids task-map fp-table strategy cas-dir
                                     workers max-rss-mb cbmc-max-workers
                                     host-budget-mb cas-node-path-fn atomic-write-fn)
   (let* ((mu (make-mutex 'formal-frontier))

@@ -11,7 +11,7 @@
 ;;;      and `KONTINUUM_ROLLING_COLD_LAYERS=2` (live SRFI-226 rolling cold-layer
 ;;;      continuation + Stage XI/XII POO online tuner):
 ;;;        - Verifies `/health`, `/metrics` (`layer_slice_continuation`,
-;;;          `online_profile_tuner`, `memory_governor`, `smp_executor`).
+;;;          `online_profile_tuner`, `memory_governor`, `actor_executor`).
 ;;;        - Verifies greedy non-streaming, bit-identical SSE streaming,
 ;;;          O(1) COW multi-choice `n=4` shared-prefix fan-out, Byte-DFA
 ;;;          `json_object`, live `slice_segments_executed > 0`, exact
@@ -166,7 +166,7 @@
           (let ((lsc (%hget m "layer_slice_continuation"))
                 (tun (%hget m "online_profile_tuner"))
                 (gov (%hget m "memory_governor"))
-                (exe (%hget m "smp_executor")))
+                (exe (%hget m "actor_executor")))
             (check (hash-table? lsc) => #t)
             (check (hash-table? tun) => #t)
             (check (hash-table? gov) => #t)

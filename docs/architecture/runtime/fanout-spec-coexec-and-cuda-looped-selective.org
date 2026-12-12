@@ -1,0 +1,170 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Scheme-Owned Actor-Fanout Coalesced Speculative Co-Execution, Fail-Closed CUDA Selective Logits & CUDA Looped Recurrent Depth / Signed FWHT
+#+OPTIONS: toc:2
+#+PROPERTY: ARTIFACT_CLASS architecture
+
+* Scheme-Owned Actor-Fanout Coalesced Speculative Co-Execution, Fail-Closed CUDA Selective Logits & CUDA Looped Recurrent Depth / Signed FWHT :architecture:sdd:
+:PROPERTIES:
+:ID: kont-arch-runtime-fanout-spec-coexec-and-cuda-looped-selective
+:ARTIFACT_KIND: architecture
+:PROPERTY_SCHEMA: kontinuum.sdd.architecture.v1
+:SDD_KIND: view
+:SDD_STATUS: accepted
+:SDD_VIEWPOINT: kernel
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:END:
+
+** Status
+Accepted, implemented, and verified under feature namespace
+=Kontinuum.Runtime.FanoutSpecCoexecAndCudaLoopedSelective= /
+=fanout_spec_coexec_and_cuda_looped_selective=.
+
+** Motivation & Architectural Gaps Closed
+1. *Serial Blocking C Control-Plane Bottleneck in Speculative Co-Execution (=csrc/core/spec_batch.c=)*:
+   Multi-request speculative co-execution waves in =server/spec-batch.ss=
+   previously crossed into C =kont_engine_spec_wave_exec_ex=, which executed
+   Pass 1 (152k/248k Byte-DFA masking & draft pruning), Pass 2 (synchronous
+   blocking GPU/CPU dispatch without yielding to Gambit fibers), and Pass 3
+   (per-request stochastic + penalty + =logprobs= speculative verification)
+   serially on one OS thread while the persistent zero-allocation Gambit-Multicore
+   worker pool (=server/fanout-pool.ss=) sat idle.
+2. *Latent C11 & CUDA Masked Argmax Defects (=arena.c= & =cuda_exec.cuh=)*:
+   - In =csrc/core/arena.c= (=kont_bitset_apply_and_argmax_f32=), initializing
+     =best_val = -FLT_MAX= without =best_tok < 0= or =isfinite(lv)= failed when
+     an allowed logit equaled =-FLT_MAX= or when stray =+inf=/=NaN= logits were
+     present.
+   - In =csrc/backends/cuda/cuda_exec.cuh= (=cuda_await_ticket=), initializing
+     =best = 0; best_v = -FLT_MAX;= silently returned banned token =0= on an
+     empty Byte-DFA bitset or all-=NaN= row instead of failing closed with =-1=.
+3. *Missing CUDA Selective Final-Token Logits Compaction (=compute_logits == 2=)*:
+   =csrc/backends/cuda/cuda_exec.cuh= ran =lm_head= over all =B= coalesced
+   prefill rows instead of compact-gathering only the =sel_k= rows marked by
+   =want_logits[b] != 0= and did not disable CUDA Graph capture for variable
+   =sel_k= compaction waves.
+4. *CUDA-vs-Metal Looped Recurrent Depth & Signed FWHT Parity Gap*:
+   Apple Metal and CPU SIMD already supported =Looped-Qwen3.8-27B= blockwise
+   Signed FWHT Hadamard rotation, =WorkspaceEntry=, =CrossPassMixer=, and
+   =LoopCD-Hidden= contrastive exit, whereas NVIDIA CUDA lacked the corresponding
+   0-ULP GPU kernels and declarative Compute DAG gating.
+
+** Architecture & Implementation
+
+*** 1. Scheme-Owned Persistent-Pool Actor-Fanout Coalesced Speculative Co-Execution
+- [[file:../../../server/fanout-spec-verify.ss][fanout-spec-verify.ss]]: elevates all
+  three passes of multi-request speculative verification directly into compiled
+  Gerbil Scheme over [[file:../../../server/fanout-pool.ss][fanout-pool.ss]]:
+  - *Pass 1 (Parallel Byte-DFA Masking & Draft Prefix Pruning)*: compiles
+    per-step Byte-DFA transition masks across persistent workers, pruning
+    illegal/EOS drafts before touching the GPU and marking zero-popcount
+    constraints fail-closed (=UNSAT -> -1=).
+  - *Pass 2 (COW Fork + Cooperative Async GPU/CPU Dispatch)*: reserves O(1)
+    COW scratch forks (=c-kont-seq-fork=), attaches optional Hybrid SSM
+    step-snapshot ring capture (=c-kont-batch-ensure-spec-ssm-ring=), and
+    submits asynchronously via =c-kont-engine-batch-submit-async= +
+    =await-engine-ticket-coop!= so concurrent HTTP/SSE fibers remain live during
+    device execution.
+  - *Pass 3 (Zero-Alloc Per-Lane Persistent-Pool Verification & COW Commit)*:
+    verifies each request's =0..eff_w= candidate rows in parallel across
+    pre-allocated per-lane scratch buffers with newest-first penalty history
+    =[y_{i-1}..y_0, hist]=, exact =(seed, base_step + i)= SplitMix64 streams,
+    O(1) COW =c-kont-seq-fork-prefix= / =c-kont-seq-adopt= commit, and
+    guaranteed zero-leak =dynamic-wind= teardown of scratch forks and temporary
+    bitsets on any error path.
+- [[file:../../../server/spec-batch.ss][spec-batch.ss]]: stages non-pre-staged
+  drafts into disjoint stride-16 slices of =*fanout-wave-drafts*= (eliminating any
+  aliasing with =*shared-draft-buf*=) and routes multi-request co-execution
+  waves (=n-staged >= 2 && n-coexec > 0=) through
+  =actor-exec-coalesced-spec-wave!=; [[file:../../../server/metrics-routes.ss][metrics-routes.ss]]
+  exposes =fanout_spec_verify_waves= telemetry on =/metrics=.
+- [[file:../../../csrc/core/arena.c][arena.c]],
+  [[file:../../../csrc/core/model.c][model.c]],
+  [[file:../../../csrc/include/kont_abi.h][kont_abi.h]],
+  [[file:../../../csrc/ffi-arena.ss][ffi-arena.ss]], and
+  [[file:../../../csrc/ffi-engine.ss][ffi-engine.ss]]: harden
+  =kont_bitset_apply_and_argmax_f32= with =isfinite(lv)= and =best_tok < 0=, and
+  expose thin stateless C11 accessors (=kont_seq_adopt=,
+  =kont_batch_ensure_spec_ssm_ring=, =kont_batch_set_spec_ssm_capture=,
+  =kont_hybrid_ssm_commit_spec_row=, =kont_engine_batch_row_argmax_masked=) so
+  Scheme owns wave orchestration with zero policy duplicated in C.
+
+*** 2. CUDA Selective Logits Compaction, Fail-Closed Masked Argmax & Looped Depth
+- [[file:../../../csrc/include/kont_dag_desc.h][kont_dag_desc.h]],
+  [[file:../../../compiler/graph-ir/dag-lowerer.ss][dag-lowerer.ss]], and
+  [[file:../../../server/dag-compiler.ss][dag-compiler.ss]]: add declarative
+  Compute DAG flags =KONT_DAG_CUDA_SELECTIVE_LOGITS (1u << 18)= and
+  =KONT_DAG_CUDA_LOOPED_DEPTH (1u << 19)= with inline query helpers
+  (=kont_dag_cuda_selective_logits=, =kont_dag_cuda_looped_depth=), preserving
+  =sizeof(kont_dag_desc_t) == 64= bytes and exposing
+  ="cuda_selective_logits"= / ="cuda_looped_depth"= on =/health= and =/metrics=.
+- [[file:../../../csrc/backends/cuda/cuda_looped_depth.cuh][cuda_looped_depth.cuh]],
+  [[file:../../../csrc/backends/cuda/cuda_exec.cuh][cuda_exec.cuh]], and
+  [[file:../../../csrc/backends/cuda/cuda_backend.cu][cuda_backend.cu]]:
+  - Implement compact selective final-token row gather
+    (=kont_cu_gather_rows_f32=) for =compute_logits == 2= gated by
+    =KONT_DAG_CUDA_SELECTIVE_LOGITS=, disabling CUDA Graph capture on variable
+    =sel_k= waves (=can_graph = (compute_logits != 2) && ...=).
+  - Replace buggy =best = 0; best_v = -FLT_MAX;= in =cuda_await_ticket= with
+    fail-closed NaN-safe =kont_cu_masked_argmax_f32_row= returning =-1= on empty
+    mask or all-=NaN= rows with canonical ascending =token_id= tie-break.
+  - Add 0-ULP CUDA Looped Recurrent Depth kernels (=kont_cu_fwht_signed_f32=,
+    =kont_cu_looped_workspace_entry_f32=, =kont_cu_looped_cross_pass_mix_f32=,
+    =kont_cu_looped_cd_hidden_f32=; =kernels=82= certified registry entries).
+- [[file:../../../csrc/tools/verify_cuda_vmm_looped.hpp][verify_cuda_vmm_looped.hpp]]
+  & [[file:../../../csrc/tools/verify_cuda_vmm_ci.cc][verify_cuda_vmm_ci.cc]]:
+  CUDA VMM CI suite (=cuda_looped_selective=ok=, 20 suites / 82 kernels)
+  verifies selective-logits compaction (saving =5/8= =lm_head= rows with literal
+  =memcmp == 0= vs dense), fail-closed empty-mask & all-=NaN= =-1= argmax,
+  Signed FWHT =inv(fwd(x)) == x= and CUDA-vs-C11 =memcmp == 0= across
+  =block in {16, 64, 256}=, =WorkspaceEntry= / =CrossPassMixer= /
+  =LoopCD-Hidden= (=B=1 == B=13 memcmp == 0=), and live DAG bit 18/19 toggles.
+
+*** 3. Pure-Scheme Reference Oracles & Bidirectional PBT Expansion
+- [[file:../../../models/oracles/spec-and-looped-oracles.ss][spec-and-looped-oracles.ss]]:
+  adds zero-=:clan/poo= pure-Scheme executable reference oracles for
+  =oracle-masked-argmax-f32=, =oracle-fwht-signed=, =oracle-looped-cd-hidden=,
+  =oracle-selective-logits-compact=, and =oracle-spec-coexec-req=.
+- [[file:../../../t/yanxu/Compiler/graph-ir/spec-coexec-and-looped-oracle-test.ss][spec-coexec-and-looped-oracle-test.ss]]
+  adds *200 official =:clan/poo/testing/property= PBT cases* (bringing total
+  official PBT to *1,880*) cross-validating Scheme oracles directly against C11
+  =kont_bitset_apply_and_argmax_f32=, =kont_fwht_f32=,
+  =kont_looped_cd_hidden_eval_f32=, and =kont_dag_desc_compute_digest=.
+
+** Measured Apple M2 Pro Results (=gerbil-smp-kontinuum= =v0.19-dev-229=)
+3-trial interleaved ABBA measurements compiled with =gxc -O= over
+=.gerbil/smp-lib= native =.o1= modules on Apple M2 Pro (=W = 3= accepted draft
+tokens/req, full =W + 1 = 4= row verification chain with live newest-first
+=[y_{i-1}..y_0, hist]= penalty history, temperature=0.75, top_p=0.90, min_p=0.05,
+top_k=32, stray =NaN= injection, top-4 logprobs):
+
+| Workload | =-:p1= (=W=1=) Median (Best) | =-:p4= (=W=4= Pool) Median (Best) | Speedup Median (Best) | Exact Parity Checksum (=6/6=) |
+|----------+------------------------------+-----------------------------------+-----------------------+-------------------------------|
+| =Qwen2.5-3B-Spec= =V=151,665=, =R=4, W=3= (=16= acc tok) | *164.91 ms/wave* (=82.47 ms= best) | *34.46 ms/wave* (*11.23 ms* best) | *4.79x* (*7.34x* best) | =490321538= bit-exact |
+| =Qwen2.5-3B-Spec= =V=151,665=, =R=8, W=3= (=32= acc tok) | *373.17 ms/wave* (=166.57 ms= best) | *75.59 ms/wave* (*30.80 ms* best) | *4.94x* (*5.41x* best) | =669353194= bit-exact |
+| =Qwen3.5-27B-Spec= =V=248,320=, =R=8, W=3= (=32= acc tok) | *559.45 ms/wave* (=325.97 ms= best) | *131.96 ms/wave* (*67.61 ms* best) | *4.24x* (*4.82x* best) | =669353194= bit-exact |
+
+** Four-Pillar Formal Assurance
+- *CBMC C11 Harnesses (21 harnesses / 74 negative mutants total across repository)*:
+  - [[file:../../../dev/proofs/cbmc/spec-batch-c11/harness.c][spec-batch-c11]] (4 mutants): proves row-packing capacity reservation, draft prefix acceptance & =keep_blks= conservation, newest-first penalty history ordering, and fail-closed =-1= UNSAT mask rejection.
+  - [[file:../../../dev/proofs/cbmc/cuda-selective-logits-c11/harness.c][cuda-selective-logits-c11]] (4 mutants): proves selective-logits compaction bijection & =lm_head= row reduction, CUDA Graph exclusion on =compute_logits == 2=, fail-closed NaN-safe masked argmax =-1= & ascending tie-break, and FWHT power-of-2 block alignment.
+  - [[file:../../../dev/proofs/cbmc/scheme-dag-desc-c11/harness.c][scheme-dag-desc-c11]] (4 mutants): extended with symbolic =kont_dag_cuda_selective_logits= and =kont_dag_cuda_looped_depth= verification.
+- *Standalone Zero-Import Lean 4*
+  ([[file:../../../dev/proofs/lean/FanoutSpecCoexecAndCudaLoopedSelective.lean][FanoutSpecCoexecAndCudaLoopedSelective.lean]],
+  =Kontinuum.Runtime.FanoutSpecCoexecAndCudaLoopedSelective=, 6 unbounded theorems,
+  =-DwarningAsError=true=, 0 =sorry=): proves wave packing row reservation &
+  disjoint request row slices, speculative acceptance & =keep_blks= ceiling
+  monotonicity, selective-logits compaction strictly-increasing bijection,
+  fail-closed masked argmax =-1= uniqueness, Signed FWHT scaled exact involution
+  (=H_2(H_2(x, y)) = (2x, 2y)=), and =LoopCD-Hidden= affine identity at
+  =omega = 0= & equal-branch fixpoint.
+- *Quint + 6 Adversarial Mutants*
+  ([[file:../../../dev/proofs/quint/fanout-spec-coexec-and-cuda-looped-selective/fanout_spec_coexec_and_cuda_looped_selective.qnt][fanout_spec_coexec_and_cuda_looped_selective.qnt]],
+  2,000 sim traces + 7/7 adversarial passing) + sealed POO descriptor & Yuanxu
+  test.
+- *PBT & Actor-Fanout Server Unit Suites*: +200 official PBT cases (*1,880* total)
+  and dedicated Actor-Fanout unit suite
+  [[file:../../../t/integration/server/spec-coexec-fanout-test.ss][spec-coexec-fanout-test.ss]]
+  (*14/14* passing) verifying real COW fork/adopt commit, =w=3 == w=0=,
+  =W=1 == W=4=, empty-mask UNSAT =-1=, and zero slab leaks.

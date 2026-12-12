@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; True-SMP Server Unit Suite: Continuation VM Cooperative Interleaving,
+;;; Actor-Fanout Server Unit Suite: Continuation VM Cooperative Interleaving,
 ;;; 0-ULP Lineage Speculation & SRFI-226 Uncertainty Fork
 ;;;   1. Cooperative wave-granular scheduler interleaving (FIFO quantum queue +
 ;;;      live `scheduler-loop!` interleaving with concurrent `gen-req` & clean drain).

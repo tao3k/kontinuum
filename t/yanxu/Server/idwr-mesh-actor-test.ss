@@ -4,7 +4,7 @@
 ;;;
 ;;; Phase 18 Live Apple M2 Pro Verification Suite (`t/yanxu/Server/idwr-mesh-actor-test.ss`):
 ;;;   1. `REQ-IDWR-15` C11 contract predicates (`idwr-actor-coalesce-admitted?`).
-;;;   2. Live True-SMP (`-:p4`) 4-Thread Concurrent Actor Mailbox Coalescing onto
+;;;   2. Live Actor-Fanout (`-:p4`) 4-Thread Concurrent Actor Mailbox Coalescing onto
 ;;;      `EMMU Multi-Fork` (`2.39x` GPU throughput, 0-ULP, 24-byte `fast-rpc` frames)
 ;;;      + Fail-Closed Cross-Tenant Rejection (`dom = 999` vs `dom = 42`).
 ;;;   3. Live REAL `/usr/bin/clang -fsyntax-only -Wall -Werror -std=c11` Execution Oracle
@@ -119,7 +119,7 @@
                             (else
                              "#include <stdint.h>\nuint32_t fix(uint32_t cap, uint32_t live) { return (cap > live) ? (cap - live) : 0u; }\n"))))
                        (mesh-clang
-                        (make-smp-engine-mesh
+                        (make-fanout-engine-mesh
                           (list
                             (make-proposer-engine 'prop-qwen4 Qwen4MoeModelProfile.
                               (lambda (_s _sc _qt _c)

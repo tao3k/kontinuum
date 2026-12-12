@@ -22,7 +22,7 @@
 - *Status*: *Planned / Roadmap TODO* (Architecture Frozen; Implementation Gated on Upstream PR Merge)
 - *Upstream Dependency*:
   - =mighty-gerbils/gerbil= *PR #1502* ([[https://git.cons.io/mighty-gerbils/gerbil/pulls/1502][=v0.19 ensemble hosts=]], targeting =v0.19-staging=, built atop =#1493= ensemble network).
-  - Upstream true-SMP Gambit/Gerbil runtime refinement track (=gerbil-smp=, co-designed with upstream maintainer =vyzo=).
+  - Upstream actor-fanout Gambit/Gerbil runtime refinement track (=gerbil-smp=, co-designed with upstream maintainer =vyzo=).
 - *Immediate Single-Node Baseline (Already Shipped)*:
   - Single-node serving uses Gerbil v0.19 native =:std/net/http/server= + =:std/encoding/json= + unified N:M native Gambit threads (=:std/sync/nursery=, lock-free =:std/sync/channel=, =:std/sync/completion=) + =:std/actor= (zero-hop =DirectReplyPeer=, =:std/actor/nursery=) + SRFI-226 delimited continuations ([[file:../../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]]).
 
@@ -34,7 +34,7 @@ must wait cleanly for PR #1502 rather than building a throwaway custom layer:
 
 | Layer | Status in Local =gerbil-smp= (unified N:M threads) | Needed for Single-Node? | Needed for Multi-Node Cluster? |
 |-------+----------------------------------------------------+-------------------------+--------------------------------|
-| Intra-node SMP concurrency (=:std/actor=, =:std/sync/nursery=, lock-free =:std/sync/channel= & =completion=, SRFI-226) | *Shipped & SMP-hardened* | *Yes (active now)* | Yes (per-node worker runtime) |
+| Intra-node fan-out concurrency (=:std/actor=, =:std/sync/nursery=, lock-free =:std/sync/channel= & =completion=, SRFI-226) | *Shipped & fan-out-hardened* | *Yes (active now)* | Yes (per-node worker runtime) |
 | Native HTTP/1.1 + SSE + JSON (=:std/net/http/server=, =:std/encoding/json=) | *Shipped & active in =kontinuum-serve=* | *Yes (active now)* | Yes (edge API gateway) |
 | Ensemble crypto & framed network transport (=:std/ensemble/keystore=, =network=, =ucan=) | *Shipped* (TLS, DID/UCAN auth, framed streams, renewal) | No (unnecessary serialization hop) | *Yes (transport base)* |
 | Ensemble *Host, Server, Client, Supervisor, Resolver, Loader, Cap, Inspect, Logger, FS, Exec, v0.19 =gxensemble=* | *Pending upstream PR #1502* (=v0.19-staging=; legacy v0.18 =actor-v18/ensemble*= deprecated) | No | *Yes (cluster control plane)* |
@@ -129,14 +129,14 @@ must wait cleanly for PR #1502 rather than building a throwaway custom layer:
   registered actor/stream inventories over UCAN capability-scoped admin clients
   (=with-client= / =gxensemble=) rather than unauthenticated debug ports.
 
-*** 4. Joint True-SMP Runtime Co-Design Track (with Upstream =vyzo=)
+*** 4. Joint Actor-Fanout Runtime Co-Design Track (with Upstream =vyzo=)
 
-Building distributed Ensemble concurrency on top of true-SMP Gambit/Gerbil
+Building distributed Ensemble concurrency on top of actor-fanout Gambit/Gerbil
 exposes concrete runtime optimization targets to co-develop upstream:
 
-1. *Ensemble Host <-> SMP Worker Scheduling*: ensure PR #1502 Host envelope
+1. *Ensemble Host <-> fan-out Worker Scheduling*: ensure PR #1502 Host envelope
    routing, UCAN signature verification, and framed stream I/O scale linearly
-   across SMP P-cores without contending on global actor-table or GC safepoint
+   across fan-out P-cores without contending on global actor-table or GC safepoint
    locks while GPU dispatch fibers run concurrently.
 2. *Zero-Copy =u8vector= / Off-Heap Slab Streaming*: minimize heap copying when
    streaming page-aligned FP16 KV slabs (=576 KB/block=) across
@@ -147,7 +147,7 @@ exposes concrete runtime optimization targets to co-develop upstream:
    remote Decode Host nurseries so cancelled requests release remote COW slabs
    within one decode step.
 4. *Topology-Aware Core Pinning*: combine Kontinuum's C11 hardware topology
-   probe (=c-kont-hw-pcore-count=, =c-kont-hw-ecore-count=) with SMP runtime
+   probe (=c-kont-hw-pcore-count=, =c-kont-hw-ecore-count=) with fan-out runtime
    scheduler hints so Ensemble networking/logging runs on efficiency cores while
    critical GPU/SRFI-226 dispatch stays jitter-free on performance cores.
 
@@ -171,7 +171,7 @@ Before promoting multi-node Ensemble mode from experimental to default:
 
 - [ ] *TODO D0 (Upstream Sync)*: Track =mighty-gerbils/gerbil#1502= merge into
   =v0.19-staging=, rebase =gerbil-smp= cleanly, and validate =std/ensemble= Host
-  tests under multi-core SMP (=gxtest= parallel isolated runs + =-:p8=).
+  tests under multi-core fan-out (=gxtest= parallel isolated runs + =-:p8=).
 - [ ] *TODO D1 (Supervised Single-Host Ensemble Node)*: Wrap =kontinuum-serve=
   as a supervised PR #1502 =Server= service with persistent identity, UCAN-scoped
   =Inspect=/=Logger= telemetry (=live_cow_slabs=, =plan_repairs=), and graceful

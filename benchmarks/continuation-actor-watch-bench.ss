@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Wave D1 True-SMP Actor Watch-Index & O(1) Epoch Benchmark
+;;; Wave D1 Actor-Fanout Actor Watch-Index & O(1) Epoch Benchmark
 ;;; (`benchmarks/continuation-actor-watch-bench.ss`, ADR-0073 §3.9 Law 4 & REQ-ANIP-7).
 ;;;
 ;;; Measures under `-:p8`:

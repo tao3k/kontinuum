@@ -2,7 +2,7 @@
 // Ceiling XXIII: Speculative Parallel Long-Horizon Branching & Cross-Plane
 // Defect M8 (Cross-Branch Side-Effect / Stale-Fact Pollution) Firewall.
 //
-// Proves across arbitrary SMP fork, sandboxed execution, winner commit, delayed
+// Proves across arbitrary fan-out fork, sandboxed execution, winner commit, delayed
 // sibling replay, and bulk excision traces:
 //   1. activeBranches <= MAX_BRANCHES (bounded parallel width)
 //   2. crossBranchLeaks == 0 (Defect M8 neutralized)

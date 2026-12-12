@@ -25,7 +25,7 @@ mutex operations across `11` modules and six concrete correctness/liveness hazar
    enclosing `with-nursery` exits); and `%clang-tmp-mu` mutex-serialized temp-file nonces.
 2. *Unsynchronized Bare-`set!` Double-Checked Locking & Locked CDCL Reads (`idwr-ascent-mesh.ss`)*:
    `%get-dred-memtree-program`, `%get-cdcl-prune-program`, and `%get-tx-dag-conflict-program`
-   performed unsynchronized bare-`set!` DCL reads/writes across True-SMP cores, while
+   performed unsynchronized bare-`set!` DCL reads/writes across Actor-Fanout cores, while
    `cdcl-store-conflicts` and `cdcl-store-count` acquired a raw mutex inside continuation-unsafe
    `dynamic-wind` and copied the list on every read.
 3. *Custom Wrapper & Raw Dekker/Inflight-Drain Waits (`ensemble-peer-tx.ss`)*:
@@ -45,10 +45,10 @@ mutex operations across `11` modules and six concrete correctness/liveness hazar
    `idwr-scheme-emmu-scope.ss`, `idwr-triplane-tx.ss`, and `idwr-markov-moe-mesh.ss` each held a
    global mutex solely to increment a monotonic fixnum sequence counter.
 
-* 2. Post-Bandwidth Native Gerbil-SMP Convergence Architecture
+* 2. Post-Bandwidth Native Gerbil-Actor Convergence Architecture
 
-All `11` modules converge directly onto Gerbil-SMP native `:std/sync/{atomic,completion,mutex-guard,threads}`
-with zero custom SMP wrapper layer:
+All `11` modules converge directly onto Gerbil-Actor native `:std/sync/{atomic,completion,mutex-guard,threads}`
+with zero custom fan-out wrapper layer:
 
 - *Tier 1 — Wait-Free Atomic Publication & Counters (`:std/sync/atomic`)*:
   - `idwr-ascent-mesh.ss`: `atomic-box` (`acquire`/`release`) for all three lazy DCL Ascent

@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Zero-Allocation Non-Throwing MWMR `still-slab` Seqlock (`0 B/op`),
-;;; Hardware-Dynamic True-SMP Bit-Plane Threading, Bounded Per-Request
+;;; Hardware-Dynamic Actor-Fanout Bit-Plane Threading, Bounded Per-Request
 ;;; Residual-Cache Isolation, and End-to-End Tier-4 Progressive `.kbp`
 ;;; Convergence Integration & Spec Suite.
 
@@ -114,7 +114,7 @@
 ;; ============================================================================
 
 (def zero-alloc-still-slab-and-bitplane-tier4-test
-  (test-suite "Zero-Alloc still-slab Seqlock, Dynamic-SMP Bit-Plane & Tier-4 Convergence"
+  (test-suite "Zero-Alloc still-slab Seqlock, Dynamic-fan-out Bit-Plane & Tier-4 Convergence"
 
     (test-case "1. with-seqlock-write-nothrow! executes telemetry & lease slab updates at strictly 0 B/op"
       (let ((sink  (make-still-telemetry-sink 4 '(hot-slot)))
@@ -177,7 +177,7 @@
                 (check (= gc-delta 0.0) => #t))))
           (check (lease-stat-slot-admitted lslot) => (+ n 1)))))
 
-    (test-case "2. True-SMP MWMR parallel seqlock writers + concurrent readers preserve exact totals & 0 torn reads"
+    (test-case "2. Actor-Fanout MWMR parallel seqlock writers + concurrent readers preserve exact totals & 0 torn reads"
       (let* ((sink     (make-still-telemetry-sink 4 '(mwmr-slot)))
              (ncpu     (fxmax 2 (##current-vm-processor-count)))
              (nwriters ncpu)

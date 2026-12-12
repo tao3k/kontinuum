@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Wave-17 (Ceiling XXXV / Defects M34a-M34e Closure) Hygienic `Std.Testing`
-;;; POO PBT, Complexity, True-SMP Seqlock Concurrency & `Std.Codec` Still Wire-Ring
+;;; POO PBT, Complexity, Actor-Fanout Seqlock Concurrency & `Std.Codec` Still Wire-Ring
 ;;; Verification Suite (`t/yanxu/Std/std-wave-seventeen-zombie-free-seqlock-collapse-pbt-test.ss`).
 
 (import :std/test
@@ -179,7 +179,7 @@
   BiTemporalZombieFreeCollapseSpec.)
 
 (def wave-seventeen-seqlock-mop-and-wire-ring-test
-  (test-suite "Wave-17 Ceiling XXXV Contracts, CLOS-MOP, Still Wire-Ring & True-SMP Seqlock"
+  (test-suite "Wave-17 Ceiling XXXV Contracts, CLOS-MOP, Still Wire-Ring & Actor-Fanout Seqlock"
     (test-case "Sealed Record contracts, feature scope, StillSlabIface iter & TelemetryObservable"
       (let* ((scope (EnableEpistemicDecisionCollapse (.o)))
              (dc    (epistemic-decision-collapse-create 32 0.75))
@@ -254,9 +254,9 @@
           (check len => -1)
           (check (still-wire-ring-overflows tiny) => 1))))
 
-    (test-case "True-SMP multi-actor concurrent seqlock readers vs writer observe 0 torn reads"
+    (test-case "Actor-Fanout multi-actor concurrent seqlock readers vs writer observe 0 torn reads"
       (let* ((dc      (epistemic-decision-collapse-create 64 0.75))
-             (k1      (decision-collapse-canonical-key "smp-a" "smp-d" "q" '("opt0" "opt1") "m" "bi" 1))
+             (k1      (decision-collapse-canonical-key "fanout-a" "fanout-d" "q" '("opt0" "opt1") "m" "bi" 1))
              (m1      #b0001)
              (done?   (make-atomic-fxbox 0))
              (torn    (make-atomic-fxbox 0))

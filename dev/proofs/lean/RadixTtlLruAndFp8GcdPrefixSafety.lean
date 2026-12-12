@@ -7,8 +7,8 @@
     2. Radix Duplicate-Insert Idempotence & LRU Eviction Refcount Conservation.
     3. Parametric 2D Block-Scaled FP8 GCD Row-Block Scale Refinement Exactness
        (`csrc/formats/safetensors_fp8_block.c` + `models/oracles/core-oracles.ss`).
-    4. Persistent Gambit-SMP Parallel Prefix-Block FNV-64 Hashing Partition &
-       Flat Stride Disjointness (`server/smp-pool.ss`).
+    4. Persistent Gambit-Multicore Parallel Prefix-Block FNV-64 Hashing Partition &
+       Flat Stride Disjointness (`server/fanout-pool.ss`).
 
   Zero external imports, zero `sorry`, zero custom axioms (`-DwarningAsError=true`).
 -/
@@ -101,7 +101,7 @@ theorem fp8_2d_gcd_refinement_preserves_expert_scale_index
 /-- Theorem 192: Flat `u64vector` prefix-block hash slots across distinct
     request indices `i < j` with stride `stride ≥ nBlks` are strictly disjoint,
     and every full block `b < nToks / tpb` satisfies `(b + 1) * tpb ≤ nToks`. -/
-theorem smp_prefix_hash_partition_exact_and_block_count
+theorem fanout_prefix_hash_partition_exact_and_block_count
     (i j b1 b2 stride nToks tpb : Nat)
     (hij : i < j) (_hstride : stride > 0)
     (hb1 : b1 < stride) (_hb2 : b2 < stride)

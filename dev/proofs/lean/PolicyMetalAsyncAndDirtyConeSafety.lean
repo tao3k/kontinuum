@@ -140,7 +140,7 @@ theorem pingpong_epoch_window_safe (waveEpoch nSlots : Nat) (hSlots : nSlots >= 
   dsimp only
   omega
 
-/-- Balanced submits, awaits, and overlap stages in `execute-emmu-hybrid-metal-uma-pingpong-smp!`. -/
+/-- Balanced submits, awaits, and overlap stages in `execute-emmu-hybrid-metal-uma-pingpong-fanout!`. -/
 def pingpongSubmits (nLayers : Nat) : Nat := 1 + nLayers + (nLayers - 1)
 def pingpongAwaits (nLayers : Nat) : Nat := nLayers + (nLayers - 1) + 1
 def pingpongOverlapStages (nLayers : Nat) : Nat := nLayers + (nLayers - 1)

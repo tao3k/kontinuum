@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; ADR-0102 Red-Team / Blue-Team & True-SMP Invariance Qualification Suite:
+;;; ADR-0102 Red-Team / Blue-Team & Actor-Fanout Invariance Qualification Suite:
 ;;;   EMMU Plane-B Q8_0 INT8 KV + ARM64 I8MM (SMMLA) 2D (`512x` DRAM cut)
 ;;;   & explicit `Runtime.emmu +int-matmul-kv` DI module.
 
@@ -157,10 +157,10 @@
                (p1w  (compile-emmu-int8-i8mm-kv-2d-plan B nq nkv nb bt hd 11 rdoms 2 2 0.25 1))
                (p8w  (compile-emmu-int8-i8mm-kv-2d-plan B nq nkv nb bt hd 11 rdoms 2 2 0.25 8))
                (pb1  (compile-emmu-int8-i8mm-kv-2d-plan 1 nq nkv nb bt hd 11 rdom1 2 2 0.25 8)))
-          (execute-emmu-fused-pipeline-smp! pf32 q kmin kmax bdom bseq kf32 vf32 rdoms o-f32 k-f32 pool)
-          (check (execute-emmu-int8-i8mm-kv-2d-smp! p1w q kmin kmax bdom bseq ki8 ksc vi8 vsc rdoms o-1w k-1w pool) => 1)
-          (check (execute-emmu-int8-i8mm-kv-2d-smp! p8w q kmin kmax bdom bseq ki8 ksc vi8 vsc rdoms o-8w k-8w pool) => 8)
-          (check (execute-emmu-int8-i8mm-kv-2d-smp! pb1 q kmin kmax bdom bseq ki8 ksc vi8 vsc rdom1 o-b1 k-b1 pool) => 8)
+          (execute-emmu-fused-pipeline-fanout! pf32 q kmin kmax bdom bseq kf32 vf32 rdoms o-f32 k-f32 pool)
+          (check (execute-emmu-int8-i8mm-kv-2d-fanout! p1w q kmin kmax bdom bseq ki8 ksc vi8 vsc rdoms o-1w k-1w pool) => 1)
+          (check (execute-emmu-int8-i8mm-kv-2d-fanout! p8w q kmin kmax bdom bseq ki8 ksc vi8 vsc rdoms o-8w k-8w pool) => 8)
+          (check (execute-emmu-int8-i8mm-kv-2d-fanout! pb1 q kmin kmax bdom bseq ki8 ksc vi8 vsc rdom1 o-b1 k-b1 pool) => 8)
           ;; Zero NaN leaks despite poisoned dirty sink, cross-tenant hot, and cold blocks!
           (check (%f32-all-finite? o-8w) => #t)
           (check (u32vector-ref k-8w 0) => 6) ;; 8 hot/pin minus dirty blk0 & cross-tenant blk8 = 6!

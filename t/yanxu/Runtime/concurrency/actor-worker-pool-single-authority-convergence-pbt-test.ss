@@ -19,10 +19,11 @@
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/types
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/objects
         :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/interface
-        :tao3k/kontinuum/server/compute-plane/worker-pool
+        :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
+        :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/draft-staging
         :tao3k/kontinuum/runtime/concurrency/features/worker-io-lane/lane
-        :tao3k/kontinuum/server/compute-plane/worker-continuation-lane
-        :tao3k/kontinuum/server/compute-plane/worker-executor)
+        :tao3k/kontinuum/runtime/concurrency/features/fiber-continuation-lane/lane
+        :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor)
 
 (export thread-scheduler-actor-pool-spec-test
         thread-scheduler-actor-pool-convergence-test)
@@ -299,15 +300,15 @@
       (let ((sched (create-kont-fiber-scheduler 'post-close-resume-test 16))
             (ran-after-close (make-atomic-fxbox 0)))
         (let-values (((st fb)
-                      (smp-exec-run-fiber!
+                      (actor-exec-run-fiber!
                         sched 1
                         (lambda ()
-                          (let ((v (smp-exec-fiber-yield! sched 'mem-pressure 'tag)))
+                          (let ((v (actor-exec-fiber-yield! sched 'mem-pressure 'tag)))
                             (atomic-fxbox-fetch-add! ran-after-close 1 (memory-order release))
                             v)))))
           (check st => 'suspended)
-          (check (smp-exec-continuation-scheduler-close! sched) => 1)
-          (let-values (((rst rval) (smp-exec-resume-fiber! sched fb 'late-val)))
+          (check (actor-exec-continuation-scheduler-close! sched) => 1)
+          (let-values (((rst rval) (actor-exec-resume-fiber! sched fb 'late-val)))
             (check rst => 'scheduler-closed)
             (check rval => #f)
             (check (atomic-fxbox-ref ran-after-close (memory-order acquire)) => 0)))))

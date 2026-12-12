@@ -6,7 +6,7 @@
   Feature:   ActorDataPlaneLifecycleProtocol
 
   Unbounded universal Lean 4 formalization on `tao3k/lean-poo` (`v4.34.0`) for
-  native Gerbil-SMP `:std/actor` data-plane lifecycle, lock-free shard-directory
+  native Gerbil-Actor `:std/actor` data-plane lifecycle, lock-free shard-directory
   & restart-window convergence, and zero-thread `DirectReplyPeer` engine RPC
   (`REQ-NADPLP-1..6`):
     - Section A: Four-tier C3 prototype precedence linearization & SlotSpec.

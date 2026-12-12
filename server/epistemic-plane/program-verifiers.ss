@@ -10,32 +10,32 @@
 (import :tao3k/kontinuum/compiler/program-ir/core
         :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/types
         :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/verifier
-        :tao3k/kontinuum/server/compute-plane/worker-executor
-        (only-in :tao3k/kontinuum/server/compute-plane/batch-prep smp-adaptive-worker-count))
+        :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
+        (only-in :tao3k/kontinuum/server/compute-plane/batch-prep fanout-adaptive-worker-count))
 
 (export (import: :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/types)
         (import: :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/verifier)
-        smp-verify-candidates-parallel!)
+        fanout-verify-candidates-parallel!)
 
 (defstruct server-parallel-verifier-executor () final: #t)
 
 (defmethod {pool-workers server-parallel-verifier-executor}
   (lambda (_self)
-    (smp-exec-pool-workers)))
+    (actor-exec-pool-workers)))
 
 (defmethod {adaptive-worker-count server-parallel-verifier-executor}
   (lambda (_self (n : :fixnum) (min-per-worker : :fixnum) (max-workers : :fixnum))
-    (smp-adaptive-worker-count n min-per-worker max-workers)))
+    (fanout-adaptive-worker-count n min-per-worker max-workers)))
 
 (defmethod {parallel-range! server-parallel-verifier-executor}
   (lambda (_self (tag : :symbol) (n : :fixnum) work-fn
                  (min-per-worker : :fixnum) (workers : :fixnum))
-    (smp-exec-parallel-range! tag n work-fn min-per-worker workers)))
+    (actor-exec-parallel-range! tag n work-fn min-per-worker workers)))
 
 (def %server-verifier-executor
   (CandidateParallelExecutorIface (make-server-parallel-verifier-executor)))
 
-(def (smp-verify-candidates-parallel! (vspec : verifier-spec)
+(def (fanout-verify-candidates-parallel! (vspec : verifier-spec)
                                       (texts-vec : :vector)
                                       (max-workers : :fixnum := -1))
   => :vector

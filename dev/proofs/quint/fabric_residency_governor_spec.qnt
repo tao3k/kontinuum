@@ -5,7 +5,7 @@
 //   - Concurrent breaker flip vs rollback pin release & fail-closed replay (RT-174)
 //   - Concurrent subblock cache store/sweep + atomic-box sink swap (RT-175)
 //   - Concurrent MoE wave begin/end + shed/evict with exact-once CPU-lane leases (RT-176)
-//   - Concurrent SMP worker fanout + IO prefetch/reclaim + unwind-safe C-bitset teardown (RT-177)
+//   - Concurrent fan-out worker fanout + IO prefetch/reclaim + unwind-safe C-bitset teardown (RT-177)
 //   - Concurrent cone bank hit (breaker-immune) vs miss suppression & cap trim (RT-178)
 //   - Concurrent engine-actor P/D dispatch (`descriptor-hash` immune vs GPU fail-closed)
 //     & nursery fanout serialization (RT-179)
@@ -34,7 +34,7 @@ module fabric_residency_zero_legacy_spec {
 
   // RT-177: Compute-plane workers, IO lanes & unwind-safe C bitsets
   var liveBitsets: int          // must always return to 0 after op/abort
-  var smpFanoutViolations: int
+  var fanoutFanoutViolations: int
   var ioPrefetchViolations: int
   var ioReclaimCount: int
 
@@ -70,7 +70,7 @@ module fabric_residency_zero_legacy_spec {
     moePrefetchViolations' = 0,
     moeShedCount' = 0,
     liveBitsets' = 0,
-    smpFanoutViolations' = 0,
+    fanoutFanoutViolations' = 0,
     ioPrefetchViolations' = 0,
     ioReclaimCount' = 0,
     coneEntries' = 0,
@@ -98,7 +98,7 @@ module fabric_residency_zero_legacy_spec {
     moePrefetchViolations' = moePrefetchViolations,
     moeShedCount' = moeShedCount,
     liveBitsets' = liveBitsets,
-    smpFanoutViolations' = smpFanoutViolations,
+    fanoutFanoutViolations' = fanoutFanoutViolations,
     ioPrefetchViolations' = ioPrefetchViolations,
     ioReclaimCount' = ioReclaimCount,
     coneEntries' = coneEntries,
@@ -120,7 +120,7 @@ module fabric_residency_zero_legacy_spec {
       sbSinkEpoch' = sbSinkEpoch, sbTornReads' = sbTornReads, sbStoreViolations' = sbStoreViolations,
       moeActiveWaves' = moeActiveWaves, moeCpuLeases' = moeCpuLeases,
       moePrefetchViolations' = moePrefetchViolations, moeShedCount' = moeShedCount,
-      liveBitsets' = liveBitsets, smpFanoutViolations' = smpFanoutViolations,
+      liveBitsets' = liveBitsets, fanoutFanoutViolations' = fanoutFanoutViolations,
       ioPrefetchViolations' = ioPrefetchViolations, ioReclaimCount' = ioReclaimCount,
       coneEntries' = coneEntries, coneHitsUnderOpen' = coneHitsUnderOpen,
       coneInsertViolations' = coneInsertViolations, descHashUnderOpen' = descHashUnderOpen,
@@ -133,7 +133,7 @@ module fabric_residency_zero_legacy_spec {
       sbSinkEpoch' = sbSinkEpoch, sbTornReads' = sbTornReads, sbStoreViolations' = sbStoreViolations,
       moeActiveWaves' = moeActiveWaves, moeCpuLeases' = moeCpuLeases,
       moePrefetchViolations' = moePrefetchViolations, moeShedCount' = moeShedCount,
-      liveBitsets' = liveBitsets, smpFanoutViolations' = smpFanoutViolations,
+      liveBitsets' = liveBitsets, fanoutFanoutViolations' = fanoutFanoutViolations,
       ioPrefetchViolations' = ioPrefetchViolations, ioReclaimCount' = ioReclaimCount,
       coneEntries' = coneEntries, coneHitsUnderOpen' = coneHitsUnderOpen,
       coneInsertViolations' = coneInsertViolations, descHashUnderOpen' = descHashUnderOpen,
@@ -149,7 +149,7 @@ module fabric_residency_zero_legacy_spec {
     sbTornReads' = sbTornReads, sbStoreViolations' = sbStoreViolations,
     moeActiveWaves' = moeActiveWaves, moeCpuLeases' = moeCpuLeases,
     moePrefetchViolations' = moePrefetchViolations, moeShedCount' = moeShedCount,
-    liveBitsets' = liveBitsets, smpFanoutViolations' = smpFanoutViolations,
+    liveBitsets' = liveBitsets, fanoutFanoutViolations' = fanoutFanoutViolations,
     ioPrefetchViolations' = ioPrefetchViolations, ioReclaimCount' = ioReclaimCount,
     coneEntries' = coneEntries, coneHitsUnderOpen' = coneHitsUnderOpen,
     coneInsertViolations' = coneInsertViolations, descHashUnderOpen' = descHashUnderOpen,
@@ -169,7 +169,7 @@ module fabric_residency_zero_legacy_spec {
       rbReplayViolations' = rbReplayViolations, moeActiveWaves' = moeActiveWaves,
       moeCpuLeases' = moeCpuLeases, moePrefetchViolations' = moePrefetchViolations,
       moeShedCount' = moeShedCount, liveBitsets' = liveBitsets,
-      smpFanoutViolations' = smpFanoutViolations, ioPrefetchViolations' = ioPrefetchViolations,
+      fanoutFanoutViolations' = fanoutFanoutViolations, ioPrefetchViolations' = ioPrefetchViolations,
       ioReclaimCount' = ioReclaimCount, coneEntries' = coneEntries,
       coneHitsUnderOpen' = coneHitsUnderOpen, coneInsertViolations' = coneInsertViolations,
       descHashUnderOpen' = descHashUnderOpen, pdGpuViolations' = pdGpuViolations,
@@ -186,7 +186,7 @@ module fabric_residency_zero_legacy_spec {
         rbReplayViolations' = rbReplayViolations, moeActiveWaves' = moeActiveWaves,
         moeCpuLeases' = moeCpuLeases, moePrefetchViolations' = moePrefetchViolations,
         moeShedCount' = moeShedCount, liveBitsets' = liveBitsets,
-        smpFanoutViolations' = smpFanoutViolations, ioPrefetchViolations' = ioPrefetchViolations,
+        fanoutFanoutViolations' = fanoutFanoutViolations, ioPrefetchViolations' = ioPrefetchViolations,
         ioReclaimCount' = ioReclaimCount, coneEntries' = coneEntries,
         coneHitsUnderOpen' = coneHitsUnderOpen, coneInsertViolations' = coneInsertViolations,
         descHashUnderOpen' = descHashUnderOpen, pdGpuViolations' = pdGpuViolations,
@@ -206,7 +206,7 @@ module fabric_residency_zero_legacy_spec {
     pinnedSessions' = pinnedSessions, rbPinViolations' = rbPinViolations,
     rbReplayViolations' = rbReplayViolations, subblockEntries' = subblockEntries,
     sbSinkEpoch' = sbSinkEpoch, sbTornReads' = sbTornReads, sbStoreViolations' = sbStoreViolations,
-    liveBitsets' = liveBitsets, smpFanoutViolations' = smpFanoutViolations,
+    liveBitsets' = liveBitsets, fanoutFanoutViolations' = fanoutFanoutViolations,
     ioPrefetchViolations' = ioPrefetchViolations, ioReclaimCount' = ioReclaimCount,
     coneEntries' = coneEntries, coneHitsUnderOpen' = coneHitsUnderOpen,
     coneInsertViolations' = coneInsertViolations, descHashUnderOpen' = descHashUnderOpen,
@@ -223,7 +223,7 @@ module fabric_residency_zero_legacy_spec {
     pinnedSessions' = pinnedSessions, rbPinViolations' = rbPinViolations,
     rbReplayViolations' = rbReplayViolations, subblockEntries' = subblockEntries,
     sbSinkEpoch' = sbSinkEpoch, sbTornReads' = sbTornReads, sbStoreViolations' = sbStoreViolations,
-    liveBitsets' = liveBitsets, smpFanoutViolations' = smpFanoutViolations,
+    liveBitsets' = liveBitsets, fanoutFanoutViolations' = fanoutFanoutViolations,
     ioPrefetchViolations' = ioPrefetchViolations, ioReclaimCount' = ioReclaimCount,
     coneEntries' = coneEntries, coneHitsUnderOpen' = coneHitsUnderOpen,
     coneInsertViolations' = coneInsertViolations, descHashUnderOpen' = descHashUnderOpen,
@@ -239,7 +239,7 @@ module fabric_residency_zero_legacy_spec {
     sbSinkEpoch' = sbSinkEpoch, sbTornReads' = sbTornReads, sbStoreViolations' = sbStoreViolations,
     moeActiveWaves' = moeActiveWaves, moeCpuLeases' = moeCpuLeases,
     moePrefetchViolations' = moePrefetchViolations, liveBitsets' = liveBitsets,
-    smpFanoutViolations' = smpFanoutViolations, ioPrefetchViolations' = ioPrefetchViolations,
+    fanoutFanoutViolations' = fanoutFanoutViolations, ioPrefetchViolations' = ioPrefetchViolations,
     ioReclaimCount' = ioReclaimCount, coneEntries' = coneEntries,
     coneHitsUnderOpen' = coneHitsUnderOpen, coneInsertViolations' = coneInsertViolations,
     descHashUnderOpen' = descHashUnderOpen, pdGpuViolations' = pdGpuViolations,
@@ -252,7 +252,7 @@ module fabric_residency_zero_legacy_spec {
     all {
       // Allocate 3 C bitsets and unwind-safely free all 3 even when `aborted == true`
       liveBitsets' = if (aborted) 0 else 0,
-      smpFanoutViolations' = if (isHighPressure(admitGpu, memAdmit, pressureLvl) and effW > 1) smpFanoutViolations + 1 else smpFanoutViolations,
+      fanoutFanoutViolations' = if (isHighPressure(admitGpu, memAdmit, pressureLvl) and effW > 1) fanoutFanoutViolations + 1 else fanoutFanoutViolations,
       ioPrefetchViolations' = ioPrefetchViolations,
       ioReclaimCount' = ioReclaimCount + 1,
       admitGpu' = admitGpu, memAdmit' = memAdmit, pressureLvl' = pressureLvl,
@@ -279,7 +279,7 @@ module fabric_residency_zero_legacy_spec {
       sbSinkEpoch' = sbSinkEpoch, sbTornReads' = sbTornReads, sbStoreViolations' = sbStoreViolations,
       moeActiveWaves' = moeActiveWaves, moeCpuLeases' = moeCpuLeases,
       moePrefetchViolations' = moePrefetchViolations, moeShedCount' = moeShedCount,
-      liveBitsets' = liveBitsets, smpFanoutViolations' = smpFanoutViolations,
+      liveBitsets' = liveBitsets, fanoutFanoutViolations' = fanoutFanoutViolations,
       ioPrefetchViolations' = ioPrefetchViolations, ioReclaimCount' = ioReclaimCount,
       descHashUnderOpen' = descHashUnderOpen, pdGpuViolations' = pdGpuViolations,
       actorStormViolations' = actorStormViolations,
@@ -294,7 +294,7 @@ module fabric_residency_zero_legacy_spec {
       sbSinkEpoch' = sbSinkEpoch, sbTornReads' = sbTornReads, sbStoreViolations' = sbStoreViolations,
       moeActiveWaves' = moeActiveWaves, moeCpuLeases' = moeCpuLeases,
       moePrefetchViolations' = moePrefetchViolations, moeShedCount' = moeShedCount,
-      liveBitsets' = liveBitsets, smpFanoutViolations' = smpFanoutViolations,
+      liveBitsets' = liveBitsets, fanoutFanoutViolations' = fanoutFanoutViolations,
       ioPrefetchViolations' = ioPrefetchViolations, ioReclaimCount' = ioReclaimCount,
       descHashUnderOpen' = descHashUnderOpen, pdGpuViolations' = pdGpuViolations,
       actorStormViolations' = actorStormViolations,
@@ -310,7 +310,7 @@ module fabric_residency_zero_legacy_spec {
         sbSinkEpoch' = sbSinkEpoch, sbTornReads' = sbTornReads, sbStoreViolations' = sbStoreViolations,
         moeActiveWaves' = moeActiveWaves, moeCpuLeases' = moeCpuLeases,
         moePrefetchViolations' = moePrefetchViolations, moeShedCount' = moeShedCount,
-        liveBitsets' = liveBitsets, smpFanoutViolations' = smpFanoutViolations,
+        liveBitsets' = liveBitsets, fanoutFanoutViolations' = fanoutFanoutViolations,
         ioPrefetchViolations' = ioPrefetchViolations, ioReclaimCount' = ioReclaimCount,
         descHashUnderOpen' = descHashUnderOpen, pdGpuViolations' = pdGpuViolations,
         actorStormViolations' = actorStormViolations,
@@ -330,7 +330,7 @@ module fabric_residency_zero_legacy_spec {
       sbSinkEpoch' = sbSinkEpoch, sbTornReads' = sbTornReads, sbStoreViolations' = sbStoreViolations,
       moeActiveWaves' = moeActiveWaves, moeCpuLeases' = moeCpuLeases,
       moePrefetchViolations' = moePrefetchViolations, moeShedCount' = moeShedCount,
-      liveBitsets' = liveBitsets, smpFanoutViolations' = smpFanoutViolations,
+      liveBitsets' = liveBitsets, fanoutFanoutViolations' = fanoutFanoutViolations,
       ioPrefetchViolations' = ioPrefetchViolations, ioReclaimCount' = ioReclaimCount,
       coneEntries' = coneEntries, coneHitsUnderOpen' = coneHitsUnderOpen,
       coneInsertViolations' = coneInsertViolations,
@@ -363,7 +363,7 @@ module fabric_residency_zero_legacy_spec {
     sbTornReads == 0 and
     sbStoreViolations == 0 and
     moePrefetchViolations == 0 and
-    smpFanoutViolations == 0 and
+    fanoutFanoutViolations == 0 and
     ioPrefetchViolations == 0 and
     coneInsertViolations == 0 and
     pdGpuViolations == 0 and

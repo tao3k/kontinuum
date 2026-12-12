@@ -5,7 +5,7 @@
 ;;; Generalized Offline Flat Pointer-Free Gambit `___PERM` `.o1` Static Table
 ;;; Cartridge Builder & Zero-Copy Loader (`dev/tools/perm-table-cartridge.ss`).
 ;;;
-;;; Completes True-SMP Memory-Domain Matrix coverage (#2, #3, #4a alongside
+;;; Completes Actor-Fanout Memory-Domain Matrix coverage (#2, #3, #4a alongside
 ;;; `vocab-perm-cartridge.ss` #1) while enforcing all Four Iron Laws:
 ;;;   1. Zero Pointer Graph (`reloff = 0` — zero `dyld` ASLR relocation avalanche):
 ;;;      every table is flattened into homogeneous numeric `u8vector`/`u32vector`/

@@ -3,7 +3,7 @@
 //
 // Quint Spec #55: Coalesced Speculative Batch Fail-Closed Co-Execution,
 // NULL-Drafts Sanitization, Byte-DFA Enforcement & Prefix-Block LCP Safety
-// (ADR-0046, csrc/core/spec_batch.c + server/smp-prep.ss).
+// (ADR-0046, csrc/core/spec_batch.c + server/fanout-prep.ss).
 
 module spec_batch_coexec_packing {
   pure val MAX_BATCH = 8

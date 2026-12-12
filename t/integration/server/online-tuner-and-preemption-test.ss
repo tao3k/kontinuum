@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; True-SMP Integration Suite: ADR-0059 Stage XI-A Closed-Loop POO Online
+;;; Actor-Fanout Integration Suite: ADR-0059 Stage XI-A Closed-Loop POO Online
 ;;; Self-Tuning Controller (`server/scheduler-plane/online-profile-tuner.ss`) & Live SRFI-226
 ;;; Hard-Watermark (92%) Delimited-Continuation Request Preemption & Resume.
 
@@ -18,7 +18,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
-        :tao3k/kontinuum/server/compute-plane/worker-executor
+        :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-slice-worker
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/scheduler-plane/runtime-profile
@@ -76,7 +76,7 @@
   (reset-online-profile-tuner!)
   (reset-server-runtime-profile!)
   (reset-memory-governor!)
-  (smp-exec-shutdown!)
+  (actor-exec-shutdown!)
   (radix-destroy! radix)
   (c-kont-batch-ctx-destroy bctx-pf)
   (c-kont-batch-ctx-destroy bctx)

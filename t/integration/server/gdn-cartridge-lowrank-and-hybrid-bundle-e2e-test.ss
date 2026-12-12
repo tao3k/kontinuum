@@ -6,8 +6,8 @@
 ;;;   1. Dual-regime storage & mount FLOPs crossover (`Qwen4 128x128`: `L=85` WY vs `L=86` dense,
 ;;;      `L=16` >5x smaller, `L=63` FLOP boundary).
 ;;;   2. Exact Low-Rank Chunked-WY (`compile-gdn-lowrank-wy-cartridge`, `apply-gdn-lowrank-wy-to-state!`,
-;;;      `expand-gdn-lowrank-wy->dense`) matching REAL ARM64 NEON `execute-gdn-wy-fused-smp!` `< 1e-5`
-;;;      on square (`32x32`), rectangular (`32x16`), True-SMP `1W == 4W` `0-ULP`, and `alpha=0` hard reset!
+;;;      `expand-gdn-lowrank-wy->dense`) matching REAL ARM64 NEON `execute-gdn-wy-fused-fanout!` `< 1e-5`
+;;;      on square (`32x32`), rectangular (`32x16`), Actor-Fanout `1W == 4W` `0-ULP`, and `alpha=0` hard reset!
 ;;;   3. Anti-forgery guard (`REQ-CART-3`): crafted `token_count = 0, lineage = '()` cartridge with
 ;;;      `A != I` or `B != 0` NEVER bypasses matrix multiply in `compose-gdn-cartridges`!
 ;;;   4. Extracted `gdn-cartridge-q8-codec.ss` transparent re-export identity (`eq?`).
@@ -103,7 +103,7 @@
              (s-sent (%f32-copy s0))
              (pl (compile-gdn-chunk-wave-plan nh L dk dv #f 4)))
         ;; Ground-truth ARM64 NEON `ADR-0094` execution
-        (execute-gdn-wy-fused-smp! pl s-neon qa ka va aa ba da oa pool L)
+        (execute-gdn-wy-fused-fanout! pl s-neon qa ka va aa ba da oa pool L)
         ;; Compile Low-Rank WY (at L=8, dk=dv=32: 769 floats vs 2048 floats = 2.66x smaller!)
         (let-values (((ok c wy st)
                       (compile-gdn-lowrank-wy-cartridge "wy-8" nh L dk dv ka va aa ba hi42 "ps-wy")))
@@ -118,7 +118,7 @@
             (check (hash-get r3 "u32_domain_collided") => #t)
             (check (hash-get rr0 "state_mutated") => #f)
             (check (%f32-exact-eq? s-wy1 s-sent) => #t))
-          ;; Apply 1W vs 4W True-SMP: bit-exact 0-ULP AND matches NEON < 1e-5!
+          ;; Apply 1W vs 4W Actor-Fanout: bit-exact 0-ULP AND matches NEON < 1e-5!
           (let-values (((o1 c1 _r1) (apply-gdn-lowrank-wy-to-state! wy s-wy1 hi42 "ps-wy"))
                        ((o4 c4 _r4) (apply-gdn-lowrank-wy-to-state! wy s-wy4 hi42 "ps-wy" slab-pool: pool)))
             (check (list o1 c1 o4 c4) => '(#t 200 #t 200))
@@ -127,7 +127,7 @@
           ;; Exact dense expansion matches NEON-compiled dense cartridge < 1e-5!
           (let-values (((eok ec dcrt) (expand-gdn-lowrank-wy->dense wy hi42 "ps-wy"))
                        ((nok nc ncrt _nst)
-                        (compile-gdn-algebraic-cartridge-smp! "dn-8" nh L dk dv ka va aa ba pool hi42 "ps-wy")))
+                        (compile-gdn-algebraic-cartridge-fanout! "dn-8" nh L dk dv ka va aa ba pool hi42 "ps-wy")))
             (check (list eok ec nok nc) => '(#t 200 #t 200))
             (check (fl< (%f32-max-diff (gdn-cartridge-a-f32 dcrt) (gdn-cartridge-a-f32 ncrt)) 1.0e-5) => #t)
             (check (fl< (%f32-max-diff (gdn-cartridge-b-f32 dcrt) (gdn-cartridge-b-f32 ncrt)) 1.0e-5) => #t)
@@ -156,7 +156,7 @@
                (rpl (compile-gdn-chunk-wave-plan 2 rL rdk rdv #f 2)))
           (f32vector-set! ra 2 0.0)
           (f32vector-set! ra (fx+ rL 4) 0.0)
-          (execute-gdn-wy-fused-smp! rpl rs-n rq rk rv ra rb rd ro pool rL)
+          (execute-gdn-wy-fused-fanout! rpl rs-n rq rk rv ra rb rd ro pool rL)
           (let-values (((ok c rwy rst)
                         (compile-gdn-lowrank-wy-cartridge "wy-rect-rst" 2 rL rdk rdv rk rv ra rb 77 "ps-r")))
             (check (list ok c) => '(#t 200))
@@ -201,7 +201,7 @@
                                (a (%synth-pos (fx* nh len) (fx+ seed 90) 0.85 0.10))
                                (b (%synth-pos (fx* nh len) (fx+ seed 130) 0.15 0.15)))
                            (let-values (((_ok _c ct _st)
-                                         (compile-gdn-algebraic-cartridge-smp!
+                                         (compile-gdn-algebraic-cartridge-fanout!
                                            tag nh len dk dv k v a b pool d p)))
                              ct))))
              (layers-a (let lp ((i 0) (acc '()))

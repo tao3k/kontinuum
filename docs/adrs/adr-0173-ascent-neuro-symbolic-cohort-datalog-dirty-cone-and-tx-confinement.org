@@ -1,4 +1,4 @@
-#+TITLE: ADR-0173: First-Class Ascent Neuro-Symbolic Build Cohort, Semi-Naive Datalog Policy Dirty-Cone Cross-Oracle, True-SMP CDCL Store & Transactional Workspace Confinement
+#+TITLE: ADR-0173: First-Class Ascent Neuro-Symbolic Build Cohort, Semi-Naive Datalog Policy Dirty-Cone Cross-Oracle, Actor-Fanout CDCL Store & Transactional Workspace Confinement
 #+AUTHOR: Kontinuum Engineering
 #+DATE: 2026-12-08
 #+STATUS: Accepted
@@ -7,8 +7,8 @@
 
 Kontinuum treats =:gerbil-ascent/program/api= (embedded compiled Semi-Naive Datalog with stratified negation) as a core neuro-symbolic reasoning substrate rather than an uncompiled optional add-on. Prior to this ADR:
 
-1. Seven Ascent-powered neuro-symbolic IDWR modules (=idwr-engine-mesh=, =idwr-ascent-mesh=, =idwr-smp-amb=, =idwr-mesh-actor=, =idwr-formal-oracles=, =idwr-triplane-tx=, =idwr-nested-triplane=) were omitted from =server/actor-protocol/build.ss=, leaving them outside the default AOT =Server.__std-make-spec= True-SMP CAS build cohort.
-2. =make-cdcl-clause-store= / =cdcl-store-learn!= in =server/actor-protocol/idwr-ascent-mesh.ss= mutated a bare Scheme =box= with an unsynchronized read-modify-write, allowing lost conflict-clause updates under concurrent True-SMP verifier threads; =ascent-compile-memtree-guards= also accepted out-of-range node IDs and non-u32 domain arguments without fail-closed validation.
+1. Seven Ascent-powered neuro-symbolic IDWR modules (=idwr-engine-mesh=, =idwr-ascent-mesh=, =idwr-fanout-amb=, =idwr-mesh-actor=, =idwr-formal-oracles=, =idwr-triplane-tx=, =idwr-nested-triplane=) were omitted from =server/actor-protocol/build.ss=, leaving them outside the default AOT =Server.__std-make-spec= Actor-Fanout CAS build cohort.
+2. =make-cdcl-clause-store= / =cdcl-store-learn!= in =server/actor-protocol/idwr-ascent-mesh.ss= mutated a bare Scheme =box= with an unsynchronized read-modify-write, allowing lost conflict-clause updates under concurrent Actor-Fanout verifier threads; =ascent-compile-memtree-guards= also accepted out-of-range node IDs and non-u32 domain arguments without fail-closed validation.
 3. Policy-swap dirty-cone invalidation in =server/delta-strata/proof-audit.ss= relied solely on CSR graph traversal (=:std/algorithm/graph=) without an independent =:gerbil-ascent= Semi-Naive Datalog cross-oracle for cycle detection, transitive dirty propagation, and stratified cross-tenant leak detection.
 4. Multi-file atomic transactional workspaces in =server/actor-protocol/idwr-triplane-tx.ss= joined paths via =%join-path=, which returned absolute =rel-path= values verbatim and permitted =..= traversal or symlink escapes outside =root-dir=.
 
@@ -16,14 +16,14 @@ Kontinuum treats =:gerbil-ascent/program/api= (embedded compiled Semi-Naive Data
 
 We enact =REQ-JPROTO-81..85=:
 
-- =REQ-JPROTO-81= (First-Class Ascent AOT Cohort): Promote all seven Ascent-powered neuro-symbolic IDWR modules into =server/actor-protocol/build.ss= and register pure-Scheme =server/delta-strata/ascent-policy-cone.ss= in =server/delta-strata/build.ss=. All modules compile cleanly under True-SMP 8-core CAS (=optimize: #t=) with zero umbrella =csrc/ffi= or build-time =shader-bundle= leakage.
-- =REQ-JPROTO-82= (True-SMP Atomic CDCL Store & Guard Bounds): Replace the bare =box= in =make-cdcl-clause-store= with a mutex-guarded atomic store (=cdcl-store-learn!=, =cdcl-store-learn-many!=, =cdcl-store-conflicts=, =cdcl-store-count=), eliminating lost conflict updates across parallel OS threads, and enforce fail-closed u32/node-range checks in =ascent-compile-memtree-guards=.
+- =REQ-JPROTO-81= (First-Class Ascent AOT Cohort): Promote all seven Ascent-powered neuro-symbolic IDWR modules into =server/actor-protocol/build.ss= and register pure-Scheme =server/delta-strata/ascent-policy-cone.ss= in =server/delta-strata/build.ss=. All modules compile cleanly under Actor-Fanout 8-core CAS (=optimize: #t=) with zero umbrella =csrc/ffi= or build-time =shader-bundle= leakage.
+- =REQ-JPROTO-82= (Actor-Fanout Atomic CDCL Store & Guard Bounds): Replace the bare =box= in =make-cdcl-clause-store= with a mutex-guarded atomic store (=cdcl-store-learn!=, =cdcl-store-learn-many!=, =cdcl-store-conflicts=, =cdcl-store-count=), eliminating lost conflict updates across parallel OS threads, and enforce fail-closed u32/node-range checks in =ascent-compile-memtree-guards=.
 - =REQ-JPROTO-83= (Dual-Engine Ascent Semi-Naive Datalog Policy Dirty-Cone & Patch-DAG Verifier): Add pure-Scheme =server/delta-strata/ascent-policy-cone.ss= (=ascent-compute-policy-dirty-cone=, =ascent-verify-dirty-cone-parity=) running a compiled stratified =:gerbil-ascent= program (=reach=, =cycle_node=, =dirty=, =authorized_dom=, stratified =tenant_leak= and =clean=) wired into =compute-policy-swap-dirty-cone= for mandatory 1:1 CSR parity; add Kernel #3 =ascent-verify-tx-dag-conflicts= in =idwr-ascent-mesh.ss= to detect cyclic patch dependencies and unordered multi-writer path conflicts via stratified Datalog.
 - =REQ-JPROTO-84= (Fail-Closed Root-Confined Transactional Workspace): Replace =%join-path= with =tx-workspace-safe-rel-path?= and =tx-workspace-resolve-path= in =idwr-triplane-tx.ss=, rejecting absolute paths, =.= / =..= traversal, NUL, backslashes, drive colons, empty segments, and intermediate or leaf symlinks escaping canonical =root-dir= before any disk I/O or snapshot mutation.
 - =REQ-JPROTO-85= (Formal Trinity & Live Non-Cached Gate): Prove all invariants across SysML v2 (=KontinuumAscentNeuroSymbolicCohortDatalogDirtyConeAndTxConfinement::Audit()=), Quint (=50,000 x 60= Rust backend), 30 public Lean 4 theorems (=1,143= cumulative public theorems, zero private/unproved obligations, zero digits in theorem names), and a live =gerbil test --no-cache= integration and red-team suite.
 
 * Consequences
 
-- Every Ascent-backed IDWR and Delta-Strata reasoning module compiles AOT under True-SMP CAS with zero C or =docs/README.org= changes and root =build.ss= preserved at 56 LOC.
+- Every Ascent-backed IDWR and Delta-Strata reasoning module compiles AOT under Actor-Fanout CAS with zero C or =docs/README.org= changes and root =build.ss= preserved at 56 LOC.
 - Every =compute-policy-swap-dirty-cone= invocation is independently certified by live =:gerbil-ascent= Semi-Naive Datalog; any cycle, cross-tenant leak, or CSR/Datalog divergence fails closed.
-- Parallel CDCL clause learning conserves 100% of learned conflict tags under concurrent True-SMP threads, and transactional workspace mutations cannot escape their canonical workspace root.
+- Parallel CDCL clause learning conserves 100% of learned conflict tags under concurrent Actor-Fanout threads, and transactional workspace mutations cannot escape their canonical workspace root.

@@ -142,11 +142,11 @@ theorem dag_fast_b1_decode_excluded_under_audit_0ulp
   subst h
   rfl
 
-/-- True Gambit-SMP concurrent overlap latency bound:
+/-- True Gambit-Multicore concurrent overlap latency bound:
     overlapping Scheme control-plane work `tScheme` with async GPU/silicon
     execution `tDevice` takes `max tScheme tDevice`, strictly saving
     `min tScheme tDevice` relative to serial execution `tScheme + tDevice`. -/
-theorem smp_concurrent_overlap_latency_bound (tScheme tDevice : Nat) :
+theorem fanout_concurrent_overlap_latency_bound (tScheme tDevice : Nat) :
     Nat.max tScheme tDevice + Nat.min tScheme tDevice = tScheme + tDevice ∧
     Nat.max tScheme tDevice ≤ tScheme + tDevice := by
   simp only [Nat.max_def, Nat.min_def]

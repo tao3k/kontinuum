@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Wave-23 (ADR-0213, Ceiling XV) True-SMP Adversarial Verification Suite:
+;;; Wave-23 (ADR-0213, Ceiling XV) Actor-Fanout Adversarial Verification Suite:
 ;;;   - `Std.Testing` Property-Based Testing (`REQ-SRCT-1..4`, Cross-Plane Defect M3)
 ;;;   - `complexity-law` empirical `O(1)` verification on L1 immortal `still` slab
 ;;;   - Multi-lane vectorized encode/decode, zero-residual entailment collapse,
@@ -12,7 +12,7 @@
 ;;;   - `Std.Codec` staged RFC-8259 JSON round-trip, `Std.Protocols` CLOS-MOP
 ;;;     fast cache, native `EpistemicStage`, `Std.Telemetry` collector, and
 ;;;     sealed Zero-Any `SrtEngineContract`
-;;;   - 8-worker True-SMP concurrent seqlock + Defect M3 flood stress (`0` torn reads)
+;;;   - 8-worker Actor-Fanout concurrent seqlock + Defect M3 flood stress (`0` torn reads)
 
 (import :std/test
         :std/interface
@@ -161,7 +161,7 @@
   SrtStillSlabSpec.)
 
 ;; ============================================================================
-;; 2. Full Functional, 3-Bridge, Codec, CLOS-MOP, Telemetry & True-SMP Suite
+;; 2. Full Functional, 3-Bridge, Codec, CLOS-MOP, Telemetry & Actor-Fanout Suite
 ;; ============================================================================
 
 (def std-wave-twentythree-semantic-residual-transport-test
@@ -292,7 +292,7 @@
                  SemanticResidualTransportEngine. '((lanes . 32) (silent-corruptions . 1)
                                                     (sem-bits . 128) (raw-bits . 4096))) => #f)))
 
-    (test-case "True-SMP 8-Worker Concurrent Seqlock Readers + Defect M3 Flood Stress (0 torn reads)"
+    (test-case "Actor-Fanout 8-Worker Concurrent Seqlock Readers + Defect M3 Flood Stress (0 torn reads)"
       (let* ((st    (srt-store-create 32 64))
              (errs  (make-atomic-fxbox 0))
              (done  (make-atomic-fxbox 0)))

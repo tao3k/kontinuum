@@ -42,7 +42,7 @@
                ssm-pool-mib: [Integer]
                ssm-ring-max-mib: [Integer]
                tier-disk-mib: [Integer]
-               smp-workers: [Integer])
+               host-workers: [Integer])
        identity: 'benchmarks/decision-head/platform-hardware-profile-contract))
 
 (define-type DecisionHeadScenarioContract

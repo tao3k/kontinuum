@@ -1,4 +1,4 @@
-#+TITLE: Native Gerbil-SMP Zero-Condvar Serving-Plane Actor Convergence Protocol
+#+TITLE: Native Gerbil-Actor Zero-Condvar Serving-Plane Actor Convergence Protocol
 #+STARTUP: overview
 
 - Namespace: Docs.Designs.Server.ServingPlane
@@ -37,7 +37,7 @@ request/egress/scheduler signaling boundary:
    `actor-call-async` closures instead of native `spawn-actor` eager-`ActorState`
    threads and zero-thread static `DirectReplyPeer` fan-out/gather.
 
-* 2. Native Gerbil-SMP Convergence Design (`REQ-NASPP-1..6`)
+* 2. Native Gerbil-Actor Convergence Design (`REQ-NASPP-1..6`)
 
 ** 2.1 Lock-Free Multi-Waiter Broadcast Egress Completion Gate (`serve-egress-mailbox.ss`)
 
@@ -110,5 +110,5 @@ request/egress/scheduler signaling boundary:
 - *Gate 3 (SysML v2)*:
   [[file:../../dev/sysml/compiler/structural-context/actor-serving-plane-protocol.sysml][actor-serving-plane-protocol.sysml]]
   (`REQ-NASPP-1..6`).
-- *Gate 4 (Pure-Scheme Execution, Zero-Warning Verification & 12-Core SMP Stress)*:
+- *Gate 4 (Pure-Scheme Execution, Zero-Warning Verification & 12-Core fan-out Stress)*:
   [[file:../../t/yanxu/Server/actor-serving-plane-protocol-pbt-test.ss][actor-serving-plane-protocol-pbt-test.ss]].

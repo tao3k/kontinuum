@@ -5,7 +5,7 @@ package KontinuumEmmuAsyncOverlapTierMigrateProtocols {
   private import ScalarValues::*;
 
   // ===========================================================================
-  // ADR-0104: True-SMP Zero-Bubble Ping-Pong Dual-Engine Overlap (`EMMU` || `FFN`)
+  // ADR-0104: Actor-Fanout Zero-Bubble Ping-Pong Dual-Engine Overlap (`EMMU` || `FFN`)
   //           & Seqlock-Protected Hysteresis-Guarded KV Tier Migration
   //           (`Runtime.emmu +async-overlap`)
   // ===========================================================================

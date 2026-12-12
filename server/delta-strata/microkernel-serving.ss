@@ -101,7 +101,7 @@
        ((= (u32vector-ref v i) tid) i)
        (else (lp (fx+ i 1)))))))
 
-;; Builds a cached, True-SMP-safe Stage-4 `(score-fn tid staged-h)` backed by
+;; Builds a cached, Actor-Fanout-safe Stage-4 `(score-fn tid staged-h)` backed by
 ;; REAL C11 `ADR-0113` `run-adr0113-sparse-q6k-cegar-step!` (`I8MM Q6_K` sparse
 ;; `LM-Head` + optional CEGAR clean-freeze merge).
 ;; Returns `(values #t 200 score-fn stats-fn)` or `(values #f code error-reason)`.

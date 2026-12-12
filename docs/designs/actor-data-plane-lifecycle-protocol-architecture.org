@@ -30,7 +30,7 @@ four remaining native concurrency and modularity gaps:
    ~engine-actor.ss~ (653L) exceeded the 650-line modularity boundary, and
    ~shm-slab-lane.ss~ defaulted ~max-workers~ to a hardcoded ~8~.
 
-* 2. Native Gerbil-SMP Design (`REQ-NADPLP-1..6`)
+* 2. Native Gerbil-Actor Design (`REQ-NADPLP-1..6`)
 
 ** 2.1 Packed `(closed-bit | active-ops)` Inline Atomic Drain-Before-Unmap / Drain-Before-Purge (`REQ-NADPLP-1`)
 

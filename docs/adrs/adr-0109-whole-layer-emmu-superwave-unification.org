@@ -44,7 +44,7 @@ one whole-layer multiplicative execution stack.
 3. *Explicit Yuanxu Runtime DI Unification & TDP-Paced Wave Pipeline*:
    - Exposes =(emmu ... +superwave-unify)= in [[file:../../init.ss][init.ss]], adds isolated Lever-E
      domain FFI [[file:../../csrc/ffi-superwave.ss][ffi-superwave.ss]], and adds
-     =dynamic-wave-execute-tdp-paced-smp!= in
+     =dynamic-wave-execute-tdp-paced-fanout!= in
      [[file:../../runtime/wave-pipeline/dynamic-pipeline.ss][dynamic-pipeline.ss]].
 
 ** Requirements & Scenarios
@@ -63,7 +63,7 @@ interior reads, and enforce live available-RAM admission and TDP E-Core pacing w
 
 **** Scenario: Multi-Cohort Super-Wave Compaction and 4 E-Core ATTN-3 Co-Execution
 - WHEN 16 requests x 64 tokens (=1,024= logical tokens) spanning multiple tenants and LoRA
-  policies run through =compact-emmu-merkle-superwave!= and =execute-emmu-attn3-head-role-smp!=
+  policies run through =compact-emmu-merkle-superwave!= and =execute-emmu-attn3-head-role-fanout!=
   under =efficiency-background= (4 E-Cores) and =interactive-performance= (8 P-Cores).
 - THEN cross-tenant/cross-LoRA cohorts never alias, gather/scatter output matches uncompacted
   execution bit-for-bit (=0-ULP=), local heads suffer zero NaN leakage, and 4 E-Core output

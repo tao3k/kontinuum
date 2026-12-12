@@ -7,7 +7,7 @@
 #+PROPERTY: ARTIFACT_CLASS adr
 
 * Status
-Accepted (Formally Verified via Lean 4 / Quint Rust 100k / Strict SysML v2 + True-SMP PBT + Apple Silicon Metal E2E).
+Accepted (Formally Verified via Lean 4 / Quint Rust 100k / Strict SysML v2 + Actor-Fanout PBT + Apple Silicon Metal E2E).
 
 * Context
 Following the convergence of the `DELC-GraphKV` epistemic lattice session and the eight-engine
@@ -47,7 +47,7 @@ frontier governance coordinator, two structural gaps remained in the live execut
 
 * Consequences
 - P-core Plane-A reads and 128-bit ghost scans run lock-free with zero mutex contention against
-  E-core Plane-B mutations and zero torn reads under True-SMP `-:p4`.
+  E-core Plane-B mutations and zero torn reads under Actor-Fanout `-:p4`.
 - All ten verified still-slab engines participate live in `Server.epistemic-plane` and live
   Apple Silicon Metal serving with strict quadruple-epoch fencing and exact-once atomic shutdown.
 - All monotonic repository invariants (`EXPLICIT_FFI <= 13`, `METAL_FILES <= 1`, `CSRC_DOT_C = 0`,

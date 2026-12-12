@@ -2,14 +2,14 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Wave-18 True-SMP Verification Suite (ADR-0208):
+;;; Wave-18 Actor-Fanout Verification Suite (ADR-0208):
 ;;;   - Ceiling XIV `Std.Algorithms` #33 `+reversible-epistemic-continuation`
 ;;;   - Ceiling XXXIV lock-free zero-alloc `epistemic-decision-collapse-lookup-fast`
 ;;;   - 100% Zero-`Any` sealed `Record` + `Function.` convergence across `Std.*`
 ;;;   - Real SRFI-226 multi-shot delimited continuation isolation
 ;;;   - Live bridges to `EpistemicDecisionCollapseEngine.` & `Std.Cache`
 ;;;   - Declarative `Std.Codec`, CLOS-MOP `clos-gen-cache-call-fast!`, `EpistemicStage`,
-;;;     `Std.Telemetry`, `Std.Testing` PBT/O(1)/Bench, and 8-worker True-SMP seqlock stress
+;;;     `Std.Telemetry`, `Std.Testing` PBT/O(1)/Bench, and 8-worker Actor-Fanout seqlock stress
 
 (import :std/test
         :std/interface
@@ -131,7 +131,7 @@
   ReversibleContinuationSpec.)
 
 ;; ============================================================================
-;; 2. Full Architectural, SRFI-226, Bridge, Codec, MOP & 8-Worker SMP Suite
+;; 2. Full Architectural, SRFI-226, Bridge, Codec, MOP & 8-Worker fan-out Suite
 ;; ============================================================================
 
 (def std-wave-eighteen-reversible-continuation-and-fast-collapse-test
@@ -279,7 +279,7 @@
               (check (cdr (assq 'safe? out)) => #t)))
           (check (pair? lines) => #t))))
 
-    (test-case "6. 8-worker True-SMP concurrent seqlock stress across Reversible + Fast Collapse"
+    (test-case "6. 8-worker Actor-Fanout concurrent seqlock stress across Reversible + Fast Collapse"
       (let* ((slab (reversible-slab-create 8 4096))
              (dc   (epistemic-decision-collapse-create 256 0.75))
              (kClean 888001)
@@ -296,7 +296,7 @@
                     (lp (fx+ w 1)
                         (cons
                           (spawn/name
-                            'rec-smp-reader
+                            'rec-fanout-reader
                             (lambda ()
                               (let rlp ((i 0))
                                 (when (fx< i 4000)
@@ -311,7 +311,7 @@
                           acc)))))
                (writer
                 (spawn/name
-                  'rec-smp-writer
+                  'rec-fanout-writer
                   (lambda ()
                     (let wlp ((i 0))
                       (when (fx< i 200)

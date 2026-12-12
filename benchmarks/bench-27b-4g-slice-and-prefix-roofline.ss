@@ -22,7 +22,7 @@
         :std/sync/completion
         :tao3k/kontinuum/profiles/inference/concurrency-core
         :tao3k/kontinuum/server/http-plane/http-json
-        :tao3k/kontinuum/server/compute-plane/worker-executor
+        :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation)
 
@@ -42,11 +42,11 @@
 
 (def (%bench-64l-rolling-mmap-slice!)
   (displayln "=== [1/3] LIVE 64-LAYER MMAP GGUF ROLLING COLD-LAYER SRFI-226 BENCHMARK ===")
-  (smp-exec-reset!)
+  (actor-exec-reset!)
   (reset-memory-governor!)
   (reset-layer-slice-continuation-metrics!)
   (let* ((pol (make-concurrency-profile-desc 'bench-64l 4 64 4 4 4 64 2 2 192 2 1))
-         (_   (smp-exec-install-policy! pol +ref-mem-envelope-27b-4g+))
+         (_   (actor-exec-install-policy! pol +ref-mem-envelope-27b-4g+))
          (_   (apply-memory-envelope-policy! +ref-mem-envelope-27b-4g+))
          (n-layers 64)
          (H 512)
@@ -232,7 +232,7 @@
           (emmu-arena-destroy! arena)
           (c-kont-model-destroy m)
           (when (file-exists? gguf-path) (delete-file gguf-path))
-          (smp-exec-shutdown!))))))
+          (actor-exec-shutdown!))))))
 
 (def (%bench-27b-metal-roofline!)
   (displayln "=== [2/3] LIVE APPLE METAL 27B RAW PTQ1_0 & HYBRID-SSM LINEAGE-GQA PROBES ===")

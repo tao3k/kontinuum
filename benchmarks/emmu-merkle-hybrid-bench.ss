@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Full-Stack True-SMP 8W AOT Benchmark for ADR-0105 (`Runtime.emmu +merkle-hybrid`):
+;;; Full-Stack Actor-Fanout 8W AOT Benchmark for ADR-0105 (`Runtime.emmu +merkle-hybrid`):
 ;;;   1. Tenant-Bound Merkle-Sealed Super32 Prefix Deduplication (`B=16, 8K = 256 blks`,
 ;;;      `240/256` shared prefix -> `4,096 -> 496` physical blocks = `8.26x` physical cut,
 ;;;      `16,384x` compound KV DRAM cut over dense FP32!).
@@ -199,14 +199,14 @@
                    (let ((fn (if (fx= (u8vector-ref sched L) +emmu-layer-kind-gdn-5tier+)
                                (lambda (mb i) (gdn-fn g0-s g1-s L mb i))
                                (lambda (mb i) (gqa-fn a0-s a1-s L mb i)))))
-                     (dynamic-wave-execute-smp! es pool (lambda (_w _s i) (fn 0 i)) 4 1)
-                     (dynamic-wave-execute-smp! es pool (lambda (_w _s i) (fn 1 i)) 4 1))
-                   (dynamic-wave-execute-smp! fs pool (lambda (_w _s i) (ffn-fn f0-s f1-s L 0 i)) 4 1)
-                   (dynamic-wave-execute-smp! fs pool (lambda (_w _s i) (ffn-fn f0-s f1-s L 1 i)) 4 1)
+                     (dynamic-wave-execute-fanout! es pool (lambda (_w _s i) (fn 0 i)) 4 1)
+                     (dynamic-wave-execute-fanout! es pool (lambda (_w _s i) (fn 1 i)) 4 1))
+                   (dynamic-wave-execute-fanout! fs pool (lambda (_w _s i) (ffn-fn f0-s f1-s L 0 i)) 4 1)
+                   (dynamic-wave-execute-fanout! fs pool (lambda (_w _s i) (ffn-fn f0-s f1-s L 1 i)) 4 1)
                    (lp (fx+ L 1))))))
            (run-unified!
              (lambda ()
-               (execute-emmu-hybrid-graph-pingpong-smp!
+               (execute-emmu-hybrid-graph-pingpong-fanout!
                  plan pool
                  (lambda (L mb i) (gdn-fn g0-u g1-u L mb i))
                  (lambda (L mb i) (gqa-fn a0-u a1-u L mb i))
@@ -235,7 +235,7 @@
                    " 0ulp=" eq-0ulp)))))
 
 (def (main . _args)
-  (displayln "=== ADR-0105 Merkle-Sealed Prefix Dedup & Parameterized Full-Model Hybrid Graph (8W True-SMP) ===")
+  (displayln "=== ADR-0105 Merkle-Sealed Prefix Dedup & Parameterized Full-Model Hybrid Graph (8W Actor-Fanout) ===")
   (displayln "cap_emmu_merkle_hybrid=" (substrate-has-emmu-merkle-hybrid?)
              " policy_bits=" (substrate-caps-policy-bits (active-substrate-caps)))
   (%bench-merkle-dedup 16 256 32 240 20)

@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; True-SMP Server Unit Verification for ADR-0054 (Stage IV):
+;;; Actor-Fanout Server Unit Verification for ADR-0054 (Stage IV):
 ;;;   1. Live CBMC #41 C11 Program Custody FFI (`c-kont-program-budget-check-params`,
 ;;;      `c-kont-branch-rollback-check`, `c-kont-rollout-receipt-check`) expanded via
 ;;;      compile-time `defsyntax` macro (`csrc/ffi-model-props.ss`) and wired live

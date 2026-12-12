@@ -4,7 +4,7 @@
 ;;;
 ;;; Live Dual-Node Loopback TCP Failover, Anti-Split-Brain Epoch Fencing,
 ;;; 4-Level POO json-proto Inheritance, Red-Team Tamper/Replay/Loop 508,
-;;; Cluster Router Wire Interop & 8-Thread True-SMP Concurrency Suite
+;;; Cluster Router Wire Interop & 8-Thread Actor-Fanout Concurrency Suite
 ;;; for ADR-0141 (`Runtime.emmu +distributed-handoff-mesh`).
 
 (import :std/test
@@ -266,9 +266,9 @@
             (release-emmu-distributed-handoff-node-bundle! bnd-a)
             (release-emmu-distributed-handoff-node-bundle! bnd-b)))))
 
-    (test-case "8-thread True-SMP concurrent export, fenced accept, replay fence & peer selection"
-      (let* ((mesh-a (make-distributed-handoff-mesh "smp-node-a" max-handoff-hops: 4))
-             (mesh-b (make-distributed-handoff-mesh "smp-node-b" max-handoff-hops: 4))
+    (test-case "8-thread Actor-Fanout concurrent export, fenced accept, replay fence & peer selection"
+      (let* ((mesh-a (make-distributed-handoff-mesh "fanout-node-a" max-handoff-hops: 4))
+             (mesh-b (make-distributed-handoff-mesh "fanout-node-b" max-handoff-hops: 4))
              (threads
                (let lp ((i 0) (acc '()))
                  (if (= i 8)
@@ -278,16 +278,16 @@
                          (cons
                            (spawn
                              (lambda ()
-                               (let ((sid (string-append "smp-sess-" (number->string tid)))
+                               (let ((sid (string-append "fanout-sess-" (number->string tid)))
                                      (td  (+ 2000 tid)))
                                  (distributed-handoff-mesh-register-owned! mesh-a sid td epoch: 1)
                                  (let-values (((eok? est _er env)
-                                               (distributed-handoff-mesh-export! mesh-a sid td "smp-node-b")))
+                                               (distributed-handoff-mesh-export! mesh-a sid td "fanout-node-b")))
                                    (unless (and eok? (= est 200))
-                                     (error "smp export failed"))
+                                     (error "fanout export failed"))
                                    (let-values (((aok? ast _ar nep)
                                                  (distributed-handoff-mesh-accept!
-                                                   mesh-b sid td "smp-node-a"
+                                                   mesh-b sid td "fanout-node-a"
                                                    (DistributedHandoffEnvelope-source-epoch env)
                                                    (DistributedHandoffEnvelope-target-epoch env)
                                                    (DistributedHandoffEnvelope-hop-count env)
@@ -295,11 +295,11 @@
                                                    (DistributedHandoffEnvelope-ticket-digest-hex env)
                                                    (DistributedHandoffEnvelope-envelope-seal-hex env))))
                                      (unless (and aok? (= ast 200) (= nep 2))
-                                       (error "smp accept failed"))
+                                       (error "fanout accept failed"))
                                      ;; Replay MUST be fenced with 409
                                      (let-values (((rok? rst rrsn _rep)
                                                    (distributed-handoff-mesh-accept!
-                                                     mesh-b sid td "smp-node-a"
+                                                     mesh-b sid td "fanout-node-a"
                                                      (DistributedHandoffEnvelope-source-epoch env)
                                                      (DistributedHandoffEnvelope-target-epoch env)
                                                      (DistributedHandoffEnvelope-hop-count env)
@@ -307,7 +307,7 @@
                                                      (DistributedHandoffEnvelope-ticket-digest-hex env)
                                                      (DistributedHandoffEnvelope-envelope-seal-hex env))))
                                        (unless (and (not rok?) (= rst 409) (eq? rrsn 'stale-epoch))
-                                         (error "smp replay fence failed"))))))))
+                                         (error "fanout replay fence failed"))))))))
                            acc)))))))
         (for-each thread-join! threads)
         (let ((ta (distributed-handoff-mesh-telemetry mesh-a))

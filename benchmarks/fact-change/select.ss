@@ -1,6 +1,6 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
-;; Output is a Scheme datum consumed by the native SMP probe.
+;; Output is a Scheme datum consumed by the native fan-out probe.
 (import :gerbil-ascent/program/api
         (prefix-in :clan/poo/graph/schedule graph.)
         (only-in :tao3k/kontinuum/compiler/contract-decoder/objects

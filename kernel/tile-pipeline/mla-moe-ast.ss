@@ -20,7 +20,7 @@
 ;;;         6. `kont_msl_mla_norm_rope_scatter_0ulp`
 ;;;         7. `kont_msl_mla_absorbed_attn_split8_0ulp`
 ;;;
-;;; Compiled AOT True-SMP & standalone `gxi` shader CST module (composable with POO prototypes).
+;;; Compiled AOT Actor-Fanout & standalone `gxi` shader CST module (composable with POO prototypes).
 
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c-ast

@@ -171,14 +171,14 @@
                      (if (fx= mb 0) f0-c f1-c))))))
            (run-cpu-only!
              (lambda ()
-               (execute-emmu-hybrid-graph-pingpong-smp!
+               (execute-emmu-hybrid-graph-pingpong-fanout!
                  plan pool
                  (make-gdn-fn g0-c g1-c per-h4)
                  (make-gqa-fn a0-c a1-c per-p4)
                  ffn-cpu 'unified-steal)))
            (run-hetero-metal!
              (lambda ()
-               (execute-emmu-hybrid-metal-uma-pingpong-smp!
+               (execute-emmu-hybrid-metal-uma-pingpong-fanout!
                  plan pool
                  (make-gdn-fn g0-m g1-m per-h4)
                  (make-gqa-fn a0-m a1-m per-p4)

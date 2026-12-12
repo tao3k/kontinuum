@@ -5,7 +5,7 @@
 ;;; ADR-0071 & Lever E Permanent Architectural Regression Gate (`server-ffi-boundary-test.ss`):
 ;;;   1. `REQ-DOMAIN-DECOUPLED-FFI`: 0 umbrella `:tao3k/kontinuum/csrc/ffi` imports
 ;;;      in `server/`, `bin/kontinuum-serve.ss`, or transitive server-lib core files;
-;;;      `smp-pool.ss` decoupled from `ffi-verify`; every `csrc/include/kont_abi*.h`
+;;;      `fanout-pool.ss` decoupled from `ffi-verify`; every `csrc/include/kont_abi*.h`
 ;;;      strictly `< 600` lines (`< 800` ADR-0071 ceiling).
 ;;;   2. `REQ-SINGLE-SOURCE-KERNEL-CODEGEN`: `shadow_handwritten_count == 0` for
 ;;;      retired `shaders_ptq1_s18_roofline.h` & `shaders_ptq1_x3_fast.h`, plus live
@@ -108,7 +108,7 @@
 
 (def server-ffi-boundary-test
   (test-suite "ADR-0071 & Lever E: Domain FFI, Single-Source Metal Codegen & Anti-Silo Hot-Path Gates"
-    (test-case "REQ-DOMAIN-DECOUPLED-FFI: 0 umbrella FFI imports, smp-pool decoupled & kont_abi*.h < 600L"
+    (test-case "REQ-DOMAIN-DECOUPLED-FFI: 0 umbrella FFI imports, fanout-pool decoupled & kont_abi*.h < 600L"
       (let* ((srv-files (%collect-ss "server"))
              (all-files (append '("server/http-plane/kontinuum-serve.ss"
                                   "runtime/evolution/device-eval-bridge.ss"
@@ -123,7 +123,7 @@
                                 (directory-files "csrc/include"))))
         (check (> (length srv-files) 40) => #t)
         (check offenders => '())
-        (check (%file-has-exact-import? "server/compute-plane/worker-pool.ss" ":tao3k/kontinuum/csrc/ffi-verify") => #f)
+        (check (%file-has-exact-import? "runtime/concurrency/features/actor-worker-pool/pool.ss" ":tao3k/kontinuum/csrc/ffi-verify") => #f)
         ;; Domain FFI fanout budgets (preventing future umbrella re-coupling;
         ;; excludes `kontinuum-serve.ss` entrypoint moved from top-level `bin/`):
         (let ((srv-lib-files (filter (lambda (f) (not (string=? f "server/http-plane/kontinuum-serve.ss")))
@@ -224,7 +224,7 @@
       (check (shutdown-moe-strata-cache!) => 'stopped))
 
     (test-case "Root build.ss & Justfile enforce Yuanxu Server __std-make-spec projection, FFI guard, defbuild-script, -MMD, native gerbil build, single-source codegen & serve-dev"
-      (check (file-exists? "dev/build-smp-serve.ss") => #f)
+      (check (file-exists? "dev/build-fanout-serve.ss") => #f)
       (check (file-exists? "dev/build-kontinuum.ss") => #f)
       (let ((drv   (call-with-input-file "build.ss"             (lambda (p) (read-line p #f))))
             (bjust (call-with-input-file "dev/just/build.just"  (lambda (p) (read-line p #f))))
@@ -241,5 +241,5 @@
         (check (not (not (string-contains bjust "gerbil build"))) => #t)
         (check (not (not (string-contains bjust "gerbil deps --install"))) => #t)
         (check (string-contains bjust "prepare-store") => #f)
-        (check (string-contains bjust "build-smp-upstream") => #f)
+        (check (string-contains bjust "build-fanout-upstream") => #f)
         (check (not (not (string-contains sjust "serve-dev"))) => #t)))))

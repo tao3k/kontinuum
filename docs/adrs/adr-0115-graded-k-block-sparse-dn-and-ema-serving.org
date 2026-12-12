@@ -45,7 +45,7 @@ audit finding =F7= (uncoerced FFI fixnum return-type annotations in =runtime/emm
      duplication, zero new shaders, strictly =< 800= lines).
 2. *Pure Hexagonal Yuanxu DI (=Runtime.emmu +graded-sparse-serving=), Lever-E FFI & F7 Fix*:
    - Dedicated FFI [[file:../../csrc/ffi-graded-sparse-serving.ss][ffi-graded-sparse-serving.ss]]
-     registered in =dev/build-smp-serve.ss=; hexagonal module
+     registered in =dev/build-fanout-serve.ss=; hexagonal module
      [[file:../../runtime/emmu/graded-sparse-serving.ss][graded-sparse-serving.ss]] mounted under
      =runtime/emmu/features/graded-sparse-serving/{types,objects,interface}.ss=,
      =runtime/emmu/interface.ss=, and =init.ss= (zero sibling static imports).
@@ -75,12 +75,12 @@ update per-tenant telemetry via deterministic fixed-point integer EMA
 closed-loop CEGAR margin adaptation within =[min_margin, max_margin]= while locking
 =max_margin= under Audit-Exact.
 
-**** Scenario: Self-Calibrating 13-Lever Metal 3 Serving & Multi-Tenant 8x SMP Parity
+**** Scenario: Self-Calibrating 13-Lever Metal 3 Serving & Multi-Tenant 8x fan-out Parity
 - WHEN =POST /v1/emmu/sessions/wave= executes across small (=|U| = 256=) and wide (=|U| = 4,096=)
-  subspaces on Apple M2 Pro Metal 3 + ARM64 =I8MM=, and across 8 concurrent True-SMP tenants.
+  subspaces on Apple M2 Pro Metal 3 + ARM64 =I8MM=, and across 8 concurrent Actor-Fanout tenants.
 - THEN the online integer EMA self-calibrates =|U|=256 -> inline= (=841,673= 16L E2E tok/s) and
   =|U|=4,096 -> async-overlap= (=884,474= 16L E2E tok/s, =1.96x= faster than fixed-inline),
-  Audit-Exact closes all 13 sparse levers (=303,514= 16L E2E tok/s, =pb=0, nan=0=), and 8x SMP
+  Audit-Exact closes all 13 sparse levers (=303,514= 16L E2E tok/s, =pb=0, nan=0=), and 8x fan-out
   tenants maintain bit-exact integer EMA parity (=1W == 8W=) with =403/422/429= fail-closed guards.
 
 ** Verification & Evidence

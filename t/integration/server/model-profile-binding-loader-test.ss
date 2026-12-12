@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; True-SMP Server Integration Suite: Declarative Model Profile Weight-Binding
+;;; Actor-Fanout Server Integration Suite: Declarative Model Profile Weight-Binding
 ;;; Table FFI Parity, Fail-Closed Rejection & Live Zero-C-Edit Model Onboarding
 ;;; across BOTH GGUF and HuggingFace Safetensors (`Dense GQA` + `Hybrid DeltaNet SSM`).
 

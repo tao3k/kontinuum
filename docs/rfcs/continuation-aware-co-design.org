@@ -98,7 +98,7 @@ ownership transfer.
 | *Gerbil-POO* | =compiler/graph-ir=, =profiles/inference= | Express versioned state regions, access privileges (=read=/=write=/=reduce=), aliases, sealed contracts, and target extension prototypes. |
 | *Gerbil-Ascent* | =kernel/tile-schedule=, =compiler/ascent-scheduler= | Independently verify region independence, WAW/WAR/RAW hazards, effect linearity across =replay= cuts, 0-ULP invariance, and admissible schedule waves. |
 | *Scheme Metaprogramming & Composable Schedules* | =kernel/tile-schedule=, =kernel/tile-pipeline= | Provide Exo 2-style stable cursors, inspection queries, and composable rewrites (=fuse-region=, =place-cut=, =set-cut-policy=, =pack-shared-prefix=, =select-tile-width=) that lower directly to native execution descriptors. |
-| *Gambit-SMP + C11/Metal Substrate* | =runtime/continuation=, =runtime/batch-coalescer=, =csrc/metal/= | Retain only runtime-dependent choices (arrivals, dynamic failure/branch outcomes, live orphan GPU ticket retirement, and active memory pressure). |
+| *Gambit-Multicore + C11/Metal Substrate* | =runtime/continuation=, =runtime/batch-coalescer=, =csrc/metal/= | Retain only runtime-dependent choices (arrivals, dynamic failure/branch outcomes, live orphan GPU ticket retirement, and active memory pressure). |
 
 ** 4. Falsifiable M2 Pro Empirical Hypotheses & Experimental Protocol
 

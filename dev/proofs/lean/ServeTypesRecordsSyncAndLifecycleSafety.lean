@@ -261,7 +261,7 @@ def applyServeRecordsTrace (s : ServeRecordsState) : List ServeRecordsAction →
   | [] => s
   | a :: rest => applyServeRecordsTrace (applyServeRecordsAction s a) rest
 
-/-- Core safety invariant preserved across all reachable interleaved SMP traces. -/
+/-- Core safety invariant preserved across all reachable interleaved fan-out traces. -/
 def ServeRecordsInv (s : ServeRecordsState) : Prop :=
   s.factInvCap > 0 ∧
   s.ingressRegCap > 0 ∧

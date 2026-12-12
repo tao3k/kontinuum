@@ -498,7 +498,7 @@
   val)
 
 ;; Lock-free CAS high-watermark update: atomically sets `max-abox = max(cur, sample)`.
-;; Note: Gerbil-SMP `atomic-fxbox-compare-and-swap!` returns the previous `:fixnum`.
+;; Note: Gerbil-Actor `atomic-fxbox-compare-and-swap!` returns the previous `:fixnum`.
 (def (delimited-gateway-record-max-in-flight! max-abox sample)
   (let lp ()
     (let ((cur (atomic-fxbox-ref max-abox (memory-order acquire))))

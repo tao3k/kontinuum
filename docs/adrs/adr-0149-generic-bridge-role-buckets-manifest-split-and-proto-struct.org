@@ -1,6 +1,6 @@
 #+TITLE: ADR-0149: Generic POO Role-Bucket Protocol Bridge Compiler, <800L Residency Manifest Split & Single-Source `define-proto-struct`
 #+DATE: 2026-12-07
-#+STATUS: Proposed (Verified on True-SMP)
+#+STATUS: Proposed (Verified on Actor-Fanout)
 #+REQUIREMENTS: REQ-JPROTO-36, REQ-JPROTO-37, REQ-JPROTO-38, REQ-JPROTO-39, REQ-JPROTO-40
 
 * Context
@@ -34,11 +34,11 @@ We land three strictly zero-C, zero-~:clan/poo/mop~, zero-~server/idwr-mesh/~ (~
 - *REQ-JPROTO-39 (Inventory, Layering & Standalone Build DAG Parity)*:
   - Preserve ~58~ canonical zero-digit JSON prototypes (~16~ manifests + ~6~ platforms + ~36~ inference, ~0~ orphans), ~IDWR_MESH=0~, ~C=0~, ~README=0~, ~RUNTIME_IMPORTS_SERVER=0~, ~PROFILES_IMPORTS_RUNTIME=0~, ~TOP_LEVEL_SERVER_SS=0~, ~TOP_LEVEL_BIN_EXISTS=0~, ~EXE_BUILD_SLOTS=1~, and ~< 800~ LOC across both ~server/**/*.ss~ and ~runtime/residency/*.ss~.
 
-- *REQ-JPROTO-40 (Zero-Digit Formal Trinity & Live True-SMP Verification)*:
+- *REQ-JPROTO-40 (Zero-Digit Formal Trinity & Live Actor-Fanout Verification)*:
   - SysML v2: ~dev/sysml/compiler/structural-context/bridge-role-buckets-and-proto-struct.sysml~
   - Quint (pure-integer Rust backend): ~dev/proofs/quint/bridge-role-buckets-and-proto-struct/bridge_role_buckets_and_proto_struct.qnt~
   - Lean 4 (30 public theorems, 0 private, ~-DwarningAsError=true~): ~dev/proofs/lean/BridgeRoleBucketsAndProtoStructSafety.lean~
-  - True-SMP E2E test: ~t/integration/server/bridge-role-buckets-and-proto-struct-test.ss~
+  - Actor-Fanout E2E test: ~t/integration/server/bridge-role-buckets-and-proto-struct-test.ss~
 
 * Consequences
 - Adding a 4th, 5th, or Nth ~/v1/protocols/<subfeature>/*~ child overlay requires zero edits to ~%compile-bridge-index~; both ~.classify-path~ and ~.summary~ adapt automatically from POO slot inheritance.

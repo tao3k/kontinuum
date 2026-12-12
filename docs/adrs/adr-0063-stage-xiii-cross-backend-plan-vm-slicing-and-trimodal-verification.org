@@ -132,7 +132,7 @@ tracked independently in a parallel session):
 | Lean 4 Machine-Checked Proofs | =LayerSliceContinuationSafety.lean= (6 theorems, 0 =sorry=) | =LEAN_SUITE_OK (warning_as_error=true)= |
 | Quint Protocol + 5 Mutants | =layer-slice-continuation-yield= | =QUINT_SPEC_OK= (simulation + 5/5 mutants caught) |
 | CBMC C11 Bounds + 4 Mutants | =layer-slice-bounds-c11= | =CBMC_HARNESS_OK= (4/4 mutants caught) |
-| True-SMP Server Regressions | =layer-slice-continuation-test.ss=, =stage12-closed-loop-slice-tuner-test.ss=, =plan-vm-and-cross-backend-ast-test.ss= | 3/3 =HARNESS-OK= |
+| Actor-Fanout Server Regressions | =layer-slice-continuation-test.ss=, =stage12-closed-loop-slice-tuner-test.ss=, =plan-vm-and-cross-backend-ast-test.ss= | 3/3 =HARNESS-OK= |
 | Live Dual-Backend HTTP/SSE E2E | =t/integration/http/sealed-stage13-slice-tuner-e2e-test.ss= | =HARNESS-OK= (Apple Metal + CPU live =slice_segments_executed > 0=, =Metal == CPU=, =live_cow_slabs == 0=, =SIGTERM rc == 0=) |
 
 ** 4. Consequences

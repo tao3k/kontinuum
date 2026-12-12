@@ -171,7 +171,7 @@
             (check dlen => 4)
             ;; 1. Single Jump-Forward speculative wave emits ALL 4 forced tokens + 1 branching bonus token (= 5 tokens in 1 wave!):
             (let ((desc (vector (vector seq-jf 4 6 drafts 0 dlen #f dfa 0 '() #f #f 0))))
-              (check (smp-exec-spec-wave-core! eng m bctx tok 64 64 #f desc 0 1 #t stride ot oc ow oh ol tc ti tl 1) => 1)
+              (check (actor-exec-spec-wave-core! eng m bctx tok 64 64 #f desc 0 1 #t stride ot oc ow oh ol tc ti tl 1) => 1)
               (check (u32vector-ref oc 0) => 5)
               (check (u32vector-ref ow 0) => 4)) ;; 100% (4/4) forced-span acceptance!
             ;; 2. Reference Serial B=1 masked decoding (5 separate waves):

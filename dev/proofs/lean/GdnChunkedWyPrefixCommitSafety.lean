@@ -117,7 +117,7 @@ theorem wy_gram_l1_bounded (T : Nat) (hT : T ≤ 32) :
   omega
 
 /-- Theorem 9: Disjoint `(chain, head)` slices `[hLo1, hHi1)` and `[hLo2, hHi2)` access
-    disjoint state matrices of size `stateElems` (data-race-free True-SMP execution). -/
+    disjoint state matrices of size `stateElems` (data-race-free Actor-Fanout execution). -/
 theorem wy_head_slice_disjoint
     (h1 h2 hHi1 stateElems elem1 elem2 : Nat)
     (hDisj : h1 < hHi1 ∧ hHi1 ≤ h2)

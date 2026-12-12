@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 29 Live Apple M2 Pro Verification (`REQ-IDWR-26`, Gambit True-SMP `gxi -:p4`):
+;;; Phase 29 Live Apple M2 Pro Verification (`REQ-IDWR-26`, Gambit Actor-Fanout `gxi -:p4`):
 ;;;   Real Darwin Mach (`host_statistics64`) + `sysctl kern.memorystatus_vm_pressure_level`
 ;;;   Kernel Pressure Governor driving autonomous `OpenJev-4B` Single-Active-Big-MoE
 ;;;   routing across 2 OS processes (`Coordinator = 0 MB GPU`):

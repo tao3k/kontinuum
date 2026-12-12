@@ -504,7 +504,7 @@ package KontinuumActorOffheapFabricProtocols {
         attribute :>> strictMonotonicSeq = true;
         attribute :>> badTagSealed = false;
         attribute :>> txPinReleasedOnError = true;
-        attribute :>> connectHandlesEintr = false; // Trial 3 True-SMP heartbeat bug
+        attribute :>> connectHandlesEintr = false; // Trial 3 Actor-Fanout heartbeat bug
     }
 
     part rejectedFlatRtldDefault : EvpAbiProvenanceContract {

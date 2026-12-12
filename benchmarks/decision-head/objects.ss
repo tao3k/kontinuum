@@ -39,7 +39,7 @@
   ssm-pool-mib: 1024
   ssm-ring-max-mib: 256
   tier-disk-mib: 4096
-  smp-workers: 4)
+  host-workers: 4)
 
 (.def DecisionHeadScenarioBase.
   scenario-id: 'decision-head-base

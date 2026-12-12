@@ -199,7 +199,7 @@
 ;;   Step: Real C11 fused `RMSNorm->Q8_0` + sparse `Q6_K` vocab + cached `x_norm` LoRA
 ;;     -> Epistemic vocab epilogue (may abort or escalate Episodic-TTT reusing `x_norm`!)
 ;;     -> perform! `'sse/check-alive` (4 'before-gdn-commit) [skips 1 stage]
-;;   Step: `'gdn/commit-decision` -> `execute-gdn-wy-commit-prefix-smp!` (`0..T`)
+;;   Step: `'gdn/commit-decision` -> `execute-gdn-wy-commit-prefix-fanout!` (`0..T`)
 (def (execute-unified-hybrid-oopp-wave/sse-guarded! cfg)
   (let* ((pool        (hash-get cfg "slab_pool"))
          (dtag        (hash-get cfg "domain_tag"))
@@ -264,7 +264,7 @@
                         (hash-put! h "xnorm_computed_count" 0)
                         h)))
     ;; Step: Readonly GDN WY speculative draft evaluation (`S_0` untouched!)
-    (execute-gdn-wy-eval-smp! gdn-plan gdn-s gdn-q gdn-k gdn-v gdn-a gdn-b gdn-delta gdn-out pool)
+    (execute-gdn-wy-eval-fanout! gdn-plan gdn-s gdn-q gdn-k gdn-v gdn-a gdn-b gdn-delta gdn-out pool)
     (hash-put! trace "gdn_eval_ran" #t)
     (perform! 'sse/check-alive (list 1 'after-gdn-eval trace))
 
@@ -315,7 +315,7 @@
                      (k4s   (if gov-slab (hash-get gov-slab "k4_scales")   (hash-get cfg "attn_k4_scales_f32")))
                      (v4    (if gov-slab (hash-get gov-slab "v4_u8")       (hash-get cfg "attn_v4_slab_u8")))
                      (v4s   (if gov-slab (hash-get gov-slab "v4_scales")   (hash-get cfg "attn_v4_scales_f32"))))
-                 (execute-emmu-mixed-kv-2d-smp!
+                 (execute-emmu-mixed-kv-2d-fanout!
                    pmq attn-q kmin-use kmax-use bdom-use bseq-use btier
                    k8 k8s v8 v8s k4 k4s v4 v4s attn-rdoms attn-out kout pool)
                  (let ((live-hot  (if gov-snap (hash-get gov-snap "hot_blocks")
@@ -337,7 +337,7 @@
                      (kout (hash-get cfg "attn_kept_out"))
                      (ks16 (if gov-slab (hash-get gov-slab "k_u16") (hash-get cfg "attn_k_slab_u16")))
                      (vs16 (if gov-slab (hash-get gov-slab "v_u16") (hash-get cfg "attn_v_slab_u16"))))
-                 (execute-emmu-fp16-kv-2d-smp!
+                 (execute-emmu-fp16-kv-2d-fanout!
                    p16 attn-q kmin-use kmax-use bdom-use bseq-use
                    ks16 vs16 attn-rdoms attn-out kout pool)
                  (hash ("backend" 'fp16-kv-2d-super32)
@@ -353,7 +353,7 @@
                      (ksc  (if gov-slab (hash-get gov-slab "k_scales") (hash-get cfg "attn_k_scales_f32")))
                      (vi8  (if gov-slab (hash-get gov-slab "v_u8") (hash-get cfg "attn_v_slab_u8")))
                      (vsc  (if gov-slab (hash-get gov-slab "v_scales") (hash-get cfg "attn_v_scales_f32"))))
-                 (execute-emmu-int8-i8mm-kv-2d-smp!
+                 (execute-emmu-int8-i8mm-kv-2d-fanout!
                    pi8 attn-q kmin-use kmax-use bdom-use bseq-use
                    ki8 ksc vi8 vsc attn-rdoms attn-out kout pool)
                  (hash ("backend" 'int8-i8mm-kv-2d-super32)
@@ -365,7 +365,7 @@
               (else
                (let ((ak (if gov-slab (hash-get gov-slab "k_f32") attn-k))
                      (av (if gov-slab (hash-get gov-slab "v_f32") attn-v)))
-                 (execute-emmu-super32-batched-attn-smp!
+                 (execute-emmu-super32-batched-attn-fanout!
                    attn-plan attn-q ak av attn-rdoms attn-kept attn-vis attn-out pool)
                  (let ((f32b (* (emmu-batched-super32-plan-n-kv-heads attn-plan)
                                 (emmu-batched-super32-plan-n-blocks attn-plan)
@@ -416,9 +416,9 @@
       (perform! 'sse/check-alive (list 3 'after-q4k-ffn trace))
 
       ;; Step: Fused RMSNorm->Q8_0 + sparse Q6_K vocab + single cached `x_norm`
-      (execute-rmsnorm-to-q8-smp! voc-x voc-wn B-voc K-voc voc-eps voc-pre pool
+      (execute-rmsnorm-to-q8-fanout! voc-x voc-wn B-voc K-voc voc-eps voc-pre pool
                                   (vocab-wave-plan-workers voc-plan))
-      (execute-vocab-sparse-rows-smp! voc-plan voc-pre voc-wq6k voc-cands voc-out pool voc-mode)
+      (execute-vocab-sparse-rows-fanout! voc-plan voc-pre voc-wq6k voc-cands voc-out pool voc-mode)
       (when (box? bcalls-b) (set-box! bcalls-b (+ (unbox bcalls-b) 1)))
       (let ((xnorm-cache voc-xnorm-in))
         (def (get-xnorm!)
@@ -450,7 +450,7 @@
           ;; Step: Commit exact accepted prefix into `gdn-s`
           (let* ((T      (gdn-chunk-wave-plan-chunk-len gdn-plan))
                  (commit (perform! 'gdn/commit-decision (list T prop-commit epi1))))
-            (execute-gdn-wy-commit-prefix-smp! gdn-plan gdn-s gdn-k gdn-delta gdn-a commit pool)
+            (execute-gdn-wy-commit-prefix-fanout! gdn-plan gdn-s gdn-k gdn-delta gdn-a commit pool)
             (hash-put! trace "gdn_commit_ran" #t)
             (hash ("status"           'committed)
                   ("committed_len"    commit)

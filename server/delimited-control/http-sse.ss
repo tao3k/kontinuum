@@ -182,7 +182,7 @@
                               admin-token:    (p-admin-token #f))
   ;; Eagerly allocate every synchronization primitive BEFORE building the POO
   ;; instance and materialize all sync slots once before returning `gw` so
-  ;; multi-thousand-Actor True-SMP first-touch never races on lazy `clan/poo`
+  ;; multi-thousand-Actor Actor-Fanout first-touch never races on lazy `clan/poo`
   ;; slot memoization across OS cores.
   (let* ((dc-rt       (make-delimited-gateway-config-runtime p-dynamic-config))
          (dc-snap     (build-delimited-gateway-config-snapshot dc-rt))

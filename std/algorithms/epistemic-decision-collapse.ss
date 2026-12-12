@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Ceiling XXXIV -> XLII (Wave-17/18/20/25, M34a-e/M37c/M41a-b): Bi-Temporal
-;;; Zombie-Free, Namespace-Provenanced `still` Slab & Lock-Free True-SMP Seqlock
+;;; Zombie-Free, Namespace-Provenanced `still` Slab & Lock-Free Actor-Fanout Seqlock
 ;;; 3-Tier Epistemic Decision-Collapse (`std/algorithms/epistemic-decision-collapse.ss`).
 ;;; Strictly ZERO C/FFI, ZERO `Any`, ZERO hot-path allocations (`0.00 B/op`, `0 GC`).
 
@@ -313,7 +313,7 @@
   (atomic-fxbox-fetch-add! (epistemic-decision-collapse-fast-misses-box dc) 1 (memory-order relaxed))
   (values #f status -1 0.0 "" #f cone wep pol))
 
-;; 100% Lock-Free True-SMP O(1) bounded linear-probe lookup (window <= 8).
+;; 100% Lock-Free Actor-Fanout O(1) bounded linear-probe lookup (window <= 8).
 (def (epistemic-decision-collapse-lookup! (dc : epistemic-decision-collapse)
                                           (key : :fixnum)
                                           (min-confidence : :flonum := 0.0)

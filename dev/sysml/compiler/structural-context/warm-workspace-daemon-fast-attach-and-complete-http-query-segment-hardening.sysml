@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 // SysML v2 Structural & Security Verification Contract for ADR-0169 (REQ-JPROTO-66..70):
-//   - Fail-closed warm True-SMP WorkspaceDaemon fast-attach in root `build.ss` (<= 60 LOC)
+//   - Fail-closed warm Actor-Fanout WorkspaceDaemon fast-attach in root `build.ss` (<= 60 LOC)
 //     with per-profile `(gerbil-path)`-rooted daemon dirs, manifest freshness guard (`--no-daemon`
 //     on stale manifest), `attach-json-proto-extra-inputs` on `daemon start`/`watch`, and
 //     ergonomic `dev/just/serve.just` daemon & CAS stats recipes (`218s -> ~2s`)

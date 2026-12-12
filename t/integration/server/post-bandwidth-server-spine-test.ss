@@ -15,7 +15,7 @@
 ;;;      Ceiling VIII/XI/XII portable cartridge + Super-Byzantine CRDT anti-DoS +
 ;;;      inductively sound verifier refinement + Sovereign Godelian epoch gate,
 ;;;      and Ceiling IX margin-certified depth-adaptive early-exit.
-;;;   3. Lock-Sharded True-SMP `LineagePoolDrafter.` (`w=8` parallel contention)
+;;;   3. Lock-Sharded Actor-Fanout `LineagePoolDrafter.` (`w=8` parallel contention)
 ;;;      + Post-Bandwidth `lineage-pool-propose-vsync!` & `draft-provider-vsync-width-cap`.
 
 (import :std/test
@@ -215,7 +215,7 @@
         (check (frontier-certify-depth-exit coord 1800 200 800 #t 745) => 'continue-full-depth)
         (check (frontier-certify-depth-exit coord 2000 200 800 #f 745) => 'continue-full-depth)))
 
-    (test-case "3. Sharded True-SMP 8-Thread Parallel LineagePool & VSync Width Cap Properties"
+    (test-case "3. Sharded Actor-Fanout 8-Thread Parallel LineagePool & VSync Width Cap Properties"
       (let* ((lp (lineage-pool-create 32 512))
              (n-workers 8)
              (iters 500)
@@ -231,7 +231,7 @@
                   (lp-t (fx+ i 1))))
               (lineage-pool-append! lp (fx+ w 101) toks 64 1))
             (lp-init (fx+ w 1))))
-        ;; Run 8 True-SMP Gerbil threads concurrently probing distinct slots (zero pool-lock serialization)
+        ;; Run 8 Actor-Fanout Gerbil threads concurrently probing distinct slots (zero pool-lock serialization)
         (let ((threads
                 (let lp-sp ((w 0) (acc '()))
                   (if (fx>= w n-workers)

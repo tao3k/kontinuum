@@ -99,7 +99,7 @@
   (let lp ((p 8))
     (if (fx>= p n) p (lp (fxarithmetic-shift-left p 1)))))
 
-;; Allocate 16 AtomicFxBoxes separated by 128-byte pads to prevent SMP
+;; Allocate 16 AtomicFxBoxes separated by 128-byte pads to prevent fan-out
 ;; cache-line false sharing across cores.
 (def (%lp-make-hits-stripes)
   (let ((v    (make-vector +lp-hit-stripes+ #f))

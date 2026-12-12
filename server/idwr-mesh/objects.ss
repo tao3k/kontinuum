@@ -5,7 +5,7 @@
 (export module-name module-runtime-plane library-roots formal-requirements)
 
 (def module-name 'idwr-mesh)
-(def module-runtime-plane 'true-smp)
+(def module-runtime-plane 'actor-plane)
 (def library-roots '("epoch-burst-decoder" "remote-moe-worker" "desktop-session"))
 (def formal-requirements
   '("REQ-IDWR-19" "REQ-IDWR-20" "REQ-IDWR-21" "REQ-IDWR-22" "REQ-IDWR-23"

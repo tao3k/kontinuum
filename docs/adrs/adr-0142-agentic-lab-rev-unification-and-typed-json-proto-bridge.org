@@ -17,7 +17,7 @@ Following ~ADR-0140~ (~2e85487b~, 100% Plane-1 platform and model-family L1 ~jso
      - ~gerbil-ascent~: ~48d2867f7c2a76f4079ccd991acbb31351cb1b56~ (PR ~#2~) -> ~gebril-yuanxu@c39bfead~
      - ~orgize~: ~ca6f715a89261517437271d40a4cdb4e92fc979a~ (PR ~#22~) -> ~gerbil-parser@e29a7a85f89f60ed630eb04423a195cc3d69465d~ (PR ~#24~) -> ~gebril-yuanxu@c39bfead~
    - Migrate ~runtime/temporal-causality/store.ss~ from legacy ~time/funs~ and ~truth-maintenance/funs~ to RFC 169 ~time/func~ and ~truth-maintenance/func~.
-   - Update ~dev/just/build.just~ (~build-smp-upstream~) to enforce RFC 169 sentinels (~time/func.ssi~, ~truth-maintenance/func.ssi~, ~ai-agentic-context/prototypes.ssi~), evict stale legacy ~funs.{ssi,scm}~ artifacts on rebuild, and compile the minimal closed 21-module inference-boundary DAG (ordering ~func~ strictly before ~objects~, adding ~prototypes~, and omitting unused ~ai-agentic-context/{funs-features,objects}~ which transitively pull ~org-contract/*~).
+   - Update ~dev/just/build.just~ (~build-fanout-upstream~) to enforce RFC 169 sentinels (~time/func.ssi~, ~truth-maintenance/func.ssi~, ~ai-agentic-context/prototypes.ssi~), evict stale legacy ~funs.{ssi,scm}~ artifacts on rebuild, and compile the minimal closed 21-module inference-boundary DAG (ordering ~func~ strictly before ~objects~, adding ~prototypes~, and omitting unused ~ai-agentic-context/{funs-features,objects}~ which transitively pull ~org-contract/*~).
 2. *~REQ-JPROTO-17~ (Plane-1 ~:clan/poo/type~ Algebraic Codec Unification)*:
    - Upgrade ~profiles/inference/json-proto-codec.ss~ (transparently re-exported in Plane 2 by ~runtime/residency/json-proto-codec.ss~) to import and re-export real ~:clan/poo/type~ and ~:clan/poo/number~ algebraic contracts with strictly zero ~:clan/poo/mop~ imports and zero repo imports (~PROFILES_IMP_RT=0~, ~RT_IMP_SRV=0~).
    - Back ~ProtoString~, ~ProtoNonEmptyString~, ~ProtoSymbol~, ~ProtoBool~, ~ProtoInteger~, ~ProtoReal~, ~ProtoEnum~, ~ProtoSymbolEnum~, ~ProtoList~, and ~ProtoRecord~ directly on ~:clan/poo/type~ (~String~, ~Bool~, ~Integer~, ~Real~, ~Union~, ~Exactly~), exposing uniform ~.element?~, ~.validate~, ~.<-json~, ~.json<-~, and ~validate:~ protocol slots.
@@ -39,7 +39,7 @@ Following ~ADR-0140~ (~2e85487b~, 100% Plane-1 platform and model-family L1 ~jso
 - SysML v2: ~dev/sysml/compiler/structural-context/agentic-lab-rev-and-typed-json-proto.sysml~ (~KontinuumAgenticLabRevAndTypedJsonProto::Audit() = true~)
 - Quint: ~dev/proofs/quint/agentic-lab-rev-and-typed-json-proto/agentic_lab_rev_and_typed_json_proto.qnt~ (50,000 traces x 60 steps, ~--backend=rust~, 10 invariants)
 - Lean 4: ~dev/proofs/lean/AgenticLabRevAndTypedJsonProtoSafety.lean~ (30 public theorems, 0 private, 0 unverified axioms/placeholders, 0 theorem-name digits; 753 cumulative authored public theorems)
-- True-SMP E2E test: ~t/integration/server/agentic-lab-rev-and-typed-json-proto-test.ss~
+- Actor-Fanout E2E test: ~t/integration/server/agentic-lab-rev-and-typed-json-proto-test.ss~
 
 * Consequences
 - Positive: One pinned dependency SHA unifies the full upstream POO cohort; Plane-1 and Plane-2 share authentic ~:clan/poo/type~ algebraic contracts without ~:clan/poo/mop~ bloat; ~microkernel-serving.ss~ drops 16 net lines while closing embedded-slash smuggling on Island-2 fallback ~/v1/protocols/{id}~; all upstream ~ADR-0139~ and ~REQ-IDWR-96..97~ routes are discoverable via ~GET /v1/serving/protos~.

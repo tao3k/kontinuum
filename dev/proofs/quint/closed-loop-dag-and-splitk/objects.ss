@@ -12,7 +12,7 @@
   invariants: '(invNoSingleWaveFlap
                 invAuditForbidsFastB1
                 invSplitKExactCover
-                invSmpBitsetDisjoint
+                invFanoutBitsetDisjoint
                 invUnsatFailClosed
                 invTier3CustodyDisjoint
                 invTier3BoundedAndZeroLeak))

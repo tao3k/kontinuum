@@ -5,7 +5,7 @@
 ;;; Single-Source Metal Shader Bundles — Group 3 (`attn`):
 ;;;   Attention / Flash-GQA / Lineage-GQA / d=256 Flash & Cascade families
 ;;;   (5 `.gen.h` headers, 50 concrete kernels).
-;;; Compiled AOT True-SMP shader bundle module (composable with POO prototypes).
+;;; Compiled AOT Actor-Fanout shader bundle module (composable with POO prototypes).
 
 (import "./shader-bundle-core.ss"
         "./attn-core-ast.ss"

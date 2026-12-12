@@ -11,7 +11,7 @@
 ;;;      hex encoding (`0-ULP` float round-trip) with double FNV-64 sealing
 ;;;      (inner IEEE-754 `content_seal` + outer canonical `outer_fnv64_seal`;
 ;;;      missing -> `404`, 1-byte tamper -> `422`, cross-tenant/`u32` collision -> `403`).
-;;;   2. `make-gdn-cartridge-bank`: mutex-guarded True-SMP store for atomic module
+;;;   2. `make-gdn-cartridge-bank`: mutex-guarded Actor-Fanout store for atomic module
 ;;;      cartridges + FIFO-bounded composed-order cache keyed by
 ;;;      `(domain_tag | policy_seal | id_1,id_2,...)` so non-prefix reorderings
 ;;;      (`Sys+A+B` -> `Sys+B+A`) reuse 100% cached atomic operators with zero token prefill!
@@ -208,7 +208,7 @@
                             (values #t 200 cart)
                             (values #f vcode vrep))))))))))))))))
 
-;; True-SMP mutex-guarded content-addressed Algebraic Cartridge Bank.
+;; Actor-Fanout mutex-guarded content-addressed Algebraic Cartridge Bank.
 ;; Stores atomic precompiled modules and FIFO-caches composed order permutations.
 (defstruct gdn-cartridge-bank-rec
   (mtx max-composed atomic-ht comp-ht comp-order-b
@@ -340,7 +340,7 @@
             (let ((ordered (reverse acc)))
               (let-values (((cok ccode cm depth)
                             (if (eq? strat 'tree)
-                              (compose-gdn-cartridges-tree-smp! ordered slab-pool: slab-pool)
+                              (compose-gdn-cartridges-tree-fanout! ordered slab-pool: slab-pool)
                               (let-values (((lo lc lm)
                                             (compose-gdn-cartridges-list ordered slab-pool: slab-pool)))
                                 (values lo lc lm (max 0 (- (length ordered) 1)))))))

@@ -3,7 +3,7 @@
 //
 // Strict SysML v2 Structural Contract (`Server.scheduler-plane` / `Server.epistemic-plane`):
 // Unified PostBandwidthLiveBridge & EpistemicServingPlane Coherency,
-// Seqlock Still-Slab Slot Metadata, Epoch-Stamped L2 Distillation & SMP Hardening.
+// Seqlock Still-Slab Slot Metadata, Epoch-Stamped L2 Distillation & fan-out Hardening.
 
 package KontinuumPostBandwidthLiveBridgeCoherency {
 
@@ -38,8 +38,8 @@ package KontinuumPostBandwidthLiveBridgeCoherency {
     attribute maxStaleL2Promotions = 0;
   }
 
-  requirement def ReqAtomicSmpTelemetryAndBridgeObserverIsolation {
-    doc /* Atomic SMP Telemetry & Bridge-Scoped Observer Isolation: EpistemicServingPlane
+  requirement def ReqAtomicFanoutTelemetryAndBridgeObserverIsolation {
+    doc /* Atomic fan-out Telemetry & Bridge-Scoped Observer Isolation: EpistemicServingPlane
            telemetry uses SRFI-230 atomic fetch-add counters, flush-elevator! is mutex-protected,
            perm-dfa uses release-acquire publication, dynamic-config sync is serialized
            monotonically, and bridge-scoped observers isolate per-bridge broadcasts. */
@@ -51,7 +51,7 @@ package KontinuumPostBandwidthLiveBridgeCoherency {
 
   requirement def ReqFormalTrinityAndBoundaryPreservation {
     doc /* Formal Verification & Architectural Boundary Floor: Verified by standalone Lean 4,
-           Quint Rust 100k x 60, strict SysML v2, and True-SMP PBT/O(1) tests while preserving
+           Quint Rust 100k x 60, strict SysML v2, and Actor-Fanout PBT/O(1) tests while preserving
            EXPLICIT_FFI <= 13, METAL_FILES <= 1, STD_ANY == 0, and <= 800 LOC/file. */
     attribute id = "REQ-PBLBC-5";
     attribute maxExplicitFfi = 13;
@@ -92,7 +92,7 @@ package KontinuumPostBandwidthLiveBridgeCoherency {
     requirement r1 : ReqSingleSourceTurnQuiescenceAndMetrics;
     requirement r2 : ReqSeqlockStillSlotSlabAndZeroZombieHttp;
     requirement r3 : ReqEpochStampedL2DistillationFirewall;
-    requirement r4 : ReqAtomicSmpTelemetryAndBridgeObserverIsolation;
+    requirement r4 : ReqAtomicFanoutTelemetryAndBridgeObserverIsolation;
     requirement r5 : ReqFormalTrinityAndBoundaryPreservation;
   }
 }

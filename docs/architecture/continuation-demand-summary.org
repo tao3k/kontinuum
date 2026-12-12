@@ -134,7 +134,7 @@ valuations may itself dominate the bill.
 The existing task input for this slice is the bounded =program-spec= in
 =compiler/program-ir/core.ss=. The checked cut starts at the wave decision
 in =execute-continuation-program-direct!=. It records entry to
-=vm-race-verified!= as event 0 and entry to =smp-verify-candidates-parallel!=
+=vm-race-verified!= as event 0 and entry to =fanout-verify-candidates-parallel!=
 as event 1. These are dispatch observations. Modeling other reads, actual
 model verification rounds, full VM execution, or external callbacks requires
 additional effect contracts.

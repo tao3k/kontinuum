@@ -2,8 +2,8 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Stage XIX-1 (ADR-0070) End-to-End True-SMP Trinity Integration Suite:
-;;; Composes ALL THREE Beyond-PolyStrata runtime subsystems live across Gambit True-SMP:
+;;; Stage XIX-1 (ADR-0070) End-to-End Actor-Fanout Trinity Integration Suite:
+;;; Composes ALL THREE Beyond-PolyStrata runtime subsystems live across Gambit Actor-Fanout:
 ;;;   1. SRFI-230 Lock-Free Packed CAS Dual-Slot Async Pipeline (`server/scheduler-plane/dual-slot-pipeline.ss`)
 ;;;      + Supervised Lane-A GPU Actor & Lane-B Prep/Retire Actor
 ;;;   2. Predictive 3-Tier Router-Lookahead MoE Strata Cache (`server/emmu-kv-tiering-plane/moe-strata-cache.ss`)
@@ -69,7 +69,7 @@
             (let ((res
                    (dual-slot-run-overlapped-waves!
                      pipe 8
-                     ;; Lane-B CPU Prep: build 16-node 3-branch tree across 4 SMP Actors
+                     ;; Lane-B CPU Prep: build 16-node 3-branch tree across 4 fan-out Actors
                      ;; AND prefetch predicted Top-4 MoE experts via MoE-Lookahead-Actor!
                      (lambda (slot wave-idx)
                        (let* ((base-e (fx* (fxand wave-idx 3) 4))
@@ -171,7 +171,7 @@
                     (let ((nt (c-kont-batch-result-token bc 0)))
                       (vector-set! gt k nt)
                       (slp (fx+ k 1) nt))))
-                ;; Build 16-node 3-branch tree in parallel across 4 True-SMP Actors
+                ;; Build 16-node 3-branch tree in parallel across 4 Actor-Fanout Actors
                 (let* ((w0 (fxmodulo (fx+ (vector-ref gt 0) 1) 64))
                        (w1 (fxmodulo (fx+ (vector-ref gt 0) 2) 64))
                        (b0 (list w0 (fxmodulo (fx+ w0 1) 64) (fxmodulo (fx+ w0 2) 64) (fxmodulo (fx+ w0 3) 64) (fxmodulo (fx+ w0 4) 64)))

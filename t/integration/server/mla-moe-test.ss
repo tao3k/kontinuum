@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Pure-Scheme True-SMP Multi-Backend Verification Suite for ADR-0018
+;;; Pure-Scheme Actor-Fanout Multi-Backend Verification Suite for ADR-0018
 ;;; Orthogonal Frontier Primitives: MLA, DSA Sparse-MLA, GQA+QK-Norm, and
 ;;; 0-ULP Sparse MoE (Softmax & Sigmoid+Aux-Free Bias, unbounded E > 256)
 ;;; across Portable C11 CPU SIMD and Apple Silicon Metal GPU.

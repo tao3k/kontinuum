@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; True-SMP E2E & Contract Gate for ADR-0155 (REQ-JPROTO-46..50):
+;;; Actor-Fanout E2E & Contract Gate for ADR-0155 (REQ-JPROTO-46..50):
 ;;;   - REQ-JPROTO-46: 5-hop zero-digit `protocol-bridge-inventory-overlay.json`
 ;;;     stacking 4 ADR-0150 Bloom `inventory` routes onto immutable 4-hop
 ;;;     `DistributedProtocolBridgeTopologyProfile.` (`20p + 3f = 23` -> `24p + 3f = 27`,

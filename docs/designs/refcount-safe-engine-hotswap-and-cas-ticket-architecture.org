@@ -28,7 +28,7 @@ no concurrent tickets or plan IDs) against live `runtime/inference-engine/execut
 
 1. *Defect M36a (Plan Refcount TOCTOU UAF & Unpinned Sync Execution)*:
    `engine-batch-submit-async!` called `(%active-plan eng)` (releasing `plan-mu`) and
-   then called `(%plan-retain! plan)` outside `plan-mu`. Under True-SMP (`-:p4`), a
+   then called `(%plan-retain! plan)` outside `plan-mu`. Under Actor-Fanout (`-:p4`), a
    concurrent `engine-hotswap-plan!` or `engine-destroy!` drops `plan`'s refcount
    `1 -> 0` (reclaiming it) before `submit-async!` increments `0 -> 1` (UAF / zombie
    plan resurrection). Meanwhile `engine-batch-exec!` never retained `active-plan` at all.
@@ -38,7 +38,7 @@ no concurrent tickets or plan IDs) against live `runtime/inference-engine/execut
      release.
 2. *Defect M36b (Double-Await Non-Atomic Check-Then-Set Race & Underflow)*:
    `engine-batch-await!` read `(atomic-fxbox-ref status-box)`, checked `(fx< st 2)`, and
-   non-atomically wrote `2`, allowing two competing SMP Actors awaiting the same ticket
+   non-atomically wrote `2`, allowing two competing fan-out Actors awaiting the same ticket
    to decrement `inflight` to `-1` and double-release `plan-ref` (`rc -> -1`).
    - *Fix*: Single-winner SRFI-230 CAS loop (`atomic-fxbox-compare-and-swap!`) claiming
      ticket transition `0|1 -> 2` strictly once, paired with deterministic `1 -> 0`
@@ -81,7 +81,7 @@ no concurrent tickets or plan IDs) against live `runtime/inference-engine/execut
   [[file:../../dev/proofs/quint/refcount_safe_engine_hotswap_cas_ticket_spec.qnt][refcount_safe_engine_hotswap_cas_ticket_spec.qnt]]
 - *SysML v2* (`sysml -strict -no-record-cache -validate`, `REQ-REHC-1..5`, `0` errors):
   [[file:../../dev/sysml/compiler/structural-context/refcount-safe-engine-hotswap-and-cas-ticket.sysml][refcount-safe-engine-hotswap-and-cas-ticket.sysml]]
-- *Hygienic `Std.Testing` PBT + Complexity + True-SMP Stress*:
+- *Hygienic `Std.Testing` PBT + Complexity + Actor-Fanout Stress*:
   [[file:../../t/yanxu/Runtime/runtime-wave-nineteen-refcount-safe-engine-hotswap-pbt-test.ss][runtime-wave-nineteen-refcount-safe-engine-hotswap-pbt-test.ss]]
 
 ** 3. Requirements & Acceptance Scenarios

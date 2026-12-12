@@ -46,7 +46,7 @@ memory pressure into the governor, and Island-2 session endpoints were not yet r
      =kont_metal_vpt_execute_megawave_ring= with zero new =.m= or shader code.
 2. *Pure Hexagonal Yuanxu DI (=Runtime.emmu +ctx-governed-wave=) with Sealed Explicit POO Types*:
    - Dedicated Lever-E FFI [[file:../../csrc/ffi-ctx-governed-wave.ss][ffi-ctx-governed-wave.ss]]
-     registered in =dev/build-smp-serve.ss=; hexagonal module
+     registered in =dev/build-fanout-serve.ss=; hexagonal module
      [[file:../../runtime/emmu/ctx-governed-wave.ss][ctx-governed-wave.ss]] mounted under
      =runtime/emmu/features/ctx-governed-wave/{types,objects,interface}.ss= with strictly
      explicit POO types (zero =Any=), zero sibling static imports, and digit-free namespaces.
@@ -73,14 +73,14 @@ Mach UMA headroom triggers, SHALL lock lossless full-K and disable =use_active_s
 =audit_exact=, and SHALL gate Active-Shared, Spine-Pure, and Block-Sparse DN on
 =enable_compact_act=.
 
-**** Scenario: Live Context-Governed Silicon Execution, Pressure Fallback & 8x SMP Parity
+**** Scenario: Live Context-Governed Silicon Execution, Pressure Fallback & 8x fan-out Parity
 - WHEN =POST /v1/emmu/sessions/governed-wave= and =execute-ctx-governed-full-wave!= run on
   Apple Silicon Metal 3 + ARM64 =I8MM= across high-context nominal, Audit-Exact, OS-pressure
-  injection, Red-Team tenant-overflow, and 8-worker True-SMP multi-tenant regimes.
+  injection, Red-Team tenant-overflow, and 8-worker Actor-Fanout multi-tenant regimes.
 - THEN nominal high-context waves activate Active-Shared Compaction, Spine-Pure Disjoint
   Partitioning, and Joint Convergence-Mass Routing with =protected_bypassed = 0= and
   =nan_inf_count = 0=; Audit-Exact locks lossless closure; OS pressure forces fail-closed
-  host fallback and inline head dispatch; invalid tenants return HTTP =403=; and 8x True-SMP
+  host fallback and inline head dispatch; invalid tenants return HTTP =403=; and 8x Actor-Fanout
   workers converge bit-identically (=1W == 8W=).
 
 ** Verification & Evidence

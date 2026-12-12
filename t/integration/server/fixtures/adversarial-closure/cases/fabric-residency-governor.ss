@@ -15,7 +15,7 @@
         :tao3k/kontinuum/server/continuation-plane/rollback-engine
         :tao3k/kontinuum/runtime/emmu-kv/features/prompt-prefix-cache/cache
         :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache
-        :tao3k/kontinuum/server/compute-plane/worker-executor
+        :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/server/compute-plane/batch-prep
         :tao3k/kontinuum/runtime/decode/features/structural-cone-spec/oracle
         :tao3k/kontinuum/server/actor-protocol/engine-actor)
@@ -128,7 +128,7 @@
             (check (moe-strata-wave-step! 0 4) => #f)))
         (check (> (moe-strata-prefetch-suppressions) before) => #t)))
 
-    (test-case "RT-177: Compute-plane antitone SMP workers & prefetch-gated/reclaim-open IO"
+    (test-case "RT-177: Compute-plane antitone fan-out workers & prefetch-gated/reclaim-open IO"
       (check (fabric-residency-effective-workers 8 #t #t 0) => 8)
       (check (fabric-residency-effective-workers 8 #t #t 1) => 4)
       (check (fabric-residency-effective-workers 8 #t #t 2) => 1)
@@ -138,25 +138,25 @@
       (check (fabric-residency-io-submit-admissible? 'hydrate #t #t 2) => #f)
       (check (fabric-residency-io-submit-admissible? 'offload #f #t 3) => #t)
       (check (fabric-residency-io-submit-admissible? 'evict #f #f 3) => #t)
-      ;; Live `smp-exec-parallel-range!` collapses to inline serial under breaker OPEN
-      (let ((before (smp-exec-pressure-throttles))
+      ;; Live `actor-exec-parallel-range!` collapses to inline serial under breaker OPEN
+      (let ((before (actor-exec-pressure-throttles))
             (ran-cnt 0))
         (%with-probe-state #f 3 #t
           (lambda ()
-            (let ((par? (smp-exec-parallel-range!
+            (let ((par? (actor-exec-parallel-range!
                           'tokenize 16
                           (lambda (_tid _sb lo hi)
                             (set! ran-cnt (fx+ ran-cnt (fx- hi lo))))
                           1 4)))
               (check par? => #f)
               (check ran-cnt => 16))))
-        (check (> (smp-exec-pressure-throttles) before) => #t))
-      ;; Live `smp-exec-io-submit!` denies `'prefetch` under breaker OPEN
-      (let ((before (smp-exec-pressure-throttles)))
+        (check (> (actor-exec-pressure-throttles) before) => #t))
+      ;; Live `actor-exec-io-submit!` denies `'prefetch` under breaker OPEN
+      (let ((before (actor-exec-pressure-throttles)))
         (%with-probe-state #f 3 #t
           (lambda ()
-            (check (smp-exec-io-submit! 'prefetch (lambda () (void))) => #f)))
-        (check (> (smp-exec-pressure-throttles) before) => #t)))
+            (check (actor-exec-io-submit! 'prefetch (lambda () (void))) => #f)))
+        (check (> (actor-exec-pressure-throttles) before) => #t)))
 
     (test-case "RT-178: Structural cone bank antitone cap & 100% breaker-immune cached hits"
       (check (fabric-residency-effective-cone-cap 64 #t #t 0) => 64)

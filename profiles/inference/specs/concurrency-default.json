@@ -1,5 +1,5 @@
 {
-  "id": "default-smp-4",
+  "id": "default-fanout-4",
   "pool-workers": 4,
   "pool-scratch-cap": 64,
   "min-batch-tokenize": 4,

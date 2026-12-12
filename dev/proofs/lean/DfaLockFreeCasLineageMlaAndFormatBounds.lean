@@ -50,7 +50,7 @@ theorem dfa_step_mask_special_bijection
     dfaTokenAllowed false isAccept false byteTransitionOk = byteTransitionOk := by
   cases isAccept <;> cases isNonEosSpecial <;> cases byteTransitionOk <;> decide
 
-/-- Theorem 3: When `racers ≥ 1` concurrent SMP workers compile a cold DFA state mask
+/-- Theorem 3: When `racers ≥ 1` concurrent fan-out workers compile a cold DFA state mask
     and execute Release-Acquire CAS into `state_masks[state]`, exactly `1` winner installs
     its bitset, `losers = racers - 1` threads reclaim their local candidates, and
     `liveAfterRace = 1` with `0` leaked bitsets (`liveAfterDestroy = 0`). -/

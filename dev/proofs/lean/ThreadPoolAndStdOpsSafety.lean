@@ -4,7 +4,7 @@ SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 Wave-8 Formal Verification (`ADR-0187`):
 Zero-Legacy C Pthread Worker Pool & Spin-Barrier Eradication into Native
-True-SMP Gambit/Gerbil Scheme + Top-Level `Std.Types` & `Std.Ops` SSOT.
+Actor-Fanout Gambit/Gerbil Scheme + Top-Level `Std.Types` & `Std.Ops` SSOT.
 
 Zero external imports, compiles with `-DwarningAsError=true`, zero axioms.
 -/
@@ -36,7 +36,7 @@ theorem wave_eight_zero_new_ffi : waveEightNewFfi = 0 := rfl
 theorem wave_eight_zero_c_pool_ffi : waveEightRemainingCThreadPoolFfi = 0 := rfl
 
 -- ============================================================================
--- 2. True-SMP Disjoint Static Range Partitioning `[lo(w), hi(w))`
+-- 2. Actor-Fanout Disjoint Static Range Partitioning `[lo(w), hi(w))`
 -- ============================================================================
 
 def rangeLo (count workers wid : Nat) : Nat := (count * wid) / workers
@@ -234,15 +234,15 @@ theorem byte_span_valid_bounds (off len bufLen : Nat)
 
 inductive PlaneOwner where
   | stdPureScheme
-  | trueSmpScheme
+  | trueFanoutScheme
   | cHardwareActuator
   deriving DecidableEq
 
 def moduleOwner (modTag : String) : PlaneOwner :=
   if modTag == "std/types" || modTag == "std/ops" || modTag == "std/algorithms" then
     PlaneOwner.stdPureScheme
-  else if modTag == "concurrency/smp-pool" || modTag == "concurrency/triple-overlap" then
-    PlaneOwner.trueSmpScheme
+  else if modTag == "concurrency/fanout-pool" || modTag == "concurrency/triple-overlap" then
+    PlaneOwner.trueFanoutScheme
   else
     PlaneOwner.cHardwareActuator
 
@@ -252,17 +252,17 @@ theorem std_types_no_c_actuator :
 theorem std_ops_no_c_actuator :
     moduleOwner "std/ops" ≠ PlaneOwner.cHardwareActuator := by decide
 
-theorem smp_pool_no_c_actuator :
-    moduleOwner "concurrency/smp-pool" ≠ PlaneOwner.cHardwareActuator := by decide
+theorem fanout_pool_no_c_actuator :
+    moduleOwner "concurrency/fanout-pool" ≠ PlaneOwner.cHardwareActuator := by decide
 
 theorem triple_overlap_no_c_actuator :
     moduleOwner "concurrency/triple-overlap" ≠ PlaneOwner.cHardwareActuator := by decide
 
-theorem std_and_smp_disjoint_from_c :
+theorem std_and_fanout_disjoint_from_c :
     moduleOwner "std/types" ≠ PlaneOwner.cHardwareActuator ∧
     moduleOwner "std/ops" ≠ PlaneOwner.cHardwareActuator ∧
     moduleOwner "std/algorithms" ≠ PlaneOwner.cHardwareActuator ∧
-    moduleOwner "concurrency/smp-pool" ≠ PlaneOwner.cHardwareActuator ∧
+    moduleOwner "concurrency/fanout-pool" ≠ PlaneOwner.cHardwareActuator ∧
     moduleOwner "concurrency/triple-overlap" ≠ PlaneOwner.cHardwareActuator := by
   decide
 

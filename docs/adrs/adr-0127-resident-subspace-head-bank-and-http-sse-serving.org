@@ -43,7 +43,7 @@ Zero-touch audit of =a9f0d89e= confirmed zero new =F7*= uncoerced return-type de
 In addition, Phase 79 reflections and explicit architectural review established four deliverables:
 1. *Per-wave C11 =Q6_K= head open/close churn*: =kont_substrate_e2e_head_open= allocates and fills
    =w_q6k= plus mutable per-handle scratch buffers (=tail_buf=, =q8_acts=, =q8_pairs=, =sparse_out=,
-   =ref_ids=, =ref_scores=) and caps =hidden_dim <= 8192=. Reuse under True-SMP requires strict
+   =ref_ids=, =ref_scores=) and caps =hidden_dim <= 8192=. Reuse under Actor-Fanout requires strict
    *exclusive single-owner leases* and strict =u32= tenant partitioning.
 2. *String-blind SSE non-finite float sanitizer (=F16-v2=)*: plain substring replacement corrupted
    quoted JSON string literals containing Scheme tokens such as ="+nan.0"= or ="\"+inf.0\""=.
@@ -86,7 +86,7 @@ In addition, Phase 79 reflections and explicit architectural review established 
    - =server/emmu-kv-tiering-plane/= (=12= modules, incl. =lazy-expert-loader=: =EmmuKvTieringPlane=)
    - =server/continuation-plane/= (=11= modules: =ContinuationPlane=)
    - =server/speculative-plane/= (=9= modules: =SpeculativePlane=)
-   - =server/smp-plane/= (=9= modules: =SmpPlane=)
+   - =server/fanout-plane/= (=9= modules: =FanoutPlane=)
    - =server/epistemic-plane/= (=7= modules: =EpistemicPlane=)
    - =server/http-plane/= (=5= modules, incl. =emmu-unified-serving-plane=: =HttpPlane=)
 
@@ -134,14 +134,14 @@ socket timeouts (=408=), connection limits (=503=), malformed request-line and R
 =Content-Length= / =Transfer-Encoding= rejection (=400=), traversal/control-char rejection (=400=),
 and exact Island-3 =/v1/8d/emmu/*= allowlisting (=404= on suffix smuggling).
 
-*** Requirement: Multi-Wave Live Reuse, True-SMP Contention & Zero-Digit Server Subpackages (=REQ-BANK-5=)
+*** Requirement: Multi-Wave Live Reuse, Actor-Fanout Contention & Zero-Digit Server Subpackages (=REQ-BANK-5=)
 :PROPERTIES:
 :ID: kont-adr-0127-req-5
 :REQ_ID: REQ-BANK-5
 :SYSML_REQ: REQ-BANK-5
 :END:
 =W >= 2= sequential resumed async waves for one tenant and covered shape open exactly =1= resident
-C11 handle (=hits >= W - 1=). Under =8=-thread True-SMP spin-barrier contention on =max_slots=2=,
+C11 handle (=hits >= W - 1=). Under =8=-thread Actor-Fanout spin-barrier contention on =max_slots=2=,
 zero double-leases and zero leaked handles occur. All =87= standalone =server/*.ss= modules live
 inside zero-digit Yuanxu subpackages with =0= top-level logic files remaining.
 

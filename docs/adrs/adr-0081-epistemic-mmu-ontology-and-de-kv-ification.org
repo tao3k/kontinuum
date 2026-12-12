@@ -71,7 +71,7 @@ Attention payload subtype (=attn_kv= alongside =gdn_state= and
   [[file:../../dev/proofs/lean/EmmuConcurrentInductiveSafety.lean::theorem unbounded_concurrent_dual_plane_safety][EmmuConcurrentInductiveSafety.lean]]
   (unbounded inductive safety over arbitrary slots/readers/tenants/steps), &
   [[file:../../dev/proofs/lean/EmmuAntiTrapFirewalls.lean::theorem amdahl_sub15_cannot_reach_15pct_e2e][EmmuAntiTrapFirewalls.lean]] (7 theorems) — 0 =sorry=, 0 custom axioms.
-- *Quint (20.2M Transitions)*: [[file:../../dev/proofs/quint/epistemic-mmu-dual-plane-smp/epistemic_mmu_dual_plane_smp.qnt::module epistemic_mmu_dual_plane_smp][4-reader Dual-Plane SMP]]
+- *Quint (20.2M Transitions)*: [[file:../../dev/proofs/quint/epistemic-mmu-dual-plane-fanout/epistemic_mmu_dual_plane_fanout.qnt::module epistemic_mmu_dual_plane_fanout][4-reader Dual-Plane fan-out]]
   (100,000 traces x 101 steps = 0 violations, 7/7 tests) &
   [[file:../../dev/proofs/quint/epistemic-mmu-anti-trap/epistemic_mmu_anti_trap.qnt::module epistemic_mmu_anti_trap][Anti-Trap Circuit Breaker]]
   (100,000 traces x 101 steps = 0 violations, 7/7 tests; caught & sealed sticky
@@ -90,8 +90,8 @@ Attention payload subtype (=attn_kv= alongside =gdn_state= and
 - *Live 4-Reader + 1-Writer Dual-Plane Silicon Stress*: 4 concurrent P-core
   Seqlock readers against 20.2M concurrent E-core Plane-B pricing sweeps
   sustained =672.13 M reads/s= (full 64 B snapshot, 0 torn reads, 0 stale hits).
-- *True-SMP 20-Turn Multi-File Ablation (=epistemic-mmu-test.ss=, 16 modules x 4 functions, 33,024 tokens)*: EMMU recomputed =8,960= tokens vs =355,776= for 1D prefix cache (=97.48%= Prefill eliminated, =39.71x= reduction, =60= ancestor spine hits, =360= pruned subtrees) in =0.982 ms= total control-plane time (=49.1 us/turn=), with =0%= extra recompute on 16,384-token unstructured plain-text logs (passing =REQ-TRAP-3= & =REQ-TRAP-5=).
-- *True-SMP Integration*: [[file:../../t/yanxu/Server/epistemic-mmu-test.ss][epistemic-mmu-test.ss]] and [[file:../../server/actor-protocol/epistemic-mmu-cst.ss][epistemic-mmu-cst.ss]] pass all Split-Merkle, tenant isolation, virtual capability, verified escape, shadow pricing, closed-loop IDWR governor, and circuit-breaker assertions.
+- *Actor-Fanout 20-Turn Multi-File Ablation (=epistemic-mmu-test.ss=, 16 modules x 4 functions, 33,024 tokens)*: EMMU recomputed =8,960= tokens vs =355,776= for 1D prefix cache (=97.48%= Prefill eliminated, =39.71x= reduction, =60= ancestor spine hits, =360= pruned subtrees) in =0.982 ms= total control-plane time (=49.1 us/turn=), with =0%= extra recompute on 16,384-token unstructured plain-text logs (passing =REQ-TRAP-3= & =REQ-TRAP-5=).
+- *Actor-Fanout Integration*: [[file:../../t/yanxu/Server/epistemic-mmu-test.ss][epistemic-mmu-test.ss]] and [[file:../../server/actor-protocol/epistemic-mmu-cst.ss][epistemic-mmu-cst.ss]] pass all Split-Merkle, tenant isolation, virtual capability, verified escape, shadow pricing, closed-loop IDWR governor, and circuit-breaker assertions.
 
 ** Requirements & Scenarios
 

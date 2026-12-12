@@ -13,7 +13,7 @@ package ActorRaceQuorumStreamProtocol {
     doc /* REQ-NARQS-1: `runtime/concurrency/race-coordinator.ss` replaces
          * `stream-race-arbiter` mutexes, condition variables, and heap-boxed
          * atomics with 128-byte cache-line-isolated inline MOP atomic slots
-         * (`struct-atomic-*`) and Gerbil-SMP native 4-state lock-free
+         * (`struct-atomic-*`) and Gerbil-Actor native 4-state lock-free
          * `:std/sync/completion` gates (`win-comp`, `drain-comp`), plus an
          * exact-once shard settlement bitmask and 16-shard striped
          * `race-cancel-fence` using `thread-send-fast!`. */
@@ -61,7 +61,7 @@ package ActorRaceQuorumStreamProtocol {
          * CALM barrier soundness are mechanized in Lean 4 on `tao3k/lean-poo`;
          * bounded fine-grained multi-Actor Dekker and duplicate-reply
          * interleavings are verified in Quint with zero duplicated obligations;
-         * compiled 12-core SMP stress and `Std.Testing` PBT/complexity/bench
+         * compiled 12-core fan-out stress and `Std.Testing` PBT/complexity/bench
          * verify `RUNTIME_CONCURRENCY_CONDVAR_CALLS=0`,
          * `ACTOR_PROTOCOL_CONDVAR_CALLS=0`, and `RAW_MUTEX_PRODUCTION_TREES=0`. */
   }

@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; True-SMP Batched Micro-Stream & Chase-Lev WSDeque Benchmark
+;;; Actor-Fanout Batched Micro-Stream & Chase-Lev WSDeque Benchmark
 ;;; (`benchmarks/micro-stream-ws-pool-bench.ss`, ADR-0073 §3.9 Law 1 / REQ-ANIP-1).
 ;;;
 ;;; Measures under `-:p8`:

@@ -39,7 +39,7 @@
         emmu-fp16-kv-2d-plan-plane-b-fp32-bytes
         compile-emmu-fp16-kv-2d-plan/caps
         compile-emmu-fp16-kv-2d-plan
-        execute-emmu-fp16-kv-2d-smp!)
+        execute-emmu-fp16-kv-2d-fanout!)
 
 (defstruct emmu-fp16-kv-2d-plan
   ((batch-size         : :fixnum)
@@ -125,7 +125,7 @@
                                      blk-tokens head-dim wave-domain req-domains
                                      n-sink n-local threshold desired-workers))
 
-(def (execute-emmu-fp16-kv-2d-smp! (plan : emmu-fp16-kv-2d-plan)
+(def (execute-emmu-fp16-kv-2d-fanout! (plan : emmu-fp16-kv-2d-plan)
                                    (q-batch-f32 : :f32vector)
                                    (k-min-u16 : :u16vector)
                                    (k-max-u16 : :u16vector)
@@ -159,10 +159,10 @@
                     k-slab-u16 v-slab-u16 B nq nkv 0 npairs nb bt hd wdom
                     req-domains nsink nloc thresh inv-sd out-batch-f32 kept-out-u32)))
           (unless (fx= ok 1)
-            (error "execute-emmu-fp16-kv-2d-smp!: C FP16-KV 2D failed" B nq nb wdom))
+            (error "execute-emmu-fp16-kv-2d-fanout!: C FP16-KV 2D failed" B nq nb wdom))
           1)
         (begin
-          (dynamic-wave-execute-smp!
+          (dynamic-wave-execute-fanout!
             slices slab-pool
             (lambda (_wid _slab sidx)
               (let* ((lo (fx* sidx per))
@@ -172,6 +172,6 @@
                            k-slab-u16 v-slab-u16 B nq nkv lo hi nb bt hd wdom
                            req-domains nsink nloc thresh inv-sd out-batch-f32 kept-out-u32)))
                 (unless (fx= ok 1)
-                  (error "execute-emmu-fp16-kv-2d-smp!: C FP16-KV 2D slice failed" lo hi B wdom))))
+                  (error "execute-emmu-fp16-kv-2d-fanout!: C FP16-KV 2D slice failed" lo hi B wdom))))
             slices 1)
           slices)))))

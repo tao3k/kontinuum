@@ -50,13 +50,13 @@ intermediate DRAM float transfers plus duplicate activation quantization.
 
 *** 2.2 Gerbil-Scheme Dynamic Concurrency Framework (100% Policy & Heterogeneous Graph)
 - [[file:../../runtime/framework/heterogeneous-wave-graph.ss][heterogeneous-wave-graph.ss]]:
-  - `compile-fused-ffn-wave-plan` & `execute-fused-ffn-wave-plan-smp!`: Compiles
+  - `compile-fused-ffn-wave-plan` & `execute-fused-ffn-wave-plan-fanout!`: Compiles
     capability-gated `Q4_K_M` SwiGLU/GeGLU wave plans and dispatches 8-row-aligned
-    tiles over `ADR-0089`'s True-SMP Chase-Lev `dynamic-wave-execute-smp!`.
+    tiles over `ADR-0089`'s Actor-Fanout Chase-Lev `dynamic-wave-execute-fanout!`.
   - `compile-heterogeneous-split-plan`, `update-heterogeneous-throughput-ema!`,
     & `execute-heterogeneous-split-wave!`: Dynamically partitions wide LM-Head
     (`Qwen4 V=151,665`, `Gemma-4 V=262,144`) and FFN layers into disjoint 8-row-aligned
-    `[0, split)` GPU and `[split, M)` True-SMP CPU slices with closed-loop EMA calibration.
+    `[0, split)` GPU and `[split, M)` Actor-Fanout CPU slices with closed-loop EMA calibration.
 - [[file:../../server/spec-batch.ss][spec-batch.ss]]:
   Exposes `spec-batch-compile-heterogeneous-split-plan` on the live wave boundary.
 

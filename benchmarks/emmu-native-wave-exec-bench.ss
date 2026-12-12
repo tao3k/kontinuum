@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Full-Stack Gerbil-Scheme True-SMP 8W AOT Benchmark for ADR-0095:
+;;; Full-Stack Gerbil-Scheme Actor-Fanout 8W AOT Benchmark for ADR-0095:
 ;;;   100% EMMU-Native Super32-Pruned Sparse Block Attention (`Gemma-4-26B/31B`
 ;;;   `head_dim=256` & `Qwen4-35B-A3B` `head_dim=128`, `8,192` ctx, 87.5% cold
 ;;;   KV skip) + EMMU 5-Tier Stratified Chunked-WY GDN (`Qwen4-35B-A3B` 32H).
@@ -41,21 +41,21 @@
     (let lp ((i 0 :- :fixnum)) (when (fx< i nb) (u32vector-set! all-b i i) (lp (fx+ i 1))))
     (let lp ((i 0 :- :fixnum)) (when (fx< i nk) (u32vector-set! kept-b i (fxquotient (fx* i nb) nk)) (lp (fx+ i 1))))
 
-    (execute-emmu-super32-attn-smp! p1 q kslab vslab kept-b os1 pool)
-    (execute-emmu-super32-attn-smp! p8 q kslab vslab kept-b os8 pool)
+    (execute-emmu-super32-attn-fanout! p1 q kslab vslab kept-b os1 pool)
+    (execute-emmu-super32-attn-fanout! p8 q kslab vslab kept-b os8 pool)
     (unless (%f32-eq? os1 os8) (error "ADR-0095 bench: Super32 1W != 8W" label))
-    (execute-emmu-super32-attn-smp! pd q kslab vslab all-b od pool)
+    (execute-emmu-super32-attn-fanout! pd q kslab vslab all-b od pool)
 
     (let* ((t0 (%now-us))
            (_  (let lp ((i 0 :- :fixnum))
                  (when (fx< i iters)
-                   (execute-emmu-super32-attn-smp! pd q kslab vslab all-b od pool)
+                   (execute-emmu-super32-attn-fanout! pd q kslab vslab all-b od pool)
                    (lp (fx+ i 1)))))
            (ud (fl/ (fl- (%now-us) t0) (exact->inexact iters)))
            (t1 (%now-us))
            (_  (let lp ((i 0 :- :fixnum))
                  (when (fx< i (fx* iters 4))
-                   (execute-emmu-super32-attn-smp! p8 q kslab vslab kept-b os8 pool)
+                   (execute-emmu-super32-attn-fanout! p8 q kslab vslab kept-b os8 pool)
                    (lp (fx+ i 1)))))
            (us (fl/ (fl- (%now-us) t1) (exact->inexact (fx* iters 4))))
            (sp (fl/ ud us)))
@@ -89,21 +89,21 @@
          (pd     (compile-gdn-chunk-wave-plan nh T dk dv #t 8))
          (p1     (compile-emmu-strat-gdn-plan tiers nh T dk dv 1))
          (p8     (compile-emmu-strat-gdn-plan tiers nh T dk dv 8)))
-    (execute-emmu-strat-gdn-wy-smp! p1 tiers packed offs caps par-s q k v al be 0 d1 o1 pool)
-    (execute-emmu-strat-gdn-wy-smp! p8 tiers packed offs caps par-s q k v al be 0 d8 o8 pool)
+    (execute-emmu-strat-gdn-wy-fanout! p1 tiers packed offs caps par-s q k v al be 0 d1 o1 pool)
+    (execute-emmu-strat-gdn-wy-fanout! p8 tiers packed offs caps par-s q k v al be 0 d8 o8 pool)
     (unless (%f32-eq? o1 o8) (error "ADR-0095 bench: Strat GDN 1W != 8W" label))
-    (execute-gdn-wy-eval-smp! pd par-s q k v al be d8 o8 pool)
+    (execute-gdn-wy-eval-fanout! pd par-s q k v al be d8 o8 pool)
 
     (let* ((t0 (%now-us))
            (_  (let lp ((i 0 :- :fixnum))
                  (when (fx< i iters)
-                   (execute-gdn-wy-eval-smp! pd par-s q k v al be d8 o8 pool)
+                   (execute-gdn-wy-eval-fanout! pd par-s q k v al be d8 o8 pool)
                    (lp (fx+ i 1)))))
            (ud (fl/ (fl- (%now-us) t0) (exact->inexact iters)))
            (t1 (%now-us))
            (_  (let lp ((i 0 :- :fixnum))
                  (when (fx< i iters)
-                   (execute-emmu-strat-gdn-wy-smp! p8 tiers packed offs caps par-s q k v al be 0 d8 o8 pool)
+                   (execute-emmu-strat-gdn-wy-fanout! p8 tiers packed offs caps par-s q k v al be 0 d8 o8 pool)
                    (lp (fx+ i 1)))))
            (us (fl/ (fl- (%now-us) t1) (exact->inexact iters)))
            (toks-30l (fl/ (fl* (exact->inexact T) 1.0e6) (fl* us 30.0))))
@@ -115,7 +115,7 @@
                  " | 1W_EQ_8W_0ULP_OK"))))
 
 (def (main . _args)
-  (displayln "=== ADR-0095 100% EMMU-Native True-SMP 8W Benchmark (Qwen4 & Gemma-4) ===")
+  (displayln "=== ADR-0095 100% EMMU-Native Actor-Fanout 8W Benchmark (Qwen4 & Gemma-4) ===")
   (%bench-super32 "Qwen4_EMMU_Super32_8K"  32 8 256 32 32 128 10)
   (%bench-super32 "Gemma4_EMMU_Super32_8K" 16 8 256 32 32 256 10)
   (%bench-strat-gdn "Qwen4_EMMU_StratGDN_T16" 32 16 128 128 20)

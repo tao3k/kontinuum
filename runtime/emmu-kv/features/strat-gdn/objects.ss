@@ -15,7 +15,7 @@
       (library := 'tao3k/kontinuum/runtime/emmu-kv/features/strat-gdn/interface)
       (emmu-tier-serialized-bytes := emmu-tier-serialized-bytes)
       (compile-emmu-strat-gdn-plan := compile-emmu-strat-gdn-plan)
-      (execute-emmu-strat-gdn-wy-smp! := execute-emmu-strat-gdn-wy-smp!)))
+      (execute-emmu-strat-gdn-wy-fanout! := execute-emmu-strat-gdn-wy-fanout!)))
 
 (def (EnableEmmuStratGdn (inherited :~ object?))
   (.o (:: self inherited)

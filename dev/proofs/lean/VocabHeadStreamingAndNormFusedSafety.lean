@@ -131,7 +131,7 @@ theorem sparse_candidate_row_offset_in_bounds
   simpa [Nat.add_mul, Nat.one_mul] using h1
 
 /-- Theorem 9: Disjoint batch slices [bLo1, bHi1) and [bLo2, bHi2) in fused RMSNorm->Q8_0
-    map to disjoint activation block index ranges (data-race-free True-SMP execution). -/
+    map to disjoint activation block index ranges (data-race-free Actor-Fanout execution). -/
 theorem rmsnorm_q8_batch_disjoint
     (b1 b2 bHi1 nb blk1 blk2 : Nat)
     (hDisj : b1 < bHi1 ∧ bHi1 ≤ b2)

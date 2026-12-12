@@ -72,6 +72,6 @@ However, three serving islands remained unclosed:
     (=sysml -validate -strict=, 0 errors, =Audit() = true=, 5 witnesses).
 - Gate 2 Apple M2 Pro (=-:p8=) Silicon Verification:
   - =t/integration/server/unified-post-bandwidth-http-serving-test.ss= + existing
-    Post-Bandwidth & True-SMP integration suites (=--no-cache=).
+    Post-Bandwidth & Actor-Fanout integration suites (=--no-cache=).
   - Live Apple M2 Pro dual benchmark (Cold Restart PackStore Hydration + 8-thread
     OpenAI Short-Circuit throughput + 8-thread Zero-Alloc M8 Spec-Tree drafting).

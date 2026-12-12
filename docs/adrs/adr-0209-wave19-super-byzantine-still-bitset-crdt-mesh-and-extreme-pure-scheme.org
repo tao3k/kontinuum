@@ -53,6 +53,6 @@ headroom strictly protected (`>= 4333 us`).
   (=28/28= theorems, =-DwarningAsError=true=, =0= =sorry=, =0= =axiom=).
 - *SysML v2*: =dev/sysml/compiler/structural-context/byzantine-mesh-still-bitset-seqlock.sysml=
   (=sysml -validate -strict=, =0= errors, 5 witnesses =REQ-BMSB-1..5=).
-- *True-SMP Silicon Verification*: =t/yanxu/Std/std-wave-nineteen-byzantine-epistemic-mesh-test.ss=
-  (=Std.Testing= PBT + O(1) + 8-worker True-SMP seqlock/CRDT stress + compiled
+- *Actor-Fanout Silicon Verification*: =t/yanxu/Std/std-wave-nineteen-byzantine-epistemic-mesh-test.ss=
+  (=Std.Testing= PBT + O(1) + 8-worker Actor-Fanout seqlock/CRDT stress + compiled
   GCC-16 =-O= Apple M2 Pro benchmarks).

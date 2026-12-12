@@ -11,7 +11,7 @@
 ;;;            CLOS-MOP `SchedulerCoreEngine.`, `SchedulerCoreTelemetryCollector.`,
 ;;;            and `SchedulerDispatchPipeline.`.
 ;;;
-;;; Strictly ZERO `Any` / `:t` types and ZERO custom SMP lock abstractions.
+;;; Strictly ZERO `Any` / `:t` types and ZERO custom fan-out lock abstractions.
 
 (import :std/sync/atomic
         (only-in :clan/poo/object .def .call)

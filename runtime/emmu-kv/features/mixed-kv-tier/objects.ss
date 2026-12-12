@@ -18,7 +18,7 @@
       (make-emmu-mixed-kv-tier-table := make-emmu-mixed-kv-tier-table)
       (compile-emmu-mixed-kv-2d-plan := compile-emmu-mixed-kv-2d-plan)
       (quantize-emmu-q4-kv-slab! := quantize-emmu-q4-kv-slab!)
-      (execute-emmu-mixed-kv-2d-smp! := execute-emmu-mixed-kv-2d-smp!)))
+      (execute-emmu-mixed-kv-2d-fanout! := execute-emmu-mixed-kv-2d-fanout!)))
 
 (def (EnableEmmuMixedKvTier (inherited :~ object?))
   (.o (:: self inherited)

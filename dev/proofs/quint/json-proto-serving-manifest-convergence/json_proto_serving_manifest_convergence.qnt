@@ -398,7 +398,7 @@ module json_proto_serving_manifest_convergence {
     reqBadLeaks' = reqBadLeaks,
     optBadLeaks' = optBadLeaks,
     badItemLeaks' = badItemLeaks,
-    // With dev/build-smp-serve.ss scan-json-proto!, jsonTracked is always true.
+    // With dev/build-fanout-serve.ss scan-json-proto!, jsonTracked is always true.
     jsonEditGeneration' = jsonEditGeneration + 1,
     compiledGeneration' = if (jsonTracked) jsonEditGeneration + 1 else compiledGeneration,
     staleEmbeddedJsonSkips' = if (jsonTracked) staleEmbeddedJsonSkips else staleEmbeddedJsonSkips + 1,

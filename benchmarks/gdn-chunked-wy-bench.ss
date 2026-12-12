@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Full-Stack Gerbil-Scheme True-SMP 8W AOT Benchmark for ADR-0094:
+;;; Full-Stack Gerbil-Scheme Actor-Fanout 8W AOT Benchmark for ADR-0094:
 ;;;   Chunked-WY Gated DeltaNet (GDN) & Zero-Rollback Speculative Prefix Commit
 ;;;   on `Qwen4-35B-A3B` (`32` heads, `d_k = d_v = 128`, `2 MiB/layer` state).
 
@@ -39,40 +39,40 @@
          (p1   (compile-gdn-chunk-wave-plan nh T dk dv #f 1))
          (p8   (compile-gdn-chunk-wave-plan nh T dk dv #f 8)))
     ;; 1W == 8W literal 0-ULP parity check & cache warmup
-    (execute-gdn-wy-fused-smp! p1 s1 q k v al be d1 o1 pool clen)
-    (execute-gdn-wy-fused-smp! p8 s8 q k v al be d8 o8 pool clen)
+    (execute-gdn-wy-fused-fanout! p1 s1 q k v al be d1 o1 pool clen)
+    (execute-gdn-wy-fused-fanout! p8 s8 q k v al be d8 o8 pool clen)
     (unless (and (%f32-eq? s1 s8) (%f32-eq? o1 o8))
       (error "ADR-0094 bench: 1W vs 8W mismatch" label))
-    (execute-gdn-wy-fused-smp! p8 s8 q k v al be d8 o8 pool clen)
+    (execute-gdn-wy-fused-fanout! p8 s8 q k v al be d8 o8 pool clen)
 
     (let* ((t0 (%now-us))
            (_  (let lp ((i 0 :- :fixnum))
                  (when (fx< i iters)
-                   (execute-gdn-wy-fused-smp! p1 s1 q k v al be d1 o1 pool clen)
+                   (execute-gdn-wy-fused-fanout! p1 s1 q k v al be d1 o1 pool clen)
                    (lp (fx+ i 1)))))
            (u1 (fl/ (fl- (%now-us) t0) (exact->inexact iters)))
            (t1 (%now-us))
            (_  (let lp ((i 0 :- :fixnum))
                  (when (fx< i iters)
-                   (execute-gdn-wy-fused-smp! p8 s8 q k v al be d8 o8 pool clen)
+                   (execute-gdn-wy-fused-fanout! p8 s8 q k v al be d8 o8 pool clen)
                    (lp (fx+ i 1)))))
            (u8 (fl/ (fl- (%now-us) t1) (exact->inexact iters)))
            (flops  (fl* (exact->inexact nh)
                         (fl* 2.0 (fl* (exact->inexact (fx+ (fx* 2 T) clen))
                                       (exact->inexact (fx* dk dv))))))
            (gflops (fl/ flops (fl* u8 1.0e3)))
-           (smp-x  (fl/ u1 u8))
+           (fanout-x  (fl/ u1 u8))
            (toks-30l (fl/ (fl* (exact->inexact T) 1.0e6) (fl* u8 30.0))))
       (displayln label " (H=" nh " T=" T " commit=" clen " 128x128):"
                  " wy_1W=" (fl/ (flround (fl* u1 10.0)) 10.0) " us"
                  " | wy_8W=" (fl/ (flround (fl* u8 10.0)) 10.0) " us"
                  " (" (fl/ (flround (fl* gflops 10.0)) 10.0) " GFLOP/s, "
-                 (fl/ (flround (fl* smp-x 100.0)) 100.0) "x SMP,"
+                 (fl/ (flround (fl* fanout-x 100.0)) 100.0) "x fan-out,"
                  " 30L_equiv=" (fl/ (flround (fl* toks-30l 10.0)) 10.0) " tok/s)"
                  " | 1W_EQ_8W_0ULP_OK"))))
 
 (def (main . _args)
-  (displayln "=== ADR-0094 Gerbil-Scheme True-SMP 8W Chunked-WY GDN Benchmark (Qwen4-35B-A3B) ===")
+  (displayln "=== ADR-0094 Gerbil-Scheme Actor-Fanout 8W Chunked-WY GDN Benchmark (Qwen4-35B-A3B) ===")
   (%bench-gdn-layer "Qwen4_32H_SpecT8_a8"    32  8  8 128 128 20)
   (%bench-gdn-layer "Qwen4_32H_SpecT16_a5"   32 16  5 128 128 15)
   (%bench-gdn-layer "Qwen4_32H_SpecT16_a0"   32 16  0 128 128 15)

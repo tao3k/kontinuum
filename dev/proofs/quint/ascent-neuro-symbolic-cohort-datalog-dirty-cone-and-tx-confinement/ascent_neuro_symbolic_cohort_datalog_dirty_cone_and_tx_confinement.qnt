@@ -3,7 +3,7 @@
 //
 // Quint state-machine model for ADR-0173 (REQ-JPROTO-81..85):
 // First-Class Ascent Neuro-Symbolic Build Cohort, Semi-Naive Datalog Policy
-// Dirty-Cone Cross-Oracle, True-SMP CDCL Store & Transactional Workspace Confinement.
+// Dirty-Cone Cross-Oracle, Actor-Fanout CDCL Store & Transactional Workspace Confinement.
 
 module ascent_neuro_symbolic_cohort_datalog_dirty_cone_and_tx_confinement {
 
@@ -12,7 +12,7 @@ module ascent_neuro_symbolic_cohort_datalog_dirty_cone_and_tx_confinement {
   var pureAscentModules: int
   var umbrellaFfiLeaks: int
 
-  // True-SMP CDCL Clause Store model (mutex-serialized concurrent learning)
+  // Actor-Fanout CDCL Clause Store model (mutex-serialized concurrent learning)
   var learnedClauses: Set[int]
   var submittedClauses: Set[int]
   var lostClauseUpdates: int
@@ -61,7 +61,7 @@ module ascent_neuro_symbolic_cohort_datalog_dirty_cone_and_tx_confinement {
     symlinkEscapes' = 0,
   }
 
-  // Action 1: Concurrent True-SMP threads atomically learn distinct CDCL conflict clauses
+  // Action 1: Concurrent Actor-Fanout threads atomically learn distinct CDCL conflict clauses
   action learnCdclClause = {
     nondet tag = oneOf(ALL_TAGS)
     all {

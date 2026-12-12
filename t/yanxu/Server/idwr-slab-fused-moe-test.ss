@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 25 Live Apple M2 Pro Verification (`REQ-IDWR-22`, Gambit True-SMP `gxi -:p4`):
+;;; Phase 25 Live Apple M2 Pro Verification (`REQ-IDWR-22`, Gambit Actor-Fanout `gxi -:p4`):
 ;;;   1. Zero-Copy Unified L1 Slab Arena (GPU VPT Stratum 2, `0 B` L1-hit memcpy!).
 ;;;   2. Single-CommandBuffer Fused Multi-Layer Metal 3 AMX Dispatch (`cmd_buffers == 1`
 ;;;      for all 8 layers with zero inter-layer CPU-GPU sync) vs Phase 24 8-CB baseline.

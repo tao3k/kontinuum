@@ -23,7 +23,7 @@
 
 [[file:adr-0073-neuro-symbolic-escape-velocity-and-qwen4-35b-a3b-architecture.org][ADR-0073 §3.9]]
 established the six Actor-Native Inference Iron Laws (=REQ-ANIP-1..7=) over
-=:std/ensemble/network= (Ed25519 DID + UCAN + mTLS 1.3). Subsequent True-SMP
+=:std/ensemble/network= (Ed25519 DID + UCAN + mTLS 1.3). Subsequent Actor-Fanout
 (=-:p8=) profiling across the primary flagship model matrix
 (*=Qwen4-35B-A3B=*, *=Gemma-4-26B-A4B-it=*, *=Gemma-4-31B-it=*) exposed four
 remaining actor transport and data-plane ceilings in
@@ -125,8 +125,8 @@ Companion EngineActor lanes (=server/actor-protocol/engine-fast-lanes.ss=):
   GCM tag, strict monotonic per-lane sequence acceptance (rejects replays and
   =UINT64_MAX= wrap), fail-closed slot abort (=FREE, epoch+1=) on any tag or
   digest failure, unconditional TX pin release on socket error.
-- True-SMP signal safety: POSIX.1-2008 =EINTR=-safe =connect_all=
-  (=poll(POLLOUT)= + =getsockopt(SO_ERROR)=) immune to Gambit SMP heartbeat
+- Actor-Fanout signal safety: POSIX.1-2008 =EINTR=-safe =connect_all=
+  (=poll(POLLOUT)= + =getsockopt(SO_ERROR)=) immune to Gambit multicore heartbeat
   signals, plus =poll(10 ms)= listener shutdown avoiding Darwin cross-thread
   =accept()= teardown hangs.
 

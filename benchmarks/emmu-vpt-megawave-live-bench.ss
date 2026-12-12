@@ -114,7 +114,7 @@
               (u32vector-fill! spine 0)
               (build-cohort! x-log toks doms pols spine surp n-reqs seq-len H sh-len)
               (let-values (((res-list _ex wall-ms)
-                            (execute-vpt-megawave-2bank-overlapped-smp!
+                            (execute-vpt-megawave-2bank-overlapped-fanout!
                               eng 4 x-log toks doms pols spine surp y-out
                               n-reqs seq-len 0 L 7
                               base-epoch: ep waves-fused: 4 group-cap: 256
@@ -156,12 +156,12 @@
         (let ((s0-ms-box (box 0.0))
               (spool     (create-worker-slab-pool 8)))
           (let-values (((res-list _ex wall-ms)
-                        (execute-vpt-megawave-2bank-overlapped-smp!
+                        (execute-vpt-megawave-2bank-overlapped-fanout!
                           eng 4 x-log toks doms pols spine surp y-out
                           n-reqs seq-len 0 L 7
                           stage0-fn: (lambda (_w)
                                        (let ((t0 (time->seconds (current-time))))
-                                         (dynamic-wave-execute-tdp-paced-smp!
+                                         (dynamic-wave-execute-tdp-paced-fanout!
                                            4 spool
                                            (lambda (_wid _slab _idx)
                                              ;; Lightweight E-core metadata/ATTN-3 coordinator work

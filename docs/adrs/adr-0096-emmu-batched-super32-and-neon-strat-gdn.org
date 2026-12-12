@@ -39,7 +39,7 @@ Empirical profiling of =ADR-0095= and adversarial Red-Team auditing exposed two 
 
 *** Gerbil-Scheme Dynamic Concurrency Framework (Layer Ranks 1 & 2)
 - =runtime/framework/substrate-bridge.ss=: Export =+cap-emmu-batched-super32+=, =+cap-emmu-neon-strat-codec+=, and capability predicates.
-- =runtime/framework/emmu-wave-executor.ss=: Add =emmu-batched-super32-plan=, =compile-emmu-batched-super32-plan= (Scheme-side fail-closed Weaver tenant check + compound KV load savings accounting), and =execute-emmu-super32-batched-attn-smp!=.
+- =runtime/framework/emmu-wave-executor.ss=: Add =emmu-batched-super32-plan=, =compile-emmu-batched-super32-plan= (Scheme-side fail-closed Weaver tenant check + compound KV load savings accounting), and =execute-emmu-super32-batched-attn-fanout!=.
 - =server/spec-batch.ss=: Export =spec-batch-compile-emmu-batched-super32-plan=.
 
 ** 3. Formal Verification & Consequences

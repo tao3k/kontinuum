@@ -16,7 +16,7 @@
 ;;;   - RT-161: Static 192-slab KV slice cap, static 2000 ms victim horizon,
 ;;;             bare mutable `*kv-cfg-*`, and DRAM->HBM restore bypass under
 ;;;             breaker OPEN (while keeping HBM->DRAM offload reclaim ALWAYS open).
-;;;   - RT-162: Unguarded `smp-exec-spec-wave-core!` COW scratch forks, SSM ring
+;;;   - RT-162: Unguarded `actor-exec-spec-wave-core!` COW scratch forks, SSM ring
 ;;;             allocations, and static `max-w` / `max-workers` under pressure.
 ;;;   - RT-163: Pressure-blind Pareto KDT 32KB SRAM admissions & online sweeps.
 ;;;   - RT-164: Pressure-blind 4D credit admission & background VSync stealing.
@@ -268,7 +268,7 @@
       (fxmax base +srg-victim-horizon-warn-ms+))
      (else base))))
 
-;; RT-162: Speculative verification batch cap & SMP worker fanout.
+;; RT-162: Speculative verification batch cap & fan-out worker fanout.
 (def (slice-residency-spec-verify-cap (requested-w : :fixnum)
                                       (admit-gpu? : :boolean)
                                       (pressure-level : :fixnum)

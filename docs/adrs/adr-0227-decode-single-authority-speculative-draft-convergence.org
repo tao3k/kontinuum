@@ -21,7 +21,7 @@ modes:
 1. Native resource Use-After-Free (UAF) and concurrent-swap leaks in
    `external-draft.ss` (`*ed-ctx*` native `arena`/`engine`/`bctx`/`model`) and
    `spec-wave-cascade.ss` (`*live-smt-idx*` native `spec-memo-index`), where
-   teardown or reset destroyed handles without draining inflight SMP waves and
+   teardown or reset destroyed handles without draining inflight fan-out waves and
    concurrent attach calls could overwrite and leak a live native context.
 2. Stale-generation external draft provider clobbering across attach/shutdown
    races without monotonic generation fencing.
@@ -67,7 +67,7 @@ modes:
 * Consequences
 
 - Every native `external-draft` context and live `spec-memo-index` swap, clear,
-  or shutdown drains all inflight SMP borrows via Completion barrier to
+  or shutdown drains all inflight fan-out borrows via Completion barrier to
   `inflight == 0` before exact-once destruction.
 - Both `runtime/decode/` (21 files) and `server/speculative-plane/` (16 files)
   achieve zero raw `mutex-lock!`, zero `RUNTIME_IMPORTS_SERVER`, and strict

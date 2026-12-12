@@ -18,7 +18,7 @@
 ;;;   - Backing storage compiled via `define-still-slab-schema` (`Std.Types`):
 ;;;     each metric slot occupies an isolated 128B cache line (`stride = 16`
 ;;;     words) inside a single immortal `##still-copy` `u64vector` (`0` GC
-;;;     pointers, `0` false sharing across True-SMP P-Cores, 60-bit unboxed
+;;;     pointers, `0` false sharing across Actor-Fanout P-Cores, 60-bit unboxed
 ;;;     Gambit fixnums).
 ;;;   - Open CLOS-MOP `policy-append` generic `(telemetry-collect collector)`
 ;;;     accumulates structured metrics cleanly across arbitrary mixed-in

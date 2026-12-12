@@ -41,4 +41,4 @@ Audit of the serving-layer table uncovered six concrete concurrency, safety, and
 ** Consequences
 
 - Sparse MoE strata residency and KV tiering now share a single authoritative runtime root (=runtime/emmu-kv/=) with explicit Yuanxu Features =(emmu-kv +kv-planner)= and =(emmu-kv +strata-residency)=.
-- All six concurrency, QSBR, traffic-gating, and lifecycle defects are formally eliminated across Lean 4 (21/21 standalone theorems), Quint (100,000 x 60 Rust traces, zero violations), SysML v2 (=Audit() = true=), True-SMP PBT/benchmark suites, and live Apple Silicon Metal E2E suites.
+- All six concurrency, QSBR, traffic-gating, and lifecycle defects are formally eliminated across Lean 4 (21/21 standalone theorems), Quint (100,000 x 60 Rust traces, zero violations), SysML v2 (=Audit() = true=), Actor-Fanout PBT/benchmark suites, and live Apple Silicon Metal E2E suites.

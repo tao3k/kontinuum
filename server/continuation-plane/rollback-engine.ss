@@ -134,7 +134,7 @@
                (gpu-gap (max 0.0 (- (c-kont-engine-gpu-gap-ms-total s.engine) r.gpu-gap-base)))
                (gpu-cmds (max 0 (- (c-kont-engine-gpu-cmd-count s.engine) r.gpu-cmds-base)))
                (peak-slabs (emmu-arena-peak-live-blocks s.arena)))
-          (smp-post-emit-done! s r
+          (fanout-post-emit-done! s r
             (append
               dfa-meta
               `((req-id . ,r.id)

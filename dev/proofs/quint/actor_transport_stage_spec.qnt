@@ -5,7 +5,7 @@
 // Feature:   ActorTransportStageProtocol
 //
 // Bounded Fine-Grained Multi-Actor Concurrent Interleaving Model for
-// Native Gerbil-SMP Zero-Condvar Transport & Staging Actor Protocol
+// Native Gerbil-Actor Zero-Condvar Transport & Staging Actor Protocol
 // (`pd-slab-stage`, `ensemble-peer-tx`, `engine-fast-lanes`).
 //
 // Strict Verification Division (zero duplicated obligations with Lean 4):

@@ -2,9 +2,9 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; True-SMP Benchmark for Round 11:
+;;; Actor-Fanout Benchmark for Round 11:
 ;;;   - Lever H17: Single-Flight Continuation Forest compute elimination across
-;;;     N = 1, 8, 16, 32, 64 concurrent True-SMP callers sharing a deterministic
+;;;     N = 1, 8, 16, 32, 64 concurrent Actor-Fanout callers sharing a deterministic
 ;;;     `<think>` subtree (exact `executions == 1` vs `N` naive executions!),
 ;;;     plus wait-free `ConcurrentTable` warm memo lookup latency (`ns`) and
 ;;;     live cross-node Bit-30 opcode-14 (64B) mTLS coalescing.

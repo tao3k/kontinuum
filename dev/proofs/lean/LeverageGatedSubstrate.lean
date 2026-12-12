@@ -7,7 +7,7 @@ namespace Kontinuum.LeverageGatedSubstrate
   Establishes the exact mathematical separation between:
     1. Core architectural moat (100% owned):
        - Gerbil Actor distributed & concurrent protocol (`:std/actor`, `:std/ensemble`),
-       - Gambit SMP performance foundation (SRFI-226, SRFI-230, Fiber/SMP saturation),
+       - Gambit multicore performance foundation (SRFI-226, SRFI-230, Fiber/fan-out saturation),
        - Owned GPU/memory semantic levers (C11 COW KV slab arena, GPU-fenced
          proactive zombie-KV reclaim, Byte-DFA / sparse LM-head, DAG-Attention).
     2. Commodity linear substrate (`κ -> 1.0`):
@@ -23,7 +23,7 @@ namespace Kontinuum.LeverageGatedSubstrate
       across every engine layer.
     - Lowering `κ` via bare-pointer commodity reuse monotonically reduces end-to-end
       latency, strictly enlarges the 10× phase-diagram victory region, and enables
-      Gambit SMP + Gerbil Actor to strictly beat vLLM/SGLang EVEN in the zero-thrash
+      Gambit multicore + Gerbil Actor to strictly beat vLLM/SGLang EVEN in the zero-thrash
       regime while clearing > 16× under HBM thrashing.
 -/
 
@@ -34,7 +34,7 @@ inductive ExecutionMode where
 
 inductive EngineLayer where
   | gerbilActorProtocol
-  | gambitSmpRuntime
+  | gambitFanoutRuntime
   | kvArenaAttentionLever
   | commodityLinearGemm
   deriving DecidableEq, Repr
@@ -56,7 +56,7 @@ def admissibleBuild (mode : ExecutionMode) (layer : EngineLayer)
     (strat : BuildStrategy) (verified0Ulp : Bool) : Bool :=
   match layer with
   | .gerbilActorProtocol   => strat == .ownedNative
-  | .gambitSmpRuntime      => strat == .ownedNative
+  | .gambitFanoutRuntime      => strat == .ownedNative
   | .kvArenaAttentionLever => strat == .ownedNative
   | .commodityLinearGemm   =>
     match mode with
@@ -94,7 +94,7 @@ theorem audit_mode_admits_verified_0ulp_iff (strat : BuildStrategy) (v : Bool) :
 theorem core_moat_layers_require_owned_native (mode : ExecutionMode) (v : Bool)
     (strat : BuildStrategy) :
     (admissibleBuild mode .gerbilActorProtocol strat v = true ↔ strat = .ownedNative) ∧
-    (admissibleBuild mode .gambitSmpRuntime strat v = true ↔ strat = .ownedNative) ∧
+    (admissibleBuild mode .gambitFanoutRuntime strat v = true ↔ strat = .ownedNative) ∧
     (admissibleBuild mode .kvArenaAttentionLever strat v = true ↔ strat = .ownedNative) := by
   cases strat <;> simp [admissibleBuild]
 
@@ -140,7 +140,7 @@ theorem lower_kappa_enlarges_victory_region (c : TaskCost) (kFast M : Nat)
 /-- Zero-thrashing strict dominance theorem:
     Once bare-pointer commodity linear ops bring `kappa = 1.0x` (`kappa10 = 10`),
     identical GPU work (`kontPrefill = basePrefill`, `kontDecode = baseDecode`)
-    plus Gambit SMP + Gerbil Actor lower host/scheduling latency (`kontHost < baseHost`)
+    plus Gambit multicore + Gerbil Actor lower host/scheduling latency (`kontHost < baseHost`)
     strictly beats Python-based vLLM/SGLang EVEN WITHOUT HBM thrashing! -/
 theorem zero_thrash_commodity_beats_python_vllm (c : TaskCost)
     (hParity : c.kappa10 = 10)
@@ -153,7 +153,7 @@ theorem zero_thrash_commodity_beats_python_vllm (c : TaskCost)
   omega
 
 -- Concrete silicon & architectural witnesses:
--- 1. Zero-thrash dense workload with commodity kappa=1.0x (10) & Gambit SMP host (1ms vs 10ms)
+-- 1. Zero-thrash dense workload with commodity kappa=1.0x (10) & Gambit multicore host (1ms vs 10ms)
 def witnessZeroThrashFastCommodity : TaskCost :=
   ⟨1000, 500, 10, 1000, 500, 1, 10⟩
 
@@ -166,7 +166,7 @@ def witnessThrashFastCommodity : TaskCost :=
   ⟨5000, 1000, 10, 100, 250, 1, 10⟩
 
 theorem leverage_substrate_witnesses :
-    -- At kappa=1.0x, Gambit SMP host advantage strictly beats vLLM/SGLang with zero thrashing:
+    -- At kappa=1.0x, Gambit multicore host advantage strictly beats vLLM/SGLang with zero thrashing:
     kontCost10 witnessZeroThrashFastCommodity < baseCost10 witnessZeroThrashFastCommodity ∧
     -- Hand-written kappa=4.0x tax fails the 10x wall-time gate even under HBM thrashing:
     ¬ (10 * kontCost10 witnessThrashHandWrittenTax ≤ baseCost10 witnessThrashHandWrittenTax) ∧

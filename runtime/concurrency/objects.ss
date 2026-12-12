@@ -5,7 +5,7 @@
 ;;; Clean object-layer facade for `Runtime.concurrency`.
 ;;; Core control/atomic/nursery facades remain loadable under stock Gerbil for
 ;;; Yuanxu loader checks (`just test`), while native lock-free actor-mesh modules
-;;; (`:std/sync/concurrent`) compile strictly fail-closed on True-SMP toolchains
+;;; (`:std/sync/concurrent`) compile strictly fail-closed on Actor-Fanout toolchains
 ;;; with ZERO mutex-fallback clones.
 
 (import "./atomic.ss"

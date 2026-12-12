@@ -8,7 +8,7 @@
 ;;;
 ;;;   1. Real CBMC 6.11 `--z3` Formal Verifier Engine (`make-cbmc-verifier-engine`):
 ;;;      runs `/opt/homebrew/bin/cbmc --z3 --bounds-check --signed-overflow-check
-;;;      --unsigned-overflow-check` concurrently alongside `clang` on True-SMP cores,
+;;;      --unsigned-overflow-check` concurrently alongside `clang` on Actor-Fanout cores,
 ;;;      parsing Z3 counterexamples into symbolic CDCL conflict tags (`'cbmc-overflow`,
 ;;;      `'cbmc-assertion-failure`, `'cbmc-bounds-violation`, `'cbmc-pointer-violation`).
 ;;;   2. Real SysML v2 Strict Validator Engine (`make-sysml-verifier-engine`):

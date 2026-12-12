@@ -5,7 +5,7 @@
 --   1. Closed-Loop Scheme Compute DAG Hysteresis & Audit0ULP Regime Custody
 --   2. Split-K Flash-Decoding GQA Partition Cover & Two-Pass Weighted Sum Exactness
 --   3. Tier-3 Disk KV Custody Disjointness & Corrupt-Load Zero Slab Leak
---   4. Gambit-SMP Disjoint Step-Bitset Staging & Fail-Closed UNSAT Admission
+--   4. Gambit-Multicore Disjoint Step-Bitset Staging & Fail-Closed UNSAT Admission
 
 namespace Kontinuum.Runtime.ClosedLoopDagAndSplitK
 
@@ -127,14 +127,14 @@ theorem tier3_disk_corrupt_load_zero_slab_leak_and_custody_disjoint
   · intro h
     cases h
 
-/-! ### 4. Gambit-SMP Disjoint Step-Bitset Staging & Fail-Closed UNSAT -/
+/-! ### 4. Gambit-Multicore Disjoint Step-Bitset Staging & Fail-Closed UNSAT -/
 
 def stageBitsetAdmitted (hasConstraint : Bool) (popcount : Nat) : Bool :=
   if hasConstraint then popcount > 0 else true
 
 /-- Theorem 6: Distinct request slots `i ≠ j` map to disjoint output indices and
     any constrained request with `popcount = 0` is rejected fail-closed before GPU submit. -/
-theorem smp_bitset_stage_disjoint_slots_and_unsat_fail_closed
+theorem fanout_bitset_stage_disjoint_slots_and_unsat_fail_closed
     (i j : Nat) (hNe : i ≠ j) :
     i ≠ j ∧ stageBitsetAdmitted true 0 = false ∧
     (∀ p, p > 0 → stageBitsetAdmitted true p = true) := by

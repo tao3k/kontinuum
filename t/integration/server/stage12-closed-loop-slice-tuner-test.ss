@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Stage XII True-SMP Integration Suite (`stage12-closed-loop-slice-tuner-test.ss`):
+;;; Stage XII Actor-Fanout Integration Suite (`stage12-closed-loop-slice-tuner-test.ss`):
 ;;;   End-to-end closed-loop linkage between:
 ;;;     1. POO Online Self-Tuning (`server/scheduler-plane/online-profile-tuner.ss`) under 4G & 5G
 ;;;        envelopes: `normal -> soft(80%) -> hard(92%) -> normal` automatically
@@ -29,7 +29,7 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
-        :tao3k/kontinuum/server/compute-plane/worker-executor
+        :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/scheduler-plane/runtime-profile
         :tao3k/kontinuum/server/scheduler-plane/online-profile-tuner
@@ -84,7 +84,7 @@
   (reset-layer-slice-continuation-metrics!)
   (reset-server-runtime-profile!)
   (reset-memory-governor!)
-  (smp-exec-shutdown!)
+  (actor-exec-shutdown!)
   (radix-destroy! radix)
   (c-kont-batch-ctx-destroy bctx-pf)
   (c-kont-batch-ctx-destroy bctx)
@@ -107,7 +107,7 @@
              (sp   (make-serving-profile-desc
                      'serving-audit-0ulp 'mmap-raw 'q8_0 'q8_0 4 512 #f 512 4 #t #t #f))
              (conc (make-concurrency-profile-desc
-                     'live-smp-policy 4 64 4 4 4 64 2 2 192 2 1))
+                     'live-fanout-policy 4 64 4 4 4 64 2 2 192 2 1))
              (me4g (make-memory-envelope-desc 'mem-4g 4096 80 92 98 250 #t 0))
              (me5g (make-memory-envelope-desc 'mem-5g 5120 80 92 98 250 #t 0))
              (cp4g (compose-runtime-profile mp64 hp rules sp #t #t #f 8 1 conc me4g))
@@ -144,7 +144,7 @@
             (lambda ()
               (configure-memory-governor! 4096 80 92 98 10)
               (install-server-runtime-profile! st)
-              (smp-exec-start-io-lanes! 1)
+              (actor-exec-start-io-lanes! 1)
               (check (engine-supports-layer-slice? m eng) => #t)
               ;; At normal pressure (`rolling-cold-layers == 0`), active cuts MUST be empty (zero overhead)!
               (check (active-layer-slice-cuts m eng) => '())

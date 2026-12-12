@@ -223,7 +223,7 @@
         (check (lineage-pool-closed? pool) => #t)
         (check (hash-ref (lineage-session-metrics ledger) "closed") => #t)))
 
-    (test-case "True-SMP concurrent Seqlock readers vs writer + quarantine + streaming session stress"
+    (test-case "Actor-Fanout concurrent Seqlock readers vs writer + quarantine + streaming session stress"
       (let* ((ledger (lineage-session-create 16 512 4))
              (pool   (lineage-session-pool ledger))
              (trajA  (s32vector 50 60 70 80 111 112 113 114))
@@ -247,7 +247,7 @@
                            (when (< i 240)
                              (lineage-pool-append! pool 5001 (if (even? i) trajB trajA) 8 1)
                              (lineage-pool-append! pool 5002 (if (even? i) trajA trajB) 8 1)
-                             (let ((rid (string-append "smp-r-" (number->string (remainder i 8)))))
+                             (let ((rid (string-append "fanout-r-" (number->string (remainder i 8)))))
                                (lineage-session-publish-stream-chunk!
                                  ledger rid 5001 4 (list 114 113 112 111))
                                (lineage-session-cleanup-request! ledger rid))
@@ -326,7 +326,7 @@
                        (lambda ()
                          (let lp ((i 0))
                            (when (< i 400)
-                             (let ((rid (string-append "ctrl-smp-" (number->string (remainder i 16)))))
+                             (let ((rid (string-append "ctrl-fanout-" (number->string (remainder i 16)))))
                                (lineage-session-get-or-init-spec-ctrl! ledger rid (+ 1 (remainder i 10)))
                                (lineage-session-take-spec-ctrl! ledger rid))
                              (lp (+ i 1)))))))))))

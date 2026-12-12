@@ -4,7 +4,7 @@
 ;;;
 ;;; Single-Machine Residency Wave Guard, Desktop Anti-Stutter Throttling,
 ;;; RAII `'primary-gen` Borrow Pinning, Zero-GPU Critical-Pressure Immunity,
-;;; and 12-Core True-SMP Pressure-Storm / Track-Switch Integration & Spec Suite.
+;;; and 12-Core Actor-Fanout Pressure-Storm / Track-Switch Integration & Spec Suite.
 
 (export single-machine-residency-wave-guard-test
         single-machine-residency-wave-guard-spec-test)
@@ -335,7 +335,7 @@
             (check (fx> (cdr (assq 'warn-throttled-waves m)) 0) => #t)
             (check (fx> (cdr (assq 'vsync-yields m)) 0) => #t)))))
 
-    (test-case "4. Dynamic-NCPU True-SMP concurrent pressure-storm, track-switch & exception chaos conserves borrows"
+    (test-case "4. Dynamic-NCPU Actor-Fanout concurrent pressure-storm, track-switch & exception chaos conserves borrows"
       (reset-memory-governor!)
       (reset-residency-wave-guard-metrics!)
       (let-values (((fg sw) (make-test-single-machine-floor 32768 22000)))

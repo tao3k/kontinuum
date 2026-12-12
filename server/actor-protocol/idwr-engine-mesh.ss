@@ -144,8 +144,8 @@
     (do ((j 0 (fx+ j 1))) ((fx= j nb) out)
       (s32vector-set! out (fx+ na j) (s32vector-ref b j)))))
 
-;; Deterministic roster-ordered parallel map over Gambit True-SMP OS threads (`-:pN`).
-(def (%smp-ordered-map (parallel? : :boolean) (fn : :procedure) (xs : :list)) => :list
+;; Deterministic roster-ordered parallel map over Gambit Actor-Fanout OS threads (`-:pN`).
+(def (%fanout-ordered-map (parallel? : :boolean) (fn : :procedure) (xs : :list)) => :list
   (let ((n (length xs)))
     (if (or (not parallel?) (fx<= n 1))
       (map fn xs)
@@ -161,7 +161,7 @@
                                   (with-catch
                                     (lambda (e) (vector-set! errors idx e))
                                     (lambda () (vector-set! results idx (fn item)))))
-                                (list 'idwr-smp-worker idx))))
+                                (list 'idwr-fanout-worker idx))))
                       (thread-start! th)
                       (loop (cdr rem) (fx+ i 1) (cons th acc))))))))
         (for-each thread-join! threads)
@@ -172,7 +172,7 @@
 
 ;; Merge candidate proposals from 1..N heterogeneous Proposer engines with provenance tracking.
 (def (%merge-proposals proposers scope q-tokens context (parallel? : :boolean := #f))
-  (let* ((raw-list (%smp-ordered-map
+  (let* ((raw-list (%fanout-ordered-map
                      parallel?
                      (lambda (eng)
                        (let-values (((cf cl nk) (.call eng propose scope q-tokens context)))
@@ -218,10 +218,10 @@
             (f32vector-set! acc i (* (f32vector-ref acc i) inv)))))
       acc)))
 
-;; Run 0..N Verifier engines fail-closed (optionally True-SMP parallel with deterministic order).
+;; Run 0..N Verifier engines fail-closed (optionally Actor-Fanout parallel with deterministic order).
 (def (%run-verifiers verifiers child ci probs prov (parallel? : :boolean := #f))
   (if (and parallel? (fx> (length verifiers) 1))
-    (let ((outcomes (%smp-ordered-map
+    (let ((outcomes (%fanout-ordered-map
                       #t
                       (lambda (v)
                         (let-values (((ok? note) (.call v verify-candidate child ci probs prov)))
@@ -304,7 +304,7 @@
   child-emmu-slot:     1
   max-ssm-slots:       2
   max-backtracks:      3
-  parallel-smp?:       #f
+  parallel-fanout?:       #f
   park-cartridge-path: "/tmp/kont_engine_mesh_parent.emmu"
   engines-by-role:
     (lambda (target-role)
@@ -324,7 +324,7 @@
                (cpath      (.@ self park-cartridge-path))
                (max-ssm    (.@ self max-ssm-slots))
                (max-bt     (.@ self max-backtracks))
-               (par-smp?   (.@ self parallel-smp?))
+               (par-fanout?   (.@ self parallel-fanout?))
                (retrievers (.call self engines-by-role 'retriever))
                (proposers  (.call self engines-by-role 'proposer))
                (pruners    (.call self engines-by-role 'pruner))
@@ -340,9 +340,9 @@
           (let* ((recalls (map (lambda (r) (.call r recall parent-scope dom q-tokens memory-spec))
                                retrievers))
                  (ctx `((recalls . ,recalls) (feedback . ()))))
-            ;; Stage 2: 1..N Heterogeneous Proposer engines merge into unified candidate wave (optional True-SMP).
+            ;; Stage 2: 1..N Heterogeneous Proposer engines merge into unified candidate wave (optional Actor-Fanout).
             (let-values (((cand-flat cand-lens num-cands prov-vec)
-                          (%merge-proposals proposers parent-scope q-tokens ctx par-smp?)))
+                          (%merge-proposals proposers parent-scope q-tokens ctx par-fanout?)))
               ;; Stage 2.5: 0..N Symbolic Pruner engines eliminate illegal candidates pre-GPU (REQ-IDWR-13).
               (let-values (((surv-idxs elim-log) (%run-pruners pruners num-cands prov-vec ctx)))
                 (let* ((k-surv     (length surv-idxs))
@@ -420,7 +420,7 @@
                                 (idwr-emmu-scope-close! child)
                                 (when (file-exists? cpath) (delete-file cpath))
                                 (error "Child CoW delta publish failed" ci))
-                              (let-values (((passed? vnotes) (%run-verifiers verifiers child ci probs prov par-smp?)))
+                              (let-values (((passed? vnotes) (%run-verifiers verifiers child ci probs prov par-fanout?)))
                                 (if passed?
                                   (begin
                                     (when (file-exists? cpath) (delete-file cpath))

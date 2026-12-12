@@ -16,7 +16,7 @@
                 invAwqAudit0UlpSafe
                 invFwhtNoWrap
                 invMxfp4NoSubnormalUb
-                invSmpRowsDisjoint
+                invFanoutRowsDisjoint
                 invAll))
 
 (def DtypeTraitsQuantSafetyFunflow
@@ -29,5 +29,5 @@
     quint-spec: "dev/proofs/quint/dtype-traits-quant-safety/dtype_traits_quant_safety.qnt"
     quint-adversarial: "dev/proofs/quint/dtype-traits-quant-safety/dtype_traits_quant_safety_adversarial.qnt"
     quint-invariant: "invAll"
-    lean-suites: '("dev/proofs/lean/DtypeTraitsAndQuantSmpSafety.lean")
+    lean-suites: '("dev/proofs/lean/DtypeTraitsAndQuantFanoutSafety.lean")
     cbmc-harnesses: '("dev/proofs/cbmc/dtype-traits-quant-c11/harness.c")))

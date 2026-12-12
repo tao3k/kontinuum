@@ -26,7 +26,7 @@
 ;;;     8. `fwht_f32`: 27B FFN (`F=17408`) + GQA (`q_dim=6144`) + embed (`H=5120`, inv=1) radix-4 FWHT.
 ;;;
 ;;;   Typed AOT compiled module so it links directly into
-;;;   AOT True-SMP `kontinuum-serve` via `build.ss --server`.
+;;;   AOT Actor-Fanout `kontinuum-serve` via `build.ss --server`.
 
 (import :tao3k/kontinuum/kernel/tile-pipeline/msl-staging-core
         :tao3k/kontinuum/kernel/tile-pipeline/msl-staging-fwht)

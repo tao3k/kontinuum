@@ -1,5 +1,5 @@
 #+TITLE: ADR-0137: Canonical Plane-2 json-proto Serving Plane & CLI Migration, ADR-0134/0136 & REQ-IDWR-93..94 Convergence, Audit F22 Seal & Build Dirty-Closure Tracking
-#+AUTHOR: Kontinuum True-SMP Systems Team
+#+AUTHOR: Kontinuum Actor-Fanout Systems Team
 #+DATE: 2026-12-07
 #+STATUS: Accepted
 #+SCHEMA: kontinuum.sdd.adr.v1
@@ -29,7 +29,7 @@ five concrete convergence gaps:
    =:clan/poo/type=. Neither supported =(ProtoList (ProtoRecord ...))= nested
    prototype arrays with recursive =proto->json-hash= projection.
 3. *Incremental build bug for all embedded =json-proto= files*:
-   =dev/build-smp-serve.ss='s =walk-form!= tracked =(include "...")= but did NOT
+   =dev/build-fanout-serve.ss='s =walk-form!= tracked =(include "...")= but did NOT
    track =(json-proto Contract "./rel.json")=, so editing any embedded L1 JSON
    prototype across =models/=, =runtime/=, or =server/= could be skipped by the
    incremental dirty-closure filter.
@@ -78,7 +78,7 @@ and Lean 4 theorem names:
   =ProtoList= (supporting nested =ProtoRecord= prototype arrays), =ProtoRecord=,
   =json-proto=, =json-proto-at=, =json-proto-datum=, =json-proto-text=,
   =proto-compose=, and recursive =proto->json-hash=. Update
-  =dev/build-smp-serve.ss= =walk-form!= to record =(json-proto ... "<path>")=
+  =dev/build-fanout-serve.ss= =walk-form!= to record =(json-proto ... "<path>")=
   files as tracked build inputs.
 - *REQ-JPROTO-2*: Author 8 zero-digit L1 JSON prototypes under
   =runtime/residency/manifests/=:

@@ -12,7 +12,7 @@ audit across the remaining compiler and middle-server planes (`compiler/`,
 `server/continuation-plane/`, `server/delimited-control/`,
 `server/epistemic-plane/`, and `server/scheduler-plane/`) exposed 53 raw
 `mutex-lock!`/`mutex-unlock!` operations across 15 modules harboring seven
-concrete SMP concurrency and continuation-safety defects:
+concrete fan-out concurrency and continuation-safety defects:
 
 1. *Live-Evolution Admission Lock Leak & Handle Publication Race* (`compiler/live-evolution/objects.ss`):
    `admit-candidate-envelope!` held `s.publish-mutex` across
@@ -54,8 +54,8 @@ concrete SMP concurrency and continuation-safety defects:
 
 * 2. Native `:std/sync/*` Convergence Design
 
-All 15 modules converge directly onto native Gerbil-SMP `:std/sync/{atomic,mutex-guard,completion}`
-with zero custom SMP wrapper layer:
+All 15 modules converge directly onto native Gerbil-Actor `:std/sync/{atomic,mutex-guard,completion}`
+with zero custom fan-out wrapper layer:
 
 - `compiler/live-evolution/objects.ss`: `current-handle-box` becomes a wait-free
   `atomic-box` published with `(memory-order release)` before advancing

@@ -29,7 +29,7 @@ async concurrency. Both structural analysis and *Phase-1 / Phase-1B multi-core
 hardware benchmarks* prove that introducing Rust into Kontinuum's runtime or
 resource substrate creates negative leverage:
 
-1. *True-SMP Gambit/Gerbil compiles directly to native C* and ships unified
+1. *Actor-Fanout Gambit/Gerbil compiles directly to native C* and ships unified
    N:M native-thread structured nurseries & work-stealing fork-join
    (=:std/sync/nursery=), lock-free Vyukov bounded/unbounded channels
    (=:std/sync/channel=), SRFI-226 delimited continuations with C-runtime
@@ -47,21 +47,21 @@ resource substrate creates negative leverage:
 
 Direct Gambit-C =c-lambda= calls to =csrc/kontinuum_substrate.c= (compiled with
 =cc -O3 -std=c11 -Wall -Wextra -DKONT_ENABLE_ACCELERATE -framework Accelerate=,
-zero warnings) under True-SMP Gerbil (=just bench-aot= & =just bench-smp-fiber=):
+zero warnings) under Actor-Fanout Gerbil (=just bench-aot= & =just bench-fanout-fiber=):
 
-| Measurement | 1-Core Baseline | 8-Core True-SMP (M2 Pro P-cores) | Engineering Implication |
+| Measurement | 1-Core Baseline | 8-Core Actor-Fanout (M2 Pro P-cores) | Engineering Implication |
 |-------------+-----------------+----------------------------------+-------------------------|
 | Direct Gambit-C -> C11 Atomic SPSC Ring FFI | 21.92 M ops/sec (45.62 ns/op); AOT single-ring 35.72 M ops/sec (27.99 ns/op) | *162.49 M ops/sec (6.15 ns/op effective, 7.41x scaling)* | Eliminates any rationale for a Rust/Tokio IPC or resource sidecar; direct C11 FFI saturates memory/ring bandwidth natively. |
-| 100,000 Structured COW Fibers + C11 Slab Arena | 312.6 k fibers/sec (319.9 ms) | *357.5 k fibers/sec at 4c* (302.6 k/s at 12c), *0 leaked slabs* under cooperative cancel | Gambit-SMP work-stealing Fibers manage 100k concurrent inference branches directly over C11 off-heap slabs with zero Tokio conflict. |
+| 100,000 Structured COW Fibers + C11 Slab Arena | 312.6 k fibers/sec (319.9 ms) | *357.5 k fibers/sec at 4c* (302.6 k/s at 12c), *0 leaked slabs* under cooperative cancel | Gambit-Multicore work-stealing Fibers manage 100k concurrent inference branches directly over C11 off-heap slabs with zero Tokio conflict. |
 | Native SRFI-226 Multi-Shot COW Continuation Tree | 1.25 us/leaf | *1.05 us/leaf (12c)*, *0 leaked slabs* | Delimited continuations + C11 atomic COW slabs cannot be matched by Rust =async/await= state machines (which lack multi-shot continuations). |
 | Sharded =Fiber <-> Actor= Tool-Call RPC | 71.3 k RPC/sec | *310.2 k RPC/sec (4.35x)*, 100% SRFI-226 context preserved | Zero-bridge-thread multiplexed tool-call suspension eliminates external Tokio async servers. |
-| Multi-Layer COW Transformer Decode (4L/128d, Accelerate AMX + Grammar Bitmask) | 17,236.7 tok/sec | *109,590.7 tok/sec (6.36x)*, 100% mask-compliant, *0-ULP batch invariance*, *0 leaked slabs* | Direct Gambit-SMP Fibers drive C11/Accelerate (and CUDA VMM/FlashInfer on GPU) in one process with zero middleware hop. |
+| Multi-Layer COW Transformer Decode (4L/128d, Accelerate AMX + Grammar Bitmask) | 17,236.7 tok/sec | *109,590.7 tok/sec (6.36x)*, 100% mask-compliant, *0-ULP batch invariance*, *0 leaked slabs* | Direct Gambit-Multicore Fibers drive C11/Accelerate (and CUDA VMM/FlashInfer on GPU) in one process with zero middleware hop. |
 
 ** Engineering Policy Adjustment (Finalized Architecture)
 
 | Concern | Old Draft | Finalized Kontinuum Engineering Policy |
 |---------+-----------+----------------------------------------|
-| Control plane, Thread-Nursery/Actor scheduling, batching, continuation dispatch | Ambiguous Rust/Gambit split | *100% True-SMP Gerbil/Gambit* (=:std/sync/nursery=, =:std/sync/channel=, =:std/control=, =:std/actor/nursery=) |
+| Control plane, Thread-Nursery/Actor scheduling, batching, continuation dispatch | Ambiguous Rust/Gambit split | *100% Actor-Fanout Gerbil/Gambit* (=:std/sync/nursery=, =:std/sync/channel=, =:std/control=, =:std/actor/nursery=) |
 | Off-heap KV/tensor slab arena, SPSC command rings, CUDA VMM / Metal / Accelerate / NIXL | Mandatory Rust Resource Layer | *100% Direct Gambit-C -> Audited C11/C++ ABI* (=csrc/kontinuum_substrate.c=); single C toolchain, zero Cargo build graph |
 | Weight loading (=safetensors= / GGUF) | Rust =safetensors= crate | *Direct C11 POSIX =mmap= loader* (~150 LOC) with zero-copy tensor pointers into GPU/unified memory |
 | Memory & concurrency lifetime safety | Rust borrow checker across FFI | *Protocol & contract verification*: C11 atomic refcounts + Gerbil-POO epoch-fenced contracts + Quint bounded model checking (=dev/proofs/quint/= including =cancelNurseryOnNode=) + Lean 4 conservation proofs (=dev/proofs/lean/=) |
@@ -71,11 +71,11 @@ zero warnings) under True-SMP Gerbil (=just bench-aot= & =just bench-smp-fiber=)
 
 1. *Completely remove Rust/Tokio sidecar and resource-layer components from
    Kontinuum's core engine, SysML model (=project.sysml=), RFC, and build graph.*
-2. *Standardize on a single-toolchain core*: True-SMP Gerbil/Gambit-C driving an
+2. *Standardize on a single-toolchain core*: Actor-Fanout Gerbil/Gambit-C driving an
    audited, warning-free C11 substrate (=csrc/kontinuum_substrate.{h,c}=) that
    targets Apple Accelerate AMX / Metal on Apple Silicon and CUDA VMM /
    FlashInfer / CUTLASS / NIXL on GPU hosts.
 3. *Back every native lifetime invariant with executable formal evidence*:
    Quint (=just verify-quint=), Lean 4 (=dev/proofs/lean/ContinuationKV.lean=),
-   Yuanxu zero-=Any= POO scope contracts (=just test=), and multi-core SMP
-   zero-leak benchmarks (=just bench-smp-fiber=).
+   Yuanxu zero-=Any= POO scope contracts (=just test=), and multi-core fan-out
+   zero-leak benchmarks (=just bench-fanout-fiber=).

@@ -4,7 +4,7 @@
 // Quint State-Machine Specification (`Server.scheduler-plane` / `Server.epistemic-plane`):
 // Unified PostBandwidthLiveBridge & EpistemicServingPlane Coherency,
 // Seqlock Still-Slab Slot Metadata, Epoch-Stamped L2 Distillation,
-// Bridge-Scoped Observer Isolation & Atomic SMP Telemetry Conservation.
+// Bridge-Scoped Observer Isolation & Atomic fan-out Telemetry Conservation.
 
 module post_bandwidth_live_bridge_coherency_spec {
   pure val CONE_BITS: Set[int] = Set(0, 1)
@@ -415,7 +415,7 @@ module post_bandwidth_live_bridge_coherency_spec {
     }
   }
 
-  // StillSlabSeqlock + AtomicSmpTelemetry: Lock-free HTTP short-circuit read under seqlock + post-lookup fence
+  // StillSlabSeqlock + AtomicFanoutTelemetry: Lock-free HTTP short-circuit read under seqlock + post-lookup fence
   action httpShortCircuitRead(s: int): bool = all {
     s.in(CONE_BITS),
     val seq = slotSeq.get(s)

@@ -20,7 +20,7 @@
 ;;;   Zero bespoke GPU AST structs — every domain idiom (warp/SIMD reductions,
 ;;;   Q2T 0x6400 unpack, PTQ1_0 half4/short4 TG-LUT) is a pure Scheme combinator
 ;;;   lowering directly to standard `compiler/abi/c/` CST nodes.
-;;; Compiled AOT True-SMP AST module (composable with POO prototypes & `:gerbil-parser`).
+;;; Compiled AOT Actor-Fanout AST module (composable with POO prototypes & `:gerbil-parser`).
 
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/gpu-dsl

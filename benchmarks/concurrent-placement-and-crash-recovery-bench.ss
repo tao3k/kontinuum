@@ -7,7 +7,7 @@
 ;;; (`benchmarks/concurrent-placement-and-crash-recovery-bench.ss`).
 ;;;
 ;;; Exercises three live capabilities on Apple Silicon Metal (`Audit0ULP`):
-;;;   1. Concurrent Multi-Fiber SMP One-Shot vs Multi-Shot Suspend-Wake Waves
+;;;   1. Concurrent Multi-Fiber fan-out One-Shot vs Multi-Shot Suspend-Wake Waves
 ;;;      (`W in {16, 64, 256}` concurrent fibers x `250` suspend/resumes on native `-O`
 ;;;      compiled driver), quantifying host control-plane scaling under concurrency.
 ;;;   2. Organic In-Flight Queue-Saturation Placement across 3 real production
@@ -76,7 +76,7 @@
                (else (outer (fx+ i 1)))))))))))
 
 ;;; =========================================================================
-;;; Part 1: GC-Isolated ABBA Concurrent Multi-Fiber SMP One-Shot Waves
+;;; Part 1: GC-Isolated ABBA Concurrent Multi-Fiber fan-out One-Shot Waves
 ;;;   Calls `(##gc)` before every timed arm and runs paired ABBA trials (3
 ;;;   trials per width, taking median) to eliminate cross-arm GC carryover.
 ;;; =========================================================================

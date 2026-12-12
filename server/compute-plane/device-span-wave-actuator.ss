@@ -376,7 +376,7 @@
                                     (%session-run-quantum!
                                       ds
                                       (lambda ()
-                                        (smp-exec-spec-wave-core!
+                                        (actor-exec-spec-wave-core!
                                           ds.engine ds.model ds.bctx ds.tok
                                           ds.max-batch ds.max-seq-len
                                           (%session-await-fn ds)
@@ -484,7 +484,7 @@
                                 (%session-run-quantum!
                                   ds
                                   (lambda ()
-                                    (smp-exec-spec-wave-core!
+                                    (actor-exec-spec-wave-core!
                                       ds.engine ds.model ds.bctx ds.tok
                                       ds.max-batch ds.max-seq-len
                                       (%session-await-fn ds)

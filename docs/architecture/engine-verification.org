@@ -816,7 +816,7 @@ each require their own domain and evidence.
 
 **** Cancellation and publication
 
-The [[file:../../dev/proofs/qwen-checkpoint/witness.ss][SMP witness]] primes a root, captures an outer and
+The [[file:../../dev/proofs/qwen-checkpoint/witness.ss][fan-out witness]] primes a root, captures an outer and
 an inner continuation and compares three recovered suffixes. It drops a child
 after Metal submit, samples the exact command status, issues the replacement's
 ticket, and drains the old ticket into a null output destination. The waiter for
@@ -841,12 +841,12 @@ establish ordering for the witness.
 **** Reproduction and evidence bounds
 
 The optional checkpoint integration fixture uses a Metal Mac with its two resident
-weight files, NumPy, the regular POO/ASCENT cohort and a matching SMP Gerbil.
-Its command =just verify-qwen-checkpoint /absolute/path/to/smp/bin= builds
+weight files, NumPy, the regular POO/ASCENT cohort and a matching fan-out Gerbil.
+Its command =just verify-qwen-checkpoint /absolute/path/to/fanout/bin= builds
 a separate native substrate and SSE writer and emits the JSON receipt.
 The [[file:../../dev/evidence/qwen-checkpoint-architecture.json][recorded hardware run]] identifies input
 hashes, the compiled plans, realized device, branch results and final ownership
-counts. Both numerical targets use the same SMP handler, Scheme effects and SSE writer. The
+counts. Both numerical targets use the same fan-out handler, Scheme effects and SSE writer. The
 production cross-request clause API has its own [[file:../../dev/evidence/plan-revision-http.json][revision receipt]].
 Connecting its clause cut to the live model root and the same stream frontier
 is a separate production integration step.
@@ -1246,7 +1246,7 @@ The finite two-layer score function and the bounded calendar require separate
 qualification on any loaded device.
 [[file:../../dev/proofs/quint/async-metal-pipeline/tree_mask_service.qnt::run maskCausalTest][Packed return, serial leaf oracle and local byte sink]] ·
 [[file:../../dev/proofs/quint/async-metal-pipeline/tree_mask_service.qnt::run maskOwnerTest][Physical projection, cancellation and actor entry]] ·
-[[file:../../dev/proofs/lean/GambitActorHandoff.lean::theorem restored_owner_still_needs_current_receipt][Gambit/SMP owner and receipt contract]]
+[[file:../../dev/proofs/lean/GambitActorHandoff.lean::theorem restored_owner_still_needs_current_receipt][Gambit/fan-out owner and receipt contract]]
 
 In the current quantized Metal path, a successful sparse preparation first
 counts bits and then enumerates IDs across the words of each row. Sharing
@@ -1618,7 +1618,7 @@ page allocations and external consumers remain separate grants.
 [[file:../../dev/proofs/lean/FlashTileVersions.lean::theorem ordinary_successor_operands][Ordinary first append with the installed winner]] ·
 [[file:structured-batch-service.org::*Pricing physical tile versions alongside B][Owner, worker and both deadlines]]
 
-** Engineering hypotheses for an eight-core SMP serving path
+** Engineering hypotheses for an eight-core fan-out serving path
 
 The [[file:structured-batch-service.org][structured batch service model]] follows two prompts through mask compilation,
 FIFO device retirement, per-row validation and independent SSE writers. It separates a

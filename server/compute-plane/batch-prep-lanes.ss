@@ -2,37 +2,38 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Persistent-Pool Gambit-SMP Batch Tensor-Span Hashing, C4 DAG Linearization &
+;;; Persistent-Pool Gambit-Multicore Batch Tensor-Span Hashing, C4 DAG Linearization &
 ;;; Multi-Shard PLAS Scheduling (`server/compute-plane/batch-prep-lanes.ss`, extracted from `server/compute-plane/batch-prep.ss`).
 
 (import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :tao3k/kontinuum/runtime/emmu-kv/dtype-cluster-sampler
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/compiler/stratum-graph-kv/core
-        :tao3k/kontinuum/server/compute-plane/worker-pool
+        :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
+        :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/draft-staging
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime)
 
-(export smp-parallel-hash-tensor-spans!
-        smp-parallel-span-hash-waves-count
-        smp-parallel-compile-c4-dags!
-        smp-c4-compile-waves-count
-        smp-parallel-plas-schedule-shards!
-        smp-parallel-plas-waves-count)
+(export fanout-hash-tensor-spans!
+        fanout-span-hash-waves-count
+        fanout-compile-c4-dags!
+        fanout-c4-compile-waves-count
+        fanout-plas-schedule-shards!
+        fanout-plas-waves-count)
 
-(def *smp-parallel-span-hash-waves* (make-fx-counter 0))
-(def *smp-parallel-c4-compile-waves* (make-fx-counter 0))
-(def *smp-parallel-plas-waves* (make-fx-counter 0))
+(def *fanout-span-hash-waves* (make-fx-counter 0))
+(def *fanout-c4-compile-waves* (make-fx-counter 0))
+(def *fanout-plas-waves* (make-fx-counter 0))
 
-(def (smp-parallel-span-hash-waves-count) => :fixnum
-  (fx-counter-ref *smp-parallel-span-hash-waves*))
+(def (fanout-span-hash-waves-count) => :fixnum
+  (fx-counter-ref *fanout-span-hash-waves*))
 
-(def (smp-c4-compile-waves-count) => :fixnum
-  (fx-counter-ref *smp-parallel-c4-compile-waves*))
+(def (fanout-c4-compile-waves-count) => :fixnum
+  (fx-counter-ref *fanout-c4-compile-waves*))
 
-(def (smp-parallel-plas-waves-count) => :fixnum
-  (fx-counter-ref *smp-parallel-plas-waves*))
+(def (fanout-plas-waves-count) => :fixnum
+  (fx-counter-ref *fanout-plas-waves*))
 
-(def (smp-parallel-hash-tensor-spans! (buf-u8 : :u8vector)
+(def (fanout-hash-tensor-spans! (buf-u8 : :u8vector)
                                       (spans-vec : :vector)
                                       (out-hashes-u64 : :u64vector)
                                       (workers : :fixnum := 4)) => :fixnum
@@ -53,7 +54,7 @@
                       (format-fnv64-span-u8 buf-u8 (car sp) (cdr sp))))))))
         (if (and (fx>= n 2) (>= total-bytes 65536) (fx> workers 1))
           (begin
-            (fx-counter-add! *smp-parallel-span-hash-waves* 1)
+            (fx-counter-add! *fanout-span-hash-waves* 1)
             (default-actor-pool-for-each-range!
               workers n
               (lambda (_tid _sbuf lo hi)
@@ -119,7 +120,7 @@
                  (digest (c4-fnv1a-64-string wire)))
             (values wire digest (length emit))))))))
 
-(def (smp-parallel-compile-c4-dags! (dags-vec : :vector)
+(def (fanout-compile-c4-dags! (dags-vec : :vector)
                                     (out-wire-vec : :vector)
                                     (out-hashes-u64 : :u64vector)
                                     (out-node-cnts : :s32vector)
@@ -143,7 +144,7 @@
                      (s32vector-set! out-node-cnts idx cnt)))))))
         (if (and (fx>= n min-parallel) (fx> workers 1))
           (begin
-            (fx-counter-add! *smp-parallel-c4-compile-waves* 1)
+            (fx-counter-add! *fanout-c4-compile-waves* 1)
             (default-actor-pool-for-each-range!
               workers n
               (lambda (_tid _sbuf lo hi)
@@ -157,7 +158,7 @@
               (lp (fx+ idx 1)))))
         n))))
 
-(def (smp-parallel-plas-schedule-shards! (shards-vec : :vector)
+(def (fanout-plas-schedule-shards! (shards-vec : :vector)
                                          (token-budget : :fixnum)
                                          (use-plas : :fixnum)
                                          (out-picked-u32 : :u32vector)
@@ -192,7 +193,7 @@
                       (s32vector-set! out-counts-s32 idx (if (fx< cnt 0) 0 cnt))))))))
         (if (and (fx>= n 2) (fx>= total-work 512) (fx> workers 1))
           (begin
-            (fx-counter-add! *smp-parallel-plas-waves* 1)
+            (fx-counter-add! *fanout-plas-waves* 1)
             (default-actor-pool-for-each-range!
               workers n
               (lambda (_tid _sbuf lo hi)

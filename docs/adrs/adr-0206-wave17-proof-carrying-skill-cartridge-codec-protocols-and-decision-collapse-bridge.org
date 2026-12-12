@@ -57,7 +57,7 @@ Ceiling XXXIV's L0 decision-collapse slab.
     =dev/sysml/compiler/structural-context/proof-carrying-cartridge-collapse-bridge.sysml=
     (=sysml -validate -strict=, 0 errors, 5 witnesses =REQ-PCCB-1..5=).
 - *Gate 2 Silicon (=GAMBOPT=p8= Apple M2 Pro)*:
-  - =INIT_OK= + =--no-cache= True-SMP suites including hygienic =Std.Testing= PBT + O(1)
+  - =INIT_OK= + =--no-cache= Actor-Fanout suites including hygienic =Std.Testing= PBT + O(1)
     complexity + hot bench + 8-worker concurrent revocation in
     =t/yanxu/Std/std-wave-seventeen-proof-carrying-cartridge-test.ss=.
   - Zero new FFI, zero C/Metal changes, zero raw JSON strings, all files =<= 800= lines.

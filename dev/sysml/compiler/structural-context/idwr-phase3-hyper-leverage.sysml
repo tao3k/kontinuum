@@ -446,11 +446,11 @@ package KontinuumIdwrPhase3HyperLeverage {
         attribute :>> gpuSkipped = 0;
     }
 
-    requirement <'REQ-IDWR-14'> trueSmpDeterministicFanoutAndNestedAmbO1Vram {
-        doc /* True-SMP multi-core parallel engine fan-out MUST merge results in deterministic roster order (`orderedMerge == 1`) with 0-ULP parity; nested first-class Scheme `epistemic-amb` continuation backtracking MUST bound live GPU SSM slots `<= 2` (O(1) VRAM) at arbitrary nesting depth and verify cryptographic `h_spine` on every Tier-3 Cartridge rewind. */
+    requirement <'REQ-IDWR-14'> trueFanoutDeterministicFanoutAndNestedAmbO1Vram {
+        doc /* Actor-Fanout multi-core parallel engine fan-out MUST merge results in deterministic roster order (`orderedMerge == 1`) with 0-ULP parity; nested first-class Scheme `epistemic-amb` continuation backtracking MUST bound live GPU SSM slots `<= 2` (O(1) VRAM) at arbitrary nesting depth and verify cryptographic `h_spine` on every Tier-3 Cartridge rewind. */
     }
 
-    part def SmpAmbContract {
+    part def FanoutAmbContract {
         attribute nWorkers : Integer;
         attribute orderedMerge : Integer;
         attribute ambDepth : Integer;
@@ -459,8 +459,8 @@ package KontinuumIdwrPhase3HyperLeverage {
         attribute cartSpineVerified : Integer;
     }
 
-    calc def SmpAmbAdmitted {
-        in a : SmpAmbContract;
+    calc def FanoutAmbAdmitted {
+        in a : FanoutAmbContract;
         return ok : Boolean =
             a.nWorkers >= 1 and a.nWorkers <= 64 and
             a.orderedMerge == 1 and
@@ -470,7 +470,7 @@ package KontinuumIdwrPhase3HyperLeverage {
             a.cartSpineVerified == 1;
     }
 
-    part admittedSmp4CoreNestedAmb : SmpAmbContract {
+    part admittedFanout4CoreNestedAmb : FanoutAmbContract {
         attribute :>> nWorkers = 4;
         attribute :>> orderedMerge = 1;
         attribute :>> ambDepth = 2;
@@ -479,16 +479,16 @@ package KontinuumIdwrPhase3HyperLeverage {
         attribute :>> cartSpineVerified = 1;
     }
 
-    part rejectedSmpUnorderedParallelMerge : SmpAmbContract {
+    part rejectedFanoutUnorderedParallelMerge : FanoutAmbContract {
         attribute :>> nWorkers = 4;
-        attribute :>> orderedMerge = 0; // MUTANT_IDWR_SMP_UNORDERED_PARALLEL_MERGE
+        attribute :>> orderedMerge = 0; // MUTANT_IDWR_FANOUT_UNORDERED_PARALLEL_MERGE
         attribute :>> ambDepth = 2;
         attribute :>> liveSsmSlots = 2;
         attribute :>> maxSsmBudget = 2;
         attribute :>> cartSpineVerified = 1;
     }
 
-    part rejectedAmbExceedO1SsmDepth : SmpAmbContract {
+    part rejectedAmbExceedO1SsmDepth : FanoutAmbContract {
         attribute :>> nWorkers = 4;
         attribute :>> orderedMerge = 1;
         attribute :>> ambDepth = 3;
@@ -498,7 +498,7 @@ package KontinuumIdwrPhase3HyperLeverage {
     }
 
     requirement <'REQ-IDWR-15'> actorMailboxCoalescingAndTenantIsolation {
-        doc /* True-SMP `idwr-mesh-actor` mailbox coalescing onto `EMMU Multi-Fork` MUST strictly batch ONLY same-scope, same-tenant-domain requests (`sameScope == 1 and sameDomain == 1`), bound batch width `batchM <= maxBatchM <= 16`, and conserve 1:1 replies (`replyCount == batchM`). */
+        doc /* Actor-Fanout `idwr-mesh-actor` mailbox coalescing onto `EMMU Multi-Fork` MUST strictly batch ONLY same-scope, same-tenant-domain requests (`sameScope == 1 and sameDomain == 1`), bound batch width `batchM <= maxBatchM <= 16`, and conserve 1:1 replies (`replyCount == batchM`). */
     }
 
     part def ActorCoalesceContract {
@@ -727,7 +727,7 @@ package KontinuumIdwrPhase3HyperLeverage {
             HierarchicalTreeAdmitted(admittedHier512Depth3Beam2) and
             MemTreeAndBacktrackAdmitted(admittedMemTreeAndO1Backtrack) and
             SymbolicPruneAdmitted(admittedSymbolicPruneUniqueZeroGpu) and
-            SmpAmbAdmitted(admittedSmp4CoreNestedAmb) and
+            FanoutAmbAdmitted(admittedFanout4CoreNestedAmb) and
             ActorCoalesceAdmitted(admittedActorCoalesce4SameTenant) and
             MultiOracleConsolidateAdmitted(admittedMultiOracleClangCbmcConsolidate) and
             TriPlaneTxAdmitted(admittedTriPlaneAtomicRollback) and
@@ -750,8 +750,8 @@ package KontinuumIdwrPhase3HyperLeverage {
             not MemTreeAndBacktrackAdmitted(rejectedBacktrackExceedO1Ssm) and
             not SymbolicPruneAdmitted(rejectedSymbolicPruneSkipGpuAmbiguous) and
             not SymbolicPruneAdmitted(rejectedSymbolicPruneDropConservation) and
-            not SmpAmbAdmitted(rejectedSmpUnorderedParallelMerge) and
-            not SmpAmbAdmitted(rejectedAmbExceedO1SsmDepth) and
+            not FanoutAmbAdmitted(rejectedFanoutUnorderedParallelMerge) and
+            not FanoutAmbAdmitted(rejectedAmbExceedO1SsmDepth) and
             not ActorCoalesceAdmitted(rejectedActorCoalesceCrossTenant) and
             not ActorCoalesceAdmitted(rejectedActorDropCoalescedReply) and
             not MultiOracleConsolidateAdmitted(rejectedConsolidateUnverifiedPatch) and

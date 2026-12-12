@@ -18,7 +18,7 @@
 ;;;             + canonical 64-bit FNV-64 digest matching `csrc/core/plan_bytecode.c`.
 ;;;
 ;;;   Typed AOT compiled module so it links directly into
-;;;   AOT True-SMP `kontinuum-serve` via `build.ss --server`.
+;;;   AOT Actor-Fanout `kontinuum-serve` via `build.ss --server`.
 
 (import (only-in :tao3k/kontinuum/std/ops/hash-ops
                  +fnv64-offset+ +u64-mask+ +u32-mask+ fnv64-mix-u32))

@@ -25,7 +25,7 @@ package KontinuumQ6kMixedQuantLayerProtocols {
         doc /* Gerbil-Scheme Dynamic Concurrency Framework compiles full mixed-quant
              * FFN layers (Q4_K_M Fused Gate+Up+SwiGLU/GeGLU -> Q6_K Fused Down+Residual)
              * closing all 4 production GGUF formats (Q4_0, Q8_0, Q4_K_M, Q6_K) for
-             * Qwen4-35B-A3B and Gemma-4-26B/31B over True-SMP Chase-Lev waves. */
+             * Qwen4-35B-A3B and Gemma-4-26B/31B over Actor-Fanout Chase-Lev waves. */
     }
 
     requirement <'REQ-Q6KLAYER-1'> reqQ6kExactCore      : ReqQ6kI8mmExactScaledPairCore;

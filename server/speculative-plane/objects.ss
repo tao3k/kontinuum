@@ -5,7 +5,7 @@
 (export module-name module-runtime-plane library-roots)
 
 (def module-name 'speculative-plane)
-(def module-runtime-plane 'true-smp)
+(def module-runtime-plane 'actor-plane)
 (def library-roots
   '("spec-egress-broker"
     "spec-prefix-admission"

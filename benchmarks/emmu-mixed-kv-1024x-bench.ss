@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Full-Stack True-SMP 8W AOT Benchmark for ADR-0103:
+;;; Full-Stack Actor-Fanout 8W AOT Benchmark for ADR-0103:
 ;;;   EMMU Plane-B Dual-Tier Mixed-Precision KV (`Q8_0` Hot Sink/Local +
 ;;;   Split-8 Nibble `Q4_0` Warm Interior, `1,024x` compound DRAM cut)
 ;;;   vs ADR-0102 uniform `Q8_0` (`512x`) vs ADR-0100 FP32 (`128x`) on:
@@ -91,29 +91,29 @@
            (pm1  (compile-emmu-mixed-kv-2d-plan B nq nkv nb bt hd 42 rdoms btier 2 2 0.25 1))
            (pm8  (compile-emmu-mixed-kv-2d-plan B nq nkv nb bt hd 42 rdoms btier 2 2 0.25 8))
            (pmb1 (compile-emmu-mixed-kv-2d-plan 1 nq nkv nb bt hd 42 rdom1 btier 2 2 0.25 8)))
-      (execute-emmu-fused-pipeline-smp! pf32 q kmin kmax bdom bseq ks32 vs32 rdoms o32 k32 pool)
-      (execute-emmu-int8-i8mm-kv-2d-smp! pi8 q kmin kmax bdom bseq k8 k8s v8 v8s rdoms oi8 ki8 pool)
-      (execute-emmu-mixed-kv-2d-smp! pm1 q kmin kmax bdom bseq btier k8 k8s v8 v8s k4 k4s v4 v4s rdoms o1 k1 pool)
-      (execute-emmu-mixed-kv-2d-smp! pm8 q kmin kmax bdom bseq btier k8 k8s v8 v8s k4 k4s v4 v4s rdoms o8 k8o pool)
-      (execute-emmu-mixed-kv-2d-smp! pmb1 q kmin kmax bdom bseq btier k8 k8s v8 v8s k4 k4s v4 v4s rdom1 ob1 kb1 pool)
+      (execute-emmu-fused-pipeline-fanout! pf32 q kmin kmax bdom bseq ks32 vs32 rdoms o32 k32 pool)
+      (execute-emmu-int8-i8mm-kv-2d-fanout! pi8 q kmin kmax bdom bseq k8 k8s v8 v8s rdoms oi8 ki8 pool)
+      (execute-emmu-mixed-kv-2d-fanout! pm1 q kmin kmax bdom bseq btier k8 k8s v8 v8s k4 k4s v4 v4s rdoms o1 k1 pool)
+      (execute-emmu-mixed-kv-2d-fanout! pm8 q kmin kmax bdom bseq btier k8 k8s v8 v8s k4 k4s v4 v4s rdoms o8 k8o pool)
+      (execute-emmu-mixed-kv-2d-fanout! pmb1 q kmin kmax bdom bseq btier k8 k8s v8 v8s k4 k4s v4 v4s rdom1 ob1 kb1 pool)
       (let* ((inv-8w (%f32-eq? o1 o8 q-sz))
              (inv-b1 (%f32-eq? ob1 o8 (fx* nq hd)))
              (t0 (%now-us))
              (_ (let lp ((i 0 :- :fixnum))
                   (when (fx< i iters)
-                    (execute-emmu-fused-pipeline-smp! pf32 q kmin kmax bdom bseq ks32 vs32 rdoms o32 k32 pool)
+                    (execute-emmu-fused-pipeline-fanout! pf32 q kmin kmax bdom bseq ks32 vs32 rdoms o32 k32 pool)
                     (lp (fx+ i 1)))))
              (us-f32 (fl/ (fl- (%now-us) t0) (exact->inexact iters)))
              (t1 (%now-us))
              (_ (let lp ((i 0 :- :fixnum))
                   (when (fx< i iters)
-                    (execute-emmu-int8-i8mm-kv-2d-smp! pi8 q kmin kmax bdom bseq k8 k8s v8 v8s rdoms oi8 ki8 pool)
+                    (execute-emmu-int8-i8mm-kv-2d-fanout! pi8 q kmin kmax bdom bseq k8 k8s v8 v8s rdoms oi8 ki8 pool)
                     (lp (fx+ i 1)))))
              (us-i8 (fl/ (fl- (%now-us) t1) (exact->inexact iters)))
              (t2 (%now-us))
              (_ (let lp ((i 0 :- :fixnum))
                   (when (fx< i iters)
-                    (execute-emmu-mixed-kv-2d-smp! pm8 q kmin kmax bdom bseq btier k8 k8s v8 v8s k4 k4s v4 v4s rdoms o8 k8o pool)
+                    (execute-emmu-mixed-kv-2d-fanout! pm8 q kmin kmax bdom bseq btier k8 k8s v8 v8s k4 k4s v4 v4s rdoms o8 k8o pool)
                     (lp (fx+ i 1)))))
              (us-mix (fl/ (fl- (%now-us) t2) (exact->inexact iters)))
              (spd-f32 (fl/ us-f32 us-mix))

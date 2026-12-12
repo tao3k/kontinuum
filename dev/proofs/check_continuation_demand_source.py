@@ -78,7 +78,7 @@ def read_cut():
     active = branch[3]
     require(active[0] == Symbol("let*") and [str(x[0]) for x in active[1][:7]] ==
             ["t-v0", "n", "bvec", "tvec", "_", "_ov", "vres"] and
-            active[1][6] == loads("(vres (smp-verify-candidates-parallel! sp.verifier tvec 4))"),
+            active[1][6] == loads("(vres (fanout-verify-candidates-parallel! sp.verifier tvec 4))"),
             "parallel verifier entry changed")
     return dispatch
 

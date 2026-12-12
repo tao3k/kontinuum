@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; True-SMP Benchmark for:
+;;; Actor-Fanout Benchmark for:
 ;;;   - Lever H13a: Dynamic lock-free atomic work-stealing batch (`fill+2xCRC32C-64`,
 ;;;     256 x 256 KiB = 64 MiB) under BOTH idle and 4-thread synthetic CPU burn,
 ;;;     plus adaptive pressure clamp (`pressure=85 -> serial`).

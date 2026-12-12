@@ -70,9 +70,9 @@ Each of the four monolithic serving supervisors is cleanly split into two module
     proposal/sentinel bursts.
 - *Gate 3 — SysML v2 (=dev/sysml/compiler/structural-context/actor-serving-supervisor-protocol.sysml=)*:
   - Declares =REQ-NASSP-1= through =REQ-NASSP-6=, validated strictly with zero errors.
-- *Gate 4 — Fast Zero-GPU =Std.Testing= PBT + Compiled 12-Core True-SMP Stress*:
+- *Gate 4 — Fast Zero-GPU =Std.Testing= PBT + Compiled 12-Core Actor-Fanout Stress*:
   - =t/yanxu/Server/actor-serving-supervisor-protocol-pbt-test.ss= verifies
     properties, O(1) complexity, microbenchmarks, and adversarial Drain-Before-Stop,
-    startup barrier, and zero-poll gossip tests; 12-core =GAMBOPT=p12= compiled SMP
+    startup barrier, and zero-poll gossip tests; 12-core =GAMBOPT=p12= compiled fan-out
     stress validates multi-Actor throughput and exact-once conservation across all
     five converged modules.

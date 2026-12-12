@@ -17,7 +17,7 @@ Audit of =server/idwr-mesh/cluster-traffic-governance.ss= (590 lines, 8 raw =mut
 
 * 2. Modular Architecture
 
-The 590-line monolith is decomposed into four focused single-responsibility modules (each under 460 lines, Zero-=Any=, Zero-FFI, zero raw =mutex-lock!=, zero custom SMP abstractions):
+The 590-line monolith is decomposed into four focused single-responsibility modules (each under 460 lines, Zero-=Any=, Zero-FFI, zero raw =mutex-lock!=, zero custom fan-out abstractions):
 
 - =server/idwr-mesh/cluster-traffic-governance-codec.ss=: Eagerly materialized POO contracts, fail-closed bounds/header/endpoint/admin-path/body validators, Ascent bounds cross-validation, and five-way unified discovery serialization.
 - =server/idwr-mesh/cluster-traffic-governance-state.ss=: Per-state native =:std/sync/atomic= (=atomic-fxbox=, =atomic-box=) and =:std/sync/mutex-guard= (=with-owned-mutex-wait=) controller implementing wait-free saturating inflight and telemetry counters, exact-integer milli-token (=1000= milli-tokens per token) bounded FIFO fairness with lossless full-bucket reclamation and shared overflow bucket fallback, zero token burn on 503 priority shed, and epoch-fenced Bresenham canary transitions.
@@ -29,4 +29,4 @@ The 590-line monolith is decomposed into four focused single-responsibility modu
 - *Gate 1 (Lean 4)*: =dev/proofs/lean/ClusterTrafficGovernanceSyncSafety.lean= proves Red-Team counterexamples (=legacyArbitraryEviction_resetsThrottledTenant=, =legacySheddableBurn_starvesCritical=, =legacyStaleCanaryStep_corruptsNewEpoch=) and Blue-Team invariants (=reachableGovState_satisfiesInv=, =throttledTenant_neverEvictedByNewTenant=, =sheddableReject_preservesTenantTokens=, =staleCanaryStep_neverMutatesAccumulator=, =unsafeReload_neverAdvancesProtoEpoch=, =epochs_monotonic=).
 - *Gate 2 (Quint)*: =dev/proofs/quint/cluster_traffic_governance_sync_spec.qnt= verifies 6 deterministic scenarios plus 100,000 randomized state-machine simulation steps with zero invariant violations.
 - *Gate 3 (SysML v2)*: =dev/sysml/compiler/structural-context/cluster-traffic-governance-sync.sysml= registers =REQ-CTG-1= through =REQ-CTG-6=.
-- *Gate 4 (Live Pure Scheme)*: =t/yanxu/Server/cluster-traffic-governance-sync-pbt-test.ss= validates randomized properties, O(1) complexity law, microbenchmark, deterministic unit checks, and =GAMBOPT=p4= True-SMP nursery concurrency stress.
+- *Gate 4 (Live Pure Scheme)*: =t/yanxu/Server/cluster-traffic-governance-sync-pbt-test.ss= validates randomized properties, O(1) complexity law, microbenchmark, deterministic unit checks, and =GAMBOPT=p4= Actor-Fanout nursery concurrency stress.

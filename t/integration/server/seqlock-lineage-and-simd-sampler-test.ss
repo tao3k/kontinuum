@@ -9,10 +9,10 @@
 ;;;     hit sum conservation, and bit-exact draft parity!
 ;;;   - M13: Exact 0-ULP 16-wide ARM64 NEON finite block-skip argmax & threshold
 ;;;     sampler (`csrc/core/sampler.c`) + unified Gerbil-thread parallel batch logits
-;;;     sampling (`smp-parallel-sample-packed-f32!`) across `V = 151,665` (Qwen4) &
+;;;     sampling (`fanout-sample-packed-f32!`) across `V = 151,665` (Qwen4) &
 ;;;     `V = 262,144` (Gemma-4), verifying `NaN`, `+Inf`, `-Inf`, `-0.0`, equal
 ;;;     ties (smallest ID wins), non-16-aligned tail, greedy & stochastic `min_p`/
-;;;     `top_k`/`top_p` bit-exact parity (`w=1 == w=4 == w=8 == smp-pool`)!
+;;;     `top_k`/`top_p` bit-exact parity (`w=1 == w=4 == w=8 == fanout-pool`)!
 ;;;
 ;;; Grounded in `SingleHostSeqlockLineageAndSimdSamplerSafety.lean` (130/130)
 ;;; and CBMC `seqlock-lineage-and-simd-sampler-c11/harness.c` (91/91).
@@ -22,7 +22,8 @@
         :std/sync/threads
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
-        :tao3k/kontinuum/server/compute-plane/worker-pool
+        :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
+        :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/draft-staging
         :tao3k/kontinuum/server/compute-plane/batch-prep)
 
 (export seqlock-lineage-and-simd-sampler-test)
@@ -140,16 +141,16 @@
 
         (dynamic-wind void
           (lambda ()
-            (check (smp-parallel-sample-packed-f32! flat 4 V temps top-ps min-ps top-ks seeds steps o1 active-w: 1) => 4)
-            (check (smp-parallel-sample-packed-f32! flat 4 V temps top-ps min-ps top-ks seeds steps o4 active-w: 4) => 4)
-            (check (smp-parallel-sample-packed-f32! flat 4 V temps top-ps min-ps top-ks seeds steps o8 active-w: 0) => 4)
+            (check (fanout-sample-packed-f32! flat 4 V temps top-ps min-ps top-ks seeds steps o1 active-w: 1) => 4)
+            (check (fanout-sample-packed-f32! flat 4 V temps top-ps min-ps top-ks seeds steps o4 active-w: 4) => 4)
+            (check (fanout-sample-packed-f32! flat 4 V temps top-ps min-ps top-ks seeds steps o8 active-w: 0) => 4)
             (check (s32vector-ref o1 0) => 1027)
             (check (s32vector-ref o1 1) => -1)
             (check (s32vector-ref o1 2) => 5)
             (check (>= (s32vector-ref o1 3) 0) => #t)
             (check (equal? o1 o4) => #t)
             (check (equal? o1 o8) => #t))
-          (lambda () (shutdown-default-smp-pool!)))))
+          (lambda () (shutdown-default-actor-pool!)))))
 
     (test-case "M13 SPSC NEON batch sampling 0-ULP parity on Qwen4 151,665 & Gemma-4 262,144 vocabs"
       (for-each
@@ -172,10 +173,10 @@
               (u64vector-set! seeds r (+ 100000 r)))
             (dynamic-wind void
               (lambda ()
-                (check (smp-parallel-sample-packed-f32! flat R V temps top-ps min-ps top-ks seeds steps o1 active-w: 1) => R)
-                (check (smp-parallel-sample-packed-f32! flat R V temps top-ps min-ps top-ks seeds steps o8 active-w: 0) => R)
+                (check (fanout-sample-packed-f32! flat R V temps top-ps min-ps top-ks seeds steps o1 active-w: 1) => R)
+                (check (fanout-sample-packed-f32! flat R V temps top-ps min-ps top-ks seeds steps o8 active-w: 0) => R)
                 (check (equal? o1 o8) => #t)
                 (do ((r 0 (fx+ r 4))) ((fx= r 4))
                   (check (s32vector-ref o8 r) => (s32vector-ref expect-greedy r))))
-              (lambda () (shutdown-default-smp-pool!)))))
+              (lambda () (shutdown-default-actor-pool!)))))
         '(151665 262144)))))

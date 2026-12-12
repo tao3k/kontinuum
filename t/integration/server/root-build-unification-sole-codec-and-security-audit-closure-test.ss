@@ -2,9 +2,9 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; True-SMP E2E & Adversarial Security Gate for ADR-0161 (REQ-JPROTO-51..55):
+;;; Actor-Fanout E2E & Adversarial Security Gate for ADR-0161 (REQ-JPROTO-51..55):
 ;;;   1. REQ-JPROTO-51: Single slim root `build.ss` (`:std/cli/getopt` + `defbuild-script`),
-;;;      `dev/build-smp-serve.ss` & `dev/build-kontinuum.ss` deleted, `exe:` flags owned
+;;;      `dev/build-fanout-serve.ss` & `dev/build-kontinuum.ss` deleted, `exe:` flags owned
 ;;;      by `server/http-plane/build.ss`, C-sidecar flags derived from `(gerbil-path)` /
 ;;;      `GERBIL_LOADPATH` in `csrc/build.ss` (zero hardcoded `.gerbil/runtime`), pure
 ;;;      `dev/check-actuator-boundary.ss`, clean `dev/just/{build,serve}.just`.
@@ -75,7 +75,7 @@
       (check (file-exists? "build.ss") => #t)
       (check (file-exists? "csrc/build.ss") => #t)
       (check (file-exists? "server/http-plane/build.ss") => #t)
-      (check (file-exists? "dev/build-smp-serve.ss") => #f)
+      (check (file-exists? "dev/build-fanout-serve.ss") => #f)
       (check (file-exists? "dev/build-kontinuum.ss") => #f)
       (check (fx<= (count-file-lines "build.ss") 60) => #t)
       ;; Official `:std/cli/getopt` + `defbuild-script` + `(.get Server __std-make-spec)`
@@ -94,17 +94,17 @@
       (check (sexp-file-has-symbol? "server/http-plane/build.ss" 'gerbil-path) => #t)
       ;; `dev/check-actuator-boundary.ss` stays strictly a pure boundary guard (no build runner)
       (check (sexp-file-has-symbol? "dev/check-actuator-boundary.ss" 'run-server-build) => #f)
-      ;; Just recipes use root `build.ss` with zero legacy `build-smp-serve` / `KONTINUUM_SMP_LIBDIR`
+      ;; Just recipes use root `build.ss` with zero legacy `build-fanout-serve` / `KONTINUUM_TOOLCHAIN_LIBDIR`
       (let ((bj (read-file-text "dev/just/build.just"))
             (sj (read-file-text "dev/just/serve.just")))
-        (check (string-contains bj "build-smp-serve") => #f)
-        (check (string-contains sj "build-smp-serve") => #f)
+        (check (string-contains bj "build-fanout-serve") => #f)
+        (check (string-contains sj "build-fanout-serve") => #f)
         (check (string-contains bj "build-kontinuum") => #f)
         (check (string-contains sj "build-kontinuum") => #f)
         (check (not (not (string-contains bj "build.ss --ffi"))) => #t)
         (check (not (not (string-contains sj "build.ss --server-libs"))) => #t)
         (check (not (not (string-contains sj "build.ss --server"))) => #t)
-        (check (string-contains sj "KONTINUUM_SMP_LIBDIR") => #f)
+        (check (string-contains sj "KONTINUUM_TOOLCHAIN_LIBDIR") => #f)
         (check (string-contains sj "KONTINUUM_NATIVE_RUNTIME_DIR") => #f)))
 
     (test-case "REQ-JPROTO-52: All 3 codec shims purged; sole canonical Plane-1 codec & combinators"

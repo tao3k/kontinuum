@@ -21,7 +21,7 @@
 ;;;      13. `kont_msl_scale_inplace_f32`
 ;;;      14. `kont_msl_softcap_inplace_f32`
 ;;;
-;;; Compiled AOT True-SMP & standalone `gxi` shader CST module (composable with POO prototypes).
+;;; Compiled AOT Actor-Fanout & standalone `gxi` shader CST module (composable with POO prototypes).
 
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c/audit

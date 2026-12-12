@@ -72,4 +72,4 @@ perturbations and =0= hybrid recurrent-state desynchronization.
 
 - *Lean 4*: [[file:../../dev/proofs/lean/MarginCertifiedDepthExitStillSlabSafety.lean][MarginCertifiedDepthExitStillSlabSafety.lean]] (=45/45= theorems, =-DwarningAsError=true=, =0= axioms, =0= sorry, =0= digit-bearing identifiers).
 - *SysML v2 (#77)*: [[file:../../dev/sysml/compiler/structural-context/margin-certified-depth-exit-still-slab.sysml][margin-certified-depth-exit-still-slab.sysml]] (=sysml -validate -strict=, =0= errors, =5= requirements + =5= verification witnesses).
-- *True-SMP Test Suite*: [[file:../../t/yanxu/Std/std-wave-twentysix-margin-certified-depth-exit-test.ss][std-wave-twentysix-margin-certified-depth-exit-test.ss]] + [[file:../../t/yanxu/Std/algorithms-and-contracts-test.ss][algorithms-and-contracts-test.ss]] (41/41 engines).
+- *Actor-Fanout Test Suite*: [[file:../../t/yanxu/Std/std-wave-twentysix-margin-certified-depth-exit-test.ss][std-wave-twentysix-margin-certified-depth-exit-test.ss]] + [[file:../../t/yanxu/Std/algorithms-and-contracts-test.ss][algorithms-and-contracts-test.ss]] (41/41 engines).

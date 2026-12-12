@@ -5,7 +5,7 @@
 ;;; Namespace: runtime/concurrency
 ;;; Feature:   ActorRaceQuorumStreamProtocol
 ;;;
-;;; Zero-Condvar Native Gerbil-SMP Monotonic Epoch-Fenced Race Cancellation,
+;;; Zero-Condvar Native Gerbil-Actor Monotonic Epoch-Fenced Race Cancellation,
 ;;; Lock-Free Inline-Atomic Streaming First-Winner Arbiter & Completion-Backed
 ;;; CALM `k-of-n` Monotone Early-Wakeup Collector
 ;;; (`runtime/concurrency/race-coordinator.ss`).
@@ -266,7 +266,7 @@
 
 ;; ZERO mutexes, ZERO condition variables, ZERO heap-allocated atomic boxes!
 ;; Coordinates winners and shard drain purely through 128B cache-line-isolated
-;; inline MOP atomic slots and Gerbil-SMP 4-state lock-free `:std/sync/completion`.
+;; inline MOP atomic slots and Gerbil-Actor 4-state lock-free `:std/sync/completion`.
 (defstruct stream-race-arbiter
   ((race-id            : :string)
    (race-epoch         : :fixnum)

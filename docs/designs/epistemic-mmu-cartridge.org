@@ -35,7 +35,7 @@ and the vectorized ARM64 NEON stratified GDN head codec
 | [[file:../../csrc/include/kont_emmu_cartridge.h][csrc/include/kont_emmu_cartridge.h]] | Single-source C11 cartridge layout & CBMC-verified contracts | =< 220L= |
 | [[file:../../csrc/core/emmu_cartridge.c][csrc/core/emmu_cartridge.c]] | Hardware CRC32C, ARM64 NEON FP16/Q8/Q4 codec & crash-atomic =mmap= I/O | =< 550L= |
 | [[file:../../csrc/ffi-emmu.ss][csrc/ffi-emmu.ss]] | Isolated domain FFI bindings (zero rebuild cascade) | =< 100L= |
-| [[file:../../server/actor-protocol/epistemic-mmu.ss::emmu-cart-save!][server/actor-protocol/epistemic-mmu.ss]] | Typed True-SMP Scheme cartridge save/restore API | =< 400L= |
+| [[file:../../server/actor-protocol/epistemic-mmu.ss::emmu-cart-save!][server/actor-protocol/epistemic-mmu.ss]] | Typed Actor-Fanout Scheme cartridge save/restore API | =< 400L= |
 
 ** 2. Formal Requirements & Executable SysML v2 Contracts
 
@@ -106,4 +106,4 @@ read-only, and match the scalar reference within =0-ULP= / strict error bounds.
   - ARM64 NEON FP16 pack+unpack: =3.51 us= vs =30.44 us= scalar (=8.67x=, =max_diff=0.000000=).
   - ARM64 NEON Q8_0 pack+unpack: =6.03 us= vs =44.65 us= scalar (=7.41x=, =max_diff=0.000000=).
   - =Qwen4-35B-A3B= 480-head cartridge: =15.00 MiB -> 2.48 MiB= (=6.04x= compression), crash-atomic save =2.21 ms=, zero-copy =mmap= restore =1.373 ms=.
-  - True-SMP integration: [[file:../../t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test][epistemic-mmu-test.ss]] verifies end-to-end Scheme save/restore, write-once guard, cross-tenant rejection, and CoW parent-hash enforcement.
+  - Actor-Fanout integration: [[file:../../t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test][epistemic-mmu-test.ss]] verifies end-to-end Scheme save/restore, write-once guard, cross-tenant rejection, and CoW parent-hash enforcement.

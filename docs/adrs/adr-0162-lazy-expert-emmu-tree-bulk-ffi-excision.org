@@ -82,11 +82,11 @@ Net FFI surface drops from =964 -> 868= (=-96= FFI, =-10.0%=; cumulative
   - SysML v2 Strict (54th session package):
     [[file:../../dev/sysml/compiler/structural-context/lazy-expert-tree-bulk-ffi-excision-protocols.sysml][lazy-expert-tree-bulk-ffi-excision-protocols.sysml]]
     (=Audit() = true=, 13 witnesses, 0 validation errors).
-- *Gate 2 (Real Apple M2 Pro True-SMP Silicon)*:
+- *Gate 2 (Real Apple M2 Pro Actor-Fanout Silicon)*:
   - Single-bundle =just build-serve= succeeds cleanly across all 444 targets;
     =dev/check-actuator-boundary.ss= v3 passes (=BOUNDARY_V3_OK=, 0 leaks,
     =metal_files=67=).
-  - Affected True-SMP =--no-cache= test suites across lazy-expert C4 loader,
+  - Affected Actor-Fanout =--no-cache= test suites across lazy-expert C4 loader,
     super-wave unification, off-heap data lane & HKDF-SHA256, EMMU tree/Merkle,
     spec-tree verify, dtype/sampler/substrate, and cluster gossip all pass
     (=HARNESS-OK=).

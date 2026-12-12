@@ -25,7 +25,7 @@ def natSixteen : Nat := natFourteen + natTwo
     `tag * idBound + tokPlusOne` is strictly below `tagBound * idBound`.
     Instantiated with `tagBound = two^twentyEight`, `idBound = two^twentyFour`,
     every slot stays below `two^fiftyTwo < two^sixty`, preventing Bignum
-    allocation on Gambit True-SMP unsigned word vector reads. -/
+    allocation on Gambit Actor-Fanout unsigned word vector reads. -/
 theorem perm_slot_strictly_bounded
     (tag tokPlusOne tagBound idBound : Nat)
     (hTag : tag < tagBound)

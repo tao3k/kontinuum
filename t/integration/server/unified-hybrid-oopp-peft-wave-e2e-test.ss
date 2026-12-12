@@ -309,7 +309,7 @@
         (.call reg .hot-load! d-act)
         (.call reg .hot-load! d-zero)
         ;; Dense C11 reference base logits `[B, V]`
-        (execute-rmsnorm-to-q8-smp! x wn B K 1.0e-6 pre8 pool 8)
+        (execute-rmsnorm-to-q8-fanout! x wn B K 1.0e-6 pre8 pool 8)
         (check (simd-gemm-q6k-prepacked-range! pre8 B wq6k V K 0 V mode #f dense) => 1)
         ;; Row 0: active LoRA; Row 1: scale=0.0 (0-ULP!); Row 2: unadapted (0-ULP!); Row 3: active LoRA
         (let ((rspecs '((10 lm-lora) (10 lm-zero) (20) (10 lm-lora)))
@@ -324,7 +324,7 @@
               (execute-sparse-q6k-vocab-with-delta-effects!
                 p8 x wn 1.0e-6 pre8 wq6k cands out8 pool rspecs mode base-calls-box: bcalls)))
           (check (unbox bcalls) => 1)
-          ;; True-SMP 1W == 8W literal 0-ULP bit-identity!
+          ;; Actor-Fanout 1W == 8W literal 0-ULP bit-identity!
           (check (%f32-bit-eq? out1 out8) => #t)
           ;; Base Q6_K weights untouched (FNV-64 exact)!
           (check (fnv64-u8vector wq6k) => whash0)
@@ -530,7 +530,7 @@
                     (check (%f32-bit-eq? (hash-get c1 "ffn_out")  (hash-get c8 "ffn_out"))  => #t)
                     (check (%f32-bit-eq? (hash-get c1 "vocab_out") (hash-get c8 "vocab_out")) => #t)
                     ;; Verify GDN S advanced by EXACTLY commit_len=3 vs standalone fused C11 reference!
-                    (execute-gdn-wy-fused-smp!
+                    (execute-gdn-wy-fused-fanout!
                       (compile-gdn-chunk-wave-plan nh T dk dv #f 8)
                       sref g-q g-k g-v g-a g-b
                       (make-f32vector (* nh T dv) 0.0) (make-f32vector (* nh T dv) 0.0) pool 3)

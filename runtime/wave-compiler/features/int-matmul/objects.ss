@@ -15,7 +15,7 @@
       (library := 'tao3k/kontinuum/runtime/wave-compiler/features/int-matmul/interface)
       (compile-gemm-dispatch-plan := compile-gemm-dispatch-plan)
       (compile-moe-wave-plan := compile-moe-wave-plan)
-      (execute-gemm-plan-smp! := execute-gemm-plan-smp!)))
+      (execute-gemm-plan-fanout! := execute-gemm-plan-fanout!)))
 
 (def (EnableWaveCompilerIntMatmul (inherited :~ object?))
   (.o (:: self inherited)

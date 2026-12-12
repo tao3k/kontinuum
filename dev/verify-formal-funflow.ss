@@ -3,14 +3,14 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Declarative True-SMP Formal Verification Driver powered by
+;;; Declarative Actor-Fanout Formal Verification Driver powered by
 ;;; `tao3k/agentic-ai-lab/modules/funflow/durable-dag`:
 ;;;   - Models every Quint spec/adversarial suite, Lean 4 zero-import proof,
 ;;;     and CBMC baseline/negative-mutant check as an atomic `FunflowNode.`
 ;;;     (`PureCAS.`) validated via Tarjan SCC (`funflow-dag-build`).
 ;;;   - Uses `ParallelFrontierStrategy.` + `funflow-resume-plan` +
 ;;;     `strategy-admit-frontier` to execute ready verification leaves in
-;;;     parallel across Gambit True-SMP worker threads (`-:pN`).
+;;;     parallel across Gambit Actor-Fanout worker threads (`-:pN`).
 ;;;   - Enforces explicit per-node watchdog timeouts via direct `open-process`
 ;;;     (no subshell) + non-blocking stdout/stderr drain + `SIGKILL` cleanup.
 ;;;   - Persists passing node receipts in a crash-atomic SHA-256 content-
@@ -39,7 +39,7 @@
                  fmt-sec
                  default-host-formal-ram-budget-mb
                  run-process-guarded
-                 execute-frontier-guarded-smp!))
+                 execute-frontier-guarded-fanout!))
 
 (export main)
 
@@ -648,7 +648,7 @@
            (_ (when (and f-sub (null? all-tasks))
                 (error "No formal verification nodes matched --filter" f-sub scope)))
            (strategy (.o (:: @ ParallelFrontierStrategy.)
-                         name: 'kontinuum-formal-smp-frontier
+                         name: 'kontinuum-formal-fanout-frontier
                          max-concurrency: workers))
            (nodes (map (lambda (t) (.ref t 'node)) all-tasks))
            (dag (funflow-dag-build nodes strategy: strategy)))
@@ -689,7 +689,7 @@
                         (.ref dag 'topological-order))
               (exit 0))
             (let* ((exec-res (if (pair? ready-ids)
-                               (execute-frontier-guarded-smp!
+                               (execute-frontier-guarded-fanout!
                                  ready-ids task-map fp-table strategy cas-dir
                                  workers max-rss-mb cbmc-workers host-ram-mb
                                  cas-node-path atomic-write-sexp!)

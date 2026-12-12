@@ -5,7 +5,7 @@
   Namespace: Proofs.Lean.Server.ActorProtocol
   Feature:   ActorZeroAllocProtocol
 
-  Unbounded Universal Safety Proofs for Native Gerbil-SMP Zero-Allocation
+  Unbounded Universal Safety Proofs for Native Gerbil-Actor Zero-Allocation
   Inline-Atomic `:std/actor` & Delimited-Control Capability Protocol,
   mechanized directly on `tao3k/lean-poo` (`v4.34.0`).
 

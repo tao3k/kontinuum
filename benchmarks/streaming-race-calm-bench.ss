@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; True-SMP Streaming Tree-Race `<= 1` Token Cancel & CALM Quorum Benchmark
+;;; Actor-Fanout Streaming Tree-Race `<= 1` Token Cancel & CALM Quorum Benchmark
 ;;; (`benchmarks/streaming-race-calm-bench.ss`, ADR-0073 §3.9 Law 3 / `REQ-ANIP-3`).
 
 (import :tao3k/kontinuum/runtime/concurrency/atomic

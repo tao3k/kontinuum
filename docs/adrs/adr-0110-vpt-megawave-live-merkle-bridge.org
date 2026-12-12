@@ -49,7 +49,7 @@ Spine Immunity.
 3. *Isolated Lever-E Domain FFI & Explicit Yuanxu DI (=Runtime.emmu +vpt-megawave-live=)*:
    - Adds [[file:../../csrc/ffi-vpt-megawave.ss][ffi-vpt-megawave.ss]] and mounts
      =(emmu ... +vpt-megawave-live)= in [[file:../../init.ss][init.ss]] with
-     =execute-vpt-megawave-2bank-overlapped-smp!= overlapping live Metal 3 VPT Mega-Waves with
+     =execute-vpt-megawave-2bank-overlapped-fanout!= overlapping live Metal 3 VPT Mega-Waves with
      4 E-Core TDP-paced =ATTN-3= Stage-0 workers.
 
 ** Requirements & Scenarios

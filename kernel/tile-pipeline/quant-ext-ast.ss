@@ -16,7 +16,7 @@
 ;;;   Also exports `emit-ext-gemm-{8x32,16x64,32x64}-stmts` for verbatim reuse
 ;;;   by `kernel/tile-pipeline/fused-ext-ast.ss`.
 ;;;
-;;; Compiled AOT True-SMP & standalone `gxi` shader CST module (composable with POO prototypes).
+;;; Compiled AOT Actor-Fanout & standalone `gxi` shader CST module (composable with POO prototypes).
 
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c/audit

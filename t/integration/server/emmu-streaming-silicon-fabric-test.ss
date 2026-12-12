@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Gate-2 Live Apple Silicon + Real Loopback TCP/HTTP1.1 Strict SSE + Red-Team +
-;;; 8-Thread True-SMP Integration Test for ADR-0119:
+;;; 8-Thread Actor-Fanout Integration Test for ADR-0119:
 ;;;   Live Streaming Pressure-Resumable Byte-Governed Dual-Substrate Silicon Fabric
 ;;;   (`Runtime.emmu +streaming-silicon-fabric`).
 
@@ -232,7 +232,7 @@
               (check (cdr (assq 'conservation-ok? tel)) => #t)
               (check (cdr (assq 'opened-total tel)) => (cdr (assq 'closed-total tel))))))))
 
-    (test-case "Mid-stream UMA critical pressure park (zero-pin) + cross-thread True-SMP resume + mid-park Firewall rollback"
+    (test-case "Mid-stream UMA critical pressure park (zero-pin) + cross-thread Actor-Fanout resume + mid-park Firewall rollback"
       (let* ((bk (make-dual-silicon-bank
                    max-slots: 4
                    open-pair-fn: (lambda _ (values 101 202))
@@ -257,7 +257,7 @@
               (check (cdr (assq 'pinned-leases m1)) => 0)
               (check (cdr (assq 'evicted-idle-slots m1)) => 1)
               (let ((cid (cdr (assq 'checkpoint-id m1))))
-                ;; Cross-thread True-SMP resume chunk 1 [0..16) once UMA recovers
+                ;; Cross-thread Actor-Fanout resume chunk 1 [0..16) once UMA recovers
                 (let* ((t1 (thread-start!
                              (make-thread
                                (lambda ()
@@ -272,7 +272,7 @@
                   (check (list-ref r1 0) => #t)
                   (check (list-ref r1 1) => 200)
                   (check (not (not (%str-find (list-ref r1 3) "event: token-chunk"))) => #t))
-                ;; Cross-thread True-SMP resume chunk 2 [16..32) with Causal Firewall tripped while parked!
+                ;; Cross-thread Actor-Fanout resume chunk 2 [16..32) with Causal Firewall tripped while parked!
                 (let* ((t2 (thread-start!
                              (make-thread
                                (lambda ()
@@ -393,7 +393,7 @@
                 (check (>= (cdr (assq 'hits btel)) 1) => #t))
               (reset-emmu-session-telemetry!))))))
 
-    (test-case "8-Thread True-SMP Concurrent Streaming Contention & Conservation Stress"
+    (test-case "8-Thread Actor-Fanout Concurrent Streaming Contention & Conservation Stress"
       (let* ((bk (make-dual-silicon-bank
                    max-slots: 8
                    open-pair-fn: (lambda _ (values 101 202))
@@ -423,7 +423,7 @@
                                                               override-uma?: #t override-avail-mib: 16384
                                                               override-pressure-level: 0
                                                               now-ms: (+ 1000 (* iter 10)))))
-                                                (unless ok1 (error "smp-start-failed" tid iter))
+                                                (unless ok1 (error "fanout-start-failed" tid iter))
                                                 (let ((cid (cdr (assq 'checkpoint-id m1))))
                                                   ;; Replay probe must fail closed with 409
                                                   (let-values (((ok-rep c-rep _ctr _br _mr)
@@ -433,7 +433,7 @@
                                                                   override-pressure-level: 0
                                                                   now-ms: (+ 1005 (* iter 10)))))
                                                     (unless (and (not ok-rep) (= c-rep 409))
-                                                      (error "smp-replay-not-blocked" c-rep)))
+                                                      (error "fanout-replay-not-blocked" c-rep)))
                                                   ;; Exact cursor resume completes [16..32)
                                                   (let-values (((ok2 _c2 _ct2 _b2 m2)
                                                                 (resume-streaming-silicon-wave!
@@ -442,7 +442,7 @@
                                                                   override-pressure-level: 0
                                                                   now-ms: (+ 1008 (* iter 10)))))
                                                     (unless (and ok2 (cdr (assq 'complete? m2)))
-                                                      (error "smp-resume-failed" tid iter))
+                                                      (error "fanout-resume-failed" tid iter))
                                                     (loop (+ iter 1) (+ emitted 32))))))))))
                                   acc))))))
                    (totals (map thread-join! threads))

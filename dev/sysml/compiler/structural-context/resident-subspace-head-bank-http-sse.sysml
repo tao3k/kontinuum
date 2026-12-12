@@ -122,7 +122,7 @@ package KontinuumResidentSubspaceHeadBank {
 
     requirement <'REQ-BANK-5'> MultiWaveReuseAndZeroDigitServerPlane {
         doc /* Four sequential resumed async waves reuse 1 resident C11 Q6_K head;
-             * 8-thread True-SMP contention on max_slots == 2 leaks 0 handles;
+             * 8-thread Actor-Fanout contention on max_slots == 2 leaks 0 handles;
              * all 87 flat server/*.ss modules reside inside 8 zero-digit Yuanxu subpackages. */
         attribute sequentialWaves       : Integer = 4;
         attribute coldHeadOpens         : Integer = 1;

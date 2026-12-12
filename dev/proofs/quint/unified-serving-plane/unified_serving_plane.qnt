@@ -5,7 +5,7 @@
 //   Unified Multi-Island Serving Plane, Fail-Closed u32 Tenant Seal,
 //   Dominant UMA Inline/Async Head Governor + 1-Round Surgical CEGAR,
 //   Native EMMU Cache + Closed-Loop Feedback Conservation, and
-//   8-Worker True-SMP Concurrent Resume CAS Race (`1 winner 200 / N-1 409`).
+//   8-Worker Actor-Fanout Concurrent Resume CAS Race (`1 winner 200 / N-1 409`).
 
 module unified_serving_plane {
 
@@ -382,7 +382,7 @@ module unified_serving_plane {
     keepCache,
   }
 
-  // 4. Atomic 8-worker True-SMP barrier burst against one suspended wave
+  // 4. Atomic 8-worker Actor-Fanout barrier burst against one suspended wave
   action burstEightWorkers(wid: int): bool = all {
     wid >= 1 and wid <= MAX_WAVES,
     waveState.get(wid) == 1,

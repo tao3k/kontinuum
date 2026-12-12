@@ -92,7 +92,7 @@ three memory-bandwidth and conversion ceilings remained in CPU GQA execution:
     - `4K` =Gemma-4= (`hd=256`): `713.3 -> 474.9 us` (**`1.50x`**)
   - *16-Wide Hardware NEON `F16` KV Packer (`kv=2048`, `0ULP_OK`)*:
     - `3.105 -> 0.138 us` (**`22.50x`**)
-- *True-SMP Stress & Full Regression*:
+- *Actor-Fanout Stress & Full Regression*:
   - =t/integration/server/gqa-group4-shared-kv-and-f16-pack-test.ss=: `8x GAMBOPT=p8`
     concurrent stress `STRESS_8X_PARALLEL_OK` (`kv_mul=8 Q8_0`, `kv_mul=4 F16`,
     and mixed `kv_mul=6` full-group4 + 2-tail heads); full `just test-server-unit`

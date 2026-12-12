@@ -15,7 +15,7 @@
         :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
         :tao3k/kontinuum/runtime/decode/features/plan-repair-verifier/repair
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
-        :tao3k/kontinuum/server/compute-plane/worker-executor
+        :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
         :tao3k/kontinuum/compiler/contract-decoder/dfa-compiler
         :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler
@@ -25,9 +25,9 @@
         destroy-owned-dfa!
         canonical-contract-digest
         dfa-cache-metrics
-        smp-dfa-precompile-waves-count
-        smp-parallel-precompile-dfa-states!
-        smp-parallel-precompile-dfa-all-states!
+        fanout-dfa-precompile-waves-count
+        fanout-precompile-dfa-states!
+        fanout-precompile-dfa-all-states!
         record-dfa-empty-intersection!
         apply-dfa-to-step-bitset!
         advance-req-dfa!
@@ -50,20 +50,20 @@
 (def %dfa-cache-hits-cnt (make-atomic-fxbox 0))
 (def %dfa-masked-steps-cnt (make-atomic-fxbox 0))
 (def %dfa-empty-intersections-cnt (make-atomic-fxbox 0))
-(def %dfa-smp-precompile-waves-cnt (make-atomic-fxbox 0))
+(def %dfa-fanout-precompile-waves-cnt (make-atomic-fxbox 0))
 (def %dfa-jump-forward-waves-cnt (make-atomic-fxbox 0))
 (def %dfa-jump-forward-tokens-cnt (make-atomic-fxbox 0))
 
-(def (smp-dfa-precompile-waves-count)
+(def (fanout-dfa-precompile-waves-count)
   => :fixnum
-  (atomic-fxbox-ref %dfa-smp-precompile-waves-cnt (memory-order acquire)))
+  (atomic-fxbox-ref %dfa-fanout-precompile-waves-cnt (memory-order acquire)))
 
 (def (dfa-cache-metrics)
   (hash ("dfa_schemas_compiled" (atomic-fxbox-ref %dfa-compiled-cnt (memory-order acquire)))
         ("dfa_cache_hits" (atomic-fxbox-ref %dfa-cache-hits-cnt (memory-order acquire)))
         ("dfa_masked_steps" (atomic-fxbox-ref %dfa-masked-steps-cnt (memory-order acquire)))
         ("dfa_empty_intersections" (atomic-fxbox-ref %dfa-empty-intersections-cnt (memory-order acquire)))
-        ("smp_dfa_precompile_waves" (atomic-fxbox-ref %dfa-smp-precompile-waves-cnt (memory-order acquire)))
+        ("fanout_dfa_precompile_waves" (atomic-fxbox-ref %dfa-fanout-precompile-waves-cnt (memory-order acquire)))
         ("dfa_jump_forward_waves" (atomic-fxbox-ref %dfa-jump-forward-waves-cnt (memory-order acquire)))
         ("dfa_jump_forward_tokens" (atomic-fxbox-ref %dfa-jump-forward-tokens-cnt (memory-order acquire)))))
 
@@ -150,13 +150,13 @@
           (atomic-fxbox-fetch-add! %dfa-jump-forward-tokens-cnt dlen (memory-order relaxed)))
         dlen))))
 
-;;; Persistent-pool True-SMP lock-free shared-DFA multi-state pre-compilation.
+;;; Persistent-pool Actor-Fanout lock-free shared-DFA multi-state pre-compilation.
 ;;; Compiles all cold states listed in `states-vec` on ONE shared `kont_dfa_t*`
 ;;; concurrently across persistent OS worker threads with ZERO mutex
 ;;; serialization during the 152k/248k-token vocab scan (using C11 CAS
 ;;; publication in `kont_dfa_get_state_mask`). Writes each state's allowed
 ;;; popcount (or -1 on fail-closed rejection) into disjoint `out-popcounts-s32[i]`.
-(def (smp-parallel-precompile-dfa-states! dfa
+(def (fanout-precompile-dfa-states! dfa
                                           tok
                                           (vocab-size : :fixnum)
                                           (states-vec : :vector)
@@ -167,8 +167,8 @@
   (let ((n (vector-length states-vec)))
     (if (or (not dfa) (not tok) (fx<= vocab-size 0) (fx<= n 0))
       0
-      (let* ((eff-min (if (fx> min-parallel 0) min-parallel (fxmin 2 (smp-exec-cutoff 'cold-dfa))))
-             (eff-w   (if (fx> workers 0) workers (smp-exec-pool-workers)))
+      (let* ((eff-min (if (fx> min-parallel 0) min-parallel (fxmin 2 (actor-exec-cutoff 'cold-dfa))))
+             (eff-w   (if (fx> workers 0) workers (actor-exec-pool-workers)))
              (compile-one!
               (lambda (idx)
                 (let* ((st (:- (vector-ref states-vec idx) :fixnum))
@@ -176,7 +176,7 @@
                   (s32vector-set! out-popcounts-s32 idx
                     (if bs (emmu-bitset-popcount bs) -1)))))
              (ran-parallel?
-              (smp-exec-parallel-range!
+              (actor-exec-parallel-range!
                 'cold-dfa n
                 (lambda (_tid _sbuf lo hi)
                   (let lp ((idx lo))
@@ -185,12 +185,12 @@
                       (lp (fx+ idx 1)))))
                 eff-min eff-w)))
         (when ran-parallel?
-          (atomic-fxbox-fetch-add! %dfa-smp-precompile-waves-cnt 1 (memory-order relaxed)))
+          (atomic-fxbox-fetch-add! %dfa-fanout-precompile-waves-cnt 1 (memory-order relaxed)))
         n))))
 
 ;;; Pre-compile states `0 .. min(num_states, max-states) - 1` of a shared Byte-DFA
-;;; in parallel across persistent True-SMP P-core workers.
-(def (smp-parallel-precompile-dfa-all-states! dfa
+;;; in parallel across persistent Actor-Fanout P-core workers.
+(def (fanout-precompile-dfa-all-states! dfa
                                               tok
                                               (vocab-size : :fixnum)
                                               (max-states : :fixnum := 64)
@@ -204,7 +204,7 @@
       (when (fx< i lim)
         (vector-set! states i i)
         (lp (fx+ i 1))))
-    (smp-parallel-precompile-dfa-states! dfa tok vocab-size states pops 2 workers)
+    (fanout-precompile-dfa-states! dfa tok vocab-size states pops 2 workers)
     pops))
 
 (def (record-dfa-empty-intersection!)

@@ -443,7 +443,7 @@
         (check (%stop-clean! proc) => 0)))))
 
 (def sealed-hybrid-ssm-e2e-test
-  (test-suite "ADR-0025/0026 Live True-SMP HTTP/SSE Serving of Hybrid Gated DeltaNet SSM (GGUF == Safetensors, Speculative w=4 == w=0, Metal == CPU)"
+  (test-suite "ADR-0025/0026 Live Actor-Fanout HTTP/SSE Serving of Hybrid Gated DeltaNet SSM (GGUF == Safetensors, Speculative w=4 == w=0, Metal == CPU)"
     (test-case "Live Q8_0 GGUF & Split-QKV Safetensors Hybrid DeltaNet+GQA+MoE: Speculative w=4==w=0, SSE, DFA JSON, COW n=4, Metal==CPU & Tier-3 Disk warm-boot"
       (let* ((serve-bin ".gerbil/bin/kontinuum-serve")
              (tag (number->string (inexact->exact (floor (* (time->seconds (current-time)) 1000.0)))))

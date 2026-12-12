@@ -32,19 +32,19 @@ live CPU & Apple Metal Scheme-driven GQA QKV E2E verification).
 A line-by-line architectural audit identified four concrete
 engineering gaps that we forensically confirmed in HEAD and closed directly:
 
-1. *Production Dual-Path Speculative Byte-DFA Mask Divergence (=csrc/core/spec_batch.c= vs =server/smp-spec-verify.ss=)*:
+1. *Production Dual-Path Speculative Byte-DFA Mask Divergence (=csrc/core/spec_batch.c= vs =server/fanout-spec-verify.ss=)*:
    - =server/spec-batch.ss= routes single-request waves to C11 (=csrc/core/spec_batch.c=)
      and multi-request co-execution waves (=n-staged >= 2 && n-coexec > 0=) to
-     Scheme (=server/smp-spec-verify.ss=).
+     Scheme (=server/fanout-spec-verify.ss=).
    - When an active Byte-DFA mask lookup returned =NULL=/=#f= (or had a corrupted
      state =cur_s < 0= / missing tokenizer), the C path failed closed (=goto fail=
-     at root, =break= on draft step), whereas =server/smp-spec-verify.ss= silently
+     at root, =break= on draft step), whereas =server/fanout-spec-verify.ss= silently
      fell back to unconstrained =base-m= at BOTH root (=j=0=) and draft steps!
    - *Fix*: Formalized the explicit 4-state mask outcome contract
      (=unconstrained= | =ready= | =unsat= | =mask-failed=) in
      =models/oracles/spec-batch-oracles.ss= (=oracle-spec-mask-resolve=) and
-     =server/smp-spec-verify.ss= (=smp-spec-resolve-mask-outcome=), hardened BOTH
-     =csrc/core/spec_batch.c= and =server/smp-spec-verify.ss= so active DFA
+     =server/fanout-spec-verify.ss= (=fanout-spec-resolve-mask-outcome=), hardened BOTH
+     =csrc/core/spec_batch.c= and =server/fanout-spec-verify.ss= so active DFA
      state/tok/lookup/OOM failures NEVER fall back to unconstrained (aborting
      the wave with =-1= and zero slab/bitset leaks at root, pruning speculative
      draft steps on step failure).
@@ -91,14 +91,14 @@ override (=overrides: '((metal-fused-qkv? . #t))= -> ='((metal-fused-qkv? . #f))
 |---------+----------------------------+---------------------------+------------------------------+-------------------------+-----------------------|
 | Portable C11 CPU | =16 -> 16= (0 dangling) | =8 -> 10= | =8 -> 10= (+2) | =#t= | =#t= (=fnv64=1083286948434092957=, =tok=490=) |
 | Apple M2 Pro Metal | =16 -> 11= (fused) / =13= (split) (0 dangling) | =8 -> 10= | =8 -> 10= (+2) | =#t= | =#t= (=fnv64=4959207918362314856=, =tok=490=) |
-| Dual-Path DFA ='mask-failed= | C11 =c11_rc=-1= | Scheme SMP =smp_rc=-1= | Zero slab leaks (=live=0=) | Parity =#t= | Fail-closed enforced |
+| Dual-Path DFA ='mask-failed= | C11 =c11_rc=-1= | Scheme fan-out =fanout_rc=-1= | Zero slab leaks (=live=0=) | Parity =#t= | Fail-closed enforced |
 
 ** Benchmark Honesty Note (ADR-0046 Follow-Up)
 
 Per the architectural audit, note that ADR-0046's headline =167.3x= prefix-hash
-ratio compared C11+SMP against a boxed Scheme bignum loop baseline; isolating
+ratio compared C11+fan-out against a boxed Scheme bignum loop baseline; isolating
 pure multi-core scaling over the same C11 leaf function yields =11.12 ms= (=W=1=)
--> =8.65 ms= (=W=4=) = *1.29x* multi-core speedup, motivating future Gambit/Gerbil-SMP
+-> =8.65 ms= (=W=4=) = *1.29x* multi-core speedup, motivating future Gambit/Gerbil-Actor
 unboxed =u64= loop compilation as a standalone runtime optimization track.
 
 ** Day-1 Interface-Mounted Four-Pillar Formal Assurance
@@ -113,7 +113,7 @@ unboxed =u64= loop compilation as a standalone runtime optimization track.
   =gqa_qkv_split_op_count_exact=, =dag_flag_custody_disjoint=).
 - *Quint + Interface-Mounted =PureCAS.= FunFlow (=dev/proofs/quint/spec-mask-and-dag-fusion/*=)*:
   5 invariants + 5 adversarial mutants, =scope-paths= covering =spec_batch.c=,
-  =smp-spec-verify.ss=, =dag-lowerer.ss=, =model_spec.c=, and =dev/codegen/spec-gen.ss=
+  =fanout-spec-verify.ss=, =dag-lowerer.ss=, =model_spec.c=, and =dev/codegen/spec-gen.ss=
  .
 - *Official =:clan/poo/testing/property= PBT (=t/yanxu/Proofs.Quint/spec-mask-and-dag-fusion/spec-mask-and-dag-fusion-test.ss=)*:
   +160 cases verifying 4-state mask parity and 0-dangling-edge DAG fusion +

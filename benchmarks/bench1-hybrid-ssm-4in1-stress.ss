@@ -12,10 +12,10 @@
 ;;;   1. Hybrid Gated DeltaNet SSM + GQA (`KONT_STATE_SSM_SNAPSHOT`, "SSSG")
 ;;;   2. Shared O(1) COW Prefix Cache (`kont_seq_fork_prefix` across R=16)
 ;;;   3. Multi-wave Speculative Decoding (`W=3`, 5 waves crossing block
-;;;      boundaries with forced draft rejections) via Scheme-owned True-SMP
-;;;      `smp-exec-spec-wave-core!` (`4` persistent workers)
+;;;      boundaries with forced draft rejections) via Scheme-owned Actor-Fanout
+;;;      `actor-exec-spec-wave-core!` (`4` persistent workers)
 ;;;   4. Lock-Free CAS Byte-DFA (`</think>` -> JSON tool-call grammar)
-;;;      pre-compiled in parallel via `smp-parallel-precompile-dfa-all-states!`
+;;;      pre-compiled in parallel via `fanout-precompile-dfa-all-states!`
 ;;;      + mixed greedy/SplitMix64 samplers + partial & unsat masks.
 ;;;
 ;;; Verifies:
@@ -27,7 +27,8 @@
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/os/pid
         :tao3k/kontinuum/server/epistemic-plane/sampler-config
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
-        :tao3k/kontinuum/server/compute-plane/worker-pool
+        :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
+        :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/draft-staging
         :tao3k/kontinuum/server/compute-plane/spec-verify)
 
 (export main)
@@ -184,7 +185,7 @@
         ;; Release root template now that all 32 forks hold COW refs
         (emmu-seq-release-all! root-seq)
 
-        ;; ── Execute R=16 Concurrent 4-in-1 Coalesced Waves (True-SMP 4 workers) ──
+        ;; ── Execute R=16 Concurrent 4-in-1 Coalesced Waves (Actor-Fanout 4 workers) ──
         (let ((t0 (now-ms))
               (drafts (make-s32vector (* R W) 0))
               (otoks  (make-s32vector (* R stride) 0))
@@ -225,7 +226,7 @@
                                 (if sp #t #f) sp
                                 (s32vector-ref par-step r))))
                     (blp (+ r 1))))
-                (let ((ran (smp-exec-spec-wave-core!
+                (let ((ran (actor-exec-spec-wave-core!
                              eng m bctx tok 128 128
                              (lambda (tkt bc) (c-kont-engine-batch-await eng tkt bc))
                              descs eos 1 #t stride
@@ -280,7 +281,7 @@
                                                     (vector-ref ref-hist r)
                                                     (if sp #t #f) sp
                                                     (s32vector-ref ref-step r))))
-                             (ran (smp-exec-spec-wave-core!
+                             (ran (actor-exec-spec-wave-core!
                                     eng m bctx tok 128 128 #f
                                     desc1 eos 1 #t stride
                                     ot1 oc1 ow1 oh1 ol1 tc1 ti1 tl1 1)))
@@ -345,8 +346,8 @@
          (dfa (%build-reasoning-tool-dfa)))
     (when (file-exists? tok-path) (delete-file tok-path))
     (unless tok (error "Failed to load synthetic reasoning/tool BPE tokenizer"))
-    ;; Parallel pre-compile all 6 DFA states across 4 SMP workers (zero race leaks!)
-    (let ((compiled (smp-parallel-precompile-dfa-all-states! dfa tok (c-kont-tok-vocab-size tok) 4)))
+    ;; Parallel pre-compile all 6 DFA states across 4 fan-out workers (zero race leaks!)
+    (let ((compiled (fanout-precompile-dfa-all-states! dfa tok (c-kont-tok-vocab-size tok) 4)))
       (displayln "CHARTER BENCH 1 (ADR-0052): 16-WAY HYBRID-SSM 4-IN-1 STRESS MATRIX (vLLM #53912/#54360/#49210):")
       (displayln "  [dfa-precompile] states=" (byte-dfa-num-states dfa)
                  " precompiled=" (s32vector-length compiled)
@@ -355,5 +356,5 @@
       (%run-4in1-backend "metal" tok dfa)
       (emmu-dfa-destroy! dfa)
       (c-kont-tok-destroy tok)
-      (shutdown-default-smp-pool!)
+      (shutdown-default-actor-pool!)
       (displayln "BENCH1_HYBRID_SSM_4IN1_ALL_OK"))))

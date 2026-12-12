@@ -7,7 +7,7 @@
 ;;; (`1.75` bpw) + Blockwise Signed FWHT Hadamard (`models/looped-depth/oracles.ss`).
 ;;;
 ;;; Typed AOT Single Source of Truth compiling cleanly
-;;; into BOTH the Yuanxu `Models.looped-depth` mount AND AOT True-SMP binaries!
+;;; into BOTH the Yuanxu `Models.looped-depth` mount AND AOT Actor-Fanout binaries!
 
 (export looped-27b-memory-budget-mb
         qwen35-hybrid-cow-budget-mb

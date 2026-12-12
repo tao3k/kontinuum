@@ -90,7 +90,7 @@
    (len    :- :fixnum))
   final: #t)
 
-;; Contiguous half-open work slice `[lo, hi)` for True-SMP parallel partitioning.
+;; Contiguous half-open work slice `[lo, hi)` for Actor-Fanout parallel partitioning.
 (defstruct range-slice
   ((lo :- :fixnum)
    (hi :- :fixnum))

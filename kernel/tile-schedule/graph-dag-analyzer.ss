@@ -8,7 +8,7 @@
 ;;; Formal Feature Name:        `csr-dag-analyzer`
 ;;; Formal Implementation Name: `csr-tarjan-scc-critical-path-and-dirty-cone`
 ;;;
-;;; Built directly on Gerbil True-SMP stdlib `:std/algorithm/graph` (`CompactGraph`)
+;;; Built directly on Gerbil Actor-Fanout stdlib `:std/algorithm/graph` (`CompactGraph`)
 ;;; and `:std/algorithm/scc` (Tarjan SCC, topological ordering, critical-path weights),
 ;;; composed with `UnifiedTileEngine.`.
 

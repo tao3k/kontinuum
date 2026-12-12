@@ -29,7 +29,7 @@ Audit of the live execution paths uncovered six concrete concurrency and memory-
 
 | Yuanxu Plane | Responsibility | Hard Invariant / Envelope | Implementation Substrate |
 |---|---|---|---|
-| =Std.algorithms= | Exception-safe acquire-release seqlock and spinlock protection, consistent snapshot probes, and exact-once atomic close in `lowmem-energy-store` | `seqlockVersion % 2 == 0` across normal exit and unwind; `closed => no-op`; `0` torn reads under True-SMP | [[file:../../std/algorithms/lowmem-energy-store.ss][lowmem-energy-store.ss]] |
+| =Std.algorithms= | Exception-safe acquire-release seqlock and spinlock protection, consistent snapshot probes, and exact-once atomic close in `lowmem-energy-store` | `seqlockVersion % 2 == 0` across normal exit and unwind; `closed => no-op`; `0` torn reads under Actor-Fanout | [[file:../../std/algorithms/lowmem-energy-store.ss][lowmem-energy-store.ss]] |
 | =Server.emmu-kv-tiering-plane= | Immutable atomic policy snapshot publication, lock-free CAS monotonic-max credit tracking, zero unlocked global boxes, and antitone pressure-to-thermal TDP coupling | `50 <= softPct < hardPct < critPct <= 100`; `0` torn policy reads; `0` lost monotonic-max credits; `pressure >= 2 => thermalCapMw <= 18000 < 32000` | [[file:../../server/emmu-kv-tiering-plane/memory-governor-policy.ss][memory-governor-policy.ss]], [[file:../../server/emmu-kv-tiering-plane/memory-governor.ss][memory-governor.ss]] |
 | =Server.continuation-plane= | Generation-fenced ping-pong slice gate, disjoint lookahead prefetch & pinned-core eviction protection, synchronized backend registry, and exact-once replaced scheduler close | `readSlot != writeSlot`, `writeGen > readGen`, `prefetchOverlaps == 0`, `coreClobbers == 0`, `replacedSchedulersClosed == schedulerSwaps` | [[file:../../server/continuation-plane/layer-stream-coherency.ss][layer-stream-coherency.ss]], [[file:../../server/continuation-plane/layer-slice-continuation.ss][layer-slice-continuation.ss]] |
 | =Server.epistemic-plane= | Complete twelve-engine shutdown freeze coupling `epistemic-backbone-close!` directly to `lowmem-close!` | All twelve verified still-slab engines freeze atomically on backbone close | [[file:../../server/epistemic-plane/epistemic-execution-backbone.ss][epistemic-execution-backbone.ss]] |
@@ -46,7 +46,7 @@ Audit of the live execution paths uncovered six concrete concurrency and memory-
 =Server.emmu-kv-tiering-plane= MUST publish unified memory envelope updates (`budgetMb`, `softPct`, `hardPct`, `critPct`, `probeIntervalMs`, `preemptOnHard`, `rollingColdLayers`) through a single immutable `memory-envelope-snapshot` via `:std/sync/atomic` `atomic-box`, enforcing `50 <= softPct < hardPct < critPct <= 100` with zero torn hybrid reads.
 
 **** Scenario: Concurrent Policy Hot-Swap Preserves Monotonic Watermark Ordering
-- WHEN four True-SMP threads concurrently publish distinct memory envelopes while readers sample `memory-governor-policy-snapshot`
+- WHEN four Actor-Fanout threads concurrently publish distinct memory envelopes while readers sample `memory-governor-policy-snapshot`
 - THEN every observed snapshot satisfies `50 <= softPct < hardPct < critPct <= 100` (`tornPolicyReads == 0`).
 
 *** Requirement: Lock-Free CAS Monotonic-Max Cold Credit Conservation
@@ -59,7 +59,7 @@ Audit of the live execution paths uncovered six concrete concurrency and memory-
 Reclaimable cold-layer credits (`reclaimColdMb`), resident mmap peaks (`mmapPeakMb`), probe timestamps, and cumulative advised-weight counters MUST use lock-free `:std/sync/atomic` CAS and fetch-add primitives rather than unlocked boxes or non-atomic read-modify-write sequences.
 
 **** Scenario: Concurrent Reclaimable Credit Updates Preserve Global Maximum
-- WHEN parallel workers report overlapping reclaimed cold byte spans under True-SMP
+- WHEN parallel workers report overlapping reclaimed cold byte spans under Actor-Fanout
 - THEN the recorded credit converges strictly to the exact maximum without lost updates.
 
 *** Requirement: Disjoint Lookahead Prefetch & Pinned-Core Eviction Protection

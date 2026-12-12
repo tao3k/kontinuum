@@ -21,7 +21,7 @@
 ;;; normalized `KV_MODE` `{0=F32,1=F16,2=Q8_0}`, and cooperative single-pass
 ;;; online-softmax `kont_msl_gqa_tree_attend_0ulp`.
 ;;;
-;;; Compiled AOT True-SMP & standalone `gxi` shader CST module (composable with POO prototypes).
+;;; Compiled AOT Actor-Fanout & standalone `gxi` shader CST module (composable with POO prototypes).
 
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c-ast

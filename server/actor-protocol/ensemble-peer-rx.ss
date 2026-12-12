@@ -191,7 +191,7 @@
          (tname        (list (if data-lane? 'kont-kv-rx 'kont-wire-rx) peer-did)))
     (spawn-actor
       (lambda ()
-        ;; Eagerly initialize `ActorState` for native Gerbil-SMP actor identity.
+        ;; Eagerly initialize `ActorState` for native Gerbil-Actor actor identity.
         (actor-local-state)
         (let ((hdr         (make-u8vector 4))
               (raw-hdr12   (make-u8vector 12))

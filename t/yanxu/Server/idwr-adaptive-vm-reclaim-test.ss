@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 28 Live Apple M2 Pro Verification (`REQ-IDWR-25`, Gambit True-SMP `gxi -:p4`):
+;;; Phase 28 Live Apple M2 Pro Verification (`REQ-IDWR-25`, Gambit Actor-Fanout `gxi -:p4`):
 ;;;   1. Direct `mmap(MAP_ANON)` + `munmap` Instant Kernel VM-Ledger Physical RAM
 ;;;      Reclamation (bypasses Darwin `libmalloc` magazine retention -> returns
 ;;;      `>= 400–700 MiB` instantaneously to macOS on hot-swap unload!).

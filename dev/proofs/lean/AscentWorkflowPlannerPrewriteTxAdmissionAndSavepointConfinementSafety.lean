@@ -3,7 +3,7 @@
 --
 -- Formal Lean 4 safety proofs for ADR-0176 (REQ-JPROTO-86..90):
 -- Ascent Stratified Workflow-DAG Planner, Pre-Write Tx Patch-DAG Admission,
--- Savepoint Workspace Confinement & Bounded TCP Frame/SMP Oracle Hardening.
+-- Savepoint Workspace Confinement & Bounded TCP Frame/fan-out Oracle Hardening.
 
 namespace Kontinuum.AscentWorkflowPlannerPrewriteTxAdmissionAndSavepointConfinementSafety
 
@@ -84,8 +84,8 @@ def tcpFrameLengthValid (blen : Nat) (cap : Nat) : Bool :=
 def tcpFrameAllocBytes (blen : Nat) (cap : Nat) : Nat :=
   if tcpFrameLengthValid blen cap then blen + 4 else 0
 
-/-- Monotonic SMP verifier temporary-path sequence allocator. -/
-def nextSmpTmpSeq (seq : Nat) : Nat := seq + 1
+/-- Monotonic fan-out verifier temporary-path sequence allocator. -/
+def nextFanoutTmpSeq (seq : Nat) : Nat := seq + 1
 
 /-- Phase repository hygiene contract. -/
 structure PhaseHygieneContract where
@@ -259,14 +259,14 @@ theorem tcpFrameAllocBounded (blen cap : Nat) :
     omega
   · simp [hv]
 
-theorem smpTmpSequenceStrictlyIncreasing (seq : Nat) :
-    seq < nextSmpTmpSeq seq := by
-  unfold nextSmpTmpSeq
+theorem fanoutTmpSequenceStrictlyIncreasing (seq : Nat) :
+    seq < nextFanoutTmpSeq seq := by
+  unfold nextFanoutTmpSeq
   omega
 
-theorem smpTmpSequenceInjective (a b : Nat) (h : nextSmpTmpSeq a = nextSmpTmpSeq b) :
+theorem fanoutTmpSequenceInjective (a b : Nat) (h : nextFanoutTmpSeq a = nextFanoutTmpSeq b) :
     a = b := by
-  unfold nextSmpTmpSeq at h
+  unfold nextFanoutTmpSeq at h
   omega
 
 theorem productionPhaseHygieneSatisfied :

@@ -9,7 +9,7 @@
 ;;;   2. Non-prefix reordering (`Sys+A+B`, `Sys+B+A`, `B+Sys+A`) breaking RadixAttention
 ;;;      prefix lock with ZERO token re-prefill, verified vs direct NEON concatenated prefill.
 ;;;   3. Associative monoid laws (left/right id `0-ULP`, associativity, 5-module `O(log N)`
-;;;      balanced tree SMP `1W == 4W` `0-ULP`, `alpha = 0.0` division-free hard reset).
+;;;      balanced tree fan-out `1W == 4W` `0-ULP`, `alpha = 0.0` division-free hard reset).
 ;;;   4. Compact row-symmetric `Q8_0` cartridge codec (~3.6x DRAM cut, tamper `422`, `u32` `403`).
 ;;;   5. Security fail-closed (`422` 1-bit float flip, `403` `u32` collision & policy drift,
 ;;;      `commit?: #f` `0-ULP`) & double-sealed cross-PID disk persistence (`0-ULP` round-trip).
@@ -115,7 +115,7 @@
         (hlp (fx+ h 1))))
     (list tot ko vo ao bo)))
 
-;; Ground-truth chunked direct NEON `execute-gdn-wy-fused-smp!` prefill onto `s-rw`.
+;; Ground-truth chunked direct NEON `execute-gdn-wy-fused-fanout!` prefill onto `s-rw`.
 (def (%direct-neon-prefill! (s-rw : :f32vector) doc (nh : :fixnum) (dk : :fixnum) (dv : :fixnum)
                             (pool : worker-slab-pool))
   (let ((tot (list-ref doc 0)) (ka (list-ref doc 1)) (va (list-ref doc 2))
@@ -149,7 +149,7 @@
                   (f32vector-set! bc (fx+ (fx* h cl) i) (f32vector-ref ba (fx+ (fx+ (fx* h tot) t0) i)))
                   (slp (fx+ i 1))))
               (hlp (fx+ h 1))))
-          (execute-gdn-wy-fused-smp! pl s-rw qc kc vc ac bc dc oc pool cl)
+          (execute-gdn-wy-fused-fanout! pl s-rw qc kc vc ac bc dc oc pool cl)
           (clp (fx+ t0 cl)))))))
 
 (def (%make-tmp-dir (tag : :string))
@@ -189,7 +189,7 @@
              (s-ref (%f32-copy s0))
              (s-crt (%f32-copy s0)))
         (let-values (((ok c cart st)
-                      (compile-gdn-algebraic-cartridge-smp!
+                      (compile-gdn-algebraic-cartridge-fanout!
                         "doc-45" nh 45 dk dv
                         (list-ref doc45 1) (list-ref doc45 2)
                         (list-ref doc45 3) (list-ref doc45 4)
@@ -217,8 +217,8 @@
                  (d2  (make-f32vector (fx* nh (fx* Tq dv)) 0.0))
                  (o1  (make-f32vector (fx* nh (fx* Tq dv)) 0.0))
                  (o2  (make-f32vector (fx* nh (fx* Tq dv)) 0.0)))
-            (execute-gdn-wy-eval-smp! qpl s-ref qt kt vt at bt d1 o1 pool)
-            (execute-gdn-wy-eval-smp! qpl s-crt qt kt vt at bt d2 o2 pool)
+            (execute-gdn-wy-eval-fanout! qpl s-ref qt kt vt at bt d1 o1 pool)
+            (execute-gdn-wy-eval-fanout! qpl s-crt qt kt vt at bt d2 o2 pool)
             (check (fl< (%f32-max-diff o1 o2) 1.0e-5) => #t)))
         ;; Rectangular state (dk=32, dv=16 -> 2 column slabs for I_32!)
         (let* ((rdk 32) (rdv 16)
@@ -227,7 +227,7 @@
                (rs-r (%f32-copy rs0))
                (rs-c (%f32-copy rs0)))
           (let-values (((ok c rcart rst)
-                        (compile-gdn-algebraic-cartridge-smp!
+                        (compile-gdn-algebraic-cartridge-fanout!
                           "rect-32x16" 2 12 rdk rdv
                           (list-ref rdoc 1) (list-ref rdoc 2)
                           (list-ref rdoc 3) (list-ref rdoc 4)
@@ -247,7 +247,7 @@
              (d-b   (%make-doc-trace nh 24 dk dv 500))
              (compile-one (lambda (id doc)
                             (let-values (((ok c ct _st)
-                                          (compile-gdn-algebraic-cartridge-smp!
+                                          (compile-gdn-algebraic-cartridge-fanout!
                                             id nh (list-ref doc 0) dk dv
                                             (list-ref doc 1) (list-ref doc 2)
                                             (list-ref doc 3) (list-ref doc 4)
@@ -265,7 +265,7 @@
                        (sc  (%f32-copy s0)))
                    (%direct-neon-prefill! sr cat nh dk dv pool)
                    (let-values (((ok c cm _d)
-                                 (compose-gdn-cartridges-tree-smp! carts new-id: label slab-pool: pool)))
+                                 (compose-gdn-cartridges-tree-fanout! carts new-id: label slab-pool: pool)))
                      (check (list ok c) => '(#t 200))
                      (check (gdn-cartridge-token-count cm) => 60)
                      (let-values (((mok mc _mr)
@@ -280,14 +280,14 @@
           (check (fl> (%f32-max-diff s-sab s-sba) 1.0e-3) => #t)
           (check (fl> (%f32-max-diff s-sab s-bsa) 1.0e-3) => #t))))
 
-    (test-case "3. Monoid laws: identity 0-ULP, associativity, 5-way SMP tree 1W==4W, alpha=0 hard reset"
+    (test-case "3. Monoid laws: identity 0-ULP, associativity, 5-way fan-out tree 1W==4W, alpha=0 hard reset"
       (let* ((pool (create-worker-slab-pool 4))
              (nh 4) (dk 16) (dv 16) (dom 7) (ps "ps-monoid")
              (id-c (make-gdn-identity-cartridge "id" nh dk dv dom ps))
              (mk   (lambda (name seed len)
                      (let ((d (%make-doc-trace nh len dk dv seed)))
                        (let-values (((_ok _c ct _st)
-                                     (compile-gdn-algebraic-cartridge-smp!
+                                     (compile-gdn-algebraic-cartridge-fanout!
                                        name nh len dk dv
                                        (list-ref d 1) (list-ref d 2)
                                        (list-ref d 3) (list-ref d 4)
@@ -313,8 +313,8 @@
             (check (gdn-cartridge-lineage-ids rhs) => '("m1" "m2" "m3"))))
         ;; 5-module balanced tree: depth = ceil(log2 5) = 3, 1W == 4W bit-exact 0-ULP, matches linear fold
         (let ((ms (list m1 m2 m3 m4 m5)))
-          (let-values (((ok1 c1 t1 d1) (compose-gdn-cartridges-tree-smp! ms new-id: "t5"))
-                       ((ok4 c4 t4 d4) (compose-gdn-cartridges-tree-smp! ms new-id: "t5" slab-pool: pool))
+          (let-values (((ok1 c1 t1 d1) (compose-gdn-cartridges-tree-fanout! ms new-id: "t5"))
+                       ((ok4 c4 t4 d4) (compose-gdn-cartridges-tree-fanout! ms new-id: "t5" slab-pool: pool))
                        ((okl cl lf)    (compose-gdn-cartridges-list ms new-id: "t5")))
             (check (list ok1 c1 ok4 c4 okl cl) => '(#t 200 #t 200 #t 200))
             (check d1 => 3)
@@ -332,7 +332,7 @@
               (f32vector-set! aa (fx+ (fx* h 6) 3) 0.0)
               (hlp (fx+ h 1))))
           (let-values (((okr cr mr _st)
-                        (compile-gdn-algebraic-cartridge-smp!
+                        (compile-gdn-algebraic-cartridge-fanout!
                           "reset" nh 6 dk dv (list-ref dr 1) (list-ref dr 2) aa (list-ref dr 4)
                           pool dom ps)))
             (check (list okr cr) => '(#t 200))
@@ -354,7 +354,7 @@
         (check (< q8b f32b) => #t)
         (check (> (fl/ (exact->inexact f32b) (exact->inexact q8b)) 3.5) => #t)
         (let-values (((_ok _c cart _st)
-                      (compile-gdn-algebraic-cartridge-smp!
+                      (compile-gdn-algebraic-cartridge-fanout!
                         "q8-mod" nh 16 dk dv (list-ref doc 1) (list-ref doc 2)
                         (list-ref doc 3) (list-ref doc 4) pool hi88 "ps-q8")))
           (let-values (((qok qc q8c) (quantize-gdn-cartridge-q8 cart)))
@@ -388,7 +388,7 @@
           (begin
             (create-directory tmp)
             (let-values (((_ok _c cart _st)
-                          (compile-gdn-algebraic-cartridge-smp!
+                          (compile-gdn-algebraic-cartridge-fanout!
                             "sec-mod" nh 10 dk dv (list-ref doc 1) (list-ref doc 2)
                             (list-ref doc 3) (list-ref doc 4) pool hi42 "ps-v1")))
               ;; u32 collision on mount -> 403, 0-ULP!
@@ -440,7 +440,7 @@
              (d-b   (%make-doc-trace nh 14 dk dv 51))
              (reg!  (lambda (id doc tdom)
                       (let-values (((_ok _c ct _st)
-                                    (compile-gdn-algebraic-cartridge-smp!
+                                    (compile-gdn-algebraic-cartridge-fanout!
                                       id nh (list-ref doc 0) dk dv
                                       (list-ref doc 1) (list-ref doc 2)
                                       (list-ref doc 3) (list-ref doc 4)

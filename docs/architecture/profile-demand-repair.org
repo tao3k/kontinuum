@@ -216,7 +216,7 @@ service theorem for unbounded edits or a permanently starved carrier.
 [[file:../../dev/proofs/quint/transactional-plan-rollback/profile_demand_repair.qnt::run parkRaceTest][Every order of park and terminal publication]] ·
 [[file:../../dev/proofs/quint/async-metal-pipeline/cow_join_park.qnt::pure def claim][Executable waiter transitions]] ·
 [[file:../../dev/proofs/quint/async-metal-pipeline/cow_wake_help.qnt::run independentTakeoverTest][Existing helper protocol]] ·
-[[file:../../../../dev/refactoring/modern-c/models/lean4/FiberUnifiedWaiterKernelRefinement.lean::theorem early_claim_blocks_timeout_and_resumes_park][Gambit/SMP early and parked claims]] ·
+[[file:../../../../dev/refactoring/modern-c/models/lean4/FiberUnifiedWaiterKernelRefinement.lean::theorem early_claim_blocks_timeout_and_resumes_park][Gambit/fan-out early and parked claims]] ·
 [[file:../../server/prefill-coalescer.ss::(def (resolve-single-flight-waiters!][Existing prefill leader and waiter owner]]
 
 Terminal records persist in this fixture. Eviction, retry after failure, or

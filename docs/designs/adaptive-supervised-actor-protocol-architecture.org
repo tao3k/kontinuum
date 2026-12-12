@@ -8,7 +8,7 @@
 
 * 1. Problem Statement & First-Principles Scheme Motivation
 
-Gerbil-SMP already gives Kontinuum a native lightweight True-SMP Actor and
+Gerbil-Actor already gives Kontinuum a native lightweight Actor-Fanout Actor and
 SRFI-226 delimited-control substrate (`:std/actor` `LocalActor` +
 `DirectReplyPeer` + `with-actor-nursery` + `with-actor-context`, `:std/control`
 tail-resumptive zero-capture effect handlers + one-shot stack rewind + O(1)

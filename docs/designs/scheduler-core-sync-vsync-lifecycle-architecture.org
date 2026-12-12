@@ -4,7 +4,7 @@
 
 * Namespace & Feature
 - Namespace: ~:tao3k/kontinuum/server/scheduler-plane/{scheduler-ingress-admit,scheduler-wave-exec,scheduler-core}~
-- Feature: Modular continuous-batching scheduler loop converging queue synchronization directly onto Gerbil native ~:std/sync/mutex-guard~ and ~:std/sync/completion~ (zero custom SMP wrapper layer), guaranteeing unwind-safe release-waiter completion and 4D credit rollback on admission exceptions, enforcing prompt/position/token bounds before GPU staging, and unifying Post-Bandwidth ~[800, 1500] us~ 120Hz VSync micro-quantum admission across both general and plain-decode lanes.
+- Feature: Modular continuous-batching scheduler loop converging queue synchronization directly onto Gerbil native ~:std/sync/mutex-guard~ and ~:std/sync/completion~ (zero custom fan-out wrapper layer), guaranteeing unwind-safe release-waiter completion and 4D credit rollback on admission exceptions, enforcing prompt/position/token bounds before GPU staging, and unifying Post-Bandwidth ~[800, 1500] us~ 120Hz VSync micro-quantum admission across both general and plain-decode lanes.
 
 * Exposed Defects in Legacy Monolith (~scheduler-core.ss~, 786L)
 1. *Unprotected Queue Mutex & Leaked Sleeping Flag*: Five raw ~(mutex-lock! s.q-mutex)~ sites lacked exception unwinding, leaving ~s.q-mutex~ locked/abandoned and ~server-ingress-set-sleeping!~ stuck true on fault, while performing raw unlock/relock gymnastics around exclusive and Continuation-VM drains.
@@ -15,7 +15,7 @@
 
 * Modular Pure-Scheme Target Architecture (< 450L per module)
 - *~server/scheduler-plane/scheduler-ingress-admit.ss~*: Native ~:std/sync/mutex-guard~ (~with-owned-mutex-wait~, ~%cv-wait-relock!~) ingress and idle/micro-coalesce wait with unwind-safe ~sleeping?~ reset, unwind-guaranteed ~:std/sync/completion~ waiter posting, outside-lock exclusive and Continuation-VM quantum draining, ~O(N)~ pending admission with rollback-safe 4D credit conservation, and teardown drain.
-- *~server/scheduler-plane/scheduler-wave-exec.ss~*: Pure ~scheduler-decode-step-bounds-valid?~ and ~scheduler-estimate-wave-slice-us~ (~smooth-roofline~ ~[800, 1500] us~ clamp + ~last-wave-us~ jitter feedback), SMP Byte-DFA parallel bitset pre-staging, bounds-checked decode staging with unified VSync admission, SMP parallel batch sampling, and deterministic wave retirement.
+- *~server/scheduler-plane/scheduler-wave-exec.ss~*: Pure ~scheduler-decode-step-bounds-valid?~ and ~scheduler-estimate-wave-slice-us~ (~smooth-roofline~ ~[800, 1500] us~ clamp + ~last-wave-us~ jitter feedback), fan-out Byte-DFA parallel bitset pre-staging, bounds-checked decode staging with unified VSync admission, fan-out parallel batch sampling, and deterministic wave retirement.
 - *~server/scheduler-plane/scheduler-core.ss~*: Clean continuous-batching orchestrator facade preserving 100% backwards-compatible exports and hot-path controller imports, plus tracked CLOS-MOP ~SchedulerCoreEngine.~, ~SchedulerCoreTelemetryCollector.~, ~SchedulerAdmissionStage.~, ~SchedulerWaveGuardStage.~, and ~SchedulerDispatchPipeline.~.
 - *~server/scheduler-plane/scheduler-admission.ss~*: Wires ~scheduler-estimate-wave-slice-us~ + ~vsync-pre-wave-admit!~ into ~scheduler-exec-plain-decode-wave!~.
 
@@ -23,4 +23,4 @@
 - *Gate 1 (Lean 4)*: [[file:../../dev/proofs/lean/SchedulerCoreSyncAndVsyncLifecycleSafety.lean][SchedulerCoreSyncAndVsyncLifecycleSafety.lean]]
 - *Gate 2 (Quint)*: [[file:../../dev/proofs/quint/scheduler_core_sync_vsync_lifecycle_spec.qnt][scheduler_core_sync_vsync_lifecycle_spec.qnt]]
 - *Gate 3 (SysML v2)*: [[file:../../dev/sysml/compiler/structural-context/scheduler-core-sync-vsync-lifecycle.sysml][scheduler-core-sync-vsync-lifecycle.sysml]]
-- *Gate 4 (PBT + SMP)*: [[file:../../t/yanxu/Server/scheduler-core-sync-vsync-lifecycle-pbt-test.ss][scheduler-core-sync-vsync-lifecycle-pbt-test.ss]]
+- *Gate 4 (PBT + fan-out)*: [[file:../../t/yanxu/Server/scheduler-core-sync-vsync-lifecycle-pbt-test.ss][scheduler-core-sync-vsync-lifecycle-pbt-test.ss]]

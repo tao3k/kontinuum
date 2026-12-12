@@ -8,7 +8,7 @@ package KontinuumLeverageGatedArchitecture {
     requirement <'REQ-LEVERAGE-GATED-ARCHITECTURE'> leverageGatedArchitectureContract : 'KontinuumInvariant' {
         doc /* Leverage-Gated Inference Engine Architecture:
            (1) Kontinuum replaces vLLM/SGLang directly — NEVER wrapping vLLM/SGLang or introducing Python / heavy libtorch glue on the inference hot path;
-           (2) Core architectural moat (100% owned): Gerbil Actor distributed & concurrent protocol (`:std/actor`, `:std/ensemble`, typed proto, supervision, nursery) over Gambit SMP performance foundation (SRFI-226 delimited continuations/marks, SRFI-230 lock-free atomics, full Fiber protocol, multi-core SMP saturation);
+           (2) Core architectural moat (100% owned): Gerbil Actor distributed & concurrent protocol (`:std/actor`, `:std/ensemble`, typed proto, supervision, nursery) over Gambit multicore performance foundation (SRFI-226 delimited continuations/marks, SRFI-230 lock-free atomics, full Fiber protocol, multi-core fan-out saturation);
            (3) Owned GPU/memory semantic levers: single-writer C11 COW KV slab arena, GPU-fenced proactive zombie-KV reclamation (Lever B), Byte-DFA / sparse LM-head, model-conditional DAG-Attention (Lever A), and non-blocking hardware completion fences;
            (4) Commodity dense/quantized linear ops (`κ -> 1.0`) MUST be decoupled behind a thin zero-Python bare-device-pointer C ABI (`csrc/backends/linear/`) supporting `FastCommodity` (mode 0, default: vendor/open C/C++ primitives such as cuBLASLt/CUTLASS/FlashInfer, Apple MPS/Accelerate, or pluggable ggml/mlx-c) and explicit `Audit0ULP` (mode 1, fail-closed cross-batch bit-exact audit kernels). Hand-writing commodity GEMMs outside explicit verified `Audit0ULP` mode is formally forbidden.
            NOTE (ADR-0071): Non-commodity raw `1.75 bpw PTQ1_0` ternary blocks are NOT commodity FP16 GEMMs (standalone M2 Pro benchmark: Apple MPS FP16 = 4.362 ms vs raw PTQ1_0 `16x32_clut` = 1.570 ms, 2.78x faster at 1/9 weight footprint). Custom `PTQ1_0` kernels MUST still obey single-source build-time codegen (`REQ-SINGLE-SOURCE-KERNEL-CODEGEN`) with zero hand-written shadow shaders. */
@@ -18,7 +18,7 @@ package KontinuumLeverageGatedArchitecture {
         attribute replacesVllmZeroPython : Boolean;
         attribute zeroHeavyLibtorchGlue : Boolean;
         attribute ownsGerbilActorProtocol : Boolean;
-        attribute ownsGambitSmpRuntime : Boolean;
+        attribute ownsGambitFanoutRuntime : Boolean;
         attribute ownsKvArenaAndAttentionLevers : Boolean;
         attribute bareDevicePointerLinearAbi : Boolean;
         // linearExecMode: 0 = FastCommodity (default kappa -> 1.0), 1 = Audit0ULP (explicit bit-exact audit)
@@ -44,7 +44,7 @@ package KontinuumLeverageGatedArchitecture {
             c.replacesVllmZeroPython and
             c.zeroHeavyLibtorchGlue and
             c.ownsGerbilActorProtocol and
-            c.ownsGambitSmpRuntime and
+            c.ownsGambitFanoutRuntime and
             c.ownsKvArenaAndAttentionLevers and
             c.bareDevicePointerLinearAbi and
             c.failClosedUnknownLinearMode and
@@ -56,7 +56,7 @@ package KontinuumLeverageGatedArchitecture {
         attribute :>> replacesVllmZeroPython = true;
         attribute :>> zeroHeavyLibtorchGlue = true;
         attribute :>> ownsGerbilActorProtocol = true;
-        attribute :>> ownsGambitSmpRuntime = true;
+        attribute :>> ownsGambitFanoutRuntime = true;
         attribute :>> ownsKvArenaAndAttentionLevers = true;
         attribute :>> bareDevicePointerLinearAbi = true;
         attribute :>> linearExecMode = 0;
@@ -70,7 +70,7 @@ package KontinuumLeverageGatedArchitecture {
         attribute :>> replacesVllmZeroPython = true;
         attribute :>> zeroHeavyLibtorchGlue = true;
         attribute :>> ownsGerbilActorProtocol = true;
-        attribute :>> ownsGambitSmpRuntime = true;
+        attribute :>> ownsGambitFanoutRuntime = true;
         attribute :>> ownsKvArenaAndAttentionLevers = true;
         attribute :>> bareDevicePointerLinearAbi = true;
         attribute :>> linearExecMode = 1;
@@ -84,7 +84,7 @@ package KontinuumLeverageGatedArchitecture {
         attribute :>> replacesVllmZeroPython = true;
         attribute :>> zeroHeavyLibtorchGlue = true;
         attribute :>> ownsGerbilActorProtocol = true;
-        attribute :>> ownsGambitSmpRuntime = true;
+        attribute :>> ownsGambitFanoutRuntime = true;
         attribute :>> ownsKvArenaAndAttentionLevers = true;
         attribute :>> bareDevicePointerLinearAbi = true;
         attribute :>> linearExecMode = 0;
@@ -98,7 +98,7 @@ package KontinuumLeverageGatedArchitecture {
         attribute :>> replacesVllmZeroPython = false;
         attribute :>> zeroHeavyLibtorchGlue = true;
         attribute :>> ownsGerbilActorProtocol = true;
-        attribute :>> ownsGambitSmpRuntime = true;
+        attribute :>> ownsGambitFanoutRuntime = true;
         attribute :>> ownsKvArenaAndAttentionLevers = true;
         attribute :>> bareDevicePointerLinearAbi = true;
         attribute :>> linearExecMode = 0;
@@ -112,7 +112,7 @@ package KontinuumLeverageGatedArchitecture {
         attribute :>> replacesVllmZeroPython = true;
         attribute :>> zeroHeavyLibtorchGlue = false;
         attribute :>> ownsGerbilActorProtocol = true;
-        attribute :>> ownsGambitSmpRuntime = true;
+        attribute :>> ownsGambitFanoutRuntime = true;
         attribute :>> ownsKvArenaAndAttentionLevers = true;
         attribute :>> bareDevicePointerLinearAbi = true;
         attribute :>> linearExecMode = 0;
@@ -126,7 +126,7 @@ package KontinuumLeverageGatedArchitecture {
         attribute :>> replacesVllmZeroPython = true;
         attribute :>> zeroHeavyLibtorchGlue = true;
         attribute :>> ownsGerbilActorProtocol = true;
-        attribute :>> ownsGambitSmpRuntime = true;
+        attribute :>> ownsGambitFanoutRuntime = true;
         attribute :>> ownsKvArenaAndAttentionLevers = true;
         attribute :>> bareDevicePointerLinearAbi = true;
         attribute :>> linearExecMode = 1;

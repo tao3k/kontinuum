@@ -5,7 +5,7 @@
 ;;; Offline Flat Pointer-Free Gambit `___PERM` `.o1` Vocab Atlas Cartridge
 ;;; Builder & Zero-Copy Loader (`dev/tools/vocab-perm-cartridge.ss`).
 ;;;
-;;; Four Iron Laws for True-SMP Static Image Memory Binding:
+;;; Four Iron Laws for Actor-Fanout Static Image Memory Binding:
 ;;;   1. Zero Pointer Graph (Zero `dyld` ASLR Relocation Avalanche):
 ;;;      Flattens the entire vocabulary, UTF-8 byte-phase table, open-addressed
 ;;;      BPE index, and first-byte DFA CSR into 6 pointer-free homogeneous numeric

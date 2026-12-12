@@ -106,7 +106,7 @@ Kontinuum =server/=, =bin/=, or =runtime/= *violates this ADR and
 
 ** Authorized Upstream Imports from =agentic-ai-lab=
 
-Kontinuum's True-SMP serving runtime imports *only* the pure algebraic
+Kontinuum's Actor-Fanout serving runtime imports *only* the pure algebraic
 primitives coupled to KV invalidation, physical KV non-aliasing, and native
 kernel/PSO receipt calibration (see
 [[file:adr-0014-upstream-agentic-ai-lab-temporal-convergence.org][ADR-0014]]):

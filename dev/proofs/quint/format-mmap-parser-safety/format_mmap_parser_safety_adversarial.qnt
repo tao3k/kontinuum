@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
 // Adversarial mutant suite for `format_mmap_parser_safety.qnt` (ADR-0048).
-// Verifies all 5 injected parser/SMP defects are caught fail-closed.
+// Verifies all 5 injected parser/fan-out defects are caught fail-closed.
 
 module format_mmap_parser_safety_adversarial {
   import format_mmap_parser_safety.* from "./format_mmap_parser_safety"
@@ -15,7 +15,7 @@ module format_mmap_parser_safety_adversarial {
     ggufDepthOverflow' = ggufDepthOverflow,
     ggufNonPow2Accepted' = ggufNonPow2Accepted,
     shardTraversalAccepted' = shardTraversalAccepted,
-    smpSpanOverlap' = smpSpanOverlap,
+    fanoutSpanOverlap' = fanoutSpanOverlap,
     stepCount' = stepCount + 1,
   }
 
@@ -27,7 +27,7 @@ module format_mmap_parser_safety_adversarial {
     ggufDepthOverflow' = ggufDepthOverflow,
     ggufNonPow2Accepted' = ggufNonPow2Accepted,
     shardTraversalAccepted' = shardTraversalAccepted,
-    smpSpanOverlap' = smpSpanOverlap,
+    fanoutSpanOverlap' = fanoutSpanOverlap,
     stepCount' = stepCount + 1,
   }
 
@@ -39,7 +39,7 @@ module format_mmap_parser_safety_adversarial {
     ggufDepthOverflow' = ggufDepthOverflow,
     ggufNonPow2Accepted' = true,
     shardTraversalAccepted' = shardTraversalAccepted,
-    smpSpanOverlap' = smpSpanOverlap,
+    fanoutSpanOverlap' = fanoutSpanOverlap,
     stepCount' = stepCount + 1,
   }
 
@@ -51,19 +51,19 @@ module format_mmap_parser_safety_adversarial {
     ggufDepthOverflow' = ggufDepthOverflow,
     ggufNonPow2Accepted' = ggufNonPow2Accepted,
     shardTraversalAccepted' = true,
-    smpSpanOverlap' = smpSpanOverlap,
+    fanoutSpanOverlap' = fanoutSpanOverlap,
     stepCount' = stepCount + 1,
   }
 
-  // Mutant 5: Two SMP workers write into the same span hash slot
-  action mutSmpSpanCollision: bool = all {
+  // Mutant 5: Two fan-out workers write into the same span hash slot
+  action mutFanoutSpanCollision: bool = all {
     stHdrWrapAccepted' = stHdrWrapAccepted,
     ggufCursorPos' = ggufCursorPos,
     ggufCursorWrapAccepted' = ggufCursorWrapAccepted,
     ggufDepthOverflow' = ggufDepthOverflow,
     ggufNonPow2Accepted' = ggufNonPow2Accepted,
     shardTraversalAccepted' = shardTraversalAccepted,
-    smpSpanOverlap' = true,
+    fanoutSpanOverlap' = true,
     stepCount' = stepCount + 1,
   }
 
@@ -79,6 +79,6 @@ module format_mmap_parser_safety_adversarial {
   run catchShardPathTraversalTest =
     init.then(mutShardPathTraversal).expect(not(invShardPathSafe))
 
-  run catchSmpSpanCollisionTest =
-    init.then(mutSmpSpanCollision).expect(not(invSmpSpansDisjoint))
+  run catchFanoutSpanCollisionTest =
+    init.then(mutFanoutSpanCollision).expect(not(invFanoutSpansDisjoint))
 }

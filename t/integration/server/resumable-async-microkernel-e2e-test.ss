@@ -261,7 +261,7 @@
                     (check tok => #f) (check tc => 422)
                     (check (hash-get trec "still_suspended") => #t)
                     (check (%f32-seal s0) => s0-seal)))
-                ;; Genuine Phase B cross-thread True-SMP resume -> commits staged S_0 & h_out!
+                ;; Genuine Phase B cross-thread Actor-Fanout resume -> commits staged S_0 & h_out!
                 (let-values (((rok rc rrec)
                               (resume-microkernel-wave!
                                 wt wid cap-u8 h-base rlogits 1 +dom-good+ +pol-good+

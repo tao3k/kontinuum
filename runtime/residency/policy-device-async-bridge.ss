@@ -304,7 +304,7 @@
                                      ("out_mutated"    #f))))
                (else
                 (let* ((dom32 (%c11-nonzero-domain-u32 expected-domain))
-                       (calls (execute-emmu-hybrid-metal-uma-pingpong-smp!
+                       (calls (execute-emmu-hybrid-metal-uma-pingpong-fanout!
                                 plan slab-pool gdn-slice-fn! gqa-slice-fn!
                                 x0-f32 x1-f32 out0-f32 out1-f32
                                 B-mb M-ffn K-dim act-kind dom32 emmu-slices)))
@@ -740,7 +740,7 @@
                                                  ("cpu_emmu_calls" 0) ("gpu_ffn_calls" 0) ("out_mutated" #f))))
                            (else
                             (let* ((dom32 (%c11-nonzero-domain-u32 expected-domain))
-                                   (calls (execute-emmu-hybrid-metal-uma-pingpong-smp!
+                                   (calls (execute-emmu-hybrid-metal-uma-pingpong-fanout!
                                             plan slab-pool gdn-slice-fn! gqa-slice-fn!
                                             x0-f32 x1-f32 out0-f32 out1-f32
                                             B-mb M-ffn K-dim act-kind dom32 emmu-slices)))

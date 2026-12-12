@@ -77,7 +77,7 @@ package KontinuumFrontierGovernanceCrossPillar {
     verification def CrossPillarFormalClosure {
         doc /* Closed across Lean 4 (FrontierGovernanceCrossPillarSafety.lean),
                Quint (frontier_governance_cross_pillar_spec.qnt),
-               Std.Testing PBT/Complexity/Bench, and GAMBOPT=p4 True-SMP stress. */
+               Std.Testing PBT/Complexity/Bench, and GAMBOPT=p4 Actor-Fanout stress. */
         subject plane : FrontierGovernancePlane;
     }
 }

@@ -274,7 +274,7 @@ theorem no_service_no_progress (k : Ticket) (n : Nat) :
   | succ n ih => simpa [List.replicate_succ,runTurn] using ih
 
 /-- A capable helper has issued the worker parker operation. Apply the existing
-    SMP FIFO service law to a real retained seal; 17 contributes no turn. -/
+    fan-out FIFO service law to a real retained seal; 17 contributes no turn. -/
 theorem home_services_after_help (d : CowSealDiscovery.Root) (im : SealedCowOutbox.Image)
     (same : im.key.scope = d.scope) (fresh : d.position im.key.producer = none)
     (k : Ticket) (xs : List Turn) (enough : 3 ≤ visits xs)

@@ -10,7 +10,7 @@
 ;;;     1. `kont_msl_q2t_fused_swiglu_bm8_tglut_4sg_nr1`
 ;;;     2. `kont_msl_q2t_fused_swiglu_0ulp_b8`
 ;;;
-;;; Compiled AOT True-SMP & standalone `gxi` shader CST module (composable with POO prototypes).
+;;; Compiled AOT Actor-Fanout & standalone `gxi` shader CST module (composable with POO prototypes).
 
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c-ast

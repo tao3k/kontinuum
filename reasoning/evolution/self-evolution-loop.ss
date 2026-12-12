@@ -18,7 +18,7 @@
 ;;;        (`0-ULP`, `pressure < 2`, `tok/s >= baseline`) conjoined with ANY number
 ;;;        of registered `RegressionGuardProto.` guards; any breach rolls back
 ;;;        fail-closed to `previous-incumbent` and taboos the failed strategy.
-;;;     4. Async background SMP daemon + durable `:std/encoding/json` N-lane
+;;;     4. Async background fan-out daemon + durable `:std/encoding/json` N-lane
 ;;;        lineage persistence & cross-restart/cross-machine fail-closed warm-start
 ;;;        recovery (`self-evolution-restore-lineage!`, Lean 4 Theorem 28).
 

@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; True-SMP Integration Test Suite for ADR-0156:
+;;; Actor-Fanout Integration Test Suite for ADR-0156:
 ;;;   Durable Checkpoint Full De-C, Minimal-POSIX Syscall Slimming &
 ;;;   Native Certified Delimited-Continuation Distributed EMMU Effect Orchestration.
 
@@ -122,7 +122,7 @@
           (check ok? => #f)
           (check code => 409))))
 
-    (test-case "Deleted zero-syscall C/FFI files absent & 8-thread True-SMP stress passes"
+    (test-case "Deleted zero-syscall C/FFI files absent & 8-thread Actor-Fanout stress passes"
       (check (file-exists? "csrc/include/kont_emmu_durable_streaming_checkpoint.h") => #f)
       (check (file-exists? "csrc/core/substrate_durable_streaming_checkpoint.c") => #f)
       (check (file-exists? "csrc/ffi-durable-streaming-checkpoint.ss") => #f)
@@ -143,20 +143,20 @@
                             (let lp2 ((j 0))
                               (when (< j 30)
                                 (let ((r (run-emmu-certified-tail-routing
-                                           (+ i 1) (string-append "smp-" (number->string i) "-" (number->string j))
+                                           (+ i 1) (string-append "fanout-" (number->string i) "-" (number->string j))
                                            b0 #xabcdef01 #x23456789 8 16 4096 1024 1 8 gdig (+ j 1) 1024 256 256)))
                                   (unless (and (cdr (assq 'bloom-hit? r))
                                                (cdr (assq 'seal-ok? r)))
-                                    (error "smp-tail-routing-failed")))
+                                    (error "fanout-tail-routing-failed")))
                                 (let* ((s (start-emmu-certified-evacuation-migration
                                             (+ i 1) (string-append "mig-" (number->string i) "-" (number->string j))
                                             gdig (+ j 1) 1024 256 256 cont-epoch: (+ j 1))))
                                   (unless (emmu-certified-evacuation-transparent? s)
-                                    (error "smp-frame-opaque"))
+                                    (error "fanout-frame-opaque"))
                                   (let-values (((ok? _c _res)
-                                                (resume-emmu-certified-evacuation-migration! s "peer-smp")))
+                                                (resume-emmu-certified-evacuation-migration! s "peer-fanout")))
                                     (unless ok?
-                                      (error "smp-resume-failed"))))
+                                      (error "fanout-resume-failed"))))
                                 (lp2 (+ j 1))))
                             'ok))
                         acc))))))

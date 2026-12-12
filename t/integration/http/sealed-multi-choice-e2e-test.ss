@@ -8,7 +8,7 @@
 ;;;      - Byte-DFA mask dominance over `+100.0` `logit_bias` (Lean Theorem 89)
 ;;;      - Exact `speculative_w=4 == speculative_w=0` 0-ULP parity
 ;;;   2. Native Zero-Copy COW Multi-Choice Fan-Out (`n=4` and `n=8`) on BOTH
-;;;      Apple Metal and Portable POSIX C11 SMP CPU across `/v1/chat/completions`
+;;;      Apple Metal and Portable POSIX C11 fan-out CPU across `/v1/chat/completions`
 ;;;      and `/v1/completions`:
 ;;;      - Exact `choices[k].index == k` ordering, single-counted `prompt_tokens`,
 ;;;        aggregated `completion_tokens == sum_k ctoks`, and `cow_prompt_slabs_saved > 0`

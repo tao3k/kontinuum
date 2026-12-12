@@ -14,7 +14,7 @@
 ;;;     absolute paths, NUL/backslash/colon, and live symlink escapes; zero `%sp-join`.
 ;;;   - REQ-JPROTO-89: Bounded TCP `fast-rpc` frame admission (`<= 1 MiB` pre-alloc)
 ;;;     proven live against a forged 512 MiB TCP frame header on `spawn-idwr-tcp-bridge!`,
-;;;     plus collision-free True-SMP parallel `clang` verifier tmp paths.
+;;;     plus collision-free Actor-Fanout parallel `clang` verifier tmp paths.
 ;;;   - REQ-JPROTO-90: Upstream `plas-policy-evolution.ss` zero-alloc closure &
 ;;;     repo-wide hygiene preservation (`BARE_SC=0`, `build.ss <= 60L`, `< 800L`).
 
@@ -78,7 +78,7 @@
   (with-catch (lambda (_e) #t) (lambda () (thunk) #f)))
 
 (def ascent-workflow-planner-prewrite-tx-admission-and-savepoint-confinement-test
-  (test-suite "ADR-0176 Ascent workflow planner, pre-write tx admission, savepoint confinement & TCP/SMP hardening"
+  (test-suite "ADR-0176 Ascent workflow planner, pre-write tx admission, savepoint confinement & TCP/fan-out hardening"
 
     (test-case "REQ-JPROTO-86: Pure-Scheme Ascent workflow-DAG schedule verifier & stratified ready/blocked frontier"
       ;; 1. Acyclic diamond DAG: t1, t2 depend on t0; t3 depends on t1 & t2
@@ -259,7 +259,7 @@
           (check (rc-string-contains? (%read-text "server/actor-protocol/idwr-nested-triplane.ss") "%sp-join") => #f)
           (finally (%rm-rf! base)))))
 
-    (test-case "REQ-JPROTO-89: Bounded TCP fast-rpc frame admission (live 512 MiB header rejection) & SMP tmp isolation"
+    (test-case "REQ-JPROTO-89: Bounded TCP fast-rpc frame admission (live 512 MiB header rejection) & fan-out tmp isolation"
       ;; 1. Frame length boundary checks
       (check +idwr-tcp-max-frame-bytes+ => 1048576)
       (check (idwr-tcp-frame-length-valid? 0) => #f)
@@ -308,7 +308,7 @@
             (check (cdr (assq 'seqno rep)) => 77))
           (finally (stop-idwr-tcp-bridge! br))))
 
-      ;; 3. Parallel True-SMP `make-clang-syntax-verifier-engine` with identical `ci = 0` across 4 threads (zero tmp collision!)
+      ;; 3. Parallel Actor-Fanout `make-clang-syntax-verifier-engine` with identical `ci = 0` across 4 threads (zero tmp collision!)
       (let* ((v (make-clang-syntax-verifier-engine
                   'p103-clang
                   (lambda (_ci prov)

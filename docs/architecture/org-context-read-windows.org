@@ -214,7 +214,7 @@ predictor. This target concerns physical calls to one producer.
 [[file:../../dev/proofs/quint/transactional-plan-rollback/org_context_read_windows.qnt::run coupledCalendarTest][Capacity conflicts]] ·
 [[file:../../dev/proofs/quint/transactional-plan-rollback/org_context_read_windows.qnt::run holdingPriceTest][Unequal holding costs]] ·
 [[file:../../dev/proofs/quint/transactional-plan-rollback/org_context_read_windows.qnt::run rebindTest][Reused generation]] ·
-[[file:../../../../dev/refactoring/modern-c/models/quint/fiber_timer_compact_oneshot_timeout_smp.qnt::run test_oneshot_early_timer_caught_by_dekker][Gambit timer model in the enclosing SMP checkout]]
+[[file:../../../../dev/refactoring/modern-c/models/quint/fiber_timer_compact_oneshot_timeout_fanout.qnt::run test_oneshot_early_timer_caught_by_dekker][Gambit timer model in the enclosing fan-out checkout]]
 
 The [[file:org-context-profile-pricing.org][declarative Profile pricing study]] solves the unequal-cost case,
 accounts for overlapping page reservations, and proves when a new POO

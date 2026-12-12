@@ -27,7 +27,7 @@
         :tao3k/kontinuum/profiles/platforms/macos-apple-silicon
         :tao3k/kontinuum/profiles/platforms/cuda-nvidia
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
-        :tao3k/kontinuum/server/compute-plane/worker-executor
+        :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/speculative-plane/draft-provider
         :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache)
@@ -154,7 +154,7 @@
   (set! *prev-memory-envelope* +ref-mem-envelope-unbounded+)
   (set-box! %runtime-profile-sink-box (%make-runtime-profile-sink))
   (unregister-frontier-lookahead-hook!)
-  (smp-exec-reset!)
+  (actor-exec-reset!)
   (void))
 
 (def %dtype-name->sym-table
@@ -249,7 +249,7 @@
     (using (h base :- hardware-profile-desc)
       (make-hardware-profile-desc
         live-id h.backend h.silicon-target h.max-sram-bytes h.ram-mib
-        ssm-pool-mib ring-mib disk-mib h.smp-workers))))
+        ssm-pool-mib ring-mib disk-mib h.host-workers))))
 
 (def %state-kind-weight-roles
   (vector
@@ -331,11 +331,11 @@
                         (if audit? 'serving-audit-0ulp 'serving-fast-commodity)
                         wmode kv-dt ssm-dt spec-w (fxmax 64 s.prefill-chunk)
                         tier3? ring-mib res-slots #t audit? #f))
-           (pool-w    (fxmax 1 (fxmin 32 (env-int "KONTINUUM_SMP_WORKERS" 4))))
+           (pool-w    (fxmax 1 (fxmin 32 (env-int "KONTINUUM_TOOLCHAIN_WORKERS" 4))))
            (kv-slice  (fxmax 0 (fxmin 2048 (env-int "KONTINUUM_KV_SLICE_SLABS" 192))))
            (io-lanes  (fxmax 0 (fxmin 4 (env-int "KONTINUUM_IO_PREFETCH_LANES" 1))))
            (conc-p    (make-concurrency-profile-desc
-                        'live-smp-policy pool-w 64 4 4 4 64 2 2 kv-slice io-lanes 1))
+                        'live-fanout-policy pool-w 64 4 4 4 64 2 2 kv-slice io-lanes 1))
            (max-mem   (fxmax 0 (env-int "KONTINUUM_MAX_MEM_MB" (memory-governor-budget-mb))))
            (soft-p    (fxmax 50 (fxmin 95 (env-int "KONTINUUM_MEM_SOFT_PCT" 80))))
            (hard-p    (fxmax (fx+ soft-p 1) (fxmin 98 (env-int "KONTINUUM_MEM_HARD_PCT" 92))))
@@ -386,7 +386,7 @@
       (set! *prev-concurrency-desc* +ref-concurrency-default+)
       (set! *prev-memory-envelope* +ref-mem-envelope-unbounded+)
       (set! *active-runtime-profile* cp)
-      (smp-exec-install-policy! conc-p mem-p)
+      (actor-exec-install-policy! conc-p mem-p)
       (apply-memory-envelope-policy! mem-p)
       cp)))
 
@@ -432,7 +432,7 @@
                 (set! *active-concurrency-desc* next-conc)
                 (set! *active-memory-envelope* next-mem)
                 (set! *active-runtime-profile* next-cp)
-                (smp-exec-install-policy! next-conc next-mem)
+                (actor-exec-install-policy! next-conc next-mem)
                 (apply-memory-envelope-policy! next-mem)
                 (telemetry-sink-record-slot! (unbox %runtime-profile-sink-box) %rp-slot-hotswaps 1)
                 (values #t next-cp)))))))))
@@ -458,7 +458,7 @@
           (set! *active-serving-desc* prev-srv)
           (set! *active-concurrency-desc* prev-conc)
           (set! *active-memory-envelope* prev-mem)
-          (smp-exec-install-policy! prev-conc prev-mem)
+          (actor-exec-install-policy! prev-conc prev-mem)
           (apply-memory-envelope-policy! prev-mem)
           (telemetry-sink-record-slot! (unbox %runtime-profile-sink-box) %rp-slot-rollbacks 1)
           (values #t prev))))))
@@ -546,7 +546,7 @@
                        ("gpu_batch_cap" (server-gpu-batch-cap))
                        ("c11_digest" (number->string (spec-policy-active-digest) 16))
                        ("c11_generation" (spec-policy-active-generation)))))
-              ("concurrency_policy" (smp-exec-metrics))
+              ("concurrency_policy" (actor-exec-metrics))
               ("memory_envelope"
                (using (e c.memory-envelope :- memory-envelope-desc)
                  (hash ("id" (symbol->string e.id))

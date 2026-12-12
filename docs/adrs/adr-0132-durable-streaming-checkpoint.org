@@ -101,4 +101,4 @@ formal identifiers, zero =Any= in POO types):
   and [[file:../../benchmarks/emmu-durable-streaming-checkpoint-bench.ss][emmu-durable-streaming-checkpoint-bench.ss]]
   verify live Metal 3 + ARM64 =I8MM= handles, real loopback TCP/HTTP1.1 =strict-sse?: #t=,
   hard crash/restart rehydration, bit-flip tamper Slot B fallback + Slot A self-heal,
-  cross-restart quarantine latch preservation, and 8-thread True-SMP stress with zero handle leaks.
+  cross-restart quarantine latch preservation, and 8-thread Actor-Fanout stress with zero handle leaks.

@@ -336,9 +336,9 @@
                        (pre-n  (:- (simd-q8-prepack-bytes B H) :fixnum))
                        (pre-u8 (make-u8vector pre-n 0))
                        (out    (make-f32vector (fx* B C) 0.0)))
-                  (execute-rmsnorm-to-q8-smp! x-f32 wn-f32 B H eps pre-u8 slab-pool
+                  (execute-rmsnorm-to-q8-fanout! x-f32 wn-f32 B H eps pre-u8 slab-pool
                                               (vocab-wave-plan-workers plan))
-                  (let ((slices (execute-vocab-sparse-rows-smp!
+                  (let ((slices (execute-vocab-sparse-rows-fanout!
                                   plan pre-u8 w-q6k-u8 cands out slab-pool ov-mode)))
                     (when (pair? deltas)
                       (let ((xn (or xnorm-in (%compute-rmsnorm-f32 x-f32 wn-f32 B H eps))))

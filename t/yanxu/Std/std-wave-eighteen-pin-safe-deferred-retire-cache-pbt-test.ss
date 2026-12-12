@@ -4,7 +4,7 @@
 ;;;
 ;;; Wave-Eighteen (Ceiling XXXVI) Verification Suite:
 ;;; Pin-Safe Deferred-Retirement Causal-Epoch `Std.Cache`, Unlocked Re-Entrancy-Safe
-;;; Teardown, Atomic `lookup-and-pin!`/`find-and-pin!`, True-SMP Concurrency Stress,
+;;; Teardown, Atomic `lookup-and-pin!`/`find-and-pin!`, Actor-Fanout Concurrency Stress,
 ;;; `Std.Testing` PBT/Complexity/Bench & Zero-`Any` Cartridge Closure
 ;;; (`t/yanxu/Std/std-wave-eighteen-pin-safe-deferred-retire-cache-pbt-test.ss`).
 
@@ -288,7 +288,7 @@
         (cache-store-insert! st 'z "s" 3 30 0 1)
         (check (> (clos-gen-cache-hits gc) 0) => #t)))
 
-    (test-case "True-SMP multi-Actor concurrent lookup-and-pin! vs invalidate/overwrite/reset-stats!"
+    (test-case "Actor-Fanout multi-Actor concurrent lookup-and-pin! vs invalidate/overwrite/reset-stats!"
       (let* ((retained-b (make-atomic-fxbox 0))
              (released-b (make-atomic-fxbox 0))
              (uaf-b      (make-atomic-fxbox 0))
@@ -313,7 +313,7 @@
           (when (fx< k 8)
             (let ((pl (make-atomic-fxbox 0)))
               (cache-store-insert!
-                st k "smp" pl 10 0 0
+                st k "fanout" pl 10 0 0
                 on-admit: (lambda () (atomic-fxbox-fetch-add! retained-b 1 (memory-order relaxed)) #t)))
             (lp (fx+ k 1))))
         ;; 4 concurrent reader Actors: atomic lookup-and-pin -> verify payload unreleased -> unpin-entry
@@ -343,7 +343,7 @@
                     (ep (cache-store-epoch-fence st))
                     (pl (make-atomic-fxbox 0)))
                 (cache-store-insert!
-                  st k "smp" pl (fx+ 1000 w) 0 ep
+                  st k "fanout" pl (fx+ 1000 w) 0 ep
                   on-admit: (lambda () (atomic-fxbox-fetch-add! retained-b 1 (memory-order relaxed)) #t))
                 (when (fx= (fxmodulo w 15) 0)
                   (cache-store-invalidate-epoch! st (fx+ ep 1)))

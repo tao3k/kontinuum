@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; True-SMP Server Unit & Live Apple Silicon Metal Verification for ADR-0053
+;;; Actor-Fanout Server Unit & Live Apple Silicon Metal Verification for ADR-0053
 ;;; (Stage III): Algebraic 4-Axis MSL Tile Staging (`D x A x E x T`), Static
 ;;; 32 KiB TG SRAM & Audit0ULP AST Custody, Live `Q4_0 8x64 AMX` 0-ULP GPU
 ;;; Parity (`memcmp == 0`), Negative Mutant Rejection & Live Atomic PSO Promotion.
@@ -90,7 +90,7 @@
                      => 0)
               ;; 3. End-to-end live server staging (`stage-and-promote-model-kernels!`) promotes `q4_gemm`
               ;; Reclaim the 120 transient AST/MSL token streams before entering POO slot-layout admission
-              ;; so Gambit-SMP does not trigger mid-layout copying GC under default initial heap.
+              ;; so Gambit-Multicore does not trigger mid-layout copying GC under default initial heap.
               (##gc)
               (let* ((evo (make-live-evolution-engine 16 4)))
                 (evolution-engine-reset-worker! evo)

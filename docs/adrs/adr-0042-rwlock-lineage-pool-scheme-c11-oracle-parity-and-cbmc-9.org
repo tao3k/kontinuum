@@ -22,13 +22,13 @@ Accepted and implemented on =feat/inward-convergence-v2=.
 
 ** Context
 Auditing =csrc/core/lineage_pool.c= immediately after wiring concurrent
-Gambit-SMP draft staging in ADR-0041 uncovered two high-leverage engineering
+Gambit-Multicore draft staging in ADR-0041 uncovered two high-leverage engineering
 opportunities:
 
 1. *Coarse Mutex Serialization on Read-Heavy Lineage Pool*: =kont_lineage_pool_t=
    used a single =pthread_mutex_t mu= on every read probe (=propose_tree_core=)
    AND locked =mu= a second time solely to increment =pool->hits += 1=,
-   serializing concurrent Gambit-SMP readers and bouncing the mutex cache line
+   serializing concurrent Gambit-Multicore readers and bouncing the mutex cache line
    twice per pool hit.
 2. *Unclosed Scheme-vs-C11 Oracle Cross-Validation Loop*: While ADR-0040
    cross-validated =oracle-spec-propose-ngram= and =oracle-spec-propose-tree-branches=
@@ -41,7 +41,7 @@ opportunities:
 1. *Shared-Reader =pthread_rwlock_t= + Lock-Free =_Atomic= Counters (=csrc/core/lineage_pool.c=)*:
    - Replace =pthread_mutex_t mu= with POSIX =pthread_rwlock_t rw= and make
      =clock=, =hits=, =appends=, and per-slot =lru_clock= C11 =_Atomic uint64_t=.
-   - Concurrent Gambit-SMP readers acquire =pthread_rwlock_rdlock(&pool->rw)=
+   - Concurrent Gambit-Multicore readers acquire =pthread_rwlock_rdlock(&pool->rw)=
      (zero reader-reader serialization) and record =hits= with a single
      lock-free =atomic_fetch_add_explicit(&pool->hits, 1ULL, memory_order_relaxed)=,
      eliminating the second lock acquisition completely.
@@ -72,7 +72,7 @@ opportunities:
      + 3 negative-control mutants (=MUTANT_READ_WITHOUT_RDLOCK=,
      =MUTANT_CROSS_TENANT_KEY_MATCH=, =MUTANT_NON_ATOMIC_HIT_INCREMENT=) ->
      *9 CBMC harnesses / 28 negative mutants caught*.
-   - *Lean 4 Theorem 181* (=dev/proofs/lean/SmpConcurrentPrepAndArenaSpecSafety.lean=):
+   - *Lean 4 Theorem 181* (=dev/proofs/lean/FanoutConcurrentPrepAndArenaSpecSafety.lean=):
      proves =rwlock_shared_reader_writer_exclusivity= (=-DwarningAsError=true=,
      0 =sorry=/axioms).
 

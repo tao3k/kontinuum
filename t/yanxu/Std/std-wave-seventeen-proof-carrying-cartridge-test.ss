@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Wave-17 True-SMP Verification, `Std.Testing` PBT, O(1) Complexity &
+;;; Wave-17 Actor-Fanout Verification, `Std.Testing` PBT, O(1) Complexity &
 ;;; Hot Micro-Benchmark Suite (ADR-0206):
 ;;;   1. Ceiling VIII (`REQ-CRPC-1..4`): Zero-Trust Capability Confinement,
 ;;;      Portable Provenance Seal, `ImportedProbation -> L0Active` Gate,
@@ -12,7 +12,7 @@
 ;;;   3. `Std.Codec` Staged RFC-8259 Wire Manifest Round-Trip (`0` raw JSON strings).
 ;;;   4. `Std.Protocols` `defmethod/tracked` + `clos-gen-cache-call-fast!` +
 ;;;      `EpistemicStage` -> `Std.Telemetry` Still-Slab Sink Bridge.
-;;;   5. 8-Worker True-SMP Lock-Free Concurrent Lookup & Live O(1) Foreign Revocation.
+;;;   5. 8-Worker Actor-Fanout Lock-Free Concurrent Lookup & Live O(1) Foreign Revocation.
 ;;;   6. Sealed `:clan/poo/type` `Record` + `.mix` + `Function.` Contract Suite
 ;;;      (including all 32 `Std.Algorithms` engines in `StdAlgorithmsScopeType`).
 
@@ -146,11 +146,11 @@
   ProofCarryingCartridgeSpec.)
 
 ;; ============================================================================
-;; 2. End-to-End Integration: Wire Codec, CLOS-MOP, Telemetry, Collapse & SMP
+;; 2. End-to-End Integration: Wire Codec, CLOS-MOP, Telemetry, Collapse & fan-out
 ;; ============================================================================
 
 (def wave-seventeen-cartridge-integration-test
-  (test-suite "Wave-17 Proof-Carrying Skill Cartridge Codec, CLOS-MOP, Telemetry & True-SMP (ADR-0206)"
+  (test-suite "Wave-17 Proof-Carrying Skill Cartridge Codec, CLOS-MOP, Telemetry & Actor-Fanout (ADR-0206)"
 
     (test-case "Sealed Record + .mix + Function. Contracts & 32/32 Std.Algorithms Scope"
       (check (element? AlgorithmContract ProofCarryingSkillCartridgeEngine.) => #t)
@@ -216,7 +216,7 @@
           (check win => 1)
           (check wtxt => "Node \"B\"\\clean"))))
 
-    (test-case "CLOS-MOP Regime Gate (`clos-gen-cache-call-fast!`) & 8-Worker True-SMP O(1) Revocation"
+    (test-case "CLOS-MOP Regime Gate (`clos-gen-cache-call-fast!`) & 8-Worker Actor-Fanout O(1) Revocation"
       ;; Sub-100ns cached CLOS regime gate
       (let ((rcache (make-cartridge-regime-cache)))
         (check (clos-gen-cache-call-fast! rcache EpistemicServingRegime. 7 0) => #f)
@@ -224,7 +224,7 @@
         (check (clos-gen-cache-call-fast! rcache RecurrentBarrierServingRegime. 7 1) => #f)
         (check (clos-gen-cache-call-fast! rcache RecurrentBarrierServingRegime. 7 2) => #t)
         (check (clos-gen-cache-call-fast! rcache RecurrentBarrierServingRegime. 0 1) => #t))
-      ;; 8-worker True-SMP lock-free concurrent lookup + live O(1) foreign revocation
+      ;; 8-worker Actor-Fanout lock-free concurrent lookup + live O(1) foreign revocation
       (let ((bank (skill-cartridge-bank-create 17 +w17-iface+ +w17-grammar+ +w17-host-cap+ 128 7500)))
         (skill-cartridge-bank-import! bank 17 +w17-iface+ +w17-grammar+ +w17-host-cap+ 0 #t 1 111111 #b01 0 9500 "Nat" 1)
         (skill-cartridge-bank-import! bank 17 +w17-iface+ +w17-grammar+ +w17-host-cap+ 9 #t 500 222222 #b10 1 9600 "For" 0)

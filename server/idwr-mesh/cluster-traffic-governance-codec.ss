@@ -266,7 +266,7 @@
   (traffic-governance-validate-proto!
     (proto-compose %traffic-governance-default-layer ClusterTrafficGovernanceBase.)))
 
-;; Eagerly materialize base prototypes at load time to avoid lazy POO slot races across SMP actors.
+;; Eagerly materialize base prototypes at load time to avoid lazy POO slot races across fan-out actors.
 (traffic-governance-materialize-proto! ClusterTrafficGovernanceBase.)
 (traffic-governance-materialize-proto! TrafficGovernanceProto.)
 (.ref ClusterGovernanceInterfaceBase. 'traffic-governance)

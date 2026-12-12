@@ -2,9 +2,9 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; True-SMP Server Unit Suite: Decoupled-SSM Cross-Block Speculative Rewind,
+;;; Actor-Fanout Server Unit Suite: Decoupled-SSM Cross-Block Speculative Rewind,
 ;;; Exact-Boundary Mid-Prefill HBM Global Spines & Tier-3 SHA-256 Disk Cartridges
-;;;   1. Cross-block decoupled-SSM speculative rewind inside `smp-exec-spec-wave-core!`:
+;;;   1. Cross-block decoupled-SSM speculative rewind inside `actor-exec-spec-wave-core!`:
 ;;;      verifies `keep_blks < sc_blks` draft rejection preserves exact recurrent
 ;;;      SSM state (literal 0-ULP parity vs `w=0` serial over subsequent steps)
 ;;;      with zero peak-slot inflation and zero leaked KV/SSM slabs.
@@ -193,7 +193,7 @@
                    (out-tc   (make-s32vector 4 0))
                    (out-tids (make-s32vector 80 0))
                    (out-tlps (make-f64vector 80 0.0)))
-              (check (smp-exec-spec-wave-core!
+              (check (actor-exec-spec-wave-core!
                        eng m bctx tok 32 128 #f descs 0 1 #t 4
                        out-toks out-cnts out-ew out-h out-clps out-tc out-tids out-tlps 1)
                      => 1)
@@ -555,7 +555,7 @@
               (emmu-seq-release-all! sc2)
               (emmu-seq-release-all! alias))
             (check (emmu-seq-ssm-is-sole-owner s0) => 1)
-            ;; Live `smp-exec-spec-wave-core!` with 0 FREE SSM SLOTS (`live=1, cap=1`),
+            ;; Live `actor-exec-spec-wave-core!` with 0 FREE SSM SLOTS (`live=1, cap=1`),
             ;; crossing a KV block boundary (`pos=2, w=3 -> pos=5` on `tpb=4`)!
             (c-kont-batch-reset bctx)
             (c-kont-batch-push-unmasked bctx s0 1 (vector-ref pv 1))
@@ -566,7 +566,7 @@
                    (oh (make-u64vector 8 0)) (ol (make-f64vector 8 0.0))
                    (tc (make-s32vector 8 0)) (ti (make-s32vector 8 0)) (tl (make-f64vector 8 0.0))
                    (bb (emmu-arena-ssm-inplace-borrows)))
-              (check (smp-exec-spec-wave-core!
+              (check (actor-exec-spec-wave-core!
                        eng m bctx tok 8 32 (lambda (_t _b) 0) (vector desc)
                        0 1 #f 8 ot oc ow oh ol tc ti tl 1)
                      => 1)

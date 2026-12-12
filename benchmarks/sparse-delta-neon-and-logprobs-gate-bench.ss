@@ -5,13 +5,14 @@
 ;;; Round 18 AOT M2 Pro Benchmark (`M14a` + `M14b` + `M14c`):
 ;;;   Measures penalized & logit-biased (`H=256, B=16`) R=16 flagship waves on
 ;;;   `Qwen4-35B-A3B` (`V=151,665`) and `Gemma-4-26B/31B` (`V=262,144`):
-;;;     1. Live `smp-parallel-sample-logits-f32!` with legacy `top_n=0` (forced Pass-2 `exp()`)
-;;;     2. Live `smp-parallel-sample-logits-f32!` with `M14b` `top_n=-1` (zero-waste gate + `M14a` sparse-NEON!)
-;;;     3. `M14c` `smp-parallel-sample-penalized-f32!` (`w=1`, `w=8`, `auto` — True-SMP!)
+;;;     1. Live `fanout-sample-logits-f32!` with legacy `top_n=0` (forced Pass-2 `exp()`)
+;;;     2. Live `fanout-sample-logits-f32!` with `M14b` `top_n=-1` (zero-waste gate + `M14a` sparse-NEON!)
+;;;     3. `M14c` `fanout-sample-penalized-f32!` (`w=1`, `w=8`, `auto` — Actor-Fanout!)
 ;;;   Verifies 100% bit-exact (`0-ULP`) parity and `gc=0` across 5 trials.
 
 (import :tao3k/kontinuum/server/compute-plane/batch-prep
-        :tao3k/kontinuum/server/compute-plane/worker-pool)
+        :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
+        :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/draft-staging)
 
 (export main)
 
@@ -114,10 +115,10 @@
           (tids   (make-s32vector (fx* R 20) 0))
           (tlps   (make-f64vector (fx* R 20) 0.0)))
       ;; Warmup + exactness check
-      (smp-parallel-sample-logits-f32! V jobs-lp o-lp clps tcnts tids tlps 2 8)
-      (smp-parallel-sample-logits-f32! V jobs-nolp o-nolp clps tcnts tids tlps 2 8)
-      (smp-parallel-sample-penalized-f32! packed R V params top-ks seeds steps h-all b-ids b-vals spans o-s1 active-w: 1)
-      (smp-parallel-sample-penalized-f32! packed R V params top-ks seeds steps h-all b-ids b-vals spans o-s8 active-w: 8)
+      (fanout-sample-logits-f32! V jobs-lp o-lp clps tcnts tids tlps 2 8)
+      (fanout-sample-logits-f32! V jobs-nolp o-nolp clps tcnts tids tlps 2 8)
+      (fanout-sample-penalized-f32! packed R V params top-ks seeds steps h-all b-ids b-vals spans o-s1 active-w: 1)
+      (fanout-sample-penalized-f32! packed R V params top-ks seeds steps h-all b-ids b-vals spans o-s8 active-w: 8)
       (let ((exact? (and (equal? o-lp o-nolp) (equal? o-lp o-s1) (equal? o-lp o-s8))))
         (displayln "=== " label " (V=" V " R=" R " H=" H " B=" B " stoch=" stoch? " exact=" exact? ") ===")
         (let tr ((t 1))
@@ -127,25 +128,25 @@
                    (t0 (now-us))
                    (_ (let lp ((i 0))
                         (when (fx< i iters)
-                          (smp-parallel-sample-logits-f32! V jobs-lp o-lp clps tcnts tids tlps 2 8)
+                          (fanout-sample-logits-f32! V jobs-lp o-lp clps tcnts tids tlps 2 8)
                           (lp (fx+ i 1)))))
                    (t1 (now-us))
                    (g1 (gc-count))
                    (_ (let lp ((i 0))
                         (when (fx< i iters)
-                          (smp-parallel-sample-logits-f32! V jobs-nolp o-nolp clps tcnts tids tlps 2 8)
+                          (fanout-sample-logits-f32! V jobs-nolp o-nolp clps tcnts tids tlps 2 8)
                           (lp (fx+ i 1)))))
                    (t2 (now-us))
                    (g2 (gc-count))
                    (_ (let lp ((i 0))
                         (when (fx< i iters)
-                          (smp-parallel-sample-penalized-f32! packed R V params top-ks seeds steps h-all b-ids b-vals spans o-s1 active-w: 1)
+                          (fanout-sample-penalized-f32! packed R V params top-ks seeds steps h-all b-ids b-vals spans o-s1 active-w: 1)
                           (lp (fx+ i 1)))))
                    (t3 (now-us))
                    (g3 (gc-count))
                    (_ (let lp ((i 0))
                         (when (fx< i iters)
-                          (smp-parallel-sample-penalized-f32! packed R V params top-ks seeds steps h-all b-ids b-vals spans o-s8 active-w: 8)
+                          (fanout-sample-penalized-f32! packed R V params top-ks seeds steps h-all b-ids b-vals spans o-s8 active-w: 8)
                           (lp (fx+ i 1)))))
                    (t4 (now-us))
                    (g4 (gc-count))
@@ -156,8 +157,8 @@
                    (mb (/ (* R V 4.0) 1e6))
                    (gbs-s8 (/ (* mb 1000.0) us-s8)))
               (displayln "  trial " t
-                         ": smp_top0=" (fmt1 us-lp) "us (gc=" (fx- g1 g0) ")"
-                         " | smp_M14b_top-1=" (fmt1 us-nolp) "us (" (fmt2 (/ us-lp us-nolp)) "x, gc=" (fx- g2 g1) ")"
+                         ": fanout_top0=" (fmt1 us-lp) "us (gc=" (fx- g1 g0) ")"
+                         " | fanout_M14b_top-1=" (fmt1 us-nolp) "us (" (fmt2 (/ us-lp us-nolp)) "x, gc=" (fx- g2 g1) ")"
                          " | M14c_w1=" (fmt1 us-s1) "us (gc=" (fx- g3 g2) ")"
                          " | M14c_w8=" (fmt1 us-s8) "us (" (fmt2 (/ us-lp us-s8)) "x vs top0, " (fmt2 gbs-s8) " GB/s, gc=" (fx- g4 g3) ")"))
             (tr (fx+ t 1))))))))
@@ -167,5 +168,5 @@
   (bench-one-vocab "Qwen4-35B-A3B Penalized+Biased Stoch"  151665 #t)
   (bench-one-vocab "Gemma-4-26B/31B Penalized+Biased Greedy" 262144 #f)
   (bench-one-vocab "Gemma-4-26B/31B Penalized+Biased Stoch"  262144 #t)
-  (shutdown-default-smp-pool!)
+  (shutdown-default-actor-pool!)
   (displayln "BENCH_R18_M14_DONE"))

@@ -15,7 +15,7 @@
       (library := 'tao3k/kontinuum/runtime/emmu-kv/features/int-matmul-kv/interface)
       (compile-emmu-int8-i8mm-kv-2d-plan := compile-emmu-int8-i8mm-kv-2d-plan)
       (quantize-emmu-int8-kv-slab! := quantize-emmu-int8-kv-slab!)
-      (execute-emmu-int8-i8mm-kv-2d-smp! := execute-emmu-int8-i8mm-kv-2d-smp!)))
+      (execute-emmu-int8-i8mm-kv-2d-fanout! := execute-emmu-int8-i8mm-kv-2d-fanout!)))
 
 (def (EnableEmmuIntMatmulKv (inherited :~ object?))
   (.o (:: self inherited)

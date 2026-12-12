@@ -22,7 +22,7 @@
 
 ** 1. Context & Problem Statement
 
-Ceiling XII ([[file:../designs/self-evolving-oracle-godel-boundary-architecture.org][self-evolving-oracle-godel-boundary-architecture.org]], =REQ-SEOG-1..4=) previously existed only as three stateless predicates inside =std/algorithms/epistemic-frontier-kernels.ss=, lacking an L1-resident immortal =still= bitset substrate, lock-free True-SMP seqlock fast path, anti-self-endorsement firewall (=REQ-LECQC-4=), sovereign Godelian root-epoch ledger, and live cross-engine bridges into Wave-21 =CounterfactualCausalRefutationEngine.= (#37), Wave-19 =ByzantineEpistemicMeshEngine.= (#35), and Ceiling XXXIX's independent PCC verifier (=causal-cert-verifier.ss=).
+Ceiling XII ([[file:../designs/self-evolving-oracle-godel-boundary-architecture.org][self-evolving-oracle-godel-boundary-architecture.org]], =REQ-SEOG-1..4=) previously existed only as three stateless predicates inside =std/algorithms/epistemic-frontier-kernels.ss=, lacking an L1-resident immortal =still= bitset substrate, lock-free Actor-Fanout seqlock fast path, anti-self-endorsement firewall (=REQ-LECQC-4=), sovereign Godelian root-epoch ledger, and live cross-engine bridges into Wave-21 =CounterfactualCausalRefutationEngine.= (#37), Wave-19 =ByzantineEpistemicMeshEngine.= (#35), and Ceiling XXXIX's independent PCC verifier (=causal-cert-verifier.ss=).
 
 ** 2. Decision
 
@@ -47,4 +47,4 @@ Promote Ceiling XII to the 38th =Std.Algorithms= engine (=+self-evolving-verifie
 
 - *Lean 4*: [[file:../../dev/proofs/lean/SelfEvolvingVerifierStillBitsetSafety.lean][SelfEvolvingVerifierStillBitsetSafety.lean]] (zero imports, =-DwarningAsError=true=, =0 sorry=, =0 axioms=, =34/34= theorems).
 - *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/self-evolving-verifier-still-bitset.sysml][self-evolving-verifier-still-bitset.sysml]] (=sysml -validate -strict=, =0 errors=, 5 verification witnesses =reqSevSlab1..5=).
-- *True-SMP Silicon Gate*: [[file:../../t/yanxu/Std/std-wave-twentytwo-self-evolving-verifier-test.ss][std-wave-twentytwo-self-evolving-verifier-test.ss]] (=Std.Testing= PBT, O(1) =complexity-law=, all 3 live bridges incl. real =causal-verify-proof-certificate=, 8-worker True-SMP seqlock stress, and calibrated GCC-16 =-O= =.o1= Apple M2 Pro benchmarks).
+- *Actor-Fanout Silicon Gate*: [[file:../../t/yanxu/Std/std-wave-twentytwo-self-evolving-verifier-test.ss][std-wave-twentytwo-self-evolving-verifier-test.ss]] (=Std.Testing= PBT, O(1) =complexity-law=, all 3 live bridges incl. real =causal-verify-proof-certificate=, 8-worker Actor-Fanout seqlock stress, and calibrated GCC-16 =-O= =.o1= Apple M2 Pro benchmarks).

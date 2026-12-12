@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Wave-13 (ADR-0196) True-SMP Integration Test:
+;;; Wave-13 (ADR-0196) Actor-Fanout Integration Test:
 ;;;   1. Graduated-slot zero-seqlock-write quiescence + 128B Per-CPU striped
 ;;;      counter conservation + 8-thread 100.000% zero-retry L0 short-circuit
 ;;;   2. Automatic L2 -> L0 probationary upward distillation (`k >= 3`),
@@ -71,7 +71,7 @@
               (gambit-emmu-slab-record-clean-hit! slab slot)
               (lp (fx+ i 1))))
           (check (atomic-fxbox-ref sbox (memory-order acquire)) => seq-before))
-        ;; 8 concurrent SMP threads hammering the SAME graduated slot: 100.000% zero-retry hits!
+        ;; 8 concurrent fan-out threads hammering the SAME graduated slot: 100.000% zero-retry hits!
         (let* ((n-threads 8)
                (iters     5000)
                (hits-box  (make-atomic-fxbox 0))

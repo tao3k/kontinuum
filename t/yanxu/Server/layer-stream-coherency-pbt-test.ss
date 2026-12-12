@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Property-Based, Complexity, Benchmark & True-SMP Contention Verification
+;;; Property-Based, Complexity, Benchmark & Actor-Fanout Contention Verification
 ;;; for Layer Stream Coherency, Atomic Unified Memory Policy Closure,
 ;;; Unwind-Safe Low-Memory Energy Store, and Pressure-Coupled Thermal Lowering.
 
@@ -120,7 +120,7 @@
 (def layer-stream-coherency-pbt-test
   (test-suite "Layer Stream Coherency, Atomic Memory Policy & Thermal Lowering Closure"
 
-    (test-case "1. True-SMP 4-thread atomic memory policy hot-swap (zero torn watermark snapshots)"
+    (test-case "1. Actor-Fanout 4-thread atomic memory policy hot-swap (zero torn watermark snapshots)"
       (reset-memory-governor!)
       (let* ((torn (make-atomic-fxbox 0))
              (done (make-atomic-fxbox 0))
@@ -166,7 +166,7 @@
         (check (memory-policy-snapshot-valid? (memory-governor-policy-snapshot)) => #t))
       (reset-memory-governor!))
 
-    (test-case "2. True-SMP 4-thread CAS monotonic-max cold credits (zero lost maximum updates)"
+    (test-case "2. Actor-Fanout 4-thread CAS monotonic-max cold credits (zero lost maximum updates)"
       (reset-memory-governor!)
       (apply-memory-envelope-policy! (make-memory-envelope-desc 'cas-max 4096 80 92 98 100 #t 12))
       (let* ((mib (* 1024 1024))
@@ -262,7 +262,7 @@
           (check ok3? => #f)
           (check r3 => 'coord-closed))))
 
-    (test-case "5. True-SMP 4-thread ping-pong contention, synchronized backend registry & scheduler handoff close"
+    (test-case "5. Actor-Fanout 4-thread ping-pong contention, synchronized backend registry & scheduler handoff close"
       (let* ((c (layer-stream-coord-create #f))
              (st (layer-stream-coherency-coord-store c))
              (unsafe-obs (make-atomic-fxbox 0))

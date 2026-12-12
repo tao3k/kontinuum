@@ -9,7 +9,7 @@
 ;;; for the Standard Serving Protocol: tear-free packed atomic sleep state,
 ;;; monotonic sleep epoch, exact-once CAS per-tenant concurrency permits,
 ;;; bounded FIFO response store with amortized-O(1) eviction, and wait-free
-;;; atomic telemetry. ZERO raw `mutex-lock!`, ZERO custom SMP layers, ZERO FFI.
+;;; atomic telemetry. ZERO raw `mutex-lock!`, ZERO custom fan-out layers, ZERO FFI.
 
 (export +standard-default-max-responses+
         +standard-sleep-awake+

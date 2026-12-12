@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Full-Stack True-SMP 8W AOT Benchmark for ADR-0097:
+;;; Full-Stack Actor-Fanout 8W AOT Benchmark for ADR-0097:
 ;;;   1. Fused Plane-A EMMU Super32 Outward-Rounded FP16 Interval Pruner ->
 ;;;      Batched Plane-B Sparse Block Attention (`Qwen4-35B-A3B` 16Q/2KV &
 ;;;      `Gemma-4-26B-A4B-it` 16Q/8KV, 8K ctx, 93.75% cold skip, 0 Plane-B reads on cold).
@@ -61,19 +61,19 @@
         (m-lp (fx+ m 1))))
     (let ((p1 (compile-emmu-fused-pipeline-plan B nq nkv nb bt hd 42 rdoms 2 2 0.5 1))
           (p8 (compile-emmu-fused-pipeline-plan B nq nkv nb bt hd 42 rdoms 2 2 0.5 8)))
-      (execute-emmu-fused-pipeline-smp! p1 q kmin kmax bdom bseq ks vs rdoms o1 k1 pool)
-      (execute-emmu-fused-pipeline-smp! p8 q kmin kmax bdom bseq ks vs rdoms o8 k8 pool)
+      (execute-emmu-fused-pipeline-fanout! p1 q kmin kmax bdom bseq ks vs rdoms o1 k1 pool)
+      (execute-emmu-fused-pipeline-fanout! p8 q kmin kmax bdom bseq ks vs rdoms o8 k8 pool)
       (unless (%f32-eq? o1 o8) (error "ADR-0097 bench: Fused Pipe 1W != 8W" label))
       (let* ((t0 (%now-us))
              (_  (let lp ((i 0 :- :fixnum))
                    (when (fx< i iters)
-                     (execute-emmu-fused-pipeline-smp! p1 q kmin kmax bdom bseq ks vs rdoms o1 k1 pool)
+                     (execute-emmu-fused-pipeline-fanout! p1 q kmin kmax bdom bseq ks vs rdoms o1 k1 pool)
                      (lp (fx+ i 1)))))
              (u1 (fl/ (fl- (%now-us) t0) (exact->inexact iters)))
              (t1 (%now-us))
              (_  (let lp ((i 0 :- :fixnum))
                    (when (fx< i iters)
-                     (execute-emmu-fused-pipeline-smp! p8 q kmin kmax bdom bseq ks vs rdoms o8 k8 pool)
+                     (execute-emmu-fused-pipeline-fanout! p8 q kmin kmax bdom bseq ks vs rdoms o8 k8 pool)
                      (lp (fx+ i 1)))))
              (u8 (fl/ (fl- (%now-us) t1) (exact->inexact iters)))
              (us-tok (fl/ u8 (exact->inexact B)))

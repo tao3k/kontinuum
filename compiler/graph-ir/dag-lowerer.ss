@@ -10,7 +10,7 @@
 ;;;   onto the active engine graph via direct Gambit `c-lambda`.
 ;;;
 ;;;   Typed AOT compiled module so it runs uniformly under
-;;;   Yuanxu typed-module mounts and directly into AOT True-SMP `kontinuum-serve`.
+;;;   Yuanxu typed-module mounts and directly into AOT Actor-Fanout `kontinuum-serve`.
 
 (import (only-in :tao3k/kontinuum/std/ops/hash-ops
                  +fnv64-offset+ +u64-mask+ +u32-mask+ fnv64-mix-u32)

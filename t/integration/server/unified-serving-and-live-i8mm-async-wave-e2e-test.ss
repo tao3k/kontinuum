@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Real-Hardware Adversarial E2E Suite for Unified Multi-Island Serving Plane,
-;;; Live C11 ADR-0113 ARM64 I8MM Q6_K Stage-4 Scorer, 8-Thread True-SMP
+;;; Live C11 ADR-0113 ARM64 I8MM Q6_K Stage-4 Scorer, 8-Thread Actor-Fanout
 ;;; Concurrent Resume Spin-Barrier Race (`1x200 / 7x409`) & Fail-Closed u32
 ;;; Tenant Seal (`ADR-0126`, `REQ-SERV-1..5`, Phase 79).
 
@@ -297,7 +297,7 @@
                     (check (hash-get snap2 "cegar_replaced_dirty") => 0)
                     (check (hash-get snap2 "nan_count") => 0)))))))))
 
-    (test-case "REQ-SERV-4b (F15): 8-thread True-SMP spin-barrier concurrent resume race (1x200 / 7x409)"
+    (test-case "REQ-SERV-4b (F15): 8-thread Actor-Fanout spin-barrier concurrent resume race (1x200 / 7x409)"
       (let-values (((_gw wt _env probe adp _coord _tbl) (%make-serving-fixture)))
         (let* ((n-workers 8)
                (cands-u32 (u32vector 10 11 12 13 14 15 16 17))
@@ -344,7 +344,7 @@
                                                        wt wid cap-u8 h-base rlogits 1
                                                        +dom-good+ +pol-good+)))
                                          (list ok code (and (hash-table? rep) (hash-get rep "state_committed")))))
-                                     'smp-race-worker))
+                                     'fanout-race-worker))
                                  acc))))))
                 ;; Wait until all 8 threads arrive at the barrier, then release simultaneously!
                 (let wait-all ()

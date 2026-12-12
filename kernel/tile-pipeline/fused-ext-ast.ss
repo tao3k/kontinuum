@@ -15,7 +15,7 @@
 ;;;     - Fused multi-output projection (`8x32`, `16x64`, `32x64`) x 7 dtypes
 ;;;       reusing `emit-ext-gemm-{8x32,16x64,32x64}-stmts` verbatim (35 kernels).
 ;;;
-;;; Compiled AOT True-SMP & standalone `gxi` shader CST module (composable with POO prototypes).
+;;; Compiled AOT Actor-Fanout & standalone `gxi` shader CST module (composable with POO prototypes).
 
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c/audit

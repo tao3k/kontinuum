@@ -31,7 +31,7 @@ theorem thm2_c_substrate_rejects_policy_or_unknown_role (roleMask policyBits : N
   · have hNe : policyBits ≠ 0 := by omega
     simp [hNe]
 
-/-- 3. Distinct SMP workers own strictly disjoint per-worker scratch slabs. -/
+/-- 3. Distinct fan-out workers own strictly disjoint per-worker scratch slabs. -/
 theorem thm3_worker_slab_disjointness
     (slabStride w1 w2 off1 off2 : Nat)
     (hOff1 : off1 < slabStride) (hOff2 : off2 < slabStride)
@@ -58,7 +58,7 @@ theorem thm4_worker_slab_bounds
   rw [Nat.add_mul, Nat.one_mul] at h1
   omega
 
-/-- 5. Distinct requests in an SMP wave write strictly disjoint output slices. -/
+/-- 5. Distinct requests in an fan-out wave write strictly disjoint output slices. -/
 theorem thm5_wave_output_slice_disjointness
     (stride r1 r2 i1 i2 : Nat)
     (hI1 : i1 < stride) (hI2 : i2 < stride)
@@ -80,11 +80,11 @@ theorem thm7_cascade_chaining_monotone_bounded (flen cont maxW : Nat) (hF : flen
   unfold chainedWaveLen
   omega
 
-/-- 8. Adaptive SMP worker selector stays positive and bounded by `min(R, maxWorkers)`. -/
+/-- 8. Adaptive fan-out worker selector stays positive and bounded by `min(R, maxWorkers)`. -/
 def clampWorkers (nReqs desired maxWorkers : Nat) : Nat :=
   min (min (max 1 desired) nReqs) maxWorkers
 
-theorem thm8_smp_worker_count_bounded_positive
+theorem thm8_fanout_worker_count_bounded_positive
     (nReqs desired maxWorkers : Nat)
     (hR : nReqs ≥ 1) (hM : maxWorkers ≥ 1) :
     1 ≤ clampWorkers nReqs desired maxWorkers ∧

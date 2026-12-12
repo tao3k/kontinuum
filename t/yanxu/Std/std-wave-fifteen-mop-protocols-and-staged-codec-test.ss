@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Wave-15 True-SMP Verification Suite (ADR-0202):
+;;; Wave-15 Actor-Fanout Verification Suite (ADR-0202):
 ;;;   - Native `:clan/poo/type` `Record` + `.mix` + `Function.` + `sealed: #t` contracts
 ;;;   - Construction-time fail-closed `.new/checked` across `Std.{Contracts,Protocols,Codec}`
 ;;;   - Deep `:clan/poo/mop` single-receiver & multi-arg CLOS generics,

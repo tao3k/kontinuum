@@ -4,7 +4,7 @@
 ;;;
 ;;; Feature Types: `runtime/concurrency/features/event-latch/types.ss`
 ;;;
-;;; Zero-Mutex, Zero-Condvar, Zero-`thread-sleep!` native Gerbil-SMP
+;;; Zero-Mutex, Zero-Condvar, Zero-`thread-sleep!` native Gerbil-Actor
 ;;; Completion-Chain `EventLatch` (`REQ-DELC-61`).
 ;;; Pure-Scheme, ZERO C/FFI, ZERO `Any`.
 
@@ -19,7 +19,7 @@
 
 ;; Lock-free monotonic epoch + atomic completion-swap latch.
 ;; Waiters capture `comp-box` BEFORE observing `closed-box` & `epoch-box`,
-;; guaranteeing zero lost wakeups across arbitrary SMP interleavings without
+;; guaranteeing zero lost wakeups across arbitrary fan-out interleavings without
 ;; a single mutex, condvar, or `(thread-sleep! ...)`.
 (defstruct event-latch
   ((name        : :symbol)

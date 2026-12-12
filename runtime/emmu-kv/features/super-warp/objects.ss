@@ -14,9 +14,9 @@
   (.o (feature := 'super-warp)
       (library := 'tao3k/kontinuum/runtime/emmu-kv/features/super-warp/interface)
       (compile-emmu-super32-attn-plan := compile-emmu-super32-attn-plan)
-      (execute-emmu-super32-attn-smp! := execute-emmu-super32-attn-smp!)
+      (execute-emmu-super32-attn-fanout! := execute-emmu-super32-attn-fanout!)
       (compile-emmu-batched-super32-plan := compile-emmu-batched-super32-plan)
-      (execute-emmu-super32-batched-attn-smp! := execute-emmu-super32-batched-attn-smp!)))
+      (execute-emmu-super32-batched-attn-fanout! := execute-emmu-super32-batched-attn-fanout!)))
 
 (def (EnableEmmuSuperWarp (inherited :~ object?))
   (.o (:: self inherited)

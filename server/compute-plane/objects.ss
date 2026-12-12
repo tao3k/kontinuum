@@ -5,12 +5,9 @@
 (export module-name module-runtime-plane library-roots)
 
 (def module-name 'compute-plane)
-(def module-runtime-plane 'true-smp)
+(def module-runtime-plane 'actor-plane)
 (def library-roots
-  '("worker-pool"
-    "worker-continuation-lane"
-    "worker-executor"
-    "batch-prep"
+  '("batch-prep"
     "quant-dispatch"
     "spec-verify"
     "kernel-staging"

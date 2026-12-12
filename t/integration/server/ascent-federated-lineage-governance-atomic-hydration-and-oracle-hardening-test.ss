@@ -18,7 +18,7 @@
 ;;;      bridge enforcement (`multi-hop-denied?`), and Stage -1 inner-envelope
 ;;;      quarantine anti-smuggling (`0 B` rollback, `0` oracle calls) across
 ;;;      both POO objects and raw JSON string payloads (`REQ-JPROTO-93`).
-;;;   4. Server persistence & SMP formal oracle hardening (`REQ-JPROTO-94`):
+;;;   4. Server persistence & fan-out formal oracle hardening (`REQ-JPROTO-94`):
 ;;;      `memtree-journal-save!` / `memtree-journal-load` strict schema/bounds/digest
 ;;;      validation & atomic temp cleanup, `proof-cache-save-disk!` concurrent
 ;;;      atomic saves, and `make-formal-{sysml,cbmc}-oracle-verifier` mutex-guarded
@@ -440,7 +440,7 @@
                   (check (.@ r-sov srfi_rollback_bytes) => 0)))))
           (finally (%cleanup-dir! dir)))))
 
-    (test-case "REQ-JPROTO-94: MemTree journal schema validation, concurrent atomic proof cache & SMP formal oracles"
+    (test-case "REQ-JPROTO-94: MemTree journal schema validation, concurrent atomic proof cache & fan-out formal oracles"
       (let* ((dir   (%make-temp-dir "persist"))
              (jpath (string-append dir "/memtree.journal"))
              (ppath (string-append dir "/proof.ledger")))
@@ -513,7 +513,7 @@
               (check (null? tmps) => #t)
               (check (cdr (assq 'loaded (proof-cache-load-disk! pc2 ppath))) => #t)))
 
-          ;; 3. SMP formal SysML & CBMC oracle verifiers reject bad constructor / telemetry fail-closed
+          ;; 3. fan-out formal SysML & CBMC oracle verifiers reject bad constructor / telemetry fail-closed
           (check (%raises? (lambda () (make-formal-sysml-oracle-verifier -1))) => #t)
           (check (%raises? (lambda () (make-formal-cbmc-oracle-verifier "bad"))) => #t)
           (let ((v-sysml (make-formal-sysml-oracle-verifier 4))

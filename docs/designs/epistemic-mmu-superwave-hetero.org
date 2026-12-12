@@ -22,7 +22,7 @@
 ** 1. Scope, Module Boundaries, Interface Contracts & Architectural Overview
 
 Uniting [[id:kont-adr-0097][ADR-0097]] (OOPP Pyramidal Prefill),
-[[id:kont-adr-0104][ADR-0104]] (True-SMP Zero-Bubble Ping-Pong Async Overlap),
+[[id:kont-adr-0104][ADR-0104]] (Actor-Fanout Zero-Bubble Ping-Pong Async Overlap),
 and [[id:kont-adr-0106][ADR-0106]] (Speculative Tree Verification & =Q8_0= ARM64
 =I8MM= GDN), this specification eliminates hard-coded numeric specialization from
 namespaces/filenames and shatters the *=5,000+ tok/s= Full 40-Layer End-to-End*

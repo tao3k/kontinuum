@@ -25,7 +25,7 @@ and =Qwen2.5-3B-Instruct Q4_0=) and portable POSIX C11 CPU substrate.
 ** Context & Problem Discovered Live in Phase P
 
 Phase M--P introduced Two-Tier HBM<->Host-DRAM cold-KV offloading, disjoint-slab
-True-SMP async prefetch, cost-gated victim protection, and a zero-page-fault
+Actor-Fanout async prefetch, cost-gated victim protection, and a zero-page-fault
 chunked Host-DRAM slab pool ([[file:adr-0010-tiered-kv-and-closed-loop-scheduling.org][ADR-0010]], [[file:adr-0011-cost-gated-prefetch-and-long-context.org][ADR-0011]]).
 
 However, Phase P's live 12K multi-agent evaluation (=Exp P-B=) exposed two
@@ -57,7 +57,7 @@ Before writing C11 or Scheme code, Phase Q was formalized and verified:
     (=hbmGen=), =hbmToDram= / =dramToHbm= bidirectional mirror links,
     Stage-1/Stage-2 async restore copy-pending flags, COW write-split and
     sole-owner in-place mutation invalidation, and safe idle OS trim.
-  - Caught a real SMP concurrency race during modeling: Stage-1 reservation MUST
+  - Caught a real fan-out concurrency race during modeling: Stage-1 reservation MUST
     *not* publish =dramToHbm[sid]= until Stage-2 =memcpy= finishes
     (=invNoPrematureUnfinishedReconverge=), preventing a sibling from
     reconverging onto a half-copied HBM slab.

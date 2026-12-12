@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; True-SMP Runtime Integration Test for the Unified 6-Plane Long-Horizon
+;;; Actor-Fanout Runtime Integration Test for the Unified 6-Plane Long-Horizon
 ;;; Resumable Coordinator (`runtime/evolution/long-horizon-resumable-coordinator.ss`):
 ;;;   - Verifies Ceilings XIX-XXIV + Cross-Plane Defects M6/M7/M8/M9 together
 ;;;     across H = 100, 1,000, and 10,000 steps.

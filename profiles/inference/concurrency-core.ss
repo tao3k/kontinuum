@@ -7,7 +7,7 @@
 ;;;
 ;;;   Pure typed Gerbil records, slot schemas, domain/watermark validators,
 ;;;   hot-swap patch appliers, and canonical FNV-64 digest mixers governing:
-;;;     1. `concurrency-profile-desc` — unified Scheme True-SMP pool sizing,
+;;;     1. `concurrency-profile-desc` — unified Scheme Actor-Fanout pool sizing,
 ;;;        per-workload parallel fanout cutoffs, HBM<->DRAM slice budget,
 ;;;        async IO/F_RDADVISE lane count, and Continuation VM wave quanta.
 ;;;     2. `memory-envelope-desc` — 4G--5G (`4096--5120 MiB`) unified RAM
@@ -16,7 +16,7 @@
 ;;;        layer window size.
 ;;;
 ;;;   Strictly concrete v0.19 types (ZERO `Any`/`:t`) so this
-;;;   module compiles directly into AOT True-SMP `kontinuum-serve` AND is
+;;;   module compiles directly into AOT Actor-Fanout `kontinuum-serve` AND is
 ;;;   wrapped by `ConcurrencyProfileContract` / `MemoryEnvelopeContract` in
 ;;;   `profiles/inference/{types,configs}.ss`.
 
@@ -62,7 +62,7 @@
 (define-proto-struct
   (concurrency-profile-desc ConcurrencyPresetContract %concurrency-preset-proto->desc-raw
    tao3k/kontinuum#concurrency-profile-desc)
-  ((id                      :symbol ProtoSymbol  'default-smp-4)
+  ((id                      :symbol ProtoSymbol  'default-fanout-4)
    (pool-workers            :fixnum ProtoInteger 4)
    (pool-scratch-cap        :fixnum ProtoInteger 64)
    (min-batch-tokenize      :fixnum ProtoInteger 4)
@@ -94,7 +94,7 @@
 ;;; Each tuple: `(name axis value-type domain unit combiner hot-swappable? doc)`.
 (def (concurrency-slot-schema-specs) => :list
   '((pool-workers concurrency range (1 32) "threads" exclusive #f
-     "Persistent zero-alloc Gambit-SMP worker pool lane count")
+     "Persistent zero-alloc Gambit-Multicore worker pool lane count")
     (pool-scratch-cap concurrency range (16 4096) "elems" exclusive #f
      "Pre-allocated per-lane s32vector scratch capacity")
     (min-batch-tokenize concurrency range (1 256) "reqs" exclusive #t

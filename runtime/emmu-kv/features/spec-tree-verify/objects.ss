@@ -19,7 +19,7 @@
       (verify-emmu-spec-tree-prefix! := verify-emmu-spec-tree-prefix!)
       (quantize-emmu-gdn-q8-state! := quantize-emmu-gdn-q8-state!)
       (compile-emmu-gdn-q8-spec-plan := compile-emmu-gdn-q8-spec-plan)
-      (execute-emmu-gdn-q8-spec-tree-smp! := execute-emmu-gdn-q8-spec-tree-smp!)))
+      (execute-emmu-gdn-q8-spec-tree-fanout! := execute-emmu-gdn-q8-spec-tree-fanout!)))
 
 (def (EnableEmmuSpecTreeVerify (inherited :~ object?))
   (.o (:: self inherited)

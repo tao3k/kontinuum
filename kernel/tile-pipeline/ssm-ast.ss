@@ -22,7 +22,7 @@
 ;;;      catastrophic cancellation) into `simdgroup_float8x8` AMX tiles.
 ;;;
 ;;;   Typed AOT compiled module so it links directly into
-;;; AOT True-SMP `kontinuum-serve`.
+;;; AOT Actor-Fanout `kontinuum-serve`.
 
 (import "./msl-staging.ss"
         "./tile-algebra.ss"

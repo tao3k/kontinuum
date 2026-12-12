@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
 // Wave-17 (Ceiling XXXV / Defects M34a-M34e) Strict SysML v2 Structural Contract:
-// Bi-Temporal Zombie-Free Causal-Epoch Still Slab, Lock-Free True-SMP Seqlock
+// Bi-Temporal Zombie-Free Causal-Epoch Still Slab, Lock-Free Actor-Fanout Seqlock
 // Tier-Zero Serving & SRFI-230 Still Wire-Ring Codec Architecture.
 
 package KontinuumBiTemporalZombieFreeCollapseSeqlock {
@@ -41,7 +41,7 @@ package KontinuumBiTemporalZombieFreeCollapseSeqlock {
   }
 
   requirement def LockFreeSeqlockAtomicityReq {
-    doc /* REQ-BZCS-3: Monolithic Gambit still u64vector slab + per-slot SRFI-230 atomic seqlock MUST eliminate torn reads and movable numeric heap arrays under True-SMP. */
+    doc /* REQ-BZCS-3: Monolithic Gambit still u64vector slab + per-slot SRFI-230 atomic seqlock MUST eliminate torn reads and movable numeric heap arrays under Actor-Fanout. */
   }
 
   requirement def ZeroMetalMutexHeadOfLineBlockingReq {

@@ -7,7 +7,7 @@
 ;;;   Zero mutable registries, zero imperative loaders (POO-lowered AOT descriptor core).
 ;;;   Defines `staged-kernel-spec`, `kernel-profile-desc`, and functional delta
 ;;;   composition (`overlay-kernel-profile`), mirroring POO `(.def (... @ [KernelProfile.]))`
-;;;   inheritance for AOT True-SMP `kontinuum-serve`.
+;;;   inheritance for AOT Actor-Fanout `kontinuum-serve`.
 
 (import (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-mix-string)
         (only-in :tao3k/kontinuum/std/ops/binary-cursor-ops fnv64-mix-u32-le)

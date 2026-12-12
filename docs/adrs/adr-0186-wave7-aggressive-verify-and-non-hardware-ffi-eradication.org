@@ -18,7 +18,7 @@ moved EMMU algorithms into top-level =Std.Algorithms= (=662 -> 638= explicit
 =csrc/= sources revealed a massive non-hardware footprint still linked into the
 production runtime =libkontinuum_substrate.dylib= and shackling Scheme:
 1. =csrc/ffi-verify.ss= exposed 66 bindings, of which only 5 were production
-   SMP hot-path helpers (=sample-logits-ex=, =tok-encode-*-off=, =dtype-quant/dequant-rows=);
+   fan-out hot-path helpers (=sample-logits-ex=, =tok-encode-*-off=, =dtype-quant/dequant-rows=);
    the other 61 were test-only C verifiers, microbenches, self-tests, synthetic
    fixture emitters, and C-oracle duplicates.
 2. Production =build-native-lib= compiled all 15 =csrc/verify/*.c= files
@@ -34,7 +34,7 @@ production runtime =libkontinuum_substrate.dylib= and shackling Scheme:
 
 ** Decision
 1. *Complete Physical Eradication of =csrc/ffi-verify.ss= (-61 net FFI)*:
-   Relocate the 5 production SMP hot-path bindings cleanly to =csrc/ffi-engine.ss=
+   Relocate the 5 production fan-out hot-path bindings cleanly to =csrc/ffi-engine.ss=
    (=0= new FFI), physically delete =csrc/ffi-verify.ss=, and remove it from
    =csrc/ffi.ss=.
 2. *Excise All 21 Remaining Non-Production & Non-Hardware FFI (-82 Total FFI)*:
@@ -70,4 +70,4 @@ production runtime =libkontinuum_substrate.dylib= and shackling Scheme:
 ** Formal & Live Verification
 - Lean 4: [[file:../../dev/proofs/lean/VerifyAndNonHardwareExcisionSafety.lean][VerifyAndNonHardwareExcisionSafety.lean]] (=28/28=, =-DwarningAsError=true=, =0 sorry=).
 - SysML v2 (59th): [[file:../../dev/sysml/compiler/structural-context/verify-and-non-hardware-excision-protocols.sysml][verify-and-non-hardware-excision-protocols.sysml]] (=0 errors=, =Audit() = true=).
-- Live M2 Pro True-SMP: clean =build-native-lib= (=0= excised/verify dylib symbols, =OTOOL_CRYPTO_SSL_HITS=0=), =dev/check-actuator-boundary.ss=, clean =build-smp-ffi= & =build-serve-libs=, and =--no-cache= True-SMP suites with hard 90s timeouts.
+- Live M2 Pro Actor-Fanout: clean =build-native-lib= (=0= excised/verify dylib symbols, =OTOOL_CRYPTO_SSL_HITS=0=), =dev/check-actuator-boundary.ss=, clean =build-fanout-ffi= & =build-serve-libs=, and =--no-cache= Actor-Fanout suites with hard 90s timeouts.

@@ -5,7 +5,7 @@
 //   1. Deterministic CAS toolchain signature stamp (`gsc -v` + `cksum`) prevents
 //      spurious `.gerbil/smp-lib` wipes when APFS `clonefile` preserves older CAS
 //      blob mtimes, while guaranteeing refresh whenever `gsc` binary actually changes.
-//   2. Multi-core optimized True-SMP upstream build (`optimize: #t`, `-O1`, `parallelize: #t`,
+//   2. Multi-core optimized Actor-Fanout upstream build (`optimize: #t`, `-O1`, `parallelize: #t`,
 //      zero `(string=? (substring ...))`) stamps `opt=O1` atomically only after full completion.
 //   3. Unified `route-contract.ss` fail-closed exact-integer extraction (`rc-opt-exact-int`)
 //      eliminates all 72 unchecked `(or (hash-get ...) NUM)` sites across the 6
@@ -19,7 +19,7 @@ module cas_toolchain_stamp_optimized_upstream_and_http_plane_int_hardening {
   var stampSig : int
   var stampPresent : bool
   var blobMtime : int
-  var smpLibIntact : bool
+  var fanoutLibIntact : bool
   var spuriousWipes : int
   var validRefreshes : int
   var upstreamOptLevel : int
@@ -47,7 +47,7 @@ module cas_toolchain_stamp_optimized_upstream_and_http_plane_int_hardening {
     stampSig' = 1001,
     stampPresent' = true,
     blobMtime' = 100, // APFS clonefile blob older than gscMtime!
-    smpLibIntact' = true,
+    fanoutLibIntact' = true,
     spuriousWipes' = 0,
     validRefreshes' = 0,
     upstreamOptLevel' = 1,
@@ -62,7 +62,7 @@ module cas_toolchain_stamp_optimized_upstream_and_http_plane_int_hardening {
   // Action 1: CAS materializes an APFS clonefile with older mtime; stamp matches gscSig -> NO wipe!
   action casClonefileMaterialize = all {
     blobMtime' = if (blobMtime > 10) blobMtime - 1 else 10,
-    smpLibIntact' = true,
+    fanoutLibIntact' = true,
     spuriousWipes' = spuriousWipes,
     validRefreshes' = validRefreshes,
     gscSig' = gscSig,
@@ -85,7 +85,7 @@ module cas_toolchain_stamp_optimized_upstream_and_http_plane_int_hardening {
     stampSig' = gscSig + 1,
     stampPresent' = true,
     blobMtime' = gscMtime + 10,
-    smpLibIntact' = true,
+    fanoutLibIntact' = true,
     spuriousWipes' = spuriousWipes,
     validRefreshes' = validRefreshes + 1,
     upstreamOptLevel' = 1,
@@ -113,7 +113,7 @@ module cas_toolchain_stamp_optimized_upstream_and_http_plane_int_hardening {
       stampSig' = stampSig,
       stampPresent' = stampPresent,
       blobMtime' = blobMtime,
-      smpLibIntact' = smpLibIntact,
+      fanoutLibIntact' = fanoutLibIntact,
       spuriousWipes' = spuriousWipes,
       validRefreshes' = validRefreshes,
       upstreamOptLevel' = upstreamOptLevel,
@@ -140,7 +140,7 @@ module cas_toolchain_stamp_optimized_upstream_and_http_plane_int_hardening {
       stampSig' = stampSig,
       stampPresent' = stampPresent,
       blobMtime' = blobMtime,
-      smpLibIntact' = smpLibIntact,
+      fanoutLibIntact' = fanoutLibIntact,
       spuriousWipes' = spuriousWipes,
       validRefreshes' = validRefreshes,
       upstreamOptLevel' = upstreamOptLevel,
@@ -164,7 +164,7 @@ module cas_toolchain_stamp_optimized_upstream_and_http_plane_int_hardening {
       stampSig' = stampSig,
       stampPresent' = stampPresent,
       blobMtime' = blobMtime,
-      smpLibIntact' = smpLibIntact,
+      fanoutLibIntact' = fanoutLibIntact,
       spuriousWipes' = spuriousWipes,
       validRefreshes' = validRefreshes,
       upstreamOptLevel' = upstreamOptLevel,
@@ -181,7 +181,7 @@ module cas_toolchain_stamp_optimized_upstream_and_http_plane_int_hardening {
     httpOmittedFieldRequest,
   }
 
-  val invNoSpuriousClonefileWipe = spuriousWipes == 0 and smpLibIntact
+  val invNoSpuriousClonefileWipe = spuriousWipes == 0 and fanoutLibIntact
   val invStampMatchesToolchain = stampPresent and stampSig == gscSig
   val invUpstreamOptimizedAndStamped = upstreamOptLevel >= 1 and upstreamStampWritten
   val invZeroUncheckedHttpServingInts = uncheckedServingIntSites == 0

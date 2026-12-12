@@ -33,6 +33,6 @@ We land *Wave-14* strictly in pure Gerbil Scheme with *0 new C/FFI symbols* and 
 - *Gate 1 (Formal Proofs)*:
   - Lean 4: [[file:../../dev/proofs/lean/StagedWireCodecAndAutoSealSafety.lean][StagedWireCodecAndAutoSealSafety.lean]] (=25/25= theorems, =-DwarningAsError=true=, =0 sorry=, =0 axioms=, =DIGIT_IDENTS=[]=).
   - SysML v2 (#66th session package): [[file:../../dev/sysml/compiler/structural-context/staged-wire-codec-and-autoseal-protocols.sysml][staged-wire-codec-and-autoseal-protocols.sysml]] (=sysml -validate -strict=, =0 errors=, =AuditWaveFourteenSafety() = true=, =5= witnesses).
-- *Gate 2 (True-SMP Apple M2 Pro Silicon Proof)*:
+- *Gate 2 (Actor-Fanout Apple M2 Pro Silicon Proof)*:
   - [[file:../../t/integration/server/wave14-staged-wire-codec-and-autoseal-test.ss][wave14-staged-wire-codec-and-autoseal-test.ss]] + regression suites via =gxtest --no-cache= under =GAMBOPT=p8=.
   - Live Apple M2 Pro (=w=1, 4, 8=) Before-vs-After Wire Serialization & Auto-Seal Cold-Restart Benchmarks.

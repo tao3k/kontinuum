@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; True-SMP Server Unit Suite: Live Embedded `:gerbil-ascent` Semi-Naive
+;;; Actor-Fanout Server Unit Suite: Live Embedded `:gerbil-ascent` Semi-Naive
 ;;; Datalog C4 Graph-KV Engine (`compiler/stratum-graph-kv/ascent-live.ss` +
 ;;; `server/emmu-kv-tiering-plane/graph-kv-serve.ss`).
 

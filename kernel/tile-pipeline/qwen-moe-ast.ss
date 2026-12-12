@@ -17,7 +17,7 @@
 ;;;     8. `kont_msl_qwen4_moe_gate_up_silu_f32`   (0 B SRAM, 4SG/TG fused top-k MoE gate*up SiLU)
 ;;;     9. `kont_msl_qwen4_moe_down_accum_f32`     (0 B SRAM, 4SG/TG fused top-k MoE down+weight accum)
 ;;;
-;;; Compiled AOT True-SMP shader CST module (composable with POO prototypes).
+;;; Compiled AOT Actor-Fanout shader CST module (composable with POO prototypes).
 
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c-ast

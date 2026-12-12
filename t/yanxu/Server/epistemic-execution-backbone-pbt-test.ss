@@ -4,7 +4,7 @@
 ;;;
 ;;; Namespace: :tao3k/kontinuum/t/yanxu/Server/epistemic-execution-backbone-pbt-test
 ;;; Feature:   Declarative `Std.Testing` PBT, O(1) complexity law, benchmark,
-;;;            and True-SMP `-:p4` lock-free seqlock verification suite for
+;;;            and Actor-Fanout `-:p4` lock-free seqlock verification suite for
 ;;;            `runtime/emmu-kv/epistemic-arena.ss` and
 ;;;            `server/epistemic-plane/epistemic-execution-backbone.ss`.
 
@@ -227,8 +227,8 @@
   EpistemicExecutionBackboneSpec.)
 
 (def epistemic-execution-backbone-pbt-test
-  (test-suite "Epistemic Execution Backbone: Lock-Free Plane-A SMP, DELC Pipeline, CLOS-MOP & Atomic Shutdown"
-    (test-case "True-SMP lock-free Plane-A seqlock stress: 0 torn reads under concurrent publish/evict"
+  (test-suite "Epistemic Execution Backbone: Lock-Free Plane-A fan-out, DELC Pipeline, CLOS-MOP & Atomic Shutdown"
+    (test-case "Actor-Fanout lock-free Plane-A seqlock stress: 0 torn reads under concurrent publish/evict"
       (let* ((arena (emmu-arena-create-native 16))
              (hsp-a (%make-filled-u8 32 #x5A))
              (hsp-b (%make-filled-u8 32 #xA5))

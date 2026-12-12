@@ -10,17 +10,17 @@
 - Quint Bounded Concurrency Model: [[file:../../dev/proofs/quint/runtime_sync_publication_spec.qnt][runtime_sync_publication_spec.qnt]]
 
 * 1. Problem Statement and Exposed Concurrency Bugs
-Following convergence of `engine/`, `profiles/`, `runtime/config/`, `runtime/residency/`, and `runtime/emmu-kv/`, a static audit of the remaining `runtime/` tree exposed exactly ten residual raw `mutex-lock!` sites (and sixteen raw `mutex-unlock!` calls) harboring three concrete True-SMP concurrency defects:
+Following convergence of `engine/`, `profiles/`, `runtime/config/`, `runtime/residency/`, and `runtime/emmu-kv/`, a static audit of the remaining `runtime/` tree exposed exactly ten residual raw `mutex-lock!` sites (and sixteen raw `mutex-unlock!` calls) harboring three concrete Actor-Fanout concurrency defects:
 
 1. *Broken Double-Checked Locking and Exception Deadlock (`runtime/substrate-bridge/substrate-bridge.ss`)*:
-   `active-substrate-caps` performed an unfenced read/write of mutable global `*cached-substrate-caps*` (unsafe under Gambit True-SMP `GAMBOPT=p4`) and called `(query-substrate-caps)` inside a raw `mutex-lock!` without `unwind-protect` or guard unwinding — permanently deadlocking `*cached-substrate-caps-mu*` if capability probing ever raised an exception.
+   `active-substrate-caps` performed an unfenced read/write of mutable global `*cached-substrate-caps*` (unsafe under Gambit Actor-Fanout `GAMBOPT=p4`) and called `(query-substrate-caps)` inside a raw `mutex-lock!` without `unwind-protect` or guard unwinding — permanently deadlocking `*cached-substrate-caps-mu*` if capability probing ever raised an exception.
 2. *Mutex-Serialized Temp-File Sequence Counter (`runtime/emmu/durable-checkpoint-codec.ss`)*:
    `dsc-write-atomic-string!` acquired a global mutex `%dsc-tmp-mu` solely to increment `%dsc-tmp-seq` by `1` for `.dsc.<pid>.<seq>.tmp` filenames, introducing unnecessary cross-actor lock contention on concurrent checkpoint flushes.
 3. *Continuation-Unsafe `with-catch` and Hand-Rolled Mutex Wrappers across EMMU and Recurrent State*:
    Five EMMU registries (`durable-streaming-checkpoint.ss`, `streaming-silicon-fabric.ss`, `resumable-silicon-bank.ss`, `federated-bloom-inventory.ss`, `distributed-protocol-bridge.ss`) unlocked raw mutexes inside `with-catch`, which leaks the lock permanently on non-local continuation escapes (`call/cc`, `shift/reset`, `thread-terminate!`), while three remaining modules (`topology-governor.ss`, `federated-quorum-reconciler.ss`, `runtime/recurrent-state/objects.ss`) hand-rolled raw `dynamic-wind` / `unwind-protect` around `mutex-lock!` / `mutex-unlock!`.
 
-* 2. Native `:std/sync/*` Architecture (Zero Custom SMP Wrapper Layer)
-Rather than introducing any custom SMP abstraction layer, every affected runtime module converges directly onto Gerbil Scheme's native `:std/sync/atomic` and `:std/sync/mutex-guard` primitives:
+* 2. Native `:std/sync/*` Architecture (Zero Custom fan-out Wrapper Layer)
+Rather than introducing any custom fan-out abstraction layer, every affected runtime module converges directly onto Gerbil Scheme's native `:std/sync/atomic` and `:std/sync/mutex-guard` primitives:
 
 - *Wait-Free Acquire/Release Capability Once-Publication (`runtime/substrate-bridge/substrate-bridge.ss`)*:
   Replaces `*cached-substrate-caps*` with `(def *cached-substrate-caps-box* (make-atomic-box #f))`. The hot path performs a single wait-free `(atomic-box-ref *cached-substrate-caps-box* (memory-order acquire))`. On cold start, a single-flight `(with-owned-mutex-wait *cached-substrate-caps-mu* ...)` re-checks the atomic box, probes `(query-substrate-caps)`, and publishes with `(atomic-box-set! *cached-substrate-caps-box* fresh (memory-order release))` while guaranteeing unlock on any exception or continuation escape.
@@ -44,4 +44,4 @@ Rather than introducing any custom SMP abstraction layer, every affected runtime
 
 * 4. Verification Closure
 - Static audit confirms strictly `0` raw `mutex-lock!` and `0` raw `mutex-unlock!` across `engine/`, `profiles/`, and `runtime/`.
-- Fast zero-GPU `gxtest` suite (`t/yanxu/Runtime/runtime-sync-publication-convergence-pbt-test.ss`) verifies exception and `call/cc` escape lock release, `O-const` wait-free `active-substrate-caps` throughput, concurrent `dsc-write-atomic-string!` uniqueness, dual-slot poison immunity, and `kv-pool` COW isolation, alongside existing EMMU integration suites and `GAMBOPT=p4` `:std/sync/nursery` True-SMP multi-actor stress.
+- Fast zero-GPU `gxtest` suite (`t/yanxu/Runtime/runtime-sync-publication-convergence-pbt-test.ss`) verifies exception and `call/cc` escape lock release, `O-const` wait-free `active-substrate-caps` throughput, concurrent `dsc-write-atomic-string!` uniqueness, dual-slot poison immunity, and `kv-pool` COW isolation, alongside existing EMMU integration suites and `GAMBOPT=p4` `:std/sync/nursery` Actor-Fanout multi-actor stress.

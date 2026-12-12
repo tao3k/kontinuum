@@ -53,9 +53,9 @@ twelve residual raw-mutex modules (=69= executable =mutex-lock!= /
    =(current-emmu-audit-policy-controller)= while holding their own local
    serving mutex, creating nested lock acquisition across adapters.
 
-* 2. Post-Bandwidth Pure-Scheme Architecture (Zero Custom SMP Wrapper Layers)
+* 2. Post-Bandwidth Pure-Scheme Architecture (Zero Custom fan-out Wrapper Layers)
 
-All twelve modules converge directly onto Gerbil-SMP native
+All twelve modules converge directly onto Gerbil-Actor native
 =:std/sync/atomic= and =:std/sync/mutex-guard=:
 
 - *Wait-Free Singleton Fast-Path*: Every singleton adapter stores its active

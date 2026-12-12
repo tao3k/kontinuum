@@ -4,7 +4,7 @@
  * CBMC Bounded Model Checking Harness for CUDA Selective Final-Token Logits
  * Compaction (`compute_logits == 2`) and Fail-Closed NaN-Safe Masked Argmax
  * (`csrc/core/arena.c` & `csrc/backends/cuda/cuda_looped_depth.cuh`,
- * `Kontinuum.Runtime.SmpSpecCoexecAndCudaLoopedSelective`).
+ * `Kontinuum.Runtime.FanoutSpecCoexecAndCudaLoopedSelective`).
  *
  * Proves:
  *   1. Empty bitset returns `-1` fail-closed (NEVER banned token `0`).

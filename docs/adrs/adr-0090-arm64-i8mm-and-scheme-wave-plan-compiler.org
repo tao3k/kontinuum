@@ -16,7 +16,7 @@
 :SDD_KIND: decision
 :SDD_STATUS: accepted
 :SDD_VIEWPOINT: architecture
-:SDD_PARENT: [[id:kont-adr-0089][ADR-0089 Extreme Separation of Gerbil-Scheme and C Frameworks & True-SMP Chase-Lev Work-Stealing Speculative Wave Cascade]]
+:SDD_PARENT: [[id:kont-adr-0089][ADR-0089 Extreme Separation of Gerbil-Scheme and C Frameworks & Actor-Fanout Chase-Lev Work-Stealing Speculative Wave Cascade]]
 :SYSML_PACKAGE: KontinuumArm64I8mmWavePlanProtocols
 :END:
 
@@ -59,11 +59,11 @@ coalesced into CSR expert buckets in deterministic LPT order.
   - `compile-gemm-dispatch-plan`: Dynamically selects `'f32-k-tiled` (whenever
     `require-f32-0ulp?` is true or `B < 4`), `'i8mm-smmla`, `'sdot`, or `'scalar-q8`
     based strictly on verified hardware capabilities, and dispatches disjoint
-    8-row-aligned tiles across `ADR-0089`'s Chase-Lev `dynamic-wave-execute-smp!`
+    8-row-aligned tiles across `ADR-0089`'s Chase-Lev `dynamic-wave-execute-fanout!`
     after quantizing and packing activations once.
-  - `compile-moe-wave-plan` & `execute-moe-wave-plan-smp!`: Compiles live top-K
+  - `compile-moe-wave-plan` & `execute-moe-wave-plan-fanout!`: Compiles live top-K
     router assignments into canonical CSR expert buckets sorted in deterministic
-    LPT order (`count desc`, `expert_id asc`), steals heavy experts across True-SMP
+    LPT order (`count desc`, `expert_id asc`), steals heavy experts across Actor-Fanout
     Gambit workers, and reduces per-token outputs in canonical top-K slot order.
 - [[file:../../server/spec-batch.ss][spec-batch.ss]]:
   Exposes `spec-batch-compile-wave-dispatch-plan` directly on the live speculative

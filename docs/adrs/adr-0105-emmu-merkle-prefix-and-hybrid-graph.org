@@ -16,7 +16,7 @@
 :SDD_KIND: decision
 :SDD_STATUS: accepted
 :SDD_VIEWPOINT: architecture
-:SDD_PARENT: [[id:kont-adr-0104][ADR-0104 True-SMP Zero-Bubble Ping-Pong Dual-Engine Overlap & Seqlock Hysteresis EMMU KV Tier Migration (Runtime.emmu +async-overlap)]]
+:SDD_PARENT: [[id:kont-adr-0104][ADR-0104 Actor-Fanout Zero-Bubble Ping-Pong Dual-Engine Overlap & Seqlock Hysteresis EMMU KV Tier Migration (Runtime.emmu +async-overlap)]]
 :SYSML_PACKAGE: KontinuumEmmuMerkleHybridGraphProtocols
 :END:
 

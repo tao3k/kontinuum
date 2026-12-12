@@ -448,7 +448,7 @@
 ;; -------------------------------------------------------------------------
 ;;
 ;; Eliminates per-response heap `u8vector` allocation and H19 `gc=2` pauses by
-;; cycling preallocated immortal Gambit `still` byte-buffer slots across True-SMP
+;; cycling preallocated immortal Gambit `still` byte-buffer slots across Actor-Fanout
 ;; HTTP/TLS serving cores with a single lock-free `atomic-fxbox-fetch-add!`.
 
 (def (%ring-next-pow-two (n : :fixnum)) => :fixnum

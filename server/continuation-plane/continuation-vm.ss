@@ -8,12 +8,12 @@
 ;;; Unifies Kontinuum's SRFI-226 delimited continuations, state-aware Unified
 ;;; Checkpoint Protocol (`paged-kv` / `mla-latent` / `ssm-snapshot`), O(1) COW
 ;;; prefix forks, Lock-Free CAS Byte-DFA, SplitMix64 0-ULP sampler, Looped
-;;; Dynamic Depth, and True-SMP Parallel Verifiers into six composable runtime
+;;; Dynamic Depth, and Actor-Fanout Parallel Verifiers into six composable runtime
 ;;; primitives executed at zero distance from the KV/MLA/SSM arena:
 ;;;   1. `vm-fork-k!`                 (O(1) COW BranchState fork, 0 KV copy)
 ;;;   2. `vm-gen-until!`              (batched GPU wave + delimiter/margin/EOS cut)
 ;;;   3. `vm-rewind-with-constraint!` (SRFI-226 atomic 6-tuple rollback + mask)
-;;;   4. `vm-race-verified!`          (SMP parallel verifiers + CAS winner + prune)
+;;;   4. `vm-race-verified!`          (fan-out parallel verifiers + CAS winner + prune)
 ;;;   5. `vm-set-loop-depth!`         (zero-refold dynamic Looped-Depth escalation)
 ;;;   6. `vm-with-linear-effect!`     (one-shot CAS external effect commit guard)
 ;;;
@@ -330,7 +330,7 @@
               (%apply-sampled-token! s (vector-ref bvec i) sp dfa eos nt clp rf step-cap ct max-toks))))))))
 
 ;; Primitive 4 (`race-verified`): evaluates `'suspended` branches in parallel
-;; on True-SMP P-cores OUTSIDE the GPU scheduler lock (100% overlapped with live
+;; on Actor-Fanout P-cores OUTSIDE the GPU scheduler lock (100% overlapped with live
 ;; SSE waves!), then performs CAS winner election, loser slab release & SRFI-226
 ;; rewinds in one microsecond cooperative quantum.
 (def (vm-race-verified! (s : server-state) (branches : :list) (root-ckpt : unified-checkpoint)
@@ -349,8 +349,8 @@
                       (vector-set! tvec i (vm-branch-text (vector-ref bvec i)))
                       (lp (fx+ i 1)))))
                (_ov (unless direct? (vm-record-verifier-overlap! s)))
-               ;; True-SMP parallel verifier executes WITHOUT holding GPU scheduler!
-               (vres (smp-verify-candidates-parallel! sp.verifier tvec 4))
+               ;; Actor-Fanout parallel verifier executes WITHOUT holding GPU scheduler!
+               (vres (fanout-verify-candidates-parallel! sp.verifier tvec 4))
                (v-ms (* (- (now-s) t-v0) 1000.0))
                (race-first? (or (string=? sp.strategy "race_verified")
                                 (string=? sp.strategy "verify_and_rewind")
@@ -710,7 +710,7 @@
 
 ;; Thread-safe public execution entrypoint: cooperatively interleaves single GPU
 ;; wave quanta with live continuous-batching SSE traffic while running external
-;; True-SMP CPU verifiers & BPE outside the scheduler thread.
+;; Actor-Fanout CPU verifiers & BPE outside the scheduler thread.
 (def (execute-continuation-program! (st : server-state) (req-id : :string) (prompt-str : :string)
                                     (spec : program-spec) (producer-key : :string) (scope : kv-scope)
                                     (req-cdfa :? :t := #f) (direct? : :boolean := #f)

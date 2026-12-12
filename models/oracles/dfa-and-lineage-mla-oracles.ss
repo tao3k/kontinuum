@@ -7,7 +7,7 @@
 ;;; Frontier Safetensors MLA/SSM/FP8 Checked Span Validation.
 ;;;
 ;;;   Typed AOT compiled module so it runs uniformly under
-;;; Yuanxu host PBT suites and directly into AOT True-SMP `kontinuum-serve`.
+;;; Yuanxu host PBT suites and directly into AOT Actor-Fanout `kontinuum-serve`.
 
 (export +oracle-dfa-max-states+
         +oracle-cu-lin-mla-smem-cow4+

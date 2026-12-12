@@ -58,10 +58,10 @@ concrete synchronization and memory-ordering defects:
    decode/coalesce routes while epistemic search and policy evolution acquire
    only ~state-mtx~; rank-ordered acyclicity must be formally proven.
 
-* 2. Native `:std/sync/*` Architecture (Zero Custom SMP Abstraction Layers)
+* 2. Native `:std/sync/*` Architecture (Zero Custom fan-out Abstraction Layers)
 
-Every one of the `21` modules converges directly onto Gerbil-SMP native
-primitives with zero custom SMP wrappers:
+Every one of the `21` modules converges directly onto Gerbil-Actor native
+primitives with zero custom fan-out wrappers:
 
 - *Group A (`gguf-tokenizer.ss`)*: Native ~with-owned-mutex-wait~ around all
   four cache critical sections, keeping file loads and ~(##gc)~ strictly outside

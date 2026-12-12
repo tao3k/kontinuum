@@ -5,7 +5,7 @@
   Namespace: Proofs.Lean.Runtime.Concurrency
   Feature:   ActorRaceQuorumStreamProtocol
 
-  Unbounded Universal Safety Proofs for Native Gerbil-SMP Zero-Condvar Race,
+  Unbounded Universal Safety Proofs for Native Gerbil-Actor Zero-Condvar Race,
   CALM Quorum, Micro-Stream Broker & DirectReplyPeer Callback Dispatch
   (`runtime/concurrency/race-coordinator.ss`, `runtime/concurrency/micro-stream.ss`,
   `server/actor-protocol/cluster-router.ss`), mechanized on `tao3k/lean-poo` (`v4.34.0`).

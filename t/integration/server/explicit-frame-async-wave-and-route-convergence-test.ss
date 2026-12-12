@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Real-Hardware Adversarial E2E Suite for Explicit-Frame Zero-Capture Async
-;;; Wave Suspension, True-SMP Concurrency Races & ADR-0118 / REQ-IDWR-86
+;;; Wave Suspension, Actor-Fanout Concurrency Races & ADR-0118 / REQ-IDWR-86
 ;;; Cross-Island Route Convergence (`ADR-0130`, `REQ-FRAME-1..5`, Phase 83).
 
 (import :std/test
@@ -208,7 +208,7 @@
                                 (check (hash-get srep "suspend_mode") => (symbol->string smode))
                                 (check (hash-get srep "pin_mode") => "watch-only")
                                 (check (%seal-f32 s) => (%seal-f32 (make-f32vector 256 0.25)))
-                                ;; Cross-thread True-SMP resume
+                                ;; Cross-thread Actor-Fanout resume
                                 (let* ((wid (hash-get srep "wave_id"))
                                        (t2 (%now-ms))
                                        (out (thread-join!
@@ -419,7 +419,7 @@
               (check (hash-get tel "active_pins") => 0)
               (check (hash-get tel "conservation_ok") => #t))))
 
-        ;; 3) 8-thread True-SMP concurrent resume race on ONE explicit-frame slot: strictly 1x200 + 7x409!
+        ;; 3) 8-thread Actor-Fanout concurrent resume race on ONE explicit-frame slot: strictly 1x200 + 7x409!
         (let-values (((_gw wt _env _cb _co _tb probe adp) (%make-fixture)))
           (let ((s (make-f32vector 256 0.25))
                 (h (make-f32vector 12 -1.0)))

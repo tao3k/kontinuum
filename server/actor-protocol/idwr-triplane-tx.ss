@@ -16,7 +16,7 @@
 ;;;      waves over live loopback/network TCP to a coalescing `idwr-mesh-actor` service.
 ;;;   4. Workspace-Aware Formal Verifier Oracles (`make-workspace-clang-oracle`,
 ;;;      `make-workspace-cbmc-oracle`, `make-workspace-sysml-oracle`) running directly against
-;;;      mutated multi-file repositories on disk in parallel True-SMP threads.
+;;;      mutated multi-file repositories on disk in parallel Actor-Fanout threads.
 ;;;   5. Tri-Plane Atomic `epistemic-amb` Loop (`run-triplane-epistemic-tx!`):
 ;;;      simultaneously binds Neural Plane (zero-syscall single-mmap `PackStore` rewind),
 ;;;      Workspace Plane (atomic multi-file rollback/commit), and Symbolic Plane
@@ -543,7 +543,7 @@
                        (files (%cand-files cand)))
                   ;; Mutate workspace files atomically inside this speculative branch
                   (for-each (lambda (fc) (tx-workspace-write! ws (car fc) (cdr fc))) files)
-                  ;; Run parallel True-SMP formal verifiers against disk + child scope
+                  ;; Run parallel Actor-Fanout formal verifiers against disk + child scope
                   (let-values (((all-ok? notes) (%parallel-verify-all verifiers child idx probs cand)))
                     (if all-ok?
                       (let* ((cm (tx-workspace-commit! ws))

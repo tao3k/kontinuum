@@ -4,7 +4,7 @@
 ;;;
 ;;; Pure Single-Source-of-Truth C4-Linearized Graph-Native KV Core (`compiler/stratum-graph-kv/core.ss`):
 ;;;   Shared directly by BOTH the Yuanxu POO/Ascent compiler (`compiler/stratum-graph-kv/objects.ss`)
-;;;   and the True-SMP OpenAI HTTP server (`server/graph-kv-serve.ss`) — zero duplicated
+;;;   and the Actor-Fanout OpenAI HTTP server (`server/graph-kv-serve.ss`) — zero duplicated
 ;;;   canonicalization, FNV-1a hashing, wire projection, C4 linearization, transitive
 ;;;   invalidation, Tier-2 PIC gate, or lossless epoch-rebase logic.
 ;;;   Imports ONLY `:gerbil/runtime/c3` (zero external package deps, zero `Any` types).

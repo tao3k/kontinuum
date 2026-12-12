@@ -7,7 +7,7 @@
 // Feature Description:
 //   State-machine model for Kontinuum's Pure-Scheme Tier-3 Content-Addressed
 //   Persistent Disk KV Prefix Store (`runtime/emmu-kv/tier-disk-store.ss`).
-//   Verifies under concurrent SMP interleavings:
+//   Verifies under concurrent fan-out interleavings:
 //     - Exact-once atomic close fence and post-destroy fail-closed rejection;
 //     - Lock-free staged temp write + locked atomic rename & dedup commit;
 //     - Exact disk byte-budget conservation (`usedBytes == sum(index)` and

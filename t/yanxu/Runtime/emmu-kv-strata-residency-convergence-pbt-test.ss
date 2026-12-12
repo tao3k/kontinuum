@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Single-Authority EMMU-KV Sparse MoE Strata Residency Convergence &
-;;; True-SMP Coherency Verification Suite (`(emmu-kv +strata-residency)`).
+;;; Actor-Fanout Coherency Verification Suite (`(emmu-kv +strata-residency)`).
 
 (import :std/test
         :std/sync/atomic
@@ -209,7 +209,7 @@
         (check (hash-ref (moe-strata-stats tbl) "pinned_hot") => 0)
         (check (hash-ref (moe-strata-stats tbl) "closed") => #t)))
 
-    (test-case "True-SMP 4-thread concurrent receipt pin/unpin and exact-once close stress"
+    (test-case "Actor-Fanout 4-thread concurrent receipt pin/unpin and exact-once close stress"
       (let* ((eb      4096)
              (tbl     (create-moe-strata-table 2 8 eb (* 8 eb) (* 8 eb)))
              (winners (make-atomic-fxbox 0))

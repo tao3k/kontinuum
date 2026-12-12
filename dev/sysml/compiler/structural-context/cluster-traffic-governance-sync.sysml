@@ -34,7 +34,7 @@ package ClusterTrafficGovernanceSync {
   }
 
   requirement def <'REQ-CTG-1'> NativeStdSyncTrafficGovernanceConvergence {
-    doc /* All cluster traffic governance inflight counters, telemetry counters, protocol snapshots, canary epochs, and bucket locks shall converge directly onto native Gerbil :std/sync/atomic and :std/sync/mutex-guard with zero raw mutex-lock! calls and zero custom SMP wrapper abstractions. */
+    doc /* All cluster traffic governance inflight counters, telemetry counters, protocol snapshots, canary epochs, and bucket locks shall converge directly onto native Gerbil :std/sync/atomic and :std/sync/mutex-guard with zero raw mutex-lock! calls and zero custom fan-out wrapper abstractions. */
   }
 
   requirement def <'REQ-CTG-2'> LosslessBoundedTokenBucketsWithOverflowFallback {
@@ -58,7 +58,7 @@ package ClusterTrafficGovernanceSync {
   }
 
   verification def VerifyClusterTrafficGovernanceSync {
-    doc /* Closed-loop verification combining Lean 4 proofs, Quint state-machine simulation, zero-GPU Std.Testing PBT/complexity/bench, and GAMBOPT=p4 True-SMP nursery stress. */
+    doc /* Closed-loop verification combining Lean 4 proofs, Quint state-machine simulation, zero-GPU Std.Testing PBT/complexity/bench, and GAMBOPT=p4 Actor-Fanout nursery stress. */
     objective {
       verify requirement : NativeStdSyncTrafficGovernanceConvergence;
       verify requirement : LosslessBoundedTokenBucketsWithOverflowFallback;

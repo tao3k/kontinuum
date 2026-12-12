@@ -68,7 +68,7 @@
       (sweep-global-spines! s now force-all?)
       (sweep-subblock-prompt-cache! force-all? now)
       (when force-all?
-        (smp-post-clear-stream-tails!))
+        (fanout-post-clear-stream-tails!))
       (when (and force-all? clear-lineage?)
         (clear-lineage-pool!))
       (when (and (or force-all? (and (fx= (hash-length s.session-seqs) 0)
@@ -231,7 +231,7 @@
                (set! r.ttl-cached r.plen)
                (atomic-fxbox-fetch-add! s.ttl-hits 1 (memory-order relaxed))
                (when r.stream?
-                 (smp-post-emit-token! s r sb-tok)))
+                 (fanout-post-emit-token! s r sb-tok)))
               ((and (fx> start-pos 0) (fx> keep-blks 0))
                (using (ps best-ps :- pinned-session)
                  (let-values (((ready? from-dram? rest-ms)

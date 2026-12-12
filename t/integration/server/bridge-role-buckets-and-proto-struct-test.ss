@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; True-SMP E2E & Contract Gate for ADR-0149 (REQ-JPROTO-36..40):
+;;; Actor-Fanout E2E & Contract Gate for ADR-0149 (REQ-JPROTO-36..40):
 ;;;   1. REQ-JPROTO-36: Generic POO-slot-driven `bridge-role-buckets` compiler,
 ;;;      fail-closed validation (reserved `'protocol`, duplicate name, empty
 ;;;      prefix, overlapping prefixes, cross-bucket path conflict), multi-hop

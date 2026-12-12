@@ -72,7 +72,7 @@ harbored six concrete concurrency and lifecycle defects:
      `default-ws-pool-submit-async!`), partial-spawn actor rollback,
      channel-backed unwind-safe wave barrier, atomic wave slots, and
      unwind-safe broker wait reset; wire `runtime/wave-pipeline/dynamic-pipeline.ss`
-     and `server/compute-plane/worker-executor.ss` onto the borrow-fenced
+     and `runtime/concurrency/features/actor-executor/executor.ss` onto the borrow-fenced
      entrypoints.
    - `race-coordinator.ss`: Two-phase linearizable winner publication
      (`claim-box -> atomic payload release -> winner-box publish -> broadcast`),

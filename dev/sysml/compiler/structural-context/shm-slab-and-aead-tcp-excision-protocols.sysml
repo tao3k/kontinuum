@@ -23,7 +23,7 @@ package ZeroLegacyShmSlabAndAeadTcpExcisionProtocols {
         attribute legacyShmTcpCFiles : Integer;
         attribute legacyShmTcpFfiLeaks : Integer;
         attribute runtimeEmmuKvFfiImports : Integer;
-        attribute stdRedundantSmpModules : Integer;
+        attribute stdRedundantFanoutModules : Integer;
         attribute epistemicMmuFfiImports : Integer;
         attribute aeadKeyBytesRequired : Integer;
         attribute slabPageAlignBytes : Integer;
@@ -46,7 +46,7 @@ package ZeroLegacyShmSlabAndAeadTcpExcisionProtocols {
             (legacyShmTcpCFiles == 0) and
             (legacyShmTcpFfiLeaks == 0) and
             (runtimeEmmuKvFfiImports == 0) and
-            (stdRedundantSmpModules == 0) and
+            (stdRedundantFanoutModules == 0) and
             (epistemicMmuFfiImports == 0) and
             (aeadKeyBytesRequired == 32) and
             (slabPageAlignBytes == 4096);
@@ -68,7 +68,7 @@ package ZeroLegacyShmSlabAndAeadTcpExcisionProtocols {
             :>> legacyShmTcpCFiles = 0;
             :>> legacyShmTcpFfiLeaks = 0;
             :>> runtimeEmmuKvFfiImports = 0;
-            :>> stdRedundantSmpModules = 0;
+            :>> stdRedundantFanoutModules = 0;
             :>> epistemicMmuFfiImports = 0;
             :>> aeadKeyBytesRequired = 32;
             :>> slabPageAlignBytes = 4096;
@@ -89,7 +89,7 @@ package ZeroLegacyShmSlabAndAeadTcpExcisionProtocols {
             :>> legacyShmTcpCFiles = 1;
             :>> legacyShmTcpFfiLeaks = 0;
             :>> runtimeEmmuKvFfiImports = 0;
-            :>> stdRedundantSmpModules = 0;
+            :>> stdRedundantFanoutModules = 0;
             :>> epistemicMmuFfiImports = 0;
             :>> aeadKeyBytesRequired = 32;
             :>> slabPageAlignBytes = 4096;
@@ -110,7 +110,7 @@ package ZeroLegacyShmSlabAndAeadTcpExcisionProtocols {
             :>> legacyShmTcpCFiles = 0;
             :>> legacyShmTcpFfiLeaks = 0;
             :>> runtimeEmmuKvFfiImports = 0;
-            :>> stdRedundantSmpModules = 0;
+            :>> stdRedundantFanoutModules = 0;
             :>> epistemicMmuFfiImports = 0;
             :>> aeadKeyBytesRequired = 32;
             :>> slabPageAlignBytes = 4096;
@@ -131,13 +131,13 @@ package ZeroLegacyShmSlabAndAeadTcpExcisionProtocols {
             :>> legacyShmTcpCFiles = 0;
             :>> legacyShmTcpFfiLeaks = 0;
             :>> runtimeEmmuKvFfiImports = 1;
-            :>> stdRedundantSmpModules = 0;
+            :>> stdRedundantFanoutModules = 0;
             :>> epistemicMmuFfiImports = 0;
             :>> aeadKeyBytesRequired = 32;
             :>> slabPageAlignBytes = 4096;
         }
 
-        part mutantStdSmpBloat : WaveNineExcisionAudit {
+        part mutantStdFanoutBloat : WaveNineExcisionAudit {
             :>> priorTotalFfi = 539;
             :>> remainingTotalFfi = 502;
             :>> priorShmFfi = 51;
@@ -152,7 +152,7 @@ package ZeroLegacyShmSlabAndAeadTcpExcisionProtocols {
             :>> legacyShmTcpCFiles = 0;
             :>> legacyShmTcpFfiLeaks = 0;
             :>> runtimeEmmuKvFfiImports = 0;
-            :>> stdRedundantSmpModules = 1;
+            :>> stdRedundantFanoutModules = 1;
             :>> epistemicMmuFfiImports = 0;
             :>> aeadKeyBytesRequired = 32;
             :>> slabPageAlignBytes = 4096;
@@ -163,7 +163,7 @@ package ZeroLegacyShmSlabAndAeadTcpExcisionProtocols {
             (not mutantLegacyShmCLeak.compliant) and
             (not mutantDylibSymbolLeak.compliant) and
             (not mutantEmmuKvFfiImport.compliant) and
-            (not mutantStdSmpBloat.compliant);
+            (not mutantStdFanoutBloat.compliant);
     }
 
     part suite : AuditSuite;

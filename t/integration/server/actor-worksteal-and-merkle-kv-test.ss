@@ -131,7 +131,7 @@
                              r (vector 91 5 cnt outp) audit-0ulp?: #t auto-recycle?: #t
                              pressure-pct: 10 max-workers: mw) => cnt)))
                 '(4 8))
-              ;; Native True-SMP pool telemetry proves multi-core fan-out & serial clamping ran
+              ;; Native Actor-Fanout pool telemetry proves multi-core fan-out & serial clamping ran
               (let ((st1 (shm-par-pool-stats)))
                 (check (> (- (%al st1 'dispatches 0) (%al st0 'dispatches 0)) 0) => #t)
                 (check (> (- (%al st1 'total-slices 0) (%al st0 'total-slices 0)) 0) => #t)

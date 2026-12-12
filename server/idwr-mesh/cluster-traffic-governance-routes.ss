@@ -8,7 +8,7 @@
 ;;; Request admission gate, Ascent-backed epoch-fenced canary lane dispatcher,
 ;;; admin canary/fairness/reload HTTP routes with fail-closed firewalls, and
 ;;; Prometheus metrics formatter for Cluster Traffic Governance.
-;;; Pure-Scheme, ZERO raw `mutex-lock!`, ZERO custom SMP wrappers, ZERO C/FFI, strictly typed.
+;;; Pure-Scheme, ZERO raw `mutex-lock!`, ZERO custom fan-out wrappers, ZERO C/FFI, strictly typed.
 
 (export
   ClusterTrafficGovernance.
@@ -142,7 +142,7 @@
   handle-reload-http!: (lambda (r conn body admin-ok?)
                          (%handle-reload-http! r conn body admin-ok?)))
 
-;; Eagerly materialize POO slots on ClusterTrafficGovernance. for SMP safety.
+;; Eagerly materialize POO slots on ClusterTrafficGovernance. for fan-out safety.
 (for-each (lambda (s) (.ref ClusterTrafficGovernance. s))
           '(role contract base-proto default-layer state-slot id-slot id-key
             proto-key reload-error validate! reload! handle-reload-http!

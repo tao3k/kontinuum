@@ -1,5 +1,5 @@
 #+TITLE: ADR-0131: Split-Limb Fixnum FNV-64 Hardware-Bit Sealing, Async-Wave Modular Split & Streaming Silicon Route Convergence
-#+AUTHOR: Kontinuum True-SMP Systems Team
+#+AUTHOR: Kontinuum Actor-Fanout Systems Team
 #+DATE: 2026-12-07
 #+STATUS: Accepted
 #+SCHEMA: kontinuum.sdd.adr.v1
@@ -13,7 +13,7 @@ two high-leverage convergence opportunities plus four newly landed upstream rout
 
 1. *Phase A & Phase B sealing bottleneck (> 90% of zero-capture async wave time)*:
    After =ADR-0130= reduced cross-thread async resume from =95.48 ms= to =0.780 ms=
-   via zero-capture ='explicit-frame= + ='tail-direct=, a True-SMP (=gxi -:p8=)
+   via zero-capture ='explicit-frame= + ='tail-direct=, a Actor-Fanout (=gxi -:p8=)
    micro-profile revealed that =start-resumable-microkernel-wave!= (=1.417 ms=
    unloaded) was dominated by =gdn-fnv64-f32vector=:
    - =gdn-fnv64-f32vector(256)= alone took =0.568 ms= (=40.1%= of =start=);

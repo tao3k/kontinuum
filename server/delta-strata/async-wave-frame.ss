@@ -200,7 +200,7 @@
                 (perform! +emmu-effect-wavefront-fork+ scored)
                 (s4-branch-fn (perform! +emmu-effect-wavefront-fork+ scored))))))))))
 
-;; Cross-thread True-SMP stackless resume for `'explicit-frame` slots (`ADR-0130`):
+;; Cross-thread Actor-Fanout stackless resume for `'explicit-frame` slots (`ADR-0130`):
 ;; unpacks & verifies double-sealed `KLTC` v1 binary capsule and executes latent
 ;; graft BEFORE consuming the single-use boxed Stage-4 closure.
 (def (resume-explicit-frame-capsule! (env : epistemic-microkernel-env)

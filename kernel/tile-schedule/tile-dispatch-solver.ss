@@ -16,7 +16,7 @@
 ;;;   - Smooth Williams-Waterman-Patterson Roofline + Little's Law SRAM Occupancy
 ;;;     + Register-File Live-MMA Admissibility Guard parameterized purely by the
 ;;;     active `AcceleratorProfileContract` JSON profile.
-;;;   - True-SMP `:std/sync/spinlock` thread-safe memoization (`O(1)` hot lookup).
+;;;   - Actor-Fanout `:std/sync/spinlock` thread-safe memoization (`O(1)` hot lookup).
 
 (import (only-in :clan/poo/object .def .@ .call)
         :std/sync/spinlock

@@ -217,7 +217,7 @@
       (let ((caps (engine-capabilities CpuExecutionEngineProto.)))
         (check (and (memq 'pin-once-cas-ticket-lifecycle caps)
                     (memq 'refcounted-plan-hotswap caps)
-                    (memq 'smp-cpu-evaluator caps) #t)
+                    (memq 'fanout-cpu-evaluator caps) #t)
                => #t))
       (check (fx> (clos-current-epoch 'engine-contract-admissible?) 0) => #t)
       (check (fx> (clos-current-epoch 'engine-capabilities) 0) => #t)
@@ -270,7 +270,7 @@
         (model-destroy! mdl)
         (emmu-arena-destroy! arena)))
 
-    (test-case "M36b+M36c+M36d: True-SMP competing double-await, concurrent DAG+bytecode swap & atomic counters"
+    (test-case "M36b+M36c+M36d: Actor-Fanout competing double-await, concurrent DAG+bytecode swap & atomic counters"
       (let* ((arena (emmu-arena-create 16 4096))
              (mdl   (model-create 1 16 2 2 32 32 16 42))
              (eng   (engine-create "cpu" mdl arena 4 32))

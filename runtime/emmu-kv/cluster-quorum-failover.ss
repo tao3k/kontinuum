@@ -9,7 +9,7 @@
 ;;;
 ;;; Strictly 100% Pure Gerbil-Scheme (ZERO `csrc/ffi-*` imports, ZERO C files,
 ;;; ZERO bit-packed `uint64_t` shims, `:std/crypto/digest` SHA-256),
-;;; ZERO hardcoded model names, ZERO env reads, thread-safe under True Gambit-SMP.
+;;; ZERO hardcoded model names, ZERO env reads, thread-safe under True Gambit-Multicore.
 
 (import (only-in :std/crypto/digest sha256)
         :std/sync/atomic

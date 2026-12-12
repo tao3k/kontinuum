@@ -12,7 +12,7 @@
 ;;;   all constant LUTs, branchless scalar helpers, and `kont_read_wt_elem_8dt`
 ;;;   at literal 0-ULP (`memcmp == 0`) fidelity.
 ;;;
-;;; Compiled AOT True-SMP & standalone `gxi` shader CST module (composable with POO prototypes).
+;;; Compiled AOT Actor-Fanout & standalone `gxi` shader CST module (composable with POO prototypes).
 
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c/audit

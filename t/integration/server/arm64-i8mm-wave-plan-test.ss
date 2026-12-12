@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Integration & True-SMP Parity Tests for ADR-0090:
+;;; Integration & Actor-Fanout Parity Tests for ADR-0090:
 ;;;   Gerbil-Scheme Dynamic Quantized Wave-Plan & MoE Expert-Coalescing Compiler
 ;;;   over Stateless ARM64 I8MM (`SMMLA`) / `SDOT` C Mechanism Microkernels.
 
@@ -110,13 +110,13 @@
                (o-sd  (make-f32vector (fx* B M) 0.0))
                (o-mm1 (make-f32vector (fx* B M) 0.0))
                (o-mm8 (make-f32vector (fx* B M) 0.0)))
-          (execute-gemm-plan-smp! p1 x-f32 w-q4 qs-off o-sc sp +i8mm-mode-scalar+)
+          (execute-gemm-plan-fanout! p1 x-f32 w-q4 qs-off o-sc sp +i8mm-mode-scalar+)
           (when (substrate-has-sdot?)
-            (execute-gemm-plan-smp! p1 x-f32 w-q4 qs-off o-sd sp +i8mm-mode-sdot+)
+            (execute-gemm-plan-fanout! p1 x-f32 w-q4 qs-off o-sd sp +i8mm-mode-sdot+)
             (check (%f32-bit-equal? o-sc o-sd) => #t))
           (when (substrate-has-i8mm?)
-            (execute-gemm-plan-smp! p1 x-f32 w-q4 qs-off o-mm1 sp +i8mm-mode-smmla+)
-            (execute-gemm-plan-smp! p8 x-f32 w-q4 qs-off o-mm8 sp +i8mm-mode-smmla+)
+            (execute-gemm-plan-fanout! p1 x-f32 w-q4 qs-off o-mm1 sp +i8mm-mode-smmla+)
+            (execute-gemm-plan-fanout! p8 x-f32 w-q4 qs-off o-mm8 sp +i8mm-mode-smmla+)
             (check (%f32-bit-equal? o-sc o-mm1) => #t)
             (check (%f32-bit-equal? o-mm1 o-mm8) => #t)))))
 
@@ -131,13 +131,13 @@
              (o-sd  (make-f32vector (fx* B M) 0.0))
              (o-mm1 (make-f32vector (fx* B M) 0.0))
              (o-mm8 (make-f32vector (fx* B M) 0.0)))
-        (execute-gemm-plan-smp! p1 x-f32 w-q8 0 o-sc sp +i8mm-mode-scalar+)
+        (execute-gemm-plan-fanout! p1 x-f32 w-q8 0 o-sc sp +i8mm-mode-scalar+)
         (when (substrate-has-sdot?)
-          (execute-gemm-plan-smp! p1 x-f32 w-q8 0 o-sd sp +i8mm-mode-sdot+)
+          (execute-gemm-plan-fanout! p1 x-f32 w-q8 0 o-sd sp +i8mm-mode-sdot+)
           (check (%f32-bit-equal? o-sc o-sd) => #t))
         (when (substrate-has-i8mm?)
-          (execute-gemm-plan-smp! p1 x-f32 w-q8 0 o-mm1 sp +i8mm-mode-smmla+)
-          (execute-gemm-plan-smp! p8 x-f32 w-q8 0 o-mm8 sp +i8mm-mode-smmla+)
+          (execute-gemm-plan-fanout! p1 x-f32 w-q8 0 o-mm1 sp +i8mm-mode-smmla+)
+          (execute-gemm-plan-fanout! p8 x-f32 w-q8 0 o-mm8 sp +i8mm-mode-smmla+)
           (check (%f32-bit-equal? o-sc o-mm1) => #t)
           (check (%f32-bit-equal? o-mm1 o-mm8) => #t))))
 
@@ -194,9 +194,9 @@
                    (y-sc  (make-f32vector (fx* B M) 0.0))
                    (y-1w  (make-f32vector (fx* B M) 0.0))
                    (y-8w  (make-f32vector (fx* B M) 0.0)))
-              (execute-moe-wave-plan-smp! p1 x-f32 e-buf e-stride e-qs-off M K y-sc sp +i8mm-mode-scalar+)
-              (execute-moe-wave-plan-smp! p1 x-f32 e-buf e-stride e-qs-off M K y-1w sp)
-              (execute-moe-wave-plan-smp! p8 x-f32 e-buf e-stride e-qs-off M K y-8w sp)
+              (execute-moe-wave-plan-fanout! p1 x-f32 e-buf e-stride e-qs-off M K y-sc sp +i8mm-mode-scalar+)
+              (execute-moe-wave-plan-fanout! p1 x-f32 e-buf e-stride e-qs-off M K y-1w sp)
+              (execute-moe-wave-plan-fanout! p8 x-f32 e-buf e-stride e-qs-off M K y-8w sp)
               (check (%f32-bit-equal? y-sc y-1w) => #t)
               (check (%f32-bit-equal? y-1w y-8w) => #t))))))
 

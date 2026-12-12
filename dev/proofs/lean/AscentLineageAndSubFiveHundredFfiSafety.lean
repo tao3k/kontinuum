@@ -4,7 +4,7 @@ SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 Wave-9 Formal Verification (`ADR-0188`):
 Ascent-Calibrated Zero-FFI Lineage Pool, Complete `ffi-superwave` & Legacy C
-Excision (`539 -> 492`, Breaking Sub-500 Explicit FFI), Zero-`smp` Production
+Excision (`539 -> 492`, Breaking Sub-500 Explicit FFI), Zero-`fanout` Production
 Filename Convergence (`server/compute-plane/`), and `Std.Ops` SSOT Deduplication.
 
 Zero external imports, compiles with `-DwarningAsError=true`, zero axioms.
@@ -30,7 +30,7 @@ def waveNineExplicitFfi : Nat := waveEightExplicitFfi - waveNineTotalExcised
 def waveNineNewFfi : Nat := 0
 def waveNineRemainingLineageFfi : Nat := 0
 def waveNineRemainingSuperwaveFfi : Nat := 0
-def waveNineRemainingProdSmpFiles : Nat := 0
+def waveNineRemainingProdFanoutFiles : Nat := 0
 
 theorem wave_nine_excised_exact : waveNineTotalExcised = 47 := rfl
 
@@ -49,7 +49,7 @@ theorem wave_nine_zero_new_ffi : waveNineNewFfi = 0 := rfl
 theorem wave_nine_zero_lineage_and_superwave_ffi :
     waveNineRemainingLineageFfi = 0 ∧ waveNineRemainingSuperwaveFfi = 0 := ⟨rfl, rfl⟩
 
-theorem wave_nine_zero_prod_smp_filenames : waveNineRemainingProdSmpFiles = 0 := rfl
+theorem wave_nine_zero_prod_fanout_filenames : waveNineRemainingProdFanoutFiles = 0 := rfl
 
 -- ============================================================================
 -- 2. Ascent-Calibrated Zero-FFI Lineage Pool Invariants

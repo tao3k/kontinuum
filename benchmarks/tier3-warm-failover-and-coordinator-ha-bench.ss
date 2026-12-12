@@ -458,6 +458,6 @@
         (list-ref rest 6))))
    (else
     (let ((serve-bin (or (getenv "KONTINUUM_SERVE_BIN" #f) ".gerbil/bin/kontinuum-serve"))
-          (gxi-bin (or (getenv "KONTINUUM_SMP_GXI" #f) "gxi"))
+          (gxi-bin (or (getenv "KONTINUUM_TOOLCHAIN_GXI" #f) "gxi"))
           (mdir (or (getenv "KONTINUUM_MODEL_DIR" #f) ".cache/models/Qwen2.5-0.5B-Instruct")))
       (run-full-benchmark! serve-bin gxi-bin mdir)))))

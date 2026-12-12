@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
 // Formal Challenge C6: Multi-Step Dual-Epoch QSBR Reclamation Protocol
-// (CPU Gambit-SMP Safepoint x GPU Fence x Monotonic 48-bit Generation Counters)
+// (CPU Gambit-Multicore Safepoint x GPU Fence x Monotonic 48-bit Generation Counters)
 // (`dual_epoch_qsbr.qnt`).
 //
 // Slot states: 0 = FREE, 1 = LIVE, 2 = RETIRED (awaiting dual quiescent epoch).
@@ -14,7 +14,7 @@ module dual_epoch_qsbr {
   var slotGen: int -> int          // monotonic generation counter per slot (no 16-bit wrap!)
   var slotRetireEp: int -> int     // globalEpoch when retired (-1 if not retired)
   var globalEpoch: int
-  var cpuSafeEpoch: int            // last Gambit-SMP safepoint acknowledged by Lane-B
+  var cpuSafeEpoch: int            // last Gambit-Multicore safepoint acknowledged by Lane-B
   var gpuFenceEpoch: int           // last MTLSharedEvent/CUDA fence acknowledged by Lane-A
   var cpuReadSlot: int             // -1 if idle, else slot id pinned by Lane-B
   var cpuReadGen: int
@@ -113,7 +113,7 @@ module dual_epoch_qsbr {
     recycledCount' = recycledCount,
   }
 
-  // CPU Lane-B exits read section and passes Gambit-SMP safepoint.
+  // CPU Lane-B exits read section and passes Gambit-Multicore safepoint.
   action cpuExitRead: bool = all {
     cpuReadSlot != -1,
     slotState' = slotState,

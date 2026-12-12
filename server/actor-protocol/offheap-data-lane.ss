@@ -2,12 +2,12 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Pure-Scheme True-SMP Striped TCP + OpenSSL 3 Encrypt-then-MAC AEAD Data Plane
+;;; Pure-Scheme Actor-Fanout Striped TCP + OpenSSL 3 Encrypt-then-MAC AEAD Data Plane
 ;;; (`server/actor-protocol/offheap-data-lane.ss`, ADR-0188).
 ;;;
 ;;; Control-plane DID/UCAN authentication and 32-byte session-key exchange run
 ;;; over Lane 0 (`:std/ensemble/network` TLS 1.3); bulk KV-slab stripes transfer
-;;; across native True-SMP Gerbil `:std/io` socket threads backed by
+;;; across native Actor-Fanout Gerbil `:std/io` socket threads backed by
 ;;; `runtime/emmu-kv/offheap-tcp-lane.ss` and OpenSSL 3 `:std/crypto`.
 
 (import :tao3k/kontinuum/std/ops/hash-ops

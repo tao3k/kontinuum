@@ -13,7 +13,7 @@
 ;;;     3. `kont_msl_ssm_deltanet_chain_d128_0ulp`
 ;;;     4. `kont_msl_ssm_f32_ab_kpar_0ulp`
 ;;;
-;;; Compiled AOT True-SMP & standalone `gxi` shader CST module (composable with POO prototypes).
+;;; Compiled AOT Actor-Fanout & standalone `gxi` shader CST module (composable with POO prototypes).
 
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c-ast

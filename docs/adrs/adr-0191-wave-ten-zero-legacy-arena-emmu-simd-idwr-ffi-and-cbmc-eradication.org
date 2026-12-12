@@ -27,7 +27,7 @@ We perform a total zero-legacy cutover (zero new C files, zero redundant =pure-=
    - Authored =runtime/substrate-bridge/emmu-arena-runtime.ss= and =emmu-wave-runtime.ss= as thin runtime facades wiring POSIX =mmap=, OS telemetry (=csrc/ffi-shm=), and stateless compute (=csrc/ffi-engine=), migrating =311+= caller files with =0= remaining excised FFI references.
 
 3. *Positive-Allowlist Boundary Enforcement (v4)*:
-   - Replaced legacy deleted-file blacklists in [[file:../../runtime/emmu-kv/actuator-boundary.json][actuator-boundary.json]], [[file:../../runtime/emmu-kv/contract.ss][contract.ss]], and [[file:../../dev/check-actuator-boundary.ss][check-actuator-boundary.ss]] with clean *positive allowlists* specifying solely the exact permitted files in =csrc/*.ss= (=9=), =csrc/include/= (=33=), =csrc/core/= (=42=), =csrc/verify/= (=2=), a strict =<= 228= explicit FFI ceiling, =<= 52= Metal actuator files (=0= hardcoded shaders), zero `csrc/ffi` imports in `std/`, and zero redundant `smp` filenames in production planes.
+   - Replaced legacy deleted-file blacklists in [[file:../../runtime/emmu-kv/actuator-boundary.json][actuator-boundary.json]], [[file:../../runtime/emmu-kv/contract.ss][contract.ss]], and [[file:../../dev/check-actuator-boundary.ss][check-actuator-boundary.ss]] with clean *positive allowlists* specifying solely the exact permitted files in =csrc/*.ss= (=9=), =csrc/include/= (=33=), =csrc/core/= (=42=), =csrc/verify/= (=2=), a strict =<= 228= explicit FFI ceiling, =<= 52= Metal actuator files (=0= hardcoded shaders), zero `csrc/ffi` imports in `std/`, and zero redundant `fanout` filenames in production planes.
 
 * Formal Verification Anchors
 

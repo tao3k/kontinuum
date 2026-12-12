@@ -28,11 +28,11 @@ independent layers:
 
 | Layer | Repository | Owned Responsibilities | Explicitly Out of Scope |
 |-------+------------+------------------------+-------------------------|
-| *Inference Engine* | =Kontinuum= | *Core moat*: Gerbil Actor distributed & concurrent protocol (=:std/actor=, =:std/ensemble=) over Gambit SMP foundation (SRFI-226 delimited continuations, SRFI-230 lock-free atomics, Fiber/SMP saturation); *owned GPU/memory levers*: single-writer C11 COW KV slab arena, GPU-fenced proactive zombie-KV reclaim, Byte-DFA + sparse LM-head, DAG-Attention; *commodity linear substrate*: pluggable bare-device-pointer zero-Python C/C++ linear backend (=csrc/backends/linear/=) with default =FastCommodity= (=\kappa \to 1.0=) and explicit fail-closed =Audit0ULP= mode. | Wrapping vLLM/SGLang, Python / heavy =libtorch= glue, hand-writing unleveraged commodity GEMMs outside =Audit0ULP=, Agent routing/search, Governance, Frontier gateway. |
+| *Inference Engine* | =Kontinuum= | *Core moat*: Gerbil Actor distributed & concurrent protocol (=:std/actor=, =:std/ensemble=) over Gambit multicore foundation (SRFI-226 delimited continuations, SRFI-230 lock-free atomics, Fiber/fan-out saturation); *owned GPU/memory levers*: single-writer C11 COW KV slab arena, GPU-fenced proactive zombie-KV reclaim, Byte-DFA + sparse LM-head, DAG-Attention; *commodity linear substrate*: pluggable bare-device-pointer zero-Python C/C++ linear backend (=csrc/backends/linear/=) with default =FastCommodity= (=\kappa \to 1.0=) and explicit fail-closed =Audit0ULP= mode. | Wrapping vLLM/SGLang, Python / heavy =libtorch= glue, hand-writing unleveraged commodity GEMMs outside =Audit0ULP=, Agent routing/search, Governance, Frontier gateway. |
 | *Agent Core* | =Marlin= (=marlin-agent-core=) | Scheme-first agent core: Open-EDB structural search, Org context projection, dual-digest evidence chains, Scheme policy (=scheme/policy/graph-kv-routing.ss=), thin zero-JSON Rust value projection & native effect boundary. | GPU inference kernels, KV slab custody, Governance, provider/budget gateway. |
 | *Agent Gateway & WEAVER* | =WEAVER= / Agent Gateway | Governance (Cedar Zero-Trust policy, profiles), provider configuration & routing, retries, shared budgets, and Frontier model dispatch. | Local GPU KV custody, SRFI-226 inference continuations, local Open-EDB structural search. |
 
-Kontinuum directly replaces vLLM/SGLang with a Gerbil Actor + Gambit SMP native
+Kontinuum directly replaces vLLM/SGLang with a Gerbil Actor + Gambit multicore native
 engine. Every self-built layer MUST hold a formally verified architectural lever
 (=REQ-LEVERAGE-GATED-ARCHITECTURE=, =LeverageGatedSubstrate.lean=);
 commodity linear math is decoupled behind bare device pointers (=MTLBuffer= /
@@ -93,27 +93,27 @@ independent OS processes and cluster nodes over Gerbil v0.19's native
     downgrading to =FastCommodity= =worker-b=), =failover=OK=, and
     =stale_epoch_rejected=OK=.
 
-** Native Gerbil Actor protocol & Gambit SMP zero-sleep engine
+** Native Gerbil Actor protocol & Gambit multicore zero-sleep engine
 :PROPERTIES:
-:CUSTOM_ID: gerbil-actor-smp-engine
+:CUSTOM_ID: gerbil-actor-fanout-engine
 :END:
 
-The native Actor/SMP engine eliminates every legacy =thread-sleep!= polling loop and raw
+The native Actor/fan-out engine eliminates every legacy =thread-sleep!= polling loop and raw
 =mutex=/=condvar= wait path in =server/=, fully embracing native Gerbil
-=:std/actor= + Gambit SMP (=##wait-for-io!=, =:std/sync/completion=, SRFI-226
+=:std/actor= + Gambit multicore (=##wait-for-io!=, =:std/sync/completion=, SRFI-226
 continuation marks, SRFI-230 lock-free atomics, and =with-actor-nursery=):
 
 - *Formal verification triad*:
-  - *SysML v2* ([[file:../../dev/sysml/compiler/structural-context/gerbil-actor-smp-engine.sysml][gerbil-actor-smp-engine.sysml]]): locks
-    =REQ-GERBIL-ACTOR-GAMBIT-SMP= across =server/actor-protocol/engine-actor.ss=,
+  - *SysML v2* ([[file:../../dev/sysml/compiler/structural-context/gerbil-actor-fanout-engine.sysml][gerbil-actor-fanout-engine.sysml]]): locks
+    =REQ-GERBIL-ACTOR-GAMBIT-MULTICORE= across =server/actor-protocol/engine-actor.ss=,
     hardware-fence =wake_fd= -> Gambit =##wait-for-io!=, lock-free =Completion=
     delivery, zero-sleep COW reclaim, and P-core QoS pinning (=69/69 -validate -strict=,
     =UnifiedSystemBoundary() = true=).
-  - *Lean 4* ([[file:../../dev/proofs/lean/ActorSmpZeroSleepWakeup.lean][ActorSmpZeroSleepWakeup.lean]]): proves
+  - *Lean 4* ([[file:../../dev/proofs/lean/ActorFanoutZeroSleepWakeup.lean][ActorFanoutZeroSleepWakeup.lean]]): proves
     =event_pipe_no_lost_wakeup=, =buggy_check_before_drain_loses_wakeup=,
     =zero_sleep_strictly_reduces_host_wait=, and =measured_m2_pro_host_wait_witness=
     (=>22\times= host wakeup reduction; =-DwarningAsError=true=, =0 sorry=).
-  - *Quint* ([[file:../../dev/proofs/quint/transactional-plan-rollback/actor_smp_event_wakeup.qnt][actor_smp_event_wakeup.qnt]]): verifies drain-before-recheck
+  - *Quint* ([[file:../../dev/proofs/quint/transactional-plan-rollback/actor_fanout_event_wakeup.qnt][actor_fanout_event_wakeup.qnt]]): verifies drain-before-recheck
     event-pipe wakeup, catches the check-before-drain lost-wakeup mutant
     (=worstCaseRaceNoLostWakeupTest= & =lostWakeupMutantCaughtTest= PASS), and
     checks =noDeadlockOrRaceInv= across =2,000= traces (0 violations).
@@ -122,7 +122,7 @@ continuation marks, SRFI-230 lock-free atomics, and =with-actor-nursery=):
     =proto:/tao3k/kontinuum/engine/v1= via =:std/actor= (zero-hop =LocalActor= /
     =DirectReplyPeer= and remote =:std/ensemble= =Handle=) + =actor-fanout-branches!=
     over =with-actor-context= (SRFI-226 marks) & =with-actor-nursery= (zero orphans).
-  - Hardware-fenced =wake_fd= -> Gambit SMP =##wait-for-io!= (=csrc/kontinuum_device.{h,c}=,
+  - Hardware-fenced =wake_fd= -> Gambit multicore =##wait-for-io!= (=csrc/kontinuum_device.{h,c}=,
     =csrc/metal/exec/{context,forward,ticket}.m=, =server/http-gateway/scheduler-loop.ss=):
     release-store =_signaled=1= -> =dispatch_group_leave= -> non-blocking 1-byte
     pipe write (=~46.7–50.2 \mu s= wakeup), eliminating redundant =[cb waitUntilCompleted]=
@@ -130,7 +130,7 @@ continuation marks, SRFI-230 lock-free atomics, and =with-actor-nursery=):
   - Lock-free =:std/sync/completion= (=done-compl=) delivery for all non-streaming
     requests and completion-fenced =release-sessions-and-await!= COW slab reclamation.
 - *Verified live Apple M2 Pro results*:
-  - =just verify-actor-protocol= (8-core SMP): =ENGINE_ACTOR_PROTOCOL_E2E_OK=,
+  - =just verify-actor-protocol= (8-core fan-out): =ENGINE_ACTOR_PROTOCOL_E2E_OK=,
     zero-hop =DirectReplyPeer= sync + async fan-out, =srfi226_ctx=OK=, zero-sleep
     COW reclaim *=64 \mu s=* (vs =>=5,000 \mu s= polling, =>78\times=),
     =parity=EXACT=, =live_cow_slabs=0=.
@@ -156,7 +156,7 @@ continuation marks, SRFI-230 lock-free atomics, and =with-actor-nursery=):
 
 - *Formal build-vs-reuse law*:
   - *SysML v2* ([[file:../../dev/sysml/compiler/structural-context/leverage-gated-architecture.sysml][leverage-gated-architecture.sysml]]): locks the 4-layer
-    boundary (Gerbil Actor protocol core -> Gambit SMP runtime -> owned KV/Attention
+    boundary (Gerbil Actor protocol core -> Gambit multicore runtime -> owned KV/Attention
     levers -> pluggable bare-pointer linear backend) and rejects unleveraged
     hand-written commodity GEMMs, Python/vLLM wrappers, heavy =libtorch= glue,
     and unverified =Audit0ULP= downgrades (=69/69 -validate -strict=,
@@ -164,7 +164,7 @@ continuation marks, SRFI-230 lock-free atomics, and =with-actor-nursery=):
   - *Lean 4* ([[file:../../dev/proofs/lean/LeverageGatedSubstrate.lean][LeverageGatedSubstrate.lean]]): proves
     =fast_commodity_forbids_handwritten_gemm=, =audit_mode_admits_verified_0ulp_iff=,
     =lower_kappa_enlarges_victory_region=, and =zero_thrash_commodity_beats_python_vllm=
-    (at =\kappa = 1.0\times=, Gambit SMP host latency strictly beats Python-hosted
+    (at =\kappa = 1.0\times=, Gambit multicore host latency strictly beats Python-hosted
     vLLM/SGLang even with zero HBM thrashing, and clears =>17\times= under HBM
     thrashing; =-DwarningAsError=true=, =0 sorry=).
   - *Quint* ([[file:../../dev/proofs/quint/transactional-plan-rollback/linear_backend_mode_custody.qnt][linear_backend_mode_custody.qnt]]): checks concurrent
@@ -181,7 +181,7 @@ continuation marks, SRFI-230 lock-free atomics, and =with-actor-nursery=):
     =fast -> metal-mps-bareptr=, =audit -> metal-0ulp-native=; verified live via
     =kont_linear_backend_self_test() == 1= and =/health= =linear_mode= / =linear_provider=).
   - *Verified live concurrency & HTTP gates*: =just verify-concurrency-runtime=
-    (8-core Gambit SMP: =unified-threads=, =native-control= SRFI-226, 64-contender
+    (8-core Gambit multicore: =unified-threads=, =native-control= SRFI-226, 64-contender
     SRFI-230 atomic CAS, 32-actor =ActorNursery= 256 RPCs, =0= orphans, =0= leaked
     slabs), =31/31= Metal C 0-ULP, =test_backpressure_and_0ulp.py= (=7.46 ms= /
     =2.37 ms= median 503), and =test_tree_serve.py= (=2.35\times= early prune).
@@ -220,12 +220,12 @@ In Phase 13, =csrc/metal/= was also modularized into clean domain namespaces
      (=csrc/metal/exec/{context,forward,ticket}.m=): cuts completion tail wakeup
      jitter from =+1.28–7.16 ms= (=addCompletedHandler:=) to =+0.12 ms= avg / =+0.23 ms=
      max, with atomic single-leave fallback on error and strictly non-blocking
-     =kont_metal_ticket_status= (preserving Gambit SMP GC safepoints & =<50 ms= 503 SLO).
+     =kont_metal_ticket_status= (preserving Gambit multicore GC safepoints & =<50 ms= 503 SLO).
   3. *Pruned after empirical M2 Pro silicon ablation*: multi-peer register-stacked
      =cow4_seqfma= (=0.81×=), =cow4_16sg_d128= (=0.75×–0.93×=), =cow8_16sg_d128=
      (=0.68×–0.86×=), =seqfma_b1_2row= (=0.96×=), =1sg_8x16_bk64= (=0.75×=),
      =4sg_64x64_bk64_pipe= (=0.96×=), and blocking =50 ms= =ticket_status= (tripped
-     the 24-way burst 503 SLO at =142.49 ms= due to Gambit SMP GC safepoint stall).
+     the 24-way burst 503 SLO at =142.49 ms= due to Gambit multicore GC safepoint stall).
 
 *** Back-to-back A/B live =kontinuum-serve= throughput & 0-ULP parity (3,385-tok COW root)
 
@@ -308,13 +308,13 @@ missing-edge fallback):
 
 Verification uses a strict non-overlapping triad:
 
-- *SysML v2* ([[file:../../dev/sysml/compiler/structural-context/distributed-actor-cluster.sysml][distributed-actor-cluster.sysml]], [[file:../../dev/sysml/compiler/structural-context/gerbil-actor-smp-engine.sysml][gerbil-actor-smp-engine.sysml]], [[file:../../dev/sysml/compiler/structural-context/leverage-gated-architecture.sysml][leverage-gated-architecture.sysml]], [[file:../../dev/sysml/compiler/structural-context/epoch-routing-phase.sysml][epoch-routing-phase.sysml]], [[file:../../dev/sysml/compiler/structural-context/metal-engine-phase13.sysml][metal-engine-phase13.sysml]], [[file:../../dev/sysml/clause/c4-context.sysml][c4-context.sysml]]):
+- *SysML v2* ([[file:../../dev/sysml/compiler/structural-context/distributed-actor-cluster.sysml][distributed-actor-cluster.sysml]], [[file:../../dev/sysml/compiler/structural-context/gerbil-actor-fanout-engine.sysml][gerbil-actor-fanout-engine.sysml]], [[file:../../dev/sysml/compiler/structural-context/leverage-gated-architecture.sysml][leverage-gated-architecture.sysml]], [[file:../../dev/sysml/compiler/structural-context/epoch-routing-phase.sysml][epoch-routing-phase.sysml]], [[file:../../dev/sysml/compiler/structural-context/metal-engine-phase13.sysml][metal-engine-phase13.sysml]], [[file:../../dev/sysml/clause/c4-context.sysml][c4-context.sysml]]):
   module ownership, leverage-gated build-vs-reuse boundaries, native Gerbil
-  Actor + Gambit SMP wakeup laws, distributed =:std/ensemble= cluster custody,
+  Actor + Gambit multicore wakeup laws, distributed =:std/ensemble= cluster custody,
   and cross-plane admission predicates (=sysml -validate -strict=,
   =UnifiedSystemBoundary() = true=).
 - *Lean 4* ([[file:../../dev/proofs/lean/DistributedActorCluster.lean][DistributedActorCluster.lean]],
-  [[file:../../dev/proofs/lean/ActorSmpZeroSleepWakeup.lean][ActorSmpZeroSleepWakeup.lean]],
+  [[file:../../dev/proofs/lean/ActorFanoutZeroSleepWakeup.lean][ActorFanoutZeroSleepWakeup.lean]],
   [[file:../../dev/proofs/lean/LeverageGatedSubstrate.lean][LeverageGatedSubstrate.lean]],
   [[file:../../dev/proofs/lean/MetalSeqFmaAndFence.lean][MetalSeqFmaAndFence.lean]],
   [[file:../../dev/proofs/lean/StructuralSemanticRouter.lean][StructuralSemanticRouter.lean]],
@@ -326,7 +326,7 @@ Verification uses a strict non-overlapping triad:
   Anti-LWW monotonicity, DAG-KV exactness, and =\kappa=-debited phase diagram
   (=lean -DwarningAsError=true=, 0 =sorry=).
 - *Quint* ([[file:../../dev/proofs/quint/transactional-plan-rollback/distributed_actor_cluster.qnt][distributed_actor_cluster.qnt]],
-  [[file:../../dev/proofs/quint/transactional-plan-rollback/actor_smp_event_wakeup.qnt][actor_smp_event_wakeup.qnt]],
+  [[file:../../dev/proofs/quint/transactional-plan-rollback/actor_fanout_event_wakeup.qnt][actor_fanout_event_wakeup.qnt]],
   [[file:../../dev/proofs/quint/transactional-plan-rollback/linear_backend_mode_custody.qnt][linear_backend_mode_custody.qnt]],
   [[file:../../dev/proofs/quint/transactional-plan-rollback/zombie_kv_hbm_reclaim.qnt][zombie_kv_hbm_reclaim.qnt]],
   [[file:../../dev/proofs/quint/transactional-plan-rollback/shared_org_epoch_cas.qnt][shared_org_epoch_cas.qnt]],
@@ -633,7 +633,7 @@ would be needed for wall time, bandwidth and capacity.
 
 *** Reproducing the formal acceptance
 
-Run from the formal checkout with the LeanPOO, ASCENT and Gambit-SMP trees
+Run from the formal checkout with the LeanPOO, ASCENT and Gambit-Multicore trees
 supplied to the existing gate. The local check used Lean 4.34.0, Quint
 0.33.0 and sysml v0.10.1.
 
@@ -658,7 +658,7 @@ native index publication, launch-record conformance and hardware output
 qualification remain obligations of the whole-engine goal.
 
 The combined Just gate exited successfully with 13 checks in the two
-models and 69 existing SMP/receipt checks. Three isolated Quint mutations
+models and 69 existing fan-out/receipt checks. Three isolated Quint mutations
 also typechecked. Each made its designated test exit 1 with =QNT508=
 (assertion failure). To reproduce, apply a single row's change in a
 temporary copy of the named model, then run =quint typecheck= and

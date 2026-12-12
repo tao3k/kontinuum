@@ -6,7 +6,7 @@
 ;;; Discovery (3-Level & 4-Level POO Inheritance) + K8s GIE EPP / Cluster Router
 ;;; Interop (`cluster-router-policy.ss`) + Zero Cross-Tenant Residency Leakage +
 ;;; Graceful Drain Failover (`is_sleeping=true` / `503`) + Anti-Deadlock Drain
-;;; Handoff & SHA-256 Audit Verification + 8-Thread True-SMP Concurrency Test
+;;; Handoff & SHA-256 Audit Verification + 8-Thread Actor-Fanout Concurrency Test
 ;;; for ADR-0139 (`Runtime.emmu +distributed-protocol-bridge`).
 
 (import :std/test
@@ -298,12 +298,12 @@
             (when lst (stop-unified-serving-http-listener! lst))
             (reset-emmu-graceful-drain-serving!)))))
 
-    (test-case "8-Thread True-SMP concurrent cache-affinity probes & negotiations preserve audit chain integrity"
-      (let* ((dir   (string-append "/tmp/kont-adr0139-smp-" (number->string (##os-getpid))))
-             (br    (make-distributed-protocol-bridge "emmu-smp-node"))
+    (test-case "8-Thread Actor-Fanout concurrent cache-affinity probes & negotiations preserve audit chain integrity"
+      (let* ((dir   (string-append "/tmp/kont-adr0139-fanout-" (number->string (##os-getpid))))
+             (br    (make-distributed-protocol-bridge "emmu-fanout-node"))
              (audit (make-audit-chain-policy-controller dir)))
         (create-directory* dir)
-        (distributed-protocol-bridge-register-session! br "smp-sess" 1001 "familya-core" prompt-cache-key: "pk-smp")
+        (distributed-protocol-bridge-register-session! br "fanout-sess" 1001 "familya-core" prompt-cache-key: "pk-fanout")
         (let ((threads
                (let loop ((i 0) (acc '()))
                  (if (>= i 8)
@@ -317,7 +317,7 @@
                                    (when (< k 4)
                                      (let ((pr (distributed-protocol-bridge-probe-affinity!
                                                  br tid "familya-core"
-                                                 session-id: "smp-sess"
+                                                 session-id: "fanout-sess"
                                                  audit-ctrl: audit)))
                                        (when (= tid 2002)
                                          (unless (not (cdr (assq 'resident? pr)))

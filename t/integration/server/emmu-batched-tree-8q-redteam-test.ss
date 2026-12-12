@@ -103,9 +103,9 @@
         (let ((p1    (compile-emmu-batched-tree-gqa-plan B nq nkv nb bt hd 42 2 2 0.25 1))
               (p8    (compile-emmu-batched-tree-gqa-plan B nq nkv nb bt hd 42 2 2 0.25 8))
               (p-ref (compile-emmu-mixed-kv-2d-plan B nq nkv nb bt hd 42 rdoms btier 2 2 0.25 8)))
-          (execute-emmu-batched-tree-8q-gqa-smp! p1 q kmin kmax bdom bseq btier k8 k8s v8 v8s k4 k4s v4 v4s rdoms o1 ko1 pool)
-          (execute-emmu-batched-tree-8q-gqa-smp! p8 q kmin kmax bdom bseq btier k8 k8s v8 v8s k4 k4s v4 v4s rdoms o8 ko8 pool)
-          (execute-emmu-mixed-kv-2d-smp! p-ref q kmin kmax bdom bseq btier k8 k8s v8 v8s k4 k4s v4 v4s rdoms o-ref ko-ref pool)
+          (execute-emmu-batched-tree-8q-gqa-fanout! p1 q kmin kmax bdom bseq btier k8 k8s v8 v8s k4 k4s v4 v4s rdoms o1 ko1 pool)
+          (execute-emmu-batched-tree-8q-gqa-fanout! p8 q kmin kmax bdom bseq btier k8 k8s v8 v8s k4 k4s v4 v4s rdoms o8 ko8 pool)
+          (execute-emmu-mixed-kv-2d-fanout! p-ref q kmin kmax bdom bseq btier k8 k8s v8 v8s k4 k4s v4 v4s rdoms o-ref ko-ref pool)
           ;; 1W == 8W 0-ULP bit-exact!
           (check (%f32-exact-eq? o1 o8) => #t)
           ;; Parity against ADR-0103 mixed-KV reference (tight float tolerance < 1e-4)
@@ -113,12 +113,12 @@
           ;; RT-1: Sink block 0 downgraded to Q4_WARM rejected fail-closed
           (u8vector-set! btier 0 1)
           (check (%raises? (lambda ()
-                             (execute-emmu-batched-tree-8q-gqa-smp! p1 q kmin kmax bdom bseq btier k8 k8s v8 v8s k4 k4s v4 v4s rdoms o1 ko1 pool))) => #t)
+                             (execute-emmu-batched-tree-8q-gqa-fanout! p1 q kmin kmax bdom bseq btier k8 k8s v8 v8s k4 k4s v4 v4s rdoms o1 ko1 pool))) => #t)
           (u8vector-set! btier 0 0)
           ;; RT-3: Cross-tenant request domain rejected fail-closed
           (u32vector-set! rdoms 5 99)
           (check (%raises? (lambda ()
-                             (execute-emmu-batched-tree-8q-gqa-smp! p1 q kmin kmax bdom bseq btier k8 k8s v8 v8s k4 k4s v4 v4s rdoms o1 ko1 pool))) => #t)
+                             (execute-emmu-batched-tree-8q-gqa-fanout! p1 q kmin kmax bdom bseq btier k8 k8s v8 v8s k4 k4s v4 v4s rdoms o1 ko1 pool))) => #t)
           (u32vector-set! rdoms 5 42))))
 
     (test-case "Multi-Request Batched Q8_0 I8MM 8x2 GDN: 1W == 8W 0-ULP & Cross-Tenant Fail-Closed"
@@ -145,10 +145,10 @@
              (p1    (compile-emmu-batched-tree-gdn-plan B-req nh K dk dv 42 1))
              (p8    (compile-emmu-batched-tree-gdn-plan B-req nh K dk dv 42 8)))
         (quantize-emmu-gdn-q8-state! sf32 bh dv dk si8 ssc)
-        (execute-emmu-batched-tree-gdn-smp! p1 topo si8 ssc q k v al be rdoms o1 pool)
-        (execute-emmu-batched-tree-gdn-smp! p8 topo si8 ssc q k v al be rdoms o8 pool)
+        (execute-emmu-batched-tree-gdn-fanout! p1 topo si8 ssc q k v al be rdoms o1 pool)
+        (execute-emmu-batched-tree-gdn-fanout! p8 topo si8 ssc q k v al be rdoms o8 pool)
         (check (%f32-exact-eq? o1 o8) => #t)
         ;; RT-3: Cross-tenant request rejected fail-closed
         (u32vector-set! rdoms 2 99)
         (check (%raises? (lambda ()
-                           (execute-emmu-batched-tree-gdn-smp! p1 topo si8 ssc q k v al be rdoms o1 pool))) => #t)))))
+                           (execute-emmu-batched-tree-gdn-fanout! p1 topo si8 ssc q k v al be rdoms o1 pool))) => #t)))))

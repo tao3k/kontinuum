@@ -57,7 +57,7 @@ package StdSyncChannelConvergence {
     doc /* REQ-SSCC-5: Across the entire non-server foundational stack
            (`engine/`, `profiles/`, `runtime/`, and `std/`), static audit MUST
            certify strictly zero raw `mutex-lock!` and zero raw `mutex-unlock!`
-           calls with zero custom SMP wrapper layer. */
+           calls with zero custom fan-out wrapper layer. */
   }
 
   requirement def SplitLeanPooAndQuintStdSyncVerificationReq {

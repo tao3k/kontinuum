@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Wave D1 Standalone True-SMP Integration Suite (`REQ-ANIP-4` & `REQ-ANIP-7`):
+;;; Wave D1 Standalone Actor-Fanout Integration Suite (`REQ-ANIP-4` & `REQ-ANIP-7`):
 ;;;   1. Inverted `ConcurrentTable` watch-index exact equivalence vs full scan
 ;;;      (multi-key dedup, opaque widening, wait-free miss, 8-thread concurrent
 ;;;       unregister+register logical-deletion stress with zero lost watchers).

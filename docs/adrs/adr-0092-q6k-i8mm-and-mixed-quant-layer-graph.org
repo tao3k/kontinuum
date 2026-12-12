@@ -48,10 +48,10 @@ GGUF quantized formats (`Q4_0`, `Q8_0`, `Q4_K_M`, `Q6_K`), while fusing
 
 *** 2.2 Gerbil-Scheme Dynamic Concurrency Framework (Unified Layer Wave Graph)
 - [[file:../../runtime/framework/mixed-quant-layer-graph.ss][mixed-quant-layer-graph.ss]]:
-  - `compile-q6k-gemm-plan` & `execute-q6k-gemm-plan-smp!` /
-    `execute-q6k-gemm-plan-with-residual-smp!`: Dispatches 8-row-aligned `Q6_K`
-    tiles over True-SMP Chase-Lev `dynamic-wave-execute-smp!`.
-  - `compile-mixed-quant-ffn-block-plan` & `execute-mixed-quant-ffn-block-smp!`:
+  - `compile-q6k-gemm-plan` & `execute-q6k-gemm-plan-fanout!` /
+    `execute-q6k-gemm-plan-with-residual-fanout!`: Dispatches 8-row-aligned `Q6_K`
+    tiles over Actor-Fanout Chase-Lev `dynamic-wave-execute-fanout!`.
+  - `compile-mixed-quant-ffn-block-plan` & `execute-mixed-quant-ffn-block-fanout!`:
     Chains Stage 1 (`ADR-0091` Fused `Q4_K_M` `Gate+Up+SwiGLU/GeGLU`) directly
     into Stage 2 (`ADR-0092` Fused `Q6_K` `Down + Residual Add`), saving
     `4 * B * M_ffn + 2 * B * H` DRAM floats per layer wave.

@@ -15,7 +15,7 @@ package KontinuumHttpPlaneSyncConvergence {
     doc /* REQ-HPSC-1: Every executable Scheme module under `server/http-plane/`
            MUST contain zero raw `mutex-lock!` and zero raw `mutex-unlock!` calls,
            converging directly onto native `:std/sync/mutex-guard` and
-           `:std/sync/atomic` with zero custom SMP wrapper layers. */
+           `:std/sync/atomic` with zero custom fan-out wrapper layers. */
   }
 
   requirement def HttpPlaneDelimitedEscapeAndUnprotectedLockClosureReq {
@@ -69,7 +69,7 @@ package KontinuumHttpPlaneSyncConvergence {
     attribute quintSpec : String = "dev/proofs/quint/http_plane_sync_spec.qnt";
     attribute rawMutexLocks : Integer = 0;
     attribute rawMutexUnlocks : Integer = 0;
-    attribute customSmpWrapperLayers : Integer = 0;
+    attribute customFanoutWrapperLayers : Integer = 0;
     attribute convergedFiles : Integer = 12;
     attribute waitFreeSingletonAdapters : Integer = 11;
     attribute pairedAtomicSnapshotAdapters : Integer = 3;

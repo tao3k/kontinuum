@@ -5,5 +5,5 @@
 (export module-name module-runtime-plane library-roots)
 
 (def module-name 'actor-protocol)
-(def module-runtime-plane 'true-smp)
+(def module-runtime-plane 'actor-plane)
 (def library-roots '("serve-ensemble" "cluster-router" "branch-steal-mesh" "silicon-concurrency" "serving-convergence-actor"))

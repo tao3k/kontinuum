@@ -195,7 +195,7 @@
           (check lc => 503)
           (check lr => 'coordinator-closed))))
 
-    (test-case "RT-43: Probationary distiller k=1 dedup, zero-cone conservative purge, close fence & 8-thread SMP stress"
+    (test-case "RT-43: Probationary distiller k=1 dedup, zero-cone conservative purge, close fence & 8-thread fan-out stress"
       (let* ((d (probationary-distiller-create 64 1 2))
              (pe0 (probationary-distiller-purge-epoch d)))
         ;; First k=1 observation promotes once
@@ -226,7 +226,7 @@
                          (lambda ()
                            (let lp ((i 0))
                              (when (fx< i 40)
-                               (probationary-distiller-observe! d2 (fx+ 100 tid) 1 4 "SMP_ANS")
+                               (probationary-distiller-observe! d2 (fx+ 100 tid) 1 4 "FANOUT_ANS")
                                (when (fx= (fxmodulo i 10) 0)
                                  (probationary-distiller-purge-cone! d2 4))
                                (lp (fx+ i 1)))))))
@@ -286,7 +286,7 @@
         (check ok3 => #t)
         (check r3 => 'ok)))
 
-    (test-case "RT-45: VSync quiescent close fence & lock-free online-cut-policy metrics under 8-thread SMP"
+    (test-case "RT-45: VSync quiescent close fence & lock-free online-cut-policy metrics under 8-thread fan-out"
       (let* ((g (vsync-pre-wave-guard-create))
              (closed-hits (make-atomic-fxbox 0))
              (threads

@@ -30,7 +30,7 @@ module dual_epoch_qsbr_adversarial {
     recycledCount' = recycledCount + 1,
   }
 
-  // Mutant M2: Reclaim checks ONLY GPU fence (ignores active Gambit-SMP Lane-B reader!).
+  // Mutant M2: Reclaim checks ONLY GPU fence (ignores active Gambit-Multicore Lane-B reader!).
   action buggyReclaimSkipCpuSafe(s: int): bool = all {
     SLOTS.contains(s),
     slotState.get(s) == 2,

@@ -1,4 +1,4 @@
-#+TITLE: Native Gerbil-SMP Zero-Allocation Inline-Atomic :std/actor Protocol Architecture
+#+TITLE: Native Gerbil-Actor Zero-Allocation Inline-Atomic :std/actor Protocol Architecture
 #+SUBTITLE: Cache-Line Isolated Inline Atomics, Release-Before-Reply Linearizability, Persistent Shard Capabilities, Pipelined Async DirectReplyPeer & Selective Mailbox Coalescing
 #+STARTUP: overview
 
@@ -9,9 +9,9 @@
 - Quint Model (Bounded Multi-Actor Interleaving): [[file:../../dev/proofs/quint/actor_zero_alloc_spec.qnt][actor_zero_alloc_spec.qnt]]
 - SysML v2 Contract: [[file:../../dev/sysml/compiler/structural-context/actor-zero-alloc-protocol.sysml][actor-zero-alloc-protocol.sysml]]
 
-* 1. Architectural Motivation: Squeezing Gerbil-SMP's Native `:std/actor` & `:std/control` Runtime
+* 1. Architectural Motivation: Squeezing Gerbil-Actor's Native `:std/actor` & `:std/control` Runtime
 
-Gerbil-SMP provides four high-leverage native runtime capabilities that were previously left unexploited or throttled by global contention in production Actor code:
+Gerbil-Actor provides four high-leverage native runtime capabilities that were previously left unexploited or throttled by global contention in production Actor code:
 
 1. *Inline MOP Atomic Struct Slots* (`struct-atomic-ref`, `struct-atomic-set!`, `struct-atomic-fx-set!`, `struct-atomic-cas!` on `final: #t` `defstruct`s): eliminates heap-allocated `AtomicBox`/`AtomicFxBox` indirections and per-RPC credit/reply closure allocations.
 2. *Zero-Hop `DirectReplyPeer` (`actor-call` & `actor-call-async`)*: resolves a caller's lock-free `:std/sync/completion` `Completion` directly from the shard Actor thread with zero reply `Envelope` allocation and zero caller mailbox locking. Because the caller can wake on another CPU core in nanoseconds, *Release-Before-Reply Linearizability* is mandatory: shard credit (`depth-slot`) MUST be decremented strictly before invoking `send-reply!`.
@@ -20,11 +20,11 @@ Gerbil-SMP provides four high-leverage native runtime capabilities that were pre
 
 * 2. Eliminating 12-Core Cache-Line Bouncing
 
-Under 12-core Apple Silicon SMP (`GAMBOPT=p12`), profiling revealed five global shared-cache-line bounces per RPC in earlier supervised dispatch: shared routing cursor atomic, shared global `inflight` increment/decrement atomics, shared `max-inflight` CAS, and per-RPC global telemetry increments.
+Under 12-core Apple Silicon fan-out (`GAMBOPT=p12`), profiling revealed five global shared-cache-line bounces per RPC in earlier supervised dispatch: shared routing cursor atomic, shared global `inflight` increment/decrement atomics, shared `max-inflight` CAS, and per-RPC global telemetry increments.
 
 `server/actor-protocol/adaptive-actor-supervisor.ss` eliminates all five on the RPC hot path:
 
-- *Thread-Local Power-of-Two-Choices Routing*: mixes Gerbil-SMP's per-thread `ActorState-inbox-seq` with `(##eq?-hash (current-thread))` (zero shared cursor atomics).
+- *Thread-Local Power-of-Two-Choices Routing*: mixes Gerbil-Actor's per-thread `ActorState-inbox-seq` with `(##eq?-hash (current-thread))` (zero shared cursor atomics).
 - *128-Byte Cache-Line Isolated Shards*: each `adaptive-actor-shard` (`final: #t`) pads its inline atomic `depth-slot` so adjacent shards never false-share a cache line.
 - *Wait-Free Per-Shard Aggregation*: `adaptive-actor-supervisor-inflight` and `adaptive-actor-supervisor-max-inflight` sum per-shard inline atomic slots on demand rather than bouncing a single global counter on every RPC.
 - *Single-CAS Happy-Path Release-Before-Reply*: `actor-pool-msg` carries a 2-bit inline atomic `state-slot` (`#x1` credit-released, `#x2` replied); normal completion claims `0 -> 3` in one `struct-atomic-cas!`, decrements `shard.depth-slot` first, and immediately posts to `DirectReplyPeer` with zero `(cons 'ok res)` pair allocation.
@@ -41,7 +41,7 @@ Under 12-core Apple Silicon SMP (`GAMBOPT=p12`), profiling revealed five global 
 - *Gate 2 — Quint*: models bounded fine-grained multi-Actor concurrent interleavings across `3` sharded `LocalActor` workers × `5` concurrent pipelined `actor-call-async` callers, `DirectReplyPeer` timeout-abandon + `Completion` generation reuse (`gen + 1`) ABA immunity, retiring-shard envelope forwarding vs. Release-Before-Reply, and multi-tenant selective mailbox coalescing (`4/4` adversarial tests + `2,000 × 50` steps, `0` violations).
 - *Gate 3 — SysML v2*: `REQ-NAZAP-1..6` strictly validated (`sysml -strict -no-record-cache -validate`, `0` errors).
 
-* 5. Measured 12-Core True-SMP Gains (`GAMBOPT=p12`)
+* 5. Measured 12-Core Actor-Fanout Gains (`GAMBOPT=p12`)
 
 - *2,048 Concurrent Sync Client Actors (`32,768` RPCs)*: `82,539 ops/s` (`397 ms`) -> **`268,590 ops/s` (`122 ms`, `3.25x` speedup)**, `inflight=0`.
 - *Zero-Hop Pipelined Async Scatter-Gather (`32,768` RPCs across `64` Actors × `32`-deep pipeline)*: **`819,200 ops/s` (`40 ms`, `9.92x` over baseline)**, `inflight=0`.

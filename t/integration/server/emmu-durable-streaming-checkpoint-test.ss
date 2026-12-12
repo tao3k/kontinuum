@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Gate-2 Live Apple Silicon + Real Loopback TCP/HTTP1.1 Strict SSE +
-;;; Crash/Restart Rehydration + Bit-Flip Tamper + Red-Team + 8-Thread True-SMP
+;;; Crash/Restart Rehydration + Bit-Flip Tamper + Red-Team + 8-Thread Actor-Fanout
 ;;; Integration Test for ADR-0132:
 ;;;   Crash-Resumable Dual-Slot Cryptographically-Sealed Streaming Silicon
 ;;;   Checkpoints (`Runtime.emmu +durable-streaming-checkpoint`).
@@ -377,10 +377,10 @@
             (dual-silicon-bank-drain! (current-emmu-resumable-silicon-bank))
             (%clean-dir! +test-dir+)))))
 
-    (test-case "8-Thread True-SMP Concurrent Seal/Rotate/Crash-Recovery Stress"
-      (let ((smp-dir ".cache/test-adr0132-smp"))
-        (%clean-dir! smp-dir)
-        (let* ((st (make-durable-checkpoint-store smp-dir))
+    (test-case "8-Thread Actor-Fanout Concurrent Seal/Rotate/Crash-Recovery Stress"
+      (let ((fanout-dir ".cache/test-adr0132-fanout"))
+        (%clean-dir! fanout-dir)
+        (let* ((st (make-durable-checkpoint-store fanout-dir))
                (bk (make-dual-silicon-bank
                      max-slots: 8
                      open-pair-fn: (lambda _ (values 301 402))
@@ -390,7 +390,7 @@
                   (if (= i 8)
                     (reverse acc)
                     (let ((tid (+ 5001 i))
-                          (sid (string-append "smp-dsc-" (number->string i))))
+                          (sid (string-append "fanout-dsc-" (number->string i))))
                       (lp (+ i 1)
                           (cons
                             (thread-start!
@@ -420,4 +420,4 @@
                 (check (cdr (assq 'conservation-ok? bt)) => #t)))
             (begin
               (dual-silicon-bank-drain! bk)
-              (%clean-dir! smp-dir))))))))
+              (%clean-dir! fanout-dir))))))))

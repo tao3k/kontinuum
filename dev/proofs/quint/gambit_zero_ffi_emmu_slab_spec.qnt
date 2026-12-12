@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
 // Quint Scope (100% Pure Gerbil/Gambit Zero-C11 EMMU Substrate Concurrency):
-//   1. True-SMP STW-GC Safepoint vs. Odd Seqlock AB-BA Deadlock Freedom (G3):
+//   1. Actor-Fanout STW-GC Safepoint vs. Odd Seqlock AB-BA Deadlock Freedom (G3):
 //      `(declare (not interrupts-enabled))` is confined strictly to O(1) loop-free
 //      leaf probes; the Seqlock retry loop runs with interrupts ENABLED and bounded
 //      retries (`MAX_RETRIES = 8`), so an incoming STW-GC request NEVER deadlocks
@@ -43,7 +43,7 @@ module gambit_zero_ffi_emmu_slab_spec {
   pure val R_AT_GC_SAFEPOINT   = 2
   pure val R_YIELDED_DEOPT     = 3
 
-  // Seqlock & True-SMP STW-GC safepoint state
+  // Seqlock & Actor-Fanout STW-GC safepoint state
   var seqWord: int              // Even = stable, Odd = writer active
   var writerPhase: int
   var readerPhase: int
@@ -162,7 +162,7 @@ module gambit_zero_ffi_emmu_slab_spec {
     nullCallCrashCount' = nullCallCrashCount, cStackSandwichFaultCount' = cStackSandwichFaultCount,
   }
 
-  // 3a. True-SMP STW-GC safepoint request arrives (even while writer is in odd epoch & reader retrying!)
+  // 3a. Actor-Fanout STW-GC safepoint request arrives (even while writer is in odd epoch & reader retrying!)
   action requestStwGc = all {
     not(gcRequested),
     gcRequested' = true,
@@ -304,7 +304,7 @@ module gambit_zero_ffi_emmu_slab_spec {
   }
 
   // =========================================================================
-  // 6 Protocol-Level True-SMP Gambit Runtime Tests (`quint test`)
+  // 6 Protocol-Level Actor-Fanout Gambit Runtime Tests (`quint test`)
   // =========================================================================
 
   // Test 1: STW-GC arriving while writer holds odd Seqlock & reader retries completes cleanly (0 deadlock!)

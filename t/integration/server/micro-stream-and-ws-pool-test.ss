@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Wave D2 Standalone True-SMP Integration Suite (`REQ-ANIP-1`, ADR-0073 §3.9 Law 1):
+;;; Wave D2 Standalone Actor-Fanout Integration Suite (`REQ-ANIP-1`, ADR-0073 §3.9 Law 1):
 ;;;   1. Fair alternating `two-queue-merger` (`2*(d+1)` bounded import under peer flood,
 ;;;      per-lane FIFO preservation, 8-thread concurrent MPMC conservation).
 ;;;   2. `micro-stream-broker` batched async fire-and-forget token micro-streaming:
@@ -12,7 +12,7 @@
 ;;;      (`steals_total > 0`) on skewed workloads, overflow `LFQueue` fallback when
 ;;;      `chunks > deque-cap`, caller-mailbox non-interference, error propagation,
 ;;;      and clean thread-joined close.
-;;;   4. `smp-exec-parallel-balanced!` + non-blocking `smp-exec-submit-overlap!`.
+;;;   4. `actor-exec-parallel-balanced!` + non-blocking `actor-exec-submit-overlap!`.
 ;;;   5. Live lock-free `enqueue-request!` / `drain-server-ingress!` & wait-free
 ;;;      `semantic-repair-actor` auxiliary queues under 8-thread concurrent burst.
 
@@ -20,7 +20,7 @@
         :std/sync/atomic
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/concurrency/micro-stream
-        :tao3k/kontinuum/server/compute-plane/worker-executor)
+        :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor)
 
 (export micro-stream-and-ws-pool-test)
 
@@ -258,11 +258,11 @@
         (check (thread-receive) => 'caller-unrelated-sentinel)))
 
     ;; ------------------------------------------------------------------------
-    ;; Case 4: `smp-exec-parallel-balanced!` + non-blocking CPU overlap handle
+    ;; Case 4: `actor-exec-parallel-balanced!` + non-blocking CPU overlap handle
     ;; ------------------------------------------------------------------------
-    (test-case "smp-exec-parallel-balanced! & async CPU overlap handle"
+    (test-case "actor-exec-parallel-balanced! & async CPU overlap handle"
       (let* ((out (make-s32vector 48 0))
-             (par? (smp-exec-parallel-balanced!
+             (par? (actor-exec-parallel-balanced!
                      'cold-dfa 48
                      (lambda (_tid _sbuf lo hi)
                        (let lp ((i lo))
@@ -273,7 +273,7 @@
         (check par? => #t)
         (check (s32vector-ref out 47) => 141)
         (let* ((ov-out (make-s32vector 32 0))
-               (h (smp-exec-submit-overlap!
+               (h (actor-exec-submit-overlap!
                     32
                     (lambda (_tid _sbuf lo hi)
                       (let lp ((i lo))
@@ -283,9 +283,9 @@
                     2 4))
                ;; Simulate host overlapping work while `ws-steal-pool` runs!
                (host-val (%spin-work 5000))
-               (lanes (smp-exec-await-overlap! h)))
+               (lanes (actor-exec-await-overlap! h)))
           (check (fx> host-val 0) => #t)
           (check lanes => 4)
           (check (s32vector-ref ov-out 31) => 41)
-          (check (fx>= (hash-ref (smp-exec-metrics) "lane_a_ws_waves") 2) => #t)
-          (smp-exec-shutdown!))))))
+          (check (fx>= (hash-ref (actor-exec-metrics) "lane_a_ws_waves") 2) => #t)
+          (actor-exec-shutdown!))))))

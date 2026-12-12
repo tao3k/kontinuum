@@ -158,7 +158,7 @@
           (lambda ()
             (close-convergence-zerospill-wave-engine! eng)))))
 
-    (test-case "8x True-SMP Parallel Stress on Adaptive Crossover & Audit-Exact Planning"
+    (test-case "8x Actor-Fanout Parallel Stress on Adaptive Crossover & Audit-Exact Planning"
       (let* ((pol (make-convergence-zerospill-wave-policy min-pyramid-b-uniq: 768 conv-skip-tau-bps: 2500))
              (ths (let loop ((w 0) (acc '()))
                     (if (= w 8) acc

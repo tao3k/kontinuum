@@ -18,7 +18,7 @@
         :tao3k/kontinuum/profiles/inference/concurrency-core
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
-        :tao3k/kontinuum/server/compute-plane/worker-executor
+        :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
         :tao3k/kontinuum/server/compute-plane/spec-verify
         :tao3k/kontinuum/runtime/emmu-kv/features/prompt-prefix-cache/cache
@@ -117,7 +117,7 @@
                     (mk (+ r 1))))
                 ;; 1) Unsliced reference (`rolling_cold_layers = 0`)
                 (reset-memory-governor!)
-                (check (smp-exec-spec-wave-core!
+                (check (actor-exec-spec-wave-core!
                          eng m bctx #f 32 64 #f u-descs eos 1 #t stride
                          utoks ucnts ueffw uhash uclps utcnt utids utlps 2)
                        => R)
@@ -125,7 +125,7 @@
                 (reset-layer-slice-continuation-metrics!)
                 (apply-memory-envelope-policy!
                   (make-memory-envelope-desc 'test-slice-2 4608 80 92 98 150 #t 2))
-                (check (smp-exec-spec-wave-core!
+                (check (actor-exec-spec-wave-core!
                          eng m bctx #f 32 64 #f s-descs eos 1 #t stride
                          stoks scnts seffw shash sclps stcnt stids stlps 2)
                        => R)
@@ -205,16 +205,16 @@
         (c-kont-model-destroy m)))))
 
 (def stage14-spec-slice-amortization-test
-  (test-suite "Stage XIV-1 & XVI-1: Spec-Slice 0-ULP, KONT_SLICE_KEEP_GPU_X & True-SMP Spec Actors"
+  (test-suite "Stage XIV-1 & XVI-1: Spec-Slice 0-ULP, KONT_SLICE_KEEP_GPU_X & Actor-Fanout Spec Actors"
     (test-case "Apple Metal GQA, Hybrid-SSM & MLA-MoE sliced spec == unsliced spec (0-ULP)"
-      (smp-exec-reset!)
+      (actor-exec-reset!)
       (%verify-spec-slice-parity! "metal" 'gqa)
       (%verify-spec-slice-parity! "metal" 'hybrid-ssm)
       (%verify-spec-slice-parity! "metal" 'mla-moe))
     (test-case "Stage XVI-1: KONT_SLICE_KEEP_GPU_X zero-memcpy GPU-resident slice continuity (0-ULP)"
       (%verify-keep-gpu-x-0ulp! 'gqa)
       (%verify-keep-gpu-x-0ulp! 'hybrid-ssm))
-    (test-case "Stage XVI-1: Parallel True-SMP `:std/actor` Spec-Slice Workers (isolated ctx, clean shutdown)"
+    (test-case "Stage XVI-1: Parallel Actor-Fanout `:std/actor` Spec-Slice Workers (isolated ctx, clean shutdown)"
       (let* ((n 4)
              (peers (make-vector n #f))
              (ths   (make-vector n #f))
@@ -269,7 +269,7 @@
             (check (cadddr seq) => 'hot-2-done))
           (let ((sm (self-spec-metrics)))
             (check (>= (hash-get sm "fiber_yields") 1) => #t)))))
-    (test-case "Stage XVI-3: Supervised True-SMP `:std/actor` Spec-Actor Pool Lifecycle & Telemetry"
+    (test-case "Stage XVI-3: Supervised Actor-Fanout `:std/actor` Spec-Actor Pool Lifecycle & Telemetry"
       (reset-self-spec-metrics!)
       (dynamic-wind
         void
@@ -329,4 +329,4 @@
       (%verify-spec-slice-parity! "cpu" 'gqa)
       (%verify-spec-slice-parity! "cpu" 'hybrid-ssm)
       (%verify-spec-slice-parity! "cpu" 'mla-moe)
-      (smp-exec-shutdown!))))
+      (actor-exec-shutdown!))))

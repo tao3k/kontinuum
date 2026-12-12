@@ -90,7 +90,7 @@ package KontinuumCompilerControlPlaneSyncConvergence {
     attribute quintSpec : String = "dev/proofs/quint/compiler_control_plane_sync_spec.qnt";
     attribute fiveTreeRawMutexLocks : Integer = 0;
     attribute fiveTreeRawMutexUnlocks : Integer = 0;
-    attribute customSmpWrapperLayers : Integer = 0;
+    attribute customFanoutWrapperLayers : Integer = 0;
     attribute convergedFiles : Integer = 15;
     attribute waitFreeAtomicDclCaches : Integer = 4;
     attribute waitFreeAtomicNonceProducers : Integer = 3;

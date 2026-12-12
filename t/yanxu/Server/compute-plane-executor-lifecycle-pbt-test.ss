@@ -18,14 +18,14 @@
         :tao3k/kontinuum/runtime/concurrency/continuation-core
         :tao3k/kontinuum/profiles/inference/concurrency-core
         :tao3k/kontinuum/runtime/concurrency/features/worker-io-lane/lane
-        :tao3k/kontinuum/server/compute-plane/worker-continuation-lane
-        :tao3k/kontinuum/server/compute-plane/worker-executor)
+        :tao3k/kontinuum/runtime/concurrency/features/fiber-continuation-lane/lane
+        :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor)
 
 (export compute-plane-executor-lifecycle-spec-test
         compute-plane-executor-lifecycle-pbt-test)
 
 (def (park-mem-preempted-with-resource! sched prio acq-b drp-b tag)
-  (smp-exec-run-fiber!
+  (actor-exec-run-fiber!
     sched prio
     (lambda ()
       (atomic-fxbox-fetch-add! acq-b 1 (memory-order acquire-release))
@@ -39,7 +39,7 @@
           (atomic-fxbox-fetch-add! (cdr p) 1 (memory-order acquire-release))
           (void))
         (lambda ()
-          (let ((ev (smp-exec-fiber-yield! sched 'mem-pressure tag)))
+          (let ((ev (actor-exec-fiber-yield! sched 'mem-pressure tag)))
             (cons tag ev)))))))
 
 (define-algorithm-spec ComputePlaneExecutorLifecycleSpec. [AlgorithmVerificationSpec.]
@@ -52,17 +52,17 @@
       (seed: 101)
       ((n-jobs  (gen-fixnum-range 1 8))
        (n-lanes (gen-fixnum-range 1 4)))
-      (smp-exec-reset!)
+      (actor-exec-reset!)
       (let* ((pol (make-concurrency-profile-desc 'pbt-io 2 64 4 4 4 64 2 2 192 n-lanes 1))
-             (_   (smp-exec-install-policy! pol +ref-mem-envelope-unbounded+))
-             (started (smp-exec-start-io-lanes!))
+             (_   (actor-exec-install-policy! pol +ref-mem-envelope-unbounded+))
+             (started (actor-exec-start-io-lanes!))
              (comps
                (let lp ((i 0) (acc '()))
                  (if (fx>= i n-jobs)
                    (reverse acc)
                    (let ((idx i))
                      (lp (fx+ i 1)
-                         (cons (smp-exec-io-submit! 'pbt-work (lambda () (fx* idx 3))) acc)))))))
+                         (cons (actor-exec-io-submit! 'pbt-work (lambda () (fx* idx 3))) acc)))))))
         (let ((all-ok?
                 (let chk ((i 0) (xs comps))
                   (if (null? xs)
@@ -70,13 +70,13 @@
                     (let ((v (completion-wait! (car xs))))
                       (and (pair? v) (eq? (car v) 'ok) (fx= (cdr v) (fx* i 3))
                            (chk (fx+ i 1) (cdr xs))))))))
-          (smp-exec-shutdown-io-lanes!)
-          (smp-exec-shutdown-io-lanes!)
-          (let ((m (smp-exec-metrics)))
+          (actor-exec-shutdown-io-lanes!)
+          (actor-exec-shutdown-io-lanes!)
+          (let ((m (actor-exec-metrics)))
             (and all-ok?
                  (fx= started n-lanes)
-                 (not (smp-exec-io-channel))
-                 (not (smp-exec-io-closing?))
+                 (not (actor-exec-io-channel))
+                 (not (actor-exec-io-closing?))
                  (fx= (hash-get m "io_prefetch_lanes_active") 0)
                  (fx= (hash-get m "lane_b_submitted") n-jobs)
                  (fx= (hash-get m "lane_b_completed") n-jobs)
@@ -102,16 +102,16 @@
                    (reverse acc)
                    (let-values (((st fb) (park-mem-preempted-with-resource! sched 5 acq-b drp-b (fx+ 100 i))))
                      (when (eq? st 'suspended)
-                       (smp-exec-invalidate-fiber! fb))
+                       (actor-exec-invalidate-fiber! fb))
                      (lp (fx+ i 1) (if (eq? st 'suspended) (cons fb acc) acc)))))))
-        (let ((ep-before (smp-exec-fiber-min-parked-epoch sched))
-              (cnt-before (smp-exec-fiber-scheduler-suspended-count sched)))
+        (let ((ep-before (actor-exec-fiber-min-parked-epoch sched))
+              (cnt-before (actor-exec-fiber-scheduler-suspended-count sched)))
           (let-values (((resumed-cnt outs)
-                        (smp-exec-drain-mem-preempted! sched 1 (fx+ n-clean n-dirty))))
+                        (actor-exec-drain-mem-preempted! sched 1 (fx+ n-clean n-dirty))))
             (let ((total-acquired (atomic-fxbox-ref acq-b (memory-order acquire)))
                   (total-dropped (atomic-fxbox-ref drp-b (memory-order acquire)))
-                  (cnt-after (smp-exec-fiber-scheduler-suspended-count sched))
-                  (ep-after (smp-exec-fiber-min-parked-epoch sched))
+                  (cnt-after (actor-exec-fiber-scheduler-suspended-count sched))
+                  (ep-after (actor-exec-fiber-min-parked-epoch sched))
                   (all-dirty-aborted?
                     (let chk ((xs dirty-fbs))
                       (or (null? xs)
@@ -145,21 +145,21 @@
                      (lp (fx+ i 1) (if (eq? st 'suspended) (cons fb acc) acc)))))))
         (let clp ((k 0))
           (when (and (fx< k n-clones) (pair? parked))
-            (smp-exec-clone-fiber! sched (car parked))
+            (actor-exec-clone-fiber! sched (car parked))
             (clp (fx+ k 1))))
         (let* ((expected-live (fx+ n-parked n-clones))
-               (cnt-pre  (smp-exec-fiber-scheduler-suspended-count sched))
-               (aborted1 (smp-exec-continuation-scheduler-close! sched))
-               (aborted2 (smp-exec-continuation-scheduler-close! sched))
-               (clone-post (smp-exec-clone-fiber! sched (car parked))))
+               (cnt-pre  (actor-exec-fiber-scheduler-suspended-count sched))
+               (aborted1 (actor-exec-continuation-scheduler-close! sched))
+               (aborted2 (actor-exec-continuation-scheduler-close! sched))
+               (clone-post (actor-exec-clone-fiber! sched (car parked))))
           (let-values (((post-st post-val)
                         (park-mem-preempted-with-resource! sched 0 acq-b drp-b 999)))
             (and (fx= cnt-pre expected-live)
-                 (smp-exec-continuation-scheduler-closed? sched)
+                 (actor-exec-continuation-scheduler-closed? sched)
                  (fx= aborted1 expected-live)
                  (fx= aborted2 0)
-                 (fx= (smp-exec-fiber-scheduler-suspended-count sched) 0)
-                 (not (smp-exec-fiber-min-parked-epoch sched))
+                 (fx= (actor-exec-fiber-scheduler-suspended-count sched) 0)
+                 (not (actor-exec-fiber-min-parked-epoch sched))
                  (eq? clone-post 'scheduler-closed)
                  (eq? post-st 'scheduler-closed)
                  (not post-val)
@@ -179,7 +179,7 @@
             (lp (fx+ i 1))))
         (let-values (((ov-st ov-val) (park-mem-preempted-with-resource! sched 0 acq-b drp-b 777)))
           (let ((dropped-on-overflow (atomic-fxbox-ref drp-b (memory-order acquire)))
-                (aborted (smp-exec-continuation-scheduler-close! sched)))
+                (aborted (actor-exec-continuation-scheduler-close! sched)))
             (and (eq? ov-st 'capacity-exceeded)
                  (not ov-val)
                  (fx= dropped-on-overflow 1)
@@ -194,12 +194,12 @@
        (cold (gen-fixnum-range 0 8)))
       (let* ((pol (make-concurrency-profile-desc 'pbt-atomic w 64 4 4 4 64 2 2 192 2 1))
              (env (make-memory-envelope-desc 'pbt-env 4096 80 92 96 50 #t cold))
-             (_   (smp-exec-install-policy! pol env))
-             (snap (smp-exec-policy-snapshot))
+             (_   (actor-exec-install-policy! pol env))
+             (snap (actor-exec-policy-snapshot))
              (sched (create-kont-fiber-scheduler 'pbt-stage 8))
              (r-open (.call ComputePlaneAdmissionPipeline. run
                        (list (cons 'scheduler sched) (cons 'require-io-open? #t))))
-             (_      (smp-exec-continuation-scheduler-close! sched))
+             (_      (actor-exec-continuation-scheduler-close! sched))
              (r-closed (.call ComputePlaneAdmissionPipeline. run
                          (list (cons 'scheduler sched) (cons 'require-io-open? #t))))
              (spec-pb (engine-specialize ComputePlaneExecutorEngine. EpistemicServingRegime.))
@@ -228,18 +228,18 @@
         (let ((sched (create-kont-fiber-scheduler 'o1-sched (fx+ n 16))))
           (let lp ((i 0))
             (when (fx< i n)
-              (smp-exec-run-fiber!
+              (actor-exec-run-fiber!
                 sched 0
-                (lambda () (smp-exec-fiber-yield! sched 'mem-pressure i)))
+                (lambda () (actor-exec-fiber-yield! sched 'mem-pressure i)))
               (lp (fx+ i 1))))
           sched))
       (op: (sched _n)
         (let lp ((i 0) (acc 0))
           (if (fx>= i 128)
             acc
-            (let* ((snap (smp-exec-policy-snapshot))
-                   (c    (smp-exec-fiber-scheduler-suspended-count sched))
-                   (cl?  (smp-exec-continuation-scheduler-closed? sched)))
+            (let* ((snap (actor-exec-policy-snapshot))
+                   (c    (actor-exec-fiber-scheduler-suspended-count sched))
+                   (cl?  (actor-exec-continuation-scheduler-closed? sched)))
               (lp (fx+ i 1)
                   (fx+ acc (exec-policy-snapshot-gen snap) c (if cl? 1 0)))))))))
 
@@ -250,13 +250,13 @@
       (samples: 3)
       (setup: ()
         (let ((sched (create-kont-fiber-scheduler 'bench-sched 32)))
-          (smp-exec-run-fiber!
+          (actor-exec-run-fiber!
             sched 0
-            (lambda () (smp-exec-fiber-yield! sched 'mem-pressure 1)))
+            (lambda () (actor-exec-fiber-yield! sched 'mem-pressure 1)))
           sched))
       (op: (sched)
-        (let* ((snap (smp-exec-policy-snapshot))
-               (c    (smp-exec-fiber-scheduler-suspended-count sched)))
+        (let* ((snap (actor-exec-policy-snapshot))
+               (c    (actor-exec-fiber-scheduler-suspended-count sched)))
           (fx+ (exec-policy-snapshot-gen snap) c))))))
 
 (define-algorithm-test-suite compute-plane-executor-lifecycle-spec-test
@@ -271,7 +271,7 @@
         (check (hash-table? m) => #t)
         (check (engine-contract-admissible? ComputePlaneExecutorEngine.
                  (list (cons 'scheduler sched))) => #t)
-        (check (smp-exec-continuation-scheduler-close! sched) => 0)
-        (check (smp-exec-continuation-scheduler-closed? sched) => #t)
+        (check (actor-exec-continuation-scheduler-close! sched) => 0)
+        (check (actor-exec-continuation-scheduler-closed? sched) => #t)
         (check (engine-contract-admissible? ComputePlaneExecutorEngine.
                  (list (cons 'scheduler sched))) => #f)))))

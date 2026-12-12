@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Standalone True-SMP & Fail-Closed Regression Suite for:
+;;; Standalone Actor-Fanout & Fail-Closed Regression Suite for:
 ;;;   1. Linearizable `%publish-retract-log!` & `registry-retracts-since`
 ;;;      (closes publish-before-log & concurrent out-of-order early-stop races,
 ;;;       `ContinuationEpochHeaderSafety.lean` Thm 9).
@@ -87,9 +87,9 @@
           (check dirty-pure? => #f))))
 
     ;; ------------------------------------------------------------------------
-    ;; Case 2: 8-thread True-SMP publisher/reader race (zero lost retractions)
+    ;; Case 2: 8-thread Actor-Fanout publisher/reader race (zero lost retractions)
     ;; ------------------------------------------------------------------------
-    (test-case "True-SMP 8-thread concurrent retraction publish/read loses zero events"
+    (test-case "Actor-Fanout 8-thread concurrent retraction publish/read loses zero events"
       (let* ((reg        (make-parked-continuation-registry))
              (n-pubs     4)
              (per-pub    40) ;; 160 < 256 (`+RETRACT-LOG-CAP+`) -> zero overflow expected

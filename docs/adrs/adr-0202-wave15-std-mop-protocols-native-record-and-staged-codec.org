@@ -36,4 +36,4 @@ We land *Wave-15* strictly in pure Gerbil Scheme with *0 new C/FFI symbols*, *0 
 
 - *Lean 4*: `dev/proofs/lean/StdMopProtocolAndStagedCodecSafety.lean` (`26/26` theorems, `-DwarningAsError=true`, `0 sorry`, `0 axioms`).
 - *SysML v2*: `dev/sysml/compiler/structural-context/std-mop-protocol-and-staged-codec.sysml` (Session #67, `sysml -validate -strict`, `0 errors`, `AuditWaveFifteenMopAndCodecSafety() = true`, `5` witnesses `REQ-SMPC-1..5`).
-- *True-SMP Verification*: `INIT_OK` + `std-wave-fifteen-mop-protocols-and-staged-codec-test.ss` + `wave14-staged-wire-codec-and-autoseal-test.ss` + `algorithms-and-contracts-test.ss` + Apple M2 Pro (`-:p8`) `w=1/4/8` throughput & `clos-gen-cache` microbenchmarks.
+- *Actor-Fanout Verification*: `INIT_OK` + `std-wave-fifteen-mop-protocols-and-staged-codec-test.ss` + `wave14-staged-wire-codec-and-autoseal-test.ss` + `algorithms-and-contracts-test.ss` + Apple M2 Pro (`-:p8`) `w=1/4/8` throughput & `clos-gen-cache` microbenchmarks.

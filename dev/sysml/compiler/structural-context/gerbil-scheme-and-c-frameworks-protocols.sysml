@@ -25,8 +25,8 @@ package KontinuumGerbilSchemeAndCFrameworksProtocols {
              * -> C Substrate Mechanism Framework (0), with zero reverse edges. */
     }
 
-    requirement def ReqSchemeSmpDynamicWaveIsolation {
-        doc /* Gerbil-SMP Dynamic Concurrency Framework MUST isolate per-worker
+    requirement def ReqSchemeFanoutDynamicWaveIsolation {
+        doc /* Gerbil-Actor Dynamic Concurrency Framework MUST isolate per-worker
              * scratch slabs by worker_id * slabStride, partition wave outputs
              * into disjoint req_idx * stride slices, and monotonically extend
              * forced spans via composable Scheme stages. */
@@ -34,7 +34,7 @@ package KontinuumGerbilSchemeAndCFrameworksProtocols {
 
     requirement <'REQ-GCFW-1'> reqCSubstrateZeroPolicy : ReqCSubstrateZeroPolicyCeiling;
     requirement <'REQ-GCFW-2'> reqStrictGerbilCFrameworks : ReqStrictUnidirectionalGerbilCFrameworks;
-    requirement <'REQ-GCFW-3'> reqSchemeSmpWaveIso     : ReqSchemeSmpDynamicWaveIsolation;
+    requirement <'REQ-GCFW-3'> reqSchemeFanoutWaveIso     : ReqSchemeFanoutDynamicWaveIsolation;
 
     calc def CSubstrateRoleLawSafe {
         in roleMask   : Integer;
@@ -58,7 +58,7 @@ package KontinuumGerbilSchemeAndCFrameworksProtocols {
             (srcRank <= 3);
     }
 
-    calc def SchemeSmpWaveIsolationSafe {
+    calc def SchemeFanoutWaveIsolationSafe {
         in nReqs      : Integer;
         in workers    : Integer;
         in maxWorkers : Integer;
@@ -88,12 +88,12 @@ package KontinuumGerbilSchemeAndCFrameworksProtocols {
             LayerRankEdgeSafe(3, 2) and
             LayerRankEdgeSafe(2, 1) and
             LayerRankEdgeSafe(1, 0) and
-            // 7-12: Gerbil-SMP True-SMP Dynamic Wave Cascade (R=4, 8, 16, 32, 64)
-            SchemeSmpWaveIsolationSafe( 4, 4, 8, 65,  3, 12, 64, 15) and
-            SchemeSmpWaveIsolationSafe( 8, 8, 8, 65,  4, 16, 64, 20) and
-            SchemeSmpWaveIsolationSafe(16, 8, 8, 65,  2, 30, 64, 32) and
-            SchemeSmpWaveIsolationSafe(32, 8, 8, 65,  6, 58, 64, 64) and
-            SchemeSmpWaveIsolationSafe(64, 8, 8, 65,  0, 16, 64, 16) and
-            SchemeSmpWaveIsolationSafe( 1, 1, 8, 17,  4, 12, 16, 16);
+            // 7-12: Gerbil-Actor Actor-Fanout Dynamic Wave Cascade (R=4, 8, 16, 32, 64)
+            SchemeFanoutWaveIsolationSafe( 4, 4, 8, 65,  3, 12, 64, 15) and
+            SchemeFanoutWaveIsolationSafe( 8, 8, 8, 65,  4, 16, 64, 20) and
+            SchemeFanoutWaveIsolationSafe(16, 8, 8, 65,  2, 30, 64, 32) and
+            SchemeFanoutWaveIsolationSafe(32, 8, 8, 65,  6, 58, 64, 64) and
+            SchemeFanoutWaveIsolationSafe(64, 8, 8, 65,  0, 16, 64, 16) and
+            SchemeFanoutWaveIsolationSafe( 1, 1, 8, 17,  4, 12, 16, 16);
     }
 }

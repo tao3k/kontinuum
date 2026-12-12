@@ -28,7 +28,7 @@ pipeline targeting Apple M2 Pro (=8= P-cores across =2x4= 16 MiB L2 clusters,
 =128 B= cacheline, =16 KiB= Mach VM page):
 
 - *=M7= Wait-Free 16 KiB SPSC Command Ring*: replaces mutex-serialized
-  =msg-channel= + =dispatch-mu= in [[file:../../server/smp-pool.ss::(defstruct smp-worker-pool][server/smp-pool.ss]] with per-worker
+  =msg-channel= + =dispatch-mu= in [[file:../../server/fanout-pool.ss::(defstruct fanout-worker-pool][server/fanout-pool.ss]] with per-worker
   off-heap SPSC rings aligned to =KONT_PLATFORM_VM_PAGE_BYTES= (=16,384 B=) and
   isolated on disjoint =KONT_PLATFORM_CACHELINE_BYTES= (=128 B=) lines.
 - *=M5b= Native 16 KiB =MTLBuffer(bytesNoCopy:)= Ring & Live Triple-Overlap*:
@@ -137,7 +137,7 @@ Following [[file:../architecture/poo-mop-coding-style.org][POO/MOP Coding Style]
 | [[file:../../csrc/include/kont_spsc_worker_ring.h::kont_spsc_pool_t][csrc/include/kont_spsc_worker_ring.h]] | C11 Header | 321L | 400L | Pure C11 =M7/M10/M11= ABI + CBMC predicates (=REQ-SHSC-9..12=) |
 | [[file:../../csrc/core/spsc_worker_ring.c::kont_spsc_pool_create][csrc/core/spsc_worker_ring.c]] | C11 Core | 638L | 750L | Wait-free 16 KiB SPSC worker ring + adaptive sub-wake + triple-overlap |
 | [[file:../../server/actor-protocol/triple-overlap-scheduler.ss::open-triple-overlap-coordinator!][server/actor-protocol/triple-overlap-scheduler.ss]] | Scheme POO | 170L | 300L | =M5b= live GPU/P-core/E-core triple-overlap coordinator |
-| [[file:../../server/smp-pool.ss][server/smp-pool.ss]] | Scheme SMP | 290L | 450L | Swap =msg-channel=/=dispatch-mu= hot dispatch to =SpscWorkerRingPolicy.= |
+| [[file:../../server/fanout-pool.ss][server/fanout-pool.ss]] | Scheme fan-out | 290L | 450L | Swap =msg-channel=/=dispatch-mu= hot dispatch to =SpscWorkerRingPolicy.= |
 | [[file:../../server/actor-protocol/silicon-concurrency.ss][server/actor-protocol/silicon-concurrency.ss]] | Scheme POO | 127L | 300L | Expose =TripleOverlapSchedulePolicy.= & 16 KiB ring validator |
 | [[file:../../server/actor-protocol/offheap-session.ss][server/actor-protocol/offheap-session.ss]] | Scheme Fabric | 388L | 550L | Bind 4-domain QSBR epoch into =offheap-session-send-addr!= |
 | [[file:../../server/actor-protocol/expert-raw-slab-lane.ss][server/actor-protocol/expert-raw-slab-lane.ss]] | Scheme Slab | 169L | 320L | Route =H18= PLE/expert slabs onto 16 KiB zero-copy unified ring |

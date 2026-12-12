@@ -4,7 +4,7 @@
 ;;;
 ;;; `Server.scheduler-plane` / `Server.epistemic-plane` / `Server.http-plane`
 ;;; Coherency, Seqlock Still-Slab Slot Metadata, Epoch-Stamped L2 Distillation,
-;;; Bridge-Scoped Observer Isolation & True-SMP Atomic Telemetry Test Suite
+;;; Bridge-Scoped Observer Isolation & Actor-Fanout Atomic Telemetry Test Suite
 ;;; (`t/yanxu/Server/post-bandwidth-bridge-coherency-and-seqlock-pbt-test.ss`).
 
 (import :std/test
@@ -28,7 +28,7 @@
         :tao3k/kontinuum/server/http-plane/epistemic-short-circuit-adapter)
 
 (export post-bandwidth-bridge-coherency-pbt-test
-        post-bandwidth-bridge-smp-and-isolation-test)
+        post-bandwidth-bridge-fanout-and-isolation-test)
 
 (def (%mk-tmp-dir (tag : :string)) => :string
   (let ((d (string-append "/tmp/kont_pblbc_" tag "_" (number->string (getpid)) "_"
@@ -140,8 +140,8 @@
   "Server.scheduler-plane Seqlock Slot-Slab & Epoch-Stamped L2 PBT + O(1)"
   PostBandwidthSlotSlabCoherencySpec.)
 
-(def post-bandwidth-bridge-smp-and-isolation-test
-  (test-suite "Server.scheduler-plane Single-Source Turn-Quiescence, Bridge Isolation & True-SMP Seqlock"
+(def post-bandwidth-bridge-fanout-and-isolation-test
+  (test-suite "Server.scheduler-plane Single-Source Turn-Quiescence, Bridge Isolation & Actor-Fanout Seqlock"
     (test-case "Single-source state sharing: active sp turn blocks bridge hot-reload & metrics match"
       (let* ((dir (%mk-tmp-dir "single"))
              (br  (epistemic-bridge-create 32 28000 #f dir))
@@ -206,8 +206,8 @@
             (epistemic-unregister-bridge-observer! brB 'obs-b))
           (begin (%rm-rf-dir! dirA) (%rm-rf-dir! dirB)))))
 
-    (test-case "True-SMP concurrent seqlock slot-slab stress & atomic telemetry conservation"
-      (let* ((dir (%mk-tmp-dir "smp"))
+    (test-case "Actor-Fanout concurrent seqlock slot-slab stress & atomic telemetry conservation"
+      (let* ((dir (%mk-tmp-dir "fanout"))
              (br  (epistemic-bridge-create 32 28000 #f dir))
              (sp  (epistemic-bridge-serving-plane br))
              (ss  (epistemic-bridge-slot-slab br))
@@ -218,7 +218,7 @@
           (begin
             (epistemic-boot-serving-plane! br 1 #f)
             ;; Writer thread writes coherent triples (cm=v, pe=v, we=v);
-            ;; 3 concurrent reader threads verify ZERO torn triples under True-SMP!
+            ;; 3 concurrent reader threads verify ZERO torn triples under Actor-Fanout!
             (epistemic-slot-slab-write-seqlock! ss 0 1 1 1)
             (let* ((writer
                     (spawn
@@ -250,7 +250,7 @@
               (thread-join! r3)
               (check (fx= (atomic-fxbox-ref torn-box (memory-order acquire)) 0) => #t)
               (check (fx> (atomic-fxbox-ref reads-box (memory-order acquire)) 1000) => #t))
-            ;; Atomic SMP telemetry conservation across 4 threads x 500 handle-fast! misses = exact 2000!
+            ;; Atomic fan-out telemetry conservation across 4 threads x 500 handle-fast! misses = exact 2000!
             (let* ((base-tot (.@ (epistemic-serving-plane-metrics sp 1.0) total-reqs))
                    (mk-worker
                     (lambda ()

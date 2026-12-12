@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Wave-20 (ADR-0210, Ceiling VII) True-SMP Verification Suite:
+;;; Wave-20 (ADR-0210, Ceiling VII) Actor-Fanout Verification Suite:
 ;;;   - `Std.Testing` `define-algorithm-test-suite` PBT + O(1) complexity check
 ;;;   - Pairwise Disjoint Target-Cone Permutation Confluence (`REQ-NAGD-1`)
 ;;;   - All-or-Nothing Atomic Commit & Zero Torn Graph-IR (`REQ-NAGD-2`)
@@ -12,7 +12,7 @@
 ;;;   - Live Bridges: Ceiling XXXV Collapse, Wave-19 Byzantine Mesh & Wave-18 Reversible Slab
 ;;;   - `Std.Codec` RFC-8259 Wire, CLOS-MOP `clos-gen-cache-call-fast!`,
 ;;;     `:std/interface` `EpistemicStage`, `Std.Telemetry` (`policy-append`)
-;;;   - 8-Worker True-SMP Concurrent Seqlock Stress (`0` torn reads)
+;;;   - 8-Worker Actor-Fanout Concurrent Seqlock Stress (`0` torn reads)
 
 (import :std/test
         :std/interface
@@ -118,7 +118,7 @@
   GraphDiffMorphismSpec.)
 
 ;; ============================================================================
-;; 2. Full Ceiling VII (`REQ-NAGD-1..4`), Bridges, Codec, MOP & True-SMP Stress
+;; 2. Full Ceiling VII (`REQ-NAGD-1..4`), Bridges, Codec, MOP & Actor-Fanout Stress
 ;; ============================================================================
 
 (def wave-twenty-graph-diff-morphism-test
@@ -290,7 +290,7 @@
           (check (pair? lines) => #t)
           (check (element? GraphDiffMorphismEngineContract derived) => #t))))
 
-    (test-case "True-SMP 8-Worker Concurrent Seqlock Stress (0 torn reads)"
+    (test-case "Actor-Fanout 8-Worker Concurrent Seqlock Stress (0 torn reads)"
       (let* ((gdm   (graph-diff-morphism-create 1024))
              (done  (make-atomic-fxbox 0))
              (bad   (make-atomic-fxbox 0))

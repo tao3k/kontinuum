@@ -28,7 +28,7 @@ alongside *macOS Apple Silicon Metal* workstations.
 Kontinuum enforces a strict *3-layer native separation* in =csrc/=:
 
 #+begin_example
-bin/kontinuum-serve.ss + server/* (Gerbil-SMP: ZERO Metal/CUDA/Ascend calls — calls ONLY `c-kont-engine-*`)
+bin/kontinuum-serve.ss + server/* (Gerbil-Actor: ZERO Metal/CUDA/Ascend calls — calls ONLY `c-kont-engine-*`)
         │
         ▼
 Layer 2: Hardware-Agnostic Device Execution VTable ABI (`csrc/include/kont_backend.h`, `csrc/core/registry.c`)

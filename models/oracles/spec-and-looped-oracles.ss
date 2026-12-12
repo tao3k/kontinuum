@@ -6,10 +6,10 @@
 ;;; Co-Execution, Blockwise Signed FWHT Hadamard Rotation, LoopCD-Hidden
 ;;; Contrastive Exit, Selective Final-Token Logits Compaction, and Fail-Closed
 ;;; NaN-Safe Masked Argmax (`models/oracles/spec-and-looped-oracles.ss`,
-;;; `Kontinuum.Runtime.SmpSpecCoexecAndCudaLoopedSelective`).
+;;; `Kontinuum.Runtime.FanoutSpecCoexecAndCudaLoopedSelective`).
 ;;;
 ;;; Pure Scheme typed AOT module (zero C FFI) so every oracle compiles cleanly
-;;; under both Yuanxu PBT mounts and AOT True-SMP `kontinuum-serve`.
+;;; under both Yuanxu PBT mounts and AOT Actor-Fanout `kontinuum-serve`.
 
 (import :tao3k/kontinuum/models/oracles/core-oracles)
 

@@ -5,7 +5,7 @@
 
 * Context
 Following ADR-0176 (Ascent stratified workflow-DAG planner, pre-write tx patch-DAG
-admission, savepoint confinement, and bounded TCP/SMP oracle hardening) and the
+admission, savepoint confinement, and bounded TCP/fan-out oracle hardening) and the
 pure-Scheme `Runtime.evolution` Wave-4 rollout (`lineage-registry.ss`,
 `federated-lineage.ss`, `ensemble-federation.ss`, `gossip-scoring.ss`), an
 end-to-end audit of `Runtime.evolution` and server persistence/oracle boundaries
@@ -20,7 +20,7 @@ uncovered five concrete structural and security gaps:
    parent inversions.
 2. *Non-Atomic Manifest Persistence*: `%write-manifest-file!` wrote directly to
    the target path without a temp file or atomic `rename-file`, risking torn
-   JSON manifests under crash or concurrent SMP flushes.
+   JSON manifests under crash or concurrent fan-out flushes.
 3. *Stage -1 Inner-Envelope Quarantine Smuggling & Imperative Stage 0 Routing*:
    `gossip-receive-scored!` checked only the outer transport `source_peer_id`
    against the quarantine ledger (and returned `"peer-remote"` for raw JSON
@@ -33,10 +33,10 @@ uncovered five concrete structural and security gaps:
    without validating top-level alist structure, `version == 1`, `num-nodes` vs
    `node-domains` length parity, or `u32`/`s32` element bounds; `memtree-journal-save!`
    and `proof-cache-save-disk!` still used static `path + ".tmp"` paths.
-5. *Unsynchronized SMP Formal Oracle Sequence Counters & Unchecked Telemetry Interpolation*:
+5. *Unsynchronized fan-out Formal Oracle Sequence Counters & Unchecked Telemetry Interpolation*:
    `make-formal-sysml-oracle-verifier` and `make-formal-cbmc-oracle-verifier` in
    `server/delimited-control/dag-auto-merge.ss` incremented an unguarded `(box 0)`
-   under concurrent SMP calls and interpolated telemetry values without exact
+   under concurrent fan-out calls and interpolated telemetry values without exact
    non-negative integer bounds checking.
 
 * Decision
@@ -67,8 +67,8 @@ uncovered five concrete structural and security gaps:
    envelope `source_peer_id`s fail-safely across POO objects, hash tables, and
    JSON strings so quarantined peers are dropped at Stage -1 (`0 B` rollback,
    `0` hardware oracle calls) even under outer-identity spoofing.
-4. *Server Persistence & SMP Formal Oracle Hardening (`REQ-JPROTO-94`)*:
-   Harden `memtree-journal-save!` / `memtree-journal-load` (`idwr-smp-amb.ss`)
+4. *Server Persistence & fan-out Formal Oracle Hardening (`REQ-JPROTO-94`)*:
+   Harden `memtree-journal-save!` / `memtree-journal-load` (`idwr-fanout-amb.ss`)
    with PID+mutex-seq atomic temp files and strict structural/range/digest
    validation prior to vector allocation; upgrade `proof-cache-save-disk!`
    (`proof-ledger.ss`) to PID+mutex-seq atomic temp files; and protect
@@ -83,7 +83,7 @@ uncovered five concrete structural and security gaps:
    `alloc_substr_eq=0`, `max_res < 800`, and `max_srv < 800`.
 
 * Verification
-- True-SMP 8-core CAS compile (`optimize: #t`) across all Phase 104 modules.
+- Actor-Fanout 8-core CAS compile (`optimize: #t`) across all Phase 104 modules.
 - SysML v2 `-strict -no-record-cache -validate -calc` on
   `KontinuumAscentFederatedLineageGovernanceAtomicHydrationAndOracleHardening::Audit()`.
 - Lean 4 `-DwarningAsError=true` (`pub=30 priv=0 bad=0 theorem_digits=0`,

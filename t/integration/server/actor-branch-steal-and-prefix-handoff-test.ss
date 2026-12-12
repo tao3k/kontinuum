@@ -7,7 +7,7 @@
 ;;;     wait-free 64-bit atomic lease CAS (`[state:3 | dirty:1 | gen:16 | epoch:44]`),
 ;;;     Bit-30 opcode-13 (`STEAL_BRANCH`, fixed 96-byte envelope), local QSBR pin
 ;;;     detachment on steal, disconnect-mid-steal lease expiry rejecting late
-;;;     thief results, monotonic `race_epoch` cancellation, and 8-thread True-SMP
+;;;     thief results, monotonic `race_epoch` cancellation, and 8-thread Actor-Fanout
 ;;;     simultaneous CAS race proving exact single-winner exclusion.
 ;;;   - Lever H14b: Automatic Merkle pre-probe (`merkle-kv-plan-delta-handoff!`)
 ;;;     and live 3-node mTLS prefix-affinity peer routing (`merkle-kv-probe-best-peer!`),
@@ -66,7 +66,7 @@
 (def actor-branch-steal-and-prefix-handoff-test
   (test-suite "H15 Cross-Process 96B Branch Steal & H14b Prefix-Affinity Delta Handoff"
 
-    (test-case "H15 8-thread True-SMP simultaneous CAS race proves exact 1 winner per slot"
+    (test-case "H15 8-thread Actor-Fanout simultaneous CAS race proves exact 1 winner per slot"
       (let* ((n 128)
              (tbl (open-branch-lease-table! n))
              (r32 (make-u8vector 32 #x5a))

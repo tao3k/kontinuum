@@ -33,7 +33,7 @@ package StateHandoffSyncSeal {
   }
 
   requirement def <'REQ-SHP-1'> NativeStdSyncHandoffConvergence {
-    doc /* All cross-node state handoff protocol synchronization and telemetry shall converge directly onto native Gerbil :std/sync/atomic and :std/sync/mutex-guard with zero raw mutex-lock! calls and zero custom SMP counter wrappers. */
+    doc /* All cross-node state handoff protocol synchronization and telemetry shall converge directly onto native Gerbil :std/sync/atomic and :std/sync/mutex-guard with zero raw mutex-lock! calls and zero custom fan-out counter wrappers. */
   }
 
   requirement def <'REQ-SHP-2'> InjectiveLengthPrefixedCanonicalSeal {
@@ -57,7 +57,7 @@ package StateHandoffSyncSeal {
   }
 
   verification def VerifyStateHandoffSyncSeal {
-    doc /* Closed-loop verification combining Lean 4 proofs, Quint state-machine simulation, zero-GPU Std.Testing PBT/complexity/bench, and GAMBOPT=p4 True-SMP nursery stress. */
+    doc /* Closed-loop verification combining Lean 4 proofs, Quint state-machine simulation, zero-GPU Std.Testing PBT/complexity/bench, and GAMBOPT=p4 Actor-Fanout nursery stress. */
     objective {
       verify requirement : NativeStdSyncHandoffConvergence;
       verify requirement : InjectiveLengthPrefixedCanonicalSeal;

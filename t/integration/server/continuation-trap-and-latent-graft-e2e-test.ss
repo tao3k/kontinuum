@@ -20,11 +20,11 @@
 ;;;   4. Deterministic TTL expiry reaper: advances logical clock, reaps expired traps via
 ;;;      `abort-effect-k!`, verifies `active + resumed + aborted + expired == issued` & `leaked_k=0`.
 ;;;   5. Closed-loop `execute-trapped-latent-handoff-gdn!` on real ARM64 NEON `ADR-0094` GDN
-;;;      (plus real `ADR-0093` `execute-rmsnorm-to-q8-smp!` on the grafted `256`-dim latent):
+;;;      (plus real `ADR-0093` `execute-rmsnorm-to-q8-fanout!` on the grafted `256`-dim latent):
 ;;;      tool exception -> `502` (`0-ULP` `S_0`), tampered capsule -> `422` (`0-ULP` `S_0`),
 ;;;      `u32` collision -> `403` (`0-ULP` `S_0`), `commit?: #f` -> `200` (`0-ULP` `S_0`),
 ;;;      verified handoff -> `200` with `commit=k` matching direct NEON bit-for-bit!
-;;;   6. True-SMP 8-thread concurrent resume race on a single suspended trap: proves
+;;;   6. Actor-Fanout 8-thread concurrent resume race on a single suspended trap: proves
 ;;;      EXACTLY 1 thread wins (`200`) and 7 threads fail closed (`409`), `leaked_k=0`.
 ;;;   7. Composable IoC HTTP routes (`GET /v1/traps/telemetry`, `POST /v1/traps/tax-savings`,
 ;;;      `POST /v1/traps/reap`).
@@ -373,8 +373,8 @@
             (check (hash-get r "gdn_mutated") => #f)
             (check (%f32-exact-eq? sa s0) => #t))
           ;; (e) Verified commit=5 matches direct NEON bit-for-bit + feeds real RMSNorm->Q8_0!
-          (execute-gdn-wy-eval-smp! gplan sref gq gk gv ga gb gdref goref pool)
-          (execute-gdn-wy-commit-prefix-smp! gplan sref gk gdref ga 5 pool)
+          (execute-gdn-wy-eval-fanout! gplan sref gq gk gv ga gb gdref goref pool)
+          (execute-gdn-wy-commit-prefix-fanout! gplan sref gk gdref ga 5 pool)
           (let-values (((ok c r)
                         (execute-trapped-latent-handoff-gdn!
                           tbl gplan sa gq gk gv ga gb gd go 5 adp hb ho pool dom pol
@@ -389,7 +389,7 @@
             (let* ((wn (make-f32vector 256 1.0))
                    (pn (:- (simd-q8-prepack-bytes 1 256) :fixnum))
                    (q8 (make-u8vector pn 0)))
-              (execute-rmsnorm-to-q8-smp! ho wn 1 256 1.0e-5 q8 pool 1)
+              (execute-rmsnorm-to-q8-fanout! ho wn 1 256 1.0e-5 q8 pool 1)
               (check (> pn 0) => #t)))
           ;; Zero leaked continuations across all 5 adversarial/committed handoffs!
           (let ((tel (trap-table-telemetry tbl)))
@@ -398,7 +398,7 @@
             (check (hash-get tel "leaked_k") => 0)
             (check (hash-get tel "conserved") => #t)))))
 
-    (test-case "5. True-SMP 8-thread concurrent resume race (exactly-once) & IoC HTTP routes"
+    (test-case "5. Actor-Fanout 8-thread concurrent resume race (exactly-once) & IoC HTTP routes"
       (let* ((tbl (make-empty-trap-syscall-table initial-tick: 1))
              (dom (+ #x100000000 55))
              (pol "pol-race")
@@ -406,7 +406,7 @@
              (x   (%synth-f32 64 13 0.4))
              (hb  (%synth-f32 64 17 0.1))
              ;; Capture on a clean Gambit worker thread (no outer `:std/test` unwind-protect)
-             ;; so any of the 8 True-SMP worker threads can migrate & resume `ek` cross-thread!
+             ;; so any of the 8 Actor-Fanout worker threads can migrate & resume `ek` cross-thread!
              (tr-box (box #f))
              (cap-th (thread-start!
                        (make-thread

@@ -122,7 +122,7 @@
 ;;      with `state_mutated: #f` and `u32_domain_collided: #t`!).
 ;;   3. Optionally verifies `ATTN-2` DFS-interval visibility equivalence (`verify-attn2?: #t`).
 ;;   4. When `commit?: #f` (e.g. SSE disconnect / SRFI-226 abort), passes `commit-len = 0`
-;;      to `execute-emmu-gdn-q8-spec-tree-smp!` so `state-i8-u8` and `state-scales` remain
+;;      to `execute-emmu-gdn-q8-spec-tree-fanout!` so `state-i8-u8` and `state-scales` remain
 ;;      literally bit-identical (`0-ULP` zero-rollback!).
 (def (execute-policy-sealed-gdn-q8-spec-tree!
        (topo : emmu-spec-tree-topology)
@@ -192,7 +192,7 @@
                    (apath   (emmu-spec-tree-receipt-accept-path rec))
                    (clen    (if commit? acc-len 0))
                    (plan    (compile-emmu-gdn-q8-spec-plan n-heads K dk dv eff-req desired-w))
-                   (slices  (execute-emmu-gdn-q8-spec-tree-smp!
+                   (slices  (execute-emmu-gdn-q8-spec-tree-fanout!
                               plan topo state-i8-u8 state-scales
                               q-tree k-tree v-tree alpha-tree beta-tree
                               apath clen eff-exp out-tree slab-pool)))

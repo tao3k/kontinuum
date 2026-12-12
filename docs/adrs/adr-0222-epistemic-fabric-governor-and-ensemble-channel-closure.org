@@ -10,7 +10,7 @@
 Accepted
 
 * Context
-Distributed speculative tree grafting (284-byte authenticated capsules) and Sink-Tail long-context KV paging require True-SMP atomic burn-lease conservation, frame-epoch binding against causal rewinds and DRed supersessions, anti-replay digest deduplication, exception-safe ensemble TX channel locking without close-vs-enqueue slab leaks, and exact-once atomic coordinator teardown.
+Distributed speculative tree grafting (284-byte authenticated capsules) and Sink-Tail long-context KV paging require Actor-Fanout atomic burn-lease conservation, frame-epoch binding against causal rewinds and DRed supersessions, anti-replay digest deduplication, exception-safe ensemble TX channel locking without close-vs-enqueue slab leaks, and exact-once atomic coordinator teardown.
 
 * Decision
 1. Add =std/algorithms/epistemic-fabric-governor.ss= (=EpistemicFabricGovernorEngine.=, =+epistemic-fabric-governor=) backed by 128-byte =##still-copy= slabs with ARM64 acquire-release seqlocks, atomic conserved burn-lease debits, monotonic rewind-epoch flooring, bounded 64-bit replay-digest deduplication, exact integer Sink-Tail paging certification (`>= 3.95x`), SRFI-226 pipeline stage, =Std.Telemetry= collector, and tracked CLOS-MOP specialization over canonical serving regimes.
@@ -23,4 +23,4 @@ Distributed speculative tree grafting (284-byte authenticated capsules) and Sink
 - Quint: =dev/proofs/quint/epistemic_fabric_governor_spec.qnt= (unit runs + 100,000 x 60 Rust simulation =invAll=)
 - SysML v2: =dev/sysml/compiler/structural-context/epistemic-fabric-governor.sysml= (=-validate -strict=)
 - Design Spec: =docs/designs/epistemic-fabric-governor-architecture.org=
-- PBT & True-SMP Suite: =t/yanxu/Server/epistemic-fabric-governor-pbt-test.ss=
+- PBT & Actor-Fanout Suite: =t/yanxu/Server/epistemic-fabric-governor-pbt-test.ss=

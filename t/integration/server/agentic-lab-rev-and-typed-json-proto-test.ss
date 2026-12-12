@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; ADR-0142 (`REQ-JPROTO-16..20`) True-SMP Integration & Parity Test:
+;;; ADR-0142 (`REQ-JPROTO-16..20`) Actor-Fanout Integration & Parity Test:
 ;;;   - REQ-JPROTO-16: `gerbil.pkg` pinned to unified `agentic-ai-lab@0ce15a63`,
 ;;;                    RFC 169 `temporal-causality/*/func.ss` imports in
 ;;;                    `reasoning/temporal-causality/store.ss`, zero legacy

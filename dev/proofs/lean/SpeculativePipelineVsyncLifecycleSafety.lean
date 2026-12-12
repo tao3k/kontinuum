@@ -62,7 +62,7 @@ def diskPrefixAdmissible (startPos cachedToks promptLen : Nat) : Bool :=
 -- Part A: Red-Team Counterexamples Against Legacy Monolithic `spec-pipeline.ss`
 -- ============================================================================
 
-/-- Counterexample 1: Restarting `start-smp-post-worker!` without draining and
+/-- Counterexample 1: Restarting `start-fanout-post-worker!` without draining and
     stopping the active broker orphans the previous worker (`activeWorkers = 2`),
     and stopping without an in-flight admission barrier drops concurrent events. -/
 theorem legacyEgressRestartOrShutdown_orphansWorkerAndDropsPending :

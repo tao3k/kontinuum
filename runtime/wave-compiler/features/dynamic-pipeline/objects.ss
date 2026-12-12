@@ -15,7 +15,7 @@
       (implementation := 'work-stealing-dynamic-wave-pipeline-executor)
       (library := 'tao3k/kontinuum/runtime/wave-compiler/features/dynamic-pipeline/interface)
       (create-worker-slab-pool := create-worker-slab-pool)
-      (dynamic-wave-execute-smp! := dynamic-wave-execute-smp!)
+      (dynamic-wave-execute-fanout! := dynamic-wave-execute-fanout!)
       (dynamic-wave-execute-async! := dynamic-wave-execute-async!)
       (dynamic-wave-await! := dynamic-wave-await!)))
 

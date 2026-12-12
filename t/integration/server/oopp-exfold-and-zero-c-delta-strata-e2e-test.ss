@@ -403,7 +403,7 @@
           (for-each (lambda (p) (when (file-exists? p) (delete-file p)))
                     (list p-f32 p-f16 p-spoof p-trunc)))))
 
-    (test-case "7. REAL ARM64 I8MM Q4_K_M True-SMP (1W == 8W) + multi-tenant hot-loaded safetensors LoRA wave"
+    (test-case "7. REAL ARM64 I8MM Q4_K_M Actor-Fanout (1W == 8W) + multi-tenant hot-loaded safetensors LoRA wave"
       (let* ((tmp   (or (getenv "TMPDIR" #f) "/tmp"))
              (pid-s (number->string (getpid)))
              (p-q   (path-expand (string-append "kont-q4k-dq-" pid-s ".safetensors") tmp))
@@ -440,7 +440,7 @@
                                          "blk.0.ffn_gate.lora_B.weight" br M
                                          dtype: "F32" alpha: 0.0 role: 'rlvr-policy-diff)
             ;; Raw unadapted C11 ARM64 I8MM Q4_K_M base output
-            (execute-q4k-gemm-plan-smp! plan8 x wq4k y-base sp mode)
+            (execute-q4k-gemm-plan-fanout! plan8 x wq4k y-base sp mode)
             (subf32vector-move! y-base 0 (* B M) y-ref 0)
             (let ((reg (make-delta-stratum-registry 8000 #t)))
               (let-values (((okq dq _b1) (hot-load-lora-safetensors! reg p-q 'dq-r8 10))
@@ -475,7 +475,7 @@
                     ;; Literal 0-ULP bit-exact parity for scale=0.0 (Row 2) and unadapted (Row 3)!
                     (check (%f32-row-bit-eq? y-w8 y-base 2 M) => #t)
                     (check (%f32-row-bit-eq? y-w8 y-base 3 M) => #t)
-                    ;; True-SMP 1W == 8W literal bit-exact parity across all 4 rows!
+                    ;; Actor-Fanout 1W == 8W literal bit-exact parity across all 4 rows!
                     (check (%f32-row-bit-eq? y-w1 y-w8 0 M) => #t)
                     (check (%f32-row-bit-eq? y-w1 y-w8 1 M) => #t)
                     ;; Cross-tenant attack inside live Q4_K_M wave aborts fail-closed!

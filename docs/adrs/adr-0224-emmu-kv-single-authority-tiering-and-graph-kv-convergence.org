@@ -37,4 +37,4 @@ Authoritative KV storage, Tier-2 Host-DRAM sliced transfer (=runtime/emmu-kv/tie
 ** Consequences
 - Zero parallel KV planners or engines exist outside =runtime/emmu-kv/=.
 - Live serving offload/restore and Graph-KV compilation invoke the authoritative =runtime/emmu-kv/= Sink-Tail, Def-Use, and DRAM slice ownership contracts directly.
-- All formal invariants pass across Lean 4 (21 standalone theorems), Quint (100,000 x 60 traces), strict SysML v2 (=Audit() = true=), True-SMP =-p4= PBT/benchmarks, and live Apple Silicon Metal E2E verification.
+- All formal invariants pass across Lean 4 (21 standalone theorems), Quint (100,000 x 60 traces), strict SysML v2 (=Audit() = true=), Actor-Fanout =-p4= PBT/benchmarks, and live Apple Silicon Metal E2E verification.

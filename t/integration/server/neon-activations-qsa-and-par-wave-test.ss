@@ -2,11 +2,11 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; True-SMP Integration & Bit-Exact Parity Suite (ADR-0084):
+;;; Actor-Fanout Integration & Bit-Exact Parity Suite (ADR-0084):
 ;;;   1. Qwen4 HC/PLE/QSA 0-ULP self-verifier with 4-head x 16-wide NEON QSA tile
 ;;;   2. Gemma-4 GeGLU + final_logit_softcap B=1 == B=4 0-ULP batch invariance
 ;;;   3. Parallel Pass-3 multi-request (R=8, W=6, V=512) host sampling/logprobs
-;;;      bit-exact parity against solo inline waves and Scheme True-SMP verifier
+;;;      bit-exact parity against solo inline waves and Scheme Actor-Fanout verifier
 
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime

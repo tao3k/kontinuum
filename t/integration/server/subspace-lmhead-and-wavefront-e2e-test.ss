@@ -6,7 +6,7 @@
 ;;;   1. Pre-GEMV multi-plane active-subspace intersection, out-of-range `400`, empty `422` (`0` rows),
 ;;;      and Qwen4 (`151,665`) / Gemma-4 (`262,144`) `>1000x` / `>2000x` `Q6_K` DRAM savings.
 ;;;   2. Real `ADR-0093` fused `RMSNorm->Q8_0` + sparse `Q6_K` `LM-Head`: exact `0-ULP` parity vs
-;;;      `execute-vocab-stream-topk-smp!`, `1W == 4W` `0-ULP`, canonical smaller-id tie-break,
+;;;      `execute-vocab-stream-topk-fanout!`, `1W == 4W` `0-ULP`, canonical smaller-id tie-break,
 ;;;      and tenant-isolated sparse `lm_head` LoRA (`u32` collision `403`).
 ;;;   3. Union-coalesced width-`W=4` branching wavefront: loads `|U| < sum |C_b|` rows ONCE,
 ;;;      scatters strictly each branch's own legal subspace `C_b` (zero cross-branch bleed!).
@@ -277,8 +277,8 @@
           ;; (e) Verified winner with commit?: #t -> exact 0-ULP match vs direct NEON commit=5!
           (let ((gdr (make-f32vector (fx* nh (fx* T dv)) 0.0))
                 (gor (make-f32vector (fx* nh (fx* T dv)) 0.0)))
-            (execute-gdn-wy-eval-smp! gplan s-ref gq gk gv ga gb gdr gor pool)
-            (execute-gdn-wy-commit-prefix-smp! gplan s-ref gk gdr ga 5 pool))
+            (execute-gdn-wy-eval-fanout! gplan s-ref gq gk gv ga gb gdr gor pool)
+            (execute-gdn-wy-commit-prefix-fanout! gplan s-ref gk gdr ga 5 pool))
           (let-values (((ok c r)
                         (execute-subspace-continuation-wavefront!
                           gplan s-a gq gk gv ga gb gd go 5 V H x1 wn 1.0e-5 wq6k

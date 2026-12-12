@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; True-SMP Integration Verification Suite for Epistemic MMU (EMMU)
+;;; Actor-Fanout Integration Verification Suite for Epistemic MMU (EMMU)
 ;;; (`t/yanxu/Server/epistemic-mmu-test.ss`, ADR-0081, REQ-EMMU-1..5, REQ-TRAP-1..5):
 ;;;   1. Split-Merkle Envelope (`H_spine` 100% invariant on leaf body edit;
 ;;;      `H_dirty` strictly detects body & child edits; untouched sibling unchanged).
@@ -410,7 +410,7 @@
              (dst    (make-f32vector (* nh he) 0.0))
              (seam   (make-f32vector ce 0.0))
              (seam-o (make-f32vector ce 0.0))
-             (cpath  "/tmp/kont-emmu-smp-cart-test.kemmu"))
+             (cpath  "/tmp/kont-emmu-fanout-cart-test.kemmu"))
         (do ((h 0 (+ h 1))) ((= h nh))
           (cond ((< h 8)  (u32vector-set! rhos h 2)   (u32vector-set! deltas h 50))
                 ((< h 10) (u32vector-set! rhos h 25)  (u32vector-set! deltas h 50))

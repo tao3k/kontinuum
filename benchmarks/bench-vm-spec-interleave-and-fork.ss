@@ -14,7 +14,7 @@
 ;;;          `logits_chain_fnv64`, and `max |lp_spec - lp_w0| == 0.0` (0 ULP).
 ;;;   Exp C: Zero-Recompute Margin-Triggered SRFI-226 Counterfactual Fork
 ;;;          (`fork_on_uncertainty` vs static `t=0` `K=4` `race_verified` with
-;;;          live True-SMP `sqlite3 :memory:` verifier).
+;;;          live Actor-Fanout `sqlite3 :memory:` verifier).
 
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime :std/os/signal

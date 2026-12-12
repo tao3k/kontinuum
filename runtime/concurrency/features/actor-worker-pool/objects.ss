@@ -8,7 +8,8 @@
 ;;; and monotonic atomic per-lane scratch registry built on native `:std/sync`.
 
 (import (only-in :clan/poo/object .o object?)
-        :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool)
+        :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
+        :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/draft-staging)
 
 (export ThreadSchedulerActorPoolExports
         EnableThreadSchedulerActorPool)
@@ -42,7 +43,10 @@
       (create-lane-registry := create-lane-scratch-registry)
       (ensure-lanes! := lane-scratch-registry-ensure!)
       (lane-registry-capacity := lane-scratch-registry-capacity)
-      (lane-registry-grow-count := lane-scratch-registry-grow-count)))
+      (lane-registry-grow-count := lane-scratch-registry-grow-count)
+      (pin-performance-lane! := actor-pool-pin-performance-lane!)
+      (stage-spec-drafts! := actor-pool-stage-spec-drafts!)
+      (default-stage-spec-drafts! := default-actor-pool-stage-spec-drafts!)))
 
 (def (EnableThreadSchedulerActorPool (inherited :~ object?))
   (.o (:: self inherited)

@@ -37,7 +37,7 @@ them has finished. [[https://arxiv.org/abs/2312.07104][SGLang paper]]
 
 The design assigns the following responsibilities to Gambit/Gerbil and the native backend.
 
-- *Control & Concurrency Plane*: Single-address-space true-SMP Gambit/Gerbil
+- *Control & Concurrency Plane*: Single-address-space actor-fanout Gambit/Gerbil
   runtime with unified N:M native-thread structured nurseries & work-stealing
   combinators (=:std/sync/nursery=), lock-free Vyukov channels
   (=:std/sync/channel=), structured =ActorNursery= & zero-hop
@@ -101,7 +101,7 @@ without sampling even when later inference needs to prefill its new tokens.
 
 =POST /v1/plans= now publishes the scoped budget authorization described
 above. A resident Gerbil owner holds the POO snapshots, inverse reader graph,
-ASCENT session and LR prefix. A single SMP actor retains each one-shot
+ASCENT session and LR prefix. A single fan-out actor retains each one-shot
 continuation after its HTTP client disconnects. The creation, fact update,
 historical read and explicit close are exercised by the
 [[file:../../t/integration/http/sealed-openai-e2e-test.ss][cross-connection HTTP regression]].
@@ -171,7 +171,7 @@ Mounted across =Profiles=, =Runtime=, =Compiler=, =Kernel=, =Scenarios=, and
 1. *Zero-Waste Structural + Semantic Backtracking*: Live =gerbil-parser= LR
    checkpoint + =gerbil-poo= =ObjectContract.= validation + continuation
    rollback vs. blind generate-then-retry (*77% token waste reduction*).
-2. *Native Multi-Shot Tree Search & True-SMP COW Fibers*: Structured nurseries
+2. *Native Multi-Shot Tree Search & Actor-Fanout COW Fibers*: Structured nurseries
    running 100,000 COW fibers + cooperative cancellation over off-heap C11 KV
    slabs with *exact zero leak* (=live_blocks == 0=) and *1.05 us/leaf* native
    SRFI-226 multi-shot expansion.

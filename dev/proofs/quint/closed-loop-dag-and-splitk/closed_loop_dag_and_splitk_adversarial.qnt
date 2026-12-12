@@ -17,7 +17,7 @@ module closed_loop_dag_and_splitk_adversarial {
     fastB1Enabled' = fastB1Enabled,
     splitKEnabled' = splitKEnabled,
     splitKCoverageExact' = splitKCoverageExact,
-    smpBitsetDisjoint' = smpBitsetDisjoint,
+    fanoutBitsetDisjoint' = fanoutBitsetDisjoint,
     unsatDispatched' = unsatDispatched,
     diskAuditHitFast' = diskAuditHitFast,
     diskUsedSlabs' = diskUsedSlabs,
@@ -35,7 +35,7 @@ module closed_loop_dag_and_splitk_adversarial {
     flapTriggered' = flapTriggered,
     splitKEnabled' = splitKEnabled,
     splitKCoverageExact' = splitKCoverageExact,
-    smpBitsetDisjoint' = smpBitsetDisjoint,
+    fanoutBitsetDisjoint' = fanoutBitsetDisjoint,
     unsatDispatched' = unsatDispatched,
     diskAuditHitFast' = diskAuditHitFast,
     diskUsedSlabs' = diskUsedSlabs,
@@ -53,16 +53,16 @@ module closed_loop_dag_and_splitk_adversarial {
     flapTriggered' = flapTriggered,
     fastB1Enabled' = fastB1Enabled,
     splitKEnabled' = splitKEnabled,
-    smpBitsetDisjoint' = smpBitsetDisjoint,
+    fanoutBitsetDisjoint' = fanoutBitsetDisjoint,
     unsatDispatched' = unsatDispatched,
     diskAuditHitFast' = diskAuditHitFast,
     diskUsedSlabs' = diskUsedSlabs,
     liveHbmSlabs' = liveHbmSlabs,
   }
 
-  // Mutant 4: Gambit-SMP bitset workers share one mutable scratch bitset (data race).
-  action mutant4SmpBitsetAliasing = all {
-    smpBitsetDisjoint' = false,
+  // Mutant 4: Gambit-Multicore bitset workers share one mutable scratch bitset (data race).
+  action mutant4FanoutBitsetAliasing = all {
+    fanoutBitsetDisjoint' = false,
     engineAudit0Ulp' = engineAudit0Ulp,
     activeRegime' = activeRegime,
     pendingRegime' = pendingRegime,
@@ -90,7 +90,7 @@ module closed_loop_dag_and_splitk_adversarial {
     fastB1Enabled' = fastB1Enabled,
     splitKEnabled' = splitKEnabled,
     splitKCoverageExact' = splitKCoverageExact,
-    smpBitsetDisjoint' = smpBitsetDisjoint,
+    fanoutBitsetDisjoint' = fanoutBitsetDisjoint,
     diskAuditHitFast' = diskAuditHitFast,
     diskUsedSlabs' = diskUsedSlabs,
     liveHbmSlabs' = liveHbmSlabs,
@@ -108,7 +108,7 @@ module closed_loop_dag_and_splitk_adversarial {
     fastB1Enabled' = fastB1Enabled,
     splitKEnabled' = splitKEnabled,
     splitKCoverageExact' = splitKCoverageExact,
-    smpBitsetDisjoint' = smpBitsetDisjoint,
+    fanoutBitsetDisjoint' = fanoutBitsetDisjoint,
     unsatDispatched' = unsatDispatched,
     diskUsedSlabs' = diskUsedSlabs,
     liveHbmSlabs' = liveHbmSlabs,
@@ -126,7 +126,7 @@ module closed_loop_dag_and_splitk_adversarial {
     fastB1Enabled' = fastB1Enabled,
     splitKEnabled' = splitKEnabled,
     splitKCoverageExact' = splitKCoverageExact,
-    smpBitsetDisjoint' = smpBitsetDisjoint,
+    fanoutBitsetDisjoint' = fanoutBitsetDisjoint,
     unsatDispatched' = unsatDispatched,
     diskAuditHitFast' = diskAuditHitFast,
     diskUsedSlabs' = diskUsedSlabs,
@@ -139,7 +139,7 @@ module closed_loop_dag_and_splitk_adversarial {
       .then(observeWaveRegime(0))
       .then(observeWaveRegime(0)) // 2 consecutive decode waves -> hot-swap!
       .then(runSplitKGqa(80))
-      .then(stageSmpBitsets(0))
+      .then(stageFanoutBitsets(0))
       .then(tier3PutAndLoad(true))
       .then(tier3PutAndLoad(false))
       .expect(invAll and activeRegime == 0 and hotswapCount == 1)
@@ -153,8 +153,8 @@ module closed_loop_dag_and_splitk_adversarial {
   run mutant3SplitKTruncatesTailCaughtTest =
     init.then(mutant3SplitKTruncatesTail).expect(not(invSplitKExactCover))
 
-  run mutant4SmpBitsetAliasingCaughtTest =
-    init.then(mutant4SmpBitsetAliasing).expect(not(invSmpBitsetDisjoint))
+  run mutant4FanoutBitsetAliasingCaughtTest =
+    init.then(mutant4FanoutBitsetAliasing).expect(not(invFanoutBitsetDisjoint))
 
   run mutant5DispatchUnsatBitsetCaughtTest =
     init.then(mutant5DispatchUnsatBitset).expect(not(invUnsatFailClosed))

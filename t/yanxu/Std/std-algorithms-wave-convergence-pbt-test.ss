@@ -368,7 +368,7 @@
   LosslessGemvCegarSpec.)
 
 (def perm-vocab-cartridge-roundtrip-test
-  (test-suite "Gambit True-SMP Pointer-Free PERM .o1 Vocab Cartridge"
+  (test-suite "Gambit Actor-Fanout Pointer-Free PERM .o1 Vocab Cartridge"
     (test-case "Build, load, survive GC, verify 0-GC & bit-exact parity"
       (let* ((v      (%make-synthetic-vocab 128))
              (atlas  (build-flat-vocab-atlas v 64))

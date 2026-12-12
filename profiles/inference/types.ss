@@ -253,7 +253,7 @@
                (and (object? v)
                     (> (.@ v max-sram-bytes) 0)
                     (> (.@ v ram-mib) 0)
-                    (>= (.@ v smp-workers) 1))))
+                    (>= (.@ v host-workers) 1))))
 
 (define-type HardwareProfileRecord
   (.cc (Record profile-id: [Symbol]
@@ -264,7 +264,7 @@
                ssm-pool-mib: [Integer]
                ssm-ring-max-mib: [Integer]
                tier3-disk-mib: [Integer]
-               smp-workers: [Integer])
+               host-workers: [Integer])
        identity: 'kontinuum.hardware-profile-config.record))
 
 (define-type (HardwareProfileContract @ Type.)

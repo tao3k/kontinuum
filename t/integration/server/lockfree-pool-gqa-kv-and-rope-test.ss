@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; True-SMP Integration & Bit-Exact Parity Suite (ADR-0086):
+;;; Actor-Fanout Integration & Bit-Exact Parity Suite (ADR-0086):
 ;;;   1. Lock-free adaptive-spin CPU pool multi-burst execution across sleep/wake
 ;;;      transitions (Q4_0 / F16 / Q8_0 SIMD parity + Qwen4 0-ULP primitives)
 ;;;   2. EMMU-aligned Q8_0 KV quantizer + 4-accumulator NEON GQA attention dot

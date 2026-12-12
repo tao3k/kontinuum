@@ -3,7 +3,7 @@
 //
 // SysML v2 Structural & Security Verification Contract for ADR-0173 (REQ-JPROTO-81..85):
 // First-Class Ascent Neuro-Symbolic Build Cohort, Semi-Naive Datalog Policy
-// Dirty-Cone Cross-Oracle, True-SMP CDCL Store & Transactional Workspace Confinement.
+// Dirty-Cone Cross-Oracle, Actor-Fanout CDCL Store & Transactional Workspace Confinement.
 
 package KontinuumAscentNeuroSymbolicCohortDatalogDirtyConeAndTxConfinement {
   private import ScalarValues::*;

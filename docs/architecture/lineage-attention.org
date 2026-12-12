@@ -391,7 +391,7 @@ child actors, so a mark or a shared continuation family cannot identify the owne
 | Module | Event and authority |
 |--------+---------------------|
 | Graph IR, Ascent | Describe the shared immutable prefix, compatible numerical plan and eligible rows. These facts can outlive a particular wait. |
-| Gerbil thread/actor on SMP | One local async call creates a fresh Completion and sends an envelope to the local actor. The direct reply posts to that cell. Selective mailbox reception instead matches the reply protocol and sequence. The producer holding the cell publishes the result before it can be observed. Multiple observed messages can still refer to the same wait. |
+| Gerbil thread/actor on fan-out | One local async call creates a fresh Completion and sends an envelope to the local actor. The direct reply posts to that cell. Selective mailbox reception instead matches the reply protocol and sequence. The producer holding the cell publishes the result before it can be observed. Multiple observed messages can still refer to the same wait. |
 | Gambit fiber, where a wait uses it | A parked fiber-k records its home scheduler. A same-scheduler carrier can push to local LIFO. An external thread or foreign scheduler enqueues to the home scheduler. The channel's publish/recheck protocol covers data already visible at park and a sender that observes the waiter. The actor owner may run later. |
 | Batch coalescer | On the protected opportunity, choose the qualified group or the single-row fallback. Consume the opportunity once and freeze the ordered row map. A timer and a ready-mask message can compete. They use the same wait identity and absolute deadline. |
 | Metal and branch actor | Signal the original queue, slot and epoch. Retire the FIFO head and retain each result by original ordinal and mask key. On a serialized turn, the actor checks its own identity, program, branch incarnation, generation, cut, wait and prompt against the retained row. A match can claim the live wait. |
@@ -400,7 +400,7 @@ child actors, so a mark or a shared continuation family cannot identify the owne
 One control service permit plus at most seven independent CPU jobs is the
 eight-core budget in the batch model. It covers concurrent tokenization and
 disjoint mask shards. Actor turns serialize an individual branch, its writer,
-or the shared coalescer. The permits can be used on different SMP carriers.
+or the shared coalescer. The permits can be used on different fan-out carriers.
 When the notification channel is full, the result remains in its reserved
 cell and the worker returns its permit on exit from the notification call.
 The control owner scans on a hint and on an independent reserved turn.
@@ -426,9 +426,9 @@ in a temporary directory with the same Lean executable as the bridge.
 | =Absorbing one-shot state= and =effect replay across dynamic-wind= | An authentic live wait can enter once. Caller barriers survive successful landing. An after-thunk that raises leaves no permission to adopt or retry that cell. Replacing the binding or revoking it during winding also excludes adoption. A multishot search child needs its own wait. |
 | =Gambit effect resume/promotion CAS= | The provider's returned CAS state distinguishes a first one-shot claim from a replayable multishot. The bridge checks the mapping for all three states. A promoted continuation can replay control while failing the branch adoption guard. |
 | =Fiber nursery suspend and unwind= | Suspension preserves the nursery. Permanent unwind joins its children under the supplier model. The engine keeps device pins across either host transition. Original-ticket retirement owns their release. |
-| =C57 generator winding, Gambit-SMP= | The [[file:../../dev/proofs/lean/GambitActorHandoff.lean::theorem generator_producer_exit][generator-backed producer]] retains its running scope on suspension and pairs a terminal caller abort with original nursery cleanup. Each subscriber still needs its independent owner receipt. |
+| =C57 generator winding, Gambit-Multicore= | The [[file:../../dev/proofs/lean/GambitActorHandoff.lean::theorem generator_producer_exit][generator-backed producer]] retains its running scope on suspension and pairs a terminal caller abort with original nursery cleanup. Each subscriber still needs its independent owner receipt. |
 
-The source comparison includes Gambit-SMP, vendor Gambit and Gerbil SMP. The Gambit fiber library imports both
+The source comparison includes Gambit-Multicore, vendor Gambit and Gerbil actor. The Gambit fiber library imports both
 =(gambit effect)= and SRFI 226/230. Its wake function reads the scheduler from
 the parked fiber. Gerbil's local =actor-call-async= uses =thread-send-fast!=
 and a fresh =DirectReplyPeer= and Completion. This local call path checks
@@ -488,7 +488,7 @@ delivery, incomplete and late direct publication, old wait/cell identities,
 a foreign actor and cancellation around claim. Its finite race closure checks
 that every successor stays in the explored set. Both wave layouts seal the
 same B outbox; only B's writer advances B's stream. The eight-row numerical
-kernel, real SMP scheduling latency and Gerbil-to-Gambit implementation
+kernel, real fan-out scheduling latency and Gerbil-to-Gambit implementation
 refinement require separate qualification. Kontinuum's current portable
 scheduler descriptor identifies itself as =cooperative-portable=.
 [[file:../../runtime/fiber-scheduler/objects.ss::'cooperative-portable][Current runtime descriptor]]
@@ -725,7 +725,7 @@ POO binds the frozen row histories. Ascent qualifies the ordered attention
 reads, per-row outputs and state effects. The substrate supplies the timing
 evidence above. A Gerbil nursery worker may compute and publish the cutoff.
 Spending B's reserved turn also requires the live branch receipt and its
-owner's modal capability. The bridge imports Gambit-SMP C62.
+owner's modal capability. The bridge imports Gambit-Multicore C62.
 Its supplier theorem deactivates the capability on suspension and transfers
 exclusive access on an authorized affine restore. Even after transfer the
 engine checks the branch binding, revocation and one-shot state. A worker

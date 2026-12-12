@@ -196,7 +196,7 @@ theorem rt176_moe_lookahead_antitone
     repeat (any_goals (first | split | omega))
 
 -- ============================================================================
--- 6. RT-177: Compute-Plane SMP Worker Contraction & Reclaim-Safe IO Gate
+-- 6. RT-177: Compute-Plane fan-out Worker Contraction & Reclaim-Safe IO Gate
 -- ============================================================================
 
 def effectiveWorkers (reqW : Nat) (admitGpu memAdmit : Bool) (lvl : Nat) : Nat :=
@@ -314,7 +314,7 @@ inductive FabricResidencySlot where
   | radixTtlMs
   | subblockCap
   | moeLookaheadWidth
-  | smpWorkers
+  | hostWorkers
   | coneBankCap
   | actorFanout
   deriving Repr, DecidableEq
@@ -323,7 +323,7 @@ abbrev FabricResidencySlotType : FabricResidencySlot → Type
   | .radixTtlMs        => Nat
   | .subblockCap       => Nat
   | .moeLookaheadWidth => Nat
-  | .smpWorkers        => Nat
+  | .hostWorkers        => Nat
   | .coneBankCap       => Nat
   | .actorFanout       => Nat
 
@@ -335,7 +335,7 @@ def recordFabricResidencyPatch (ttl sc mw sw cc af : Nat) :
     [ ⟨.radixTtlMs, ttl⟩
     , ⟨.subblockCap, sc⟩
     , ⟨.moeLookaheadWidth, mw⟩
-    , ⟨.smpWorkers, sw⟩
+    , ⟨.hostWorkers, sw⟩
     , ⟨.coneBankCap, cc⟩
     , ⟨.actorFanout, af⟩ ]
 
@@ -345,7 +345,7 @@ theorem rt180_fabric_patch_exact_unbounded
     st' .radixTtlMs = ttl ∧
     st' .subblockCap = sc ∧
     st' .moeLookaheadWidth = mw ∧
-    st' .smpWorkers = sw ∧
+    st' .hostWorkers = sw ∧
     st' .coneBankCap = cc ∧
     st' .actorFanout = af := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩ <;>

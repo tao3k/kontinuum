@@ -30,7 +30,7 @@ honest unified-memory boundary finding in
 ** Context & Problem Statement
 
 Phase N reduced critical-path DRAM->HBM scheduler stalls by *373x--709x*
-(=48.30->0.13 ms= on 0.5B; =210.67->0.30 ms= on 3B) via True-SMP disjoint-slab async
+(=48.30->0.13 ms= on 0.5B; =210.67->0.30 ms= on 3B) via Actor-Fanout disjoint-slab async
 prefetch, but its honest adversarial audit identified a unified-memory tradeoff:
 
 1. *Unified-Memory $T_{\text{copy}} < T_{\text{wave}}$ Blind-Defer Penalty*:
@@ -215,7 +215,7 @@ codebase review:
   - Lazy-grown pointer-stable chunked pool (=64= slabs/chunk, up to =256= chunks
     = =16,384= slabs, =0= idle bytes allocated until first offload), mutex-guarded
     O(1) stack pop/push (=< 2 us=), 100% byte overwrite on reuse (zero stale
-    tenant data), lock-free Stage-2 SMP =memcpy=, graceful unpooled overflow
+    tenant data), lock-free Stage-2 fan-out =memcpy=, graceful unpooled overflow
     fallback, and =KONTINUUM_KV_DRAM_POOL=0|1= ablation toggle.
   - Automatic zero-leak OS trim: =sweep-expired-sessions!= in
     [[file:../../server/spec-pipeline.ss][server/spec-pipeline.ss]] automatically

@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; True-SMP Integration & Bit-Exact Parity Suite (ADR-0085):
+;;; Actor-Fanout Integration & Bit-Exact Parity Suite (ADR-0085):
 ;;;   1. Qwen4 HC/PLE/QSA 0-ULP self-verifier with parallel-capable QSA indexer
 ;;;   2. Gemma-4 multi-step (att_len=1..24 crossing 16-wide NEON softmax & softcap)
 ;;;      non-power-of-two dim=96 (3x32 vpaddq_f32 chunks) B=1 == B=4 0-ULP parity

@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Shared formatting, timing, wave execution, OS-thread histogram, and host
-;;; hardware topology helpers used across Kontinuum's SMP & Metal benchmarks.
+;;; hardware topology helpers used across Kontinuum's fan-out & Metal benchmarks.
 
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime

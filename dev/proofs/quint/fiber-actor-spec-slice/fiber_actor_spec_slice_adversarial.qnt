@@ -7,7 +7,7 @@
 module fiber_actor_spec_slice_adversarial {
   import fiber_actor_spec_slice.* from "./fiber_actor_spec_slice"
 
-  // Mutant 1: Two True-SMP actors share the same global mutable scratch vector
+  // Mutant 1: Two Actor-Fanout actors share the same global mutable scratch vector
   action mutantScratchAliasing = all {
     actor1ScratchId' = 1,
     actor2ScratchId' = 1,

@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Full-Stack True-SMP 8W AOT Benchmark for ADR-0101:
+;;; Full-Stack Actor-Fanout 8W AOT Benchmark for ADR-0101:
 ;;;   Native FP16 Plane-B KV 2D (4-Batch x 2-QHead = 8-Way) Register-Shared
 ;;;   Fused EMMU Super32 vs FP32 Plane-B 1D (`Qwen4-35B-A3B` 16Q/2KV &
 ;;;   `Gemma-4-26B-A4B-it` 16Q/8KV, 8K ctx, 16/256 kept = 256x compound DRAM cut).
@@ -68,26 +68,26 @@
     (let ((p32 (compile-emmu-fused-pipeline-plan B nq nkv nb bt hd 42 rdoms 2 2 0.5 8))
           (p1  (compile-emmu-fp16-kv-2d-plan B nq nkv nb bt hd 42 rdoms 2 2 0.5 1))
           (p8  (compile-emmu-fp16-kv-2d-plan B nq nkv nb bt hd 42 rdoms 2 2 0.5 8)))
-      (execute-emmu-fused-pipeline-smp! p32 q kmin kmax bdom bseq ks32 vs32 rdoms o32 k32 pool)
-      (execute-emmu-fp16-kv-2d-smp! p1 q kmin kmax bdom bseq ks16 vs16 rdoms o1 k1 pool)
-      (execute-emmu-fp16-kv-2d-smp! p8 q kmin kmax bdom bseq ks16 vs16 rdoms o8 k8 pool)
+      (execute-emmu-fused-pipeline-fanout! p32 q kmin kmax bdom bseq ks32 vs32 rdoms o32 k32 pool)
+      (execute-emmu-fp16-kv-2d-fanout! p1 q kmin kmax bdom bseq ks16 vs16 rdoms o1 k1 pool)
+      (execute-emmu-fp16-kv-2d-fanout! p8 q kmin kmax bdom bseq ks16 vs16 rdoms o8 k8 pool)
       (unless (%f32-eq? o1 o8) (error "ADR-0101 bench: FP16-2D 1W != 8W" label))
       (let* ((t0 (%now-us))
              (_  (let lp ((i 0 :- :fixnum))
                    (when (fx< i iters)
-                     (execute-emmu-fused-pipeline-smp! p32 q kmin kmax bdom bseq ks32 vs32 rdoms o32 k32 pool)
+                     (execute-emmu-fused-pipeline-fanout! p32 q kmin kmax bdom bseq ks32 vs32 rdoms o32 k32 pool)
                      (lp (fx+ i 1)))))
              (u32 (fl/ (fl- (%now-us) t0) (exact->inexact iters)))
              (t1 (%now-us))
              (_  (let lp ((i 0 :- :fixnum))
                    (when (fx< i iters)
-                     (execute-emmu-fp16-kv-2d-smp! p1 q kmin kmax bdom bseq ks16 vs16 rdoms o1 k1 pool)
+                     (execute-emmu-fp16-kv-2d-fanout! p1 q kmin kmax bdom bseq ks16 vs16 rdoms o1 k1 pool)
                      (lp (fx+ i 1)))))
              (u1 (fl/ (fl- (%now-us) t1) (exact->inexact iters)))
              (t2 (%now-us))
              (_  (let lp ((i 0 :- :fixnum))
                    (when (fx< i iters)
-                     (execute-emmu-fp16-kv-2d-smp! p8 q kmin kmax bdom bseq ks16 vs16 rdoms o8 k8 pool)
+                     (execute-emmu-fp16-kv-2d-fanout! p8 q kmin kmax bdom bseq ks16 vs16 rdoms o8 k8 pool)
                      (lp (fx+ i 1)))))
              (u8 (fl/ (fl- (%now-us) t2) (exact->inexact iters)))
              (us-tok (fl/ u8 (exact->inexact B)))
@@ -95,7 +95,7 @@
         (displayln "[ADR-0101 FP16-KV-2D " label "] B=" B
                    " kept=" (u32vector-ref k8 0) "/" nb
                    " fp32_8W=" u32 "us fp16_1W=" u1 "us fp16_8W=" u8 "us"
-                   " (" us-tok "us/tok/L) smp=" (fl/ u1 u8) "x vs_fp32_8W=" (fl/ u32 u8) "x"
+                   " (" us-tok "us/tok/L) fanout=" (fl/ u1 u8) "x vs_fp32_8W=" (fl/ u32 u8) "x"
                    " " n-layers "L_equiv=" tks " tok/s 1W==8W=0-ULP")))))
 
 (def (main . _args)

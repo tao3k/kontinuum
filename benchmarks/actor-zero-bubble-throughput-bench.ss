@@ -6,7 +6,7 @@
 ;;; (`benchmarks/actor-zero-bubble-throughput-bench.ss`):
 ;;;   Directly measures the four actor-dominated terms of
 ;;;     T_total = T_bw + T_amx + (T_ipc + T_sync + T_redundant) + T_bubble
-;;;   under True Gambit-SMP (`-:p8`):
+;;;   under True Gambit-Multicore (`-:p8`):
 ;;;     1. T_ipc  — Real loopback mTLS binary Actor Wire burst coalescing
 ;;;                 (`LFQueue` TX actor + wait-free `ConcurrentTable` + zero-clone codec).
 ;;;     2. T_sync — Wait-free COW `topic-directory-targets` parallel fan-out.

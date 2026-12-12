@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
 // ADR-0051: Bounded Quint state-machine model for Unified 4-State Speculative
-// Mask Contract (C11 == Scheme SMP), Sound DAG Fusion Edge Rewriting (0 dangling
+// Mask Contract (C11 == Scheme fan-out), Sound DAG Fusion Edge Rewriting (0 dangling
 // deps), Scheme-Driven GQA QKV Op-Schedule Lowering & Single-Source Flag Custody.
 
 module spec_mask_and_dag_fusion {
@@ -24,11 +24,11 @@ module spec_mask_and_dag_fusion {
 
   action stepMaskResolve(hasDfa: bool, dfaOk: bool, hasBase: bool, interOk: bool, popZero: bool): bool = all {
     val c11Fail = (hasDfa and not(dfaOk)) or (hasDfa and hasBase and not(interOk))
-    val smpFail = (hasDfa and not(dfaOk)) or (hasDfa and hasBase and not(interOk))
-    val leak = hasDfa and not(dfaOk) and not(smpFail)
+    val fanoutFail = (hasDfa and not(dfaOk)) or (hasDfa and hasBase and not(interOk))
+    val leak = hasDfa and not(dfaOk) and not(fanoutFail)
     all {
       maskFallbackLeak' = (maskFallbackLeak or leak),
-      pathDiverged' = (pathDiverged or (c11Fail != smpFail)),
+      pathDiverged' = (pathDiverged or (c11Fail != fanoutFail)),
       danglingEdges' = danglingEdges,
       qkvOpCountError' = qkvOpCountError,
       flagCustodyOverlap' = flagCustodyOverlap,

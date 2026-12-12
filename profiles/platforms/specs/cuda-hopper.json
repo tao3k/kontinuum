@@ -9,7 +9,7 @@
     "ssm-pool-mib": 16384,
     "ssm-ring-max-mib": 2048,
     "tier-disk-mib": 65536,
-    "smp-workers": 16
+    "host-workers": 16
   },
   "dispatch-rules": [
     { "op": "linear",       "dtype": "q2t",    "regime": "fast",  "min-b": 1, "max-b": 65536, "min-n": 1,   "max-n": 1048576, "sram-bytes": 8192,  "audit-zero-ulp-ok": false, "kernel-slot-id": 201, "kernel-name": "cuda_sm90_q2t_gemm_bm8" },

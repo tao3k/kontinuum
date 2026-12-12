@@ -9,7 +9,7 @@
 ;;; Measures REAL silicon wall-time across 4 regimes on Apple M2 Pro:
 ;;;   [1] Legacy Cold Open + Exec + Close (per-wave Metal 3 + I8MM setup tax)
 ;;;   [2] ADR-0118 Resident Dual-Substrate Bank Warm Hit (0 Metal allocs, 0 Q6_K opens)
-;;;   [3] UMA Critical Pressure Auto-Park + Idle Drain + Cross-Thread True-SMP Resume
+;;;   [3] UMA Critical Pressure Auto-Park + Idle Drain + Cross-Thread Actor-Fanout Resume
 ;;;   [4] Firewall Tripped While Parked -> Forced 0-ULP Full-Q4_K Quarantine Resume
 
 (import :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime
@@ -125,7 +125,7 @@
                          " (" (fmt2 speedup-eff) "x vs cold)"
                          " pb=" (cdr (assq 'prot-bypass rw1)) " nan=" (cdr (assq 'nan-count rw1)))
 
-              ;; [3] Critical UMA Pressure Auto-Park + Idle Drain + Cross-Thread True-SMP Resume
+              ;; [3] Critical UMA Pressure Auto-Park + Idle Drain + Cross-Thread Actor-Fanout Resume
               (let* ((tp0 (now-ms))
                      (pk (execute-resident-resumable-wave!
                            bk reg 7 n-layers n-experts hdim sffn shffn top-k vocab

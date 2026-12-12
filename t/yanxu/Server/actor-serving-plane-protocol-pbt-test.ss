@@ -7,7 +7,7 @@
 ;;;
 ;;; Fast zero-GPU declarative `Std.Testing` verification suite (PBT + O(1)
 ;;; complexity + microbenchmarks + adversarial multi-Actor unit tests) for
-;;; native Gerbil-SMP zero-condvar serving-plane convergence (`REQ-NASPP-1..6`):
+;;; native Gerbil-Actor zero-condvar serving-plane convergence (`REQ-NASPP-1..6`):
 ;;;   - Lock-free multi-waiter broadcast egress Completion gate & 128B inline
 ;;;     MOP atomics (`server/scheduler-plane/serve-egress-mailbox.ss`),
 ;;;   - Lock-free 3-state scheduler ingress wake gate & outside-lock wait
@@ -311,10 +311,10 @@
       (let ((st (make-zero-condvar-mock-server "naspp-broker")))
         (unwind-protect
           (begin
-            (start-smp-post-worker! st)
-            (check (smp-post-worker-active? st) => #t)
-            (stop-smp-post-worker! st)
-            (check (smp-post-worker-active? st) => #f))
+            (start-fanout-post-worker! st)
+            (check (fanout-post-worker-active? st) => #t)
+            (stop-fanout-post-worker! st)
+            (check (fanout-post-worker-active? st) => #f))
           (server-ingress-detach! st))))))
 
 (define-algorithm-test-suite actor-serving-plane-protocol-pbt-test

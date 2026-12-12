@@ -7,7 +7,7 @@
 ;;;      (`oracle-sampler-uniform`, `oracle-sampler-choice-seed`,
 ;;;       `oracle-sample-logits-ex` vs `c-kont-sampler-*` &
 ;;;       `sample-logits-ex-f32`, 120 cases).
-;;;   2. Persistent-Pool Gambit-SMP Parallel Batch Sampler (`W=1 == W=4`) &
+;;;   2. Persistent-Pool Gambit-Multicore Parallel Batch Sampler (`W=1 == W=4`) &
 ;;;      CUDA Algebraic-Collapse `PTQ1_0` Compute DAG Flag Lowering (80 cases).
 
 (import
@@ -20,14 +20,15 @@
         (only-in :clan/poo/testing/property/test require-passed)
         :tao3k/kontinuum/models/oracles/core-oracles
         :tao3k/kontinuum/server/compute-plane/batch-prep
-        :tao3k/kontinuum/server/compute-plane/worker-pool
+        :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
+        :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/draft-staging
         :tao3k/kontinuum/init)
 (export sampler-and-ptq1-oracle-test)
 
 (def sampler-and-ptq1-oracle-test
   (test-suite "Compiler.graph-ir.sampler-and-ptq1-oracle"
     (test-case "PBT: pure-Scheme deterministic sampler oracle matches native C11 sampler.c bit-for-bit (120 cases)"
-      (let* ((gen-smp
+      (let* ((gen-fanout
               (gen.generator-sequence
                 (list (gen.generator-integer-range 8 48)       ;; V vocab_size
                       (gen.generator-integer-range 0 2)        ;; temp mode (0=greedy, 1=0.7, 2=1.25)
@@ -35,12 +36,12 @@
                       (gen.generator-integer-range 0 2)        ;; mask mode (0=none, 1=half, 2=unsat)
                       (gen.generator-integer-range 0 1)        ;; inject NaN logit?
                       (gen.generator-integer-range 1 99999)))) ;; seed
-             (spec-smp
+             (spec-fanout
               (pbt.make-specification
                 (lambda (v) (and (list? v) (= (length v) 6)))
                 (lambda (v) (car v))))
              (rep
-              (pbt.check-property gen-smp
+              (pbt.check-property gen-fanout
                 (lambda (tup)
                   (let* ((V     (list-ref tup 0))
                          (tmode (list-ref tup 1))
@@ -143,12 +144,12 @@
                                           (cmp (+ k 1))))))))
                       (when bs (emmu-bitset-destroy! bs))
                       (and u-ok? cs-ok? tok-ok? lp-ok? top-ok?))))
-                spec-smp
+                spec-fanout
                 name: 'scheme-vs-c11-sampler-oracle-parity
                 cases: 120 seed: 20260501)))
         (require-passed rep)))
 
-    (test-case "PBT: persistent-pool SMP parallel batch sampler (W=1 == W=4) & CUDA PTQ1_0 DAG lowering (80 cases)"
+    (test-case "PBT: persistent-pool fan-out parallel batch sampler (W=1 == W=4) & CUDA PTQ1_0 DAG lowering (80 cases)"
       (let* ((mod (.get Compiler graph-ir))
              (compile-dag (.get mod compile-scheme-dag))
              (repair-dag  (.get mod repair-scheme-dag))
@@ -196,9 +197,9 @@
                           (t4 (make-s32vector R -1)) (c4 (make-f64vector R 0.0))
                           (n4 (make-s32vector R 0))  (i4 (make-s32vector (* R 20) 0))
                           (l4 (make-f64vector (* R 20) 0.0)))
-                      (smp-parallel-sample-logits-f32! V jobs t1 c1 n1 i1 l1 4 1)
-                      (smp-parallel-sample-logits-f32! V jobs t4 c4 n4 i4 l4 4 4)
-                      (let* ((smp-ok?
+                      (fanout-sample-logits-f32! V jobs t1 c1 n1 i1 l1 4 1)
+                      (fanout-sample-logits-f32! V jobs t4 c4 n4 i4 l4 4 4)
+                      (let* ((fanout-ok?
                               (and (equal? t1 t4)
                                    (equal? c1 c4)
                                    (equal? n1 n4)
@@ -212,9 +213,9 @@
                              (dag-ok?
                               (and (eq? (val-dag d1 aud?) 'ok)
                                    (eq-dag? d1 d2))))
-                        (and smp-ok? dag-ok?)))))
+                        (and fanout-ok? dag-ok?)))))
                 spec-b
-                name: 'smp-batch-sampler-and-cuda-ptq1-dag-laws
+                name: 'fanout-batch-sampler-and-cuda-ptq1-dag-laws
                 cases: 80 seed: 20260502)))
-        (shutdown-default-smp-pool!)
+        (shutdown-default-actor-pool!)
         (require-passed rep)))))

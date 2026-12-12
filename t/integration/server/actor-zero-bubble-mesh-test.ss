@@ -651,7 +651,7 @@
           void
           (lambda ()
             (configure-kv-disk-store! st disk-dir 16 #f)
-            (start-smp-post-worker! st)
+            (start-fanout-post-worker! st)
             (let ((sched-th (spawn/name 'zb-sched (lambda () (scheduler-loop! st)))))
               ;; Submit streaming request with >= 4 tokens so Tier-3 async COW persist fires!
               (let-values (((req _plen)
@@ -673,7 +673,7 @@
                   (check (req-pop-event! req) => #f)))
               (let* ((fp (scheduler-fastpath-metrics))
                      (dm (kv-disk-store-metrics))
-                     (eg (smp-post-egress-metrics))
+                     (eg (fanout-post-egress-metrics))
                      (mhash (build-metrics-payload st)))
                 (check (hash-table? (hash-ref mhash "scheduler_fastpath" #f)) => #t)
                 (check (hash-table? (hash-ref mhash "sse_egress" #f)) => #t)
@@ -692,18 +692,18 @@
                             (build-gen-req st "zb-batch-sig" "ab" 16 #t #f #f #f 5000
                                            #f #f "1:0:1:4" 0 1 0 #f #f #f #f '() #f 0
                                            (default-kv-scope "1:0:1:4") #f)))
-                (let ((bf0 (hash-ref (smp-post-egress-metrics) "batched_flushes" 0)))
+                (let ((bf0 (hash-ref (fanout-post-egress-metrics) "batched_flushes" 0)))
                   (let lp ((i 0))
                     (when (fx< i 16)
-                      (smp-post-emit-token-nosig! st breq 0)
+                      (fanout-post-emit-token-nosig! st breq 0)
                       (lp (fx+ i 1))))
-                  (smp-post-egress-flush-signal! st)
+                  (fanout-post-egress-flush-signal! st)
                   (let lp ((got 0))
                     (when (fx< got 16)
                       (let ((ev (req-pop-event-timeout! breq 5.0)))
                         (check (and (pair? ev) (eq? (car ev) 'token)) => #t)
                         (lp (fx+ got 1)))))
-                  (check (fx> (hash-ref (smp-post-egress-metrics) "batched_flushes" 0) bf0) => #t)))
+                  (check (fx> (hash-ref (fanout-post-egress-metrics) "batched_flushes" 0) bf0) => #t)))
               ;; 3. Async Tier-3 NVMe prefix hydrate prefetch: claim hit + discard zero-leak!
               (kv-disk-drain-all-persists!)
               (let ((scope-k (kv-scope-composite-scope-key (default-kv-scope "1:0:1:4")))

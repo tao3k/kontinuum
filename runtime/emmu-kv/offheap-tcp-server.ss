@@ -5,7 +5,7 @@
 ;;; Namespace: `:tao3k/kontinuum/runtime/emmu-kv/offheap-tcp-server`
 ;;; Feature:   ActorOffheapLanePipelineProtocol
 ;;;
-;;; Pure-Scheme True-SMP Striped TCP + OpenSSL 3 Encrypt-then-MAC AEAD Bulk
+;;; Pure-Scheme Actor-Fanout Striped TCP + OpenSSL 3 Encrypt-then-MAC AEAD Bulk
 ;;; KV-Slab Server:
 ;;;   - Zero condition variables (`rx-mu`/`rx-cv` eliminated); replaced by a
 ;;;     128B cache-line-isolated inline MOP atomic `rx-wake-slot` multi-waiter

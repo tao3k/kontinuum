@@ -7,7 +7,7 @@
 #+PROPERTY: ARTIFACT_CLASS adr
 
 * Status
-Accepted (Implemented & Verified on True-SMP Apple Silicon + Formal Trinity).
+Accepted (Implemented & Verified on Actor-Fanout Apple Silicon + Formal Trinity).
 
 * Context
 Following ADR-0206 (Proof-Carrying Skill Cartridges #32), Ceiling XXXV–XLI
@@ -29,7 +29,7 @@ gaps (M41a–M41e):
    to attached `DecisionCollapseCoordinator` observers.
 3. *M41c (Movable Heap Arrays & Missing Seqlock in `skill-cartridge-bank`)*:
    `skill-cartridge-bank` used 8 GC-movable `s64vector`s without writer `SpinLock` or
-   per-slot SRFI-230 atomic seqlocks under True-SMP `-:p8`.
+   per-slot SRFI-230 atomic seqlocks under Actor-Fanout `-:p8`.
 4. *M41d (Cross-Mount Yuanxu Cycles, `#<CyclicSlot>` Latent Bugs & Hygiene Debt)*:
    `Runtime.decode <-> Reasoning.temporal-causality`,
    `Runtime.emmu-kv <-> Runtime.inference-engine`, and
@@ -40,7 +40,7 @@ gaps (M41a–M41e):
    `TileScheduleScopeType` lacked optional feature slots; `reasoning/temporal-causality/store.ss`
    exceeded 800 LOC; `server/epistemic-plane/dfa-tools.ss` allocated substrings;
    `+canonical-inference-owners+` omitted `profiles/config/objects.ss` (`61 vs 60`);
-   and `build-smp-upstream` used a hardcoded stale Yuanxu module list.
+   and `build-fanout-upstream` used a hardcoded stale Yuanxu module list.
 
 * Decision
 1. *Namespace-Provenanced Bi-Temporal Collapse (`epistemic-decision-collapse.ss`)*:
@@ -73,7 +73,7 @@ gaps (M41a–M41e):
    split `reasoning/temporal-causality/store.ss` under 800 LOC; eliminate substring
    allocations in `server/epistemic-plane/dfa-tools.ss`; register
    `profiles/config/objects.ss` in `manifest-contract-test-kit.ss`; and drive
-   `build-smp-upstream` directly from `$lab/core/core-spec.ss`.
+   `build-fanout-upstream` directly from `$lab/core/core-spec.ss`.
 
 * Formal Verification Trinity
 - *Lean 4*: =dev/proofs/lean/CartridgeRevocationCoherencySafety.lean=

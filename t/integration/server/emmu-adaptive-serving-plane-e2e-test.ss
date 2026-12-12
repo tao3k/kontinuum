@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Live Hardware E2E, IoC HTTP/SSE Serving Plane, Closed-Loop Surgical CEGAR
-;;; & 8x True-SMP Parallel Stress Test for ADR-0114:
+;;; & 8x Actor-Fanout Parallel Stress Test for ADR-0114:
 ;;;   `Runtime.emmu +adaptive-serving-wave` & `server/http-plane/emmu-unified-serving-plane.ss`.
 
 (import :std/test
@@ -209,7 +209,7 @@
             (close-e2e-lmhead-ctx! hctx)
             (close-convergence-zerospill-wave-engine! eng)))))
 
-    (test-case "8x True-SMP Parallel Stress on Adaptive Governor & IoC HTTP/SSE Routes"
+    (test-case "8x Actor-Fanout Parallel Stress on Adaptive Governor & IoC HTTP/SSE Routes"
       (let* ((pol (make-adaptive-serving-governor-policy spawn-overhead-us: 1500))
              (ths (let loop ((w 0) (acc '()))
                     (if (= w 8) acc

@@ -2,12 +2,12 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 17: Gerbil True-SMP Parallel Mesh, First-Class Neuro-Symbolic `epistemic-amb`
+;;; Phase 17: Gerbil Actor-Fanout Parallel Mesh, First-Class Neuro-Symbolic `epistemic-amb`
 ;;; Continuations, `fast-rpc` `OP_IDWR_DECIDE` Wire Codec Bridge & Cross-Session
 ;;; Persistent `EMMU-MemTree` Journal (`server/actor-protocol/idwr-actor-amb.ss`, `REQ-IDWR-14`):
 ;;;
-;;;   1. True-SMP Multi-Core Mesh (`make-smp-engine-mesh`): runs heterogeneous Proposer
-;;;      & Verifier engines concurrently across Gambit True-SMP OS cores (`-:pN`) with
+;;;   1. Actor-Fanout Multi-Core Mesh (`make-fanout-engine-mesh`): runs heterogeneous Proposer
+;;;      & Verifier engines concurrently across Gambit Actor-Fanout OS cores (`-:pN`) with
 ;;;      100% deterministic roster-ordered merging (`REQ-IDWR-14`).
 ;;;   2. First-Class Scheme Neuro-Symbolic Continuations (`with-epistemic-amb`,
 ;;;      `epistemic-choose!`, `epistemic-fail!`): binds Gambit `call/cc` backtracking
@@ -30,7 +30,7 @@
         :tao3k/kontinuum/server/actor-protocol/idwr-engine-mesh
         :tao3k/kontinuum/server/actor-protocol/idwr-ascent-mesh)
 
-(export make-smp-engine-mesh
+(export make-fanout-engine-mesh
         make-epistemic-amb-ctx
         epistemic-amb-stats
         epistemic-choose!
@@ -43,24 +43,24 @@
         memtree-journal-recall!)
 
 ;;; =========================================================================
-;;; 1. True-SMP Multi-Core Parallel Mesh Constructor (`REQ-IDWR-14`)
+;;; 1. Actor-Fanout Multi-Core Parallel Mesh Constructor (`REQ-IDWR-14`)
 ;;; =========================================================================
-(def (make-smp-engine-mesh engs
+(def (make-fanout-engine-mesh engs
                            weaver-domain:       (dom : :fixnum := 42)
                            child-emmu-slot:     (cslot : :fixnum := 1)
                            max-ssm-slots:       (mssm : :fixnum := 2)
                            max-backtracks:      (mbt : :fixnum := 3)
-                           park-cartridge-path: (cpath : :string := "/tmp/kont_smp_mesh_parent.emmu"))
+                           park-cartridge-path: (cpath : :string := "/tmp/kont_fanout_mesh_parent.emmu"))
   (let ((n-w (max 1 (length engs))))
-    (unless (idwr-smp-amb-admitted? n-w 1 1 mssm mssm 1)
-      (error "REQ-IDWR-14 violated in make-smp-engine-mesh" n-w mssm))
+    (unless (idwr-fanout-amb-admitted? n-w 1 1 mssm mssm 1)
+      (error "REQ-IDWR-14 violated in make-fanout-engine-mesh" n-w mssm))
     (.o (:: @ EpistemicEngineMesh.)
         engines:             engs
         weaver-domain:       dom
         child-emmu-slot:     cslot
         max-ssm-slots:       mssm
         max-backtracks:      mbt
-        parallel-smp?:       #t
+        parallel-fanout?:       #t
         park-cartridge-path: cpath)))
 
 ;;; =========================================================================
@@ -96,7 +96,7 @@
 (def (make-epistemic-amb-ctx weaver-domain: (dom : :fixnum := 42)
                              max-ssm-slots: (mssm : :fixnum := 2)
                              clause-store:  (cstore #f))
-  (unless (idwr-smp-amb-admitted? 1 1 1 mssm mssm 1)
+  (unless (idwr-fanout-amb-admitted? 1 1 1 mssm mssm 1)
     (error "REQ-IDWR-14 violated: max-ssm-slots must stay <= 2" mssm))
   (vector '()
           (or cstore (make-cdcl-clause-store))
@@ -153,7 +153,7 @@
          (max-ssm  (vector-ref ctx 3))
          (cur-dep  (fx+ (vector-ref ctx 4) 1))
          (live-ssm (if (or commit? (vector-ref ctx 7)) 2 1)))
-    (unless (idwr-smp-amb-admitted? 1 1 cur-dep live-ssm max-ssm 1)
+    (unless (idwr-fanout-amb-admitted? 1 1 cur-dep live-ssm max-ssm 1)
       (error "REQ-IDWR-14 violated in epistemic-choose!" cur-dep live-ssm max-ssm))
     (when (and commit? (vector-ref ctx 7))
       (error "REQ-IDWR-14: nested commit-scope?: #t would exceed O(1) <= 2 live SSM slots; use commit-scope?: #f for nested choices"))

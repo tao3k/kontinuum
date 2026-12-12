@@ -82,7 +82,7 @@ A Red-Team concurrency and lifecycle audit revealed six concrete defects:
      borrowed pool;
    - `lane-scratch-registry` providing monotonic acquire/release atomic
      per-lane scratch storage with prefix identity preservation.
-4. Shrink `server/compute-plane/worker-pool.ss` to a thin leaf adapter
+4. Shrink `runtime/concurrency/features/actor-worker-pool/pool.ss` to a thin leaf adapter
    registering `silicon-pin-hot-p-core!` as the worker-start hook, migrate all
    compute-plane default-pool callers (`worker-executor.ss`,
    `batch-prep-core.ss`, `batch-prep-lanes.ss`, `batch-prep.ss`) onto

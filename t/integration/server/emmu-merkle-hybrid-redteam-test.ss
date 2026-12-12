@@ -146,7 +146,7 @@
         (check (%raises? (lambda () (make-periodic-hybrid-layer-schedule 0 3))) => #t)
         (check (%raises? (lambda () (make-periodic-hybrid-layer-schedule 129 3))) => #t)))
 
-    (test-case "Live Hybrid 8-Layer (6 GDN + 2 GQA) True-SMP Ping-Pong 0-ULP Bit-Identity"
+    (test-case "Live Hybrid 8-Layer (6 GDN + 2 GQA) Actor-Fanout Ping-Pong 0-ULP Bit-Identity"
       (let* ((B 8) (B2 4) (nq 8) (nkv 2) (nb 16) (bt 32) (hd 64)
              (nh-gdn 8) (dk 64) (dv 64) (M-ffn 256) (K (fx* nq hd))
              (sched  (make-periodic-hybrid-layer-schedule 8 3)) ;; 6 GDN + 2 GQA
@@ -248,15 +248,15 @@
                   (ffn-slice f0-s f1-s L 1 i)
                   (s-lp (fx+ i 1))))
               (lp (fx+ L 1))))
-          ;; Unified-steal True-SMP
-          (execute-emmu-hybrid-graph-pingpong-smp!
+          ;; Unified-steal Actor-Fanout
+          (execute-emmu-hybrid-graph-pingpong-fanout!
             plan pool
             (lambda (L mb i) (gdn-fn g0-u g1-u L mb i))
             (lambda (L mb i) (gqa-fn a0-u a1-u L mb i))
             (lambda (L mb i) (ffn-slice f0-u f1-u L mb i))
             'unified-steal)
-          ;; Async-dual True-SMP
-          (execute-emmu-hybrid-graph-pingpong-smp!
+          ;; Async-dual Actor-Fanout
+          (execute-emmu-hybrid-graph-pingpong-fanout!
             plan pool
             (lambda (L mb i) (gdn-fn g0-a g1-a L mb i))
             (lambda (L mb i) (gqa-fn a0-a a1-a L mb i))

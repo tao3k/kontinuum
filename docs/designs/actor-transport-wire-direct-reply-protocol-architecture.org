@@ -13,7 +13,7 @@
 
 After converging single-hop request dispatch (=cluster-router=, =engine-actor=,
 and 7 companion Actors) and all 4 serving supervisors + federated gossip onto
-Gerbil-SMP's native =:std/actor= primitives, an exhaustive audit across all
+Gerbil-Actor's native =:std/actor= primitives, an exhaustive audit across all
 68+ modules of =server/actor-protocol/= surfaced the final 8 raw =spawn= /
 =spawn/name= sites:
 
@@ -41,7 +41,7 @@ Gerbil-SMP's native =:std/actor= primitives, an exhaustive audit across all
      + =map thread-join!= without structured cancellation or hardware-bounded
      worker cardinality.
 
-* 2. Architecture & Native Gerbil-SMP Convergence Design
+* 2. Architecture & Native Gerbil-Actor Convergence Design
 
 ** 2.1 Remote =Handle= Wire =DirectReplyPeer= Protocol (=REQ-NATWDRP-2=)
 

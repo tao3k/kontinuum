@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Comprehensive Integration, Adversarial CEGCD, Live Quint Trace-Refinement,
-;;; True-SMP `-:p8`, Microbench & Declarative PBT Suite for Wave F:
+;;; Actor-Fanout `-:p8`, Microbench & Declarative PBT Suite for Wave F:
 ;;;   - Progressive Multi-Plane (MSB -> Lazy Parked LSB) Zero-ULP Decoding,
 ;;;   - MoE Top-K Expert Interval Pruning & Local Input-Conditioned Depth-Exit,
 ;;;   - Homoiconic Online Symbolic Fast-Weights Distillation (Lane-B Nursery,

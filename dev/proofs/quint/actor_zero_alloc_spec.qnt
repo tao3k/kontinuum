@@ -24,7 +24,7 @@ module actor_zero_alloc_spec {
   pure val SHARD_CAP = 3
   pure val COALESCE_CAP = 3
 
-  // Completion states mirroring Gerbil-SMP `:std/sync/completion`:
+  // Completion states mirroring Gerbil-Actor `:std/sync/completion`:
   //   0 = IDLE/FREE, 1 = PENDING, 2 = POSTED, 4 = ABANDONED
   pure val COMP_FREE      = 0
   pure val COMP_PENDING   = 1

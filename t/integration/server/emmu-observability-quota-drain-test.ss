@@ -5,7 +5,7 @@
 ;;; Gate-2 Live Apple Silicon + Loopback TCP/HTTP1.1 Strict SSE + Separated
 ;;; Liveness/Readiness Probes + Per-Tenant HTTP 429 Quota Backpressure +
 ;;; Real POSIX SIGTERM Auto-Drain + Live Prometheus 0.0.4 Metrics +
-;;; 8-Thread True-SMP Concurrency Integration Test for ADR-0134:
+;;; 8-Thread Actor-Fanout Concurrency Integration Test for ADR-0134:
 ;;;   `Runtime.emmu +observability-quota-drain`.
 
 (import :std/test
@@ -251,8 +251,8 @@
               (restore-emmu-signal-handlers!)
               (%clean-dir! dir))))))
 
-    (test-case "8-Thread True-SMP Concurrent Per-Tenant Quota Race: Exact Ceiling, Zero Oversubscription"
-      (let* ((dir "/tmp/kont-adr0134-smp-test")
+    (test-case "8-Thread Actor-Fanout Concurrent Per-Tenant Quota Race: Exact Ceiling, Zero Oversubscription"
+      (let* ((dir "/tmp/kont-adr0134-fanout-test")
              (ctrl (make-observability-quota-controller max-sessions: 5 max-bytes: 1048576 max-tokens: 65536)))
         (%clean-dir! dir)
         (reset-emmu-signal-latch!)

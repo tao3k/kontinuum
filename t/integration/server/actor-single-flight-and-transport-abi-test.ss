@@ -4,7 +4,7 @@
 ;;;
 ;;; Integration & Concurrency Tests for Round 11:
 ;;;   - Lever H17: Single-Flight Continuation Forest & Cross-Tenant `<think>`
-;;;     Sub-Tree Memoization (32-thread True-SMP simultaneous fan-in -> exact 1
+;;;     Sub-Tree Memoization (32-thread Actor-Fanout simultaneous fan-in -> exact 1
 ;;;     execution, leader exception wake-all with 0 deadlocks + fresh retry,
 ;;;     `C4 x C2` Audit0ULP vs FastCommodity mode separation, `opaque-top?` and
 ;;;     non-det bypass, bi-temporal retraction poisoning live flight & evicting
@@ -56,7 +56,7 @@
 (def actor-single-flight-and-transport-abi-test
   (test-suite "H17 Single-Flight Continuation Forest & H16a Pluggable Transport ABI"
 
-    (test-case "H17 32-thread True-SMP fan-in executes once, mode isolation, bypass & abort wake-all"
+    (test-case "H17 32-thread Actor-Fanout fan-in executes once, mode isolation, bypass & abort wake-all"
       (let* ((zr (make-u8vector 32 #x42))
              (k-audit (single-flight-compute-key zr #x111 #x222 4 audit-0ulp?: #t deterministic?: #t seed: 7 fact-kt: 100))
              (k-dup   (single-flight-compute-key zr #x111 #x222 4 audit-0ulp?: #t deterministic?: #t seed: 7 fact-kt: 100))
@@ -86,7 +86,7 @@
             (check r2 => 'bypass) (check v2 => 1)
             (check (atomic-fxbox-ref bp-cnt (memory-order acquire)) => 2)))
 
-        ;; 32 concurrent True-SMP threads coalesce onto EXACTLY 1 leader execution!
+        ;; 32 concurrent Actor-Fanout threads coalesce onto EXACTLY 1 leader execution!
         (let* ((n 32)
                (execs (make-atomic-fxbox 0))
                (leaders (make-atomic-fxbox 0))

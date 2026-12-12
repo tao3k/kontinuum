@@ -6,7 +6,7 @@
 
 * Context
 
-Kontinuum's long-term scope is *not* an Apple-only inference engine with multi-platform patches bolted onto a single speculative module (=PLAS=). Apple Silicon (=apple-metal=) is strictly our *initial silicon testbed*; the *entire architecture* — from Kernel IR and thin C actuators up through memory residency, EMMU-KV/GDN state pools, hardware roofline modeling, True-SMP fiber & SRFI-226 delimited-continuation wave scheduling, speculative decoding (=PLAS-CJK=), and IDWR multi-node serving — MUST be hardware-agnostic by construction across every backend in =csrc/include/kont_backend.h=:
+Kontinuum's long-term scope is *not* an Apple-only inference engine with multi-platform patches bolted onto a single speculative module (=PLAS=). Apple Silicon (=apple-metal=) is strictly our *initial silicon testbed*; the *entire architecture* — from Kernel IR and thin C actuators up through memory residency, EMMU-KV/GDN state pools, hardware roofline modeling, Actor-Fanout fiber & SRFI-226 delimited-continuation wave scheduling, speculative decoding (=PLAS-CJK=), and IDWR multi-node serving — MUST be hardware-agnostic by construction across every backend in =csrc/include/kont_backend.h=:
 
 | Backend ID | Target Stack | Device Class | Memory Topology | Fast On-Chip Cache Tier | Sync Ticket Primitive |
 |------------+--------------+--------------+-----------------+-------------------------+-----------------------|
@@ -36,7 +36,7 @@ Auditing the live repository exposed five *whole-stack* Apple/Metal coupling lea
 |          Dynamic UTF-8 phase table, dual-hypothesis BPE, Engram prior,       |
 |          continuous tenant-regime DSpark reshaper, canonical 0-ULP slots     |
 +------------------------------------------------------------------------------+
-| Layer 4: Pure-Scheme True-SMP Fiber & SRFI-226 Continuation Wave Runtime     |
+| Layer 4: Pure-Scheme Actor-Fanout Fiber & SRFI-226 Continuation Wave Runtime     |
 |          BatchContinuationScheduler., async DMA fence, Roofline solver,      |
 |          make-actuator-decode-backend over WaveActuator. (ZERO Metal import) |
 +------------------------------------------------------------------------------+

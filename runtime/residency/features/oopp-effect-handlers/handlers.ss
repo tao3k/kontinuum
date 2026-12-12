@@ -124,7 +124,7 @@
 
 ;; Live Zero-C Coalesced `Q4_K_M` native actor ARM64 I8MM Base GEMM + Per-Row
 ;; Multi-Tenant Hot-Loaded `Delta-Stratum` Algebraic Effect Dispatch:
-;;   - Executes `execute-q4k-gemm-plan-smp!` ONCE across all `B` requests (reads
+;;   - Executes `execute-q4k-gemm-plan-fanout!` ONCE across all `B` requests (reads
 ;;     quantized `w-q4k-u8` once, never mutating a single base weight byte!).
 ;;   - `row-specs`: list of `B` pairs `(cons domain-tag delta-id-list)`.
 ;;     Empty `delta-id-list` skips residual add -> literal `0-ULP` base output.
@@ -135,7 +135,7 @@
                                            (slab-pool : worker-slab-pool)
                                            (row-specs : :list)
                                            (override-mode : :fixnum := 0))
-  (execute-q4k-gemm-plan-smp! plan x-f32 w-q4k-u8 out-f32 slab-pool override-mode)
+  (execute-q4k-gemm-plan-fanout! plan x-f32 w-q4k-u8 out-f32 slab-pool override-mode)
   (let lp ((rs row-specs) (b 0))
     (if (null? rs)
       out-f32
@@ -165,7 +165,7 @@
          (n       (fx* B M))
          (ref-out (make-f32vector n 0.0))
          (act-out (make-f32vector n 0.0)))
-    (execute-q4k-gemm-plan-smp! plan x-f32 w-q4k-u8 ref-out slab-pool override-mode)
+    (execute-q4k-gemm-plan-fanout! plan x-f32 w-q4k-u8 ref-out slab-pool override-mode)
     (subf32vector-move! ref-out 0 n act-out 0)
     (let ((hdl (list (make-delta-strata-resolver-handler reg))))
       (when (pair? ref-ids)

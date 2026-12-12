@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 ;;; Pure-Scheme Live End-to-End Verification Suite for Kontinuum's Portable
-;;; POSIX C11 SMP CPU Backend (`KONTINUUM_BACKEND=cpu`) over the Sealed 5-Route
+;;; POSIX C11 fan-out CPU Backend (`KONTINUUM_BACKEND=cpu`) over the Sealed 5-Route
 ;;; OpenAI HTTP/SSE Surface (ZERO Metal / ZERO CUDA / ZERO Python).
 
 (import :std/test
@@ -26,7 +26,7 @@
         (else (lp (cdr xs)))))))
 
 (def sealed-cpu-openai-e2e-test
-  (test-suite "Sealed 5-Route OpenAI Live E2E on Portable POSIX C11 SMP CPU (Pure Scheme)"
+  (test-suite "Sealed 5-Route OpenAI Live E2E on Portable POSIX C11 fan-out CPU (Pure Scheme)"
     (test-case "Live KONTINUUM_BACKEND=cpu Qwen2.5-3B Q4_0 HTTP/SSE, Sampler, Byte-DFA & Tool Calls"
       (let* ((serve-bin ".gerbil/bin/kontinuum-serve")
              (model-dir (%resolve-cpu-model-dir))
@@ -47,12 +47,12 @@
             (begin
               (%wait-health port proc 40.0)
 
-              ;; 1. GET /health confirms portable C11 SMP CPU backend & ISA reporting
+              ;; 1. GET /health confirms portable C11 fan-out CPU backend & ISA reporting
               (let-values (((st h0) (%http-json port "GET" "/health")))
                 (check st => 200)
                 (check (%hget h0 "status") => "ok")
                 (check (%hget h0 "backend") => "cpu")
-                (check (%string-contains? (or (%hget h0 "device") "") "Portable C11 SMP CPU (") => #t)
+                (check (%string-contains? (or (%hget h0 "device") "") "Portable C11 fan-out CPU (") => #t)
                 (check (%hget h0 "dtype") => "q4_0")
                 (check (%hget h0 "structured_outputs_dfa") => #t)
                 (check (%hget h0 "openai_tool_calling_dfa") => #t)

@@ -1,4 +1,4 @@
-#+title: ADR-0164: True-SMP Native CAS Default Build, Repo-Wide Unanchored Route Purge, Authenticated Tenant Isolation & Complete Streaming F19 Hardening
+#+title: ADR-0164: Actor-Fanout Native CAS Default Build, Repo-Wide Unanchored Route Purge, Authenticated Tenant Isolation & Complete Streaming F19 Hardening
 #+property: header-args :eval no
 #+language: en
 
@@ -10,10 +10,10 @@ Following ADR-0161's unification of the build pipeline onto a single slim root
 =build.ss= (=:std/cli/getopt= + =defbuild-script= + =(.get Server __std-make-spec)=),
 four concrete gaps remained across build latency and server security hardening:
 
-1. *Native True-SMP CAS Opt-In Gap (=REQ-JPROTO-56=)*:
-   True-SMP =:std/build-script= disables content-addressed incremental builds
+1. *Native Actor-Fanout CAS Opt-In Gap (=REQ-JPROTO-56=)*:
+   Actor-Fanout =:std/build-script= disables content-addressed incremental builds
    unless =compile --cas= is passed (=build-script.ss:152=). Without =--cas=,
-   =just build-smp-ffi=, =just build-serve-libs=, and =just build-serve= fell
+   =just build-fanout-ffi=, =just build-serve-libs=, and =just build-serve= fell
    back to legacy =:std/make= mtime cascades and monolithic 50 MiB
    =libgerbil-bundle.o1= relinks (=114s= for FFI alone, =301s=–=949s= for server
    libs). Live measurement showed =build.ss --ffi compile --cas= drops FFI
@@ -56,17 +56,17 @@ four concrete gaps remained across build latency and server security hardening:
    exceptions on non-exact-int or out-of-range JSON inputs.
 
 * Decision
-1. *True-SMP Native CAS Default & Content-Addressed =json-proto= =extra-inputs:= (=REQ-JPROTO-56=)*:
+1. *Actor-Fanout Native CAS Default & Content-Addressed =json-proto= =extra-inputs:= (=REQ-JPROTO-56=)*:
    - Export =attach-json-proto-extra-inputs= beside =invalidate-stale-json-protos!=
      in =profiles/inference/json-proto-codec.ss= (backed by shared
      =%module-json-proto-files= using =scan-json-proto!=).
    - In slim root =build.ss= (=50 LOC=, =<= 60=), detect =--cas= / =--cas-dir=
      in =rest= and attach =(extra-inputs: (json-paths ...))= to =(gxc: ...)=
-     rows so True-SMP's =:std/make/compiler-graph= hashes every embedded
+     rows so Actor-Fanout's =:std/make/compiler-graph= hashes every embedded
      =(json-proto ...)= JSON file directly into each module's Merkle Action Key;
      legacy non-CAS invocations retain =invalidate-stale-json-protos!=.
-   - Enable =compile --cas= by default on all True-SMP Just recipes:
-     =build-smp-ffi= (=dev/just/build.just=) and =build-serve-libs=,
+   - Enable =compile --cas= by default on all Actor-Fanout Just recipes:
+     =build-fanout-ffi= (=dev/just/build.just=) and =build-serve-libs=,
      =build-serve=, =build-serve-debug= (=dev/just/serve.just=).
 
 2. *Zero Unanchored HTTP Route Matchers Across All =server/idwr-mesh/*.ss= (=REQ-JPROTO-57=)*:
@@ -107,11 +107,11 @@ four concrete gaps remained across build latency and server security hardening:
 5. *Zero-Digit Formal Trinity & Live =--no-cache= Gate (=REQ-JPROTO-60=)*:
    - Co-authored SysML v2 contract, Quint 50k x 60 invariant simulation,
      30-theorem zero-digit Lean 4 proof (cumulative =993= public Lean 4 theorems),
-     and live True-SMP =gxtest --no-cache= adversarial test suite.
+     and live Actor-Fanout =gxtest --no-cache= adversarial test suite.
 
 * Verification
 - SysML v2: =KontinuumCasDefaultBuildUnanchoredRoutePurgeAndTenantStreamHardening::Audit() = true=.
 - Lean 4 (=lean -DwarningAsError=true=): 30 public theorems, 0 private, 0 sorry/axiom/admit, 0 digits in theorem names.
 - Quint (=--backend=rust=, 50,000 samples x 60 steps): 0 violations on =invAll=.
-- Live True-SMP =just build-smp-ffi= (CAS) + =just build-serve-libs= (CAS) + live =gxtest --no-cache= suites.
+- Live Actor-Fanout =just build-fanout-ffi= (CAS) + =just build-serve-libs= (CAS) + live =gxtest --no-cache= suites.
 - Hygiene: =C=0=, =README=0=, =ALLOC_SUBSTR_EQ=0=, =UNANCHORED_IDWR_ROUTES=0=, =IMPLICIT_1001_EXTRACTORS=0=, =BUILD_SS_LOC=50=, =MAX_RES < 800=, =MAX_SRV < 800=.

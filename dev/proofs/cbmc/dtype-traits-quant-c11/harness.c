@@ -18,7 +18,7 @@
  *   4. `kont_quantize_f32_to_mxfp4_block` guards subnormal flush `amax / 6.0 == 0`
  *      before `log2f`, preventing C11 `(int)(-INFINITY)` UB and keeping biased
  *      E8M0 code `e` strictly in `[0..252]` (never `255` NaN).
- *   5. Multi-row SMP quant/dequant row slices `[lo, hi)` map to strictly disjoint
+ *   5. Multi-row fan-out quant/dequant row slices `[lo, hi)` map to strictly disjoint
  *      byte spans in `dst_u8` and `dst_f32`.
  *
  * CBMC_FLAGS: --bounds-check --signed-overflow-check --unsigned-overflow-check --pointer-check --unwind 16 --unwinding-assertions
@@ -139,7 +139,7 @@ int main(void) {
         assert(e != 255u);
     }
 
-    /* 5. Disjoint SMP multi-row byte spans for distinct rows r1 != r2 */
+    /* 5. Disjoint fan-out multi-row byte spans for distinct rows r1 != r2 */
     {
         uint32_t nb = nondet_u32();
         uint32_t r1 = nondet_u32();

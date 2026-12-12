@@ -17,7 +17,7 @@ latency from =166.2 ms= to =2.93-3.65 ms= (=45.6x-56.8x=), and adding opt-in
 =113.41 ms= to =6.91 ms= (=16.42x=). However, async Phase B
 (=resume-microkernel-wave!=) remained at =67.86 ms= in ='tail-direct= mode
 because the sole remaining SRFI-226 cross-thread operation
-(=emmu/trap-syscall-suspend= + =resume-effect-k!=) walks Gambit's True-SMP
+(=emmu/trap-syscall-suspend= + =resume-effect-k!=) walks Gambit's Actor-Fanout
 continuation frame inside =:std/control=.
 
 Concurrently, upstream commits on =feat/inward-convergence-v2= landed:
@@ -57,7 +57,7 @@ Lean 4 theorem names:
      worker thread spawns, parking a single-use boxed Stage-4 closure.
    - Phase B (=resume-microkernel-wave!=) verifies binary =KLTC= v1 capsules
      and executes =project-and-graft-latent-batch!= before consuming the boxed
-     closure directly on the caller's True-SMP thread.
+     closure directly on the caller's Actor-Fanout thread.
    - Preserves single-winner mutex FSM (='suspended -> 'resuming -> settled=),
      anti-DoS non-owner =403= (including =u32= high-word collisions) and
      tampered =422= (=abort-on-error?: #f=) keeping the slot live, TTL expiry
@@ -87,7 +87,7 @@ Lean 4 theorem names:
    contract (=explicit-frame-async-wave.sysml=), pure-integer-ID Quint model
    (=explicit_frame_async_wave.qnt=, 10 invariants, =50,000 x 60=), Lean 4
    safety module (=ExplicitFrameAsyncWaveSafety.lean=, =+30= public theorems,
-   =573= cumulative), and True-SMP E2E suite
+   =573= cumulative), and Actor-Fanout E2E suite
    (=explicit-frame-async-wave-and-route-convergence-test.ss=).
 
 * Consequences

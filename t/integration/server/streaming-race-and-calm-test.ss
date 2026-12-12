@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Standalone True-SMP Streaming Tree-Race & CALM Quorum Suite
+;;; Standalone Actor-Fanout Streaming Tree-Race & CALM Quorum Suite
 ;;; (`REQ-ANIP-3`, ADR-0073 §3.9 Law 3):
 ;;;   1. Monotonic epoch-fenced `race-cancel-fence` (stale old-epoch cancel NEVER
 ;;;      kills newer-epoch winner; racing newer cancel survives old clear; zero-hop

@@ -4,9 +4,9 @@
 ;;;
 ;;; Integration & Red-Team Verification Suite for ADR-0168 (REQ-JPROTO-61..65):
 ;;;   1. REQ-JPROTO-61: Deterministic `.toolchain.stamp` in `dev/just/build.just`
-;;;      eliminates APFS CAS `clonefile` mtime wipes (`0` `[ "{{ smp_gsc_bin }}" -nt`).
-;;;   2. REQ-JPROTO-62: Multi-core `-O1 optimize: #t parallelize: #t` True-SMP
-;;;      `build-smp-upstream` with `0` `optimize: #f` and `0` `(string=? (substring`
+;;;      eliminates APFS CAS `clonefile` mtime wipes (`0` `[ "{{ fanout_gsc_bin }}" -nt`).
+;;;   2. REQ-JPROTO-62: Multi-core `-O1 optimize: #t parallelize: #t` Actor-Fanout
+;;;      `build-fanout-upstream` with `0` `optimize: #f` and `0` `(string=? (substring`
 ;;;      in `dev/just/build.just`, preserving root `build.ss` <= 60 LOC.
 ;;;   3. REQ-JPROTO-63: Unified `rc-opt-exact-int` & `rc-any-invalid?` in
 ;;;      `server/http-plane/route-contract.ss` (deduplicated from streaming serving).
@@ -93,7 +93,7 @@
         (check (%has-str? bjust "gerbil build") => #t)
         (check (%has-str? tjust "gerbil test") => #t)
         ;; Legacy hand-rolled bash stamp/upstream/mtime wipe hacks must be completely gone
-        (check (%has-str? bjust "build-smp-upstream") => #f)
+        (check (%has-str? bjust "build-fanout-upstream") => #f)
         (check (%has-str? bjust "prepare-store") => #f)
         (check (%has-str? bjust ".toolchain.stamp") => #f)
         (check (%has-str? bjust "optimize: #f") => #f)

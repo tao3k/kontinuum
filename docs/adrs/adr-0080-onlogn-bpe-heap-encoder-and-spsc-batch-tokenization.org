@@ -42,8 +42,8 @@ and *=Gemma-4-26B/31B=*:
 3. *Cross-TU Calls & Per-Request FFI Fan-Out*:
    =encode_plain_span= issued out-of-line =kont_bpe_decode_utf8_cp= calls on
    every ASCII byte, =bpe_encode_chunk= issued out-of-line =kont_bpe_merge_ht_get=
-   calls, and =smp-parallel-tokenize-u8-batch!= dispatched `R` Gambit closures
-   over the mutex-guarded SMP pool instead of a single zero-GC wait-free SPSC
+   calls, and =fanout-tokenize-u8-batch!= dispatched `R` Gambit closures
+   over the mutex-guarded fan-out pool instead of a single zero-GC wait-free SPSC
    FFI crossing.
 
 ** 2. Architectural Decision
@@ -96,8 +96,8 @@ to *154*.
   (=c-kont-spsc-dispatch-bpe-batch=),
   [[file:../../server/actor-protocol/offheap-data-lane.ss][offheap-data-lane.ss]]
   (=spsc-dispatch-bpe-encode-batch!=), and
-  [[file:../../server/smp-prep.ss][smp-prep.ss]]
-  (=smp-spsc-tokenize-u8-batch!=, 1 FFI call, `0 B` Gambit GC).
+  [[file:../../server/fanout-prep.ss][fanout-prep.ss]]
+  (=fanout-spsc-tokenize-u8-batch!=, 1 FFI call, `0 B` Gambit GC).
 
 ** 3. Formal Verification Matrix
 
@@ -119,8 +119,8 @@ Note: measurements were collected under concurrent host compiler load
 | =M16a= =CJK_1.5K= (`1,500 B`, 1c) | `3,980.4 / 3,782.3 us` | *=66.7 / 64.1 us=* | *=59.68x=* | =exact=1= |
 | =M16a= =CJK_6K= (`6,000 B`, 1c) | `62,995.7 / 59,724.7 us` | *=336.0 / 331.7 us=* | *=187.49x=* | =exact=1= |
 | =M16a+M16b= =BATCH_R16_CJK6K= (`93 KiB`) | `1,053.9 ms` (naive 1c) | *=2.837 ms=* (`1.645 ms` peak) | *=371.5x=* (`640.7x` peak) | =exact=1= |
-| =M16b= AOT =english-4k= (`R=16, 63 KiB`) | =smp_pool_w8= `384.6 us` | =spsc_w4= *=251.5 / 224.0 us=* | *=1.53x=* vs =smp_pool_w8= | =exact=#t, gc=0= |
-| =M16b= AOT =cjk-2k= (`R=16, 32.3 KiB`) | =smp_pool_w8= `328.1 us` | =spsc_w8= *=167.5 / 146.9 us=* | *=2.0x=* vs =smp_pool_w8= | =exact=#t, gc=0= |
+| =M16b= AOT =english-4k= (`R=16, 63 KiB`) | =fanout_pool_w8= `384.6 us` | =spsc_w4= *=251.5 / 224.0 us=* | *=1.53x=* vs =fanout_pool_w8= | =exact=#t, gc=0= |
+| =M16b= AOT =cjk-2k= (`R=16, 32.3 KiB`) | =fanout_pool_w8= `328.1 us` | =spsc_w8= *=167.5 / 146.9 us=* | *=2.0x=* vs =fanout_pool_w8= | =exact=#t, gc=0= |
 
 Verified by [[file:../../t/integration/server/bpe-heap-encode-and-spsc-batch-test.ss][bpe-heap-encode-and-spsc-batch-test.ss]]
 (=SERVER_UNIT_PARALLEL_OK (suites=87 workers=8)=, =R20_STRESS_8X_PARALLEL_OK=)
@@ -140,5 +140,5 @@ validate all packed UTF-8 slices in SPSC batch tokenization without unsigned
 wrap-around.
 
 **** Scenario: Multi-Kilobyte CJK/Base64 Parity and SPSC Fail-Closed Span Bounds
-- WHEN heterogeneous English, Base64, hex, repeated merge chains, and multi-kilobyte contiguous CJK chunks are encoded via =kont_hf_bpe_encode_into= and =smp-spsc-tokenize-u8-batch!= across =w=1/4/8/auto=, together with out-of-bounds and wrapping UTF-8 spans
-- THEN every valid request matches the naive `O(N^2)` reference and =smp-parallel-tokenize-u8-batch!= bit-for-bit with =gc=0=, and every invalid or wrapping span emits `0` tokens fail-closed.
+- WHEN heterogeneous English, Base64, hex, repeated merge chains, and multi-kilobyte contiguous CJK chunks are encoded via =kont_hf_bpe_encode_into= and =fanout-spsc-tokenize-u8-batch!= across =w=1/4/8/auto=, together with out-of-bounds and wrapping UTF-8 spans
+- THEN every valid request matches the naive `O(N^2)` reference and =fanout-tokenize-u8-batch!= bit-for-bit with =gc=0=, and every invalid or wrapping span emits `0` tokens fail-closed.

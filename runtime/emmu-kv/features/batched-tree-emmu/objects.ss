@@ -15,9 +15,9 @@
       (library := 'tao3k/kontinuum/runtime/emmu-kv/features/batched-tree-emmu/interface)
       (emmu-has-batched-tree-8q-smmla? := emmu-has-batched-tree-8q-smmla?)
       (compile-emmu-batched-tree-gqa-plan := compile-emmu-batched-tree-gqa-plan)
-      (execute-emmu-batched-tree-8q-gqa-smp! := execute-emmu-batched-tree-8q-gqa-smp!)
+      (execute-emmu-batched-tree-8q-gqa-fanout! := execute-emmu-batched-tree-8q-gqa-fanout!)
       (compile-emmu-batched-tree-gdn-plan := compile-emmu-batched-tree-gdn-plan)
-      (execute-emmu-batched-tree-gdn-smp! := execute-emmu-batched-tree-gdn-smp!)))
+      (execute-emmu-batched-tree-gdn-fanout! := execute-emmu-batched-tree-gdn-fanout!)))
 
 (def (EnableEmmuBatchedTree (inherited :~ object?))
   (.o (:: self inherited)

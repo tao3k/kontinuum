@@ -10,10 +10,10 @@
     "ssm-pool-mib": 4096,
     "ssm-ring-max-mib": 512,
     "tier-disk-mib": 8192,
-    "smp-workers": 8
+    "host-workers": 8
   },
   "concurrency": {
-    "id": "m2pro-27b-smp-8",
+    "id": "m2pro-27b-fanout-8",
     "pool-workers": 8,
     "pool-scratch-cap": 128,
     "min-batch-tokenize": 4,

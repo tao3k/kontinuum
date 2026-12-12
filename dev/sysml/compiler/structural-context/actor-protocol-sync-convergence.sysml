@@ -65,7 +65,7 @@ package KontinuumActorProtocolSyncConvergence {
            `idwr-triplane-tx.ss`, `idwr-markov-moe-mesh.ss`) MUST converge onto
            wait-free `:std/sync/atomic` `atomic-fxbox+/fetch!`, achieving strictly
            zero raw `mutex-lock!` and zero raw `mutex-unlock!` across the entire
-           `server/actor-protocol/` tree with zero custom SMP wrapper layer. */
+           `server/actor-protocol/` tree with zero custom fan-out wrapper layer. */
   }
 
   requirement def SplitLeanPooAndQuintActorProtocolVerificationReq {
@@ -86,7 +86,7 @@ package KontinuumActorProtocolSyncConvergence {
     attribute implRoot  : String = "server/actor-protocol/";
     attribute planeRawMutexLocks : Integer = 0;
     attribute planeRawMutexUnlocks : Integer = 0;
-    attribute customSmpWrapperLayers : Integer = 0;
+    attribute customFanoutWrapperLayers : Integer = 0;
     attribute convergedFiles : Integer = 11;
     attribute waitFreeAtomicDclCaches : Integer = 3;
     attribute waitFreeAtomicNonceProducers : Integer = 7;

@@ -10,7 +10,7 @@
 ;;;     - `kont_msl_flash_gqa_lineage_q8_cow{8,4}_d{128,64}`
 ;;;
 ;;; Reuses shared inline helper builders from `flash-gqa-ast.ss`.
-;;; Compiled AOT True-SMP & standalone `gxi` shader CST module (composable with POO prototypes).
+;;; Compiled AOT Actor-Fanout & standalone `gxi` shader CST module (composable with POO prototypes).
 
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c/audit

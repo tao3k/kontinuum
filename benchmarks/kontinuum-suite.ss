@@ -16,7 +16,7 @@
 ;;;   spec-coexec  — Stage 2 ABBA (w=0 vs w=4) Unified Speculative Co-Execution
 ;;;                  (Byte-DFA JSON Schema + Seeded T=0.7 + Calibrated logprobs + stop)
 ;;;   single-req   — Strict 0-ULP Single-Request (~2048-in -> 24-out) Cold & Warm Radix
-;;;   cpu-vs-metal — Portable C11 SMP CPU vs Metal Exact Parity & Throughput
+;;;   cpu-vs-metal — Portable C11 fan-out CPU vs Metal Exact Parity & Throughput
 ;;;   multi-choice — ADR-0018 ABBA Native Zero-Copy COW Multi-Choice (n=4 & n=8)
 ;;;                  vs Independent Cold Requests (wall speedup, KV slabs saved, 0-ULP)
 ;;;   quant-tiled  — ADR-0021 Parametric 0-ULP AMX Multi-Quant Serving Benchmark
@@ -305,10 +305,10 @@
         (finally (kill-pid! pid) (with-catch void (lambda () (process-status proc))) (close-port proc))))))
 
 ;; ============================================================================
-;; Scenario 4: Live Portable C11 SMP CPU vs Metal Parity & Throughput
+;; Scenario 4: Live Portable C11 fan-out CPU vs Metal Parity & Throughput
 ;; ============================================================================
 (def (run-scenario-cpu-vs-metal serve-bin)
-  (displayln "\n=== Scenario: cpu-vs-metal (Portable POSIX C11 SMP CPU vs Metal Parity) ===")
+  (displayln "\n=== Scenario: cpu-vs-metal (Portable POSIX C11 fan-out CPU vs Metal Parity) ===")
   (let* ((model-dir ".cache/models/Qwen4-35B-A3B")
          (run-be
           (lambda (be)

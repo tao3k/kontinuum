@@ -19,7 +19,7 @@ package KontinuumEpistemicFabricGovernor {
         doc /* Tenant burn-lease accounting MUST execute atomically inside a
              * cache-line aligned still-slab escrow preserving
              * 0 <= burnSpent <= burnLimit with monotonic revocation and zero
-             * True-SMP overdraw races. */
+             * Actor-Fanout overdraw races. */
     }
 
     requirement def <'REQ-EFG-2'> RewindEpochAndReplayFirewallReq {

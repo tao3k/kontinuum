@@ -37,6 +37,6 @@ Adversarial Red-Team inspection of ~still-arena-ops.ss~ and ~shm-slab-engine.ss~
 - *Gate 1 (Lean 4)*: [[file:../../dev/proofs/lean/StillArenaAndShmRingLifecycleSafety.lean][StillArenaAndShmRingLifecycleSafety.lean]] — 15/15 theorems (6 Red-Team counterexamples + 9 Blue-Team inductive & address-isolation proofs), ~-DwarningAsError=true~, 0 ~sorry~, 0 custom axioms.
 - *Gate 2 (Quint)*: [[file:../../dev/proofs/quint/still_arena_shm_ring_lifecycle_spec.qnt][still_arena_shm_ring_lifecycle_spec.qnt]] — 5/5 adversarial scenario tests + 100,000 Rust-backend steps (~2,000 x 50~, ~--invariant=invAll~), 0 violations.
 - *Gate 3 (SysML v2)*: [[file:../../dev/sysml/compiler/structural-context/still-arena-and-shm-ring-lifecycle.sysml][still-arena-and-shm-ring-lifecycle.sysml]] — ~REQ-SASR-1..5~, ~sysml -strict -no-record-cache -validate~ 0 errors.
-- *Gate 4 (Pure-Scheme AOT + PBT + SMP Stress + Boundary)*:
+- *Gate 4 (Pure-Scheme AOT + PBT + fan-out Stress + Boundary)*:
   - [[file:../../runtime/emmu-kv/still-arena-ops.ss][still-arena-ops.ss]] & [[file:../../runtime/emmu-kv/shm-slab-engine.ss][shm-slab-engine.ss]] compiled via ~gxc -O~ to native ~.o1/.o2~ with 0 warnings, ~< 800L~, Zero-~Any~, Zero-FFI.
-  - [[file:../../t/yanxu/Runtime/runtime-wave-twentytwo-still-arena-shm-ring-pbt-test.ss][runtime-wave-twentytwo-still-arena-shm-ring-pbt-test.ss]] + ~GAMBOPT=p4~ True-SMP stress + ADR-0207 Actuator Boundary v8.
+  - [[file:../../t/yanxu/Runtime/runtime-wave-twentytwo-still-arena-shm-ring-pbt-test.ss][runtime-wave-twentytwo-still-arena-shm-ring-pbt-test.ss]] + ~GAMBOPT=p4~ Actor-Fanout stress + ADR-0207 Actuator Boundary v8.

@@ -9,7 +9,7 @@
 ;;;
 ;;; Uses per-worker zero-allocation `cascade-worker-slab` buffers (eliminating
 ;;; single-threaded global scratch contention) so both `R=1..3` inline waves and
-;;; `R >= 4` Chase-Lev True-SMP concurrent waves run the FULL Plane-B / Plane-A
+;;; `R >= 4` Chase-Lev Actor-Fanout concurrent waves run the FULL Plane-B / Plane-A
 ;;; / Seqlock Memo / NEON CopySpec cascade with `gc = 0` and bit-exact
 ;;; `1-worker == W-worker` parity.
 
@@ -31,18 +31,18 @@
         spec-memo-hits-count
         spec-chained-waves-count
         spec-chained-tokens-count
-        spec-smp-cascade-waves-count
+        spec-fanout-cascade-waves-count
         spec-cascade-record-committed!
         spec-cascade-propose-drafts-with-slab!
         spec-cascade-propose-drafts!
-        spec-cascade-propose-wave-smp!)
+        spec-cascade-propose-wave-fanout!)
 
 (def *live-smt-slot*       (create-spec-lease-slot 'kont-live-smt))
 (def *cascade-slab-pool-box* (make-atomic-box #f))
 (def *spec-memo-hits* (make-atomic-fxbox 0))
 (def *spec-chained-waves* (make-atomic-fxbox 0))
 (def *spec-chained-tokens* (make-atomic-fxbox 0))
-(def *spec-smp-cascade-waves* (make-atomic-fxbox 0))
+(def *spec-fanout-cascade-waves* (make-atomic-fxbox 0))
 
 (def (%open-live-smt-index!)
   (open-spec-memo-index! cap-traces: 1024 max-trace-len: 512))
@@ -61,8 +61,8 @@
 (def (spec-chained-tokens-count) => :fixnum
   (atomic-fxbox-ref *spec-chained-tokens* (memory-order acquire)))
 
-(def (spec-smp-cascade-waves-count) => :fixnum
-  (atomic-fxbox-ref *spec-smp-cascade-waves* (memory-order acquire)))
+(def (spec-fanout-cascade-waves-count) => :fixnum
+  (atomic-fxbox-ref *spec-fanout-cascade-waves* (memory-order acquire)))
 
 (def (ensure-cascade-slab-pool!) => worker-slab-pool
   (let ((cur (atomic-box-ref *cascade-slab-pool-box* (memory-order acquire))))
@@ -285,12 +285,12 @@
       slab0 req-id model tok V dfa dfa-state last-tok eos max-w lkey
       hist hlen lineage-pool model-digest quant-mode out-drafts)))
 
-;; True-SMP Chase-Lev work-stealing wave proposal across `R` concurrent requests:
+;; Actor-Fanout Chase-Lev work-stealing wave proposal across `R` concurrent requests:
 ;; `jobs` is vector[R] where each non-#f entry is:
 ;;   `#(req-id dfa dfa-state last-tok max-w lkey hist hlen)`
 ;; Writes each request `i` into strictly disjoint slice `[i*out-stride .. i*out-stride + dlen - 1]`
 ;; of `out-drafts-flat` and records `dlen` in `out-lens[i]`.
-(def (spec-cascade-propose-wave-smp! (jobs : :vector)
+(def (spec-cascade-propose-wave-fanout! (jobs : :vector)
                                      model tok (V : :fixnum) (eos : :fixnum)
                                      lineage-pool
                                      (model-digest : :integer) (quant-mode : :fixnum)
@@ -303,8 +303,8 @@
     (if (fx<= n 0)
       0
       (begin
-        (atomic-fxbox-fetch-add! *spec-smp-cascade-waves* 1 (memory-order relaxed))
-        (dynamic-wave-execute-smp!
+        (atomic-fxbox-fetch-add! *spec-fanout-cascade-waves* 1 (memory-order relaxed))
+        (dynamic-wave-execute-fanout!
           n spool
           (lambda (_wid slab idx)
             (let ((job (vector-ref jobs idx)))

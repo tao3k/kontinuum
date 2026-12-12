@@ -5,7 +5,7 @@
 ;;; Single-Source-of-Truth Semantic Tool-Plan Contract Validator & Contextual
 ;;; Repair Digit-Rule Planner (`compiler/contract-decoder/plan-validator.ss`):
 ;;;   Pure Gerbil v0.19 typed module shared directly by both the Yuanxu compiler
-;;;   domain (`compiler/contract-decoder/`) and the live True-SMP server
+;;;   domain (`compiler/contract-decoder/`) and the live Actor-Fanout server
 ;;;   (`server/plan-repair.ss`). Zero HTTP/FFI coupling, zero `Any` types.
 
 (import :std/encoding/json

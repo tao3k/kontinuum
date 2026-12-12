@@ -10,13 +10,13 @@
 #+PROPERTY: C_METAL_CUDA_TOUCHED 0
 
 * Context
-Sub-phase profiling on Apple M2 Pro True-SMP (=gxi -:p8=) of the unified
+Sub-phase profiling on Apple M2 Pro Actor-Fanout (=gxi -:p8=) of the unified
 epistemic microkernel pipeline (=ADR-0124..0128=) identified why end-to-end
 =start-resumable-microkernel-wave!= (=~166 ms=) and =resume-microkernel-wave!=
 (=~159 ms=) dwarfed the warm resident ARM64 I8MM =Q6_K= sparse projection
 (=~0.010 ms=, =1571x= amortized speedup at =64K= vocab):
 
-1. Single SRFI-226 =call-with-composable-continuation= in True-SMP Gambit
+1. Single SRFI-226 =call-with-composable-continuation= in Actor-Fanout Gambit
    =:std/control= measured =23.4--52.9 ms= per capture/reinstatement (vs
    =0.00031 ms= for raw =call/cc=).
 2. All 5 strictly tail-resumptive microkernel effect handlers

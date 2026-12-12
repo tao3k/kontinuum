@@ -503,7 +503,7 @@ theorem fused_qkv_swiglu_0ulp_equivalence {Act W Acc Out : Type}
     actFn (dotRow aRow wGate) (dotRow aRow wUp) := by
   rfl
 
-/-- Theorem 28 (ADR-0008 / M4 / P4): True-SMP Zero-Bubble FIFO Channel Order
+/-- Theorem 28 (ADR-0008 / M4 / P4): Actor-Fanout Zero-Bubble FIFO Channel Order
     Conservation — pushing any sequence of verified tokens `batch` onto a FIFO
     post-step channel already containing `queued` tokens after `emitted` tokens
     and draining sequentially emits the exact concatenation `emitted ++ queued ++ batch`
@@ -511,7 +511,7 @@ theorem fused_qkv_swiglu_0ulp_equivalence {Act W Acc Out : Type}
 def drainFifo {Tok : Type} (emitted queued : List Tok) : List Tok :=
   emitted ++ queued
 
-theorem smp_zero_bubble_pipeline_order_conservation {Tok : Type}
+theorem fanout_zero_bubble_pipeline_order_conservation {Tok : Type}
     (emitted queued batch : List Tok) :
     drainFifo emitted (queued ++ batch) = (drainFifo emitted queued) ++ batch := by
   simp [drainFifo, List.append_assoc]

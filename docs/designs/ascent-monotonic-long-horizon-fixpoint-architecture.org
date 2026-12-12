@@ -23,7 +23,7 @@
 
 ** 1. Module Architecture & Adversarial Failure-Mode Bounds
 
-Long-horizon planning creates deep subgoal dependency graphs with cycles, negated readiness conditions, and mid-task retractions. Unstratified non-monotonic loops oscillate indefinitely (`period 2` non-termination), while naive re-evaluation wastes $O(H^2)$ work re-deriving already-proven subgoals. Moreover, Cross-Plane Red-Team Defect *M6* exposes a subtle coupling hazard: if =Reasoning.ascent-think= admits a fact from a retracted stale Lineage epoch without an epoch/liveness fence, Ascent derives a permanent phantom subgoal that poisons downstream milestones. Kontinuum's stratified semi-naive Ascent engine eliminates all three failure modes by bounding each finite Herbrand domain (`domainCap <= 64`), admitting strictly new delta tuples (`redundantDerivations == 0`), enforcing bitwise-OR lattice confluence across SMP workers, and gating every admission with `factEpoch == lineageEpoch and branchAlive == true` (`phantomDerivations == 0`).
+Long-horizon planning creates deep subgoal dependency graphs with cycles, negated readiness conditions, and mid-task retractions. Unstratified non-monotonic loops oscillate indefinitely (`period 2` non-termination), while naive re-evaluation wastes $O(H^2)$ work re-deriving already-proven subgoals. Moreover, Cross-Plane Red-Team Defect *M6* exposes a subtle coupling hazard: if =Reasoning.ascent-think= admits a fact from a retracted stale Lineage epoch without an epoch/liveness fence, Ascent derives a permanent phantom subgoal that poisons downstream milestones. Kontinuum's stratified semi-naive Ascent engine eliminates all three failure modes by bounding each finite Herbrand domain (`domainCap <= 64`), admitting strictly new delta tuples (`redundantDerivations == 0`), enforcing bitwise-OR lattice confluence across fan-out workers, and gating every admission with `factEpoch == lineageEpoch and branchAlive == true` (`phantomDerivations == 0`).
 
 | Yuanxu Plane | Responsibility | Hard Invariant / Envelope | Implementation Substrate |
 |---|---|---|---|
@@ -78,7 +78,7 @@ Every Ascent tuple admission MUST enforce `factEpoch == lineageEpoch and branchA
 :REQ_MODALITY: MUST
 :END:
 
-Lattice joins over finite fact bitsets MUST be commutative, associative, and idempotent while `stratumId` advances monotonically so concurrent SMP workers converge to the exact same fixpoint.
+Lattice joins over finite fact bitsets MUST be commutative, associative, and idempotent while `stratumId` advances monotonically so concurrent fan-out workers converge to the exact same fixpoint.
 
 **** Scenario: Non-Monotonic Stratum Regression Is Refused
 - WHEN `stratumId` advances to `3`, receives a regressive request for stratum `1`, and then advances to `5`

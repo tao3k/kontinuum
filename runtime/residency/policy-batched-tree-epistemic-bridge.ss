@@ -193,7 +193,7 @@
                        (plan (compile-emmu-batched-tree-gqa-plan
                                B n-q-heads n-kv-heads n-blocks blk-tokens head-dim
                                dom32 n-sink n-local threshold desired-w))
-                       (slices (execute-emmu-batched-tree-8q-gqa-smp!
+                       (slices (execute-emmu-batched-tree-8q-gqa-fanout!
                                  plan q-batch k-min k-max bdom bseq btier
                                  k8 k8s v8 v8s k4 k4s v4 v4s
                                  rdoms-u32 out-batch kept-out slab-pool)))
@@ -285,7 +285,7 @@
                   (let* ((rdoms-u32 (make-u32vector b-req dom32))
                          (plan (compile-emmu-batched-tree-gdn-plan
                                  b-req n-heads k-tree dk dv dom32 desired-w))
-                         (slices (execute-emmu-batched-tree-gdn-smp!
+                         (slices (execute-emmu-batched-tree-gdn-fanout!
                                    plan topo state-i8-all state-scales-all
                                    q-all k-all v-all alpha-all beta-all
                                    rdoms-u32 out-all slab-pool)))

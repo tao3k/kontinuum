@@ -26,7 +26,7 @@ prototypes, contracts, and =:clan/poo/mop= generic dispatch across Kontinuum
 Kontinuum is a *POO-first* architecture: Gerbil-POO (=:clan/poo/object=,
 =:clan/poo/mop=, =ObjectContract.=) is the primary modeling, composition,
 extensibility, and verification substrate across the entire system (including
-the True-SMP server toolchain, which ships =:clan/poo/*= in =.gerbil/smp-home/lib=).
+the Actor-Fanout server toolchain, which ships =:clan/poo/*= in =.gerbil/smp-home/lib=).
 To combine full POO meta-programming power with zero per-token runtime overhead,
 Kontinuum separates *declarative POO composition* from *POO-lowered compiled
 execution snapshots*:

@@ -52,8 +52,8 @@ implementation modules remain strictly Zero-C (=C_METAL_CUDA_FILES_CHANGED = 0=)
      =e = (I_{d_k}, 0)= and division-free hard-reset absorption at =alpha = 0= (=A = 0=).
    - Arbitrary-length documents (=L >= 0=, chunked =<= 32=) extract =B_D = Phi_D(0; K, V)= and
      =A_D = Phi_D(I_{d_k}; K, 0)= directly through existing ARM64 NEON =ADR-0094=
-     =execute-gdn-wy-fused-smp!= (=ceil(d_k / d_v)= column slabs; =1= slab when =d_k = d_v=).
-   - Supports =O(log N)= balanced binary-tree True-SMP reduction (=1W == NW= bit-exact =0-ULP=).
+     =execute-gdn-wy-fused-fanout!= (=ceil(d_k / d_v)= column slabs; =1= slab when =d_k = d_v=).
+   - Supports =O(log N)= balanced binary-tree Actor-Fanout reduction (=1W == NW= bit-exact =0-ULP=).
 2. *=REQ-CART-2= Dual-Regime Representation (Low-Rank Chunked-WY vs. Dense Fixed-Size)*:
    - For short snippets where =1 + L * (2 * d_k + d_v) < d_k * (d_k + d_v)= (=L <= 85= at
      =d_k = d_v = 128=), stores the exact division-free triangular factorization

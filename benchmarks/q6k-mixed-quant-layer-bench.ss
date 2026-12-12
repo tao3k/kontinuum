@@ -5,7 +5,7 @@
 ;;; AOT Benchmark for ADR-0092:
 ;;;   ARM64 I8MM (`SMMLA`) / `SDOT` `Q6_K` Super-Block GEMM & Full Mixed-Quant
 ;;;   FFN Layer Wave Graph (`Q4_K_M` Fused SwiGLU/GeGLU -> `Q6_K` Fused Down+Residual)
-;;;   on `Qwen4-35B-A3B` & `Gemma-4-26B/31B` shapes across True-SMP Chase-Lev.
+;;;   on `Qwen4-35B-A3B` & `Gemma-4-26B/31B` shapes across Actor-Fanout Chase-Lev.
 
 (import :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
@@ -65,27 +65,27 @@
          (o-sd1 (make-f32vector (fx* B M) 0.0))
          (o-mm1 (make-f32vector (fx* B M) 0.0))
          (o-mm8 (make-f32vector (fx* B M) 0.0)))
-    (execute-q6k-gemm-plan-smp! p1 x w o-sd1 sp +i8mm-mode-sdot+)
-    (execute-q6k-gemm-plan-smp! p1 x w o-mm1 sp +i8mm-mode-smmla+)
-    (execute-q6k-gemm-plan-smp! p8 x w o-mm8 sp +i8mm-mode-smmla+)
+    (execute-q6k-gemm-plan-fanout! p1 x w o-sd1 sp +i8mm-mode-sdot+)
+    (execute-q6k-gemm-plan-fanout! p1 x w o-mm1 sp +i8mm-mode-smmla+)
+    (execute-q6k-gemm-plan-fanout! p8 x w o-mm8 sp +i8mm-mode-smmla+)
     (unless (and (%f32-eq? o-sd1 o-mm1) (%f32-eq? o-mm1 o-mm8))
       (error "Q6_K 0-ULP parity violation" label))
     (let* ((t0 (%now-us))
            (_  (let lp ((i 0 :- :fixnum))
                  (when (fx< i iters)
-                   (execute-q6k-gemm-plan-smp! p1 x w o-sd1 sp +i8mm-mode-sdot+)
+                   (execute-q6k-gemm-plan-fanout! p1 x w o-sd1 sp +i8mm-mode-sdot+)
                    (lp (fx+ i 1)))))
            (sd1-us (fl/ (fl- (%now-us) t0) (exact->inexact iters)))
            (t1 (%now-us))
            (_  (let lp ((i 0 :- :fixnum))
                  (when (fx< i iters)
-                   (execute-q6k-gemm-plan-smp! p1 x w o-mm1 sp +i8mm-mode-smmla+)
+                   (execute-q6k-gemm-plan-fanout! p1 x w o-mm1 sp +i8mm-mode-smmla+)
                    (lp (fx+ i 1)))))
            (mm1-us (fl/ (fl- (%now-us) t1) (exact->inexact iters)))
            (t2 (%now-us))
            (_  (let lp ((i 0 :- :fixnum))
                  (when (fx< i iters)
-                   (execute-q6k-gemm-plan-smp! p8 x w o-mm8 sp +i8mm-mode-smmla+)
+                   (execute-q6k-gemm-plan-fanout! p8 x w o-mm8 sp +i8mm-mode-smmla+)
                    (lp (fx+ i 1)))))
            (mm8-us (fl/ (fl- (%now-us) t2) (exact->inexact iters)))
            (gops   (fl/ (fl* 2.0 (fl* (exact->inexact B) (fl* (exact->inexact M) (exact->inexact K))))
@@ -94,7 +94,7 @@
                  " sdot_1W_us=" (fl/ (flround (fl* sd1-us 10.0)) 10.0)
                  " smmla_1W_us=" (fl/ (flround (fl* mm1-us 10.0)) 10.0)
                  " smmla_8W_us=" (fl/ (flround (fl* mm8-us 10.0)) 10.0)
-                 " smp_scale=" (fl/ (flround (fl* (fl/ mm1-us mm8-us) 100.0)) 100.0) "x"
+                 " fanout_scale=" (fl/ (flround (fl* (fl/ mm1-us mm8-us) 100.0)) 100.0) "x"
                  " GOPs=" (fl/ (flround (fl* gops 10.0)) 10.0)
                  " 0ULP_SDOT_EQ_SMMLA_1W_EQ_8W_OK"))))
 
@@ -111,19 +111,19 @@
          (y8  (make-f32vector (fx* B H) 0.0))
          (p1  (compile-mixed-quant-ffn-block-plan act-sym B H Mffn 1))
          (p8  (compile-mixed-quant-ffn-block-plan act-sym B H Mffn 8)))
-    (execute-mixed-quant-ffn-block-smp! p1 x res wg wu wd mid y1 sp)
-    (execute-mixed-quant-ffn-block-smp! p8 x res wg wu wd mid y8 sp)
+    (execute-mixed-quant-ffn-block-fanout! p1 x res wg wu wd mid y1 sp)
+    (execute-mixed-quant-ffn-block-fanout! p8 x res wg wu wd mid y8 sp)
     (unless (%f32-eq? y1 y8) (error "Mixed block 1W == 8W parity violation" label))
     (let* ((t0 (%now-us))
            (_  (let lp ((i 0 :- :fixnum))
                  (when (fx< i iters)
-                   (execute-mixed-quant-ffn-block-smp! p1 x res wg wu wd mid y1 sp)
+                   (execute-mixed-quant-ffn-block-fanout! p1 x res wg wu wd mid y1 sp)
                    (lp (fx+ i 1)))))
            (t1-us (fl/ (fl- (%now-us) t0) (exact->inexact iters)))
            (t1 (%now-us))
            (_  (let lp ((i 0 :- :fixnum))
                  (when (fx< i iters)
-                   (execute-mixed-quant-ffn-block-smp! p8 x res wg wu wd mid y8 sp)
+                   (execute-mixed-quant-ffn-block-fanout! p8 x res wg wu wd mid y8 sp)
                    (lp (fx+ i 1)))))
            (t8-us (fl/ (fl- (%now-us) t1) (exact->inexact iters)))
            ;; 3 projections (Gate + Up + Down) = 6 * B * H * Mffn FLOPs
@@ -132,7 +132,7 @@
       (displayln "BENCH_MIXED_FFN " label " act=" act-sym " B=" B " H=" H " Mffn=" Mffn
                  " 1W_us=" (fl/ (flround (fl* t1-us 10.0)) 10.0)
                  " 8W_us=" (fl/ (flround (fl* t8-us 10.0)) 10.0)
-                 " smp_scale=" (fl/ (flround (fl* (fl/ t1-us t8-us) 100.0)) 100.0) "x"
+                 " fanout_scale=" (fl/ (flround (fl* (fl/ t1-us t8-us) 100.0)) 100.0) "x"
                  " GOPs=" (fl/ (flround (fl* gops 10.0)) 10.0)
                  " saved_KiB=" (quotient (mixed-quant-ffn-block-plan-total-saved-bytes p8) 1024)
                  " 1W_EQ_8W_0ULP_OK"))))

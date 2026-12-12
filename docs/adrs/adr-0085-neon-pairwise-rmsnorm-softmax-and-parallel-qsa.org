@@ -110,7 +110,7 @@ on the =Gemma-4-26B/31B= and =Qwen4-35B-A3B= decode paths:
   - *Multi-Core Parallel =Qwen4-35B-A3B= QSA Indexer* (`0ULP_MEMCMP_OK`, `n=2048`):
     - `32K` (`G=8,192`): `1,931.1 us -> 1,632.6 us` (`1.18x` on top of `27.18x` NEON)
     - `128K` (`G=32,768`): `6,637.6 us -> 2,612.9 us` (**`2.54x--3.67x`** on top of `27.18x` NEON -> `~80x--100x` cumulative)
-- *True-SMP Stress & Full Regression*:
+- *Actor-Fanout Stress & Full Regression*:
   - =t/integration/server/neon-rmsnorm-softmax-and-par-qsa-test.ss=: `8x GAMBOPT=p8`
     concurrent stress `STRESS_8X_PARALLEL_OK`; full `just test-server-unit`
     `92/92` suites PASS; `just build-serve` + `OTOOL_ZERO_CRYPTO_SSL_OK`.

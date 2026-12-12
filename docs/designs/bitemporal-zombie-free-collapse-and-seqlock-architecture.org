@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-#+TITLE: Engineering Design Spec: Wave-17 (Ceiling XXXV) — Bi-Temporal Zombie-Free Causal-Epoch Still Slab, Lock-Free True-SMP Seqlock Serving & SRFI-230 Still Wire-Ring
+#+TITLE: Engineering Design Spec: Wave-17 (Ceiling XXXV) — Bi-Temporal Zombie-Free Causal-Epoch Still Slab, Lock-Free Actor-Fanout Seqlock Serving & SRFI-230 Still Wire-Ring
 #+DATE: 2026-12-09
 #+PROPERTY: ARTIFACT_CLASS design
 #+OPTIONS: toc:3
@@ -46,10 +46,10 @@ five concrete safety, concurrency, and allocation gaps:
    *Closure*: Optional 5th parameter `req-cone-mask` on `lookup!` (wired from
    `decision-head-adapter.ss`) enforcing `(req-cone & dirty) == 0`, exact cone
    equality `slot-cone == req-cone`, and per-bit epoch freshness across the cone.
-3. *Defect M34c (True-SMP Coarse Global `rt.mu` Head-of-Line Blocking & Movable Heap Slab)*:
+3. *Defect M34c (Actor-Fanout Coarse Global `rt.mu` Head-of-Line Blocking & Movable Heap Slab)*:
    `epistemic-decision-collapse` allocated 6 movable `s64vector`s without SRFI-230
    seqlocks, and `decision-head-adapter.ss` held `rt.mu` across the entire
-   `~486 ms` Metal GPU miss, stalling all concurrent True-SMP Tier-0 L0 hits.
+   `~486 ms` Metal GPU miss, stalling all concurrent Actor-Fanout Tier-0 L0 hits.
    *Closure*: Consolidate all numeric slot metadata and `bit-epochs[0..51]` into a
    single monolithic Gambit 8B header-padded `still` `u64vector` (`pad=15`,
    `stride=16` words = 128B per slot, `StillSlabIface` + `:std/iter`), protected
@@ -78,7 +78,7 @@ five concrete safety, concurrency, and allocation gaps:
   [[file:../../dev/proofs/quint/bitemporal_zombie_free_collapse_seqlock_spec.qnt]]
 - *SysML v2* (`sysml -strict -no-record-cache -validate`, `REQ-BZCS-1..5`):
   [[file:../../dev/sysml/compiler/structural-context/bitemporal-zombie-free-collapse-and-seqlock.sysml]]
-- *`Std.Testing` PBT + Complexity + True-SMP Concurrency + Wire-Ring Suite*:
+- *`Std.Testing` PBT + Complexity + Actor-Fanout Concurrency + Wire-Ring Suite*:
   [[file:../../t/yanxu/Std/std-wave-seventeen-zombie-free-seqlock-collapse-pbt-test.ss]]
 
 ** 3. Requirements & Acceptance Budget
@@ -87,6 +87,6 @@ five concrete safety, concurrency, and allocation gaps:
 |-------------+--------+--------------|
 | `REQ-BZCS-1` Zero zombie resurrections after causal fact mutation | `0` zombies, `100%` disjoint preservation | Lean 4 + Quint + PBT |
 | `REQ-BZCS-2` Request-cone / slot-cone symmetry | `0` cone-mismatch or dirty-request hits | Lean 4 + Quint + PBT |
-| `REQ-BZCS-3` Monolithic 128B `still` slab + SRFI-230 seqlock | `0` torn reads, `0.00 B/op` AOT | Lean 4 + Quint + True-SMP `-:p4` + AOT bench |
+| `REQ-BZCS-3` Monolithic 128B `still` slab + SRFI-230 seqlock | `0` torn reads, `0.00 B/op` AOT | Lean 4 + Quint + Actor-Fanout `-:p4` + AOT bench |
 | `REQ-BZCS-4` Lock-free Tier-0 outside Metal mutex | `0 ms` L0 stall behind Metal miss | Lean 4 + Quint + Concurrent adapter test |
 | `REQ-BZCS-5` `Std.Codec` `still-wire-ring` Tier-0 HTTP encoder | `0` raw JSON strings, `0.00 B/op` ring encode | `Std.Codec` + PBT + AOT bench |

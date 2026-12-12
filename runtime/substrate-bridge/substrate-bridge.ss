@@ -5,7 +5,7 @@
 ;;; Substrate Framework Boundary Bridge (`runtime/framework/substrate-bridge.ss`, ADR-0089).
 ;;;
 ;;; Layer Rank 1 (strictly above C Substrate Mechanism Framework [0], strictly below
-;;; Gerbil-SMP Scheme Dynamic Framework [2] and Server [3]).
+;;; Gerbil-Actor Scheme Dynamic Framework [2] and Server [3]).
 ;;; Performs fail-closed verification of the C Substrate Mechanism Framework's
 ;;; 48-byte FNV-64-signed capability manifest (`policy_bits == 0`, closed 4-role mask)
 ;;; so Scheme dynamically discovers hardware ISA mechanisms without C-side policy.

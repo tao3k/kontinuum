@@ -5,7 +5,7 @@
 ;;; Core structs, FNV-1a digest helpers, and reusable 0-ULP GPU Schedule Algebra
 ;;; combinators shared by `kernel/tile-pipeline/msl-staging.ss` and
 ;;; `kernel/tile-pipeline/msl-staging-fwht.ss`.
-;;; Compiled AOT True-SMP staging core (consumable from POO prototypes & server controllers).
+;;; Compiled AOT Actor-Fanout staging core (consumable from POO prototypes & server controllers).
 
 (import (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-string)
         :tao3k/kontinuum/compiler/abi/c/tree

@@ -10,7 +10,7 @@
 ;;;
 ;;; Eliminates the two largest non-MoE memory walls for `Qwen4-35B-A3B`
 ;;; (`V=151,665`, `H=2048`) and `Gemma-4-26B/31B` (`V=262,144`, `H=3840/5376`):
-;;;   1. Fused `RMSNorm -> Q8_0` (`execute-rmsnorm-to-q8-smp!`): eliminates the
+;;;   1. Fused `RMSNorm -> Q8_0` (`execute-rmsnorm-to-q8-fanout!`): eliminates the
 ;;;      intermediate `[B, H]` FP32 write+read round-trip on every norm boundary.
 ;;;   2. Dynamic Vocab-Wave Compiler (`compile-vocab-wave-plan`):
 ;;;      - `'sparse-candidate`: evaluates ONLY the `|C|` active grammar/speculative
@@ -46,10 +46,10 @@
         vocab-topk-better?
         compile-vocab-wave-plan/caps
         compile-vocab-wave-plan
-        execute-rmsnorm-to-q8-smp!
+        execute-rmsnorm-to-q8-fanout!
         merge-vocab-topk-shards!
-        execute-vocab-stream-topk-smp!
-        execute-vocab-sparse-rows-smp!)
+        execute-vocab-stream-topk-fanout!
+        execute-vocab-sparse-rows-fanout!)
 
 (def +vocab-topk-max+ 64)
 
@@ -135,9 +135,9 @@
                                 batch vocab-size hidden-dim
                                 k-top cand-count softcap desired-workers))
 
-;; Execute stateless fused `RMSNorm(x, w_norm, eps) -> Q8_0 (+ pairs)` across True-SMP workers.
+;; Execute stateless fused `RMSNorm(x, w_norm, eps) -> Q8_0 (+ pairs)` across Actor-Fanout workers.
 ;; Even-aligns batch slices so each worker packs its own `kont_q8_act_pair_t` slice in L1 cache.
-(def (execute-rmsnorm-to-q8-smp! (x-f32 : :f32vector)
+(def (execute-rmsnorm-to-q8-fanout! (x-f32 : :f32vector)
                                  (w-norm-f32 : :f32vector)
                                  (batch : :fixnum)
                                  (hidden-dim : :fixnum)
@@ -155,10 +155,10 @@
       (let ((ok (simd-rmsnorm-to-q8-prepack-range!
                   x-f32 w-norm-f32 batch hidden-dim eps 0 batch prepack-u8)))
         (unless (fx= ok 1)
-          (error "execute-rmsnorm-to-q8-smp!: C fused norm->q8 failed" batch hidden-dim))
+          (error "execute-rmsnorm-to-q8-fanout!: C fused norm->q8 failed" batch hidden-dim))
         1)
       (let ((pairs-per-slice (fxquotient (fx+ pairs (fx- slices 1)) slices)))
-        (dynamic-wave-execute-smp!
+        (dynamic-wave-execute-fanout!
           slices slab-pool
           (lambda (_wid _slab sidx)
             (let* ((blo (fx* (fx* sidx pairs-per-slice) 2))
@@ -167,7 +167,7 @@
                 (let ((ok (simd-rmsnorm-to-q8-prepack-range!
                             x-f32 w-norm-f32 batch hidden-dim eps blo bhi prepack-u8)))
                   (unless (fx= ok 1)
-                    (error "execute-rmsnorm-to-q8-smp!: C slice failed" blo bhi))))))
+                    (error "execute-rmsnorm-to-q8-fanout!: C slice failed" blo bhi))))))
           slices 1)
         slices))))
 
@@ -240,10 +240,10 @@
             (f32vector-set! scores i (fl* cap s))))
         (lp (fx+ i 1))))))
 
-;; Zero-logit-DRAM streaming Q6_K vocab-head Top-K over True-SMP Chase-Lev shards.
+;; Zero-logit-DRAM streaming Q6_K vocab-head Top-K over Actor-Fanout Chase-Lev shards.
 ;; Merges all shards in raw logit space and applies strictly monotone softcap ONCE
 ;; on the final `B * k-top` global winners -> unconditional `1W == 8W` 0-ULP parity.
-(def (execute-vocab-stream-topk-smp! (plan : vocab-wave-plan)
+(def (execute-vocab-stream-topk-fanout! (plan : vocab-wave-plan)
                                      (prepack-u8 : :u8vector)
                                      (w-q6k-u8 : :u8vector)
                                      (out-ids : :u32vector)
@@ -267,7 +267,7 @@
         (let ((ok (simd-lmhead-q6k-stream-topk-range!
                     prepack-u8 B w-q6k-u8 V K 0 V k-top 0.0 mode out-ids out-scores)))
           (unless (fx= ok 1)
-            (error "execute-vocab-stream-topk-smp!: single-shard C kernel failed" V K mode))
+            (error "execute-vocab-stream-topk-fanout!: single-shard C kernel failed" V K mode))
           (%apply-epilogue-softcap! out-ids out-scores bk cap)
           1)
         (let ((sh-ids (make-vector n-act))
@@ -277,7 +277,7 @@
               (vector-set! sh-ids s (make-u32vector bk #xFFFFFFFF))
               (vector-set! sh-sc  s (make-f32vector bk -3.4028235e38))
               (alloc-lp (fx+ s 1))))
-          (dynamic-wave-execute-smp!
+          (dynamic-wave-execute-fanout!
             n-act slab-pool
             (lambda (_wid _slab sidx)
               (let* ((vlo (fx* sidx sh-rows))
@@ -287,14 +287,14 @@
                             (:- (vector-ref sh-ids sidx) :u32vector)
                             (:- (vector-ref sh-sc  sidx) :f32vector))))
                 (unless (fx= ok 1)
-                  (error "execute-vocab-stream-topk-smp!: C shard failed" vlo vhi mode))))
+                  (error "execute-vocab-stream-topk-fanout!: C shard failed" vlo vhi mode))))
             n-act 1)
           (merge-vocab-topk-shards! B k-top sh-ids sh-sc out-ids out-scores)
           (%apply-epilogue-softcap! out-ids out-scores bk cap)
           n-act)))))
 
-;; Sparse-candidate indexed-row Q6_K vocab-head over True-SMP Chase-Lev slices.
-(def (execute-vocab-sparse-rows-smp! (plan : vocab-wave-plan)
+;; Sparse-candidate indexed-row Q6_K vocab-head over Actor-Fanout Chase-Lev slices.
+(def (execute-vocab-sparse-rows-fanout! (plan : vocab-wave-plan)
                                      (prepack-u8 : :u8vector)
                                      (w-q6k-u8 : :u8vector)
                                      (cand-ids : :u32vector)
@@ -312,7 +312,7 @@
            (raw-sh  (fxquotient (fx+ C (fx- shards 1)) shards))
            (sh-rows (fxmax 2 (fx+ raw-sh (fxand raw-sh 1))))
            (n-act   (fxquotient (fx+ C (fx- sh-rows 1)) sh-rows)))
-      (dynamic-wave-execute-smp!
+      (dynamic-wave-execute-fanout!
         n-act slab-pool
         (lambda (_wid _slab sidx)
           (let* ((clo (fx* sidx sh-rows))
@@ -320,6 +320,6 @@
                  (ok  (simd-lmhead-q6k-sparse-rows-range!
                         prepack-u8 B w-q6k-u8 V K cand-ids C clo chi cap mode out-f32)))
             (unless (fx= ok 1)
-              (error "execute-vocab-sparse-rows-smp!: C sparse slice failed" clo chi mode))))
+              (error "execute-vocab-sparse-rows-fanout!: C sparse slice failed" clo chi mode))))
         n-act 1)
       n-act)))

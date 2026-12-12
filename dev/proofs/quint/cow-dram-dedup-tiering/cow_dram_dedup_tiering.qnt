@@ -16,7 +16,7 @@ module cow_dram_dedup_tiering {
   var hbmRef: int -> int            // Exact refcount across HBM seqs + in-flight restore reservations
   var hbmGen: int -> int            // Monotone ABA-safe generation counter (bumped on alloc/free/write)
   var hbmVal: int -> int            // Abstract payload content hash (0 = uninitialized)
-  var hbmCopyPending: int -> bool   // True while Stage-2 SMP memcpy into this HBM slab is in flight
+  var hbmCopyPending: int -> bool   // True while Stage-2 fan-out memcpy into this HBM slab is in flight
   var hbmToDram: int -> int         // 0 = unlinked, else mirrored DRAM pool slot ID
 
   // Physical Host-DRAM pool state
@@ -31,7 +31,7 @@ module cow_dram_dedup_tiering {
   var seqHbmBlocks: int -> (int -> int)      // idx -> bid (0 when not in HBM)
   var seqDramSlots: int -> (int -> int)      // idx -> sid (0 when not in DRAM)
   var seqExpectedVal: int -> (int -> int)    // Oracle expected 0-ULP payload per (seq, idx)
-  var seqCopying: int -> bool                // Stage-2 SMP async restore in flight
+  var seqCopying: int -> bool                // Stage-2 fan-out async restore in flight
   var seqReservedHbm: int -> (int -> int)    // Stage-1 reserved/reconverged HBM slab IDs
   var seqReconverged: int -> (int -> bool)   // True iff idx was O(1) COW-reconverged (0 memcpy)
   var nextVal: int                           // Monotone unique payload generator
@@ -254,7 +254,7 @@ module cow_dram_dedup_tiering {
   //     AND `hbmGen[liveBid] == dramToHbmGen[sid]`:
   //     RETAIN `liveBid` in O(1) (`reconverged = true`, 0 new HBM slab, 0 Stage-2 memcpy)!
   //   - Else allocate fresh free HBM slab `bCand` (`reconverged = false`, `hbmCopyPending = true`).
-  //     CRITICAL SMP SAFETY: do NOT publish `dramToHbm[sid] = bCand` until Stage-2 copy finishes!
+  //     CRITICAL fan-out SAFETY: do NOT publish `dramToHbm[sid] = bCand` until Stage-2 copy finishes!
   action startCowReconvergentRestore(s: int, b0Cand: int, b1Cand: int): bool = all {
     s.in(SEQS), b0Cand.in(HBM_SLABS), b1Cand.in(HBM_SLABS),
     seqTier.get(s) == "dram",
@@ -303,7 +303,7 @@ module cow_dram_dedup_tiering {
     }
   }
 
-  // Phase Q1 Stage-2 + Stage-3 Commit: finish SMP copy for non-reconverged slabs,
+  // Phase Q1 Stage-2 + Stage-3 Commit: finish fan-out copy for non-reconverged slabs,
   // publish `dramToHbm`/`hbmToDram` links iff DRAM slot remains shared (`dramSlotRef > 1`),
   // decrement `dramSlotRef`, and recycle DRAM slot when refcount reaches 0!
   action completeCowReconvergentRestore(s: int): bool = all {
@@ -617,7 +617,7 @@ module cow_dram_dedup_tiering {
         hbmVal.get(bid) == dramVal.get(d)
       ))
 
-  // 5. No sequence ever reconverges onto an HBM slab whose Stage-2 SMP copy is still in flight.
+  // 5. No sequence ever reconverges onto an HBM slab whose Stage-2 fan-out copy is still in flight.
   val invNoPrematureUnfinishedReconverge =
     prematureReconvergeViolations == 0 and
     HBM_SLABS.forall(b => not(hbmCopyPending.get(b)) or (hbmRef.get(b) == 1 and hbmToDram.get(b) == 0))

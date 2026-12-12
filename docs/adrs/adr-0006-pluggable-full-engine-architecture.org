@@ -25,13 +25,13 @@
   [[file:adr-0005-dual-layer-v019-typed-mop-and-poo.org][ADR-0005]] (dual-layer v0.19 Typed MOP + POO), establishing the complete
   multi-format, multi-quantization, multi-architecture, multi-backend engine
   organization required before landing P3 fused high-bandwidth kernels and P4
-  zero-bubble True-SMP multi-core serving.
+  zero-bubble Actor-Fanout multi-core serving.
 - *Motivation*:
   Kontinuum P1/P2 validated strict 0-ULP Metal FP16/Q4_0 inference across
   =24 x 151,936= FP32 logits (see the audited =2.281 s= strict / =1.541 s= MPS
   =2,048 -> 24= matrix in [[file:../../dev/evidence/qwen05-sglang-matrix.org][qwen05-sglang-matrix.org]]; not a same-host
   comparison against upstream SGLang MLX BF16 reports)
-  and unified its concurrency layer onto Gerbil SMP native N:M threads
+  and unified its concurrency layer onto Gerbil actor native N:M threads
   (=:std/sync/nursery=, lock-free Vyukov =:std/sync/channel=, zero-hop
   =:std/actor/nursery=). However, five hard couplings currently block scaling
   into a general-purpose inference engine that beats vLLM/SGLang/SonicBoom
@@ -77,7 +77,7 @@ formal verification gates*:
                                       |  Unified C11 ABI (`kont_abi.h`)
                                       v
   +-------------------------------------------------------------------+
-  | Backend-Agnostic True-SMP Runtime & Serving Plane                 |
+  | Backend-Agnostic Actor-Fanout Runtime & Serving Plane                 |
   | SRFI-226 + COW Arena + Speculative COW Tree + Transactional SSE   |
   | 8-Core `:std/sync/nursery` + Vyukov Channel + Zero-Hop `:std/actor`|
   +-----------------------------------+-------------------------------+
@@ -117,7 +117,7 @@ file strictly =< 1,000= lines, 100% REUSE 3.3 SPDX):
 3. *Pluggable Lock-Free Stateless Tokenizer (=kont_tok_ops_t=)*:
    - Replaces the single-buffer =tok-mutex= bottleneck with stateless
      =encode_into(tok, text, text_len, out_ids, cap, scratch)= where each
-     HTTP/SMP thread supplies its own stack/arena scratch buffer.
+     HTTP/fan-out thread supplies its own stack/arena scratch buffer.
    - Implementations: =csrc/tokenizers/hf_bpe.c= (=tokenizer.json= BPE),
      =csrc/tokenizers/gguf_vocab.c= (GGUF embedded BPE/Unigram metadata),
      future SentencePiece/Tiktoken plugins.
@@ -169,7 +169,7 @@ highest-leverage real-world formats:
   - =compiler/= (Mount =Compiler=): =graph-ir=, =ascent-scheduler=, =contract-decoder=, =extension-registry=.
   - =runtime/= (Mount =Runtime=): =continuation=, =fiber-scheduler= (=:std/sync/nursery=), =recurrent-state=, =batch-coalescer= (incl. COW speculative tree), =inference-engine= (backend-agnostic facade).
   - =kernel/= (Mount =Kernel=): =tile-pipeline=, =tile-schedule=, =ring-buffer=, =substrate= (binds only =kont_abi.h=).
-  - =bin/kontinuum-serve.ss=: 100% backend-agnostic, format-agnostic multi-core SMP HTTP/SSE + Plan server.
+  - =bin/kontinuum-serve.ss=: 100% backend-agnostic, format-agnostic multi-core fan-out HTTP/SSE + Plan server.
 - *Native Audited C11 Substrate (=csrc/=)*:
   - =csrc/include/{kont_abi.h, kont_tensor.h, kont_backend.h}=
   - =csrc/core/{arena.c, scheduler.c, topology.c, registry.c, plan_exec.c}=
@@ -220,7 +220,7 @@ prior to Step A refactoring:
    embedded vocab tokenizer, =BF16=/=Q8_0=/=Q4_K_M=/=FP8_E4M3= traits/kernels,
    and =Models= mount (=Qwen2.5=, =Qwen3=, =Llama-3=), demonstrating zero
    server/scheduler changes across formats and models.
-4. *Step C (P3 40%+ Single-Request Crusher + P4 Multi-Core Zero-Bubble SMP)*:
+4. *Step C (P3 40%+ Single-Request Crusher + P4 Multi-Core Zero-Bubble fan-out)*:
    - *P3*: Register =B<=4= 160--185 GB/s =vec4= fused =QKV+RoPE+KVWrite= &
      =Gate+Up+SwiGLU=, 0-ULP =half8x8 -> float8x8= Prefill GEMM, Metal ICB /
      multi-step decode, and COW-tree speculative decoding into the unified

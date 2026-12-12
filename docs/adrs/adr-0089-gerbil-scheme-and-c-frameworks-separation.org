@@ -1,13 +1,13 @@
 # SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-#+TITLE: ADR 0089 — Extreme Separation of Gerbil-Scheme and C Frameworks & True-SMP Chase-Lev Work-Stealing Speculative Wave Cascade
+#+TITLE: ADR 0089 — Extreme Separation of Gerbil-Scheme and C Frameworks & Actor-Fanout Chase-Lev Work-Stealing Speculative Wave Cascade
 #+STATUS: Accepted & Implemented (docs/adrs/ org-contract layout)
 #+OPTIONS: toc:2
 
 #+PROPERTY: ARTIFACT_CLASS adr
 
-* ADR 0089 — Extreme Separation of Gerbil-Scheme and C Frameworks & True-SMP Chase-Lev Work-Stealing Speculative Wave Cascade :adr:sdd:binding:
+* ADR 0089 — Extreme Separation of Gerbil-Scheme and C Frameworks & Actor-Fanout Chase-Lev Work-Stealing Speculative Wave Cascade :adr:sdd:binding:
 :PROPERTIES:
 :ID: kont-adr-0089
 :ARTIFACT_KIND: adr
@@ -28,7 +28,7 @@ structural boundary tension:
 1. *Unbounded C Expansion Risk*:
    Expanding native C beyond pure hardware mechanisms into speculative policy,
    request orchestration, or multi-actor scheduling duplicates control logic
-   and blunts Gerbil-Scheme's dynamic composition and True-SMP concurrency
+   and blunts Gerbil-Scheme's dynamic composition and Actor-Fanout concurrency
    advantages.
 2. *High-Concurrency `R >= 4` Speculative Cascade Cliff (=server/spec-batch.ss=, =server/spec-wave-cascade.ss=)*:
    Because =server/spec-wave-cascade.ss= stored scratch buffers in single-threaded
@@ -63,7 +63,7 @@ unidirectional layer hierarchy (`Server [3] -> Gerbil-Scheme Dynamic Framework [
      admission before exposing immutable `substrate-caps` to Scheme planners.
 3. *Gerbil-Scheme Dynamic Concurrency Framework (=runtime/framework/dynamic-pipeline.ss=)*:
    - *Per-Worker Zero-Alloc Scratch Slab Pool* (`cascade-worker-slab`,
-     `worker-slab-pool`): gives each Gambit-SMP worker `wid` strictly disjoint
+     `worker-slab-pool`): gives each Gambit-Multicore worker `wid` strictly disjoint
      pre-allocated buffers (`tail4`, `memo-u32`, `forced-u32`, `out-u32`,
      `meta4`, `trace-u32`, `vhist-s32`, `ngram-s32`, `work-s32`), achieving
      zero locks and zero per-wave heap churn.
@@ -71,15 +71,15 @@ unidirectional layer hierarchy (`Server [3] -> Gerbil-Scheme Dynamic Framework [
      `compose-dynamic-stages`, `run-dynamic-stage-chain`): dynamically
      registers, filters, reorders, and hot-swaps speculation stages purely in
      Scheme without touching C.
-   - *Chase-Lev True-SMP Wave Execution* (`dynamic-wave-execute-smp!`,
+   - *Chase-Lev Actor-Fanout Wave Execution* (`dynamic-wave-execute-fanout!`,
      `dynamic-wave-execute-async!`, `dynamic-wave-await!`): directly reuses
      `runtime/concurrency/micro-stream.ss`'s native Chase-Lev `ws-steal-pool`
      with hardware-adaptive worker selection from live `substrate-caps`.
 4. *Live High-Concurrency Server Wiring (=server/spec-wave-cascade.ss=, =server/spec-batch.ss=)*:
    - Eliminates single-threaded global scratch buffers in `spec-wave-cascade.ss`
-     via `spec-cascade-propose-drafts-with-slab!` and `spec-cascade-propose-wave-smp!`.
+     via `spec-cascade-propose-drafts-with-slab!` and `spec-cascade-propose-wave-fanout!`.
    - Wires `R >= 4` waves in `server/spec-batch.ss` (`exec-coalesced-subwave!`)
-     directly into `spec-cascade-propose-wave-smp!`, restoring full Plane-B /
+     directly into `spec-cascade-propose-wave-fanout!`, restoring full Plane-B /
      Plane-A Byte-DFA + Seqlock Memo-Tree + NEON CopySpec chaining across all
      P-cores with literal `1-worker == W-worker` deterministic parity.
 
@@ -96,8 +96,8 @@ unidirectional layer hierarchy (`Server [3] -> Gerbil-Scheme Dynamic Framework [
 - *SysML v2* (=dev/sysml/compiler/structural-context/gerbil-scheme-and-c-frameworks-protocols.sysml=):
   `KontinuumGerbilSchemeAndCFrameworksProtocols::Audit() = true` (`0 errors`,
   12 witnesses covering `REQ-GCFW-1..3`).
-- *True-SMP Benchmark & Integration* (=benchmarks/gerbil-scheme-and-c-frameworks-bench.ss=, =t/integration/server/gerbil-scheme-and-c-frameworks-test.ss=, `OTHER_GSC=0 OTHER_QUINT=0`, `ALL_ADR0089_BENCH_AND_PARITY_OK`):
+- *Actor-Fanout Benchmark & Integration* (=benchmarks/gerbil-scheme-and-c-frameworks-bench.ss=, =t/integration/server/gerbil-scheme-and-c-frameworks-test.ss=, `OTHER_GSC=0 OTHER_QUINT=0`, `ALL_ADR0089_BENCH_AND_PARITY_OK`):
   - Live C Mechanism Framework capability probe verified (`SUBSTRATE_CAPS_VERIFIED pool_threads=8 policy_bits=0 k_tile=16 r_panel=32 gdn_col=16`).
-  - AOT `gxc -O` `-:p8` `SMP_CASCADE` (`EXACT_1W_EQ_NW_OK`): `Skewed_16R_W32` (`320` drafts) *19.0 us* inline (`~16.8M` draft tok/s), `Skewed_64R_W64` (`1,792` drafts) *82.2 us* (`~21.8M` draft tok/s, validating the adaptive `~60--80 us` break-even threshold in `server/spec-batch.ss`).
-  - AOT `gxc -O` `-:p8` `SMP_DYNAMIC_PIPELINE` (`Skewed_32R_8xImbalance`, `W=8` Chase-Lev work-stealing, `EXACT_1W_EQ_NW_OK`): *2.39x* speedup (`6,899.0 -> 2,884.0 us`, and `~40x` over interpreted `gxi`).
+  - AOT `gxc -O` `-:p8` `FANOUT_CASCADE` (`EXACT_1W_EQ_NW_OK`): `Skewed_16R_W32` (`320` drafts) *19.0 us* inline (`~16.8M` draft tok/s), `Skewed_64R_W64` (`1,792` drafts) *82.2 us* (`~21.8M` draft tok/s, validating the adaptive `~60--80 us` break-even threshold in `server/spec-batch.ss`).
+  - AOT `gxc -O` `-:p8` `FANOUT_DYNAMIC_PIPELINE` (`Skewed_32R_8xImbalance`, `W=8` Chase-Lev work-stealing, `EXACT_1W_EQ_NW_OK`): *2.39x* speedup (`6,899.0 -> 2,884.0 us`, and `~40x` over interpreted `gxi`).
   - `8x GAMBOPT=p8` parallel stress on `gerbil-scheme-and-c-frameworks-test.ss`: `8/8 PASS` (`STRESS_8X_PARALLEL_OK`).

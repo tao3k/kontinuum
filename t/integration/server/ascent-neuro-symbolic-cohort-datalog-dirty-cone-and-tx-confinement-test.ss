@@ -9,7 +9,7 @@
 ;;;      stratified cross-tenant leak (`403`), cycle detection (`422`), CSR
 ;;;      divergence rejection (`422`), and live dual-engine parity inside
 ;;;      `compute-policy-swap-dirty-cone` (`PolicyBoundTimelineProto.`).
-;;;   2. Live True-SMP concurrent stress on mutex-guarded `cdcl-store-learn!`
+;;;   2. Live Actor-Fanout concurrent stress on mutex-guarded `cdcl-store-learn!`
 ;;;      across 8 parallel threads (256 distinct tags, 0 lost updates) + live
 ;;;      `AscentPrunerEngine.` / `AscentCdclCriticEngine.` multi-hop pruning.
 ;;;   3. Live `ascent-compile-memtree-guards` fail-closed bounds validation and
@@ -183,7 +183,7 @@
             (check (hash-get rep "dirty_count") => 4)
             (check (hash-get rep "clean_count") => 1)))))
 
-    (test-case "REQ-JPROTO-82: True-SMP concurrent CDCL clause store conserves all 256 tags + Ascent pruner & memtree guard bounds"
+    (test-case "REQ-JPROTO-82: Actor-Fanout concurrent CDCL clause store conserves all 256 tags + Ascent pruner & memtree guard bounds"
       (let* ((store (make-cdcl-clause-store '(seed-conflict seed-conflict)))
              (n-threads 8)
              (per-thread 32)
@@ -309,7 +309,7 @@
     (test-case "REQ-JPROTO-81 & 85: first-class Ascent build cohort and structural invariants gate"
       (let* ((ap-build (%read-all-text "server/actor-protocol/build.ss"))
              (ds-build (%read-all-text "server/delta-strata/build.ss"))
-             (promoted '("idwr-engine-mesh" "idwr-ascent-mesh" "idwr-smp-amb"
+             (promoted '("idwr-engine-mesh" "idwr-ascent-mesh" "idwr-fanout-amb"
                          "idwr-mesh-actor" "idwr-formal-oracles"
                          "idwr-triplane-tx" "idwr-nested-triplane"))
              (all-promoted? (andmap (lambda (m) (rc-string-contains? ap-build (string-append "\"" m "\"")))

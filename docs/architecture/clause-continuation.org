@@ -100,7 +100,7 @@ write stays outside this extent, or its owner must resolve it by receipt.
 The owner can be a Gerbil Actor or an existing serialized scheduler section.
 Shared fact writers must participate in the same publication order, through
 a snapshot compare-and-commit or a critical section spanning check and append.
-Independent branches can prepare drafts and verify relations on separate SMP
+Independent branches can prepare drafts and verify relations on separate fan-out
 workers. A callback posts a ticket to its owner. The owner schedules the Fiber.
 The verified native prefix, pending input and parser position advance together.
 The model treats commit as an ordered log append. Delivery over SSE and crash
@@ -113,7 +113,7 @@ recovery across processes require their own refinement.
   handwritten program counter for every tool, decoder and application.
   Native/model state stays explicit so it can be retained and audited.
 - A single-consumer wait can use Gerbil's atomic one-shot claim. In the
-  inspected SMP source a single value, same Scheme thread, prompt frame and
+  inspected fan-out source a single value, same Scheme thread, prompt frame and
   empty prefix/marks/handlers allow an attempt at Gambit's stack rewind.
   A failed native guard or an ineligible capture uses the checked resumption
   path. Fiber stealing must preserve handler, dynamic-wind and GC semantics.
@@ -169,7 +169,7 @@ base identity and clean dependencies. A changed dependency requires a fresh
 evaluation of the affected result. At that point the engine may preserve
 a model cut if its prompt tokens, decoding constraints, sampler state and
 contract observations still agree. A hash hit alone authorizes neither action.
-Prepare and share immutable versions across SMP readers. Publish the source
+Prepare and share immutable versions across fan-out readers. Publish the source
 revision and derived selection consistently, or defer decisions until both
 are current. The graph decision supplies the fact evidence for the owner's
 publication guard. Target acceptance, cut coherence and device retirement
@@ -413,7 +413,7 @@ the immutable prefix.
 
 [[https://srfi.schemers.org/srfi-226/][SRFI 226]] supplies the control vocabulary for prompts, marks and dynamic
 extent. [[https://srfi.schemers.org/srfi-230/][SRFI 230]] supplies atomics and memory ordering. In the inspected Gerbil
-SMP tree the actor nursery publishes cancellation with release/acquire and
+fan-out tree the actor nursery publishes cancellation with release/acquire and
 the effect continuation uses CAS to consume its one-shot state. A guarded
 rewind requires the same logical thread and eligible dynamic state. Checked
 resumption restores the relevant handlers and marks. A throw during winding

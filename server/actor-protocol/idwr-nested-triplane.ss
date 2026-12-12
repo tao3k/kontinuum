@@ -13,7 +13,7 @@
 ;;;      `sp-ws-depth`) with 64-bit FNV-1a bit-exact verification at every depth.
 ;;;   3. `run-nested-spec-code-coevo!` — Depth-2 Cross-Layer Spec -> Implementation
 ;;;      Co-Evolution with automatic cross-layer backtracking across Savepoint frames,
-;;;      parallel True-SMP `clang + cbmc --z3 + sysml -strict` verification,
+;;;      parallel Actor-Fanout `clang + cbmc --z3 + sysml -strict` verification,
 ;;;      `:gerbil-ascent` CDCL conflict learning, and remote TCP `fast-rpc` evaluation.
 
 (import (only-in :clan/poo/object .@ .call)

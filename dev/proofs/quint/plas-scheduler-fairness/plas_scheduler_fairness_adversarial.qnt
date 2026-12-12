@@ -15,7 +15,7 @@ module plas_scheduler_fairness_adversarial {
     remAfter' = remAfter,
     lastPicked' = lastPicked,
     radixU64MaxStuck' = radixU64MaxStuck,
-    smpShardOverlap' = smpShardOverlap,
+    fanoutShardOverlap' = fanoutShardOverlap,
     stepCount' = stepCount + 1,
   }
 
@@ -27,7 +27,7 @@ module plas_scheduler_fairness_adversarial {
     remAfter' = remAfter,
     lastPicked' = lastPicked,
     radixU64MaxStuck' = radixU64MaxStuck,
-    smpShardOverlap' = smpShardOverlap,
+    fanoutShardOverlap' = fanoutShardOverlap,
     stepCount' = stepCount + 1,
   }
 
@@ -39,7 +39,7 @@ module plas_scheduler_fairness_adversarial {
     remAfter' = 5,
     lastPicked' = 2,
     radixU64MaxStuck' = radixU64MaxStuck,
-    smpShardOverlap' = smpShardOverlap,
+    fanoutShardOverlap' = fanoutShardOverlap,
     stepCount' = stepCount + 1,
   }
 
@@ -51,11 +51,11 @@ module plas_scheduler_fairness_adversarial {
     remAfter' = remAfter,
     lastPicked' = lastPicked,
     radixU64MaxStuck' = true,
-    smpShardOverlap' = smpShardOverlap,
+    fanoutShardOverlap' = fanoutShardOverlap,
     stepCount' = stepCount + 1,
   }
 
-  action mutSmpShardCollision: bool = all {
+  action mutFanoutShardCollision: bool = all {
     activeIds' = activeIds,
     dupAccepted' = dupAccepted,
     attWrapped' = attWrapped,
@@ -63,7 +63,7 @@ module plas_scheduler_fairness_adversarial {
     remAfter' = remAfter,
     lastPicked' = lastPicked,
     radixU64MaxStuck' = radixU64MaxStuck,
-    smpShardOverlap' = true,
+    fanoutShardOverlap' = true,
     stepCount' = stepCount + 1,
   }
 
@@ -79,6 +79,6 @@ module plas_scheduler_fairness_adversarial {
   run catchRadixU64MaxStuckTest =
     init.then(mutRadixU64MaxStuck).expect(not(invRadixU64MaxEvictable))
 
-  run catchSmpShardCollisionTest =
-    init.then(mutSmpShardCollision).expect(not(invSmpShardsDisjoint))
+  run catchFanoutShardCollisionTest =
+    init.then(mutFanoutShardCollision).expect(not(invFanoutShardsDisjoint))
 }

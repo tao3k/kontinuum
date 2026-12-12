@@ -20,9 +20,9 @@ package KontinuumEmmuNativeWaveExecProtocols {
                head blobs, compounding 3x-6.5x EMMU compression with 2T x WY sweep savings. */
     }
 
-    requirement <'REQ-EMMUEXEC-3'> EmmuWaveSmpDeterminismContract {
+    requirement <'REQ-EMMUEXEC-3'> EmmuWaveFanoutDeterminismContract {
         doc /* Gerbil-Scheme compiles disjoint EMMU attention/GDN head slices over
-               True-SMP Chase-Lev workers with literal 1W == 8W 0-ULP bit-identity. */
+               Actor-Fanout Chase-Lev workers with literal 1W == 8W 0-ULP bit-identity. */
     }
 
     calc def VerifySuper32SparseAttn {

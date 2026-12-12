@@ -16,7 +16,7 @@
        `HMAC-SHA256`) fail-closed admission and tamper rejection invariants.
     4. Four-domain QSBR reclaim guard and 4096-byte page alignment guarantees
        for zero-copy Metal/C4 virtual-address handoff.
-    5. True-SMP work-stealing batch & M10 sub-wake conservation without any
+    5. Actor-Fanout work-stealing batch & M10 sub-wake conservation without any
        redundant concurrency abstraction under `std/algorithms/`.
 -/
 
@@ -36,7 +36,7 @@ structure WaveNineLedger where
   deletedCbmcFiles   : Nat
   dylibExcisedSyms   : Nat
   dylibSslLinks      : Nat
-  stdSmpWrappers     : Nat
+  stdFanoutWrappers     : Nat
   epistemicMmuFfi    : Nat
 
 def waveNineActual : WaveNineLedger :=
@@ -52,7 +52,7 @@ def waveNineActual : WaveNineLedger :=
   , deletedCbmcFiles := 4
   , dylibExcisedSyms := 0
   , dylibSslLinks    := 0
-  , stdSmpWrappers   := 0
+  , stdFanoutWrappers   := 0
   , epistemicMmuFfi  := 0 }
 
 def totalExcisedShm (l : WaveNineLedger) : Nat :=
@@ -157,7 +157,7 @@ def alignUpPage (v : Nat) : Nat :=
 def slotFileOffset (dataOff slotIdx slotBytes : Nat) : Nat :=
   dataOff + slotIdx * slotBytes
 
-/-- True-SMP M10 sub-wake helper matching `smp-worker-ring.ss`. -/
+/-- Actor-Fanout M10 sub-wake helper matching `fanout-worker-ring.ss`. -/
 def effectiveWorkers (nw aw : Nat) : Nat :=
   if aw = 0 ∨ aw ≥ nw then nw else aw
 
@@ -197,10 +197,10 @@ theorem waveNineDeletedFilesIsTwelve :
     totalDeletedFiles waveNineActual = 12 := by
   rfl
 
-theorem waveNineDylibCleanAndZeroStdSmpBloat :
+theorem waveNineDylibCleanAndZeroStdFanoutBloat :
     waveNineActual.dylibExcisedSyms = 0 ∧
     waveNineActual.dylibSslLinks = 0 ∧
-    waveNineActual.stdSmpWrappers = 0 ∧
+    waveNineActual.stdFanoutWrappers = 0 ∧
     waveNineActual.epistemicMmuFfi = 0 := by
   decide
 
@@ -338,7 +338,7 @@ theorem pageAlignedSlotsPreserveOffsetAlignment (metaBytes slotIdx nPages : Nat)
   omega
 
 -- =========================================================================
--- Section 5: True-SMP Sub-Wake & Adaptive Pressure Clamp Theorems (27..30)
+-- Section 5: Actor-Fanout Sub-Wake & Adaptive Pressure Clamp Theorems (27..30)
 -- =========================================================================
 
 theorem effectiveWorkersBounded (nw aw : Nat) (hnw : nw ≥ 1) :

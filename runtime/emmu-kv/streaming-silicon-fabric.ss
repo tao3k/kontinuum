@@ -542,7 +542,7 @@
               (lambda () (dual-silicon-bank-release! bank lease-or-err)))))))))
 
 ;; Resume a parked streaming wave by `checkpoint-id`, `tenant-domain`, and exact
-;; `resume-cursor` (`Last-Event-ID`). Thread-safe across True-SMP threads.
+;; `resume-cursor` (`Last-Event-ID`). Thread-safe across Actor-Fanout threads.
 (def (resume-streaming-silicon-wave!
        (bank : DualSiliconBank)
        (reg : StreamingSiliconFabricRegistry)

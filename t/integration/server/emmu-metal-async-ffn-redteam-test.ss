@@ -201,7 +201,7 @@
                 (await-emmu-metal-async-ffn!  1 f1-s B-mb M-ffn 42)
                 (lp (fx+ L 1))))
             ;; Overlapped CPU-EMMU || Metal-GPU UMA Ping-Pong
-            (let ((n-subs (execute-emmu-hybrid-metal-uma-pingpong-smp!
+            (let ((n-subs (execute-emmu-hybrid-metal-uma-pingpong-fanout!
                             plan pool
                             (lambda (L mb i) (gdn-fn g0-p g1-p L mb i))
                             (lambda (L mb i) (gqa-fn a0-p a1-p L mb i))

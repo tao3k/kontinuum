@@ -14,9 +14,9 @@
   (.o (feature := 'gdn-chunk)
       (library := 'tao3k/kontinuum/runtime/wave-compiler/features/gdn-chunk/interface)
       (compile-gdn-chunk-wave-plan := compile-gdn-chunk-wave-plan)
-      (execute-gdn-wy-eval-smp! := execute-gdn-wy-eval-smp!)
-      (execute-gdn-wy-commit-prefix-smp! := execute-gdn-wy-commit-prefix-smp!)
-      (execute-gdn-wy-fused-smp! := execute-gdn-wy-fused-smp!)))
+      (execute-gdn-wy-eval-fanout! := execute-gdn-wy-eval-fanout!)
+      (execute-gdn-wy-commit-prefix-fanout! := execute-gdn-wy-commit-prefix-fanout!)
+      (execute-gdn-wy-fused-fanout! := execute-gdn-wy-fused-fanout!)))
 
 (def (EnableWaveCompilerGdnChunk (inherited :~ object?))
   (.o (:: self inherited)

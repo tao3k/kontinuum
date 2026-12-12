@@ -52,11 +52,11 @@ With explicit user authorization covering =server/idwr-mesh/cluster-router-epp.s
 ** REQ-JPROTO-34: Historical Integration Test Decoupling
 - Update the 5 historical ADR integration tests (=ADR-0138=, =0140=, =0142=, =0144=, =0146=) to assert immutable base counts exactly, composed counts monotonically with arithmetic conservation (=total = post + get + delete=, =total = primary + fallback=), relative =+1= checks on dynamic =.extend=, live =/v1/serving/protos= self-consistency, and exact manifest zero-orphan counts (=length m-js == on-disk manifests=), while =ADR-0147= checks exact global =canonical_jsons = 58 = on-disk= (0 orphans).
 
-** REQ-JPROTO-35: Zero-Digit Formal Trinity & Live TCP True-SMP Verification
+** REQ-JPROTO-35: Zero-Digit Formal Trinity & Live TCP Actor-Fanout Verification
 - SysML v2: =dev/sysml/compiler/structural-context/router-security-and-federated-snapshot-overlays.sysml=
 - Quint (pure-integer, 50,000 traces x 60 steps, Rust backend): =dev/proofs/quint/router-security-and-federated-snapshot-overlays/router_security_and_federated_snapshot_overlays.qnt=
 - Lean 4 (pure core, =-DwarningAsError=true=, 30 public theorems / 0 private / 0 sorry / 0 digits in theorem names; cumulative authored total = 843): =dev/proofs/lean/RouterSecurityAndFederatedSnapshotOverlaysSafety.lean=
-- True-SMP E2E test: =t/integration/server/router-security-and-federated-snapshot-overlays-test.ss=
+- Actor-Fanout E2E test: =t/integration/server/router-security-and-federated-snapshot-overlays-test.ss=
 
 * Consequences
 

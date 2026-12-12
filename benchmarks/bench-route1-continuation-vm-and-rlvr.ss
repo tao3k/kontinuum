@@ -4,14 +4,14 @@
 ;;;
 ;;; Apple Silicon Metal Live Benchmark Proof for Priority 2 (Route 1):
 ;;;   - Bench 3: Verifier-in-the-Loop Continuation Tree Search (`K=4` COW branches
-;;;              + SMP parallel `sqlite3 :memory:` verifier + SRFI-226
+;;;              + fan-out parallel `sqlite3 :memory:` verifier + SRFI-226
 ;;;              `rewind-with-constraint` + CAS winner loser pruning)
 ;;;              vs External HTTP Resubmit Loop (separate `/v1/chat/completions`
 ;;;              calls with `disable_sharing=true`, simulating stateless client
 ;;;              tree search re-prefilling ~1,400-token context on every candidate)
 ;;;              on real `Qwen2.5-3B-Instruct` (`Q4_0`, Apple M2 Pro Metal, ABBA).
 ;;;   - Bench 4: `G=16` 0-ULP RLVR / GRPO Multi-Turn Group Rollout (`temp=0.7`,
-;;;              `base_seed=20260401`, `turns=2`, SMP parallel verifier rewards)
+;;;              `base_seed=20260401`, `turns=2`, fan-out parallel verifier rewards)
 ;;;              on real `Qwen2.5-3B-Instruct` (`Q4_0`, Apple M2 Pro Metal):
 ;;;              verifies exact `max |lp(B=1) - lp(B=16)| == 0.0` (`0 ULP`),
 ;;;              100% `token_ids` & `logits_chain_fnv64` parity vs standalone
@@ -113,7 +113,7 @@
 (def (%run-bench-3! port)
   (displayln "\n========================================================================")
   (displayln "  BENCH 3: Verifier-in-the-Loop Continuation Tree Search (ABBA)")
-  (displayln "           K=4 COW Branches + SMP Parallel SQLite Verifier vs External HTTP Loop")
+  (displayln "           K=4 COW Branches + fan-out Parallel SQLite Verifier vs External HTTP Loop")
   (displayln "========================================================================")
   (let* ((ctx (%build-sql-schema-context))
          (sql-setup "CREATE TABLE orders(id INT, region TEXT, amount INT); INSERT INTO orders VALUES (1,'apac',120),(2,'emea',80),(3,'apac',230),(4,'na',50);")

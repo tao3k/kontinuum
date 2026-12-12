@@ -100,7 +100,7 @@
   epistemic-tlb-stats
   EpistemicTlbSlab.)
 
-;; Exact empirical True-SMP Gambit 64-bit unboxed fixnum ceiling: `< 2^60`.
+;; Exact empirical Actor-Fanout Gambit 64-bit unboxed fixnum ceiling: `< 2^60`.
 (def +gambit-fixnum-limit+ (arithmetic-shift 1 60))
 (def +gambit-fixnum-mask+  (- (arithmetic-shift 1 60) 1))
 (def +fwht-tail-mask+      #xffff) ;; 16-bit 5th lane: 4*60 + 16 = 256 bits lossless

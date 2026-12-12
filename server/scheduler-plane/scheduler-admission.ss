@@ -168,7 +168,7 @@
           (lambda (st0 force?) (sweep-expired-sessions! st0 force? #f))))
       ;; Throttle online POO tuner patch derivation to 200 ms cadence during steady
       ;; `normal/soft` (`plvl < 2`) decode with unchanged active count; immediate on `hard >= 2`.
-      ;; RT-140: SRFI-230 atomic read/update eliminates True-SMP data race on globals.
+      ;; RT-140: SRFI-230 atomic read/update eliminates Actor-Fanout data race on globals.
       (let* ((plvl (memory-governor-pressure-code))
              (n-act (length active))
              (prev-n  (atomic-fxbox-ref %last-tuner-active-n-b (memory-order acquire)))
@@ -302,10 +302,10 @@
             (if contract
               ;; Transactional SSE: buffer tentative piece until commit boundary!
               (when piece (set! r.sse-buf (cons piece r.sse-buf)))
-              ;; True-SMP Zero-Bubble offload: decode & dispatch on worker core!
+              ;; Actor-Fanout Zero-Bubble offload: decode & dispatch on worker core!
               (if batch-emit?
-                (smp-post-emit-token-nosig! s r nt)
-                (smp-post-emit-token! s r nt))))
+                (fanout-post-emit-token-nosig! s r nt)
+                (fanout-post-emit-token! s r nt))))
           ;; Dynamic live fact dependency binding as quote IDs emerge mid-clause
           (when (and contract piece (plan-contract-use-live-facts? contract)
                      (or (string-contains? piece "\"")
@@ -474,6 +474,6 @@
                                               s r idx nt #f dc-ms #f eos next-act batch-emit?: #t)))
                                     (apply-lp (fx+ idx 1) (cdr xs)))))
                               (lambda ()
-                                (when streamed? (smp-post-egress-flush-signal! s))))))
+                                (when streamed? (fanout-post-egress-flush-signal! s))))))
                         (scheduler-fastpath-record-plain-fast!)
                         (values next-act dc-ms)))))))))))))

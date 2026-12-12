@@ -25,7 +25,7 @@ package ClusterRouterEppSyncLifecycle {
          * Stopping -> Stopped`) via CAS (`acquire-release`), preventing double
          * bind/listener leaks and duplicate shutdown hooks, while
          * `make-cluster-router-epp` eagerly materializes all POO slots for
-         * True-SMP `GAMBOPT=p4` safety. */
+         * Actor-Fanout `GAMBOPT=p4` safety. */
   }
 
   requirement def <'REQ-CREP-3'> TornFreeImmutablePolicySnapshot {
@@ -92,7 +92,7 @@ package ClusterRouterEppSyncLifecycle {
     doc /* Closed-loop verification combining Lean 4 proofs, Quint bounded
          * traces and simulation, SysML v2 strict validation, native `gxc -O`
          * compilation, declarative `Std.Testing` PBT/complexity/bench suite,
-         * `GAMBOPT=p4` True-SMP `:std/sync/nursery` stress, and live cluster
+         * `GAMBOPT=p4` Actor-Fanout `:std/sync/nursery` stress, and live cluster
          * router integration suites. */
     subject router : ClusterRouterEppArchitecture;
   }

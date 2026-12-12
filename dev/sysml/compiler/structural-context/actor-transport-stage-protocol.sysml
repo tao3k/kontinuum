@@ -20,14 +20,14 @@ package ActorTransportStageProtocol {
   requirement def NativeCompletionSlabRendezvousRequirement {
     doc /* REQ-NATSP-2: Blocking `pd-slab-stage-take!` coordinates with concurrent
          * slab producers via Dekker `seq_cst` inline `count-slot`/`expected-slot`
-         * ordering and Gerbil-SMP's zero-allocation 4-state `:std/sync/completion`
+         * ordering and Gerbil-Actor's zero-allocation 4-state `:std/sync/completion`
          * (`%completion-wait-deadline!`), while keeping global `live-count >= 0`
          * across every interleaving. */
   }
 
   requirement def NativeTxWriterActorWakeupRequirement {
     doc /* REQ-NATSP-3: `server/actor-protocol/ensemble-peer-tx.ss` spawns each
-         * per-peer TX coalescing writer as a native Gerbil-SMP `:std/actor`
+         * per-peer TX coalescing writer as a native Gerbil-Actor `:std/actor`
          * (`spawn/actor` with `ActorState` adaptive `inbox-seq` spin-before-park)
          * and replaces `tx-mu`/`tx-cv` with single-winner `tx-sleeping-slot`
          * (`1 -> 0` SeqCst CAS) mailbox wakeup via `thread-send-fast!` and
@@ -49,12 +49,12 @@ package ActorTransportStageProtocol {
          * eliminating condition variables across all 65 files of `server/actor-protocol/`. */
   }
 
-  requirement def DualFormalVerificationAndSmpBenchmarkRequirement {
+  requirement def DualFormalVerificationAndFanoutBenchmarkRequirement {
     doc /* REQ-NATSP-6: Unbounded slab-stage conservation, non-negative live
          * accounting, and TX pre-close inflight fence invariants are mechanized in
          * Lean 4 on `tao3k/lean-poo`; bounded fine-grained multi-Actor interleavings
          * are checked in Quint with zero duplicated proof obligations; compiled
-         * 12-core SMP stress and `Std.Testing` PBT/complexity/bench verify zero
+         * 12-core fan-out stress and `Std.Testing` PBT/complexity/bench verify zero
          * leaks, zero condition variables in `server/actor-protocol/`, and
          * `RAW_MUTEX_REPO_WIDE_19_TREES=0`. */
   }
@@ -85,7 +85,7 @@ package ActorTransportStageProtocol {
     requirement reqNatspTxActorWake    : NativeTxWriterActorWakeupRequirement;
     requirement reqNatspPeerChannel    : CacheLineIsolatedPeerChannelAndCompletionDrainRequirement;
     requirement reqNatspCompanionLanes : NativeAdaptiveSpinCompanionFastLanesRequirement;
-    requirement reqNatspDualFormal     : DualFormalVerificationAndSmpBenchmarkRequirement;
+    requirement reqNatspDualFormal     : DualFormalVerificationAndFanoutBenchmarkRequirement;
 
     satisfy reqNatspTreiberSlab    by slabStage;
     satisfy reqNatspComplRendez    by slabStage;

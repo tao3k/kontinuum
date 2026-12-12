@@ -204,7 +204,7 @@
           (check hit2? => #f)
           (check st2 => 'config-epoch-stale))))
 
-    (test-case "M29b: 8-thread True-SMP concurrent UMA mount lease preserves 0 clobbers & exact serialization"
+    (test-case "M29b: 8-thread Actor-Fanout concurrent UMA mount lease preserves 0 clobbers & exact serialization"
       (let* ((ul         (uma-lease-create))
              (mu         (make-mutex 'w15-uma-stress))
              (in-crit    (make-atomic-fxbox 0))

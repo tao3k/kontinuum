@@ -127,7 +127,7 @@
     "** Architecture & Module Budget\n\n"
     "| Module | Max Lines |\n"
     "|--------+-----------|\n"
-    "| server/compute-plane/worker-pool.ss | 450L |\n\n"
+    "| runtime/concurrency/features/actor-worker-pool/pool.ss | 450L |\n\n"
     "** Requirements & Scenarios\n\n"
     "*** Requirement: Wait-Free 16 KiB SPSC Ring\n"
     ":PROPERTIES:\n"
@@ -265,7 +265,7 @@
 
 ;; Atomic shard entrypoint invoked in parallel by FunFlow (`dev/verify-docs-funflow.ss`).
 ;; Splits the 2 positive synthetic specs + 13 adversarial mutants into 5 independent shards
-;; so True-SMP FunFlow executes all 5 simultaneously and caches each in PureCAS.
+;; so Actor-Fanout FunFlow executes all 5 simultaneously and caches each in PureCAS.
 (def (run-org-adversarial-shard! shard)
   (def (must-true! label ok?)
     (unless ok? (error "Org adversarial shard failed" shard label)))

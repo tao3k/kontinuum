@@ -143,7 +143,7 @@
 ;;
 ;; Expands hygienically to `(.defmethod (gf-name arg-spec ...) body ...)`
 ;; followed immediately by `(clos-bump-epoch! 'gf-name)` so every
-;; `clos-gen-cache-call-fast!` observer across all True-SMP cores sees an
+;; `clos-gen-cache-call-fast!` observer across all Actor-Fanout cores sees an
 ;; instant, lock-free cache invalidation on the very next acquire load.
 (defsyntax (defmethod/tracked stx)
   (syntax-case stx ()

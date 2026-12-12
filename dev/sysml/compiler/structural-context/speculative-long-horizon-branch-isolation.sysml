@@ -10,7 +10,7 @@ package SpeculativeLongHorizonBranchIsolation {
   }
 
   requirement <'REQ-SLBI-1'> BoundedParallelBranchFanOut {
-    doc /* Speculative SMP parallel branching MUST enforce activeBranches <= 8
+    doc /* Speculative fan-out parallel branching MUST enforce activeBranches <= 8
            so scheduler and slab footprints remain strictly bounded. */
     attribute maxBranchesAllowed : Integer = 8;
     attribute unboundedFanOutAllowed : Integer = 0;

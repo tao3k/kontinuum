@@ -145,13 +145,13 @@
       (check (slice-residency-worker-fanout 4 #t 1 #t) => 2)
       (check (slice-residency-worker-fanout 4 #t 2 #t) => 1)
       (check (slice-residency-worker-fanout 4 #f 3 #f) => 1)
-      ;; Real live call to `smp-exec-spec-wave-core!` with breaker OPEN fails closed (-1)
+      ;; Real live call to `actor-exec-spec-wave-core!` with breaker OPEN fails closed (-1)
       ;; BEFORE touching model/bctx/tok FFI handles!
       (%with-horizon-probe
         (lambda () (values #f 3 #f))
         (lambda ()
-          (let* ((d0 (smp-spec-verify-pressure-denials-count))
-                 (rc (smp-exec-spec-wave-core!
+          (let* ((d0 (fanout-spec-verify-pressure-denials-count))
+                 (rc (actor-exec-spec-wave-core!
                        #f #f #f #f 8 128 #f (vector (vector #f 0 0 (make-s32vector 1 0) 0))
                        0 1 #f 4
                        (make-s32vector 4 0) (make-u32vector 1 0) (make-u32vector 1 0)
@@ -159,7 +159,7 @@
                        (make-s32vector 4 0) (make-s32vector 4 0) (make-f64vector 4 0.0)
                        4)))
             (check rc => -1)
-            (check (fx> (smp-spec-verify-pressure-denials-count) d0) => #t)))))
+            (check (fx> (fanout-spec-verify-pressure-denials-count) d0) => #t)))))
 
     (test-case "RT-163: pareto-kdt-governor pressure-gated sweeps & adaptive SRAM ceiling"
       (let* ((segs (vector (create-kdt-segment 143 12288 #t 1570)

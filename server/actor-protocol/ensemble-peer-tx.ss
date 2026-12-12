@@ -12,7 +12,7 @@
 ;;; heap indirections on `peer-channel`:
 ;;;   - 128-byte cache-line-isolated inline MOP atomic slots (`struct-atomic-*`).
 ;;;   - Native `actor-thread` (`spawn-actor` + `actor-local-state`) TX coalescing writer
-;;;     using Gerbil-SMP's adaptive 96-iteration `ActorState.inbox-seq` spin-before-park
+;;;     using Gerbil-Actor's adaptive 96-iteration `ActorState.inbox-seq` spin-before-park
 ;;;     via `mailbox-take-deadline!` / `mailbox-take-nonblocking!`.
 ;;;   - Single-winner Dekker `tx-sleeping-slot` (`1 -> 0` SeqCst CAS) wakeup via
 ;;;     `thread-send-fast!` (zero `tx-mu`, zero `tx-cv`, zero wake storms).
@@ -220,7 +220,7 @@
           (spawn-actor
             (lambda ()
               ;; Eagerly initialize `ActorState` so `thread-send-fast!` bumps `inbox-seq`
-              ;; and `mailbox-take-deadline!` runs Gerbil-SMP's 96-iter adaptive spin!
+              ;; and `mailbox-take-deadline!` runs Gerbil-Actor's 96-iter adaptive spin!
               (actor-local-state)
               (struct-atomic-set! peer-channel c tx-actor-slot (current-thread) release)
               (let ((tx-scratch (make-u8vector +tx-scratch-cap-bytes+)))

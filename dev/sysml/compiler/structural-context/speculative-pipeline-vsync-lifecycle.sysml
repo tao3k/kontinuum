@@ -11,7 +11,7 @@ package KontinuumSpeculativePipelineVsyncLifecycle {
 
   requirement def SpecEgressDrainAndSingleWorkerReq {
     doc /* REQ-SPVL-1: Post-egress worker converges directly onto Gerbil native :std/sync/channel
-         * and :std/sync/completion (eliminating custom SMP broker locks and Dekker sleep flags);
+         * and :std/sync/completion (eliminating custom fan-out broker locks and Dekker sleep flags);
          * restart drains and terminates any prior worker; concurrent emit vs shutdown fails
          * closed to inline emission with zero dropped events. */
     attribute singleWorkerEnforced : Boolean = true;

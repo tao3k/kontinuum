@@ -29,7 +29,7 @@
         init-emmu-metal-async-ffn-pool!
         submit-emmu-metal-async-ffn!
         await-emmu-metal-async-ffn!
-        execute-emmu-hybrid-metal-uma-pingpong-smp!)
+        execute-emmu-hybrid-metal-uma-pingpong-fanout!)
 
 (def +emmu-mtl-act-silu+  0)
 (def +emmu-mtl-act-geglu+ 1)
@@ -78,7 +78,7 @@
 ;;   concurrently while Apple Silicon's 19-core Metal GPU executes Fused GLU/FFN on
 ;;   the opposite micro-batch (`slot 0` for MB0, `slot 1` for MB1)!
 ;;   Guarantees `2*N` balanced submits == `2*N` awaits and `2*N - 1` zero-bubble overlap stages.
-(def (execute-emmu-hybrid-metal-uma-pingpong-smp! (plan : emmu-hybrid-graph-plan)
+(def (execute-emmu-hybrid-metal-uma-pingpong-fanout! (plan : emmu-hybrid-graph-plan)
                                                   (slab-pool : worker-slab-pool)
                                                   (gdn-slice-fn! : :procedure)
                                                   (gqa-slice-fn! : :procedure)
@@ -98,7 +98,7 @@
            (run-emmu-mb!
              (lambda (L mb)
                (let ((is-gdn (fx= (u8vector-ref kinds L) +emmu-layer-kind-gdn-5tier+)))
-                 (dynamic-wave-execute-smp!
+                 (dynamic-wave-execute-fanout!
                    emmu-slices slab-pool
                    (lambda (_wid _slab sidx)
                      (if is-gdn

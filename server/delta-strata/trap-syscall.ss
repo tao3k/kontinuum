@@ -463,7 +463,7 @@
                     (hash-put! e "trap_id" trap-id)
                     (hash-put! e "resumed" #f)
                     (values #f pcode e)))
-                ;; Step 4: Atomically claim `'suspended -> 'resuming` under mutex (True-SMP race gate!).
+                ;; Step 4: Atomically claim `'suspended -> 'resuming` under mutex (Actor-Fanout race gate!).
                 (let ((claim
                         (%with-trap-lock tbl
                           (lambda ()
@@ -532,13 +532,13 @@
                                       ("reprefill_tokens"   0)))))))))))))))))
 
 ;; Closed-loop `ADR-0094` GDN execution around a zero-stoppage trap & latent graft:
-;;   1. Read-only NEON `execute-gdn-wy-eval-smp!` against immutable `S_0` (`0` COW bytes).
+;;   1. Read-only NEON `execute-gdn-wy-eval-fanout!` against immutable `S_0` (`0` COW bytes).
 ;;   2. Run `model-a-thunk` -> traps in-place via `'emmu/trap-syscall-suspend`.
 ;;   3. Run `coprocessor-fn` (tool or co-resident Model B) returning a `KLTC` v1 capsule `u8vector`.
 ;;      On exception -> abort `ek` (`leaked_k=0`) and commit `0` (`0-ULP` untouched `S_0`!).
 ;;   4. Resume Model A in-place via `trap-resume-with-capsule!` (`abort-on-error?: #t`).
 ;;      On any `400`/`403`/`409`/`422`/`500` -> commit `0` (`0-ULP` untouched `S_0`!).
-;;   5. On verified resumption + `commit?: #t` -> single-sweep `execute-gdn-wy-commit-prefix-smp!`.
+;;   5. On verified resumption + `commit?: #t` -> single-sweep `execute-gdn-wy-commit-prefix-fanout!`.
 (def (execute-trapped-latent-handoff-gdn!
        (tbl : trap-syscall-table)
        (gdn-plan : gdn-chunk-wave-plan)
@@ -564,7 +564,7 @@
                            ("committed_len" 0) ("gdn_mutated" #f) ("cow_copy_bytes" 0)))
       (begin
         ;; Step 1: Read-only NEON GDN evaluation against immutable S_0
-        (execute-gdn-wy-eval-smp!
+        (execute-gdn-wy-eval-fanout!
           gdn-plan gdn-s gdn-q gdn-k gdn-v gdn-alpha gdn-beta gdn-delta gdn-out slab-pool)
         ;; Step 2: Run Model A until it yields a live SRFI-226 trap
         (let ((trap-rec
@@ -610,7 +610,7 @@
                       (values #f rcode err))
                     (let ((eff (if commit? proposed-commit 0)))
                       (when (fx> eff 0)
-                        (execute-gdn-wy-commit-prefix-smp!
+                        (execute-gdn-wy-commit-prefix-fanout!
                           gdn-plan gdn-s gdn-k gdn-delta gdn-alpha eff slab-pool))
                       (values #t 200
                               (hash ("status"             (if commit? 'committed 'readonly-aborted))

@@ -14,7 +14,7 @@
 ;;;   - Zero token burn on HTTP 503 priority load-shedding.
 ;;;   - Atomic immutable canary snapshots with monotonic epochs and epoch-fenced
 ;;;     Bresenham accumulator transitions.
-;;; Pure-Scheme, ZERO raw `mutex-lock!`, ZERO custom SMP wrappers, ZERO C/FFI, strictly typed.
+;;; Pure-Scheme, ZERO raw `mutex-lock!`, ZERO custom fan-out wrappers, ZERO C/FFI, strictly typed.
 
 (export
   make-cluster-traffic-governance-state
@@ -205,7 +205,7 @@
                         critical-admitted-box:(box 0)
                         gov-ctrl:             ctrl)))
     (set! (traffic-governance-ctrl-legacy-st ctrl) st)
-    ;; Eagerly materialize POO slots on the returned state object for lock-free SMP reads.
+    ;; Eagerly materialize POO slots on the returned state object for lock-free fan-out reads.
     (for-each (lambda (s) (.ref st s))
               '(proto-box canary-target-box canary-weight-box canary-acc-box
                 tenant-buckets inflight-box canary-routes-box stable-routes-box

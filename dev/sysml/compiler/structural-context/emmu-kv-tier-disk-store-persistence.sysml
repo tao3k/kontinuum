@@ -16,7 +16,7 @@ package KontinuumRuntime {
         doc /* Tier-3 persistent NVMe/Disk KV prefix slab store architecture:
              * 2-hex-char sharded content-addressed storage, fail-closed lstat
              * symlink defense, strict 64-byte KONTSLB1 header and SHA-256
-             * verification, lock-free SMP I/O staging, exact byte-budget
+             * verification, lock-free fan-out I/O staging, exact byte-budget
              * conservation, and zero-leak HBM slab custody. */
 
         part def TierDiskStoreEngine {
@@ -80,7 +80,7 @@ package KontinuumRuntime {
                  * files on write, rename, dedup, or concurrent-close aborts. */
         }
 
-        requirement def LockFreeSmpIoAndZeroHbmLeak {
+        requirement def LockFreeFanoutIoAndZeroHbmLeak {
             doc /* SHA-256 hashing, file I/O, and HBM slab reads/writes run outside
                  * the disk store mutex (zero st.mu -> arena.mu lock nesting), and
                  * every HBM failure or failed prefix assembly releases all slabs. */
@@ -89,7 +89,7 @@ package KontinuumRuntime {
         requirement exactOnceCloseReq : ExactOnceCloseAndPostDestroyGuard;
         requirement symlinkAndHeaderReq : SymlinkAndHeaderTamperFailClosed;
         requirement diskBudgetReq : DiskByteBudgetAndTempHygiene;
-        requirement lockFreeIoReq : LockFreeSmpIoAndZeroHbmLeak;
+        requirement lockFreeIoReq : LockFreeFanoutIoAndZeroHbmLeak;
 
         satisfy exactOnceCloseReq by tierDiskStoreSystem.engine;
         satisfy symlinkAndHeaderReq by tierDiskStoreSystem.integrityGate;

@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Integration & True-SMP Parity Tests for ADR-0091:
+;;; Integration & Actor-Fanout Parity Tests for ADR-0091:
 ;;;   ARM64 I8MM (`SMMLA`) / `SDOT` `Q4_K_M` Super-Block GEMM,
 ;;;   Zero-Intermediate Fused `Gate + Up + SwiGLU / GeGLU`, and
 ;;;   Gerbil-Scheme Heterogeneous CPU-GPU Wave-Graph Compiler.
@@ -84,13 +84,13 @@
              (o-sd (make-f32vector (fx* B M) 0.0))
              (o-m1 (make-f32vector (fx* B M) 0.0))
              (o-m8 (make-f32vector (fx* B M) 0.0)))
-        (execute-q4k-gemm-plan-smp! p1 x w o-sc sp +i8mm-mode-scalar+)
+        (execute-q4k-gemm-plan-fanout! p1 x w o-sc sp +i8mm-mode-scalar+)
         (when (substrate-has-sdot?)
-          (execute-q4k-gemm-plan-smp! p1 x w o-sd sp +i8mm-mode-sdot+)
+          (execute-q4k-gemm-plan-fanout! p1 x w o-sd sp +i8mm-mode-sdot+)
           (check (%f32-bit-equal? o-sc o-sd) => #t))
         (when (substrate-has-i8mm?)
-          (execute-q4k-gemm-plan-smp! p1 x w o-m1 sp +i8mm-mode-smmla+)
-          (execute-q4k-gemm-plan-smp! p8 x w o-m8 sp +i8mm-mode-smmla+)
+          (execute-q4k-gemm-plan-fanout! p1 x w o-m1 sp +i8mm-mode-smmla+)
+          (execute-q4k-gemm-plan-fanout! p8 x w o-m8 sp +i8mm-mode-smmla+)
           (check (%f32-bit-equal? o-sc o-m1) => #t)
           (check (%f32-bit-equal? o-m1 o-m8) => #t))))
 
@@ -108,13 +108,13 @@
                    (y-sd (make-f32vector (fx* B M) 0.0))
                    (y-m1 (make-f32vector (fx* B M) 0.0))
                    (y-m8 (make-f32vector (fx* B M) 0.0)))
-              (execute-fused-ffn-wave-plan-smp! p1 x wg wu y-sc sp +i8mm-mode-scalar+)
+              (execute-fused-ffn-wave-plan-fanout! p1 x wg wu y-sc sp +i8mm-mode-scalar+)
               (when (substrate-has-sdot?)
-                (execute-fused-ffn-wave-plan-smp! p1 x wg wu y-sd sp +i8mm-mode-sdot+)
+                (execute-fused-ffn-wave-plan-fanout! p1 x wg wu y-sd sp +i8mm-mode-sdot+)
                 (check (%f32-bit-equal? y-sc y-sd) => #t))
               (when (substrate-has-i8mm?)
-                (execute-fused-ffn-wave-plan-smp! p1 x wg wu y-m1 sp +i8mm-mode-smmla+)
-                (execute-fused-ffn-wave-plan-smp! p8 x wg wu y-m8 sp +i8mm-mode-smmla+)
+                (execute-fused-ffn-wave-plan-fanout! p1 x wg wu y-m1 sp +i8mm-mode-smmla+)
+                (execute-fused-ffn-wave-plan-fanout! p8 x wg wu y-m8 sp +i8mm-mode-smmla+)
                 (check (%f32-bit-equal? y-sc y-m1) => #t)
                 (check (%f32-bit-equal? y-m1 y-m8) => #t))))
           '(swiglu geglu))))

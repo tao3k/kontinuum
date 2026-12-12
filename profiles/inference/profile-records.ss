@@ -84,7 +84,7 @@
    (ssm-pool-mib     : :fixnum)
    (ssm-ring-max-mib : :fixnum)
    (tier3-disk-mib   : :fixnum)
-   (smp-workers      : :fixnum))
+   (host-workers      : :fixnum))
   transparent: #t
   final: #t
   id: tao3k/kontinuum#hardware-profile-desc)
@@ -144,7 +144,7 @@
    (tier3-disk-mib            : :fixnum)
    (spec-window               : :fixnum)
    (prefill-chunk-tokens      : :fixnum)
-   (smp-workers               : :fixnum)
+   (host-workers               : :fixnum)
    (ssm-pool-slots            : :fixnum)
    (ssm-ring-max-mib          : :fixnum)
    (ssm-ring-max-rows         : :fixnum)

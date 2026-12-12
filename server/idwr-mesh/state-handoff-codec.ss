@@ -123,7 +123,7 @@
   id-slot:       'handoff-id
   validate!:     %validate-handoff-invariants)
 
-;; Eagerly materialize POO protocol slots for True-SMP read safety.
+;; Eagerly materialize POO protocol slots for Actor-Fanout read safety.
 (def (%materialize-handoff-protocol-slots!)
   (.ref MeshStateHandoffProtocol. 'role)
   (.ref MeshStateHandoffProtocol. 'contract)

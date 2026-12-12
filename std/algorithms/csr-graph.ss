@@ -8,7 +8,7 @@
 ;;; Formal Feature Name:        'csr-graph-analyzer
 ;;; Formal Implementation Name: 'csr-tarjan-scc-critical-path-and-dirty-cone
 ;;;
-;;; Built directly on Gerbil True-SMP stdlib `:std/algorithm/graph` and
+;;; Built directly on Gerbil Actor-Fanout stdlib `:std/algorithm/graph` and
 ;;; `:std/algorithm/scc` and inherited via POO by `kernel/tile-schedule/`.
 
 (import :std/algorithm/graph

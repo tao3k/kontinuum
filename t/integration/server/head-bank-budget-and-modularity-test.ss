@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Live Hardware E2E, Red-Team, 8-Thread True-SMP Byte-Budget Stress &
+;;; Live Hardware E2E, Red-Team, 8-Thread Actor-Fanout Byte-Budget Stress &
 ;;; Permanent Zero-Digit Yuanxu Modularity Contract Test (`ADR-0128`, `REQ-GOV-1..5`).
 
 (import :std/test
@@ -256,7 +256,7 @@
           (check (hash-get st "leaked_handles") => 0)
           (check (hash-get st "conservation_ok") => #t))))
 
-    (test-case "REQ-GOV-1: 8-thread True-SMP byte-budget contention (zero overshoot, zero leaks)"
+    (test-case "REQ-GOV-1: 8-thread Actor-Fanout byte-budget contention (zero overshoot, zero leaks)"
       (let* ((b2k (estimate-head-handle-total-bytes 2048 256 2 16))
              (cap (* 2 b2k)) ;; strictly at most 2 handles committed (active+opening+idle)
              (next-h (make-atomic-fxbox 1))

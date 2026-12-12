@@ -2,14 +2,14 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; True-SMP Server Unit Suite: ADR-0052 Stage I-A — Wedge A Foundation
+;;; Actor-Fanout Server Unit Suite: ADR-0052 Stage I-A — Wedge A Foundation
 ;;;   1. Live `server/emmu-kv-tiering-plane/graph-kv-serve.ss` C4 Stratified Tail Compaction GC,
 ;;;      fail-closed Spine-drop rejection (mutex-deadlock-free), exact
 ;;;      `prefix_char_reuse_pct` & `tail_compactions` telemetry.
 ;;;   2. Live `server/http-plane/route-contract.ss` ingress validation of `compact_tail` /
 ;;;      `compact_drop_ids`.
 ;;;   3. Live Tier-3 SHA-256 KV-Cartridge Spine Pin & Cold-Restart Hydration
-;;;      (`smp-parallel-disk-persist-prefix!` / `smp-parallel-disk-hydrate-prefix!`)
+;;;      (`fanout-disk-persist-prefix!` / `fanout-disk-hydrate-prefix!`)
 ;;;      with 0-ULP bit-exact logits & 0 slab leaks.
 ;;;   4. Live 16-Way Hybrid-SSM 4-in-1 (`KONT_STATE_SSM_SNAPSHOT` + COW Prefix +
 ;;;      Speculative `W=3` + Lock-Free CAS Byte-DFA) 0-ULP parity vs `R=1`.
@@ -23,7 +23,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-disk-store
         :tao3k/kontinuum/server/epistemic-plane/dfa-tools
-        :tao3k/kontinuum/server/compute-plane/worker-pool
+        :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
+        :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/draft-staging
         :tao3k/kontinuum/server/compute-plane/spec-verify)
 
 (export stage1a-wedge-a-compaction-and-hybrid-4in1-test)
@@ -122,7 +123,7 @@
         (byte-dfa-set-trans-range! dfa 1 (char->integer #\a) (char->integer #\z) 0)
         (byte-dfa-set-trans! dfa 1 (char->integer #\}) 0)
         (byte-dfa-set-accept! dfa 1 1)
-        (check (s32vector-length (smp-parallel-precompile-dfa-all-states! dfa tok V 4)) => 2)
+        (check (s32vector-length (fanout-precompile-dfa-all-states! dfa tok V 4)) => 2)
         ;; Build 1 shared 8-token prefix block
         (let ((root (emmu-seq-create a 16)))
           (let pf ((p 0))
@@ -148,7 +149,7 @@
                                              drafts (* r W) W #f dfa (modulo r 2) '() #f #f 0))
                 (ilp (+ r 1))))
             (emmu-seq-release-all! root)
-            (check (smp-exec-spec-wave-core! eng m bctx tok 128 64
+            (check (actor-exec-spec-wave-core! eng m bctx tok 128 64
                      (lambda (tkt bc) (c-kont-engine-batch-await eng tkt bc))
                      descs 0 1 #t stride ot oc ow oh ol tc ti tl 4) => R)
             ;; Compare every single one of R=16 lanes against R=1 isolated execution!
@@ -162,7 +163,7 @@
                   (s32vector-set! d1 0 (+ 3 (modulo r 20)))
                   (let ((desc1 (vector (vector (vector-ref rseqs r) 8 (+ 3 (modulo r 20))
                                                d1 0 W #f dfa (modulo r 2) '() #f #f 0))))
-                    (check (smp-exec-spec-wave-core! eng m bctx tok 128 64 #f desc1 0 1 #t stride ot1 oc1 ow1 oh1 ol1 tc1 ti1 tl1 1) => 1)
+                    (check (actor-exec-spec-wave-core! eng m bctx tok 128 64 #f desc1 0 1 #t stride ot1 oc1 ow1 oh1 ol1 tc1 ti1 tl1 1) => 1)
                     (check (u32vector-ref oc r) => (u32vector-ref oc1 0))
                     (let tlp ((i 0))
                       (when (< i (u32vector-ref oc r))
@@ -182,4 +183,4 @@
         (c-kont-model-destroy m)
         (emmu-dfa-destroy! dfa)
         (c-kont-tok-destroy tok)
-        (shutdown-default-smp-pool!)))))
+        (shutdown-default-actor-pool!)))))

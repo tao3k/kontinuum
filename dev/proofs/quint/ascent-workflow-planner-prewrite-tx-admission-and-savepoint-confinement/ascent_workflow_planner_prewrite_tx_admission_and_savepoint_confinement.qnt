@@ -3,7 +3,7 @@
 //
 // Quint state-machine specification for ADR-0176 (REQ-JPROTO-86..90):
 // Ascent Stratified Workflow-DAG Planner, Pre-Write Tx Patch-DAG Admission,
-// Savepoint Workspace Confinement & Bounded TCP Frame/SMP Oracle Hardening.
+// Savepoint Workspace Confinement & Bounded TCP Frame/fan-out Oracle Hardening.
 
 module ascent_workflow_planner_prewrite_tx_admission_and_savepoint_confinement {
 
@@ -28,11 +28,11 @@ module ascent_workflow_planner_prewrite_tx_admission_and_savepoint_confinement {
   var savepointDepth: int
   var savepointEscapes: int
 
-  // Bounded TCP fast-rpc frame & SMP tmp-path isolation state
+  // Bounded TCP fast-rpc frame & fan-out tmp-path isolation state
   var tcpRejectedFrames: int
   var tcpOversizedAllocs: int
-  var smpTmpSeq: int
-  var smpTmpCollisions: int
+  var fanoutTmpSeq: int
+  var fanoutTmpCollisions: int
 
   pure val ALL_TASKS: Set[int] = Set(0, 1, 2, 3)
 
@@ -79,8 +79,8 @@ module ascent_workflow_planner_prewrite_tx_admission_and_savepoint_confinement {
     savepointEscapes' = 0,
     tcpRejectedFrames' = 0,
     tcpOversizedAllocs' = 0,
-    smpTmpSeq' = 0,
-    smpTmpCollisions' = 0,
+    fanoutTmpSeq' = 0,
+    fanoutTmpCollisions' = 0,
   }
 
   // Action 1: Ascent workflow schedule verification gate
@@ -105,8 +105,8 @@ module ascent_workflow_planner_prewrite_tx_admission_and_savepoint_confinement {
       savepointEscapes' = savepointEscapes,
       tcpRejectedFrames' = tcpRejectedFrames,
       tcpOversizedAllocs' = tcpOversizedAllocs,
-      smpTmpSeq' = smpTmpSeq,
-      smpTmpCollisions' = smpTmpCollisions,
+      fanoutTmpSeq' = fanoutTmpSeq,
+      fanoutTmpCollisions' = fanoutTmpCollisions,
     }
   }
 
@@ -132,8 +132,8 @@ module ascent_workflow_planner_prewrite_tx_admission_and_savepoint_confinement {
       savepointEscapes' = savepointEscapes,
       tcpRejectedFrames' = tcpRejectedFrames,
       tcpOversizedAllocs' = tcpOversizedAllocs,
-      smpTmpSeq' = smpTmpSeq,
-      smpTmpCollisions' = smpTmpCollisions,
+      fanoutTmpSeq' = fanoutTmpSeq,
+      fanoutTmpCollisions' = fanoutTmpCollisions,
     }
   }
 
@@ -159,8 +159,8 @@ module ascent_workflow_planner_prewrite_tx_admission_and_savepoint_confinement {
       savepointEscapes' = savepointEscapes,
       tcpRejectedFrames' = tcpRejectedFrames,
       tcpOversizedAllocs' = tcpOversizedAllocs,
-      smpTmpSeq' = smpTmpSeq,
-      smpTmpCollisions' = smpTmpCollisions,
+      fanoutTmpSeq' = fanoutTmpSeq,
+      fanoutTmpCollisions' = fanoutTmpCollisions,
     }
   }
 
@@ -185,8 +185,8 @@ module ascent_workflow_planner_prewrite_tx_admission_and_savepoint_confinement {
       savepointEscapes' = savepointEscapes,
       tcpRejectedFrames' = tcpRejectedFrames,
       tcpOversizedAllocs' = tcpOversizedAllocs,
-      smpTmpSeq' = smpTmpSeq,
-      smpTmpCollisions' = smpTmpCollisions,
+      fanoutTmpSeq' = fanoutTmpSeq,
+      fanoutTmpCollisions' = fanoutTmpCollisions,
     }
   }
 
@@ -213,21 +213,21 @@ module ascent_workflow_planner_prewrite_tx_admission_and_savepoint_confinement {
       txViolations' = txViolations,
       tcpRejectedFrames' = tcpRejectedFrames,
       tcpOversizedAllocs' = tcpOversizedAllocs,
-      smpTmpSeq' = smpTmpSeq,
-      smpTmpCollisions' = smpTmpCollisions,
+      fanoutTmpSeq' = fanoutTmpSeq,
+      fanoutTmpCollisions' = fanoutTmpCollisions,
     }
   }
 
-  // Action 6: Bounded TCP fast-rpc frame header admission & SMP tmp sequence allocation
-  action stepTcpAndSmpOracle = {
+  // Action 6: Bounded TCP fast-rpc frame header admission & fan-out tmp sequence allocation
+  action stepTcpAndFanoutOracle = {
     nondet blen = oneOf(Set(0, 1, 64, 1048576, 1048577, 1073741823))
     val ok = frameLenValid(blen, MAX_TCP_FRAME_BYTES)
-    val nextSeq = smpTmpSeq + 1
+    val nextSeq = fanoutTmpSeq + 1
     all {
       tcpRejectedFrames' = if (ok) tcpRejectedFrames else tcpRejectedFrames + 1,
       tcpOversizedAllocs' = tcpOversizedAllocs + (if (ok and (blen <= 0 or blen > MAX_TCP_FRAME_BYTES)) 1 else 0),
-      smpTmpSeq' = nextSeq,
-      smpTmpCollisions' = smpTmpCollisions + (if (nextSeq <= smpTmpSeq) 1 else 0),
+      fanoutTmpSeq' = nextSeq,
+      fanoutTmpCollisions' = fanoutTmpCollisions + (if (nextSeq <= fanoutTmpSeq) 1 else 0),
       completedTasks' = completedTasks,
       failedTasks' = failedTasks,
       blockedTasks' = blockedTasks,
@@ -249,7 +249,7 @@ module ascent_workflow_planner_prewrite_tx_admission_and_savepoint_confinement {
     stepFailReadyTask,
     stepPrewriteTxAdmit,
     stepSavepointOp,
-    stepTcpAndSmpOracle,
+    stepTcpAndFanoutOracle,
   }
 
   // Invariants
@@ -277,10 +277,10 @@ module ascent_workflow_planner_prewrite_tx_admission_and_savepoint_confinement {
     savepointDepth <= MAX_SAVEPOINT_DEPTH and
     savepointEscapes == 0
 
-  val invTcpAndSmpSafe: bool =
+  val invTcpAndFanoutSafe: bool =
     tcpOversizedAllocs == 0 and
-    smpTmpCollisions == 0 and
-    smpTmpSeq >= 0
+    fanoutTmpCollisions == 0 and
+    fanoutTmpSeq >= 0
 
   val invAll: bool =
     invFrontierSound and
@@ -289,5 +289,5 @@ module ascent_workflow_planner_prewrite_tx_admission_and_savepoint_confinement {
     invNoScheduleViolations and
     invTxConfinement and
     invSavepointBounds and
-    invTcpAndSmpSafe
+    invTcpAndFanoutSafe
 }

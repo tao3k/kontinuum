@@ -59,7 +59,7 @@
   zero-ulp-exact?: #t
   engine-tag: 'kont-engine
   backend-name: "cpu"
-  device-name: "Scheme-SMP-CPU"
+  device-name: "Scheme-Fanout-CPU"
   profile-name: "cpu-simd"
   actuator-dir: #f
   dispatch-tape-bytes: 256
@@ -70,9 +70,9 @@
   .actuator-dir: (.@ self actuator-dir))
 
 (.def (CpuExecutionEngineProto. self [ExecutionEngineProto.])
-  implementation-name: 'scheme-smp-cpu-engine
+  implementation-name: 'scheme-fanout-cpu-engine
   backend-name: "cpu"
-  device-name: "Scheme-SMP-CPU"
+  device-name: "Scheme-Fanout-CPU"
   profile-name: "cpu-simd"
   supports-async-pipeline: 0
   zero-copy-arena: 1
@@ -159,7 +159,7 @@
 
 (defmethod/tracked (engine-capabilities (eng (prototype CpuExecutionEngineProto.)))
   (qualifier policy-append)
-  '(smp-cpu-evaluator))
+  '(fanout-cpu-evaluator))
 
 (defmethod/tracked (engine-capabilities (eng (prototype MetalExecutionEngineProto.)))
   (qualifier policy-append)

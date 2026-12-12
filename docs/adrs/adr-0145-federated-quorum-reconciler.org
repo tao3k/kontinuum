@@ -44,7 +44,7 @@ Extend the three-plane architecture with a dedicated ~Runtime.emmu +federated-qu
 - *SysML v2 Strict*: [[file:../../dev/sysml/compiler/structural-context/emmu-federated-quorum-reconciler-protocols.sysml][emmu-federated-quorum-reconciler-protocols.sysml]] — ~KontinuumEmmuFederatedQuorumReconcilerProtocols::Audit() = true~ (~REQ-FQR-01..06~, 12 witnesses).
 
 ** Real Apple M2 Pro Silicon Proof (Gate 2)
-- Build: [[file:../../dev/build-smp-serve.ss][dev/build-smp-serve.ss]] via ~just build-serve~ (~rc=0~, zero OpenSSL/libcrypto linkage).
+- Build: [[file:../../dev/build-fanout-serve.ss][dev/build-fanout-serve.ss]] via ~just build-serve~ (~rc=0~, zero OpenSSL/libcrypto linkage).
 - Live 3-Node Loopback TCP & SSE Re-Attach Test Suite: [[file:../../t/integration/server/emmu-federated-quorum-reconciler-test.ss][emmu-federated-quorum-reconciler-test.ss]].
 - Live M2 Pro Benchmark: [[file:../../benchmarks/emmu-federated-quorum-reconciler-bench.ss][emmu-federated-quorum-reconciler-bench.ss]].
 

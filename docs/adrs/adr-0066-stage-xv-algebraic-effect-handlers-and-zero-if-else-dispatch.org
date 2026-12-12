@@ -17,7 +17,7 @@
 ** 1. Context
 
 Although Stages X--XIV introduced SRFI-226 Delimited Continuations in Lane C
-(=server/smp-executor.ss=) and declarative layer-slice continuations
+(=server/actor-executor.ss=) and declarative layer-slice continuations
 (=server/layer-slice-continuation.ss=), six imperative hardcoded =if/else= and
 =cond= dispatch anti-patterns still persisted across the server control plane:
 
@@ -25,10 +25,10 @@ Although Stages X--XIV introduced SRFI-226 Delimited Continuations in Lane C
    =run-cooperative-hot-cold-wave!= in =server/layer-slice-continuation.ss=
    duplicated imperative =let lp ((st st0) (val val0)) (cond ((eq? st 'done) ...)
    ((eq? st 'suspended) (cond ((eq? fb.reason 'layer-slice) ...) ((eq? fb.reason
-   'mem-pressure) ...) ...)))= loops around =smp-exec-run-fiber!=.
-2. *Hardcoded 2-branch fiber queue split*: =server/smp-executor.ss= branched
+   'mem-pressure) ...) ...)))= loops around =actor-exec-run-fiber!=.
+2. *Hardcoded 2-branch fiber queue split*: =server/actor-executor.ss= branched
    =(if (eq? fb.reason 'mem-pressure) sc.mem-queue sc.io-queue)=.
-3. *Hardcoded 3-way execution-mode branching*: =server/smp-spec-verify.ss=
+3. *Hardcoded 3-way execution-mode branching*: =server/fanout-spec-verify.ss=
    embedded =(cond ((pair? slice-cuts) ...) ((and await-fn ...) ...) (else ...))=,
    while =server/layer-slice-continuation.ss= branched on =(cond ((eq? wave-kind ...) ...))=
    and =(or (string=? bn "metal") (string=? bn "cpu") (string=? bn "cuda"))=.
@@ -60,14 +60,14 @@ effect handler runtime built directly on =call-with-control-prompt= and
 - =resume-effect-k!= / =abort-effect-k!=: enforces atomic 3-state one-shot CAS
   (=0=pending -> 1=resumed | 2=aborted=), failing closed with ='already-settled=
   on duplicate resume or post-abort resurrection, with live telemetry exported
-  under =smp_executor.effect_handlers= in =/metrics=.
+  under =actor_executor.effect_handlers= in =/metrics=.
 
 *** 2.2 Six-Module Zero-If-Else Control-Flow Convergence
 
-1. =server/smp-executor.ss= (=555L=): Replaced hardcoded =mem-queue=/=io-queue=
+1. =server/actor-executor.ss= (=555L=): Replaced hardcoded =mem-queue=/=io-queue=
    =if/else= with an extensible O(1) reason->queue table (=queues=); exported
-   =smp-exec-with-effect-handlers=, =smp-exec-perform-effect!=, and
-   =smp-exec-resume-effect!=; routed =smp-exec-maybe-preempt-on-pressure!=
+   =actor-exec-with-effect-handlers=, =actor-exec-perform-effect!=, and
+   =actor-exec-resume-effect!=; routed =actor-exec-maybe-preempt-on-pressure!=
    through ='mem-pressure= algebraic effects when an effect handler is installed.
 2. =server/layer-slice-continuation.ss= (=553L=):
    - Replaced both duplicated =cond eq? reason= trampoline loops in
@@ -78,7 +78,7 @@ effect handler runtime built directly on =call-with-control-prompt= and
    - Replaced =(cond ((eq? wave-kind ...) ...))= with O(1) =%wave-kind-counters=.
    - Added declarative ='exec-batch= effect handler constructor
      =make-wave-exec-handler-table= and uniform =perform-wave-exec!= entry point.
-3. =server/smp-spec-verify.ss= (=687L=): Replaced Pass 2's 3-way =cond= dispatch
+3. =server/fanout-spec-verify.ss= (=687L=): Replaced Pass 2's 3-way =cond= dispatch
    with a single =(perform-wave-exec! model eng bctx ... 'spec-verify await-fn)= call.
 4. =server/spec-batch.ss= (=697L=): Replaced duplicated boolean strategy guards
    with O(1) =%spec-subwave-exec-table= (='scheme-effect= / ='c11-fast=) and
@@ -123,7 +123,7 @@ returns **0 matches** (=ZERO_RAW_PROMPTS=).
 | Static Raw-Prompt Audit | =grep -rn "call-with-continuation-prompt\|abort-current-continuation" server/= | =ZERO_RAW_PROMPTS= (0 matches across all of =server/=) |
 | Lean 4 Formal Proof | =dev/proofs/lean/EffectHandlerZeroIfElseSafety.lean= (5 theorems, 0 =sorry=) | =LEAN_EFFECT_HANDLER_OK= (=-DwarningAsError=true=) |
 | Algebraic Effect & Stage XV-1/2 Suite | =t/integration/server/algebraic-effect-continuation-test.ss= (4 cases) | =MODULE-OK= (nested delegation, one-shot CAS rejection, abort safety, 0-ULP Metal ='exec-batch= switching, cooperative hot-cold wave, unified checkpoint prompt delegation/abort, and ='vm-uncertainty-fork= metrics) |
-| 11 True-SMP Server Suites | =algebraic-effect-continuation=, =checkpoint-protocol=, =continuation-vm=, =continuation-vm-spec-and-fork=, =plan-repair-dfa=, =unified-smp-executor-and-continuation=, =layer-slice-continuation=, =stage12-closed-loop-slice-tuner=, =stage13-27b-5lever-audit=, =stage14-spec-slice-amortization=, =spec-coexec-smp= | 11/11 =HARNESS-OK= |
+| 11 Actor-Fanout Server Suites | =algebraic-effect-continuation=, =checkpoint-protocol=, =continuation-vm=, =continuation-vm-spec-and-fork=, =plan-repair-dfa=, =unified-actor-executor-and-continuation=, =layer-slice-continuation=, =stage12-closed-loop-slice-tuner=, =stage13-27b-5lever-audit=, =stage14-spec-slice-amortization=, =spec-coexec-fanout= | 11/11 =HARNESS-OK= |
 | Live Dual-Backend HTTP/SSE E2E | =t/integration/http/sealed-stage13-slice-tuner-e2e-test.ss= | =HARNESS-OK= (Apple Metal + CPU live =speculative_w=4 == greedy=, =live_sliced_spec_waves > 0=, =live_cow_slabs == 0=, =SIGTERM rc == 0=) |
 
 ** 4. Consequences

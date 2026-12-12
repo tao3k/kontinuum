@@ -16,7 +16,7 @@
 ;;;     16. `kont_msl_qwen4_moe_shared_accum_f32`    (16 B SRAM, 128t shared-expert gate + accum)
 ;;;     17. `kont_msl_qwen4_qsa_head_norm_rope_f32`  (16 B SRAM, 128t 1TG/h QSA RMSNorm + M-RoPE)
 ;;;
-;;; Compiled AOT True-SMP shader CST module (composable with POO prototypes).
+;;; Compiled AOT Actor-Fanout shader CST module (composable with POO prototypes).
 
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c-ast

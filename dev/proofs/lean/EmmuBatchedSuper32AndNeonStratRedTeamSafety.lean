@@ -16,7 +16,7 @@
 --   6. strat_hotpath_zero_stack_probe: COW_PARENT & FAST_ELIDED need 0B stack scratch
 --   7. strat_compressed_cap_guard: compressed tiers require cap >= serialized tier bytes
 --   8. neon_q4_nibble_centered_bounds: centered 4-bit nibble lies strictly in [-8, 7]
---   9. batched_kvhead_slice_disjoint: disjoint kv_head slices are data-race-free in SMP
+--   9. batched_kvhead_slice_disjoint: disjoint kv_head slices are data-race-free in fan-out
 --  10. emmu_batched_substrate_zero_policy: C substrate enforces policy_bits == 0
 
 namespace EmmuBatchedSuper32AndNeonStratRedTeamSafety

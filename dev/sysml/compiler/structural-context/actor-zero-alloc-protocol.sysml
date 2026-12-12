@@ -52,7 +52,7 @@ package ActorZeroAllocProtocol {
     doc /* REQ-NAZAP-6: Unbounded algebraic and state-machine linearizability
          * invariants are mechanized in Lean 4 on `tao3k/lean-poo`; bounded
          * fine-grained multi-Actor concurrent interleavings are verified in
-         * Quint with zero duplicated proof obligations; 12-core SMP benchmarks
+         * Quint with zero duplicated proof obligations; 12-core fan-out benchmarks
          * confirm measurable throughput gain and allocation reduction with
          * zero raw mutex primitives across all 19 trees. */
   }

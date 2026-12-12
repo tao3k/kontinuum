@@ -51,7 +51,7 @@ Under *Extreme Separation of Gerbil-Scheme and C Frameworks* aligned with =REQ-I
 - *SysML v2 Strict* (#52nd session package, [[file:../../dev/sysml/compiler/structural-context/lossless-gemv-cegar-sidecar-protocols.sysml][lossless-gemv-cegar-sidecar-protocols.sysml]]): =sysml -validate= 0 errors; =KontinuumLosslessGemvCegarSidecarProtocols::Audit() = true= (=12= executable positive/negative witnesses; cumulative =730= witnesses).
 
 ** Real Apple M2 Pro Metal 3 Silicon Proof (Gate 2)
-- *True-SMP Integration Test*: [[file:../../t/integration/server/lossless-gemv-cegar-test.ss][lossless-gemv-cegar-test.ss]] (=HARNESS-OK=, =TEST_ADR0157_V2_RC=0= — live Apple M2 Pro Metal 3 =0-ULP= =memcmp == 0= parity across =Q6_K= / =IQ4_XS= ZC & SoA at =M = 1, 2, 4, 8=, 16-Core Parallel Cross-Op Router Epilogue exact parity, Cone-Pruned =LM-Head= =0-ULP= surviving logits, and pure-Scheme planner invariants).
+- *Actor-Fanout Integration Test*: [[file:../../t/integration/server/lossless-gemv-cegar-test.ss][lossless-gemv-cegar-test.ss]] (=HARNESS-OK=, =TEST_ADR0157_V2_RC=0= — live Apple M2 Pro Metal 3 =0-ULP= =memcmp == 0= parity across =Q6_K= / =IQ4_XS= ZC & SoA at =M = 1, 2, 4, 8=, 16-Core Parallel Cross-Op Router Epilogue exact parity, Cone-Pruned =LM-Head= =0-ULP= surviving logits, and pure-Scheme planner invariants).
 - *Live Apple M2 Pro Metal 3 Hardware Benchmark* ([[file:../../benchmarks/lossless-gemv-cegar-bench.ss][lossless-gemv-cegar-bench.ss]], =BENCH_ADR0157_LOSSLESS_GEMV_CEGAR_OK=, ALL matrices => 24 MiB= SLC -> honest LPDDR5 DRAM measurement):
   - *Q6_K* (=N=16384, K=2048 = 27.5 MiB > SLC=, =0-ULP= exact):
     - =B=1=: =657.8 us (41.8 GB/s, 20.9%)= -> ZC spec =347.5 us (79.2 GB/s, 39.6%, 1.89x)= | SoA =383.6 us (76.5 GB/s, 1.71x)=

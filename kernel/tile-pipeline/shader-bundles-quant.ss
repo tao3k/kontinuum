@@ -6,7 +6,7 @@
 ;;;   Dequant-Traits (10-dtype shared contract) / Quant-Ext / Fused-Ext / Fused-P3
 ;;;   (4 `.gen.h` headers, 89 concrete kernels + 24 shared dequant helpers).
 ;;;   100% pure `compiler/abi/c/tree` CST composition (zero string slicing).
-;;; Compiled AOT True-SMP shader bundle module (composable with POO prototypes).
+;;; Compiled AOT Actor-Fanout shader bundle module (composable with POO prototypes).
 
 (import "./shader-bundle-core.ss"
         "./dequant-traits-ast.ss"

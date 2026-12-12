@@ -14,7 +14,7 @@
   (.o (feature := 'half-precision-kv)
       (library := 'tao3k/kontinuum/runtime/emmu-kv/features/half-precision-kv/interface)
       (compile-emmu-fp16-kv-2d-plan := compile-emmu-fp16-kv-2d-plan)
-      (execute-emmu-fp16-kv-2d-smp! := execute-emmu-fp16-kv-2d-smp!)))
+      (execute-emmu-fp16-kv-2d-fanout! := execute-emmu-fp16-kv-2d-fanout!)))
 
 (def (EnableEmmuHalfPrecisionKv (inherited :~ object?))
   (.o (:: self inherited)

@@ -743,16 +743,16 @@
     lstat-symlink-and-reserved-word-firewall
     checked-hbm-custody-and-prefix-rollback
     exact-disk-byte-budget-conservation
-    lock-free-smp-io-staging-and-atomic-rename))
+    lock-free-fanout-io-staging-and-atomic-rename))
 
 (defmethod/tracked (engine-specialize (eng (prototype EmmuKvTierDiskStoreEngine.))
                                       (regime (prototype EpistemicServingRegime.)))
   '((strategy . sharded-merkle-disk-kv-warm-boot)
-    (parallel-smp-io? . #t)
+    (parallel-fanout-io? . #t)
     (lstat-nofollow? . #t)))
 
 (defmethod/tracked (engine-specialize (eng (prototype EmmuKvTierDiskStoreEngine.))
                                       (regime (prototype ColdNoveltyServingRegime.)))
   '((strategy . bounded-lru-disk-kv-cache)
-    (parallel-smp-io? . #t)
+    (parallel-fanout-io? . #t)
     (lstat-nofollow? . #t)))

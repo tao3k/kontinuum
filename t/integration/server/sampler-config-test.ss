@@ -15,7 +15,8 @@
         :tao3k/kontinuum/kernel/tile-schedule/online-solver
         :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
         :tao3k/kontinuum/server/compute-plane/batch-prep
-        :tao3k/kontinuum/server/compute-plane/worker-pool
+        :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
+        :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/draft-staging
         :tao3k/kontinuum/server/scheduler-plane/online-cut-policy)
 
 (export sampler-config-test)
@@ -81,7 +82,7 @@
         (check (hash-key? m "solves") => #t)
         (check (string? (hash-ref m "mode")) => #t)))
 
-    (test-case "persistent-pool smp-parallel-sample-logits-f32! achieves W=1 == W=4 parity, NaN isolation & UNSAT fail-closed"
+    (test-case "persistent-pool fanout-sample-logits-f32! achieves W=1 == W=4 parity, NaN isolation & UNSAT fail-closed"
       (let* ((V 128)
              (R 12)
              (jobs (make-vector R #f))
@@ -118,10 +119,10 @@
               (t4 (make-s32vector R -1)) (c4 (make-f64vector R 0.0))
               (n4 (make-s32vector R 0))  (i4 (make-s32vector (* R 20) 0))
               (l4 (make-f64vector (* R 20) 0.0))
-              (w0 (smp-parallel-sample-waves-count)))
-          (check (smp-parallel-sample-logits-f32! V jobs t1 c1 n1 i1 l1 4 1) => 1)
-          (check (smp-parallel-sample-logits-f32! V jobs t4 c4 n4 i4 l4 4 4) => 4)
-          (check (> (smp-parallel-sample-waves-count) w0) => #t)
+              (w0 (fanout-sample-waves-count)))
+          (check (fanout-sample-logits-f32! V jobs t1 c1 n1 i1 l1 4 1) => 1)
+          (check (fanout-sample-logits-f32! V jobs t4 c4 n4 i4 l4 4 4) => 4)
+          (check (> (fanout-sample-waves-count) w0) => #t)
           (check (s32vector-ref t1 0) => -1)
           (check (equal? t1 t4) => #t)
           (check (equal? c1 c4) => #t)
@@ -135,6 +136,6 @@
               (when (= (modulo i 2) 1)
                 (check (= (modulo (s32vector-ref t4 i) 2) 0) => #t))
               (lp (+ i 1))))
-          (shutdown-default-smp-pool!)
+          (shutdown-default-actor-pool!)
           (emmu-bitset-destroy! unsat-bs)
           (emmu-bitset-destroy! half-bs))))))

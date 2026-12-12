@@ -4,7 +4,7 @@
 ;;;
 ;;; Live Online Continuation-Aware Cut-Policy & Execution-Plan Runtime Glue
 ;;; (`server/scheduler-plane/online-cut-policy.ss`, bridging `kernel/tile-schedule/online-solver.ss`
-;;; — Lean 4 Theorems 17-19 — directly into PR #1's SMP serving scheduler).
+;;; — Lean 4 Theorems 17-19 — directly into PR #1's fan-out serving scheduler).
 ;;;
 ;;; Typed AOT policy module: ZERO `Any` types and ZERO Metal coupling.
 

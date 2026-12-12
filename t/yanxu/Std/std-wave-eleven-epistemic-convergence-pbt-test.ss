@@ -376,7 +376,7 @@
                          (cdr (assq 'edge-symbols tbls))
                          (cdr (assq 'edge-targets tbls))
                          (cdr (assq 'accept-bitset tbls))))
-                 (sp1  (epistemic-serving-plane-create "srv-loop" dir "qwen-m" "gram-ok" "abi-smp" 64)))
+                 (sp1  (epistemic-serving-plane-create "srv-loop" dir "qwen-m" "gram-ok" "abi-fanout" 64)))
             (epistemic-serving-plane-mount-perm-dfa! sp1 pdfa)
             ;; 2. Pre-boot request MUST be rejected by REQ-EZPR-5 Boot Barrier!
             (let ((pre (epistemic-serving-plane-handle! sp1 1 eva 'hello)))
@@ -451,7 +451,7 @@
               (check (slab-commit-result-committed? (.@ sc commit)) => #t)
               ;; 12. Fresh Process 2 Serving Plane cold-boots at new lock-step epoch -> 1st request L0 hit (`0` GPU)!
               (let* ((ep-new (.@ sc epoch))
-                     (sp2    (epistemic-serving-plane-create "srv-loop" dir "qwen-m" "gram-ok" "abi-smp" 64))
+                     (sp2    (epistemic-serving-plane-create "srv-loop" dir "qwen-m" "gram-ok" "abi-fanout" 64))
                      (b2     (epistemic-serving-plane-boot! sp2 ep-new resolver)))
                 (epistemic-serving-plane-mount-perm-dfa! sp2 pdfa)
                 (check (.@ b2 hydrated-from-disk?) => #t)

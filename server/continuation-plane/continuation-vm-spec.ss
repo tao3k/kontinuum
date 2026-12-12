@@ -10,8 +10,8 @@
 ;;;   1. `vm-run-quantum!`: executes one bounded GPU/engine micro-quantum on the
 ;;;      single-writer `scheduler-loop!` thread so live continuous-batching SSE
 ;;;      streams interleave wave-for-wave without head-of-line stalling, while
-;;;      external True-SMP CPU verifiers overlap freely with GPU execution.
-;;;   2. `vm-exec-spec-subwaves!`: wraps `smp-exec-spec-wave-core!` with
+;;;      external Actor-Fanout CPU verifiers overlap freely with GPU execution.
+;;;   2. `vm-exec-spec-subwaves!`: wraps `actor-exec-spec-wave-core!` with
 ;;;      sub-wave batch packing (`sum(1 + dlen) <= max(max_batch, prefill_chunk)`),
 ;;;      ProducerDigest + `kv_scope`-salted Lineage Draft Pool proposal, and
 ;;;      verified cross-sibling streaming publication — guaranteeing exact 0-ULP
@@ -39,7 +39,7 @@
         :tao3k/kontinuum/profiles/inference/spec-profile
         :tao3k/kontinuum/server/scheduler-plane/runtime-profile
         :tao3k/kontinuum/runtime/emmu-kv/features/lineage-session/session
-        :tao3k/kontinuum/server/compute-plane/worker-executor
+        :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/server/compute-plane/batch-prep
         :tao3k/kontinuum/server/compute-plane/spec-verify
         :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor)
@@ -271,7 +271,7 @@
     seed want-lp? top-n
     %vms-empty-bids %vms-empty-bvals 0))
 
-;; Sample `wlen` completed rows from `s.engine` / `s.bctx` using True-SMP
+;; Sample `wlen` completed rows from `s.engine` / `s.bctx` using Actor-Fanout
 ;; parallel sampling when `wlen >= 2`, single-row dense sampling when `wlen == 1`,
 ;; or fast GPU argmax when `need-dense?` is `#f`.
 ;; `row-seeds` & `row-steps` are vectors of length `wlen`; `row-masks` is a vector of bitsets/`#f`.
@@ -296,9 +296,9 @@
                       1.0 0.0 0.0 (vector-ref row-seeds i) (vector-ref row-steps i)
                       top-n %vms-empty-bids %vms-empty-bvals 0))
             (lp (fx+ i 1))))
-        (smp-parallel-sample-batch!
+        (fanout-sample-batch!
           s.engine jobs toks clps tcnts tids tlps
-          (smp-exec-cutoff 'sample) (smp-exec-pool-workers))))
+          (actor-exec-cutoff 'sample) (actor-exec-pool-workers))))
      (need-dense?
       (f64vector-set! %vms-fp64-buf 0 temp)
       (f64vector-set! %vms-fp64-buf 1 top-p)
@@ -324,7 +324,7 @@
 
 ;; Partition `descs-vec` into sub-waves fitting `batch-cap = max(max_batch, prefill_chunk)`
 ;; and execute each sub-wave as an atomic cooperative scheduler quantum via
-;; `smp-exec-spec-wave-core!`.
+;; `actor-exec-spec-wave-core!`.
 ;; Returns `#(ok? waves-run out-toks out-cnts out-eff-w out-hashes out-chosen-lps out-top-cnts out-top-ids out-top-lps)`.
 (def (vm-exec-spec-subwaves! (st : server-state) (direct? : :boolean)
                              (orig-loop-passes : :fixnum) (eff-loop-passes : :fixnum)
@@ -401,7 +401,7 @@
                            (lambda ()
                              (vm-with-scoped-loop-passes s orig-loop-passes eff-loop-passes
                                (lambda ()
-                                 (smp-exec-spec-wave-core!
+                                 (actor-exec-spec-wave-core!
                                    s.engine s.model s.bctx s.tok
                                    batch-cap s.max-seq-len
                                    (lambda (tkt bc) (await-engine-ticket-coop! s tkt bc))

@@ -14,9 +14,9 @@
   (.o (feature := 'pipeline)
       (library := 'tao3k/kontinuum/runtime/emmu-kv/features/pipeline/interface)
       (compile-emmu-fused-pipeline-plan := compile-emmu-fused-pipeline-plan)
-      (execute-emmu-fused-pipeline-smp! := execute-emmu-fused-pipeline-smp!)
+      (execute-emmu-fused-pipeline-fanout! := execute-emmu-fused-pipeline-fanout!)
       (compile-emmu-dual-engine-overlap-plan := compile-emmu-dual-engine-overlap-plan)
-      (execute-emmu-overlap-wave-smp! := execute-emmu-overlap-wave-smp!)))
+      (execute-emmu-overlap-wave-fanout! := execute-emmu-overlap-wave-fanout!)))
 
 (def (EnableEmmuPipeline (inherited :~ object?))
   (.o (:: self inherited)

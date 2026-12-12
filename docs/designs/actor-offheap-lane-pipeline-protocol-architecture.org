@@ -12,9 +12,9 @@ After eliminating condition variables across all 66 files of =server/actor-proto
   1. Server RX path locked =s.rx-mu= on every sealed slab to call =(condition-variable-broadcast! s.rx-cv)=, while =tcp-server-wait-recv!= slept inside =(%cv-wait-relock! mu s.rx-cv ...)= in 50ms polling chunks.
   2. Client TX path locked =c.fl-mu= twice per batch (admit + exit) and slept inside =(%cv-wait-relock! mu c.fl-cv ...)= during =tcp-client-flush!= and =close-tcp-data-client!=.
   3. Worse, =tcp-client-send-batch!= spawned fresh ephemeral threads via =(spawn ...)= and =thread-join!= on *every* batch while acquiring per-lane =c.lane-mus= mutexes on every slab write.
-- Serving-plane supervised =:std/actor= loops (=server/scheduler-plane/dual-slot-pipeline.ss=, =server/scheduler-plane/pareto-kdt-governor.ss=, =server/emmu-kv-tiering-plane/moe-strata-cache.ss=, =server/speculative-plane/self-spec.ss=) still spawned plain threads via =spawn/name= instead of Gerbil-SMP's native =spawn-actor= with eager =(actor-local-state)=, and =dual-slot-run-overlapped-waves!= allocated 3 fresh =Completion= structs per step instead of reusing cached =ActorState-direct-compl= via =actor-call= and a zero-thread static =DirectReplyPeer= 2-way pair gather barrier.
+- Serving-plane supervised =:std/actor= loops (=server/scheduler-plane/dual-slot-pipeline.ss=, =server/scheduler-plane/pareto-kdt-governor.ss=, =server/emmu-kv-tiering-plane/moe-strata-cache.ss=, =server/speculative-plane/self-spec.ss=) still spawned plain threads via =spawn/name= instead of Gerbil-Actor's native =spawn-actor= with eager =(actor-local-state)=, and =dual-slot-run-overlapped-waves!= allocated 3 fresh =Completion= structs per step instead of reusing cached =ActorState-direct-compl= via =actor-call= and a zero-thread static =DirectReplyPeer= 2-way pair gather barrier.
 
-* 2. Architecture & Native Gerbil-SMP Squeezing Design
+* 2. Architecture & Native Gerbil-Actor Squeezing Design
 
 ** 2.1 Modularized Zero-Condvar Striped Off-Heap TCP Transport (=offheap-tcp-wire.ss= + =offheap-tcp-lane.ss=)
 

@@ -49,7 +49,7 @@ circuit-breaker across Plane-1 silicon and Plane-3 unified serving routes.
      (=raw_neural_tok_s= and =effective_task_tok_s=) accounting.
 2. *Pure Hexagonal Yuanxu DI (=Runtime.emmu +escape-residency-wave=) with Sealed Explicit POO Types*:
    - Dedicated Lever-E FFI [[file:../../csrc/ffi-escape-residency-wave.ss][ffi-escape-residency-wave.ss]]
-     registered in =dev/build-smp-serve.ss=; hexagonal module
+     registered in =dev/build-fanout-serve.ss=; hexagonal module
      [[file:../../runtime/emmu/escape-residency-wave.ss][escape-residency-wave.ss]]
      mounted under =runtime/emmu/features/escape-residency-wave/{types,objects,interface}.ss=
      using strictly explicit sealed POO types (zero =Any=, explicit enum types
@@ -85,12 +85,12 @@ pressure or headroom below the desktop floor, SHALL protect SLC-pinned hot exper
   =POST /v1/emmu/sessions/{firewall,escape-residency-wave}= execute across live Apple
   Silicon Metal 3 + ARM64 =I8MM= nominal tiered waves, Escape-Velocity compaction,
   OS-pressure suspension, Causal Firewall trip/unverified-reset/verified-recovery drills,
-  and 8-worker True-SMP stress.
+  and 8-worker Actor-Fanout stress.
 - THEN healthy tiered waves trigger autonomous single-CB cold-tail migration with
   =nan_count = 0= and =prot_bypass = 0=; Escape-Velocity multiplies honest effective
   task throughput with =residual_tokens >= 1=; Causal Firewall quarantine triggers
   immediate Full-=Q4_K= rollback and =escape_multiplier_x = 1.0=; verified recovery
-  restores normal acceleration; and 8x True-SMP multi-tenant waves converge bit-identically.
+  restores normal acceleration; and 8x Actor-Fanout multi-tenant waves converge bit-identically.
 
 ** Verification & Evidence
 

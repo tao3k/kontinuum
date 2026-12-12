@@ -58,7 +58,7 @@
           (check (%hget mq "weight_intact") => #f)
           (check (%hget mq "worker_healthy") => #f))))
 
-    (test-case "Part 2: Live SMP kontinuum-serve Sealed 5-Route OpenAI + Graph-KV + Marlin Loop"
+    (test-case "Part 2: Live fan-out kontinuum-serve Sealed 5-Route OpenAI + Graph-KV + Marlin Loop"
       (let* ((serve-bin ".gerbil/bin/kontinuum-serve")
              (model-dir (%resolve-cache-model "Qwen2.5-3B-Instruct" "KONTINUUM_MODEL_DIR"))
              (port (%pick-free-port)))

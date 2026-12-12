@@ -3,7 +3,7 @@
 //
 // ADR-0049: Bounded Quint state-machine model for Autellix PLAS Scheduler
 // Fail-Closed Determinism, Attained-Service Saturation, Radix UINT64_MAX
-// Victim Eviction & Multi-Shard True-SMP Slice Disjointness.
+// Victim Eviction & Multi-Shard Actor-Fanout Slice Disjointness.
 
 module plas_scheduler_fairness {
   pure val MAX_ATT: int = 10
@@ -17,7 +17,7 @@ module plas_scheduler_fairness {
   var remAfter: int
   var lastPicked: int
   var radixU64MaxStuck: bool
-  var smpShardOverlap: bool
+  var fanoutShardOverlap: bool
   var stepCount: int
 
   action init = all {
@@ -28,7 +28,7 @@ module plas_scheduler_fairness {
     remAfter' = 0,
     lastPicked' = 0,
     radixU64MaxStuck' = false,
-    smpShardOverlap' = false,
+    fanoutShardOverlap' = false,
     stepCount' = 0,
   }
 
@@ -46,7 +46,7 @@ module plas_scheduler_fairness {
       remAfter' = if (isDup) remAfter else remAfter + rem,
       lastPicked' = 0,
       radixU64MaxStuck' = radixU64MaxStuck,
-      smpShardOverlap' = smpShardOverlap,
+      fanoutShardOverlap' = fanoutShardOverlap,
       stepCount' = stepCount + 1,
     }
   }
@@ -66,7 +66,7 @@ module plas_scheduler_fairness {
       remAfter' = remAfter - picked,
       lastPicked' = picked,
       radixU64MaxStuck' = radixU64MaxStuck,
-      smpShardOverlap' = smpShardOverlap,
+      fanoutShardOverlap' = fanoutShardOverlap,
       stepCount' = stepCount + 1,
     }
   }
@@ -82,12 +82,12 @@ module plas_scheduler_fairness {
       remAfter' = remAfter,
       lastPicked' = lastPicked,
       radixU64MaxStuck' = (radixU64MaxStuck or (unpinnedAtMax and not(evicted))),
-      smpShardOverlap' = smpShardOverlap,
+      fanoutShardOverlap' = fanoutShardOverlap,
       stepCount' = stepCount + 1,
     }
   }
 
-  action stepSmpShardPair(s1: int, s2: int, o1: int, o2: int): bool = all {
+  action stepFanoutShardPair(s1: int, s2: int, o1: int, o2: int): bool = all {
     s1 >= 0, s1 < N_SHARDS,
     s2 >= 0, s2 < N_SHARDS,
     s1 != s2,
@@ -103,7 +103,7 @@ module plas_scheduler_fairness {
       remAfter' = remAfter,
       lastPicked' = lastPicked,
       radixU64MaxStuck' = radixU64MaxStuck,
-      smpShardOverlap' = (smpShardOverlap or (idx1 == idx2)),
+      fanoutShardOverlap' = (fanoutShardOverlap or (idx1 == idx2)),
       stepCount' = stepCount + 1,
     }
   }
@@ -124,7 +124,7 @@ module plas_scheduler_fairness {
     nondet s2 = 0.to(N_SHARDS - 1).oneOf()
     nondet o1 = 0.to(STRIDE - 1).oneOf()
     nondet o2 = 0.to(STRIDE - 1).oneOf()
-    stepSmpShardPair(s1, s2, o1, o2),
+    stepFanoutShardPair(s1, s2, o1, o2),
   }
 
   val invNoDupActiveProg: bool = not(dupAccepted)
@@ -132,13 +132,13 @@ module plas_scheduler_fairness {
   val invRemainingConserved: bool =
     remAfter >= 0 and (lastPicked == 0 or remAfter + lastPicked == remBefore)
   val invRadixU64MaxEvictable: bool = not(radixU64MaxStuck)
-  val invSmpShardsDisjoint: bool = not(smpShardOverlap)
+  val invFanoutShardsDisjoint: bool = not(fanoutShardOverlap)
 
   val invAll: bool = all {
     invNoDupActiveProg,
     invAttainedMonotone,
     invRemainingConserved,
     invRadixU64MaxEvictable,
-    invSmpShardsDisjoint,
+    invFanoutShardsDisjoint,
   }
 }

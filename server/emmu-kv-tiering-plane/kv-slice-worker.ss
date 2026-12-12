@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; ADR-0013 Stage 3A (Quint Spec #23 & Lean 4 Thms 75--77):
-;;;   Bounded-Slice True-SMP Background HBM<->DRAM Copy Worker, Copy-Rate EWMA,
+;;;   Bounded-Slice Actor-Fanout Background HBM<->DRAM Copy Worker, Copy-Rate EWMA,
 ;;;   and Victim-Aware Slice Budget Configuration.
 ;;; Strictly ZERO `Any` / `:t` types.
 
@@ -17,7 +17,7 @@
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
-        :tao3k/kontinuum/server/compute-plane/worker-executor)
+        :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor)
 
 (export *kv-pf-chan*
         *kv-pf-hint-ch*
@@ -107,7 +107,7 @@
             (%read-kv-gate-mode)
             (fxmax 0 (env-int "KONTINUUM_KV_SLICE_SLABS" 192)))))
 
-;; RT-161: Lock-free immutable config snapshot eliminates bare-mutable SMP races.
+;; RT-161: Lock-free immutable config snapshot eliminates bare-mutable fan-out races.
 (def *kv-cfg-snapshot* (make-atomic-box (%build-kv-cfg-snapshot)))
 (def *kv-cfg-slice-slabs-override* (make-atomic-fxbox 0))
 
@@ -138,7 +138,7 @@
   (let* ((ov (atomic-fxbox-ref *kv-cfg-slice-slabs-override* (memory-order acquire)))
          (base (cond
                 ((fx> ov 0) ov)
-                ((smp-exec-policy-installed?) (smp-exec-kv-slice-slabs))
+                ((actor-exec-policy-installed?) (actor-exec-kv-slice-slabs))
                 (else (:- (vector-ref (%kv-cfg) 6) :fixnum)))))
     (:- (let-values (((adm? plvl madm?) (slice-residency-live-state)))
           (slice-residency-kv-slice-cap base adm? plvl madm?))
@@ -257,10 +257,10 @@
 (def (start-kv-prefetch-worker!)
   => :void
   (delc-kv-transfer-reopen!)
-  (smp-exec-io-register-handler! 'restore-slice %handle-restore-slice-msg!)
-  (smp-exec-io-register-handler! 'offload-slice %handle-offload-slice-msg!)
-  (smp-exec-start-io-lanes!)
-  (set! *kv-pf-chan* (smp-exec-io-channel))
+  (actor-exec-io-register-handler! 'restore-slice %handle-restore-slice-msg!)
+  (actor-exec-io-register-handler! 'offload-slice %handle-offload-slice-msg!)
+  (actor-exec-start-io-lanes!)
+  (set! *kv-pf-chan* (actor-exec-io-channel))
   (void))
 
 (def (reset-kv-slice-worker-stats!)

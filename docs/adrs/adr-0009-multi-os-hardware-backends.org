@@ -22,7 +22,7 @@
 Kontinuum develops rapidly on Apple Silicon macOS workstations while targeting
 Linux production inference servers equipped with heterogeneous accelerators
 (NVIDIA CUDA GPUs, Huawei Ascend 910B/910C NPUs, AMD ROCm/HIP GPUs, Vulkan
-compute devices, and multi-core ARM64/x86-64 SMP CPUs).
+compute devices, and multi-core ARM64/x86-64 fan-out CPUs).
 
 To prevent macOS/Metal development convenience from leaking into core runtime,
 scheduler, server, or build abstractions, Kontinuum enforces an explicit OS and
@@ -34,11 +34,11 @@ modules, build recipes, and formal Lean 4 proofs.
 Kontinuum's native serving substrate targets POSIX systems exclusively:
 
 - *Linux* (=KONT_OS_LINUX=): Primary production inference server OS supporting
-  universal SMP CPU (=arm64-neon=, =x86_64-avx2-fma=, =c11-scalar=), NVIDIA
+  universal fan-out CPU (=arm64-neon=, =x86_64-avx2-fma=, =c11-scalar=), NVIDIA
   CUDA (=CUDA/cuBLAS/VMM=), Huawei Ascend NPU (=CANN/AscendCL=), AMD ROCm
   (=ROCm/HIP/rocBLAS=), and Vulkan Compute.
 - *macOS / Darwin* (=KONT_OS_DARWIN=): Local development and Apple Silicon edge
-  OS supporting universal SMP CPU and Apple Metal (=Metal/MSL=).
+  OS supporting universal fan-out CPU and Apple Metal (=Metal/MSL=).
 - Native Windows is explicitly out of scope for the production serving runtime.
 
 ** Hardware Backend Taxonomy & Ownership

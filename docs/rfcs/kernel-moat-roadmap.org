@@ -32,7 +32,7 @@ asymmetric pillars ([[file:../adrs/adr-0073-neuro-symbolic-escape-velocity-and-q
   POO/=:clan/poo/mop= =KernelCapabilityMatrix.=, zero-pad bitwise XOR swizzling,
   =S >= 2= minimal-barrier pipelines, and structural =RedTree= =Audit0ULP=
   non-downgrade (=C4= =CertifyingTileAlgebra.lean=).
-- *Neuro-Symbolic Compute Bypass*: True-SMP Gambit/Gerbil Scheme (8 P-cores) +
+- *Neuro-Symbolic Compute Bypass*: Actor-Fanout Gambit/Gerbil Scheme (8 P-cores) +
   SRFI-226/230 + Ascent Datalog + Byte-DFA execute deterministic spans,
   receipt-based choice elimination, and =<think>= short-circuits off the GPU.
 - *Sole Canonical Frontier Model (=Qwen/Qwen4-35B-A3B=)*: Stratified

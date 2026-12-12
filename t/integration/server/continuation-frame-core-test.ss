@@ -20,7 +20,7 @@
 ;;;   6. `frame-demand-descriptor`: deduplicated `read-set`, `opaque-top?` widening,
 ;;;      `frame-demand-frontier-closed?`, `frame-demand-in-cone?`, zero-resume ASCENT
 ;;;      EDB projection, `unified-barrier-floor = max(sse, tool)`, migration check.
-;;;   7. True-SMP 8-thread concurrent race across `resume-effect-k!`, `abort-effect-k!`,
+;;;   7. Actor-Fanout 8-thread concurrent race across `resume-effect-k!`, `abort-effect-k!`,
 ;;;      and `try-clone-effect-k!` preserving exact `refcnt == 0` with zero double-drop.
 
 (import :std/test
@@ -318,7 +318,7 @@
         (abort-effect-k! k-top)
         (check (hash-get (effect-handler-metrics) "opaque_captures") => 1)))
 
-    (test-case "7. True-SMP 8-thread cross-thread clone/resume/abort race preserves refcnt == 0"
+    (test-case "7. Actor-Fanout 8-thread cross-thread clone/resume/abort race preserves refcnt == 0"
       (let loop ((round 0))
         (when (fx< round 25)
           (let* ((slab (%make-tracked-slab 1))
@@ -328,7 +328,7 @@
                  (clones-won  (make-atomic-fxbox 0))
                  (bad-results (make-atomic-fxbox 0)))
             ;; Capture on a clean carrier thread (outside `:std/test` `unwind-protect`)
-            ;; so continuations genuinely migrate & execute across 8 OS/SMP threads!
+            ;; so continuations genuinely migrate & execute across 8 OS/fan-out threads!
             (thread-join!
               (thread-start!
                 (make-thread

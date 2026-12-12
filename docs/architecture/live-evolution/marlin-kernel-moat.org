@@ -84,14 +84,14 @@ end-to-end moat:
    and DAG-Aware Tree Attention load shared causal ancestors once in HBM while
    serving sibling verification/repair branches, and unaffected downstream
    clauses splice back via =ClauseSuffixRejoin= without re-thinking.
-3. *Track A — Data-Driven Persistent Megakernel + Gambit-SMP RingBuffer*:
+3. *Track A — Data-Driven Persistent Megakernel + Gambit-Multicore RingBuffer*:
    Once Tier-0 bypass removes long redundant Thinking runs, remaining GPU work
    shifts toward *short, frequent, causality-bounded micro-thinking deltas*
    interleaved with fast in-VM QueryLang lookups and tool receipts. Static CUDA
    Graphs (which cost SGLang PR #53817 7–10 s per recapture) and per-layer host
    launch overhead penalize short bursts heavily. Lowering =kont_exec_plan_t=
    into a GPU-resident Persistent Megakernel pulling =TileTaskDescriptor= entries
-   from Gambit-SMP's lock-free ring buffer eliminates host launch tax and allows
+   from Gambit-Multicore's lock-free ring buffer eliminates host launch tax and allows
    sub-millisecond policy/region evolution without graph recapture.
 
 ** Adversarial Boundaries of Thinking Bypass

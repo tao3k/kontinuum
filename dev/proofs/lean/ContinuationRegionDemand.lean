@@ -88,7 +88,7 @@ example (home : Nat) (key : Producer) :
     (launches (List.replicate 1000000 (home,key))).count key = 1 :=
   hot_burst home key 999999
 
--- Reuse the SMP future CAS on one canonical entry. Racing demand or a reused
+-- Reuse the fan-out future CAS on one canonical entry. Racing demand or a reused
 -- notification has no path back to pending. A failed submit/retry invalidates
 -- the attempt, and a new generation is accounted for separately.
 open ParallelWorkStealingForkJoin

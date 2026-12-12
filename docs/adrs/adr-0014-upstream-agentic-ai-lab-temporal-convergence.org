@@ -2,13 +2,13 @@
 # SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-#+TITLE: ADR-0014: Direct True-SMP Linkage of Inference-Boundary agentic-ai-lab Primitives (ASCENT + POO)
+#+TITLE: ADR-0014: Direct Actor-Fanout Linkage of Inference-Boundary agentic-ai-lab Primitives (ASCENT + POO)
 #+DATE: 2026-11-30
 #+STATUS: Accepted (Scoped by ADR-0015 to Inference-Boundary Primitives Only)
 #+BRANCH: feat/inward-convergence-v2
 #+PROPERTY: ARTIFACT_CLASS adr
 
-* ADR-0014: Direct True-SMP Linkage of Inference-Boundary agentic-ai-lab Primitives (ASCENT + POO) :adr:sdd:
+* ADR-0014: Direct Actor-Fanout Linkage of Inference-Boundary agentic-ai-lab Primitives (ASCENT + POO) :adr:sdd:
 :PROPERTIES:
 :ID: kont-adr-0014
 :ARTIFACT_KIND: adr
@@ -26,7 +26,7 @@ which transitively provides =gerbil-poo=, =gebril-yuanxu=, and =gerbil-ascent=
 (high-speed hash indexes, SCC graph stratification, transitive reachability, and
 ASCENT Dusa relational choice with provenance).
 
-Prior to ADR-0014, =kontinuum-serve= (compiled by True-SMP Gambit Gerbil) could
+Prior to ADR-0014, =kontinuum-serve= (compiled by Actor-Fanout Gambit Gerbil) could
 not directly import upstream =agentic-ai-lab= modules because prebuilt =.o1=
 libraries in =.gerbil/lib= were built by single-threaded Gerbil, causing an ABI
 mismatch at =dlopen= time. As a result, =runtime/temporal-causality/store.ss=
@@ -35,7 +35,7 @@ calling the real upstream bi-temporal and ASCENT Dusa primitives.
 
 ADR-0014 eliminates this split by compiling the minimal local upstream cohort
 (=gerbil-poo= + =gebril-yuanxu= + =gerbil-ascent= + the inference-boundary
-subset of =tao3k/agentic-ai-lab=) into =.gerbil/smp-home/lib= under True-SMP
+subset of =tao3k/agentic-ai-lab=) into =.gerbil/smp-home/lib= under Actor-Fanout
 Gerbil and linking it directly into =kontinuum-serve=.
 
 ** Strict Scope Boundary (Amended by [[file:adr-0015-weaver-kontinuum-boundary.org][ADR-0015]])

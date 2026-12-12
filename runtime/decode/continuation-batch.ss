@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Pure-Scheme True-SMP Fiber & Native SRFI-226 Delimited Continuation
+;;; Pure-Scheme Actor-Fanout Fiber & Native SRFI-226 Delimited Continuation
 ;;; Batch Execution Runtime (`runtime/decode/continuation-batch.ss`, ADR-0151).
 ;;;
 ;;; Formal Grounding:
@@ -326,7 +326,7 @@
 ;; -------------------------------------------------------------------------
 
 (.def (BatchContinuationScheduler. self [DefaultBatchContinuationPolicyJson])
-  ;; Effect 1: Non-blocking poll + Gambit True-SMP cooperative fiber yield + breaker-aware exit.
+  ;; Effect 1: Non-blocking poll + Gambit Actor-Fanout cooperative fiber yield + breaker-aware exit.
   .await-ticket!:
   (lambda (st poll-fn wait-fn ticket)
     (let* ((spins  (.@ self poll-spin-iters))
@@ -402,7 +402,7 @@
 
   ;; Full wave execution over stateless async GPU actuator callbacks inside delimited prompts.
   ;; Supports:
-  ;;   - optional `aux-thunk` overlapped on a concurrent True-SMP fiber while the GPU executes!
+  ;;   - optional `aux-thunk` overlapped on a concurrent Actor-Fanout fiber while the GPU executes!
   ;;   - optional `on-stratum-fn`: `(stratum-idx op-end) -> 'continue | 'abort | 'capture`
   ;;   - optional `exit-op` cut point for live early-exit continuation capture/resume!
   .run-wave!:
@@ -504,7 +504,7 @@
           poll-spin-iters: 16
           yield-on-pending?: #t
           overlap-aux-fiber?: #t
-          description: "Single-CB minimum-overhead async ticket scheduler yielding True-SMP fibers")))
+          description: "Single-CB minimum-overhead async ticket scheduler yielding Actor-Fanout fibers")))
 
 ;; Post-Bandwidth 120Hz VSync Pareto Micro-Quantum Scheduler:
 ;; Enforces `[800, 1500] us` micro-quanta, `inFlight <= 2`, mandatory streaming

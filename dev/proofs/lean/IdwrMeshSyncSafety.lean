@@ -473,78 +473,78 @@ theorem plasSingleLockStacksValid (lk : IdwrMeshLockKind) :
 structure ModuleSyncAuditEntry where
   moduleName       : String
   rawMutexOps      : Nat
-  customSmpWrapper : Nat
+  customFanoutWrapper : Nat
   usesNativeSync   : Bool
   deriving DecidableEq, Repr
 
 def idwrMeshConvergedModules : List ModuleSyncAuditEntry :=
-  [ { moduleName := "gguf-tokenizer.ss",                  rawMutexOps := 0, customSmpWrapper := 0, usesNativeSync := true }
-  , { moduleName := "ascent-cluster-governance.ss",       rawMutexOps := 0, customSmpWrapper := 0, usesNativeSync := true }
-  , { moduleName := "ascent-traffic-governance.ss",       rawMutexOps := 0, customSmpWrapper := 0, usesNativeSync := true }
-  , { moduleName := "ascent-tenant-health-governance.ss", rawMutexOps := 0, customSmpWrapper := 0, usesNativeSync := true }
-  , { moduleName := "controlplane-protocol-base.ss",      rawMutexOps := 0, customSmpWrapper := 0, usesNativeSync := true }
-  , { moduleName := "protocol-registry.ss",               rawMutexOps := 0, customSmpWrapper := 0, usesNativeSync := true }
-  , { moduleName := "packstore-daemon-lifecycle.ss",      rawMutexOps := 0, customSmpWrapper := 0, usesNativeSync := true }
-  , { moduleName := "distributed-cache-affinity.ss",      rawMutexOps := 0, customSmpWrapper := 0, usesNativeSync := true }
-  , { moduleName := "packstore-ratelimit-audit.ss",       rawMutexOps := 0, customSmpWrapper := 0, usesNativeSync := true }
-  , { moduleName := "packstore-tenant-auth-policy.ss",    rawMutexOps := 0, customSmpWrapper := 0, usesNativeSync := true }
-  , { moduleName := "packstore-cloud-daemon.ss",          rawMutexOps := 0, customSmpWrapper := 0, usesNativeSync := true }
-  , { moduleName := "packstore-restart-recovery.ss",      rawMutexOps := 0, customSmpWrapper := 0, usesNativeSync := true }
-  , { moduleName := "idwr-mesh-serve.ss",                 rawMutexOps := 0, customSmpWrapper := 0, usesNativeSync := true }
-  , { moduleName := "paged-multiturn-bank.ss",            rawMutexOps := 0, customSmpWrapper := 0, usesNativeSync := true }
-  , { moduleName := "plas-serving-router.ss",             rawMutexOps := 0, customSmpWrapper := 0, usesNativeSync := true }
-  , { moduleName := "plas-policy-evolution.ss",           rawMutexOps := 0, customSmpWrapper := 0, usesNativeSync := true }
-  , { moduleName := "mesh-predictive-stress.ss",          rawMutexOps := 0, customSmpWrapper := 0, usesNativeSync := true }
-  , { moduleName := "mesh-wormhole-attractor.ss",         rawMutexOps := 0, customSmpWrapper := 0, usesNativeSync := true }
-  , { moduleName := "universal-spectral-basis.ss",        rawMutexOps := 0, customSmpWrapper := 0, usesNativeSync := true }
-  , { moduleName := "spectral-cluster-router.ss",         rawMutexOps := 0, customSmpWrapper := 0, usesNativeSync := true }
-  , { moduleName := "cross-model-emmu-transfer.ss",       rawMutexOps := 0, customSmpWrapper := 0, usesNativeSync := true } ]
+  [ { moduleName := "gguf-tokenizer.ss",                  rawMutexOps := 0, customFanoutWrapper := 0, usesNativeSync := true }
+  , { moduleName := "ascent-cluster-governance.ss",       rawMutexOps := 0, customFanoutWrapper := 0, usesNativeSync := true }
+  , { moduleName := "ascent-traffic-governance.ss",       rawMutexOps := 0, customFanoutWrapper := 0, usesNativeSync := true }
+  , { moduleName := "ascent-tenant-health-governance.ss", rawMutexOps := 0, customFanoutWrapper := 0, usesNativeSync := true }
+  , { moduleName := "controlplane-protocol-base.ss",      rawMutexOps := 0, customFanoutWrapper := 0, usesNativeSync := true }
+  , { moduleName := "protocol-registry.ss",               rawMutexOps := 0, customFanoutWrapper := 0, usesNativeSync := true }
+  , { moduleName := "packstore-daemon-lifecycle.ss",      rawMutexOps := 0, customFanoutWrapper := 0, usesNativeSync := true }
+  , { moduleName := "distributed-cache-affinity.ss",      rawMutexOps := 0, customFanoutWrapper := 0, usesNativeSync := true }
+  , { moduleName := "packstore-ratelimit-audit.ss",       rawMutexOps := 0, customFanoutWrapper := 0, usesNativeSync := true }
+  , { moduleName := "packstore-tenant-auth-policy.ss",    rawMutexOps := 0, customFanoutWrapper := 0, usesNativeSync := true }
+  , { moduleName := "packstore-cloud-daemon.ss",          rawMutexOps := 0, customFanoutWrapper := 0, usesNativeSync := true }
+  , { moduleName := "packstore-restart-recovery.ss",      rawMutexOps := 0, customFanoutWrapper := 0, usesNativeSync := true }
+  , { moduleName := "idwr-mesh-serve.ss",                 rawMutexOps := 0, customFanoutWrapper := 0, usesNativeSync := true }
+  , { moduleName := "paged-multiturn-bank.ss",            rawMutexOps := 0, customFanoutWrapper := 0, usesNativeSync := true }
+  , { moduleName := "plas-serving-router.ss",             rawMutexOps := 0, customFanoutWrapper := 0, usesNativeSync := true }
+  , { moduleName := "plas-policy-evolution.ss",           rawMutexOps := 0, customFanoutWrapper := 0, usesNativeSync := true }
+  , { moduleName := "mesh-predictive-stress.ss",          rawMutexOps := 0, customFanoutWrapper := 0, usesNativeSync := true }
+  , { moduleName := "mesh-wormhole-attractor.ss",         rawMutexOps := 0, customFanoutWrapper := 0, usesNativeSync := true }
+  , { moduleName := "universal-spectral-basis.ss",        rawMutexOps := 0, customFanoutWrapper := 0, usesNativeSync := true }
+  , { moduleName := "spectral-cluster-router.ss",         rawMutexOps := 0, customFanoutWrapper := 0, usesNativeSync := true }
+  , { moduleName := "cross-model-emmu-transfer.ss",       rawMutexOps := 0, customFanoutWrapper := 0, usesNativeSync := true } ]
 
 def totalRawMutexOps (entries : List ModuleSyncAuditEntry) : Nat :=
   entries.foldl (fun acc e => acc + e.rawMutexOps) 0
 
-def totalCustomSmpWrappers (entries : List ModuleSyncAuditEntry) : Nat :=
-  entries.foldl (fun acc e => acc + e.customSmpWrapper) 0
+def totalCustomFanoutWrappers (entries : List ModuleSyncAuditEntry) : Nat :=
+  entries.foldl (fun acc e => acc + e.customFanoutWrapper) 0
 
 theorem idwrMeshPlaneZeroRawMutexClosure :
     idwrMeshConvergedModules.length = 21 ∧
     totalRawMutexOps idwrMeshConvergedModules = 0 ∧
-    totalCustomSmpWrappers idwrMeshConvergedModules = 0 ∧
+    totalCustomFanoutWrappers idwrMeshConvergedModules = 0 ∧
     (∀ e ∈ idwrMeshConvergedModules, e.usesNativeSync = true) := by
   decide
 
 structure RepoTreeAuditEntry where
   treeName         : String
   rawMutexOps      : Nat
-  customSmpWrapper : Nat
+  customFanoutWrapper : Nat
   deriving DecidableEq, Repr
 
 def allNineteenRepoTrees : List RepoTreeAuditEntry :=
-  [ { treeName := "compiler",                 rawMutexOps := 0, customSmpWrapper := 0 }
-  , { treeName := "kernel",                   rawMutexOps := 0, customSmpWrapper := 0 }
-  , { treeName := "models",                   rawMutexOps := 0, customSmpWrapper := 0 }
-  , { treeName := "profiles",                 rawMutexOps := 0, customSmpWrapper := 0 }
-  , { treeName := "reasoning",                rawMutexOps := 0, customSmpWrapper := 0 }
-  , { treeName := "runtime",                  rawMutexOps := 0, customSmpWrapper := 0 }
-  , { treeName := "sdk",                      rawMutexOps := 0, customSmpWrapper := 0 }
-  , { treeName := "std",                      rawMutexOps := 0, customSmpWrapper := 0 }
-  , { treeName := "server/actor-protocol",    rawMutexOps := 0, customSmpWrapper := 0 }
-  , { treeName := "server/compute-plane",     rawMutexOps := 0, customSmpWrapper := 0 }
-  , { treeName := "server/continuation-plane", rawMutexOps := 0, customSmpWrapper := 0 }
-  , { treeName := "server/delimited-control", rawMutexOps := 0, customSmpWrapper := 0 }
-  , { treeName := "server/delta-strata",      rawMutexOps := 0, customSmpWrapper := 0 }
-  , { treeName := "server/epistemic-plane",   rawMutexOps := 0, customSmpWrapper := 0 }
-  , { treeName := "server/http-plane",        rawMutexOps := 0, customSmpWrapper := 0 }
-  , { treeName := "server/idwr-mesh",         rawMutexOps := 0, customSmpWrapper := 0 }
-  , { treeName := "server/emmu-kv-tiering-plane",  rawMutexOps := 0, customSmpWrapper := 0 }
-  , { treeName := "server/scheduler-plane",   rawMutexOps := 0, customSmpWrapper := 0 }
-  , { treeName := "server/speculative-plane", rawMutexOps := 0, customSmpWrapper := 0 } ]
+  [ { treeName := "compiler",                 rawMutexOps := 0, customFanoutWrapper := 0 }
+  , { treeName := "kernel",                   rawMutexOps := 0, customFanoutWrapper := 0 }
+  , { treeName := "models",                   rawMutexOps := 0, customFanoutWrapper := 0 }
+  , { treeName := "profiles",                 rawMutexOps := 0, customFanoutWrapper := 0 }
+  , { treeName := "reasoning",                rawMutexOps := 0, customFanoutWrapper := 0 }
+  , { treeName := "runtime",                  rawMutexOps := 0, customFanoutWrapper := 0 }
+  , { treeName := "sdk",                      rawMutexOps := 0, customFanoutWrapper := 0 }
+  , { treeName := "std",                      rawMutexOps := 0, customFanoutWrapper := 0 }
+  , { treeName := "server/actor-protocol",    rawMutexOps := 0, customFanoutWrapper := 0 }
+  , { treeName := "server/compute-plane",     rawMutexOps := 0, customFanoutWrapper := 0 }
+  , { treeName := "server/continuation-plane", rawMutexOps := 0, customFanoutWrapper := 0 }
+  , { treeName := "server/delimited-control", rawMutexOps := 0, customFanoutWrapper := 0 }
+  , { treeName := "server/delta-strata",      rawMutexOps := 0, customFanoutWrapper := 0 }
+  , { treeName := "server/epistemic-plane",   rawMutexOps := 0, customFanoutWrapper := 0 }
+  , { treeName := "server/http-plane",        rawMutexOps := 0, customFanoutWrapper := 0 }
+  , { treeName := "server/idwr-mesh",         rawMutexOps := 0, customFanoutWrapper := 0 }
+  , { treeName := "server/emmu-kv-tiering-plane",  rawMutexOps := 0, customFanoutWrapper := 0 }
+  , { treeName := "server/scheduler-plane",   rawMutexOps := 0, customFanoutWrapper := 0 }
+  , { treeName := "server/speculative-plane", rawMutexOps := 0, customFanoutWrapper := 0 } ]
 
 def repoTreeRawMutexTotal (trees : List RepoTreeAuditEntry) : Nat :=
   trees.foldl (fun acc t => acc + t.rawMutexOps) 0
 
 def repoTreeCustomWrapperTotal (trees : List RepoTreeAuditEntry) : Nat :=
-  trees.foldl (fun acc t => acc + t.customSmpWrapper) 0
+  trees.foldl (fun acc t => acc + t.customFanoutWrapper) 0
 
 theorem repoWideNineteenTreeZeroRawMutexClosure :
     allNineteenRepoTrees.length = 19 ∧

@@ -15,7 +15,7 @@
 ;;;             staged `S_0`) -> Stage 2 (lookahead predict/dispatch) -> mid-wave
 ;;;             SRFI-226 suspension (`'emmu/trap-syscall-suspend`, `WATCH-ONLY`
 ;;;             pin detach when `wait_ms > 10 ms`) with caller `S_0` untouched!
-;;;           * Phase B (`resume-microkernel-wave!`): cross-thread True-SMP
+;;;           * Phase B (`resume-microkernel-wave!`): cross-thread Actor-Fanout
 ;;;             migration & resume via `trap-resume-with-capsule!` (`KLTC` v1
 ;;;             graft) -> Stage 4 (active-subspace narrow + wavefront fork +
 ;;;             conjunctive relational oracles) -> lookahead reconcile -> atomic
@@ -272,7 +272,7 @@
     (set! wt.active-pins (fx- wt.active-pins 1)))
   (set! (async-wave-slot-pin-mode sl) 'none))
 
-;; Phase B: Cross-thread True-SMP resume with double-sealed binary `KLTC` v1 capsule.
+;; Phase B: Cross-thread Actor-Fanout resume with double-sealed binary `KLTC` v1 capsule.
 ;; Non-owner `403` (incl. `u32` collision) & tampered `422` (when `abort-on-error?: #f`)
 ;; leave the suspended wave LIVE (Anti-DoS `REQ-SUSP-2`).
 (def (resume-microkernel-wave! (wt : async-microkernel-wave-table)

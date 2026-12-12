@@ -7,7 +7,7 @@
 ;;;   - RT-29a/b: Continuation double-park swap-detach (zero pin leak), dirty/backward reattach
 ;;;               rejection, and WATCH-ONLY clone QSBR epoch preservation (zero time-travel UAF).
 ;;;   - RT-30:    Lock-free `still-wire-ring` per-slot exclusive borrow + saturation fallback
-;;;               under True-SMP contention (zero mid-flight wraparound clobber).
+;;;               under Actor-Fanout contention (zero mid-flight wraparound clobber).
 ;;;   - RT-31a/b: `epistemic-execution-backbone` serialized quadruple-epoch compose/fold/repair
 ;;;               under concurrent supersession + fail-closed graft/sink-tail after close.
 ;;;   - RT-32a/b: `decision-head-sanitize-max-tokens` non-finite/DoS clamp + atomic runtime box
@@ -167,7 +167,7 @@
           (check (still-wire-ring-release-slot! ring i0) => #f) ;; idempotent double-release
           (check (still-wire-ring-release-slot! ring i1) => #t)
           (check (still-wire-ring-active-borrows ring) => 0))
-        ;; True-SMP 8-thread contention over 2 slots: zero byte clobbers!
+        ;; Actor-Fanout 8-thread contention over 2 slots: zero byte clobbers!
         (let* ((corrupt (make-atomic-fxbox 0))
                (workers
                 (let mk ((tid 1) (acc '()))

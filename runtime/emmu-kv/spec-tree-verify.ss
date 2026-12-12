@@ -51,7 +51,7 @@
         quantize-emmu-gdn-q8-state!
         compile-emmu-gdn-q8-spec-plan/caps
         compile-emmu-gdn-q8-spec-plan
-        execute-emmu-gdn-q8-spec-tree-smp!)
+        execute-emmu-gdn-q8-spec-tree-fanout!)
 
 (def +emmu-spec-max-tree-k+ 16)
 
@@ -167,7 +167,7 @@
   (compile-emmu-gdn-q8-spec-plan/caps
     (active-substrate-caps) n-heads K dk dv weaver-domain desired-workers))
 
-(def (execute-emmu-gdn-q8-spec-tree-smp! (plan : emmu-gdn-q8-spec-plan)
+(def (execute-emmu-gdn-q8-spec-tree-fanout! (plan : emmu-gdn-q8-spec-plan)
                                          (topo : emmu-spec-tree-topology)
                                          (state-i8-u8 : :u8vector)
                                          (state-scales : :f32vector)
@@ -192,17 +192,17 @@
            (per     (fxquotient (fx+ nh (fx- workers 1)) workers))
            (slices  (fxquotient (fx+ nh (fx- per 1)) per)))
       (unless (and (fx= t.k K) (fx>= commit-len 0) (fx<= commit-len K))
-        (error "execute-emmu-gdn-q8-spec-tree-smp!: K/commit-len mismatch" K t.k commit-len))
+        (error "execute-emmu-gdn-q8-spec-tree-fanout!: K/commit-len mismatch" K t.k commit-len))
       (if (fx= slices 1)
         (let ((ok (emmu-gdn-q8-spec-tree-range!
                     state-i8-u8 state-scales q-tree k-tree v-tree alpha-tree beta-tree
                     t.parent t.ancestor-mask accept-path
                     nh 0 nh K commit-len dk dv wdom expected-domain out-tree)))
           (unless (fx= ok 1)
-            (error "execute-emmu-gdn-q8-spec-tree-smp!: C Q8_0 I8MM spec-tree kernel failed"))
+            (error "execute-emmu-gdn-q8-spec-tree-fanout!: C Q8_0 I8MM spec-tree kernel failed"))
           1)
         (begin
-          (dynamic-wave-execute-smp!
+          (dynamic-wave-execute-fanout!
             slices slab-pool
             (lambda (_wid _slab sidx)
               (let* ((lo (fx* sidx per))
@@ -212,6 +212,6 @@
                            t.parent t.ancestor-mask accept-path
                            nh lo hi K commit-len dk dv wdom expected-domain out-tree)))
                 (unless (fx= ok 1)
-                  (error "execute-emmu-gdn-q8-spec-tree-smp!: C slice failed" lo hi K))))
+                  (error "execute-emmu-gdn-q8-spec-tree-fanout!: C slice failed" lo hi K))))
             slices 1)
           slices)))))

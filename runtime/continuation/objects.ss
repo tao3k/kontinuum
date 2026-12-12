@@ -5,7 +5,7 @@
 ;;; Clean object-layer facade for `Runtime.continuation`:
 ;;; Multi-prompt delimited continuation control objects, algebraic inference
 ;;; effects, and composable inference runners delegating low-level SRFI-226/230
-;;; mechanics to `Runtime.smp-primitives` and pure brackets to `funcs.ss`.
+;;; mechanics to `Runtime.fanout-primitives` and pure brackets to `funcs.ss`.
 
 (import
         :tao3k/kontinuum/runtime/emmu-kv/emmu-slab-arena "./types.ss"

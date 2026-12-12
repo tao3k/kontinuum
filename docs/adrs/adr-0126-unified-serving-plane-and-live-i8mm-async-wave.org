@@ -64,7 +64,7 @@ identifying five actionable architectural & security findings (=F12..F16=) plus 
   1. Stage 4 inside =start-resumable-microkernel-wave!= / =resume-microkernel-wave!= was only
      exercised with a pure-Scheme mock =score-fn= rather than live C11 =ADR-0113= ARM64 =I8MM Q6_K=.
   2. =resume-microkernel-wave!= replay =409= was verified sequentially, not under an 8-thread
-     True-SMP concurrent spin-barrier race (=1x200 / 7x409=).
+     Actor-Fanout concurrent spin-barrier race (=1x200 / 7x409=).
 - *=F16= (P3 Hygiene — Non-finite SSE float serialization)*:
   =runtime/emmu/adaptive-serving-wave.ss:168-189= formats float scores via =(number->string sc)=,
   which emits invalid JSON =+nan.0= / =+inf.0= on non-finite values. Our unified serving wrapper
@@ -139,7 +139,7 @@ Cache & feedback admission (=REQ-IDWR-73..74=) SHALL require =emmu_cache_native_
 :SYSML_REQ: REQ-SERV-4
 :END:
 Two-phase async waves SHALL support live C11 =ADR-0113= ARM64 =I8MM Q6_K= sparse =LM-Head= + CEGAR
-scoring inside Stage 4 after cross-thread resume, and under =N= concurrent True-SMP
+scoring inside Stage 4 after cross-thread resume, and under =N= concurrent Actor-Fanout
 =resume-microkernel-wave!= calls on one suspended wave SHALL yield exactly =1= HTTP =200= winner
 and =N - 1= HTTP =409= rejections with zero leaked continuations or pins.
 
@@ -160,4 +160,4 @@ ahead of =/v1/microkernel/*=, and certify pairwise prefix disjointness across al
 - Quint =0.33.0=: [[file:../../dev/proofs/quint/unified-serving-plane/unified_serving_plane.qnt][unified_serving_plane.qnt]] (=50,000 x 60= adversarial traces, =10= invariants, =0= violations).
 - Lean 4: [[file:../../dev/proofs/lean/UnifiedServingPlaneSafety.lean][UnifiedServingPlaneSafety.lean]] (=30= public theorems, =0= private, =-DwarningAsError=true=, =453= cumulative authored public theorems).
 - Runtime & Server: [[file:../../runtime/residency/microkernel-serving-governor.ss][microkernel-serving-governor.ss]], [[file:../../server/delta-strata-microkernel-serving.ss][delta-strata-microkernel-serving.ss]], [[file:../../server/delta-strata-async-microkernel-wave.ss][delta-strata-async-microkernel-wave.ss]], [[file:../../server/scheduler-plane/plane-roots.ss][plane-roots.ss]].
-- Real-Hardware E2E: [[file:../../t/integration/server/unified-serving-and-live-i8mm-async-wave-e2e-test.ss][unified-serving-and-live-i8mm-async-wave-e2e-test.ss]] (live C11 =I8MM Q6_K= inside resumed async wave + 8-thread True-SMP spin-barrier race =1x200 / 7x409=).
+- Real-Hardware E2E: [[file:../../t/integration/server/unified-serving-and-live-i8mm-async-wave-e2e-test.ss][unified-serving-and-live-i8mm-async-wave-e2e-test.ss]] (live C11 =I8MM Q6_K= inside resumed async wave + 8-thread Actor-Fanout spin-barrier race =1x200 / 7x409=).

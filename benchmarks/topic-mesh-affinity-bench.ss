@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; True-SMP Partitioned Topic Mesh, Wait-Free Affinity & MoE Expert
+;;; Actor-Fanout Partitioned Topic Mesh, Wait-Free Affinity & MoE Expert
 ;;; Residency Routing Benchmark (`benchmarks/topic-mesh-affinity-bench.ss`,
 ;;; ADR-0073 §3.9 Laws 2, 4 & 5 / `REQ-ANIP-2/4/5`).
 

@@ -16,7 +16,7 @@ The monolithic =server/idwr-mesh/standard-serving-protocol.ss= (585 lines) held 
 
 * 2. Modular Blue-Team Architecture
 
-We split =server/idwr-mesh/standard-serving-protocol.ss= into four focused single-responsibility modules registered in =server/idwr-mesh/build.ss= (each under 420 lines, zero raw =mutex-lock!=, zero custom SMP abstractions, zero FFI):
+We split =server/idwr-mesh/standard-serving-protocol.ss= into four focused single-responsibility modules registered in =server/idwr-mesh/build.ss= (each under 420 lines, zero raw =mutex-lock!=, zero custom fan-out abstractions, zero FFI):
 
 - =server/idwr-mesh/standard-serving-codec.ss=: Pure request-path parsing, RFC 8594 deprecation header resolution (=standard-deprecation-headers=), model-family canonicalization, OpenAI response & error serialization, and fail-closed request/response-ID validation (=standard-protocol-validate-response-request=, =standard-protocol-valid-response-id?=).
 - =server/idwr-mesh/standard-serving-state.ss=: Native =:std/sync/atomic= & =:std/sync/mutex-guard= state controller per gateway lifecycle:
@@ -32,4 +32,4 @@ We split =server/idwr-mesh/standard-serving-protocol.ss= into four focused singl
 - *Lean 4*: [[file:../../dev/proofs/lean/StandardServingProtocolSyncAndLifecycleSafety.lean][StandardServingProtocolSyncAndLifecycleSafety.lean]] — 5 Red-Team counterexamples + Blue-Team inductive, trace, tear-free packed sleep, exact-once duplicate-leave no-op, admin-guard, fail-closed firewall, and bounded-FIFO theorems (=0= sorry, =0= custom axioms, =0= warnings).
 - *Quint*: [[file:../../dev/proofs/quint/standard_serving_protocol_sync_lifecycle_spec.qnt][standard_serving_protocol_sync_lifecycle_spec.qnt]] — 6 deterministic scenario tests + 2,000 x 50 random simulation traces preserving =invAll= (=0= violations).
 - *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/standard-serving-protocol-sync-lifecycle.sysml][standard-serving-protocol-sync-lifecycle.sysml]] — =REQ-SSPP-1..6= strict validation (=0= errors).
-- *Live Gerbil Verification*: =t/yanxu/Server/standard-serving-protocol-sync-lifecycle-pbt-test.ss= (declarative =Std.Testing= PBT, =O(1)= complexity law, microbenchmark) + =GAMBOPT=p4= True-SMP =:std/sync/nursery= stress validation.
+- *Live Gerbil Verification*: =t/yanxu/Server/standard-serving-protocol-sync-lifecycle-pbt-test.ss= (declarative =Std.Testing= PBT, =O(1)= complexity law, microbenchmark) + =GAMBOPT=p4= Actor-Fanout =:std/sync/nursery= stress validation.

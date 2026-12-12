@@ -216,7 +216,7 @@
                  (else (fx+ 4 (fxand (equal?-hash proj-mode) #xFFFF))))))
     (fxior (fxarithmetic-shift-left pcode 1) (if thinking? 1 0))))
 
-;; Exact-once lock-free CAS policy-epoch synchronization across SMP actors.
+;; Exact-once lock-free CAS policy-epoch synchronization across fan-out actors.
 (def (decision-head-runtime-sync-policy-epoch! (rt : live-decision-head-runtime)) => :boolean
   (if (live-decision-head-runtime-closed? rt)
     #f

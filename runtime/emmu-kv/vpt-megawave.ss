@@ -12,7 +12,7 @@
 ;;;   - Directly drives real Apple Silicon Metal 3 VPT Mega-Wave kernels
 ;;;     (`kont_metal_vpt_dispatch_megawave_slc_async` + `kont_metal_vpt_online_exfold_slc_update`
 ;;;      + `kont_metal_vpt_await_cb`) overlapped asynchronously with TDP-paced
-;;;     4 E-Core `ATTN-3` Stage-0 workers via `dynamic-wave-execute-tdp-paced-smp!`.
+;;;     4 E-Core `ATTN-3` Stage-0 workers via `dynamic-wave-execute-tdp-paced-fanout!`.
 
 (import :tao3k/kontinuum/runtime/emmu-kv/container-lineage-ops
         :tao3k/kontinuum/runtime/substrate-bridge/host-os-probe
@@ -62,7 +62,7 @@
         vpt-megawave-await-result-nan-count
         await-vpt-megawave!
         refresh-vpt-online-exfold-slc!
-        execute-vpt-megawave-2bank-overlapped-smp!)
+        execute-vpt-megawave-2bank-overlapped-fanout!)
 
 (def +vpt-megawave-cap-merkle-4096+   1)
 (def +vpt-megawave-cap-spine-join+    2)
@@ -223,11 +223,11 @@
 
 ;; True Zero-Bubble 2-Bank Async Metal 3 VPT Mega-Wave || 4 E-Core TDP-Paced Stage-0 Overlap:
 ;;   Executes `n-waves` back-to-back waves on disjoint UMA banks `epoch & 1` while running
-;;   `stage0-fn` (e.g. 4 E-Core `ATTN-3` Head-Role Split GQA via `dynamic-wave-execute-tdp-paced-smp!`)
+;;   `stage0-fn` (e.g. 4 E-Core `ATTN-3` Head-Role Split GQA via `dynamic-wave-execute-tdp-paced-fanout!`)
 ;;   concurrently while Metal 3 GPU is in-flight! Optionally triggers autonomous Online GPU
 ;;   ExFold + SLC refresh after Wave 0 (`0 B` offline table).
 ;;   Returns `(values results-list online-exfold-ms wall-ms)`.
-(def (execute-vpt-megawave-2bank-overlapped-smp!
+(def (execute-vpt-megawave-2bank-overlapped-fanout!
        (eng :~ vpt-megawave-engine?)
        (n-waves : :fixnum)
        (x-logical :~ f32vector?)
@@ -254,7 +254,7 @@
        serpentine-slc?: (serp? : :boolean := #t)
        online-exfold?:  (online-exfold? : :boolean := #f))
   (when (fx<= n-waves 0)
-    (error "execute-vpt-megawave-2bank-overlapped-smp!: n-waves must be > 0" n-waves))
+    (error "execute-vpt-megawave-2bank-overlapped-fanout!: n-waves must be > 0" n-waves))
   (let ((t0 (time->seconds (current-time)))
         (exfold-ms 0.0)
         (results '())
@@ -271,7 +271,7 @@
                        cold-tail-max: cold-tail-max min-hot-tokens: min-hot-tokens
                        merkle-compact?: merkle? serpentine-slc?: serp?)))
           (unless rcpt
-            (error "execute-vpt-megawave-2bank-overlapped-smp!: submit failed" w ep))
+            (error "execute-vpt-megawave-2bank-overlapped-fanout!: submit failed" w ep))
           ;; While Metal 3 CB[w] is executing asynchronously on GPU bank[ep & 1],
           ;; run CPU 4 E-Core Stage-0 concurrently AND await previous bank[(ep-1) & 1]!
           (when stage0-fn
@@ -281,7 +281,7 @@
                          eng (vpt-megawave-submit-receipt-slot prev-rcpt)
                          tenant-domain y-logical-out)))
               (unless res
-                (error "execute-vpt-megawave-2bank-overlapped-smp!: await prev failed" w))
+                (error "execute-vpt-megawave-2bank-overlapped-fanout!: await prev failed" w))
               (set! results (cons res results))
               (when (and online-exfold? (fx= w 1))
                 (let ((ems (refresh-vpt-online-exfold-slc!
@@ -296,7 +296,7 @@
                    eng (vpt-megawave-submit-receipt-slot prev-rcpt)
                    tenant-domain y-logical-out)))
         (unless res
-          (error "execute-vpt-megawave-2bank-overlapped-smp!: final await failed"))
+          (error "execute-vpt-megawave-2bank-overlapped-fanout!: final await failed"))
         (set! results (cons res results))
         (when (and online-exfold? (fx= n-waves 1))
           (let ((ems (refresh-vpt-online-exfold-slc!

@@ -6,7 +6,7 @@
 ;;; Feature:   ServerFullZeroMutexClosure
 ;;;
 ;;; Fast zero-GPU PBT, O(1) complexity, microbenchmark, and multi-Actor
-;;; True-SMP verification suite for complete eleven-plane server zero-mutex
+;;; Actor-Fanout verification suite for complete eleven-plane server zero-mutex
 ;;; closure across `compute-plane`, `idwr-mesh`, `epistemic-plane`,
 ;;; `scheduler-plane`, `http-plane`, and `delta-strata`.
 
@@ -22,8 +22,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/mesh-serving-sync-governor
         :tao3k/kontinuum/profiles/inference/concurrency-core
         :tao3k/kontinuum/runtime/concurrency/features/adaptive-actor-supervisor/actor-types
-        :tao3k/kontinuum/server/compute-plane/worker-executor
-        :tao3k/kontinuum/server/compute-plane/worker-continuation-lane
+        :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
+        :tao3k/kontinuum/runtime/concurrency/features/fiber-continuation-lane/lane
         :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/types
         :tao3k/kontinuum/runtime/decode/features/bitplane-fastweight/mop
         :tao3k/kontinuum/server/scheduler-plane/mode-selector
@@ -67,32 +67,32 @@
       (trials: 60)
       (seed: 8902)
       ((n (gen-fixnum-range 1 8)))
-      (smp-exec-reset!)
-      (let ((g0 (exec-policy-snapshot-gen (smp-exec-policy-snapshot))))
+      (actor-exec-reset!)
+      (let ((g0 (exec-policy-snapshot-gen (actor-exec-policy-snapshot))))
         (let lp ((i 0))
           (when (fx< i n)
-            (smp-exec-install-policy! +ref-concurrency-default+ +ref-mem-envelope-unbounded+)
+            (actor-exec-install-policy! +ref-concurrency-default+ +ref-mem-envelope-unbounded+)
             (lp (fx+ i 1))))
-        (let ((g1 (exec-policy-snapshot-gen (smp-exec-policy-snapshot))))
+        (let ((g1 (exec-policy-snapshot-gen (actor-exec-policy-snapshot))))
           (and (fx= g0 0)
                (fx= g1 n)
-               (smp-exec-policy-installed?))))))
+               (actor-exec-policy-installed?))))))
   (complexity
     (complexity-law "compute-plane-wait-free-policy-snapshot-is-O1"
       (spec)
       (class: 'O-const)
       (sizes: (32 64 128 256))
       (setup: (n)
-        (smp-exec-reset!)
+        (actor-exec-reset!)
         (let lp ((i 0))
           (when (fx< i n)
-            (smp-exec-install-policy! +ref-concurrency-default+ +ref-mem-envelope-unbounded+)
+            (actor-exec-install-policy! +ref-concurrency-default+ +ref-mem-envelope-unbounded+)
             (lp (fx+ i 1))))
         n)
       (op: (_ctx _n)
         (let lp ((i 0) (acc 0))
           (if (fx< i 64)
-            (lp (fx+ i 1) (fx+ acc (exec-policy-snapshot-gen (smp-exec-policy-snapshot))))
+            (lp (fx+ i 1) (fx+ acc (exec-policy-snapshot-gen (actor-exec-policy-snapshot))))
             acc)))))
   (benchmarks
     (benchmark "clh-fifo-completion-gate-uncontended"
@@ -183,10 +183,10 @@
     (test-case "Compute, Epistemic, Scheduler, HTTP, and Delta-Strata registries run zero-mutex"
       ;; Compute-plane fiber scheduler
       (let ((sched (create-kont-fiber-scheduler 'sfzmc-test 32)))
-        (check (smp-exec-continuation-scheduler-closed? sched) => #f)
-        (check (smp-exec-fiber-scheduler-suspended-count sched) => 0)
-        (smp-exec-continuation-scheduler-close! sched)
-        (check (smp-exec-continuation-scheduler-closed? sched) => #t))
+        (check (actor-exec-continuation-scheduler-closed? sched) => #f)
+        (check (actor-exec-fiber-scheduler-suspended-count sched) => 0)
+        (actor-exec-continuation-scheduler-close! sched)
+        (check (actor-exec-continuation-scheduler-closed? sched) => #t))
       ;; Epistemic-plane trace recorder (AtomicBox CLH FIFO gate)
       (let ((tr (make-bitplane-trace-recorder-empty)))
         (check (bitplane-trace-recorder? tr) => #t)

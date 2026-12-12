@@ -9,7 +9,7 @@
 ;;;      Recurrent Latent Depth (`WorkspaceEntry`, `CrossPassMixer`, Pass-Gated
 ;;;      LoRA, Coda LoRA, `LoopCD-Hidden`, Pass-Indexed O(1) Prefix-Segment COW,
 ;;;      Real `v3.1/ckpt_200.safetensors` Schema Loader)
-;;;   3. True-SMP (`-:p4`) Concurrent Multi-Branch SRFI-226 Delimited-Continuation
+;;;   3. Actor-Fanout (`-:p4`) Concurrent Multi-Branch SRFI-226 Delimited-Continuation
 ;;;      Adaptive Depth Escalation (`T=1 -> T=3`) with Fail-Closed Pass-Watermark
 ;;;      Custody Validation & Zero COW Slab/Segment Leak
 ;;;   4. Live Apple M2 Pro 4096-wide Hybrid DeltaNet Quantization Comparison
@@ -113,12 +113,12 @@
                  (< (qwen35-hybrid-cow-budget-mb 'ptq1_0 3 8 64) 9000))
       (error "Scheme Oracle vs C11 parity failed"))))
 
-(def (verify-smp-continuation-adaptive-depth-escalation!)
-  ;; 4 concurrent True-SMP worker threads running SRFI-226 delimited continuations
+(def (verify-fanout-continuation-adaptive-depth-escalation!)
+  ;; 4 concurrent Actor-Fanout worker threads running SRFI-226 delimited continuations
   ;; with dynamic per-clause depth escalation (T=1 -> T=3 + LoopCD-Hidden) and
   ;; atomic Pass-Indexed O(1) persistent prefix-segment COW rollback!
   (let* ((m-f32 (c-kont-model-create-hybrid-ssm 6 128 4 2 1 4 32 32 4 "SSASSS" 0 0 0 0 64 4 20260417))
-         (gguf-path (string-append "/tmp/kont-smp-looped-" (number->string (##os-getpid)) ".gguf"))
+         (gguf-path (string-append "/tmp/kont-fanout-looped-" (number->string (##os-getpid)) ".gguf"))
          (_ (unless (= (c-kont-model-save-gguf m-f32 gguf-path 11) 1)
               (error "failed to save PTQ1_0 GGUF")))
          (m (c-kont-model-load gguf-path "auto" "auto" 4)))
@@ -154,7 +154,7 @@
                                     (if (= want 1) (c-kont-batch-result-token bc 0) last-tok))))))))))
                 (mutex-unlock! eng-mx)
                 res)))
-           ;; Spawn 4 True-SMP threads simultaneously exercising SRFI-226
+           ;; Spawn 4 Actor-Fanout threads simultaneously exercising SRFI-226
            ;; fast-clause T=1 -> escalated T=3 + warm O(1) COW rollback from pos=4!
            (threads
             (map
@@ -223,7 +223,7 @@
         (let-values (((ok1 r1) (portable-checkpoint-validate desc-ok target-max-passes: 4))
                      ((ok2 r2) (portable-checkpoint-validate desc-bad target-max-passes: 4))
                      ((ok3 r3) (portable-checkpoint-validate desc-ok target-max-passes: 2)))
-          (displayln "[SMP-SRFI226] logical_slots=" slots " threads=4 results=" results
+          (displayln "[FANOUT-SRFI226] logical_slots=" slots " threads=4 results=" results
                      " live_blks=" live-blks " live_segs=" live-segs)
           (displayln "[CUSTODY] valid_T3=(" ok1 "," r1 ") watermark_downgrade=(" ok2 "," r2
                      ") exceeds_max=(" ok3 "," r3 ")")
@@ -233,13 +233,13 @@
                        ok1 (eq? r1 'ok)
                        (not ok2) (eq? r2 'loop-pass-watermark-violation)
                        (not ok3) (eq? r3 'loop-pass-watermark-violation)
-                       ;; All 4 concurrent SMP threads produce identical deterministic tokens
+                       ;; All 4 concurrent fan-out threads produce identical deterministic tokens
                        ;; and warm O(1) COW T=3 resume matches full T=3!
                        (every-p (lambda (r)
                                   (and (equal? (cdr r) (cdar results))
                                        (= (caddr r) (cadddr r))))
                                 results))
-            (error "SMP SRFI-226 adaptive depth escalation verification failed"))))
+            (error "fan-out SRFI-226 adaptive depth escalation verification failed"))))
       (c-kont-engine-destroy eng)
       (emmu-arena-destroy! arena)
       (c-kont-model-destroy m))))
@@ -254,8 +254,8 @@
     (displayln "[0-ULP] CPU=" r-cpu " METAL=" r-mtl)
     (unless (and (= r-cpu 1) (= r-mtl 1))
       (error "Looped PTQ1_0 0-ULP oracle failed" r-cpu r-mtl)))
-  ;; 3. True-SMP SRFI-226 Adaptive Depth Escalation + Pass-Watermark Fail-Closed Custody
-  (verify-smp-continuation-adaptive-depth-escalation!)
+  ;; 3. Actor-Fanout SRFI-226 Adaptive Depth Escalation + Pass-Watermark Fail-Closed Custody
+  (verify-fanout-continuation-adaptive-depth-escalation!)
   ;; 4. Live Apple M2 Pro 4096-wide Hybrid DeltaNet Benchmark + 27B Memory Budget
   (let* ((dts '((11 "PTQ1_0(1.75b)" ptq1_0)
                 (10 "MXFP4(4.25b)"  mxfp4)

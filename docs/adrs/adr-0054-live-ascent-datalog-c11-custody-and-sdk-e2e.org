@@ -35,7 +35,7 @@ remained:
 1. *Live Embedded Datalog (Charter Route 2 Item #4)*:
    [[file:../../compiler/c4-graph-kv/relations.ss][relations.ss]] implemented a
    6-rule =:gerbil-ascent/program/api= semi-naive Datalog analyzer, but could
-   not be linked into AOT True-SMP =kontinuum-serve= because it imported
+   not be linked into AOT Actor-Fanout =kontinuum-serve= because it imported
    =:clan/poo= types, leaving [[file:../../server/graph-kv-serve.ss][graph-kv-serve.ss]]
    on procedural helpers without declarative cycle detection or cross-session
    Spine sharing discovery.
@@ -134,7 +134,7 @@ Booted compiled =.gerbil/bin/kontinuum-serve= on Apple M2 Pro Metal:
   - Cumulative live C11 custody checks recorded on =/metrics=: =c11_custody_checks=8=.
 
 ** Verification Matrix
-- True-SMP Server Integration:
+- Actor-Fanout Server Integration:
   - [[file:../../t/integration/server/c11-program-custody-ffi-test.ss][c11-program-custody-ffi-test.ss]] (=SUITE-OK=)
   - [[file:../../t/integration/server/ascent-c4-live-test.ss][ascent-c4-live-test.ss]] (=SUITE-OK=)
   - [[file:../../t/integration/server/continuation-vm-test.ss][continuation-vm-test.ss]] (=SUITE-OK=)

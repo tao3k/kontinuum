@@ -15,7 +15,7 @@
   invariants: '(invDfaLockFreeCasSecurity
                 invCudaLineageMlaSafety
                 invFrontierFormatBounds
-                invSmpDfaBarrier
+                invFanoutDfaBarrier
                 invEpochMonotone
                 invAll))
 

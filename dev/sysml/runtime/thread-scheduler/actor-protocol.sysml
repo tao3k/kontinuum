@@ -8,6 +8,6 @@ package GerbilActorProtocol {
     }
     part concurrency : YuanxuModule {
         doc /* runtime/concurrency/interface.ss owns one-shot transitions and
-           nursery operations on the Gambit SMP substrate. */
+           nursery operations on the Gambit multicore substrate. */
     }
 }

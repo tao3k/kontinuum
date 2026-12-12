@@ -3,13 +3,13 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Namespace: :tao3k/kontinuum/server/scheduler-plane/scheduler-wave-exec
-;;; Feature:   Bounds-checked decode wave staging, parallel Gambit-SMP
+;;; Feature:   Bounds-checked decode wave staging, parallel Gambit-Multicore
 ;;;            Byte-DFA bitset pre-staging, unified Post-Bandwidth `[800, 1500] us`
 ;;;            120Hz VSync pre-wave admission, async/sliced GPU dispatch,
-;;;            parallel SMP stochastic sampling, and deterministic wave
+;;;            parallel fan-out stochastic sampling, and deterministic wave
 ;;;            retirement.
 ;;;
-;;; Strictly ZERO `Any` / `:t` types and ZERO custom SMP lock abstractions.
+;;; Strictly ZERO `Any` / `:t` types and ZERO custom fan-out lock abstractions.
 
 (import :std/sync/atomic
         (only-in :clan/poo/object .call)
@@ -31,21 +31,21 @@
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
         :tao3k/kontinuum/server/continuation-plane/rollback-engine
-        :tao3k/kontinuum/server/compute-plane/worker-executor
+        :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/server/compute-plane/batch-prep)
 
 (export scheduler-stage-decode-wave!
         scheduler-retire-decode-wave!)
 
 ;; Pre-stage 152k-vocab DFA + ban-bitset intersections concurrently across
-;; Gambit-SMP P-cores when batch cardinality meets the silicon cutoff.
-(def (%prestage-smp-step-bitsets! (s : server-state)
+;; Gambit-Multicore P-cores when batch cardinality meets the silicon cutoff.
+(def (%prestage-fanout-step-bitsets! (s : server-state)
                                   (cand-vec : :vector)
                                   (n-cands : :fixnum)
                                   (vocab-size : :fixnum)
-                                  (smp-bs-vec : :vector)
-                                  (smp-pop-vec : :s32vector)
-                                  (smp-eligible : :vector))
+                                  (fanout-bs-vec : :vector)
+                                  (fanout-pop-vec : :s32vector)
+                                  (fanout-eligible : :vector))
   => :void
   (let ((jobs (make-vector n-cands #f))
         (any-constrained? #f)
@@ -66,20 +66,20 @@
                                created))
                          #f)))
               (vector-set! jobs i (vector r.dfa r.dfa-state r.bitset sbs))
-              (vector-set! smp-eligible i #t)
+              (vector-set! fanout-eligible i #t)
               (set! any-constrained? #t))))
         (plp (fx+ i 1))))
     (when any-constrained?
       (if any-cold-dfa?
-        (when (smp-exec-parallel-balanced!
+        (when (actor-exec-parallel-balanced!
                 'cold-dfa n-cands
                 (lambda (_tid _sbuf lo hi)
                   (let lp ((idx lo))
                     (when (fx< idx hi)
                       (let ((job (vector-ref jobs idx)))
                         (if (not job)
-                          (begin (vector-set! smp-bs-vec idx #f)
-                                 (s32vector-set! smp-pop-vec idx -1))
+                          (begin (vector-set! fanout-bs-vec idx #f)
+                                 (s32vector-set! fanout-pop-vec idx -1))
                           (let* ((dfa (vector-ref job 0))
                                  (ds  (:- (vector-ref job 1) :fixnum))
                                  (bbs (vector-ref job 2))
@@ -92,16 +92,16 @@
                                              sbs)
                                             (dbs dbs)
                                             (else bbs))))
-                            (vector-set! smp-bs-vec idx ebs)
-                            (s32vector-set! smp-pop-vec idx
+                            (vector-set! fanout-bs-vec idx ebs)
+                            (s32vector-set! fanout-pop-vec idx
                                             (if ebs (emmu-bitset-popcount ebs) -1)))))
                       (lp (fx+ idx 1)))))
-                1 (smp-exec-cutoff 'cold-dfa) (smp-exec-pool-workers))
+                1 (actor-exec-cutoff 'cold-dfa) (actor-exec-pool-workers))
           (scheduler-fastpath-record-cold-dfa-ws!))
-        (smp-parallel-stage-step-bitsets!
-          jobs smp-bs-vec smp-pop-vec vocab-size s.tok
-          (smp-exec-cutoff 'warm-dfa)
-          (smp-exec-pool-workers)))))
+        (fanout-stage-step-bitsets!
+          jobs fanout-bs-vec fanout-pop-vec vocab-size s.tok
+          (actor-exec-cutoff 'warm-dfa)
+          (actor-exec-pool-workers)))))
   (void))
 
 ;; Stage and submit a decode wave on `s.bctx` (Slot 1 when overlapped with
@@ -125,18 +125,18 @@
         (c-kont-batch-reset s.bctx)
         (let* ((cand-vec (list->vector cands))
                (n-cands (vector-length cand-vec))
-               (use-smp-bs? (fx>= n-cands (smp-exec-cutoff 'cold-dfa)))
-               (smp-bs-vec (and use-smp-bs? (make-vector n-cands #f)))
-               (smp-pop-vec (and use-smp-bs? (make-s32vector n-cands -1)))
-               (smp-eligible (and use-smp-bs? (make-vector n-cands #f)))
+               (use-fanout-bs? (fx>= n-cands (actor-exec-cutoff 'cold-dfa)))
+               (fanout-bs-vec (and use-fanout-bs? (make-vector n-cands #f)))
+               (fanout-pop-vec (and use-fanout-bs? (make-s32vector n-cands -1)))
+               (fanout-eligible (and use-fanout-bs? (make-vector n-cands #f)))
                (cur-active active)
                (wave '()))
-          (when use-smp-bs?
-            (%prestage-smp-step-bitsets!
+          (when use-fanout-bs?
+            (%prestage-fanout-step-bitsets!
               s cand-vec n-cands vocab-size
-              (:- smp-bs-vec :vector)
-              (:- smp-pop-vec :s32vector)
-              (:- smp-eligible :vector)))
+              (:- fanout-bs-vec :vector)
+              (:- fanout-pop-vec :s32vector)
+              (:- fanout-eligible :vector)))
           (let slp ((i 0 :- :fixnum))
             (when (fx< i n-cands)
               (using (r (vector-ref cand-vec i) :- gen-req)
@@ -155,15 +155,15 @@
                         (and r.seq
                              (scheduler-decode-step-bounds-valid?
                                plen pvec-len pos s.max-seq-len in-tok vocab-size)))
-                       (from-smp? (and use-smp-bs? (vector-ref (:- smp-eligible :vector) i)))
+                       (from-fanout? (and use-fanout-bs? (vector-ref (:- fanout-eligible :vector) i)))
                        (bs (if bounds-ok?
-                             (if from-smp?
-                               (vector-ref (:- smp-bs-vec :vector) i)
+                             (if from-fanout?
+                               (vector-ref (:- fanout-bs-vec :vector) i)
                                (effective-step-bitset! s r))
                              #f))
                        (bs-pop (cond
                                  ((not bounds-ok?) -1)
-                                 (from-smp? (s32vector-ref (:- smp-pop-vec :s32vector) i))
+                                 (from-fanout? (s32vector-ref (:- fanout-pop-vec :s32vector) i))
                                  (bs (emmu-bitset-popcount bs))
                                  (else -1))))
                   (cond
@@ -236,7 +236,7 @@
 
 ;; Retire a staged decode wave, overlapping lock-free ingress drain and Tier-3
 ;; NVMe prefix prefetch behind the GPU-busy shadow window, then running parallel
-;; Gambit-SMP batch sampling and applying token/clause updates.
+;; Gambit-Multicore batch sampling and applying token/clause updates.
 ;; Returns `(values next-active dc-ms)`.
 (def (scheduler-retire-decode-wave! (st : server-state)
                                     ds-pipe
@@ -273,29 +273,29 @@
             ordered-wave)
           (begin
             (record-plain-wave-feedback! wlen dc-ms (not pf-active?))
-            (let* ((n-host-smp
+            (let* ((n-host-workers
                     (let cnt-lp ((ws ordered-wave :- :list) (c 0 :- :fixnum))
                       => :fixnum
                       (if (null? ws)
                         c
                         (using (rr (vector-ref (car ws) 0) :- gen-req)
                           (cnt-lp (cdr ws) (if (req-needs-host-sampler? rr) (fx+ c 1) c))))))
-                   (use-smp-sample? (fx>= n-host-smp 2))
-                   (smp-row-slot (if use-smp-sample? (make-s32vector wlen -1) '#s32()))
-                   (smp-toks     (if use-smp-sample? (make-s32vector n-host-smp -1) '#s32()))
-                   (smp-clps     (if use-smp-sample? (make-f64vector n-host-smp 0.0) '#f64()))
-                   (smp-tcnts    (if use-smp-sample? (make-s32vector n-host-smp 0) '#s32()))
-                   (smp-tids     (if use-smp-sample? (make-s32vector (fx* n-host-smp 20) 0) '#s32()))
-                   (smp-tlps     (if use-smp-sample? (make-f64vector (fx* n-host-smp 20) 0.0) '#f64())))
-              (when use-smp-sample?
-                (let ((s-jobs (make-vector n-host-smp #f)))
+                   (use-fanout-sample? (fx>= n-host-workers 2))
+                   (fanout-row-slot (if use-fanout-sample? (make-s32vector wlen -1) '#s32()))
+                   (fanout-toks     (if use-fanout-sample? (make-s32vector n-host-workers -1) '#s32()))
+                   (fanout-clps     (if use-fanout-sample? (make-f64vector n-host-workers 0.0) '#f64()))
+                   (fanout-tcnts    (if use-fanout-sample? (make-s32vector n-host-workers 0) '#s32()))
+                   (fanout-tids     (if use-fanout-sample? (make-s32vector (fx* n-host-workers 20) 0) '#s32()))
+                   (fanout-tlps     (if use-fanout-sample? (make-f64vector (fx* n-host-workers 20) 0.0) '#f64())))
+              (when use-fanout-sample?
+                (let ((s-jobs (make-vector n-host-workers #f)))
                   (let fill ((idx 0 :- :fixnum) (slot 0 :- :fixnum) (ws ordered-wave :- :list))
                     (when (pair? ws)
                       (let ((wv (car ws)))
                         (using (rr (vector-ref wv 0) :- gen-req)
                           (if (req-needs-host-sampler? rr)
                             (using (p rr.sampling :- sampling-params)
-                              (s32vector-set! smp-row-slot idx slot)
+                              (s32vector-set! fanout-row-slot idx slot)
                               (vector-set! s-jobs slot
                                 (vector idx (vector-ref wv 2) rr.gen-ids
                                         (sampling-params-needs-history? p)
@@ -306,9 +306,9 @@
                                         p.bias-ids p.bias-vals p.bias-len))
                               (fill (fx+ idx 1) (fx+ slot 1) (cdr ws)))
                             (fill (fx+ idx 1) slot (cdr ws)))))))
-                  (smp-parallel-sample-batch!
-                    s.engine s-jobs smp-toks smp-clps smp-tcnts smp-tids smp-tlps
-                    (smp-exec-cutoff 'sample) (smp-exec-pool-workers))))
+                  (fanout-sample-batch!
+                    s.engine s-jobs fanout-toks fanout-clps fanout-tcnts fanout-tids fanout-tlps
+                    (actor-exec-cutoff 'sample) (actor-exec-pool-workers))))
               (let ((streamed? #f))
                 (with-unwind-protect
                   (lambda ()
@@ -318,20 +318,20 @@
                           (using (r (vector-ref wv 0) :- gen-req)
                             (let* ((first-step? (vector-ref wv 1))
                                    (step-bs (vector-ref wv 2))
-                                   (pslot (if use-smp-sample? (s32vector-ref smp-row-slot idx) -1)))
+                                   (pslot (if use-fanout-sample? (s32vector-ref fanout-row-slot idx) -1)))
                               (let-values (((nt lp-entry)
                                             (cond
                                               ((fx>= pslot 0)
-                                               (let ((ptok (s32vector-ref smp-toks pslot)))
+                                               (let ((ptok (s32vector-ref fanout-toks pslot)))
                                                  (using (p r.sampling :- sampling-params)
                                                    (if (or (fx< ptok 0) (not p.logprobs?))
                                                      (values ptok #f)
                                                      (values ptok
                                                              (build-logprob-entry-from-arrays
                                                                s.tok ptok
-                                                               (f64vector-ref smp-clps pslot)
-                                                               (s32vector-ref smp-tcnts pslot)
-                                                               smp-tids smp-tlps (fx* pslot 20)))))))
+                                                               (f64vector-ref fanout-clps pslot)
+                                                               (s32vector-ref fanout-tcnts pslot)
+                                                               fanout-tids fanout-tlps (fx* pslot 20)))))))
                                               ((req-needs-host-sampler? r)
                                                (sample-engine-batch-row!
                                                  s.engine s.tok idx step-bs r.gen-ids r.sampling r.decode-step))
@@ -343,5 +343,5 @@
                                         s r idx nt lp-entry dc-ms first-step? eos cur-active batch-emit?: #t))))))
                         (res-loop (fx+ idx 1) (cdr ws)))))
                   (lambda ()
-                    (when streamed? (smp-post-egress-flush-signal! s))))))))
+                    (when streamed? (fanout-post-egress-flush-signal! s))))))))
         (values cur-active dc-ms)))))

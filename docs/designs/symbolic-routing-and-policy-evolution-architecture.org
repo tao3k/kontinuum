@@ -28,7 +28,7 @@
 | Yuanxu Plane | Responsibility | Hard Invariant / Envelope | Implementation Substrate |
 |---|---|---|---|
 | =Compiler= & =Reasoning= | Symbolic-First closure (`|O(C)| = 1`), closed-set narrowing (`2..16`), disjoint bifurcation folding | Zero out-of-grammar proposals (`>= 149,984 / 150,000` pruned before scoring) | [[file:../../compiler/contract-decoder/plan-validator.ss][plan-validator.ss]], [[file:../../reasoning/ascent-think/deduction.ss][deduction.ss]] |
-| =Server.scheduler-plane=, =Server.smp-plane=, =Server.http-plane= | Epistemic request routing and L3-fault-only batching | `unresolvedBifurcations == 0 => 0 GPU submits, 0 B DRAM`; `m >= 2` disjoint faults fold to `1` panel | [[file:../../server/scheduler-plane/scheduler-admission.ss][scheduler-admission.ss]], [[file:../../server/smp-plane/smp-executor.ss][smp-executor.ss]], [[file:../../server/http-plane/kontinuum-serve.ss][kontinuum-serve.ss]] |
+| =Server.scheduler-plane=, =Server.fanout-plane=, =Server.http-plane= | Epistemic request routing and L3-fault-only batching | `unresolvedBifurcations == 0 => 0 GPU submits, 0 B DRAM`; `m >= 2` disjoint faults fold to `1` panel | [[file:../../server/scheduler-plane/scheduler-admission.ss][scheduler-admission.ss]], [[file:../../server/fanout-plane/actor-executor.ss][actor-executor.ss]], [[file:../../server/http-plane/kontinuum-serve.ss][kontinuum-serve.ss]] |
 | =Runtime.evolution= | Local `VCV / NSR / EAS` policy evolver (`kMin`, `trustRadius`, `treeWidth`, `sliceUs`) | `kMin >= 3`, `trustRadius <= 16` shrink-only, `treeWidth in [1, 16]`, `sliceUs in [800, 1500]`, `distributedActive == false` | [[file:../../runtime/evolution/self-evolution-loop.ss][self-evolution-loop.ss]], [[file:../../runtime/evolution/workload-feedback-mutator.ss][workload-feedback-mutator.ss]] |
 
 ** 2. Requirements & Scenarios (1-to-1 SysML v2 Bound)
@@ -40,7 +40,7 @@
 :REQ_MODALITY: MUST
 :END:
 
-=Server.scheduler-plane=, =Server.smp-plane=, and =Server.http-plane= MUST route every request with `unresolvedBifurcations == 0` straight to P-core symbolic execution with `0` GPU submissions and `0 B` DRAM weight reads, reserving GPU batching strictly for irreducible L3 epistemic faults.
+=Server.scheduler-plane=, =Server.fanout-plane=, and =Server.http-plane= MUST route every request with `unresolvedBifurcations == 0` straight to P-core symbolic execution with `0` GPU submissions and `0 B` DRAM weight reads, reserving GPU batching strictly for irreducible L3 epistemic faults.
 
 **** Scenario: Purely Symbolic Code Transform Request
 - WHEN an incoming request resolves to `unresolvedBifurcations == 0` under =Compiler.contract-decoder= and =Reasoning.ascent-think=

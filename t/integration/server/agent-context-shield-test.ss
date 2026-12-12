@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Pure-Scheme True-SMP unit suite for Coding Agent C4 Compaction Shield,
+;;; Pure-Scheme Actor-Fanout unit suite for Coding Agent C4 Compaction Shield,
 ;;; Dynamic-Header Relocation, Canonical Tool Ordering, and Tier-3 KV-Cartridge
 ;;; telemetry (`compiler/stratum-graph-kv/agent-shield.ss` + `server/http-plane/agent-context-shield.ss`).
 

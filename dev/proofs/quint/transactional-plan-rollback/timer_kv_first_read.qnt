@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 module timer_kv_first_read {
-  import fiber_unified_waiter_kernel_smp as W from "./fiber_unified_waiter_kernel_smp"
-  import gerbil_fiber_bridge_smp as G from "./gerbil_fiber_bridge_smp"
+  import fiber_unified_waiter_kernel_fanout as W from "./fiber_unified_waiter_kernel_fanout"
+  import gerbil_fiber_bridge_fanout as G from "./gerbil_fiber_bridge_fanout"
   import org_frontier_registration as R from "./org_frontier_registration"
 
   // One scoped generation, CONTENT_REV=2, manifest=1. Start with an old

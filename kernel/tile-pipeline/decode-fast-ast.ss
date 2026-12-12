@@ -12,7 +12,7 @@
 ;;;   and `#define KONT_DEFINE_FAST_DECODE_KERNELS` boilerplate using pure
 ;;;   Scheme parametric `gpu-dsl` kernel generators!
 ;;;
-;;; Compiled AOT True-SMP & standalone `gxi` shader CST module (composable with POO prototypes).
+;;; Compiled AOT Actor-Fanout & standalone `gxi` shader CST module (composable with POO prototypes).
 
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c/audit

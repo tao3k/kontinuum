@@ -10,7 +10,7 @@
 ;;;
 ;;; 1. Fused Plane-A -> Plane-B EMMU Super32 Batched Pipeline:
 ;;;    Compiles & executes single-pass outward-rounded FP16 [K_min, K_max] pruning
-;;;    directly into batched 4-query shared-KV sparse attention over True-SMP 8W
+;;;    directly into batched 4-query shared-KV sparse attention over Actor-Fanout 8W
 ;;;    (`qh_lo..qh_hi` sharding -> Qwen4 16Q/2KV & Gemma-4 16Q/8KV both use 8 P-cores;
 ;;;    closes Red-Team tampered `kept_blocks` / dirty-Seqlock / cross-tenant escape).
 ;;; 2. Asynchronous Dual-Engine CPU-EMMU / GPU-VPT Overlap Wave Scheduler:
@@ -46,7 +46,7 @@
         emmu-fused-pipeline-plan-workers
         compile-emmu-fused-pipeline-plan/caps
         compile-emmu-fused-pipeline-plan
-        execute-emmu-fused-pipeline-smp!
+        execute-emmu-fused-pipeline-fanout!
         emmu-dual-engine-overlap-plan
         make-emmu-dual-engine-overlap-plan
         emmu-dual-engine-overlap-plan?
@@ -60,7 +60,7 @@
         emmu-dual-engine-overlap-plan-saved-us
         compile-emmu-dual-engine-overlap-plan/caps
         compile-emmu-dual-engine-overlap-plan
-        execute-emmu-overlap-wave-smp!)
+        execute-emmu-overlap-wave-fanout!)
 
 (defstruct emmu-fused-pipeline-plan
   ((batch-size  : :fixnum)
@@ -147,7 +147,7 @@
                                          blk-tokens head-dim wave-domain req-domains
                                          n-sink n-local threshold desired-workers))
 
-(def (execute-emmu-fused-pipeline-smp! (plan : emmu-fused-pipeline-plan)
+(def (execute-emmu-fused-pipeline-fanout! (plan : emmu-fused-pipeline-plan)
                                        (q-batch-f32 : :f32vector)
                                        (k-min-u16 : :u16vector)
                                        (k-max-u16 : :u16vector)
@@ -180,10 +180,10 @@
                     k-slab v-slab B nq nkv 0 nq nb bt hd wdom req-domains
                     nsink nloc thresh inv-sd out-batch-f32 kept-out-u32)))
           (unless (fx= ok 1)
-            (error "execute-emmu-fused-pipeline-smp!: C fused EMMU pipeline failed" B nq nb wdom))
+            (error "execute-emmu-fused-pipeline-fanout!: C fused EMMU pipeline failed" B nq nb wdom))
           1)
         (begin
-          (dynamic-wave-execute-smp!
+          (dynamic-wave-execute-fanout!
             slices slab-pool
             (lambda (_wid _slab sidx)
               (let* ((lo (fx* sidx per))
@@ -193,7 +193,7 @@
                            k-slab v-slab B nq nkv lo hi nb bt hd wdom req-domains
                            nsink nloc thresh inv-sd out-batch-f32 kept-out-u32)))
                 (unless (fx= ok 1)
-                  (error "execute-emmu-fused-pipeline-smp!: C fused slice failed" lo hi B wdom))))
+                  (error "execute-emmu-fused-pipeline-fanout!: C fused slice failed" lo hi B wdom))))
             slices 1)
           slices)))))
 
@@ -252,7 +252,7 @@
 
 ;; Overlaps CPU-EMMU async Chase-Lev wave (`cpu-slices`) with concurrent `gpu-submit-thunk`
 ;; (e.g., Metal VPT MoE dispatch) on the caller thread, then awaits the async handle.
-(def (execute-emmu-overlap-wave-smp! (plan : emmu-dual-engine-overlap-plan)
+(def (execute-emmu-overlap-wave-fanout! (plan : emmu-dual-engine-overlap-plan)
                                      (cpu-slices : :fixnum)
                                      (slab-pool : worker-slab-pool)
                                      (cpu-slice-fn : :procedure)
@@ -262,7 +262,7 @@
     (unless (and (fx> p.wave-domain 0)
                  (not (fx= p.cpu-write-region p.gpu-write-region))
                  (fx>= cpu-slices 1))
-      (error "execute-emmu-overlap-wave-smp!: invalid overlap plan" p.wave-domain cpu-slices))
+      (error "execute-emmu-overlap-wave-fanout!: invalid overlap plan" p.wave-domain cpu-slices))
     (let ((handle (dynamic-wave-execute-async! cpu-slices slab-pool cpu-slice-fn cpu-workers 1)))
       (gpu-submit-thunk)
       (dynamic-wave-await! handle))))

@@ -12,10 +12,10 @@
 
 (def wave-pipeline-test
   (test-suite "Runtime.wave-pipeline Explicit DI (ADR-0097)"
-    (test-case "Runtime.wave-pipeline exposes True-SMP Chase-Lev sync & async wave executors"
+    (test-case "Runtime.wave-pipeline exposes Actor-Fanout Chase-Lev sync & async wave executors"
       (let ((wp (.get (.get Runtime wave-compiler) dynamic-pipeline)))
         (check (object? wp) => #t)
         (check (procedure? (.get wp create-worker-slab-pool)) => #t)
-        (check (procedure? (.get wp dynamic-wave-execute-smp!)) => #t)
+        (check (procedure? (.get wp dynamic-wave-execute-fanout!)) => #t)
         (check (procedure? (.get wp dynamic-wave-execute-async!)) => #t)
         (check (procedure? (.get wp dynamic-wave-await!)) => #t)))))

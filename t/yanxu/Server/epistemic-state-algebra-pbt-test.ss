@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Property-Based, O(1) Complexity, Benchmark, True-SMP Stress, Cryptographic
+;;; Property-Based, O(1) Complexity, Benchmark, Actor-Fanout Stress, Cryptographic
 ;;; Tenant Isolation, and Eleven-Engine Backbone Closure Suite for
 ;;; Epistemic State Algebra (`std/algorithms/epistemic-state-algebra.ss`).
 
@@ -218,7 +218,7 @@
                      ((m-ba d-ba) (esa-compose-right-affine 3 5 2 1)))
           (check (and (= m-ab 6) (= d-ab 8) (= m-ba 6) (= d-ba 11) (not (= d-ab d-ba))) => #t))))
 
-    (test-case "True-SMP Concurrent Seqlock Stress & Exact-Once Atomic Shutdown"
+    (test-case "Actor-Fanout Concurrent Seqlock Stress & Exact-Once Atomic Shutdown"
       (let* ((st      (esa-store-create 256 32 500 4096))
              (done-b  (make-atomic-fxbox 0))
              (bad-b   (make-atomic-fxbox 0))

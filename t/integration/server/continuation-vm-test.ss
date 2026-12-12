@@ -2,8 +2,8 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; True-SMP Server Unit Suite: Route-1 Continuation-Native Programmable
-;;; Inference-Time Compute VM, Async SMP Verifiers & 0-ULP RLVR/GRPO Rollouts
+;;; Actor-Fanout Server Unit Suite: Route-1 Continuation-Native Programmable
+;;; Inference-Time Compute VM, Async fan-out Verifiers & 0-ULP RLVR/GRPO Rollouts
 ;;; (`compiler/program-ir/core.ss`, `server/epistemic-plane/program-verifiers.ss`,
 ;;; `server/continuation-plane/continuation-vm.ss`, `server/http-plane/route-contract.ss`).
 
@@ -113,7 +113,7 @@
         (check (string? (validate-canonical-generate-request bad-conflict)) => #t)
         (check (string? (validate-canonical-generate-request bad-stream)) => #t)))
 
-    (test-case "SMP parallel verifiers: built-in JSON/keys, Byte-DFA regex, fail-closed & opt-in SQLite + Python"
+    (test-case "fan-out parallel verifiers: built-in JSON/keys, Byte-DFA regex, fail-closed & opt-in SQLite + Python"
       (reset-program-verifier-metrics!)
       ;; 1. Built-in JSON schema keys across 4 candidates in parallel
       (let* ((vs (parse-verifier-spec (hash ("kind" "json_schema_keys")
@@ -123,7 +123,7 @@
                             "{\"sql\":\"DROP TABLE x\",\"ok\":true}"
                             "not json at all"
                             "{\"sql\":\"SELECT 2\",\"ok\":false}"))
-             (res (smp-verify-candidates-parallel! vs cands 4)))
+             (res (fanout-verify-candidates-parallel! vs cands 4)))
         (check (vector-ref (vector-ref res 0) 0) => #t)
         (check (vector-ref (vector-ref res 1) 0) => #f)
         (check (vector-ref (vector-ref res 1) 3) => "DROP")
@@ -158,7 +158,7 @@
                                   "```sql\nSELECT SUM(x) FROM t;\n```"
                                   "INVALID SQL SYNTAX"
                                   "SELECT AVG(x) FROM t;"))
-                   (res (smp-verify-candidates-parallel! sv cands 4)))
+                   (res (fanout-verify-candidates-parallel! sv cands 4)))
               (check (vector-ref (vector-ref res 0) 0) => #f)
               (check (vector-ref (vector-ref res 1) 0) => #t)
               (check (vector-ref (vector-ref res 2) 0) => #f)

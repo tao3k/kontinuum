@@ -21,7 +21,7 @@ package KontinuumDelcSliceResidencyGovernor {
      * Eradicates remaining bandwidth-era static cliffs (`(lambda () 0)` live
      * layer-slice pressure blindness, static 192-slab KV slice cap, static
      * 2000 ms victim horizon, bare mutable `*kv-cfg-*`, unguarded Lane-B
-     * DRAM->HBM restores under breaker OPEN, pressure-blind `smp-exec-spec-wave-core!`
+     * DRAM->HBM restores under breaker OPEN, pressure-blind `actor-exec-spec-wave-core!`
      * COW scratch forks & SSM ring allocs, pressure-blind 32KB Pareto KDT sweeps,
      * pressure-blind 4D credit admission & bg VSync quantum stealing, and
      * hardcoded `20000000` avoided-DRAM constant / blind Lane-B distillation)

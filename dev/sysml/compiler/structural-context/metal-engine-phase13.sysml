@@ -6,7 +6,7 @@ package KontinuumMetalEnginePhase13 {
     private import Kontinuum::KontinuumInvariant;
 
     requirement <'REQ-PHASE13-FLASH-SEQFMA-FENCE'> phase13FlashSeqFmaAndFence : 'KontinuumInvariant' {
-        doc /* Phase 13 pure-engine Metal invariants: (1) Bank-conflict-free Zero-MMA Sequential-FMA FlashGQA kernels (`1row_4sg_seqfma_{d64,d128}`, `cow2_8sg_seqfma_d128`) MUST be gated by startup 0-ULP silicon verification (`seqfma_0ulp_verified`) and restricted to decode/non-uniform batches while keeping uniform chunked prefill on hardware MMA; (2) Hardware `MTLSharedEvent` completion wakeup on a `QOS_CLASS_USER_INTERACTIVE` queue uses atomic single-leave fallback on `addCompletedHandler:` and keeps `kont_metal_ticket_status` strictly non-blocking so Gambit SMP GC safepoints and HTTP 503 backpressure stay below the 50 ms SLO; (3) All `csrc/metal/{shaders,runtime,exec}/` modules stay under 1,000 lines. */
+        doc /* Phase 13 pure-engine Metal invariants: (1) Bank-conflict-free Zero-MMA Sequential-FMA FlashGQA kernels (`1row_4sg_seqfma_{d64,d128}`, `cow2_8sg_seqfma_d128`) MUST be gated by startup 0-ULP silicon verification (`seqfma_0ulp_verified`) and restricted to decode/non-uniform batches while keeping uniform chunked prefill on hardware MMA; (2) Hardware `MTLSharedEvent` completion wakeup on a `QOS_CLASS_USER_INTERACTIVE` queue uses atomic single-leave fallback on `addCompletedHandler:` and keeps `kont_metal_ticket_status` strictly non-blocking so Gambit multicore GC safepoints and HTTP 503 backpressure stay below the 50 ms SLO; (3) All `csrc/metal/{shaders,runtime,exec}/` modules stay under 1,000 lines. */
     }
 
     part def Phase13MetalEngineContract {

@@ -11,7 +11,7 @@
   c-kont-idwr-memtree-leaf-admitted
   c-kont-idwr-backtrack-budget-admitted
   c-kont-idwr-symbolic-prune-admitted
-  c-kont-idwr-smp-amb-admitted
+  c-kont-idwr-fanout-amb-admitted
   c-kont-idwr-actor-coalesce-admitted
   c-kont-idwr-consolidate-admitted
   c-kont-idwr-triplane-tx-admitted
@@ -81,7 +81,7 @@
 (def (c-kont-idwr-symbolic-prune-admitted k-raw k-surviving n-eliminated n-dred-tainted forced-winner-valid gpu-skipped)
   (if (or (= k-raw 0) (> k-raw 20)) 0 (if (or (> k-surviving k-raw) (> n-eliminated k-raw)) 0 (if (not (= (+ k-surviving n-eliminated) k-raw)) 0 (if (or (> forced-winner-valid 1) (> gpu-skipped 1)) 0 (if (and (= k-surviving 0) (not (= forced-winner-valid 0))) 0 (if (and (>= k-surviving 2) (not (= forced-winner-valid 0))) 0 (if (= gpu-skipped 1) (if (>= k-surviving 2) 0 (if (and (= k-surviving 1) (not (= forced-winner-valid 1))) 0 1)) 1))))))))
 
-(def (c-kont-idwr-smp-amb-admitted n-workers ordered-merge amb-depth live-ssm-slots max-ssm-budget cart-spine-verified)
+(def (c-kont-idwr-fanout-amb-admitted n-workers ordered-merge amb-depth live-ssm-slots max-ssm-budget cart-spine-verified)
   (if (or (= n-workers 0) (> n-workers 64) (not (= ordered-merge 1)) (= amb-depth 0) (> amb-depth 32) (= max-ssm-budget 0) (> max-ssm-budget 2) (> live-ssm-slots max-ssm-budget) (not (= cart-spine-verified 1))) 0 1))
 
 (def (c-kont-idwr-actor-coalesce-admitted batch-m same-scope same-domain max-batch-m reply-count)

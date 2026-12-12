@@ -206,7 +206,7 @@
   (%with-pool-lock (vector-ref pool 4)
     (lambda () (%gdn-draining-pinned-locked pool))))
 
-;; RT-134: Snapshot slot metadata under `mu` for tear-free True-SMP inspection.
+;; RT-134: Snapshot slot metadata under `mu` for tear-free Actor-Fanout inspection.
 (def (gdn-pool-slot-info pool slot-id)
   (let ((cap  (vector-ref pool 1))
         (svec (vector-ref pool 2))

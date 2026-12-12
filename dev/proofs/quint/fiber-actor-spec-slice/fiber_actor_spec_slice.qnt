@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
 // Stage XVI-1 (ADR-0067) Quint State-Machine Specification:
-//   True-SMP Scheme `:std/actor` Spec-Slice Workers (`proto:/kontinuum-spec-actor`),
+//   Actor-Fanout Scheme `:std/actor` Spec-Slice Workers (`proto:/kontinuum-spec-actor`),
 //   SRFI-226 Delimited-Continuation `'spec-slice-yield` Hot-Fiber Non-Starvation,
 //   `KONT_SLICE_KEEP_GPU_X` GPU-Resident Continuity Soundness, 5x Rolling Coda
 //   I/O Amortization, and Fail-Closed `Audit0ULP` Custody.

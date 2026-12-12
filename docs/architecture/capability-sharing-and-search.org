@@ -80,10 +80,10 @@ boundary through tickets and fences.
    its behavior. Kontinuum already expands a GPU language to a backend AST.
    [[file:../../compiler/abi/gpu-dsl.ss][GPU macro expansion]] · [[file:../../kernel/tile-pipeline/cross-backend-ast.ss][Cross-backend AST]]
 2. Let a Fiber park at a prompt while it waits for a resource, a verifier input or a remote
-   reply. The SMP executor can serve other ready work. An atomic compare-and-swap decides
+   reply. The fan-out executor can serve other ready work. An atomic compare-and-swap decides
    between resume and cancellation. Memory visibility, Metal fences and buffer ownership
    carry their own obligations.
-   [[file:../../server/smp-executor.ss][SMP executor]] · [[file:../../server/effect-handlers.ss::(def (resume-effect-k!][One-shot resumption]] ·
+   [[file:../../server/actor-executor.ss][fan-out executor]] · [[file:../../server/effect-handlers.ss::(def (resume-effect-k!][One-shot resumption]] ·
    [[https://srfi.schemers.org/srfi-226/][SRFI-226]] · [[https://srfi.schemers.org/srfi-230/][SRFI-230]]
 3. Run a new policy on frozen inputs through a read-only handler. An unrecorded read identifies
    where cold execution must resume. A tool action, new sample or other change to the environment

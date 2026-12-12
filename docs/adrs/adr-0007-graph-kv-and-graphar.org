@@ -332,7 +332,7 @@ Use seven target positions when pricing Metal-only regeneration; charging
 all fourteen to a competing one-target reader would favor caching.
 
 There is an existing cross-process comparator. The [[file:../../dev/proofs/qwen-checkpoint/verify.py][witness controller]]
-writes =plans.json= and passes its path to the SMP process. The full recorded
+writes =plans.json= and passes its path to the fan-out process. The full recorded
 plan bundle is 3,134 bytes in that writer's JSON encoding including its
 newline. The logical ID, logical body and Metal recipe alone are 2,120
 bytes in compact canonical JSON. These sizes exclude weights, binaries,

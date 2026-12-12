@@ -216,7 +216,7 @@
     (test-case "1. Yuanxu Server.scheduler-plane exposes 3 composable +feature contracts"
       (def sp (.get Server scheduler-plane))
       (check (.@ sp name) => 'scheduler-plane)
-      (check (.@ sp runtime-plane) => 'true-smp)
+      (check (.@ sp runtime-plane) => 'actor-plane)
       (check (.@ (.@ sp delta-strata) requirement-id) => "REQ-DELTA-1")
       (check (.@ (.@ sp oopp-hybrid-wave) requirement-id) => "REQ-OOPP-1")
       (check (.@ (.@ sp sse-zero-rollback) requirement-id) => "REQ-EOS-1"))
@@ -447,7 +447,7 @@
                   (check (hash-get (hash-get r1 "trace") "xnorm_computed_count") => 1)
                   (check (hash-get (hash-get r2 "trace") "xnorm_computed_count") => 0)
                   (check (%f32-bit-eq? (hash-get c-ok1 "vocab_out") (hash-get c-ok2 "vocab_out")) => #t)
-                  (execute-gdn-wy-fused-smp!
+                  (execute-gdn-wy-fused-fanout!
                     (compile-gdn-chunk-wave-plan nh T dk dv #f 8)
                     s-ref g-q g-k g-v g-a g-b
                     (make-f32vector (* nh T dv) 0.0) (make-f32vector (* nh T dv) 0.0) pool 3)

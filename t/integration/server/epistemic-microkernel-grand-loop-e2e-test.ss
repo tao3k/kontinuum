@@ -321,7 +321,7 @@
           (let-values (((_okc _cc cap-u8 _cmeta)
                         (pack-latent-capsule-u8
                           (make-f32vector 8 0.5) 1 8 +dom-good+ +src-model+ +dst-model+ +pol-good+)))
-            ;; Resume on a second clean Gambit worker thread (true cross-thread SMP migration!).
+            ;; Resume on a second clean Gambit worker thread (true cross-thread fan-out migration!).
             (let* ((res-th (thread-start!
                              (make-thread
                                (lambda ()

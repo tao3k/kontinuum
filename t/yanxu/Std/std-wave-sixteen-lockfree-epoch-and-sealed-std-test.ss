@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Wave-16 True-SMP Verification Suite (ADR-0203):
+;;; Wave-16 Actor-Fanout Verification Suite (ADR-0203):
 ;;;   1. 100% (9/9) Top-Level `Std.*` Sealed `Record` + `.mix` + `Function.` Scope
 ;;;      Convergence (`Types`, `Contracts`, `Protocols`, `Codec`, `Ops`,
 ;;;      `Telemetry`, `Pipelines`, `Testing`, `Algorithms` with all 31 engines!)
@@ -106,7 +106,7 @@
                         (let ((delta (unbox mode-box)))
                           (lambda (_reg _st ctx) (fx+ ctx delta))))))
              (ep0 (clos-gen-cache-epoch cache)))
-        ;; Initial steady-state fast calls across 8 True-SMP workers (0 refreshes!)
+        ;; Initial steady-state fast calls across 8 Actor-Fanout workers (0 refreshes!)
         (let* ((n-workers 8)
                (iters 25000)
                (threads

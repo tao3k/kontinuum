@@ -675,7 +675,7 @@
                         (set! rr.last-tok nt)
                         (set! rr.decode-step (fx+ rr.decode-step 1))
                         (when rr.stream?
-                          (smp-post-emit-token! s rr nt))
+                          (fanout-post-emit-token! s rr nt))
                         (when (fx>= rr.decode-step rr.max-tokens)
                           (set! act (remove-eq rr act))
                           (finish-fn s rr 'length)))))))))

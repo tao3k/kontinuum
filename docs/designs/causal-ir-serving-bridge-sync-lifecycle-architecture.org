@@ -7,17 +7,17 @@
 
 * 1. Problem Statement & Red-Team Defects
 
-Prior to modularization, ~server/http-plane/causal-ir-serving-bridge.ss~ (~789L~) combined JSON/Causal-IR parsing, global runtime registry management, prefix-anchored Metal micro-operators, SSE/JSON HTTP orchestration, and POO contracts in a single monolithic module with concrete True-SMP and fail-closed defects:
+Prior to modularization, ~server/http-plane/causal-ir-serving-bridge.ss~ (~789L~) combined JSON/Causal-IR parsing, global runtime registry management, prefix-anchored Metal micro-operators, SSE/JSON HTTP orchestration, and POO contracts in a single monolithic module with concrete Actor-Fanout and fail-closed defects:
 
 1. *Unprotected Shutdown Mutex & Double-Release / Post-Shutdown Zombie Races*: ~causal-ir-shutdown-runtime!~ locked ~%cir-worlds-mu~ without unwind protection, exposing the global registry to permanent lock poisoning on fault; ~cir-metal-cache~ lacked an atomic three-state lifecycle (~Active -> Closing -> Closed~) or exact-once release CAS (~0 -> 1~), allowing racing actors to double-release GDN root slots or re-create leaked entries during shutdown.
-2. *Eight Raw ~mutex-lock!~ Sites*: Four global registry locks and four per-runtime Metal micro-operator locks (Lifter, Residual Scorer, Abduction Ping-Pong, Hybrid Renderer) bypassed Gerbil Scheme's native ~:std/sync/mutex-guard~ (~with-owned-mutex-wait~), risking anonymous-mutex interrupt handoff deadlocks under Gambit True-SMP (~GAMBOPT=p4~).
+2. *Eight Raw ~mutex-lock!~ Sites*: Four global registry locks and four per-runtime Metal micro-operator locks (Lifter, Residual Scorer, Abduction Ping-Pong, Hybrid Renderer) bypassed Gerbil Scheme's native ~:std/sync/mutex-guard~ (~with-owned-mutex-wait~), risking anonymous-mutex interrupt handoff deadlocks under Gambit Actor-Fanout (~GAMBOPT=p4~).
 3. *Unbounded Runtime Registry Growth*: ~%cir-worlds~ and ~%cir-metal-caches~ grew without capacity bounds whenever ephemeral runtime handles were created without explicit shutdown.
 4. *Missing Fail-Closed Request Bounds & Bi-Temporal Interval Validation*: ~try-serve-causal-ir-request!~ accepted unbounded lists (~facts~, ~actions~, ~retractions~, ~derivation_rules~, ~diff_constraints~, ~belief_worlds~, ~safety_floor~), arbitrarily large ~user-prose~, non-finite or negative ~egress_cap~ (~+nan.0~, ~+inf.0~, ~< 0.0~), and inverted intervals (~vt_start > vt_end~), and did not unwind-protect SSE stream termination on render failure.
 5. *Unregistered Build Graph & Missing Tracked Engine / Pipeline Composition*: ~causal-ir-serving-bridge.ss~ was missing from ~server/http-plane/build.ss~ and ~objects.ss~, lacked eager POO slot materialization for ~GAMBOPT=p4~, and had no tracked CLOS-MOP ~AlgorithmEngineBase.~ or ~Std.Pipelines~ composition.
 
 * 2. Modular Architecture Converged onto Native Gerbil ~:std/sync/*~
 
-All concurrency converges directly onto Gerbil Scheme's native ~:std/sync/atomic~ and ~:std/sync/mutex-guard~ with zero custom SMP abstraction layers:
+All concurrency converges directly onto Gerbil Scheme's native ~:std/sync/atomic~ and ~:std/sync/mutex-guard~ with zero custom fan-out abstraction layers:
 
 | Module | Path | Responsibility |
 |---|---|---|

@@ -65,7 +65,7 @@ every-token verification:
    - 512-bit NEON =kont_bitset_intersect=, =kont_bitset_popcount=, early-exit
      =kont_bitset_has_any=, and single-pass fused =kont_bitset_intersect_nonempty=.
    - Wire =c-kont-bitset-has-any= and =c-kont-bitset-intersect-nonempty= into
-     both =csrc/core/spec_frontier_wave.c= and =server/smp-spec-verify-lanes.ss=.
+     both =csrc/core/spec_frontier_wave.c= and =server/fanout-spec-verify-lanes.ss=.
 3. *Zero-Alloc Wave Bitset Slab & `O(1)` Step-History Prepend (`REQ-SHNP-3`)*:
    Embed a reusable scratch bitset slab inside =struct kont_spec_wave= (strictly
    bounded by `slab_used < KONT_SPEC_TMP_MASK_CAP`, cleaned up in
@@ -105,6 +105,6 @@ every-token verification:
 - C11 / NEON: =csrc/backends/cpu/cpu_simd_ptq1.h=, =csrc/include/kont_bitset_neon.h=,
   =csrc/core/arena_bitset.c=, =csrc/core/spec_frontier_wave.c=, =csrc/include/kont_hotpath_kernels.h=,
   =csrc/include/kont_abi.h=
-- Scheme / FFI: =csrc/ffi-arena.ss=, =server/smp-spec-verify-lanes.ss=
+- Scheme / FFI: =csrc/ffi-arena.ss=, =server/fanout-spec-verify-lanes.ss=
 - Tests & Benchmarks: =t/integration/server/neon-ptq1-bitset-and-wave-zero-alloc-test.ss=,
   =benchmarks/neon-ptq1-bitset-and-wave-zero-alloc-bench.c=

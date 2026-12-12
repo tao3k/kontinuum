@@ -37,7 +37,7 @@ Kontinuum's KV and recurrent state memory hierarchy is governed by the Epistemic
 
 *** Gerbil-Scheme Dynamic Concurrency Framework (Layer Ranks 1 & 2)
 - =runtime/framework/substrate-bridge.ss=: Export =+cap-emmu-super32-attn+=, =+cap-emmu-strat-gdn-wy+=, and capability predicates.
-- =runtime/framework/emmu-wave-executor.ss=: Dynamic EMMU plan compilation (=compile-emmu-super32-attn-plan=, =compile-emmu-strat-gdn-plan=) and True-SMP Chase-Lev parallel execution (=execute-emmu-super32-attn-smp!=, =execute-emmu-strat-gdn-wy-smp!=) with literal =1W == 8W= =0-ULP= parity.
+- =runtime/framework/emmu-wave-executor.ss=: Dynamic EMMU plan compilation (=compile-emmu-super32-attn-plan=, =compile-emmu-strat-gdn-plan=) and Actor-Fanout Chase-Lev parallel execution (=execute-emmu-super32-attn-fanout!=, =execute-emmu-strat-gdn-wy-fanout!=) with literal =1W == 8W= =0-ULP= parity.
 - =server/spec-batch.ss=: Export =spec-batch-compile-emmu-super32-attn-plan= and =spec-batch-compile-emmu-strat-gdn-plan=.
 
 ** 3. Formal Verification & Consequences

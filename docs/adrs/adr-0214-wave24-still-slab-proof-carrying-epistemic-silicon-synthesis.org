@@ -78,7 +78,7 @@ Land Engine #40 (=EpistemicSiliconSynthesisEngine.=, Yuanxu feature
   (zero external imports, =-DwarningAsError=true=, =0= axioms, =0= unfinished proofs).
 - *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/epistemic-silicon-synthesis-still-slab.sysml][epistemic-silicon-synthesis-still-slab.sysml]]
   (=sysml -validate -strict=, =0= errors, 5 verification witnesses =reqEsjsSlab1..5=).
-- *True-SMP Verification*:
+- *Actor-Fanout Verification*:
   [[file:../../t/yanxu/Std/std-wave-twentyfour-epistemic-silicon-synthesis-test.ss][std-wave-twentyfour-epistemic-silicon-synthesis-test.ss]]
   and [[file:../../t/yanxu/Std/algorithms-and-contracts-test.ss][algorithms-and-contracts-test.ss]]
   (40/40 =Std.Algorithms= engines).

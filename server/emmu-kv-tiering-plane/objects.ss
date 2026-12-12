@@ -16,7 +16,7 @@
         library-roots)
 
 (def module-name 'emmu-kv-tiering-plane)
-(def module-runtime-plane 'true-smp)
+(def module-runtime-plane 'actor-plane)
 (def kv-authority 'emmu-kv)
 (def emmu-kv-features
   '(kv-planner

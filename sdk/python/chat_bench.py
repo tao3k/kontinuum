@@ -8,7 +8,7 @@
 """Single-command interactive chat & speed benchmark CLI (`openai` Python SDK).
 
 Manages the full local server lifecycle for both Kontinuum serving backends:
-  - `kontinuum-serve` (AOT binary or True-SMP `serve-dev` via `gxi`):
+  - `kontinuum-serve` (AOT binary or Actor-Fanout `serve-dev` via `gxi`):
       Full autoregressive OpenAI chat/completions for dense & hybrid-SSM models
       (`openjev-4b`, `openjev-4b-mxfp4`, `openjev-4b-ptq1`, `3b`, `0.5b`, `27b`).
   - `idwr-sse` (`server/delimited-control/cli.ss serve`):
@@ -89,7 +89,7 @@ try:
         PresetSpec,
         build_server_env,
         choose_auto_preset,
-        discover_smp_gerbil_home,
+        discover_toolchain_gerbil_home,
         preset_missing_paths,
         print_presets,
         resolve_repo_path,
@@ -103,7 +103,7 @@ except ImportError:
         PresetSpec,
         build_server_env,
         choose_auto_preset,
-        discover_smp_gerbil_home,
+        discover_toolchain_gerbil_home,
         preset_missing_paths,
         print_presets,
         resolve_repo_path,
@@ -143,7 +143,7 @@ class ManagedServer:
         serve_bin: Path,
         explicit_bin: bool,
         force_serve_dev: bool,
-        smp_home: Optional[Path],
+        toolchain_home: Optional[Path],
         env: Dict[str, str],
         host: str,
         port: int,
@@ -155,7 +155,7 @@ class ManagedServer:
         self.serve_bin = serve_bin
         self.explicit_bin = explicit_bin
         self.force_serve_dev = force_serve_dev
-        self.smp_home = smp_home
+        self.toolchain_home = toolchain_home
         self.env = env
         self.host = host
         self.port = port
@@ -184,11 +184,11 @@ class ManagedServer:
             missing = preset_missing_paths(self.spec)
             if missing:
                 raise FileNotFoundError(f"Missing model file(s) for `{self.spec.name}`: {', '.join(missing)}")
-            if self.smp_home is None:
+            if self.toolchain_home is None:
                 raise FileNotFoundError(
-                    "True-SMP `gxi` not found (checked ../gerbil-smp-kontinuum/build and ../gerbil-smp/build)"
+                    "Actor-Fanout `gxi` not found (checked ../gerbil-smp-kontinuum/build and ../gerbil-smp/build)"
                 )
-            gxi = str(self.smp_home / "bin" / "gxi")
+            gxi = str(self.toolchain_home / "bin" / "gxi")
             expr = f'(import :tao3k/kontinuum/server/delimited-control/cli) (main "serve" "{self.port}")'
             return [gxi, self.gambit_opts, "-e", expr], f"idwr-sse ({self.spec.default_model}, worker_port={self.port + 1})"
 
@@ -202,11 +202,11 @@ class ManagedServer:
 
         use_dev = should_use_serve_dev(self.serve_bin, self.explicit_bin, self.force_serve_dev)
         if use_dev:
-            if self.smp_home is None:
+            if self.toolchain_home is None:
                 raise FileNotFoundError(
-                    f"Missing AOT binary `{self.serve_bin}` and True-SMP `gxi` (run `just build-serve-libs`)"
+                    f"Missing AOT binary `{self.serve_bin}` and Actor-Fanout `gxi` (run `just build-serve-libs`)"
                 )
-            gxi = str(self.smp_home / "bin" / "gxi")
+            gxi = str(self.toolchain_home / "bin" / "gxi")
             cmd = [gxi, self.gambit_opts, "-e", '(import :tao3k/kontinuum/server/http-plane/kontinuum-serve) (main)']
             label = f"{model_rel} [serve-dev, backend={self.env.get('KONTINUUM_BACKEND')}, dtype={self.env.get('KONTINUUM_DTYPE')}]"
             return cmd, label
@@ -526,7 +526,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         help="Auto-launched local model preset (default: auto-detect cached model)",
     )
     p.add_argument("--serve-bin", default=None, help=f"Path to `kontinuum-serve` binary (default: {DEFAULT_SERVE_BIN})")
-    p.add_argument("--serve-dev", action="store_true", help="Force `server/http-plane/kontinuum-serve.ss` via True-SMP `gxi` (.gerbil/smp-lib)")
+    p.add_argument("--serve-dev", action="store_true", help="Force `server/http-plane/kontinuum-serve.ss` via Actor-Fanout `gxi` (.gerbil/smp-lib)")
     p.add_argument("--host", default="127.0.0.1", help="Bind host for managed server (default: 127.0.0.1)")
     p.add_argument("--port", type=int, default=0, help="Bind port for managed server (0 = auto free port)")
     p.add_argument("--startup-timeout", type=float, default=180.0, help="Seconds to wait for /health")
@@ -751,9 +751,9 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     preset_name = choose_auto_preset() if args.preset == "auto" else args.preset
     spec = PRESETS[preset_name]
-    smp_home = discover_smp_gerbil_home()
+    toolchain_home = discover_toolchain_gerbil_home()
     port = args.port if args.port > 0 else pick_free_port(args.host, adjacent_pair=(spec.engine == "idwr-sse"))
-    env = build_server_env(args, spec, port, smp_home)
+    env = build_server_env(args, spec, port, toolchain_home)
     explicit_bin = args.serve_bin is not None
     serve_bin = Path(args.serve_bin) if explicit_bin else DEFAULT_SERVE_BIN
 
@@ -762,7 +762,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         serve_bin=serve_bin,
         explicit_bin=explicit_bin,
         force_serve_dev=args.serve_dev,
-        smp_home=smp_home,
+        toolchain_home=toolchain_home,
         env=env,
         host=args.host,
         port=port,

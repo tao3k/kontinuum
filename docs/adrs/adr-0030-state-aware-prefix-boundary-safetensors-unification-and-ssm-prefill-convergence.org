@@ -126,7 +126,7 @@ Refactors =safetensors_mla_moe.c= (917L -> ~480L) and =safetensors_hybrid_ssm.c=
 
 1. =just verify-formal= passes 35 Quint specs (217 adversarial mutants) and 27 Lean 4 suites (127 theorems, =-DwarningAsError=true=, zero warnings).
 2. =just verify-portable-c11= passes portable POSIX C11 native SIMD + scalar fallback + CUDA C++17 CI under =-Wall -Wextra -Werror= (including 8-dtype =Safetensors == GGUF memcmp == 0= through unified =safetensors_common=).
-3. Live True-SMP HTTP/SSE E2E (=just test-e2e-hybrid-ssm=) proves literal exact text & =logits_chain_fnv64= parity on CPU & Metal across:
+3. Live Actor-Fanout HTTP/SSE E2E (=just test-e2e-hybrid-ssm=) proves literal exact text & =logits_chain_fnv64= parity on CPU & Metal across:
    - Multi-turn =session_id= with non-block-aligned prefix (=best-lcp % 16 != 0=) AND exact-prompt repeat (=best-lcp == plen=) == Cold
    - Concurrent 4-agent C4 =context_graph= Single-Flight swarm (non-block-aligned stratum) == Cold with =sf_follower_forks > 0= & 0 deadlocks
    - Multi-turn =session_id= + =n=4= greedy COW fan-out + =speculative_w=4= == Cold with =live_cow_slabs == 0=

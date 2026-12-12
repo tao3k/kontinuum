@@ -6,7 +6,7 @@
 ;;; Cross-Backend COW Lineage Clustering & CUDA Lineage-GQA DAG Gating
 ;;; (`models/oracles/container-and-lineage-oracles.ss`):
 ;;;   Typed AOT module (zero `Any`/`:t`) compiling both under
-;;;   Yuanxu typed-module mounts and AOT True-SMP `kontinuum-serve`.
+;;;   Yuanxu typed-module mounts and AOT Actor-Fanout `kontinuum-serve`.
 
 (export +st-max-header-bytes+
         +lineage-min-shared-blks+

@@ -34,4 +34,4 @@ Following the convergence of KV tiering/Graph-KV planning and sparse MoE strata 
 - SysML v2: strict validation across `project.sysml`, `dev/sysml/system-requirements.sysml`, and `delc-graph-kv-epistemic-backbone.sysml` (`Audit() = true`).
 - Lean 4: `dev/proofs/lean/LineagePoolCoherencySafety.lean` (`lean -DwarningAsError=true`, 21 standalone theorems: 6 Red-Team + 15 Blue-Team, zero `sorry`/`axiom`/`admit`/`private`/digits).
 - Quint: `dev/proofs/quint/lineage_pool_coherency_spec.qnt` (`quint test` 3/3 + Rust `100,000 x 60` `--invariant=invAll`, zero violations).
-- Runtime/CAS/Metal: targeted AOT `gxc -O` compilation, `Std.Testing` `define-algorithm-spec` PBT/`O-const`/benchmark + True-SMP `-:p4` concurrency tests, parallel isolated CAS regression suite, and triple live Apple Silicon Metal (`OpenJEV-4B Q4_0`) E2E verification.
+- Runtime/CAS/Metal: targeted AOT `gxc -O` compilation, `Std.Testing` `define-algorithm-spec` PBT/`O-const`/benchmark + Actor-Fanout `-:p4` concurrency tests, parallel isolated CAS regression suite, and triple live Apple Silicon Metal (`OpenJEV-4B Q4_0`) E2E verification.

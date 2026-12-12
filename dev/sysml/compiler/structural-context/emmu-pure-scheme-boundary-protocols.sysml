@@ -28,7 +28,7 @@ package KontinuumEmmuPureSchemeBoundaryProtocols {
   }
 
   requirement def ExactSemanticParityReq {
-    doc /* REQ-PSB-06: All migrated pure-Scheme distributed EMMU modules preserve 100% API, HTTP/JSON, POO DI (`caps == 31`), `policy_bits == 0`, and True-SMP multi-node integration parity. */
+    doc /* REQ-PSB-06: All migrated pure-Scheme distributed EMMU modules preserve 100% API, HTTP/JSON, POO DI (`caps == 31`), `policy_bits == 0`, and Actor-Fanout multi-node integration parity. */
   }
 
   part def PureSchemeBoundaryContract {

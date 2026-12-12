@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Full-Stack Gerbil-Scheme True-SMP 8W AOT Benchmark for ADR-0096:
+;;; Full-Stack Gerbil-Scheme Actor-Fanout 8W AOT Benchmark for ADR-0096:
 ;;;   Breaking the 2,000+ TKS Ceiling under 100% EMMU-Native Memory-Compute:
 ;;;   1. Batched Shared-Prefix EMMU Super32 Sparse Attention (`B=16/32`, `Qwen4-35B-A3B`
 ;;;      `16Q/2KV, hd=128` & `Gemma-4-26B-A4B-it` `16Q/8KV, hd=256`, `8,192` ctx, 93.75% skip).
@@ -43,20 +43,20 @@
       (when (fx< m nk)
         (u32vector-set! kept m (fxquotient (fx* m nb) nk))
         (lp (fx+ m 1))))
-    (execute-emmu-super32-batched-attn-smp! p1 q kslab vslab rdoms kept vis o1 pool)
-    (execute-emmu-super32-batched-attn-smp! p8 q kslab vslab rdoms kept vis o8 pool)
+    (execute-emmu-super32-batched-attn-fanout! p1 q kslab vslab rdoms kept vis o1 pool)
+    (execute-emmu-super32-batched-attn-fanout! p8 q kslab vslab rdoms kept vis o8 pool)
     (unless (%f32-eq? o1 o8)
       (error "ADR-0096 bench: Batched Super32 1W != 8W" label))
     (let* ((t0 (%now-us))
            (_  (let lp ((i 0 :- :fixnum))
                  (when (fx< i iters)
-                   (execute-emmu-super32-batched-attn-smp! p1 q kslab vslab rdoms kept vis o1 pool)
+                   (execute-emmu-super32-batched-attn-fanout! p1 q kslab vslab rdoms kept vis o1 pool)
                    (lp (fx+ i 1)))))
            (u1 (fl/ (fl- (%now-us) t0) (exact->inexact iters)))
            (t1 (%now-us))
            (_  (let lp ((i 0 :- :fixnum))
                  (when (fx< i iters)
-                   (execute-emmu-super32-batched-attn-smp! p8 q kslab vslab rdoms kept vis o8 pool)
+                   (execute-emmu-super32-batched-attn-fanout! p8 q kslab vslab rdoms kept vis o8 pool)
                    (lp (fx+ i 1)))))
            (u8 (fl/ (fl- (%now-us) t1) (exact->inexact iters)))
            (us-per-tok-8w (fl/ u8 (exact->inexact B)))
@@ -105,20 +105,20 @@
              (slab8 (make-u8vector total 0))
              (p1    (compile-emmu-strat-gdn-plan tiers nh T dk dv 1))
              (p8    (compile-emmu-strat-gdn-plan tiers nh T dk dv 8)))
-        (execute-emmu-strat-gdn-wy-smp! p1 tiers slab1 offs caps par q k v a b commit-len d1 o1 pool)
-        (execute-emmu-strat-gdn-wy-smp! p8 tiers slab8 offs caps par q k v a b commit-len d8 o8 pool)
+        (execute-emmu-strat-gdn-wy-fanout! p1 tiers slab1 offs caps par q k v a b commit-len d1 o1 pool)
+        (execute-emmu-strat-gdn-wy-fanout! p8 tiers slab8 offs caps par q k v a b commit-len d8 o8 pool)
         (unless (%f32-eq? o1 o8)
           (error "ADR-0096 bench: NEON Strat GDN 1W != 8W" T))
         (let* ((t0 (%now-us))
                (_  (let lp ((i 0 :- :fixnum))
                      (when (fx< i iters)
-                       (execute-emmu-strat-gdn-wy-smp! p1 tiers slab1 offs caps par q k v a b commit-len d1 o1 pool)
+                       (execute-emmu-strat-gdn-wy-fanout! p1 tiers slab1 offs caps par q k v a b commit-len d1 o1 pool)
                        (lp (fx+ i 1)))))
                (u1 (fl/ (fl- (%now-us) t0) (exact->inexact iters)))
                (t1 (%now-us))
                (_  (let lp ((i 0 :- :fixnum))
                      (when (fx< i iters)
-                       (execute-emmu-strat-gdn-wy-smp! p8 tiers slab8 offs caps par q k v a b commit-len d8 o8 pool)
+                       (execute-emmu-strat-gdn-wy-fanout! p8 tiers slab8 offs caps par q k v a b commit-len d8 o8 pool)
                        (lp (fx+ i 1)))))
                (u8 (fl/ (fl- (%now-us) t1) (exact->inexact iters)))
                (tks-30l (fl/ (fl* (exact->inexact T) 1.0e6) (fl* u8 30.0)))
@@ -130,7 +130,7 @@
                      " 1W==8W=0-ULP"))))))
 
 (def (main . _args)
-  (displayln "=== ADR-0096 True-SMP 8W EMMU 2,000+ TKS Benchmark ===")
+  (displayln "=== ADR-0096 Actor-Fanout 8W EMMU 2,000+ TKS Benchmark ===")
   (displayln "caps: batched_s32=" (substrate-has-emmu-batched-super32?)
              " neon_strat_codec=" (substrate-has-emmu-neon-strat-codec?)
              " policy_bits=" (substrate-caps-policy-bits (active-substrate-caps)))

@@ -137,7 +137,7 @@ theorem starved_reader (s : Reader) (n : Nat) :
 
 /-- At join entry link one service continuation on its home FIFO. Even an
     empty poll of a pending join must replace the link at the tail. The
-    existing Gerbil/SMP dispatch model services each such finite-rank link. -/
+    existing Gerbil/fan-out dispatch model services each such finite-rank link. -/
 theorem linked_visit_runs (s : PoolAdmissionWake.Ready Reader) (pending : s.ran = false)
     (hot : Nat → Nat) (arrivals : Nat → List Nat) :
     let dispatched := (PoolAdmissionWake.schedule hot arrivals (PoolAdmissionWake.distance s)).foldl

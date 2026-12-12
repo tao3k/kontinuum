@@ -45,6 +45,24 @@
           ((char=? (string-ref ln i) #\;) (substring ln 0 i))
           (else (lp (fx+ i 1) #f #f)))))))
 
+;; External toolchain path segments that legitimately keep their upstream names.
+(def +toolchain-path-segments+
+  '("gerbil-smp" "gambit-SMP" "gambit-smp" "smp-lib" "smp-home" "SMPC"))
+
+(def (%drop-all (hay : :string) (needle : :string)) => :string
+  (let ((n (string-length needle)))
+    (let lp ((i 0) (acc '()) (start 0))
+      (cond
+       ((> (+ i n) (string-length hay))
+        (apply string-append (reverse (cons (substring hay start (string-length hay)) acc))))
+       ((string=? (substring hay i (+ i n)) needle)
+        (lp (+ i n) (cons (substring hay start i) acc) (+ i n)))
+       (else (lp (+ i 1) acc start))))))
+
+(def (%drop-toolchain-paths (ln : :string)) => :string
+  (let lp ((xs +toolchain-path-segments+) (s ln))
+    (if (null? xs) s (lp (cdr xs) (%drop-all s (car xs))))))
+
 (def (%for-each-ss (dir : :string) (rel-pfx : :string) proc)
   (when (file-exists? dir)
     (for-each
@@ -303,6 +321,24 @@
             (when (%sub-contains? (string-downcase rel) "smp")
               (set! leaks (cons (string-append "REDUNDANT_SMP_PROD_FILENAME: " rel) leaks))))))
       '("std" "runtime" "server" "compiler" "kernel" "models"))
+    ;; 7b. Production sources speak the actor/fan-out vocabulary only: the retired
+    ;;     `smp` vocabulary may appear solely inside external toolchain paths.
+    (for-each
+      (lambda (sub)
+        (%for-each-ss (string-append srcdir "/" sub) sub
+          (lambda (full rel)
+            (call-with-input-file full
+              (lambda (p)
+                (let lp ()
+                  (let ((ln (read-line p)))
+                    (unless (eof-object? ln)
+                      (let ((clean (%drop-toolchain-paths ln)))
+                        (when (or (%sub-contains? clean "smp")
+                                  (%sub-contains? clean "Smp")
+                                  (%sub-contains? clean "SMP"))
+                          (set! leaks (cons (string-append "LEGACY_SMP_VOCABULARY: " rel) leaks))))
+                      (lp)))))))))
+      '("std" "runtime" "server" "compiler" "kernel" "models" "profiles" "reasoning"))
     ;; 8. HTTP serving plane MUST remain platform-agnostic (zero vendor-locked filenames).
     (%for-each-ss (string-append srcdir "/server/http-plane") "server/http-plane"
       (lambda (_full rel)
@@ -447,7 +483,10 @@
         "server/scheduler-plane/scheduler-credit.ss"
         "server/epistemic-plane/probationary-distiller.ss"
         "server/emmu-kv-tiering-plane/lineage-pool.ss"
-        "server/emmu-kv-tiering-plane/prompt-prefix-cache.ss"))
+        "server/emmu-kv-tiering-plane/prompt-prefix-cache.ss"
+        "server/compute-plane/worker-pool.ss"
+        "server/compute-plane/worker-continuation-lane.ss"
+        "server/compute-plane/worker-executor.ss"))
     (for-each
       (lambda (sub)
         (%for-each-ss (string-append srcdir "/" sub) sub

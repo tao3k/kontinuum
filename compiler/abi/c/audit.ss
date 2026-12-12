@@ -12,7 +12,7 @@
 ;;;       catches forbidden fast-math intrinsics (`fast::*`, `__expf`, ...) AND
 ;;;       FP16 accumulators under ANY variable name.
 ;;;     - Contract projection (`c-tree-summary`).
-;;;   Zero `:gerbil-parser` or `:clan/poo` runtime imports (AOT True-SMP safe).
+;;;   Zero `:gerbil-parser` or `:clan/poo` runtime imports (AOT Actor-Fanout safe).
 
 (import "./tree.ss")
 

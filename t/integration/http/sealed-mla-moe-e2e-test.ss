@@ -146,7 +146,7 @@
         (check (%stop-clean! proc) => 0)))))
 
 (def sealed-mla-moe-e2e-test
-  (test-suite "ADR-0020 Live True-SMP HTTP/SSE Serving of Quantized GGUF MLA/DSA & Sparse MoE (Metal == CPU)"
+  (test-suite "ADR-0020 Live Actor-Fanout HTTP/SSE Serving of Quantized GGUF MLA/DSA & Sparse MoE (Metal == CPU)"
     (test-case "Live quantized GGUF DSA Sparse-MLA+MoE (Q8_0) & GQA+QK-Norm+MoE (Q4_0) parity + Disk warm-boot"
       (let* ((serve-bin ".gerbil/bin/kontinuum-serve")
              (tag (number->string (inexact->exact (floor (* (time->seconds (current-time)) 1000.0)))))

@@ -69,11 +69,11 @@ stale-epoch anti-replay, and `retries <= 2` deterministic symbolic fallback.
   (=GAMBOPT=p8=) confirm `0.00 B/op`, `dGC=0`:
   - Lock-free SRFI-230 seqlock read =graph-diff-node-read-fast=:
     `w=1 47.13 ns/op (21.22 Mops/s)` -> `w=4 15.90 ns/op (62.88 Mops/s)` ->
-    `w=8 9.02 ns/op (110.90 Mops/s, 5.23x SMP scaling)`.
+    `w=8 9.02 ns/op (110.90 Mops/s, 5.23x fan-out scaling)`.
   - 16-op confluent staged wave commit (=still= slab, `0.00 B/op`, `dGC=0`) vs
     naive transactional =hash-copy= 16-op commit:
     `w=1 1198.02 vs 4681.47 ns (3.91x)` -> `w=4 319.08 vs 1900.26 ns (5.96x, dGC=0 vs 3)` ->
-    `w=8 206.17 ns/op (4.85 Mwaves/s = 77.6M Graph-IR ops/s) vs 1568.26 ns (7.61x, dGC=0 vs 6, 5.81x SMP scaling)`.
+    `w=8 206.17 ns/op (4.85 Mwaves/s = 77.6M Graph-IR ops/s) vs 1568.26 ns (7.61x, dGC=0 vs 6, 5.81x fan-out scaling)`.
   - =Std.Codec= 8-slot =encode-graph-diff-wave-into!= (`0.00 B/op`, `dGC=0`) vs
     dynamic =hash + json->string=:
     `w=1 372.20 vs 6067.09 ns (16.30x)` -> `w=4 104.87 vs 1682.47 ns (16.04x)` ->

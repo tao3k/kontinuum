@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Live Adversarial Closure Fixture (`REQ-DELC-61` — `EventLatchAndPortableDispatch`):
-;;;   1. Real multi-thread SMP `EventLatch` stress test:
+;;;   1. Real multi-thread fan-out `EventLatch` stress test:
 ;;;      - Signal-before-wait fast-path (zero lost wakeup).
 ;;;      - 4 concurrent waiter threads woken simultaneously by 1 `event-latch-signal!`.
 ;;;      - Immediate shutdown broadcast (`event-latch-close!`) unblocks all blocked

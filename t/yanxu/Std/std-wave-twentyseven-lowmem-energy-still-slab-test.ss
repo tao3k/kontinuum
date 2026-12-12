@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Wave-27 (ADR-0217, Ceilings XVI-XVIII + Defects M4 & M5) True-SMP
+;;; Wave-27 (ADR-0217, Ceilings XVI-XVIII + Defects M4 & M5) Actor-Fanout
 ;;; Adversarial Verification Suite for the POO-Composed Still-Slab
 ;;; `SingleNodeLowmemEnergyEngine.` (#20):
 ;;;   1. POO `.mix` Pillar Contracts (`KeylessFoldingPillar.`,
@@ -13,7 +13,7 @@
 ;;;      Wave-23 SRT #39),
 ;;;   5. `Std.Codec` Staged RFC-8259 JSON, `Std.Protocols` CLOS-MOP 3-arg Cache,
 ;;;      Native `:std/interface` `EpistemicStage`, & `Std.Telemetry` Collector,
-;;;   6. 8-Worker True-SMP Concurrent Stress (`GAMBOPT=p8`).
+;;;   6. 8-Worker Actor-Fanout Concurrent Stress (`GAMBOPT=p8`).
 
 (import :std/test
         :std/interface
@@ -289,7 +289,7 @@
         (check (pair? (engine-capabilities SingleNodeLowmemEnergyEngine.)) => #t)
         (check (pair? (engine-specialize SingleNodeLowmemEnergyEngine. EpistemicServingRegime.)) => #t)))
 
-    (test-case "5. 8-Worker True-SMP Concurrent Stress (Wait-Free + Attackers + Seqlock Writers)"
+    (test-case "5. 8-Worker Actor-Fanout Concurrent Stress (Wait-Free + Attackers + Seqlock Writers)"
       (let* ((st (lowmem-store-create))
              (err-box (make-atomic-fxbox 0))
              (threads

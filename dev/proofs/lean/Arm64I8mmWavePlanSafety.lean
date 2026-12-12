@@ -24,7 +24,7 @@
         `'f32-k-tiled` (never lossy activation quantization).
      9. `moe_csr_coalescing_bw_bound`: Coalesced expert weight reads are bounded
         by `active_experts <= min(E, B * topK) <= B * topK`.
-    10. `wave_plan_smp_worker_clamp_bounds`: Adaptive SMP worker count satisfies
+    10. `wave_plan_fanout_worker_clamp_bounds`: Adaptive fan-out worker count satisfies
         `1 <= W <= min(n_buckets, pool_threads)` for non-empty waves.
 -/
 
@@ -153,8 +153,8 @@ theorem moe_csr_coalescing_bw_bound (activeE E B topK : Nat)
   simp only [Nat.min_def]
   split <;> omega
 
-/-- Theorem 10: Adaptive SMP worker clamping stays within `[1, min(nBuckets, poolThreads)]`. -/
-theorem wave_plan_smp_worker_clamp_bounds (nBuckets desired poolThreads : Nat)
+/-- Theorem 10: Adaptive fan-out worker clamping stays within `[1, min(nBuckets, poolThreads)]`. -/
+theorem wave_plan_fanout_worker_clamp_bounds (nBuckets desired poolThreads : Nat)
     (hn : 0 < nBuckets) (hp : 0 < poolThreads) :
     1 ≤ clampWorkers nBuckets desired poolThreads ∧
     clampWorkers nBuckets desired poolThreads ≤ nBuckets ∧

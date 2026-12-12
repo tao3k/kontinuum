@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Live Apple Silicon Hardware E2E, Red-Team & 8x True-SMP Stress Suite
+;;; Live Apple Silicon Hardware E2E, Red-Team & 8x Actor-Fanout Stress Suite
 ;;; for ADR-0117 (Escape-Velocity x Autonomous Cold-Tail VPT Residency x
 ;;; Anti-Trap Causal Firewall Closed-Loop Mega-Wave Engine).
 
@@ -303,7 +303,7 @@
                   (check (hash-get j "forced_inline_by_pressure") => #t)
                   (check (hash-get j "dispatch_mode") => "inline"))))))))
 
-    (test-case "4. 8x True-SMP multi-tenant bit-exact parity stress (1W == 8W)"
+    (test-case "4. 8x Actor-Fanout multi-tenant bit-exact parity stress (1W == 8W)"
       (reset-emmu-session-telemetry!)
       (let* ((run-worker
                (lambda (wid)

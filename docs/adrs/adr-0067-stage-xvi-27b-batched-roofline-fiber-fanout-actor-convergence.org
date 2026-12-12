@@ -1,0 +1,149 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0067: Stage XVI — Batched 27B Roofline Convergence, Actor-Fanout Multi-Actor / SRFI-226 Fiber Spec-Slice Orchestration & Multi-Backend Closure
+#+STATUS: Implemented & Verified — Historical Baseline (Superseded on Active Speculation/Roofline Path by ADR-0071)
+#+DATE: 2026-12-04
+
+#+PROPERTY: ARTIFACT_CLASS adr
+
+* ADR 0067: Stage XVI — Batched 27B Roofline Convergence, Actor-Fanout Multi-Actor / SRFI-226 Fiber Spec-Slice Orchestration & Multi-Backend Closure :adr:sdd:
+:PROPERTIES:
+:ID: kont-adr-0067
+:ARTIFACT_KIND: adr
+:PROPERTY_SCHEMA: kontinuum.sdd.adr.v1
+:SDD_KIND: decision
+:SDD_STATUS: superseded
+:SDD_VIEWPOINT: kernel
+:SDD_PARENT: [[id:kont-rfc-0001][RFC-0001 Continuation-Based Inference Architecture]]
+:END:
+
+#+begin_note
+*Superseding Note ([[file:adr-0071-zero-transition-root-architecture-spec-frontier-and-single-source-codegen.org][ADR-0071]])*: Measured M2 Pro sustained streaming DRAM
+bandwidth is *=148.9 GB/s=* (vs =200 GB/s= datasheet figure cited below). Active
+multi-actor speculation consolidates into unified =SpecFrontier= in *ADR-0071 Step 1*.
+#+end_note
+
+** 1. Context: Post-Stage-XV Silicon Baseline & Forensic Millisecond Audit (=a09cf84c=)
+
+Stage XV (ADR-0065, commits =61145fa= / =4174bb4= / =c4bcaf51= / =a09cf84c=) closed
+all 6 original gaps on real official 27B weights (=Ternary-Bonsai-2.5-27B-PTQ1_0.gguf=
+and =Looped-Qwen3.8-27B= =v3.1/ckpt_200.safetensors=, Apple M2 Pro 200 GB/s, zero =.q2t=):
+- Base =T=1= =Audit0ULP= =B=1=: *=13.43 tok/s=* (=74.5 ms/tok=, =+44.4%= vs XIV-C,
+  literal 0-ULP =fnv64=0xede68b1efd5ced9a=).
+- Real =Looped-Qwen3.8-27B T=3= =Audit0ULP= =B=1=: *=9.25 tok/s=* (=108.1 ms/tok=),
+  Plan VM 3-stage slicing =(40,48,56)= literal =0-ULP= (=fnv64=0x9a1666d638bcd9e1=),
+  first-ever *strict 4.5 GB* live HTTP serving at *=4.14 GiB=* (=4,236/4,608 MiB=,
+  =sliced_waves=35=, =lookahead=103=, =SHUTDOWN_OK (0,0,0)=).
+
+A subsequent per-stage millisecond profile on real =Looped-Qwen3.8-27B T=3= exposed
+*six deeper architectural & hardware-roofline gaps*:
+
+1. *Gap A (P0 — 3.3x--5.9x Batched Raw =PTQ1_0= Slowdown)*:
+   =Full T=3 B=1= takes =121.6 ms= (=8.22 tok/s=), yet =B=4= takes =402.6 ms= (=3.31x=),
+   =B=5= takes =488.9 ms= (=4.02x=), and =B=8= takes =717.9 ms= (=5.90x=)!
+   Root cause: =shaders_ptq1_x3_strict.h= (=x3_strict_load_yb= inside =x3_strict_gemm_core=,
+   =x3_strict_swiglu_core=, =x3_strict_multi_core=) issues 11 scattered non-coalesced
+   global loads per row x 8 batch rows x 4 simdgroups redundantly per 128-wt block instead
+   of staging =A_tg[BM][128]= (=2--4 KiB <= 32 KiB= TG SRAM) ONCE cooperatively across
+   128 coalesced threads (identical IEEE-754 FP32 FMA order -> literal =memcmp == 0=).
+2. *Gap B (P0 — +77.0 ms / +535 MiB =spec_ssm_ring= Penalty & Host-Copy Slice Round-Trips)*:
+   =RESUME_CORE1 B=5= jumps from =306.9 ms= (=cap_ring=0=) to =383.9 ms= (=cap_ring=1=,
+   =+77.0 ms=!) because =spec_ssm_capture= writes all 48 SSM layers including untouched
+   =Prelude+Core0= slots and over-allocates 8 rows in F32; meanwhile Metal slice handoffs
+   round-trip =mc->buf_X <-> bc->X= via host =memcpy= instead of staying GPU-resident
+   (=KONT_SLICE_KEEP_GPU_X=).
+3. *Gap C (P0 — Scheme Actor-Fanout Actor & SRFI-226 Fiber Elevation for Looped =T=3= Spec-Slice)*:
+   =server/self-spec.ss= still blocks synchronously inside C (=c-kont-engine-dynamic-depth-s32=
+   and =c-kont-engine-looped-self-spec-s32=) with module-global scratch vectors, bypassing
+   Kontinuum's core architectural moat: *Actor-Fanout Scheme Actors + SRFI-226 Delimited-Continuation
+   Fibers + Algebraic Effect Handlers* (=actor-executor.ss= Lanes A/B/C + =layer-slice-continuation.ss=).
+   Elevating Looped =T=3= speculative waves onto Scheme Actors/Fibers composes =w=4= draft
+   with *5x amortized Rolling Coda slicing* under strict 4.5--5.0 GB budgets AND yields
+   cooperatively at slice boundaries so hot short requests never starve.
+4. *Gap D (P1 — Raw =PTQ1_0= GPU-DSL Live Metal PSO Promotion)*:
+   =ptq1_gemm_bm_0ulp= and =ptq1_fused_swiglu_bm_0ulp= stage to CAS with =promotable? = #f=
+   because =metal_eval_pso.m= lacks =eval_ptq1_*= 0-ULP qualification evaluators.
+5. *Gap E (P1 — CUDA =Looped T=3= Plan VM Parity)*:
+   =csrc/backends/cuda/cuda_exec.cuh= calls =kont_plan_vm_exec_range= only and lacks
+   =kont_plan_vm_exec_looped_range= + the 4 stateless Looped opcodes.
+6. *Gap F (P2 — Formal CI Registration, CBMC Bounded Coverage & < 800L Hygiene Slimming)*:
+   Stage XV/XVI Lean 4 & Quint models must be registered in =dev/just/proofs.just=,
+   CBMC must symbolically cover =kont_plan_vm_exec_looped_range= & =KONT_KOP_FUSED_MULTI=,
+   and cliff files (=msl-staging.ss= 981L, =fanout-prep.ss= 980L, =looped_depth.c= 975L,
+   =runtime-core.ss= 942L, =metal_eval_pso.m= 925L) should be slimmed cleanly =< 850L=.
+
+** 2. Multi-Session Parallel Execution Matrix (Zero-Conflict Ownership)
+
+| Track | Status / Owner | Scope & Concrete Deliverables | Exclusive File Ownership (Zero Overlap) | Target Real 27B Roofline |
+|-------+----------------+-------------------------------+-----------------------------------------+--------------------------|
+| *Stage XVI-1* | *DONE (`df621422`)* | 1. Vectorized 4-thread TG-LUT AMX unpacker & raw =PTQ1_0= =8x32= Direct-A AMX (=B in [8..24]=) + strict =Audit0ULP= =memcmp == 0=;<br>2. GPU-resident =KONT_SLICE_KEEP_GPU_X= zero-host-copy Metal slice handoff;<br>3. *Actor-Fanout Scheme Actor + SRFI-226 Fiber Looped =T=3= Spec-Slice Orchestrator* (=server/self-spec.ss= + =server/layer-slice-continuation.ss=): per-actor isolated =spec-actor-ctx=, composable algebraic effects, 4.86x Rolling Coda amortization, and hot-fiber non-starvation;<br>4. Lean 4 (=BatchedRooflineFiberActorSafety.lean=, 6/6) + Quint Apalache (=fiber-actor-spec-slice=, 9 VCs, 5/5 mutants). | =csrc/backends/metal/shaders_ptq1_x3_{strict,fast}.h=, =csrc/backends/metal/metal_exec.m=, =csrc/include/kont_abi.h=, =csrc/core/layer_slice_bounds.h=, =server/{self-spec,layer-slice-continuation}.ss=, =t/integration/server/stage14-spec-slice-amortization-test.ss=, =dev/proofs/lean/BatchedRooflineFiberActorSafety.lean=, =dev/proofs/quint/fiber-actor-spec-slice/*= | Real 27B =Looped T=3= strict 4.5 GB: *4.04 tok/s* (=4428/4608 MiB=, 100% draft acceptance =12/12=); strict 5.0 GB: *4.64 tok/s*; =SHUTDOWN_OK (0,0,0)=. |
+| *Stage XVI-2* | *DONE (`3f1de925`)* | 1. Live 0-ULP Metal qualification + hot PSO promotion for raw =PTQ1_0= multi-proj GPU-DSL (=metal_eval_pso.m= + POO =KernelProfile=);<br>2. Modularized cliff files strictly =< 850L= (=metal_eval_pso.m=, =profiles/inference/*=, =server/fanout-prep.ss=). | =csrc/backends/metal/metal_eval_pso.m=, =server/kernel-staging.ss=, =profiles/inference/*=, =server/fanout-prep.ss= | Live raw =PTQ1_0= =Audit0ULP= GPU-DSL promotion (=memcmp == 0=), all hot files =< 850L=. |
+| *Stage XVI-3* | *DONE (Stage XVI-3)* | 1. Supervised Actor-Fanout =:std/actor= worker pool (=ensure-spec-actor-pool!= / =shutdown-spec-actor-pool!= wired into =bin/kontinuum-serve.ss= =SIGTERM= teardown) + concurrent multi-request =run-multi-actor-spec-batch!= (=server/spec-batch.ss= + =server/self-spec.ss=) with parallel =actor-call-async= Lineage proposals, immediate post-wave Lineage feedback (=publish-recent-verified-slice!=), true async Lane-B prefetch overlap, and wave-level multi-actor shared Coda window (*9.67x* Coda I/O amortization);<br>2. Looped-aware Prelude spillover eviction (=evict-rolling-cold-layers!= in =server/memory-governor.ss=) preserving 100% of hot 3x Looped Core =[24..40)= while eliminating 4.5 GB concurrent HTTP 503 & thrash;<br>3. CUDA =KONT_SLICE_KEEP_GPU_X= GPU-resident =d_X= continuity (=cuda_exec.cuh=, =kernels=93=) + CBMC 5th negative mutant (=MUTANT_DROP_KEEP_GPU_X=) + FunFlow upstream =durable-dag-effects= CI build fix (=dev/just/build.just=). | =server/{self-spec,spec-batch,memory-governor}.ss=, =bin/kontinuum-serve.ss=, =csrc/backends/cuda/cuda_exec.cuh=, =csrc/core/layer_slice_bounds.h=, =dev/proofs/cbmc/layer-slice-bounds-c11/harness.c=, =dev/just/build.just=, =t/integration/server/stage14-spec-slice-amortization-test.ss= | Real 27B =Looped T=3= concurrent =R=2= strict 4.5 GB: *5.32 tok/s* (*9.67x* over pre-fix 0.55 tok/s, =4128--4347/4608 MiB=, 0 HTTP 503, 100% =51/51= acceptance, *9.67x* Coda amortization); strict 5.0 GB: *4.64 tok/s* (=4337--4610/5120 MiB=); FunFlow =FORMAL_SCOPE_OK= + =39/39= Actor-Fanout suites =OK=. |
+
+** 3. Shared Non-Negotiable Verification Gates (All Tracks)
+
+1. =just --quiet verify-portable-c11= (zero =-Wall -Wextra -Werror= warnings).
+2. Parallel =just build-serve= (NEVER =KONTINUUM_BUILD_PARALLEL=0=).
+3. =just test-server-unit= (38+/38+ parallel Actor-Fanout suites =OK=).
+4. Lean 4 (=lean -DwarningAsError=true=, 0 =sorry=) + Quint Apalache (=NoError=) + 100% adversarial mutants caught (clean =_apalache-out=).
+5. Real official 27B weights (=Ternary-Bonsai-2.5-27B-PTQ1_0.gguf= + =v3.1/ckpt_200.safetensors=) silicon verification with =fnv64= 0-ULP parity and =SHUTDOWN_OK (0, 0, 0)=.
+
+** Stage XVI-1 Measured Silicon & Verification Results (Apple M2 Pro, 200 GB/s, ZERO =.q2t=)
+*** Status: =IMPLEMENTED & VERIFIED= (2026-12-04)
+
+1. *Batched Raw =PTQ1_0= Metal Calibration (=shaders_ptq1_x3_fast.h=, =shaders_ptq1_x3_strict.h=)*:
+   - Vectorized 4-thread TG-LUT AMX unpacker (=x3_ptq1_unpack_row_tglut_4w=) using coalesced =uint=/=ushort= loads + =half4=/=half2= TG stores across all 4 AMX kernels (=8x32=, =swiglu_8x32=, =64x64=, =swiglu_64x32=).
+   - Added raw =PTQ1_0= =8x32= Direct-A AMX GEMM (=11.0 KiB= SRAM) & Fused Gate+Up+SwiGLU (=19.5 KiB= SRAM) covering =B in [8..24]= (empirically calibrated: register-direct =BM4/BM8= wins =B in [2..7]= at =176.2 / 212.2 ms= Base and =264.2 / 328.1 ms= Looped =T=3=, while vectorized =8x32= AMX wins =B=8= at =272.6 ms= Base / =432.8 ms= Looped =T=3= and accelerates =B in [9..24]= by 2.5x--3.5x over =Audit0ULP= fallback).
+   - Strict =Audit0ULP= (=fastMathEnabled = NO=) retains literal =memcmp == 0= batch invariance (=eq4=1, eq5=1, eq8=1=) with guarded =NR=2= (=8 rows/TG=, zero barriers in K-loop).
+
+2. *=KONT_SLICE_KEEP_GPU_X= GPU-Resident Slice Continuity (=kont_abi.h=, =layer_slice_bounds.h=, =metal_exec.m=, =layer-slice-continuation.ss=)*:
+   - Eliminates redundant host =memcpy(buf_X <-> bc->X)= on uninterrupted multi-segment waves while fail-closed invalidating =buf_x_resident= on any foreign batch execution.
+
+3. *Actor-Fanout Scheme Actor + SRFI-226 Delimited-Continuation Fiber Spec-Slice (=server/self-spec.ss=)*:
+   - Eliminated all module-global mutable FFI scratch vectors in favor of per-actor/per-fiber isolated =spec-actor-ctx= records.
+   - Added native =:std/actor= worker protocol (=proto:/kontinuum-spec-actor=, =start-spec-actor!=, =spec-actor-call-step!=, =spec-actor-call-lineage-propose!=, =stop-spec-actor!=).
+   - Added composable SRFI-226 algebraic effects (='spec-lineage-propose=, ='spec-coda-prefetch=, ='spec-coda-evict=, ='spec-slice-yield=) + =run-cooperative-spec-actor-wave!= delivering 5x Rolling Coda I/O amortization on Lane B and priority=1 hot-fiber non-starvation on Lane C.
+
+4. *Real Official 27B =Looped-Qwen3.8-27B T=3= Live HTTP E2E Silicon Proof*:
+   | Budget / Mode | Tokens | Wall Time | End-to-End Throughput | True Unified Mem | Draft Acceptance | Coda I/O Amortization | GPU-X Skips | Shutdown |
+   |---------------+--------+-----------+-----------------------+------------------+------------------+-----------------------+-------------+----------|
+   | Strict 4.5 GB (=4608 MiB=, =looped=) | 20 | 4.95 s | *4.04 tok/s* | *4428 / 4608 MiB* (4.32 GiB, 0 critical rejects) | *12/12 (100%)*, 7 waves (2.71 tok/wave) | *4.86x* (34 rows / 7 waves) | 4 | =SHUTDOWN_OK (0,0,0)= |
+   | Strict 5.0 GB (=5120 MiB=, =looped=) | 15 | 3.23 s | *4.64 tok/s* | <= 5120 MiB | *9/9 (100%)*, 6 waves (2.50 tok/wave) | *4.33x* (26 rows / 6 waves) | active | =SHUTDOWN_OK (0,0,0)= |
+   | Strict 4.5 GB (=4608 MiB=, =dynamic=) | 15 | 6.82 s | *2.20 tok/s* | <= 4608 MiB | 11 actor waves, 11 fiber yields | 15 rows / 11 waves | active | =SHUTDOWN_OK (0,0,0)= |
+
+5. *Verification & Formal Closure*:
+   - Lean 4: =dev/proofs/lean/BatchedRooflineFiberActorSafety.lean= (*6/6 theorems*, =-DwarningAsError=true=, 0 =sorry=).
+   - Quint Apalache: =dev/proofs/quint/fiber-actor-spec-slice/fiber_actor_spec_slice.qnt= (*9 VCs*, =NoError=) + adversarial suite (*5/5 mutants caught*).
+   - Native & Scheme Gates: =just verify-portable-c11= (=PORTABLE_C11_OK=), parallel =just build-serve= (=BUILD_SERVE_OK=), =just test-server-unit= (*38/38 parallel Actor-Fanout suites OK*, including new =KONT_SLICE_KEEP_GPU_X= 0-ULP, 4-actor parallel =:std/actor= isolation, and hot-fiber non-starvation tests).
+   - Hygiene: all modified files strictly =< 1,000L=, 0 =getenv()= in =csrc/{backends,core}/=, 0 =(thread-sleep!= in =server/=, clean =_apalache-out=.
+
+** Stage XVI-3 Measured Silicon & Multi-Actor Closure Results (Apple M2 Pro, ZERO =.q2t=)
+*** Status: =IMPLEMENTED & VERIFIED= (2026-12-04)
+
+1. *Supervised Actor-Fanout =:std/actor= Concurrent Multi-Request Self-Spec & Wave-Level Coda Sharing (=server/self-spec.ss=, =server/spec-batch.ss=, =bin/kontinuum-serve.ss=)*:
+   - Removed the solo-only =(fx= (length elig) 1)= gate in =dispatch-decode-wave!= (=server/spec-batch.ss=), routing concurrent =R >= 2= =Looped T=3= waves to =run-multi-actor-spec-batch!= backed by a lazily grown, thread-reusing supervised =:std/actor= pool (=ensure-spec-actor-pool!= / =shutdown-spec-actor-pool!= wired into =bin/kontinuum-serve.ss= =SIGTERM= teardown).
+   - Phase 1 fans out parallel non-blocking =actor-call-async= Lineage proposals across the pool (=Completion=s, zero =(thread-sleep!=); immediate post-wave Lineage publication (=publish-recent-verified-slice!= whenever =acc >= 2=) feeds subsequent waves with 0-ms Priority-1 drafts.
+   - Eliminated pre-compute synchronous blocking on Lane-B =F_RDADVISE= completions so Coda prefetch truly overlaps with the GPU's 72-layer Prelude + 3x Looped Core pass, and elevated Coda prefetch/evict to the *wave level* across all =R= concurrent actors (1x Prefetch -> all =R= requests share the resident Coda window -> 1x Evict, achieving *9.67x* Coda I/O amortization on =R=2=).
+
+2. *Looped-Aware Prelude Spillover Eviction (=server/memory-governor.ss=)*:
+   - Real 27B concurrent =R=2= profiling under strict 4.5 GB (=4608 MiB=) exposed that clamping cold eviction at =core_end = 40= capped Coda eviction at 24 layers (=1940 MB=), trapping =true_unified_mb= at =4616/4608 MiB= (118 hard triggers, 685 GB thrash, HTTP 503, =0.55 tok/s=).
+   - Added =evict-rolling-cold-layers!=: strictly keeps 100% of the 3x hot Looped Core =[core_start..core_end)= (=[24..40)=) resident while spilling surplus cold layers =min(core_start, rc - (nl - core_end))= into the single-pass Prelude =[0..extra)= (=+324 MB= -> =2264 MB= reclaimable cold), eliminating thrashing and HTTP 503 completely.
+
+3. *CUDA =KONT_SLICE_KEEP_GPU_X= Continuity, CBMC 5th Mutant & Official FunFlow Formal CI*:
+   - Added fail-closed GPU-resident =d_X= slice continuity (=d_x_owner_bc=, =d_x_owner_b=, =d_x_resident=) in =csrc/backends/cuda/cuda_exec.cuh= (preserving =CUDA kernels=93=).
+   - Extended =dev/proofs/cbmc/layer-slice-bounds-c11/harness.c= & =csrc/core/layer_slice_bounds.h= with symbolic =KONT_SLICE_KEEP_GPU_X= flag sovereignty + 5th negative mutant (=MUTANT_DROP_KEEP_GPU_X=).
+   - Updated =dev/just/build.just= (=build-fanout-upstream=) to compile upstream =modules/funflow/durable-dag-effects= ahead of =durable-dag=, unlocking the official Actor-Fanout FunFlow formal gate: =just verify-formal-scope layer-slice-bounds-c11 BatchedRooflineFiberActorSafety LoopedPlanVmSlicingSafety fiber-actor-spec-slice looped-plan-vm-slicing= -> =FORMAL_SCOPE_OK (quint=2 lean=2 cbmc=1)= with *5/5* CBMC negative mutants caught.
+
+4. *Real Official 27B =Looped-Qwen3.8-27B T=3= Concurrent Multi-Actor Live HTTP Proof (ZERO =.q2t=)*:
+   | Budget (Strict) | Concurrent =R=2= Aggregate | Warm Follow-up Req#2 | True Unified Mem | Draft Acceptance | Multi-Actor & 0-ms Lineage | Wave Coda Amortization | GPU-X Skips / Lookahead | Shutdown |
+   |-----------------+----------------------------+----------------------+------------------+------------------+----------------------------+------------------------+-------------------------+----------|
+   | Strict 4.5 GB (=4608 MiB=) | *5.32 tok/s* (48 tok / 9.02 s; *9.67x* vs 0.55 pre-fix) | *3.48 tok/s* (24 tok / 6.89 s, *0* HTTP 503) | *4128--4347 / 4608 MiB* (4.03--4.25 GiB, =cold_reclaim=2264 MB=) | *51/51 (100%)*, 18 waves | =multi_actor_batches=6=, =proposals=12=, =0ms_waves=9= (=33= drafts) | *9.67x* concurrent (58 rows / 6 cycles; 7.25x overall) | =8= / =6= | =SHUTDOWN_OK (0,0,0)= |
+   | Strict 5.0 GB (=5120 MiB=) | *4.64 tok/s* (48 tok / 10.35 s) | *3.83 tok/s* (24 tok / 6.26 s, *0* HTTP 503) | *4337--4610 / 5120 MiB* (4.24--4.50 GiB, =soft=, =crit=0=) | *51/51 (100%)*, 18 waves | =multi_actor_batches=6=, =proposals=12=, =0ms_waves=9= (=33= drafts) | *9.67x* concurrent (58 rows / 6 cycles; 7.25x overall) | =8= / =6= | =SHUTDOWN_OK (0,0,0)= |
+
+5. *End-to-End Verification Gates*:
+   - Official FunFlow Formal CI: =FORMAL_SCOPE_OK (quint=2 lean=2 cbmc=1)= (CBMC 5/5 mutants caught, Lean 4 2/2 =-DwarningAsError=true=, Quint 2/2 + adversarial suites).
+   - Portable C11 + CUDA CI: =PORTABLE_POSIX_C11_SUBSTRATE_OK= (=arm64-neon= + =c11-scalar= + =CUDA kernels=93= + Ascend/ROCm/Vulkan).
+   - Parallel Build & Server Unit Tests: parallel =just build-serve= + =just test-server-unit= -> =SERVER_UNIT_PARALLEL_OK (suites=39 workers=8)=.
+   - Hygiene: all modified files strictly =< 1,000L= (max =740L=), 0 =getenv()= in =csrc/{backends,core}/=, 0 =(thread-sleep!= in =server/=, 0 =_apalache-out=, 0 =.q2t= sidecars.

@@ -12,7 +12,7 @@
        no aliasing, exact `[0..len)` slice ignoring stale tail bytes).
     2. `server/actor-protocol/ensemble-host.ss`     — Dual-plane mTLS: dedicated
        control Lane 0 (zero Head-of-Line blocking) + `K` parallel Bit-31 raw-slab
-       data lanes striped by `block_idx mod K` across Gambit-SMP cores.
+       data lanes striped by `block_idx mod K` across Gambit-Multicore cores.
     3. `server/actor-protocol/pd-slab-stage.ss` & `pd-handoff.ss` — Out-of-order
        striped reassembly bijection, chunk-overlapped prefill/KV-transfer latency
        bound `(M - 1) * min(t_p, t_x)`, and 100% cancel/disconnect pool recycle.

@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Full-Stack Gerbil-Scheme True-SMP 8W AOT Benchmark for ADR-0093:
+;;; Full-Stack Gerbil-Scheme Actor-Fanout 8W AOT Benchmark for ADR-0093:
 ;;;   Fused `RMSNorm -> Q8_0`, Zero-Logit-DRAM Streaming `Q6_K` Top-K (with
 ;;;   monotone Gemma-4 softcap epilogue), and Sparse-Candidate Indexed-Row
 ;;;   `Q6_K` Vocab-Head on `Qwen4-35B-A3B` (`H=2048`) & `Gemma-4-26B` (`H=3840`).
@@ -82,56 +82,56 @@
         (clp (fx+ c 1))))
 
     ;; 1. Fused RMSNorm -> Q8_0 (8W)
-    (execute-rmsnorm-to-q8-smp! x wn B K 1.0e-6 pre-u8 pool 8)
+    (execute-rmsnorm-to-q8-fanout! x wn B K 1.0e-6 pre-u8 pool 8)
     (let* ((t0 (%now-us))
            (_  (let lp ((i 0 :- :fixnum))
                  (when (fx< i (fx* iters 5))
-                   (execute-rmsnorm-to-q8-smp! x wn B K 1.0e-6 pre-u8 pool 8)
+                   (execute-rmsnorm-to-q8-fanout! x wn B K 1.0e-6 pre-u8 pool 8)
                    (lp (fx+ i 1)))))
            (norm-us (fl/ (fl- (%now-us) t0) (exact->inexact (fx* iters 5)))))
 
       ;; 2. Zero-Logit-DRAM Streaming Q6_K Top-K (1W vs 8W, 0-ULP parity)
-      (execute-vocab-stream-topk-smp! p1 pre-u8 w-q6k ids-1 sc-1 pool +i8mm-mode-smmla+)
-      (execute-vocab-stream-topk-smp! p8 pre-u8 w-q6k ids-8 sc-8 pool +i8mm-mode-smmla+)
+      (execute-vocab-stream-topk-fanout! p1 pre-u8 w-q6k ids-1 sc-1 pool +i8mm-mode-smmla+)
+      (execute-vocab-stream-topk-fanout! p8 pre-u8 w-q6k ids-8 sc-8 pool +i8mm-mode-smmla+)
       (unless (and (%u32-eq? ids-1 ids-8) (%f32-eq? sc-1 sc-8))
         (error "ADR-0093 benchmark: 1W vs 8W streaming Top-K mismatch" label))
 
       (let* ((t1 (%now-us))
              (_  (let lp ((i 0 :- :fixnum))
                    (when (fx< i iters)
-                     (execute-vocab-stream-topk-smp! p1 pre-u8 w-q6k ids-1 sc-1 pool +i8mm-mode-smmla+)
+                     (execute-vocab-stream-topk-fanout! p1 pre-u8 w-q6k ids-1 sc-1 pool +i8mm-mode-smmla+)
                      (lp (fx+ i 1)))))
              (s1-us (fl/ (fl- (%now-us) t1) (exact->inexact iters)))
              (t2 (%now-us))
              (_  (let lp ((i 0 :- :fixnum))
                    (when (fx< i iters)
-                     (execute-vocab-stream-topk-smp! p8 pre-u8 w-q6k ids-8 sc-8 pool +i8mm-mode-smmla+)
+                     (execute-vocab-stream-topk-fanout! p8 pre-u8 w-q6k ids-8 sc-8 pool +i8mm-mode-smmla+)
                      (lp (fx+ i 1)))))
              (s8-us (fl/ (fl- (%now-us) t2) (exact->inexact iters)))
              ;; 3. Sparse-Candidate Q6_K Indexed-Row (8W)
-             (_     (execute-vocab-sparse-rows-smp! ps8 pre-u8 w-q6k cands sp-8 pool +i8mm-mode-smmla+))
+             (_     (execute-vocab-sparse-rows-fanout! ps8 pre-u8 w-q6k cands sp-8 pool +i8mm-mode-smmla+))
              (t3 (%now-us))
              (_  (let lp ((i 0 :- :fixnum))
                    (when (fx< i (fx* iters 5))
-                     (execute-vocab-sparse-rows-smp! ps8 pre-u8 w-q6k cands sp-8 pool +i8mm-mode-smmla+)
+                     (execute-vocab-sparse-rows-fanout! ps8 pre-u8 w-q6k cands sp-8 pool +i8mm-mode-smmla+)
                      (lp (fx+ i 1)))))
              (sp8-us (fl/ (fl- (%now-us) t3) (exact->inexact (fx* iters 5))))
              (gops   (fl/ (fl* 2.0 (exact->inexact B) (exact->inexact V) (exact->inexact K))
                           (fl* s8-us 1.0e3)))
-             (smp-x  (fl/ s1-us s8-us))
+             (fanout-x  (fl/ s1-us s8-us))
              (sp-x   (fl/ s8-us sp8-us)))
         (displayln label " (B=" B " V=" V " K=" K " C=" C " cap=" softcap "):"
                    " norm_q8_8W=" (fl/ (flround (fl* norm-us 10.0)) 10.0) " us"
                    " | stream_1W=" (fl/ (flround (fl* s1-us 10.0)) 10.0) " us"
                    " | stream_8W=" (fl/ (flround (fl* s8-us 10.0)) 10.0) " us"
                    " (" (fl/ (flround (fl* gops 10.0)) 10.0) " GOP/s, "
-                   (fl/ (flround (fl* smp-x 100.0)) 100.0) "x SMP)"
+                   (fl/ (flround (fl* fanout-x 100.0)) 100.0) "x fan-out)"
                    " | sparse_8W=" (fl/ (flround (fl* sp8-us 10.0)) 10.0) " us"
                    " (" (fl/ (flround (fl* sp-x 10.0)) 10.0) "x vs stream)"
                    " | 1W_EQ_8W_0ULP_OK")))))
 
 (def (main . _args)
-  (displayln "=== ADR-0093 Gerbil-Scheme True-SMP 8W Fused-Norm & Vocab-Head Benchmark ===")
+  (displayln "=== ADR-0093 Gerbil-Scheme Actor-Fanout 8W Fused-Norm & Vocab-Head Benchmark ===")
   (%bench-case "Qwen4_35B_VocabSlice"  16 16384 2048 256  16  0.0 5)
   (%bench-case "Gemma4_26B_VocabSlice" 16 16384 3840 1024 16 30.0 3)
   (displayln "ALL_ADR0093_BENCH_AND_PARITY_OK"))

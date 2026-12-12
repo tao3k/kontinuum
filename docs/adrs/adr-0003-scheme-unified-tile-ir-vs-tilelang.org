@@ -27,7 +27,7 @@ In earlier architectural sketches, =TileLang= (a Python-embedded GPU kernel DSL
 built on Apache TVM TensorIR) was considered as the default kernel authoring
 layer, while Scheme would handle higher-level scheduling and orchestration.
 However, completing our six-layer engineering-grade decoupling and empirically
-sealing ADR-0002 (pure True-SMP Gerbil/Gambit-C -> audited C11/C++ ABI) reveals
+sealing ADR-0002 (pure Actor-Fanout Gerbil/Gambit-C -> audited C11/C++ ABI) reveals
 a fundamental architectural contradiction in taking =TileLang= as a core layer:
 
 1. *Toolchain & Dependency Regression*: TileLang embeds a Python AST frontend
@@ -56,7 +56,7 @@ a fundamental architectural contradiction in taking =TileLang= as a core layer:
 
 | External Technology | Why Initially Considered | Why Removed From Core Engine | Exact Post-Decoupling Boundary |
 |---------------------+--------------------------+------------------------------+--------------------------------|
-| *Rust (Tokio / Resource Layer)* | Async runtime + GPU memory safety | Replaced by True-SMP Gambit Fibers/Actors (162.49 M ops/s C11 FFI), audited C11 atomic arenas, and POO/Quint/Lean proofs (ADR-0002) | 0% core dependency; optional external edge gateway or external C-ABI plugin |
+| *Rust (Tokio / Resource Layer)* | Async runtime + GPU memory safety | Replaced by Actor-Fanout Gambit Fibers/Actors (162.49 M ops/s C11 FFI), audited C11 atomic arenas, and POO/Quint/Lean proofs (ADR-0002) | 0% core dependency; optional external edge gateway or external C-ABI plugin |
 | *TileLang (Python / TVM DSL)* | Tile-level GPU kernel authoring + layout inference | Reintroduces Python+TVM monolith; fractures Device Kernel IR from Host Task/Continuation IR; redundant against Tier-1 C-ABI libraries + Tier-2 Scheme Unified Tile IR | 0% core dependency; optional offline kernel authoring tool whose compiled =.cubin=/=.so= enters Layer 4 strictly as an opaque C-ABI artifact with a POO =CompilerExtensionManifest= + =EvidenceReceipt= |
 
 ** Decision

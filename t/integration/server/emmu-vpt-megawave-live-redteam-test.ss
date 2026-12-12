@@ -172,11 +172,11 @@
             (let ((stage0-runs (box 0))
                   (spool       (create-worker-slab-pool 8)))
               (let-values (((res-list ex-ms wall-ms)
-                            (execute-vpt-megawave-2bank-overlapped-smp!
+                            (execute-vpt-megawave-2bank-overlapped-fanout!
                               eng 4 x-log toks doms pols spine surp y-epi
                               n-reqs seq-len 0 L 7
                               stage0-fn: (lambda (_w)
-                                           (dynamic-wave-execute-tdp-paced-smp!
+                                           (dynamic-wave-execute-tdp-paced-fanout!
                                              4 spool
                                              (lambda (_wid _slab _idx) (void))
                                              'efficiency-background 4 1)

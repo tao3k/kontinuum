@@ -36,7 +36,7 @@ piece. [[file:../../runtime/continuation/interface.ss][Continuation exports]] ·
 ** Verification across the compiler, serving and backend planes
 
 The [[file:engine-verification.org][engine verification Goal]] defines the full chain of ownership,
-the first stateful fusion and the acceptance tests for SMP and native backends.
+the first stateful fusion and the acceptance tests for fan-out and native backends.
 
 The compiler contract has two products. A =kont_logical_plan_t= describes ordered
 observables, state-region reads and writes, validation, numerical requirements and
@@ -54,7 +54,7 @@ interfaces. [[file:../../csrc/include/kont_abi.h][Current native ABI]]
 | ModelSpec, weight and tokenizer plugins → Graph IR | Normalize model operators, tensors and token IDs before selecting an executable. | A loader conformance case must compare tensor values or declared quantization, axes, scales, special tokens and ordered token IDs against the same logical model. A format change can preserve the plan if the normalized identity and lowering stay equal. Current concrete inputs include the [[file:../../csrc/formats/quant_pack.c][Q4 loader]] and [[file:../../csrc/tokenizers/hf_bpe_loader.c][BPE loader]]. Lock freedom and concurrent progress require a separate tokenizer proof. |
 | POO Graph IR and Ascent → selected plan | Cache a legal lowering or replace a region by fused operations. | Compare reference and fused outputs, effects, state writes and allowed reduction order at the selected precision. Key the choice by normalized graph, weights, regime, target and state layout. The current Ascent gate checks batch range, device, determinism, KV tier and protocol evidence. A cost ranking orders admitted candidates. [[file:../../compiler/graph-ir/types.ss][IR revision and sensitive dimensions]] · [[file:../../compiler/extension-registry/objects.ss][Registry rules]] |
 | Selected plan → Gerbil serving actor | Reserve the minimum KV arena and co-batch or split a tool suffix without starving B. | =PlanAdmission.admits_iff= composes exact plan/evidence matching with =Suffix.capacity_iff=. The actor supplies live cursors, retained pages, grants, queue and budget. Changing the backend, compiled executable, layout or path requires matching evidence for the new plan. The proof below covers all legal service readings. |
-| Recurrent-state and actor nursery → command submission and SSE | Fork or restore a continuation, retain COW pages and publish committed output once. | Check original branch incarnation, command ticket, pin lifetime and committed prefix across cancellation and reuse. The branch/slot Quint model checks delayed callbacks and safe-point receipts. Lean checks refcount and rollback laws. Worker count, Vyukov queue progress and SMP throughput require their own evidence. [[file:../../dev/proofs/quint/transactional-plan-rollback/branch_slot_reuse.qnt][Reuse and cancellation]] · [[file:../../dev/proofs/lean/ContinuationKV.lean][COW and SSE laws]] |
+| Recurrent-state and actor nursery → command submission and SSE | Fork or restore a continuation, retain COW pages and publish committed output once. | Check original branch incarnation, command ticket, pin lifetime and committed prefix across cancellation and reuse. The branch/slot Quint model checks delayed callbacks and safe-point receipts. Lean checks refcount and rollback laws. Worker count, Vyukov queue progress and fan-out throughput require their own evidence. [[file:../../dev/proofs/quint/transactional-plan-rollback/branch_slot_reuse.qnt][Reuse and cancellation]] · [[file:../../dev/proofs/lean/ContinuationKV.lean][COW and SSE laws]] |
 | Backend operation table → numerical and retirement evidence | Use a CPU, Metal, CUDA, ROCm or Vulkan lowering for the same operation. | Per dispatch tuple, compare ordered outputs and state updates to the reference, exercise the original async ticket and qualify the cost envelope over supported contexts. The Lean fold theorem assumes the same ordered reduction steps. A native 0-ULP claim requires reference-output evidence for the exact kernel, precision and math mode. [[file:../../dev/proofs/lean/ContinuationKV.lean][Ordered reduction property]] · [[file:../../dev/sysml/kernel/substrate/metal-retirement.sysml][Metal retirement contract]] |
 
 *** Applying the dense KV theorem at the plan boundary
@@ -126,7 +126,7 @@ reduces work at the *next* admission. [[https://arxiv.org/abs/2312.07104][SGLang
    [[file:../adrs/adr-0005-dual-layer-v019-typed-mop-and-poo.org][Gerbil type and POO boundaries]]
 3. *Offer a ready branch.* =runtime/inference-engine= owns branch identity, program service and
    the current wait. =runtime/continuation= captures the suffix at an effect.
-   =runtime/fiber-scheduler= routes a wake using Gerbil's thread/actor protocol on Gambit SMP.
+   =runtime/fiber-scheduler= routes a wake using Gerbil's thread/actor protocol on Gambit multicore.
    Independent owners can prepare rows concurrently. An owner serializes changes to its own
    branch. A parked tool call consumes no GPU row. SRFI-226 control and SRFI-230 atomics remain
    behind those interfaces.

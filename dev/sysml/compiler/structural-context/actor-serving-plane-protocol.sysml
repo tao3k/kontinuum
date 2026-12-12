@@ -44,7 +44,7 @@ package ActorServingPlaneProtocol {
 
   requirement def NativeActorEgressBrokerAndAdaptiveSpecTreeRequirement {
     doc /* REQ-NASPP-4: `server/speculative-plane/spec-egress-broker.ss` and
-         * `server/speculative-plane/spec-tree-actors.ss` spawn native Gerbil-SMP
+         * `server/speculative-plane/spec-tree-actors.ss` spawn native Gerbil-Actor
          * `spawn-actor` threads with eager `(actor-local-state)` adaptive spin
          * and hardware-adaptive worker pool sizing, replacing boxed frontier
          * counters with 128-byte isolated inline MOP atomic slots. */

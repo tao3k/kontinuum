@@ -8,7 +8,7 @@
 ;;;     4-token collision guard, `(model-digest, quant-mode)` domain isolation,
 ;;;     `C1` MoE DRAM thrash clamp vs clustered routing, bi-temporal zone &
 ;;;     `fact_kt` retraction + late-record refusal, exact `0-ULP` greedy
-;;;     verification parity with `0.0000%` output decay, 8-thread True-SMP
+;;;     verification parity with `0.0000%` output decay, 8-thread Actor-Fanout
 ;;;     concurrent read/write safety, Bit-30 opcode-15 `DRAFT_GRAFT` `48..284 B`
 ;;;     codec roundtrip, and live 2-node mTLS `remote-spec-memo-graft!`).
 ;;;   - Lever H20a: Dual-Custody Attention-Sink Delta KV Paging (exact page
@@ -201,7 +201,7 @@
             (check (dg-frame-status pl2) => +smt-st-hit+)
             (check (equal? (dg-frame-toks pl2) rep-t) => #t))))
 
-      ;; 8-thread concurrent True-SMP read + write stress (6 readers + 2 writers)
+      ;; 8-thread concurrent Actor-Fanout read + write stress (6 readers + 2 writers)
       (let ((idx (open-spec-memo-index! cap-traces: 64 max-trace-len: 128))
             (md #xfeedface12345678)
             (go-b (make-atomic-fxbox 0))

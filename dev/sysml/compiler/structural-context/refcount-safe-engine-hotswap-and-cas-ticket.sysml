@@ -39,7 +39,7 @@ package KontinuumRefcountSafeEngineHotswapAndCasTicket {
   }
 
   requirement def <'REQ-REHC-2'> CasOnceAsyncTicketAwaitNoDoubleRelease {
-    doc /* engine-batch-await! MUST transition ticket status to awaited via a single SRFI-230 atomic CAS so competing SMP Actors decrement inflight and release plan-ref at most once, preserving 3-way plan conservation plansCreated == active + retiredPinned + plansReclaimed. */
+    doc /* engine-batch-await! MUST transition ticket status to awaited via a single SRFI-230 atomic CAS so competing fan-out Actors decrement inflight and release plan-ref at most once, preserving 3-way plan conservation plansCreated == active + retiredPinned + plansReclaimed. */
   }
 
   requirement def <'REQ-REHC-3'> StickyDestroyFenceAndAtomicDagBytecodeMerge {
@@ -47,7 +47,7 @@ package KontinuumRefcountSafeEngineHotswapAndCasTicket {
   }
 
   requirement def <'REQ-REHC-4'> TypedAtomicEngineRuntimeStateZeroHashRace {
-    doc /* ExecutionEngineRuntimeState MUST replace unsynchronized mutable hash-tables with a final typed struct backed by SRFI-230 atomic-fxbox counters for wait-free True-SMP lifecycle and telemetry reads. */
+    doc /* ExecutionEngineRuntimeState MUST replace unsynchronized mutable hash-tables with a final typed struct backed by SRFI-230 atomic-fxbox counters for wait-free Actor-Fanout lifecycle and telemetry reads. */
   }
 
   requirement def <'REQ-REHC-5'> ModularityCapTrackedClosMopAndSealedZeroAnyScope {

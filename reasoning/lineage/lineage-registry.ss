@@ -314,7 +314,7 @@
                    (number->string seq) ".tmp")))
 
 (def (%write-manifest-file! manifest path)
-  ;; Atomic SMP-safe persistence (`ADR-0177`, `REQ-JPROTO-92`):
+  ;; Atomic fan-out-safe persistence (`ADR-0177`, `REQ-JPROTO-92`):
   ;; PID + mutex-atomic sequence temp file + atomic `rename-file` + cleanup.
   (let ((tmp (%next-manifest-tmp-path path))
         (renamed? #f))

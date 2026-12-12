@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Live Apple Silicon Hardware E2E, Red-Team & 8x True-SMP Stress Suite
+;;; Live Apple Silicon Hardware E2E, Red-Team & 8x Actor-Fanout Stress Suite
 ;;; for ADR-0118 (Pressure-Resumable Resident Dual-Substrate Silicon Bank).
 
 (import :std/test
@@ -127,7 +127,7 @@
             (check (cdr (assq 'opened-total t2)) => (cdr (assq 'closed-total t2)))
             (check (cdr (assq 'idle-slots t2)) => 0)))))
 
-    (test-case "3. Live UMA Pressure Auto-Park + Idle Drain + Cross-Thread True-SMP Resume + Quarantine Resume"
+    (test-case "3. Live UMA Pressure Auto-Park + Idle Drain + Cross-Thread Actor-Fanout Resume + Quarantine Resume"
       (let* ((bk (make-dual-silicon-bank max-slots: 4))
              (reg (make-resumable-wave-registry max-parked: 16))
              (n-layers 4) (n-experts 32) (hdim 512) (sffn 256) (shffn 256)
@@ -155,7 +155,7 @@
             (check (cdr (assq 'evicted-idle-slots pk1)) => 1)
             (check (cdr (assq 'idle-slots btel)) => 0)
             (check (cdr (assq 'conservation-ok? btel)) => #t)
-            ;; Cross-thread True-SMP resume once pressure recovers
+            ;; Cross-thread Actor-Fanout resume once pressure recovers
             (let* ((th (spawn
                          (lambda ()
                            (resume-parked-silicon-wave!
@@ -327,7 +327,7 @@
           (check crp => 200)
           (check (hash-get (hash-get (tl-parse-json brp) "bank") "conservation_ok") => #t))))
 
-    (test-case "5. 8-Worker True-SMP Multi-Tenant Concurrency & Conservation Stress"
+    (test-case "5. 8-Worker Actor-Fanout Multi-Tenant Concurrency & Conservation Stress"
       (reset-emmu-session-telemetry!)
       (let* ((gw (mk-test-gateway))
              (workers

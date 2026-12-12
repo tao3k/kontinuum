@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; True-SMP E2E & Contract Gate for ADR-0152 (REQ-JPROTO-41..45):
+;;; Actor-Fanout E2E & Contract Gate for ADR-0152 (REQ-JPROTO-41..45):
 ;;;   - REQ-JPROTO-41: Comment-invariant S-exp AST test kit (`;` / `#|...|#` / `#;`),
 ;;;     100% recall on real forms, and ZERO legacy substring scanners across the
 ;;;     entire `t/` tree (all 9 JSON-proto + 3 wave/streaming suites).

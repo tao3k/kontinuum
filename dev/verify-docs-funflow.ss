@@ -3,7 +3,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Declarative True-SMP Org-SDD & Org-Contract Verification Driver powered by
+;;; Declarative Actor-Fanout Org-SDD & Org-Contract Verification Driver powered by
 ;;; `tao3k/agentic-ai-lab/modules/funflow/durable-dag`:
 ;;;   - Decomposes Org-SDD verification into atomic `FunflowNode.` (`PureCAS.`)
 ;;;     leaves:
@@ -11,7 +11,7 @@
 ;;;       2. `docs/contracts/<dir>`   (per-directory `org-directory-validate`)
 ;;;       3. `docs/adversarial/<shard>` (5 parallel shards covering all 2 synthetic
 ;;;          positive specs + 13 hostile negative mutants)
-;;;   - Schedules ready leaves across True-SMP Gambit worker threads (`-:pN`) via
+;;;   - Schedules ready leaves across Actor-Fanout Gambit worker threads (`-:pN`) via
 ;;;     `ParallelFrontierStrategy.` + `funflow-resume-plan` + `strategy-admit-frontier`.
 ;;;   - Caches passing receipts in crash-atomic SHA-256 CAS (`.cache/docs-cas/`)
 ;;;     so unchanged contract dirs & adversarial shards hit in 0 ms!
@@ -207,8 +207,8 @@
 
 ;; Persistent warm worker pool: spawns `min(workers, length(ready))` warm gxi
 ;; processes (each imports `orgize` ONCE) and drives all FunFlow frontier tasks
-;; through `strategy-admit-frontier` across True-SMP Gambit threads.
-(def (execute-frontier-smp! ready-ids task-map fp-table strategy cas-dir workers gxi-exe env-list)
+;; through `strategy-admit-frontier` across Actor-Fanout Gambit threads.
+(def (execute-frontier-fanout! ready-ids task-map fp-table strategy cas-dir workers gxi-exe env-list)
   (let* ((mu (make-mutex 'docs-frontier))
          (pending (map (lambda (id) (.ref (hash-ref task-map id) 'node)) ready-ids))
          (pool-size (min workers (length ready-ids)))
@@ -338,7 +338,7 @@
                        '(synth m1-3 m4-6 m7-9 m10-13)))))))
       (ensure-dir! (string-append cas-dir "/nodes"))
       (let* ((strategy (.o (:: @ ParallelFrontierStrategy.)
-                           name: 'kontinuum-docs-smp-frontier
+                           name: 'kontinuum-docs-fanout-frontier
                            max-concurrency: workers))
              (dag (funflow-dag-build (map (lambda (t) (.ref t 'node)) tasks) strategy: strategy)))
         (unless (.ref dag 'valid?) (error "FunFlow docs DAG invalid"))
@@ -366,7 +366,7 @@
                         (.ref dag 'topological-order))
               (exit 0))
             (let* ((res (if (pair? ready)
-                          (execute-frontier-smp! ready task-map fp-table strategy cas-dir workers gxi-exe env-list)
+                          (execute-frontier-fanout! ready task-map fp-table strategy cas-dir workers gxi-exe env-list)
                           (make-hash-table-eq)))
                    (failed (filter (lambda (id) (not (eq? (cdr (assq 'status (car (hash-ref res id)))) 'ok))) ready))
                    (wall-ms (- (now-ms) t0)))

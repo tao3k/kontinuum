@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Stage XIX-2 (ADR-0070): True-SMP Trinity `Governor-Actor` Online Auto-Pareto
+;;; Stage XIX-2 (ADR-0070): Actor-Fanout Trinity `Governor-Actor` Online Auto-Pareto
 ;;; KDT Calibration, Dual-Custody Non-Downgrade, SRFI-230 Atomic Generation Flip,
 ;;; SRFI-226 Algebraic Effect, and Persistent Profile Cache Integration Suite.
 

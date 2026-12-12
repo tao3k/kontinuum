@@ -86,7 +86,7 @@ four interlocking gaps:
   =offset:layer_off= with =rp.layer = 0=, updating =lineage_gqa_batches=,
   =lineage_shared_slabs_saved=, and =lineage_kv_bytes_saved=.
 
-*** 3. True-SMP 8-Thread Vectorized Zero-Churn CPU Hybrid SSM (=csrc/core/hybrid_ssm_cpu.c=)
+*** 3. Actor-Fanout 8-Thread Vectorized Zero-Churn CPU Hybrid SSM (=csrc/core/hybrid_ssm_cpu.c=)
 - Export =kont_cpu_pool_parallel_for_tasks= from
   [[file:../../../csrc/backends/cpu/cpu_simd_q4.h][cpu_simd_q4.h]] via
   [[file:../../../csrc/core/kont_internal.h][kont_internal.h]] (reusing the
@@ -127,10 +127,10 @@ Measured via strictly interleaved 10-trial (=A-B-B-A-A-B-B-A-A-B=, 5A / 5B)
 benchmarks using =kont_bench_hybrid_ssm_simd_lineage_ms= (=Q8_0= KV, 4L =SSSA=,
 0-ULP =memcmp == 0= verified by =kont_verify_hybrid_ssm_simd_lineage_0ulp=):
 
-- *CPU Hybrid SSM (=H=512, 8 GQA d=64, 8 SSM 64x64, work_ops >= 786,432= SMP threshold)*:
+- *CPU Hybrid SSM (=H=512, 8 GQA d=64, 8 SSM 64x64, work_ops >= 786,432= fan-out threshold)*:
   - =B=1, ctx=256= (inline column-tiled NEON, zero pthread wakeup): =33.04 -> 29.67 ms= (*1.11x*, =484.3 -> 539.3 tok/s=)
-  - =B=4, ctx=256= (P-core SMP + NEON): =63.54 -> 48.82 ms= (*1.30x*, =755.4 -> 983.3 tok/s=)
-  - =B=16, ctx=512= (8-thread SMP + NEON): =160.41 -> 80.05 ms= (*2.00x*, =798.0 -> 1,598.9 tok/s=)
+  - =B=4, ctx=256= (P-core fan-out + NEON): =63.54 -> 48.82 ms= (*1.30x*, =755.4 -> 983.3 tok/s=)
+  - =B=16, ctx=512= (8-thread fan-out + NEON): =160.41 -> 80.05 ms= (*2.00x*, =798.0 -> 1,598.9 tok/s=)
 - *Apple M2 Pro Metal Hybrid SSM Shared-Prefix Lineage-GQA (=H=1024, 8 GQA d=128 / 2 KV, interleaved multi-repo swarms)*:
   - =B=4, 1 repo, ctx=1024=: =40.30 -> 39.91 ms= (*1.01x*, =2,304= KV slabs saved)
   - =B=8, 2 interleaved repos, ctx=2048=: =56.30 -> 53.37 ms= (*1.05x* full 4L end-to-end, non-overlapping trials, =9,216= KV slabs saved)

@@ -109,9 +109,9 @@ package KontinuumUnifiedServingPlane {
         }
     }
 
-    requirement <'REQ-SERV-4'> LiveI8mmScorerAndSmpSingleWinner {
+    requirement <'REQ-SERV-4'> LiveI8mmScorerAndFanoutSingleWinner {
         doc /* Live C11 ADR-0113 I8MM Q6_K Stage-4 scorer inside resumed async wave;
-             * 8-thread True-SMP spin-barrier race yields exactly 1 HTTP 200 winner
+             * 8-thread Actor-Fanout spin-barrier race yields exactly 1 HTTP 200 winner
              * and 7 HTTP 409 rejections with zero leaked continuations or pins. */
         attribute raceWorkers     : Integer = 8;
         attribute winners200      : Integer = 1;

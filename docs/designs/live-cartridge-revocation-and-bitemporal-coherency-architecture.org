@@ -48,9 +48,9 @@ Auditing Wave-17's live interaction across `std/algorithms/proof-carrying-skill-
    - *Closure*: Propagate `'reverify-mutated` (when `mutated?: #t`) and `'policy-bump` (when semantic
      config reloads bump policy epoch) through `%pb-notify-fact-observers!` into `decision-collapse-coordinator.ss`,
      and wire unified cartridge bank attachment & O(1) revocation directly in `DecisionCollapseCoordinator.`.
-3. *Defect M41c (True-SMP Seqlock Tear Window & Movable Heap Slab in `skill-cartridge-bank`)*:
+3. *Defect M41c (Actor-Fanout Seqlock Tear Window & Movable Heap Slab in `skill-cartridge-bank`)*:
    - `skill-cartridge-bank` stored numeric slot metadata across 8 movable `s64vector`s without writer
-     locking or per-slot seqlocks, exposing torn snapshots under concurrent True-SMP `-:p8` access.
+     locking or per-slot seqlocks, exposing torn snapshots under concurrent Actor-Fanout `-:p8` access.
    - *Closure*: Consolidate all numeric slot metadata into a monolithic Gambit 8B header-padded `still`
      `u64vector` (`pad=15`, `stride=16` = 128B cache line, `StillSlabIface`), protected by writer-only
      `SpinLock` + per-slot SRFI-230 atomic seqlocks + post-read `foreign-rev-epoch` double-check fence,
@@ -69,9 +69,9 @@ Auditing Wave-17's live interaction across `std/algorithms/proof-carrying-skill-
      `reasoning/temporal-causality/bitemporal-cone-eval.ss` and replace allocating
      substrings in `server/epistemic-plane/dfa-tools.ss` with zero-alloc range compare.
    - Register `"profiles/config/objects.ss"` in `+canonical-inference-owners+` (`61 == 61`
-     canonical JSON protos) and converge `dev/just/build.just` (`build-smp-upstream`)
+     canonical JSON protos) and converge `dev/just/build.just` (`build-fanout-upstream`)
      onto `$lab/core` `core-spec.ss`.
-5. *Defect M41e (Formal Verification Trinity + Hygienic PBT & True-SMP Verification)*:
+5. *Defect M41e (Formal Verification Trinity + Hygienic PBT & Actor-Fanout Verification)*:
    - Machine-checked Red-Team + Blue-Team proofs in Lean 4, Quint (Rust 100k samples), and SysML v2.
 
 ** 2. Formal Verification Anchors
@@ -82,7 +82,7 @@ Auditing Wave-17's live interaction across `std/algorithms/proof-carrying-skill-
   [[file:../../dev/proofs/quint/cartridge_revocation_coherency_spec.qnt]]
 - *SysML v2* (`/opt/homebrew/bin/sysml -validate -strict`, `REQ-LCRC-1..5`):
   [[file:../../dev/sysml/compiler/structural-context/cartridge-revocation-and-bitemporal-coherency.sysml]]
-- *Hygienic `Std.Testing` PBT + Complexity + True-SMP Seqlock + PackStore Suite*:
+- *Hygienic `Std.Testing` PBT + Complexity + Actor-Fanout Seqlock + PackStore Suite*:
   [[file:../../t/yanxu/Std/std-wave-twentyfive-cartridge-revocation-coherency-pbt-test.ss]]
 
 ** 3. Quantitative Safety & Hygiene Budget
@@ -93,7 +93,7 @@ Auditing Wave-17's live interaction across `std/algorithms/proof-carrying-skill-
 | Native collateral evictions across foreign revocation | `0` | Lean 4 + Quint + Wave-25 PBT |
 | PackStore foreign->native namespace launderings | `0` | Lean 4 + Quint + Wave-25 PBT |
 | Cross-plane bridge zombie resurrections / policy split-brain | `0` | Lean 4 + Quint + Wave-25 PBT |
-| True-SMP `-:p4` seqlock torn reads on `skill-cartridge-bank` | `0` | Lean 4 + Quint + Wave-25 PBT |
+| Actor-Fanout `-:p4` seqlock torn reads on `skill-cartridge-bank` | `0` | Lean 4 + Quint + Wave-25 PBT |
 | Unsafe `Any` occurrences across ALL `std/` domains | `0` | Static scan + `Std.*` contract tests |
 | Production `.ss` files `> 800` LOC | `0` | Repo hygiene scan |
 | Explicit FFI bindings / Metal `.m` files | `<= 13` / `<= 1` | `check-actuator-boundary.ss` |

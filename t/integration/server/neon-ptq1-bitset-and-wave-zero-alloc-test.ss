@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; True-SMP Integration & Adversarial Parity Suite (ADR-0083):
+;;; Actor-Fanout Integration & Adversarial Parity Suite (ADR-0083):
 ;;;   1. 16-wide NEON finite-guarded lowest-index argmax (Qwen4 V=151,665 & Gemma-4 V=262,144)
 ;;;   2. Fused NEON bitset intersection non-empty & O(1) early-exit `has_any`
 ;;;   3. Reusable speculative-wave scratch bitset slab & O(1) step-history prepend

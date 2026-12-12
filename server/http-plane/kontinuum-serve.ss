@@ -2,10 +2,10 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Kontinuum True-SMP OpenAI HTTP/1.1 + SSE + C4 Graph-KV Inference Server:
+;;; Kontinuum Actor-Fanout OpenAI HTTP/1.1 + SSE + C4 Graph-KV Inference Server:
 ;;; continuous batching, 0-ULP chunked prefill, hierarchical C4 Prefix-Tree
 ;;; COW sharing, opaque 4-tuple KV scope isolation, Graph-Guided 0-ULP
-;;; speculative COW verify, Vyukov SMP post-step pipeline, and SRFI-226
+;;; speculative COW verify, Vyukov fan-out post-step pipeline, and SRFI-226
 ;;; verified plan rollback.
 
 (import
@@ -64,8 +64,9 @@
         :tao3k/kontinuum/server/http-plane/single-machine-residency-bootstrap
         :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
         :tao3k/kontinuum/server/scheduler-plane/scheduler-core
-        :tao3k/kontinuum/server/compute-plane/worker-executor
-        :tao3k/kontinuum/server/compute-plane/worker-pool
+        :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
+        :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
+        :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/draft-staging
         :tao3k/kontinuum/server/scheduler-plane/cadence-evolution-bootstrap
         :tao3k/kontinuum/server/actor-protocol/serve-ensemble
         :tao3k/kontinuum/compiler/program-ir/core
@@ -480,7 +481,7 @@
                                   (string-append model-dir "/tokenizer.json")))))
     (unless (= (c-kont-backend-available backend-req) 1)
       (error "Requested inference backend unavailable" backend-req))
-    (displayln "=== Kontinuum True-SMP Inference Server ===")
+    (displayln "=== Kontinuum Actor-Fanout Inference Server ===")
     (displayln (format-serve-boot-banner boot-plan))
     (force-output)
     (let* ((t0 (now-s))
@@ -654,7 +655,7 @@
                        (ev-b (c-kont-engine-advise-cold-weights engine 2))
                        (m2 (if (> ev-b 0) (quotient ev-b 1024) 0)))
                   (fxmin take-mib (fx+ m1 m2))))))
-           (_ (start-smp-post-worker! st))
+           (_ (start-fanout-post-worker! st))
            (_ (configure-kv-dram-pool! st))
            (_ (let ((disk-dir (getenv "KONTINUUM_KV_DISK_DIR" #f))
                     (disk-mb  (env-int "KONTINUUM_KV_DISK_MAX_MB" 1024))
@@ -754,7 +755,7 @@
                       shutdown-default-dual-slot-pipeline! shutdown-live-ascent-think-coprocessor!
                       shutdown-live-decision-head-runtime!
                       (lambda () (shutdown-single-machine-residency! residency-bind))
-                      shutdown-live-pareto-kdt-governor! shutdown-spec-actor-pool! smp-exec-shutdown!
+                      shutdown-live-pareto-kdt-governor! shutdown-spec-actor-pool! actor-exec-shutdown!
                       (lambda () (sweep-expired-sessions! st #t))
                       (lambda () (c-kont-engine-reclaim-idle-gpu-mem engine))
                       (lambda () (emmu-arena-dram-trim-pool! arena))

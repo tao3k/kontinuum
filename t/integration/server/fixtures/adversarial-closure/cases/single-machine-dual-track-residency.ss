@@ -4,7 +4,7 @@
 ;;;
 ;;; Adversarial Closure Fixture: Single-Machine Low-Memory Floor Residency Guard
 ;;; & Safe Dual-Track Orchestration (`REQ-DELC-26`, `RT-64 .. RT-69`).
-;;; Executes purely on CPU/SMP without risking concurrent dual-model Metal loads!
+;;; Executes purely on CPU/fan-out without risking concurrent dual-model Metal loads!
 
 (import :std/test
         :std/sync/threads

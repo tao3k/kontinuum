@@ -267,7 +267,7 @@
         (emmu-arena-destroy! arena)
         (c-kont-model-destroy m)))
 
-    (test-case "Live Gambit-SMP smp-parallel-stage-step-bitsets! matches serial 100% bit-exact and catches UNSAT"
+    (test-case "Live Gambit-Multicore fanout-stage-step-bitsets! matches serial 100% bit-exact and catches UNSAT"
       (let* ((V 4096)
              (R 8)
              (base-bss (make-vector R #f))
@@ -277,7 +277,7 @@
              (out-pop1 (make-s32vector R -1))
              (out-bs4 (make-vector R #f))
              (out-pop4 (make-s32vector R -1))
-             (waves0 (smp-parallel-bitset-waves-count)))
+             (waves0 (fanout-bitset-waves-count)))
         (let init ((i 0))
           (when (fx< i R)
             (cond
@@ -302,11 +302,11 @@
                  (vector-set! step-bss i sbs)
                  (vector-set! jobs i (vector #f -1 bs sbs)))))
             (init (fx+ i 1))))
-        (let ((w1 (smp-parallel-stage-step-bitsets! jobs out-bs1 out-pop1 V #f 4 1))
-              (w4 (smp-parallel-stage-step-bitsets! jobs out-bs4 out-pop4 V #f 4 4)))
+        (let ((w1 (fanout-stage-step-bitsets! jobs out-bs1 out-pop1 V #f 4 1))
+              (w4 (fanout-stage-step-bitsets! jobs out-bs4 out-pop4 V #f 4 4)))
           (check w1 => 1)
           (check w4 => 4)
-          (check (fx> (smp-parallel-bitset-waves-count) waves0) => #t)
+          (check (fx> (fanout-bitset-waves-count) waves0) => #t)
           (check (s32vector-ref out-pop1 0) => -1)
           (check (s32vector-ref out-pop4 0) => -1)
           (check (s32vector-ref out-pop1 7) => 0)

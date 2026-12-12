@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Pure-Scheme True-SMP Multi-Backend Verification Suite for ADR-0025:
+;;; Pure-Scheme Actor-Fanout Multi-Backend Verification Suite for ADR-0025:
 ;;;   Hybrid Gated DeltaNet Linear-Attention SSM + GQA + Sparse MoE
 ;;;   (`KONT_STATE_SSM_SNAPSHOT = 2`) with O(1) Block-Boundary COW Checkpoints,
 ;;;   Zero-Race Causal-Chain Prefill, O(1) Semantic Rollback, DRAM/Tier-3 Disk

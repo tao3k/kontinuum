@@ -3,7 +3,7 @@
 //
 // SysML v2 Structural & Security Verification Contract for ADR-0176 (REQ-JPROTO-86..90):
 // Ascent Stratified Workflow-DAG Planner, Pre-Write Tx Patch-DAG Admission,
-// Savepoint Workspace Confinement & Bounded TCP Frame/SMP Oracle Hardening.
+// Savepoint Workspace Confinement & Bounded TCP Frame/fan-out Oracle Hardening.
 
 package KontinuumAscentWorkflowPlannerPrewriteTxAdmissionAndSavepointConfinement {
   private import ScalarValues::*;
@@ -27,11 +27,11 @@ package KontinuumAscentWorkflowPlannerPrewriteTxAdmissionAndSavepointConfinement
     attribute pidSeqAtomicTempFiles : Boolean = true;
   }
 
-  part def TcpAndSmpOracleHardeningSpec {
+  part def TcpAndFanoutOracleHardeningSpec {
     attribute maxTcpFrameBytes : Integer = 1048576;
     attribute rejectsZeroLengthFrame : Boolean = true;
     attribute rejectsOversizedFramePreAlloc : Boolean = true;
-    attribute smpOracleTmpCollisionFree : Boolean = true;
+    attribute fanoutOracleTmpCollisionFree : Boolean = true;
     attribute allocSubstrEqCount : Integer = 0;
     attribute bareStringContainsCount : Integer = 0;
     attribute cFilesModified : Integer = 0;
@@ -51,7 +51,7 @@ package KontinuumAscentWorkflowPlannerPrewriteTxAdmissionAndSavepointConfinement
 
   part planner : AscentWorkflowPlannerSpec;
   part txsp : PrewriteTxAndSavepointSpec;
-  part net : TcpAndSmpOracleHardeningSpec;
+  part net : TcpAndFanoutOracleHardeningSpec;
   part assurance : FormalAssuranceSpec;
 
   calc def Audit {
@@ -72,7 +72,7 @@ package KontinuumAscentWorkflowPlannerPrewriteTxAdmissionAndSavepointConfinement
       (net.maxTcpFrameBytes == 1048576) and
       net.rejectsZeroLengthFrame and
       net.rejectsOversizedFramePreAlloc and
-      net.smpOracleTmpCollisionFree and
+      net.fanoutOracleTmpCollisionFree and
       (net.allocSubstrEqCount == 0) and
       (net.bareStringContainsCount == 0) and
       (net.cFilesModified == 0) and

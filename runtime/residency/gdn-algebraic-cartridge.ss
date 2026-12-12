@@ -18,7 +18,7 @@
 ;;;   - Composition:  `(A_1, B_1) |> (A_2, B_2) = (A_2 * A_1, A_2 * B_1 + B_2)`
 ;;;                   (strictly associative, non-commutative, division-free even at `alpha = 0`!)
 ;;;   - Zero-C NEON Extraction: compiles `B_D = Phi_D(0; K, V)` and `A_D = Phi_D(I; K, 0)`
-;;;     directly via the existing ARM64 NEON C11 `execute-gdn-wy-fused-smp!` kernel!
+;;;     directly via the existing ARM64 NEON C11 `execute-gdn-wy-fused-fanout!` kernel!
 ;;;   - Security: exact 64-bit `(domain_tag, policy_seal)` isolation (immune to `u32`
 ;;;     modular aliasing) + IEEE-754 bit-level FNV-64 `content_seal` (`422` on 1-bit flip)
 ;;;     + `commit?: #f` `0-ULP` readonly mount guard + ~4x `Q8_0` row-symmetric codec.
@@ -55,10 +55,10 @@
         make-sealed-gdn-cartridge
         make-gdn-identity-cartridge
         verify-gdn-cartridge-integrity
-        compile-gdn-algebraic-cartridge-smp!
+        compile-gdn-algebraic-cartridge-fanout!
         compose-gdn-cartridges
         compose-gdn-cartridges-list
-        compose-gdn-cartridges-tree-smp!
+        compose-gdn-cartridges-tree-fanout!
         apply-gdn-cartridge-to-state!
         quantize-gdn-cartridge-q8
         dequantize-gdn-cartridge-q8)
@@ -230,12 +230,12 @@
           (else (lp (fx+ i 1))))))
 
 ;; Zero-C ARM64 NEON compiler for arbitrary-length document/module `D` (`L >= 0`).
-;; Extracts exact left-affine operator `(A_D, B_D)` via `execute-gdn-wy-fused-smp!` (`ADR-0094`):
+;; Extracts exact left-affine operator `(A_D, B_D)` via `execute-gdn-wy-fused-fanout!` (`ADR-0094`):
 ;;   - Pass 1 (`S_0 = 0`, `V = v-all`)       -> `B_D = Phi_D(0)`
 ;;   - Pass 2 (`S_0 = I_{d_k}`, `V = 0`)     -> `A_D = Phi_D(I; K, 0)` (in `ceil(dk/dv)` slabs;
 ;;                                              1 single slab when `dk == dv`!).
 ;; Returns `(values ok? code cartridge-or-error-hash stats-hash)`.
-(def (compile-gdn-algebraic-cartridge-smp!
+(def (compile-gdn-algebraic-cartridge-fanout!
        (cid : :string)
        (nh : :fixnum) (seq-len : :fixnum) (dk : :fixnum) (dv : :fixnum)
        (k-all : :f32vector) (v-all : :f32vector)
@@ -289,7 +289,7 @@
                               (vector-set! v sl sv))
                             (slp (fx+ sl 1))))
                         v)))
-      ;; Walk chunks `<= csize-in` sequentially through REAL NEON `execute-gdn-wy-fused-smp!`.
+      ;; Walk chunks `<= csize-in` sequentially through REAL NEON `execute-gdn-wy-fused-fanout!`.
       (let clp ((t0 0))
         (when (fx< t0 seq-len)
           (let* ((clen  (fxmin csize-in (fx- seq-len t0)))
@@ -307,12 +307,12 @@
             (%copy-chunk-slice! alpha-all ac nh seq-len t0 clen 1)
             (%copy-chunk-slice! beta-all bc nh seq-len t0 clen 1)
             ;; Pass 1: advance `b-out` (`S_0 = 0`, real `vc`)
-            (execute-gdn-wy-fused-smp! plan b-out qc kc vc ac bc dc oc slab-pool clen)
+            (execute-gdn-wy-fused-fanout! plan b-out qc kc vc ac bc dc oc slab-pool clen)
             (set! neon-calls (fx+ neon-calls 1))
             ;; Pass 2: advance each identity-column slab (`V = 0`)
             (let slp ((sl 0))
               (when (fx< sl col-slabs)
-                (execute-gdn-wy-fused-smp!
+                (execute-gdn-wy-fused-fanout!
                   plan (vector-ref a-slabs sl) qc kc vzero ac bc dc oc slab-pool clen)
                 (set! neon-calls (fx+ neon-calls 1))
                 (slp (fx+ sl 1))))
@@ -397,7 +397,7 @@
 ;; First feeds `m1`'s tokens, then `m2`'s tokens (`apply(m1 |> m2, S) == apply(m2, apply(m1, S))`).
 ;; Fail-closed: verifies integrity (`422`), exact 64-bit `(domain_tag, policy_seal)` (`403` incl.
 ;; `u32` collision), and matching `(n-heads, dk, dv)` (`400`).
-;; Optional `slab-pool:` dispatches disjoint heads across True-SMP workers (`1W == NW` 0-ULP!).
+;; Optional `slab-pool:` dispatches disjoint heads across Actor-Fanout workers (`1W == NW` 0-ULP!).
 (def (compose-gdn-cartridges m1 m2
                              new-id: (new-id #f)
                              slab-pool: (slab-pool #f))
@@ -458,7 +458,7 @@
                                         (%matmul-head! a2 ah a1 ah ao ah #f 0 dk dk dk)
                                         (%matmul-head! a2 ah b1 bh bo bh b2 bh dk dk dv)))))
                         (if (and slab-pool (fx>= nh 2))
-                          (dynamic-wave-execute-smp!
+                          (dynamic-wave-execute-fanout!
                             nh slab-pool (lambda (_w _s h) (run-h h)) nh 1)
                           (let hlp ((h 0))
                             (when (fx< h nh) (run-h h) (hlp (fx+ h 1)))))
@@ -504,7 +504,7 @@
 
 ;; Balanced binary-tree divide-and-conquer reduction (`O(log N)` associative depth!).
 ;; Returns `(values ok? code cartridge-or-error tree-depth)`.
-(def (compose-gdn-cartridges-tree-smp! (carts : :list)
+(def (compose-gdn-cartridges-tree-fanout! (carts : :list)
                                        new-id: (new-id #f)
                                        slab-pool: (slab-pool #f))
   (if (null? carts)
@@ -569,7 +569,7 @@
                             (%matmul-head! af (fx* h as) s-f32 (fx* h bs)
                                            tmp (fx* h bs) bf (fx* h bs) dk dk dv))))
               (if (and slab-pool (fx>= nh 2))
-                (dynamic-wave-execute-smp! nh slab-pool (lambda (_w _s h) (run-h h)) nh 1)
+                (dynamic-wave-execute-fanout! nh slab-pool (lambda (_w _s h) (run-h h)) nh 1)
                 (let hlp ((h 0))
                   (when (fx< h nh) (run-h h) (hlp (fx+ h 1)))))
               (let cp ((i 0))

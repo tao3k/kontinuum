@@ -67,7 +67,7 @@
 
 (def (make-session-timeline-store)
   ;; Eagerly materialize all POO slots at construction time so concurrent
-  ;; True-SMP actors never race on lazy slot initialization.
+  ;; Actor-Fanout actors never race on lazy slot initialization.
   (let ((store (.o (:: @ SessionTimelineStore.)
                  timelines-tbl:        (make-concurrent-table 64 equal? equal?-hash)
                  keys-box:             (make-atomic-box '())

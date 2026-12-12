@@ -84,7 +84,7 @@ package KontinuumStandardServingProtocolSyncLifecycle {
 
     verification def VerifyStandardServingProtocolSyncLifecycle {
         doc /* Four-gate verification across Lean 4, Quint, SysML v2, and
-             * True-SMP Gerbil PBT + nursery stress suites. */
+             * Actor-Fanout Gerbil PBT + nursery stress suites. */
         subject facade : StandardServingProtocolFacade;
         objective {
             verify requirement : NativeSyncZeroRawMutexGuard;

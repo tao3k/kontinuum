@@ -17,10 +17,10 @@
 ;;;        When unified memory reaches `hard (92%)` with > 1 active request and
 ;;;        `MemoryEnvelope.preempt-on-hard? = #t`, captures low-priority
 ;;;        requests cleanly into Lane C SRFI-226 delimited continuations
-;;;        (`smp-exec-run-fiber!` + `smp-exec-maybe-preempt-on-pressure!`) while
+;;;        (`actor-exec-run-fiber!` + `actor-exec-maybe-preempt-on-pressure!`) while
 ;;;        guaranteeing forward progress for >= 1 highest-priority request, and
 ;;;        atomically resumes suspended continuations via 3-state one-shot guard
-;;;        (`smp-exec-drain-mem-preempted!`) once pressure drops below `hard`
+;;;        (`actor-exec-drain-mem-preempted!`) once pressure drops below `hard`
 ;;;        (or drains cleanly on shutdown with `live_cow_slabs == 0`).
 ;;;
 ;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
@@ -35,7 +35,7 @@
         :tao3k/kontinuum/profiles/inference/runtime-core
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
-        :tao3k/kontinuum/server/compute-plane/worker-executor
+        :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/scheduler-plane/runtime-profile
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-slice-worker)
@@ -151,7 +151,7 @@
   (fx> (:- (tuner-state-enabled-ref %tuner-svec %tuner-sbase) :fixnum) 0))
 
 (def (online-tuner-preempted-count) => :fixnum
-  (smp-exec-fiber-scheduler-suspended-count %tuner-fiber-sched))
+  (actor-exec-fiber-scheduler-suspended-count %tuner-fiber-sched))
 
 ;;; =========================================================================
 ;;; 2. Pure Policy Derivation (Telemetry Tuple -> Target Regime & POO Patch)
@@ -379,11 +379,11 @@
             (set! kept (cons r kept))
             ;; Suspend `r` inside a genuine SRFI-226 delimited continuation fiber!
             (let-values (((st _fb)
-                          (smp-exec-run-fiber!
+                          (actor-exec-run-fiber!
                             %tuner-fiber-sched
                             r.priority-boost
                             (lambda ()
-                              (let ((ev (smp-exec-maybe-preempt-on-pressure!
+                              (let ((ev (actor-exec-maybe-preempt-on-pressure!
                                           %tuner-fiber-sched pressure-level r.priority-boost)))
                                 (cons ev r))))))
               (if (eq? st 'suspended)
@@ -403,7 +403,7 @@
           (fx= (online-tuner-preempted-count) 0))
     active
     (let-values (((rc outs)
-                  (smp-exec-drain-mem-preempted! %tuner-fiber-sched pressure-level max-resume)))
+                  (actor-exec-drain-mem-preempted! %tuner-fiber-sched pressure-level max-resume)))
       (if (fx<= rc 0)
         active
         (let ((restored '()))
@@ -425,7 +425,7 @@
     (if (fx<= n 0)
       0
       (let-values (((_rc outs)
-                    (smp-exec-drain-mem-preempted! %tuner-fiber-sched 0 (fxmax 64 n))))
+                    (actor-exec-drain-mem-preempted! %tuner-fiber-sched 0 (fxmax 64 n))))
         (let ((dropped 0))
           (for-each
             (lambda (entry)

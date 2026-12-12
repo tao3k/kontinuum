@@ -2,13 +2,13 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; True-SMP Integration & Bit-Exact Parity Suite (`ADR-0089`):
+;;; Actor-Fanout Integration & Bit-Exact Parity Suite (`ADR-0089`):
 ;;;   Gerbil-Scheme and C Frameworks Separation:
 ;;;     1. C Mechanism Framework 48B FNV-64 capability manifest & zero-policy law
 ;;;     2. Fail-closed tamper / non-zero policy rejection
 ;;;     3. Gerbil-Scheme Dynamic Framework per-worker zero-alloc slab isolation
 ;;;     4. Higher-order dynamic strategy stage composition & hot-swapping
-;;;     5. Live `spec-cascade-propose-wave-smp!` Chase-Lev True-SMP `1W == 8W`
+;;;     5. Live `spec-cascade-propose-wave-fanout!` Chase-Lev Actor-Fanout `1W == 8W`
 ;;;        bit-exact deterministic parity across heterogeneous skewed waves
 
 (import :std/test
@@ -30,7 +30,7 @@
     v))
 
 (def gerbil-scheme-and-c-frameworks-test
-  (test-suite "ADR-0089 Gerbil-Scheme and C Frameworks Separation & True-SMP Wave Cascade"
+  (test-suite "ADR-0089 Gerbil-Scheme and C Frameworks Separation & Actor-Fanout Wave Cascade"
     (test-case "C Mechanism Framework FNV-64 capability manifest & zero-policy law"
       (let ((caps (query-substrate-caps)))
         (check (substrate-caps-valid? caps) => #t)
@@ -98,7 +98,7 @@
         (check (run-dynamic-stage-chain pipe slab0 (vector #t #f)) => 12)
         (check (run-dynamic-stage-chain pipe slab0 (vector #f #f)) => 4)))
 
-    (test-case "Live Chase-Lev True-SMP wave cascade 1W == 8W bit-exact parity & async overlap"
+    (test-case "Live Chase-Lev Actor-Fanout wave cascade 1W == 8W bit-exact parity & async overlap"
       (reset-live-spec-memo-index!)
       (let* ((R 16)
              (stride 65)
@@ -120,10 +120,10 @@
                            (%make-synth-history (fx+ 100 i) hlen 24))))
               (vector-set! jobs i (vector (string-append "req-" (number->string i)) #f -1 42 32 0 h hlen)))
             (init (fx+ i 1))))
-        ;; Compare W=1 serial vs W=8 Chase-Lev True-SMP parallel
-        (check (spec-cascade-propose-wave-smp! jobs #f #f 0 2 #f mdig qmode out1 len1 stride 1) => R)
-        (check (spec-cascade-propose-wave-smp! jobs #f #f 0 2 #f mdig qmode out8 len8 stride 8) => R)
-        (check (fx> (spec-smp-cascade-waves-count) 0) => #t)
+        ;; Compare W=1 serial vs W=8 Chase-Lev Actor-Fanout parallel
+        (check (spec-cascade-propose-wave-fanout! jobs #f #f 0 2 #f mdig qmode out1 len1 stride 1) => R)
+        (check (spec-cascade-propose-wave-fanout! jobs #f #f 0 2 #f mdig qmode out8 len8 stride 8) => R)
+        (check (fx> (spec-fanout-cascade-waves-count) 0) => #t)
         (let cmp ((i 0 :- :fixnum))
           (when (fx< i R)
             (let ((n1 (s32vector-ref len1 i))

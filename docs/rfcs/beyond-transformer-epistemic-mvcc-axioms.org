@@ -1,0 +1,180 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: RFC 0004 — Beyond the 1D Autoregressive Tape: Three Orthogonal Axioms of the Epistemic MVCC State Machine
+#+startup: overview
+#+PROPERTY: ARTIFACT_CLASS rfc
+
+* RFC 0004 — Beyond the 1D Autoregressive Tape: Three Orthogonal Axioms of the Epistemic MVCC State Machine :rfc:sdd:
+:PROPERTIES:
+:ID: kont-rfc-0004
+:ARTIFACT_KIND: rfc
+:PROPERTY_SCHEMA: kontinuum.sdd.rfc.v1
+:CONTRACT_REF: kontinuum.rfc.v1
+:SDD_KIND: capability
+:SDD_STATUS: review
+:SDD_VIEWPOINT: runtime
+:SDD_PARENT: [[id:kont-doc-root][Kontinuum Documentation Index]]
+:FORMAL_SCOPE: hybrid-disjoint
+:LEAN_PROOF: dev/proofs/lean/EpistemicMvccThreeAxiomsRedBlueSafety.lean
+:QUINT_SPEC: dev/proofs/quint/epistemic-mvcc-three-axioms/epistemic_mvcc_three_axioms.qnt
+:END:
+
+Builds on [[file:architecture-rfc.org][RFC 0001]], [[file:continuation-aware-co-design.org][RFC 0002]], and [[file:kernel-moat-roadmap.org][RFC 0003]] to define the formal mathematical foundation of =Kontinuum='s post-tape inference architecture. Verified by [[file:../../dev/proofs/lean/EpistemicMvccThreeAxiomsRedBlueSafety.lean][Lean 4 universal algebraic proofs]], [[file:../../dev/proofs/quint/epistemic-mvcc-three-axioms/epistemic_mvcc_three_axioms.qnt][Quint protocol simulation]], [[file:../../dev/proofs/quint/epistemic-mvcc-three-axioms/epistemic_mvcc_three_axioms_adversarial.qnt][Quint Red-Blue adversarial mutants]], [[file:../../dev/proofs/cbmc/epistemic-mvcc-three-axioms-c11/harness.c][CBMC bit-precise C11 model checking]], and reproducible silicon falsification probes across [[file:../../benchmarks/emmu-faultline1-swa-logmass-probe.c][Fault Line 1]], [[file:../../benchmarks/emmu-faultline2-gdn-conv1d-mvcc-probe.c][Fault Line 2]], and [[file:../../benchmarks/emmu-faultline3-epistemic-semiring-byzantine-probe.c][Fault Lines 3 and 4]].
+
+** 1. Motivation: Why the 1D Autoregressive Tape Breaks at Scale
+
+Mainstream LLM serving engines (=vLLM=, =SGLang=, =TensorRT-LLM=, =llama.cpp=) optimize physical memory paging and batch scheduling while preserving a single unspoken foundational assumption: *the ground truth of execution is an append-only one-dimensional token tape* $x_{1:T}$, where physical memory footprint, positional geometry, recurrent state transitions, and halting semantics are all isomorphic to monotonic tape length $T$.
+
+Meanwhile, popular "Beyond Transformer" claims in the literature routinely conflate *backbone operator substitution* (replacing softmax attention with pure Mamba/RWKV/SSM recurrence) with *computational model evolution*. Pure recurrent backbones still execute as an irreversible 1D tape—and worse, lose random-access slot addressability when reasoning branches fail.
+
+When an inference runtime attempts to move beyond 1D tape execution toward *high-ratio memory compaction* (=EMUU-KV=), *transactional scratchpad reasoning over hybrid linear-recurrent + attention backbones* (=24xGDN + 8xFull Attn= or =25xSWA + 5xGlobal=), *neuro-symbolic fixpoint halting* (=ASCENT= Datalog), and *heterogeneous multi-silicon verification*, four hidden structural fault lines emerge:
+
+1. *Fault Line 1 (Phase Tearing & Partition Mass Collapse)*: Under high-ratio compaction (=8192 -> 832= slots, =9.85x=) or cross-session memory mounting (=pos 3456 -> 512=), retaining raw position indices $p_0$ blinds local Sliding-Window Attention (=25/30= layers in =Gemma-4-26B-A4B=, $W = 1024$), whereas naive re-indexing corrupts baked RoPE relative phases. Simultaneously, physically evicting $7,359$ low-entropy slots without denominator compensation collapses the Softmax partition function $Z$, inflating Sink attention by =3.05x–15.43x= and driving chronic multi-turn KL divergence (=10.68 -> 16.93=).
+2. *Fault Line 2 (Thermodynamic Irreversibility & Shift-Register Seam Shock)*: In hybrid architectures (=OpenJEV-4B=: =24xGDN + 8xFull Attn= with $c_k = 4$ =Short-Conv1D=), evicting 600 overthinking tokens from the 8 KV layers while leaving the 24 GDN matrices at $S_{1098}$ induces *State Schizophrenia* (=96.77%= relative $L_2$ error, =KL = 146.03=). Post-hoc matrix inversion via $\prod \alpha_t^{-1}$ explodes into =Inf/NaN= within =15= reverse steps. Even restoring $(S_{499}, \text{KV}_{499})$ while omitting the =1.69 MiB= =Short-Conv1D= shift-register ring $R_{499}^{\text{conv}}$ triggers a *Delta-Rule Prediction-Mismatch Shock* (=KL = 105.76= at token 0) across a causal receptive cone of $L_{\text{rec}}(c_k - 1) = 72$ tokens.
+3. *Fault Line 3 (Neuro-Symbolic Grounding Gap & Dogmatic Premature Halting)*: Feeding neural-extracted predicates into =ASCENT= without calibrated provenance—or gating =Short-Circuit Halt= with a fuzzy single-step =Min-Margin= rule ($\min_i p_i \ge \tau$)—allows a 20-step chain of medium-confidence hallucinations ($p_i = 0.93$, joint validity $0.93^{20} \approx 23.4\%$) to masquerade as a certified fixpoint (=16.01%= false halt rate).
+4. *Fault Line 4 (Cross-Silicon ULP Drift vs Byzantine Forgery)*: Requiring global bit-exact =0-ULP= equality across heterogeneous GPUs (Apple Metal SIMDgroup vs NVIDIA CUDA Split-K MMA) falsely slashes honest nodes on tight-margin ties (=0.20%= per token, or =64.1%= per 512-token response), whereas relaxing verification to a loose Top-4 quorum drops subtle Rank-3 Byzantine steering detection to =0.00%=.
+
+=Kontinuum= resolves all four fault lines through *Three Orthogonal Axioms* that elevate the runtime from a *1D Tape Interpreter* into an *Epistemic MVCC State Machine* $\mathcal{M}_{\text{EMVCC}}$.
+
+** 2. Formal System Model & The Three Orthogonal Axioms
+
+Let a hybrid neuro-symbolic model comprise layer index set $\mathcal{L} = \mathcal{L}_{\text{swa}} \sqcup \mathcal{L}_{\text{glob}} \sqcup \mathcal{L}_{\text{rec}}$, accompanied by causal pre-projection convolution layers $\mathcal{L}_{\text{conv}}$ of kernel width $c_k \ge 1$, an incremental Datalog deduction engine $\mathcal{D}_{\text{ASCENT}}$, and =SRFI-226= delimited continuation frames $\kappa \in \mathcal{K}$.
+
+*** 2.1 Axiom I: Canonical Position-Free & Boltzmann Measure-Conserving Frame
+
+*Definition 1 (Canonical EMUU Slot Tuple).* Every physical slot in an =EMUU-KV= page represents an equivalence cluster $C \subseteq \{1, \dots, T\}$ of cardinality $|C| \ge 1$ (with $|C| = 1$ for unmerged high-surprisal anchors and $|C| > 1$ for condensed low-entropy spans) as the four-tuple:
+$$\mathcal{F}_C = \big(K_{\text{raw}, C},\; V_C,\; p_0,\; \mu_C\big), \qquad \mu_C = \ln |C| \in \mathbb{F}_{16}$$
+where $K_{\text{raw}, C} \in \mathbb{R}^{d_k}$ is the position-free canonical key vector (equivalently stored as $(K_{p_0}, p_0)$ with $K_{p_0} = R(\theta_{p_0}) K_{\text{raw}, C}$), and logical view indices $p_{\text{logical}} \in \{0, 1, \dots, M - 1\}$ are assigned contiguously across active retained slots ($M \ll T$).
+
+*Axiom I (Topology-Phase Decoupling & Pointwise Nonlinearity Boundary Law).*
+1. *In-Register 2-FMA Orthogonal Delta-RoPE*: At attention read time for logical position $p_{\text{logical}}$, the effective key is reconstructed in GPU registers via group homomorphism:
+   $$K_{\text{eff}}(p_{\text{logical}}) = R\big(\theta_{p_{\text{logical}} - p_0}\big) K_{p_0} = R(\theta_{p_{\text{logical}}}) K_{\text{raw}, C}$$
+   incurring zero extra DRAM bandwidth and maintaining $p_{\text{query}} - p_{\text{logical}} \le M < W_{\text{SWA}}$ across all local SWA layers, even under downward cross-session mounts ($p_{\text{logical}} < p_0$).
+2. *Post-Nonlinearity Boltzmann Log-Mass Injection*: Let $\Phi_q : \mathbb{R}^{d_k} \to \mathbb{R}$ denote the complete single-key pre-exponential scoring map *including all feature norms and pointwise logit nonlinearities* (specifically =QK-Norm= and =Gemma-4= softcapping $\sigma_\gamma(u) = \gamma \tanh(u / \gamma)$). The cluster multiplicity bias $\mu_C = \ln |C|$ SHALL be added *strictly outside* $\Phi_q$, immediately prior to $\exp$:
+   $$s(q, \mathcal{F}_C) = \Phi_q\big(K_{\text{eff}}(p_{\text{logical}})\big) + \mu_C = \gamma \tanh\!\left(\frac{\tilde{q}^\top \tilde{K}_{\text{eff}}}{\gamma \sqrt{d_k}}\right) + \ln |C|$$
+
+*Theorem I.1 (First-Order Boltzmann Partition Conservation & Pre-Softcap Refutation).*
+For any cluster $C$ with centroid $\bar{k}_C$ and bounded intra-cluster key dispersion $\|k_j - \bar{k}_C\| \le \delta$, post-nonlinearity injection satisfies:
+$$\exp\!\big(\Phi_q(\bar{k}_C) + \ln |C|\big) = |C| \exp\!\big(\Phi_q(\bar{k}_C)\big) = \sum_{j \in C} \exp\!\big(\Phi_q(k_j)\big) + O\big(|C| L_{\Phi}^2 \delta^2\big)$$
+preserving total Softmax denominator mass $Z$ to first order in $O(1)$ space (=1.6 KB= for 832 slots). Conversely, injecting $\mu_C$ *inside* $\sigma_\gamma$ (Red-Team Mutant =M1_PRE_SOFTCAP_LOGMASS=) bounds the cluster logit by $\sigma_\gamma(u + \mu_C) < \gamma$, creating a strict partition deficit $\Delta \ln Z > 0$ whenever $\Phi_q(\bar{k}_C) + \mu_C > \gamma$ (proved unconditionally in =EpistemicMvccThreeAxiomsRedBlue.rb1b_pre_softcap_log_mass_suffers_saturation_deficit=).
+
+*** 2.2 Axiom II: Complete Markov Cut-Set & Two-Tier Epistemic MVCC
+
+*Definition 2 (Complete Hybrid Markov Cut-Set).* At logical step $t$, the minimal state separating future causal token dynamics ($t' > t$) from past history ($t' \le t$) across an $L$-layer hybrid architecture is the indivisible ternary tuple:
+$$\Sigma_t = \Big(\big\{S_t^{(\ell)}\big\}_{\ell \in \mathcal{L}_{\text{rec}}},\; \big\{R_t^{(\ell)}\big\}_{\ell \in \mathcal{L}_{\text{conv}}},\; \mathcal{T}_t^{\text{emuu}}\Big)$$
+where $S_t^{(\ell)} \in \mathbb{R}^{H \times d_k \times d_v}$ is the fast-weight GDN matrix, $R_t^{(\ell)} \in \mathbb{R}^{(c_k - 1) \times D_{\text{conv}}}$ is the causal =Short-Conv1D= shift-register ring buffer, and $\mathcal{T}_t^{\text{emuu}}$ is the canonical =EMUU-KV= descriptor table.
+
+*Axiom II (Transactional Epistemic MVCC & Canonical Capsule Boundary).*
+1. *Prohibition of Partial Erasure & Reverse Inversion*: No execution path may evict attention slots from $\mathcal{T}^{\text{emuu}}$ or roll back $S^{\text{rec}}$ without atomically restoring the complete cut-set $\Sigma_{t_0}$, nor attempt floating-point inverse multiplication by $\alpha_t^{-1}$.
+2. *Two-Tier MVCC Scratchpad Isolation*:
+   - *Tier-1 (SLC Rank-Bounded Speculative Tree, $d \le r_{\max} = 16$)*: Branches pin shared read-only $S_{t_0}$ in Apple Silicon SLC / GPU L2 and accumulate rank-$d$ WY delta logs (=0 B= matrix copy on abort).
+   - *Tier-2 (CoW Epistemic Scratchpad Transaction, $d > r_{\max}$)*: When =EntropyTreeGovernor.= enters high-entropy exploration, =begin-epistemic-tx= freezes $\Sigma_{t_0}$ via Copy-on-Write, executes $N_{\text{dirty}}$ exploratory steps and =ASCENT= refutations on isolated scratch slabs (requiring strictly disjoint =out_y != out_u= WY workspace buffers), discards $\Sigma_{t_0 + N_{\text{dirty}}}$ in $O(1)$, and commits only the distilled net conclusion $C^*$ ($|C^*| = B$) via single-wave associative right-affine fold:
+     $$\Sigma_{\text{commit}} = \text{WY-Fold}\big(\Sigma_{t_0},\; C^*\big)$$
+3. *Dual-Mode Persistence*: Intra-model checkpointing snapshots native $\Sigma_t$; cross-session and cross-model (=4B -> 26B=) migration serializes a *Canonical Epistemic Capsule* $\mathcal{C}_{\text{cap}} = (X_{\text{anchor}},\; \mathcal{F}_{\text{ASCENT}}^*,\; \mathcal{T}_{\text{draft}})$ under =2 KB= (=64–128= high-surprisal anchor tokens + certified =ASCENT= facts), rehydrating exact self-consistent $(S^{\text{rec}}, R^{\text{conv}}, \mathcal{T}^{\text{emuu}})$ on any target backbone in =60–80 ms=.
+
+*Theorem II.1 (Receptive-Cone Contamination & Zero-ULP Right-Affine Commit).*
+1. Omitting $R_{t_0}^{\text{conv}}$ during rollback injects dirty tail activations across a spatiotemporal causal cone of exact width $W_{\text{cone}} = |\mathcal{L}_{\text{rec}}| \cdot (c_k - 1)$ tokens (for =OpenJEV-4B=, $24 \times 3 = 72 \ge |C^*| = 25$, corrupting =100%= of committed conclusion tokens; proved in =rb2b_missing_conv1d_ring_poisons_receptive_cone=).
+2. Under complete ternary rollback $\Sigma_{t_0}$ and batch-invariant K-tile reduction order, $\text{WY-Fold}(\Sigma_{t_0}, C^*)$ is associative and achieves *0-ULP bit-identity* against a clean causal pass that never generated the $N_{\text{dirty}}$ scratchpad tokens (proved in =bt2a_right_affine_wy_fold_associative_and_mvcc_exact= and verified at =0 / 6,291,456= non-zero-ULP floats on silicon).
+
+*** 2.3 Axiom III: Additive Epistemic Risk Semiring & Three-Tier Determinism
+
+*Definition 3 (Additive Epistemic Risk Tropical Semiring).* Every fact tuple $f$ in =ASCENT= carries a provenance pair $(r(f), \omega(f))$ valued in the idempotent commutative tropical semiring:
+$$\mathcal{S}_{\text{risk}} = \big(\mathbb{R}_{\ge 0} \cup \{\infty\},\; \oplus = \min,\; \otimes = +,\; \mathbf{0}_\oplus = \infty,\; \mathbf{1}_\otimes = 0\big)$$
+with continuation lineage set $\omega(f) \subseteq \mathcal{K}$:
+- *Tier-0 Hard Axiom* (=gerbil-parser= AST, compiler/type receipt, deterministic tool output, explicit user literal): $r(f) = 0,\; \omega(f) = \emptyset$.
+- *Tier-1 Neural Hypothesis* (model-projected predicate with calibrated step validity probability $p_i \in (0, 1]$ emitted at continuation frame $\kappa_i$): $r(f_i) = -\ln p_i > 0,\; \omega(f_i) = \{\kappa_i\}$.
+- *Horn Rule Evaluation*: For $H \leftarrow B_1 \land \dots \land B_m$, single-tree risk accumulates additively $r_T(H) = \sum_{j=1}^m r(B_j)$, while multiple independent derivation trees aggregate via $R(H) = \min_{T \in \mathcal{T}(H)} r_T(H)$.
+
+*Axiom III (Risk-Certified Short-Circuit Halting, CEGAR Rewind & 3-Tier Determinism).*
+1. *Short-Circuit Halt & L0 Promotion Gate*: =ASCENT= is authorized to trigger hardware =Short-Circuit Halt= (or promote a derived fact to persistent =L0 AXIOM=) on goal $G$ *if and only if* $\mathcal{D}_{\text{ASCENT}} \not\vdash \bot$ and total derivation risk satisfies $R(G) \le \tau_{\text{cert}}$.
+2. *CEGAR Dependency-Directed Backtracking*: Whenever $\mathcal{D}_{\text{ASCENT}} \vdash \bot$ from minimal unsat core $\mathcal{U} = \{B_1, \dots, B_k\}$ with $\sum_{j=1}^k r(B_j) > 0$, the runtime selects culprit hypothesis $j^* = \arg\max_{j \in \mathcal{U}} r(B_j)$, invokes =SRFI-226= continuation rewind directly to $\kappa_{j^*}$, and appends $\neg B_{j^*}$ as a scoped negative constraint.
+3. *Three-Tier Determinism Contract*:
+   - =Tier-A (Kernel-0-ULP)=: Within an identical =MachineProfile= (=arch + gpu_gen + tile_reduction_schedule=), narrow-batch verify (=B=8/16=), =Q4_0_GPU=, and =WY-Fold= are bit-identical (=0-ULP=) to =B=1=.
+   - =Tier-B (State-0-ULP)=: Canonical compacted frame $\mathcal{F}_C$ (Axiom I) and committed MVCC cut-set $\Sigma_t$ (Axiom II) constitute the exact algebraic ground truth of memory state transitions.
+   - =Tier-C (Margin-Certified Cross-Silicon Consensus)=: Across heterogeneous =MachineProfile=s with hardware ULP perturbation bound $\|\delta z\|_\infty \le \varepsilon_{\text{hw}}$, each speculative blade step emits witness $w_t = (\text{top1}_t, \text{top2}_t, m_t = z_{(1)} - z_{(2)})$. Honest verifiers accept unconditionally when $m_t > 2\varepsilon_{\text{hw}}$ and $z'_{\text{top1}} - z'_{\text{alt}} > 0$, invoke deterministic =TIE_REANCHOR= when $m_t \le 2\varepsilon_{\text{hw}}$ and $z'_{\text{top1}} - z'_{\text{alt}} \ge -2\varepsilon_{\text{hw}}$, and slash as Byzantine forgery iff $z'_{\text{claimed}} - z'_{\text{top1}'} < -2\varepsilon_{\text{hw}}$.
+
+*Theorem III.1 (Correlation-Free Boole Union Soundness & CEGAR Finite Termination).*
+Because $1 - p \le -\ln p$ for all $p \in (0, 1]$, Boole's Union Inequality implies—*without any statistical independence assumption across correlated neural hallucinations*—that for any derivation tree $T$ with premises $\{E_1, \dots, E_m\}$:
+$$\mathbb{P}\!\left(\neg \bigwedge_{i=1}^m E_i\right) \le \sum_{i=1}^m (1 - p_i) \le \sum_{i=1}^m (-\ln p_i) = r_T(G) \le \tau_{\text{cert}} \implies \mathbb{P}\!\left(\bigwedge_{i=1}^m E_i\right) \ge 1 - \tau_{\text{cert}}$$
+whereas naive =Min-Margin= ($\max_i r_i \le \tau_{\text{cert}}$) permits failure probability $\min(1, m \tau_{\text{cert}}) \to 1$ as chain depth $m$ grows (proved in =rb3a_min_margin_dogmatic_halt_refuted_and_additive_union_sound=). Moreover, every non-axiom =UNSAT= core satisfies $\max_{j \in \mathcal{U}} r(B_j) > 0$ and retracts at least one hypothesis from a finite pool, terminating in $\le |\mathcal{H}|$ rewinds (=bt3c_cegar_unsat_culprit_exists_and_terminates=).
+
+** 3. Paradigm Comparison: 1D Tape Engines vs Fake "Beyond Transformer" vs Kontinuum
+
+| Architectural Dimension | Mainstream 1D Tape Engines (=vLLM= / =SGLang=) | Pure SSM / "Fake Beyond Transformer" | =Kontinuum= Epistemic MVCC (=RFC 0004=) |
+|-------------------------+------------------------------------------------+--------------------------------------+-----------------------------------------|
+| *State Topology* | Monotonic 1D KV array ($O(T)$ physical + positional coupling) | Fixed matrix $S_t$ (loses random-access slot recall & non-Markovian rollback) | Canonical Frame $\mathcal{F}_C = (K_{\text{raw}}, V_C, p_0, \ln\vert C\vert)$ + Ternary Cut-Set $\Sigma_t$ |
+| *SWA + Softcap Compaction* | Eviction causes SWA horizon blindness & Softmax $Z$ collapse | N/A (no explicit episodic slot addressing) | 2-FMA Delta-RoPE + Post-Softcap $+\ln\vert C\vert$ (=KL = 0.000=, =100%= recall at =9.85x=) |
+| *Reasoning Backtracking* | Append "wait, actually..." tokens onto polluted context | Thermodynamically irreversible ($\prod \alpha_t^{-1}$ explodes to =NaN=) | =begin-epistemic-tx= CoW $\Sigma_{t_0}$ -> scratchpad -> =WY-Fold(C*)= (=0-ULP=, =24.0x= faster) |
+| *Halting & Grounding* | Blind EOS token sampling or heuristic max-token budget | Blind EOS sampling | Additive Risk Semiring $(\mathbb{R}_{\ge 0}^\infty, \min, +)$ + =ASCENT= fixpoint + CEGAR wave rewind |
+| *Distributed Consensus* | Trusted cluster only (no cross-silicon Byzantine proof) | Fails across heterogeneous FP reduction trees | 3-Tier Determinism (=MachineProfile= =0-ULP= + Margin-Witness =0%= false slash / =100%= catch) |
+
+** 4. Requirements & Scenarios
+
+*** Requirement: Axiom I Position-Free Post-Softcap Boltzmann Compaction
+:PROPERTIES:
+:ID: kont-rfc-0004-req-1
+:REQ_ID: REQ-RFC-0004-1
+:END:
+
+The =EMUU-KV= memory manager SHALL store position-decoupled canonical frames $\mathcal{F}_C = (K_{\text{raw}}, V_C, p_0, \mu_C = \ln |C|)$, apply in-register delta-RoPE $R(\theta_{p_{\text{logical}} - p_0})$ onto contiguous logical indices, and add $\mu_C$ strictly after all pointwise logit nonlinearities (=QK-Norm= and =softcap=).
+
+**** Scenario: Cross-Session Compaction Under 25-Layer SWA and Softcap 30.0
+- WHEN an =EMUU-KV= page condensed from =8192= to =832= slots (or mounted from Session A origin $p_0 = 3456$ to Session B logical index $p_{\text{logical}} = 512$) is queried across =Gemma-4-26B-A4B= (=25xSWA + 5xGlobal=, $\gamma = 30.0$)
+- THEN all retained anchors SHALL remain within the active $W = 1024$ SWA horizon with Sink inflation ratio within $1.00 \pm 0.15$ and =100.0%= 30-layer needle recall across 16 multi-turn rollouts.
+
+*** Requirement: Axiom II Atomic Complete Markov Cut-Set Epistemic MVCC
+:PROPERTIES:
+:ID: kont-rfc-0004-req-2
+:REQ_ID: REQ-RFC-0004-2
+:END:
+
+Hybrid recurrent-attention runtimes SHALL snapshot and restore the complete ternary Markov cut-set $\Sigma_t = (S_t^{\text{rec}}, R_t^{\text{conv}}, \mathcal{T}_t^{\text{emuu}})$ atomically, promote scratchpad explorations exceeding =wy_max_rank = 16= to isolated CoW scratch slabs with disjoint =out_y != out_u= buffers, and commit net conclusions via associative =WY-Fold=.
+
+**** Scenario: 600-Step Dirty Overthinking Rollback and B=25 WY-Fold Commit
+- WHEN =EntropyTreeGovernor.= executes 600 exploratory tokens after trunk step 499 on =OpenJEV-4B= (=24xGDN + 8xFull Attn=, $c_k = 4$ =Short-Conv1D=) and commits a 25-token net conclusion $C^*$
+- THEN atomic ternary rollback + =WY-Fold= SHALL produce =0 / 6,291,456= non-zero-ULP float diffs against a clean causal pass without =Short-Conv1D= seam shock.
+
+*** Requirement: Axiom III Additive Epistemic Risk Gate and Margin-Witness Consensus
+:PROPERTIES:
+:ID: kont-rfc-0004-req-3
+:REQ_ID: REQ-RFC-0004-3
+:END:
+
+The neuro-symbolic serving plane SHALL evaluate =ASCENT= derivations over the additive risk semiring $(\mathbb{R}_{\ge 0}^\infty, \min, +)$, authorize =Short-Circuit Halt= only when $R(G) \le \tau_{\text{cert}}$ and $\mathcal{D}_{\text{ASCENT}} \not\vdash \bot$, rewind =UNSAT= cores to $\arg\max r_i$'s continuation frame, and verify heterogeneous GPU witnesses via hardware-calibrated margin bounds $2\varepsilon_{\text{hw}}$.
+
+**** Scenario: Multi-Hop Hallucination Rejection and Cross-Silicon Witness Audit
+- WHEN a 20-hop neural hypothesis chain ($p_i = 0.93$, total risk $R = 1.451 > \tau_{\text{cert}} = 0.105$) or a heterogeneous GPU blade witness is audited
+- THEN =ASCENT= SHALL refuse premature short-circuit halting, resolve any =UNSAT= core in finite CEGAR wave rewinds, slash =0%= of honest cross-silicon tight-margin ties (routing them to =TIE_REANCHOR=), and detect =100%= of out-of-envelope Byzantine token forgeries.
+
+** 5. Formal Proofs & Red-Blue Silicon Falsification Evidence
+
+*** 5.1 Formal Verification Matrix (=dev/proofs/=)
+
+1. *Lean 4 Unbounded Universal Proofs* ([[file:../../dev/proofs/lean/EpistemicMvccThreeAxiomsRedBlueSafety.lean][EpistemicMvccThreeAxiomsRedBlueSafety.lean]]): 12 zero-import, zero-=sorry= theorems proving SWA compaction horizon survival (=rb1a=), 2-FMA Delta-RoPE group homomorphism (=bt1a=), pre-softcap saturation deficit (=rb1b=) vs post-nonlinearity Boltzmann partition conservation (=bt1b=), reverse-decay noise explosion (=rb2a=), missing =Conv1D= receptive-cone width $24 \times 3 = 72 \ge 25$ (=rb2b=), right-affine =WY-Fold= associativity (=bt2a=), Two-Tier =wy_max_rank= + disjoint buffer safety (=bt2b=), tropical risk semiring laws (=bt3a=), correlation-free Boole union bound vs 20-hop =Min-Margin= failure (=rb3a=), CEGAR finite termination (=bt3c=), and Tier-C margin-witness non-slashing + forgery detection (=bt3d=).
+2. *Quint Bounded Concurrent & Red-Blue Mutant Verification* ([[file:../../dev/proofs/quint/epistemic-mvcc-three-axioms/epistemic_mvcc_three_axioms.qnt][epistemic_mvcc_three_axioms.qnt]] + [[file:../../dev/proofs/quint/epistemic-mvcc-three-axioms/epistemic_mvcc_three_axioms_adversarial.qnt][adversarial suite]]): Typechecked cleanly; =2,000= randomized 25-step traces (=50,000= transitions) passed =invAll= (10 invariants, =0= violations); =10 / 10= adversarial tests passed (=2= positive end-to-end traces + =8 / 8= Red-Team mutants deterministically caught).
+3. *CBMC 6.11.0 Bit-Precise C11 Symbolic Model Checking* ([[file:../../dev/proofs/cbmc/epistemic-mvcc-three-axioms-c11/harness.c][epistemic-mvcc-three-axioms-c11/harness.c]]): Baseline symbolic verification passed =101 / 101= assertions including signed/unsigned overflow and bounds checks (=VERIFICATION SUCCESSFUL=, =rc = 0=); all =6 / 6= Red-Team negative-control mutants (=MUTANT_PRE_SOFTCAP_LOGMASS=, =MUTANT_RAW_P0_SWA_BLIND=, =MUTANT_MISSING_CONV1D_ROLLBACK=, =MUTANT_WY_RANK16_OVERFLOW=, =MUTANT_MIN_MARGIN_DOGMATIC_HALT=, =MUTANT_BITHASH_FALSE_SLASH=) deterministically refuted (=rc = 10=).
+
+*** 5.2 Empirical Silicon Falsification Summary (=benchmarks/=)
+
+- *Fault Line 1 Probe* ([[file:../../benchmarks/emmu-faultline1-swa-logmass-probe.c][emmu-faultline1-swa-logmass-probe.c]], =Gemma-4-26B-A4B= =25xSWA + 5xGlobal=, =softcap=30.0=, =8192 -> 832= =9.85x=, 16 turns): Raw $p_0$ (=A0=) collapses to =0.0%= cross-session recall (=KL = 23.04=); Delta-RoPE without $\ln|C|$ (=B=) inflates Sink by =6.036x= (=KL = 15.81=); Pre-Softcap $\ln|C|$ bug (=C*=) still leaks =5.285x= Sink inflation (=KL = 12.64=); *Axiom I (=C=)* achieves =1.000x= Sink ratio, =0.000000= KL drift across all 16 turns, and =100.0%= recall.
+- *Fault Line 2 Probe* ([[file:../../benchmarks/emmu-faultline2-gdn-conv1d-mvcc-probe.c][emmu-faultline2-gdn-conv1d-mvcc-probe.c]], =OpenJEV-4B= =24xGDN + 8xFull Attn=, $c_k = 4$ =Short-Conv1D=, 600 dirty tokens + =B=25= =WY-Fold=): Reverse FP32 matrix inversion explodes to =Inf/NaN= at reverse-step =15= across =100%= of =6,291,456= floats; KV-only eviction (=Arm 1=) drops recall to =0.0%= (=KL = 146.03=); restoring $S_{499}$ without $R_{499}^{\text{conv}}$ (=Arm 4=) triggers a =KL = 105.76= Delta-Rule seam shock (=0.0%= recall); *Axiom II (=Arm 5=)* achieves *0 / 6,291,456 non-0-ULP diffs*, =0.00000= KL, =100.0%= recall, and =24.0x= commit speedup (=243.54 ms= vs =5850.83 ms=).
+- *Fault Lines 3 & 4 Probe* ([[file:../../benchmarks/emmu-faultline3-epistemic-semiring-byzantine-probe.c][emmu-faultline3-epistemic-semiring-byzantine-probe.c]], =4,096= neuro-symbolic episodes + =20,000= cross-silicon blade steps): Flat facts (=A0=) and naive =Min-Margin= (=A1=) suffer =16.01%= false premature halts; *Axiom III Risk Semiring (=A2=)* cuts false halts by =9.8x= to =1.63% <= 10.5%= and resolves =423 / 423= (=100%=) =UNSAT= episodes via CEGAR wave rewind. Across heterogeneous Metal vs CUDA reduction trees, *Axiom III Margin-Witness (=B2=)* achieves =0 / 320,000= intra-profile =0-ULP= mismatches, =0.00%= honest false slashing (vs =0.20%/tok= under bit-hash =B0=), and =100.00%= (=19,990 / 19,990=) subtle Rank-3 Byzantine forgery detection (vs =0.00%= under loose Top-4 quorum =B1=).
+
+** 6. Second-Order Red-Blue Self-Dissection: Theory-vs-Evidence Residual Gaps & Closure
+
+A rigorous audit comparing First-Order RFC-0004 formal models against pretrained Transformer physics and the live =Kontinuum= runtime codebase exposes four second-order residual gaps—verified and closed via [[file:../../dev/proofs/lean/EpistemicSecondOrderClosureRedBlueSafety.lean][EpistemicSecondOrderClosureRedBlueSafety.lean]], [[file:../../dev/proofs/cbmc/epistemic-second-order-gaps-c11/harness.c][epistemic-second-order-gaps-c11/harness.c]] (=34 / 34= assertions passed, =4 / 4= negative mutants caught at =rc = 10=), and [[file:../../benchmarks/emmu-second-order-theory-gap-crucible.c][emmu-second-order-theory-gap-crucible.c]]:
+
+1. *Gap S1A (QK-Norm Centroid Shrinkage, Cumulant Variance & Joint $(K, V)$-Bisimulation)*:
+   - *Residual Exposed*: Re-applying =QK-Norm= (=RMSNorm=) to a cluster centroid $\bar{k}_C$ inflates dot products by $1/\|\bar{k}_C\| > 1$, driving $|\Delta \ln Z| = 0.3812$ and Sink undershoot $\rho_{\text{sink}} = 0.6831\times$ vs true =Dense-8192= (explaining Probe 1A's $\rho_{\text{sink}} = 0.854\times$ residual!). Moreover, denominator conservation alone fails when $K$-similar tokens carry divergent $V$ (=rbs1a_k_only_merge_cancels_divergent_values=).
+   - *Second-Order Closure (=Axiom I+=)*: Store the *un-renormalized mean of post-QK-Norm keys* $\bar{\tilde{k}}_C$, gate merges on joint $(K, V)$-bisimulation ($\|k_i - \bar{k}_C\| \le \varepsilon_K \land \|v_i - \bar{v}_C\| \le \varepsilon_V$), and inject the softcap-dampened second-order cumulant $\mu_C^{(2)} = \ln |C| + \frac{1}{2}\hat{\sigma}_{z,C}^2 \operatorname{sech}^4(u/\gamma)$, slashing $|\Delta \ln Z|$ by =30.3x= (=0.3812 -> 0.0126=), holding $\rho_{\text{sink}} = 0.9874\times$, and achieving =1.27%= relative $V$ $L_2$ error at =32x= compaction.
+2. *Gap S1B (Induction-Head Bigram Phase Tearing vs Piecewise Span-Contiguous Dilation)*:
+   - *Residual Exposed*: Singleton top-$k$ selection packs non-adjacent raw tokens into consecutive logical indices $(p_{\text{logical}}, p_{\text{logical}} + 1)$, fabricating false $\Delta p = +1$ bigrams and collapsing pretrained Induction-Head recall to =0.0%= (=0 / 128=).
+   - *Second-Order Closure (=Axiom I+=)*: Dilate every high-surprisal anchor into a contiguous micro-span $[s_{\text{lo}}, s_{\text{hi}}]$ preserving intra-span $\Delta p_{\text{logical}} = +1$ while inserting explicit span-break gaps across evicted intervals (=bts1b_piecewise_span_contiguous_preserves_induction_offset=), restoring Induction-Head recall to =100.0%= (=128 / 128=).
+3. *Gap S2 (Live Codebase Alignment Delta & Canonical Capsule Rate-Distortion Boundary)*:
+   - *Codebase Delta*: Live [[file:../../runtime/emmu-kv/emmu-attention-kernels.ss][emmu-attention-kernels.ss]] lacks post-softcap $+\mu_C$ and in-register Delta-RoPE; [[file:../../runtime/emmu-kv/features/plas-epistemic-wavefront/wavefront.ss][wavefront.ss]] omits $R_t^{\text{conv}}$ from =epistemic-gdn-branch= and errors at =wy-max-rank = 16= rather than auto-promoting to CoW slabs; [[file:../../runtime/emmu-kv/simd-kernels.ss][simd-kernels.ss]] lacks =(not (eq? out-y out-u))= guard; [[file:../../runtime/emmu-kv/features/short-circuit-serving/engine.ss][short-circuit-serving/engine.ss]] gates L0 short-circuiting on hit count rather than $\mathcal{S}_{\text{risk}}$.
+   - *Rate-Distortion Boundary*: Native intra-session MVCC rollback is =0-ULP= lossless, whereas `< 2 KB` Cross-Model Capsules are bounded by Shannon capacity $I(X_{\text{cap}}; Y) \le K \log_2 |\mathcal{V}|$ (~2.3 Kbits)—lossless strictly for explicit symbolic predicates and anchor spans, not sub-symbolic stylistic state.
+4. *Gap S3 (Overconfident OOD Miscalibration & Stratified Negation-as-Failure Omission)*:
+   - *Residual Exposed*: Under OOD overconfident hallucinations ($\hat{p}_i \in [0.965, 0.992]$ vs $p_{\text{true}} = 0.42$) and Stratified Datalog negation (`safe(X) :- target(X), !vuln(X)` with 28% neural recall omission), First-Order Axiom III (`r = -ln p_hat` + Closed-World `r(!vuln) = 0`) breaks down completely, spiking false short-circuit halts to =40.03%= (=1034 / 2583=)!
+   - *Second-Order Closure (=Axiom III+=)*: Replace raw $\hat{p}_i$ with Conformal Lower-Confidence-Bound risk $r_i^{\text{LCB}} = -\ln \max(\epsilon, \hat{p}_i - \varepsilon_{\text{ECE}}) + \infty \cdot \mathbb{I}[d_{\text{Mahal}} > \tau_{\text{OOD}}]$ (=bts3a=) and enforce the *Open-World Completeness-Witness Law* $r(\neg P) = r_{\text{comp}}(P, \text{scope})$ (=0= iff backed by a =Tier-0= exhaustive AST/type witness, else $-\ln(1 - q_{\text{omit}})$, =bts3b=), bringing false short-circuit halts back down to =5.53% <= 10.5%=.

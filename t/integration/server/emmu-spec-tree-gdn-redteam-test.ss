@@ -134,14 +134,14 @@
                (ssc-8   (%f32-copy ssc-1)))
           ;; 1. Verify read-only speculative evaluation (`commit-len = 0`) leaves Q8_0 state 100% untouched
           ;;    and produces 0-ULP bit-identical outputs between 1W and 8W!
-          (execute-emmu-gdn-q8-spec-tree-smp! p1 topo si8-1 ssc-1 q k v al be #f 0 42 o1 pool)
-          (execute-emmu-gdn-q8-spec-tree-smp! p8 topo si8-8 ssc-8 q k v al be #f 0 42 o8 pool)
+          (execute-emmu-gdn-q8-spec-tree-fanout! p1 topo si8-1 ssc-1 q k v al be #f 0 42 o1 pool)
+          (execute-emmu-gdn-q8-spec-tree-fanout! p8 topo si8-8 ssc-8 q k v al be #f 0 42 o8 pool)
           (check (%u8-exact-eq? si8-1 snap-i8) => #t)
           (check (%f32-exact-eq? ssc-1 snap-sc) => #t)
           (check (%f32-exact-eq? o1 o8) => #t)
           ;; 2. Red-Team RT-3: Cross-tenant expected-domain mismatch MUST fail closed
           (check (%raises? (lambda ()
-                             (execute-emmu-gdn-q8-spec-tree-smp! p8 topo si8-8 ssc-8 q k v al be #f 0 99 o8 pool))) => #t)
+                             (execute-emmu-gdn-q8-spec-tree-fanout! p8 topo si8-8 ssc-8 q k v al be #f 0 99 o8 pool))) => #t)
           ;; 3. Red-Team RT-2: Commit accepted path (0 -> 1 -> 3 -> 6, commit-len = 4);
           ;;    poisoning rejected node 7's K/V with +9999.0 MUST NOT affect committed Q8_0 state
           ;;    OR any accepted node output (0-ULP identical)!
@@ -163,8 +163,8 @@
                       (f32vector-set! v-poison (fx+ voff d) -9999.0)
                       (d-lp (fx+ d 1)))))
                 (h-lp (fx+ h 1))))
-            (execute-emmu-gdn-q8-spec-tree-smp! p8 topo si8-8 ssc-8 q k        v        al be path 4 42 o-clean  pool)
-            (execute-emmu-gdn-q8-spec-tree-smp! p8 topo si8-p ssc-p q k-poison v-poison al be path 4 42 o-poison pool)
+            (execute-emmu-gdn-q8-spec-tree-fanout! p8 topo si8-8 ssc-8 q k        v        al be path 4 42 o-clean  pool)
+            (execute-emmu-gdn-q8-spec-tree-fanout! p8 topo si8-p ssc-p q k-poison v-poison al be path 4 42 o-poison pool)
             ;; Committed state actually evolved from snapshot AND is 0-ULP immune to rejected branch poison!
             (check (%u8-exact-eq? si8-8 snap-i8) => #f)
             (check (%u8-exact-eq? si8-8 si8-p) => #t)

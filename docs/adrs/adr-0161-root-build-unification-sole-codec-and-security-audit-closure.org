@@ -8,7 +8,7 @@ Following ADR-0152 (residency shim purge) and ADR-0155 (MTL shim purge, 5-hop
 inventory overlay, hot-path zero-alloc scanners), three structural debts and
 three open security audit items remained:
 
-1. *Conflicting Redundant Build Drivers under =dev/=* (=dev/build-smp-serve.ss=,
+1. *Conflicting Redundant Build Drivers under =dev/=* (=dev/build-fanout-serve.ss=,
    740 LOC, vs =dev/build-kontinuum.ss=, 128 LOC): duplicated hand-rolled
    dirty-closure scanners, disk =.oN= overrides, hardcoded module lists, and
    redundant =KONTINUUM_*= environment variables duplicating standard
@@ -32,7 +32,7 @@ three open security audit items remained:
 
 * Decision
 - *REQ-JPROTO-51 (Single Root =build.ss= & Minimal C-Sidecar Split)*: Delete
-  both =dev/build-smp-serve.ss= and =dev/build-kontinuum.ss= (-868 LOC).
+  both =dev/build-fanout-serve.ss= and =dev/build-kontinuum.ss= (-868 LOC).
   Root =build.ss= (44 LOC) uses official =:std/cli/getopt= flags (=--ffi=,
   =--server-libs=, =--server=) and official =defbuild-script= over
   =(.get Server __std-make-spec)=. Executable link flags (relocatable
@@ -78,4 +78,4 @@ three open security audit items remained:
   - SysML v2: =dev/sysml/compiler/structural-context/root-build-unification-sole-codec-and-security-audit-closure.sysml=
   - Quint: =dev/proofs/quint/root-build-unification-sole-codec-and-security-audit-closure/root_build_unification_sole_codec_and_security_audit_closure.qnt=
   - Lean 4: =dev/proofs/lean/RootBuildUnificationSoleCodecAndSecurityAuditClosureSafety.lean= (30 public theorems)
-  - Live True-SMP E2E test: =t/integration/server/root-build-unification-sole-codec-and-security-audit-closure-test.ss=
+  - Live Actor-Fanout E2E test: =t/integration/server/root-build-unification-sole-codec-and-security-audit-closure-test.ss=

@@ -22,7 +22,7 @@
 
 ** 1. Context & Problem Statement
 
-Ceiling XV ([[file:../designs/semantic-residual-compression-transport-architecture.org][semantic-residual-compression-transport-architecture.org]], =REQ-SRCT-1..4=, Cross-Plane Defect M3) previously existed only as four stateless fixnum helpers in =std/algorithms/epistemic-frontier-kernels.ss=. Under Post-Bandwidth Epistemic Convergence, eliminating raw dense-tensor / token-stream transport tax requires an L1D-resident immortal =still= multi-lane slab codec, zero-allocation vectorized entailment collapse, a lock-free Defect M3 lossy-packet firewall under True-SMP contention, and live bridges into Wave-19 =ByzantineEpistemicMeshEngine.= (#35), Wave-22 =SelfEvolvingVerifierEngine.= (#38), and Wave-18 =ReversibleContinuationEngine.= (#34).
+Ceiling XV ([[file:../designs/semantic-residual-compression-transport-architecture.org][semantic-residual-compression-transport-architecture.org]], =REQ-SRCT-1..4=, Cross-Plane Defect M3) previously existed only as four stateless fixnum helpers in =std/algorithms/epistemic-frontier-kernels.ss=. Under Post-Bandwidth Epistemic Convergence, eliminating raw dense-tensor / token-stream transport tax requires an L1D-resident immortal =still= multi-lane slab codec, zero-allocation vectorized entailment collapse, a lock-free Defect M3 lossy-packet firewall under Actor-Fanout contention, and live bridges into Wave-19 =ByzantineEpistemicMeshEngine.= (#35), Wave-22 =SelfEvolvingVerifierEngine.= (#38), and Wave-18 =ReversibleContinuationEngine.= (#34).
 
 ** 2. Decision
 
@@ -45,4 +45,4 @@ Promote Ceiling XV to the 39th =Std.Algorithms= engine (=+semantic-residual-tran
 
 - *Lean 4*: [[file:../../dev/proofs/lean/SemanticResidualTransportStillSlabSafety.lean][SemanticResidualTransportStillSlabSafety.lean]] (44/44 theorems, =-DwarningAsError=true=, zero imports, zero axioms).
 - *SysML v2*: [[file:../../dev/sysml/compiler/structural-context/semantic-residual-transport-still-slab.sysml][semantic-residual-transport-still-slab.sysml]] (=SemanticResidualTransportStillSlab=, =sysml -validate -strict=, 5 verification witnesses, 0 errors).
-- *True-SMP Test Suite*: [[file:../../t/yanxu/Std/std-wave-twentythree-semantic-residual-transport-test.ss][std-wave-twentythree-semantic-residual-transport-test.ss]] (=--no-cache=, =GAMBOPT=p8=).
+- *Actor-Fanout Test Suite*: [[file:../../t/yanxu/Std/std-wave-twentythree-semantic-residual-transport-test.ss][std-wave-twentythree-semantic-residual-transport-test.ss]] (=--no-cache=, =GAMBOPT=p8=).

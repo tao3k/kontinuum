@@ -14,7 +14,7 @@
 ;;;      (`17/64` byte compression = 3.76x) + Scheme DAG Bits 25--26 Oracles.
 ;;;
 ;;; Strictly concrete v0.19 types so this
-;;; module compiles cleanly into both Yuanxu host tests and True-SMP AOT binaries.
+;;; module compiles cleanly into both Yuanxu host tests and Actor-Fanout AOT binaries.
 
 (export +oracle-fp8-max-block-dim+
         +oracle-cu-mla-splits+

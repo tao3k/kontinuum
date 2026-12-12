@@ -80,5 +80,5 @@ shims, and =0= =pure-= prefixed filenames):
   - Native =libkontinuum_substrate.dylib= relinked cleanly (=EXCISED_DYLIB_SYMBOLS=0=,
     =OTOOL_CRYPTO_SSL_HITS=0=, =METAL_DIR_FILES=67=, =KERNEL_VOID_HITS=0=,
     =EXACT_CKONT_FFI_TOTAL=677=, =UNIQUE=677=, =DUPLICATES=0=, =PURE_PREFIX_FILES=0=).
-  - Clean True-SMP =just build-smp-ffi && just build-serve-libs= rebuild and
+  - Clean Actor-Fanout =just build-fanout-ffi && just build-serve-libs= rebuild and
     =--no-cache= EMMU, SMT/SPSC, Profile Bundle, and IDWR mesh verification suites.

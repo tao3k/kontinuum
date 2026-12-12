@@ -1,4 +1,4 @@
-#+TITLE: Native Gerbil-SMP Zero-Condvar Race, CALM Quorum, Micro-Stream Broker & DirectReplyPeer Cluster Dispatch Architecture
+#+TITLE: Native Gerbil-Actor Zero-Condvar Race, CALM Quorum, Micro-Stream Broker & DirectReplyPeer Cluster Dispatch Architecture
 #+AUTHOR: Kontinuum Architecture Team
 #+DATE: 2026-12-10
 #+OPTIONS: toc:3 num:t
@@ -14,12 +14,12 @@ variables (`make-condition-variable`, `%cv-wait-relock-timeout!`) across
 together with zero-thread native `:std/actor` `DirectReplyPeer` callback
 dispatch across `server/actor-protocol/cluster-router.ss`.
 
-All concurrency primitives build directly on Gerbil-SMP's own `:std/actor`,
+All concurrency primitives build directly on Gerbil-Actor's own `:std/actor`,
 `:std/sync/atomic` (128-byte cache-line-isolated inline MOP `struct-atomic-*`),
 `:std/sync/completion` (4-state lock-free `%completion-wait-deadline!` with
-32-iteration cross-core SMP spin and lazy kernel parking), and `:std/sync/threads`
+32-iteration cross-core fan-out spin and lazy kernel parking), and `:std/sync/threads`
 (`spawn-actor`, `actor-local-state`, `thread-send-fast!`,
-`mailbox-take-deadline!`) — with zero custom SMP wrapper layers and zero FFI.
+`mailbox-take-deadline!`) — with zero custom fan-out wrapper layers and zero FFI.
 
 * Requirements & Design Contracts (`REQ-NARQS-1..6`)
 
@@ -80,7 +80,7 @@ All concurrency primitives build directly on Gerbil-SMP's own `:std/actor`,
 5. *`REQ-NARQS-5` — Zero-Thread `DirectReplyPeer` Cluster Router Dispatch*
    (`server/actor-protocol/cluster-router.ss`):
    - `start-cluster-router!` eagerly initializes `(actor-local-state)` for
-     96-iteration `ActorState.inbox-seq` SMP adaptive spin.
+     96-iteration `ActorState.inbox-seq` fan-out adaptive spin.
    - For `LocalActor` workers, `dispatch-distributed-tree-race!`,
      `dispatch-calm-quorum!`, and `%dispatch-cancel-race-epoch!` send `Envelope`s
      carrying native `DirectReplyPeer` callbacks directly via `thread-send-fast!`
@@ -107,9 +107,9 @@ All concurrency primitives build directly on Gerbil-SMP's own `:std/actor`,
    - *Gate 3 (SysML v2)*:
      [[file:../../dev/sysml/compiler/structural-context/actor-race-quorum-stream-protocol.sysml][actor-race-quorum-stream-protocol.sysml]]
      validates `REQ-NARQS-1..6`.
-   - *Gate 4 (Runtime & 12-Core SMP)*:
+   - *Gate 4 (Runtime & 12-Core fan-out)*:
      `Std.Testing` PBT/complexity/microbench suite
      [[file:../../t/yanxu/Server/actor-race-quorum-stream-protocol-pbt-test.ss][actor-race-quorum-stream-protocol-pbt-test.ss]],
      existing integration suites (`streaming-race-and-calm-test.ss`,
      `micro-stream-and-ws-pool-test.ss`), and compiled 12-core `GAMBOPT=p12`
-     True-SMP stress benchmark.
+     Actor-Fanout stress benchmark.

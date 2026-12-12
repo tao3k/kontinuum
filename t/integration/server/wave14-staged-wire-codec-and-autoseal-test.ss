@@ -2,11 +2,11 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Wave-14 True-SMP Verification Suite (ADR-0200):
+;;; Wave-14 Actor-Fanout Verification Suite (ADR-0200):
 ;;;   1. Staged `:std/encoding/json` OpenAI JSON/SSE Wire Codec round-trip parity
 ;;;      (Chat + Text, RFC-8259 escapes, multi-byte UTF-8, fail-closed bounds).
 ;;;   2. Zero-alloc single-return `evaluate-epistemic-http-short-circuit-into!`
-;;;      + `sp.tx-ring` enqueue + 8-thread True-SMP concurrency stress (`0` misses).
+;;;      + `sp.tx-ring` enqueue + 8-thread Actor-Fanout concurrency stress (`0` misses).
 ;;;   3. Live L2 completion callback (`make-epistemic-l2-distill-callback`) ->
 ;;;      `k >= 3` upward distillation -> automatic PackStore auto-seal cadence ->
 ;;;      cold-restart warm hydration across a brand-new bridge.
@@ -133,8 +133,8 @@
             (check (json-get (car (json-get f2 "choices")) "finish_reason") => "stop")
             (check (json-get (json-get f2 "kontinuum") "slab_generation") => 5)))))
 
-    (test-case "Pillar A: 8-thread True-SMP zero-alloc wire-into! + tx-ring stress (0 misses, exact hits)"
-      (let* ((dir    (%mk-tmp-dir "smp8"))
+    (test-case "Pillar A: 8-thread Actor-Fanout zero-alloc wire-into! + tx-ring stress (0 misses, exact hits)"
+      (let* ((dir    (%mk-tmp-dir "fanout8"))
              (br     (epistemic-bridge-create 64 28000 #f dir "w14-m" "w14-g" "w14-a"))
              (prompt "Compute deterministic SLA verdict for host-m2")
              (phash  (epistemic-string-hash-unboxed prompt))
@@ -162,7 +162,7 @@
                                 (let run ((i 0))
                                   (when (fx< i iters)
                                     (let ((n (evaluate-epistemic-http-short-circuit-into!
-                                               br buf "req-smp" "w14-m" #t #f prompt #f
+                                               br buf "req-fanout" "w14-m" #t #f prompt #f
                                                0.0 1 #f 1765200000 #f (fx= i 0))))
                                       (if (fx> n 0)
                                         (begin

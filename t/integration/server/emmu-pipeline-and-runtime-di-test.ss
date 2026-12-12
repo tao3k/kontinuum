@@ -117,7 +117,7 @@
                   (i-lp (fx+ i 1)))))
             (kh-lp (fx+ kh 1))))
         (let ((plan (compile-emmu-fused-pipeline-plan B nq nkv nb bt hd 42 rdoms 2 2 0.5 8)))
-          (execute-emmu-fused-pipeline-smp! plan q kmin kmax bdom bseq ks vs rdoms out kout pool)
+          (execute-emmu-fused-pipeline-fanout! plan q kmin kmax bdom bseq ks vs rdoms out kout pool)
           (check (%f32-all-finite? out) => #t)
           ;; Expected kept per qh: block 8 (hot) + blocks 14,15 (n_local=2) = 3 blocks (blocks 0,1 rejected despite sink!)
           (check (u32vector-ref kout 0) => 3))))
@@ -166,9 +166,9 @@
                (pb1  (compile-emmu-fused-pipeline-plan 1 nq nkv nb bt hd 55 rdom1 2 2 0.4 8))
                (psrv (spec-batch-compile-emmu-fused-pipeline-plan B nq nkv nb bt hd 55 rdoms 2 2 0.4)))
           (check (emmu-fused-pipeline-plan-n-blocks psrv) => nb)
-          (execute-emmu-fused-pipeline-smp! p1 q kmin kmax bdom bseq ks vs rdoms o1 k1 pool)
-          (execute-emmu-fused-pipeline-smp! p8 q kmin kmax bdom bseq ks vs rdoms o8 k8 pool)
-          (execute-emmu-fused-pipeline-smp! pb1 q1 kmin kmax bdom bseq ks vs rdom1 ob1 kb1 pool)
+          (execute-emmu-fused-pipeline-fanout! p1 q kmin kmax bdom bseq ks vs rdoms o1 k1 pool)
+          (execute-emmu-fused-pipeline-fanout! p8 q kmin kmax bdom bseq ks vs rdoms o8 k8 pool)
+          (execute-emmu-fused-pipeline-fanout! pb1 q1 kmin kmax bdom bseq ks vs rdom1 ob1 kb1 pool)
           (check (%f32-bit-eq? o1 o8) => #t)
           (check (%f32-prefix-bit-eq? o8 ob1 (fx* nq hd)) => #t))))
 
@@ -184,7 +184,7 @@
              (gpu-ok (box #f)))
         (check (emmu-dual-engine-overlap-plan-overlap-est-us plan) => 580)
         (check (emmu-dual-engine-overlap-plan-saved-us plan) => 420)
-        (execute-emmu-overlap-wave-smp!
+        (execute-emmu-overlap-wave-fanout!
           plan 8 pool
           (lambda (_wid _slab sidx) (u32vector-set! cpu-v sidx (fx+ sidx 10)))
           (lambda () (set-box! gpu-ok #t))

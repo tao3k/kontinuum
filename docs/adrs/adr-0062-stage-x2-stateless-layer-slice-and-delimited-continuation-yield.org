@@ -22,7 +22,7 @@ a 4.0--5.0 GB unified memory envelope on Apple Silicon Metal:
 
 1. *Gerbil-POO C4 Profiles* own declarative configuration (=MemoryEnvelopeConfig.=
    with =rolling-cold-layers= and =preempt-on-hard?=, plus =ConcurrencyConfig.=).
-2. *Scheme SRFI-226 Delimited Continuations* (=server/smp-executor.ss= Lanes B & C)
+2. *Scheme SRFI-226 Delimited Continuations* (=server/actor-executor.ss= Lanes B & C)
    own *100%* of inference control flow: slice boundary planning, cooperative GPU
    yielding, hot-request interleaving, 92% hard-watermark fiber preemption/resume,
    non-blocking cold-layer =F_RDADVISE= prefetch overlap, and post-retirement
@@ -30,7 +30,7 @@ a 4.0--5.0 GB unified memory envelope on Apple Silicon Metal:
 3. *C11 / Metal Substrate* (=csrc/=) owns *zero* business control-flow state
    machines, *zero* magic mode numbers, and *zero* dtype heuristics.
 
-Stage X-1 landed the Unified 3-Lane Scheme Executor (=server/smp-executor.ss=)
+Stage X-1 landed the Unified 3-Lane Scheme Executor (=server/actor-executor.ss=)
 and POO =ConcurrencyProfileContract= / =MemoryEnvelopeContract=. Stage X-2 delivers
 the pure declarative C11/Metal layer-slice actuator and plugs live sliced Metal
 execution directly into Stage X-1's Lanes B & C with zero transitional shims.
@@ -89,7 +89,7 @@ Public ABI:
 ** 3. Scheme SRFI-226 Delimited-Continuation Control Plane (=server/layer-slice-continuation.ss=)
 
 POO-lowered AOT module (=387 L=, zero =:clan/poo/*=, zero =Any=/:t, zero =(thread-sleep!=)
-built directly on Stage X-1's =server/smp-executor.ss= Lanes B & C and
+built directly on Stage X-1's =server/actor-executor.ss= Lanes B & C and
 =server/memory-governor.ss=:
 
 1. *Pure Multi-Segment Slice Compiler*: =compile-multi-layer-slice-plan= and
@@ -98,18 +98,18 @@ built directly on Stage X-1's =server/smp-executor.ss= Lanes B & C and
    or Looped =T=3= Prelude/Core/Coda) into immutable =layer-slice-segment= records.
 2. *Lane B Non-Blocking OS Jobs*: =submit-cold-layer-prefetch!= and
    =submit-cold-layer-evict!= run =c-kont-engine-{prefetch,evict}-layer-range= on
-   =smp-exec-io-submit!= returning =:std/sync/completion=.
+   =actor-exec-io-submit!= returning =:std/sync/completion=.
 3. *Lane C SRFI-226 Delimited-Continuation Fiber Execution*:
    - =make-sliced-step-fiber-thunk= checks 92% hard-watermark preemption via
-     =smp-exec-maybe-preempt-on-pressure!= before touching the GPU, executes the
+     =actor-exec-maybe-preempt-on-pressure!= before touching the GPU, executes the
      declarative slice via =c-kont-batch-set-layer-slice-plan= +
      =c-kont-engine-batch-exec=, submits post-retirement =MADV_DONTNEED= eviction
      strictly after GPU completion, and overlaps next-segment =F_RDADVISE= prefetch
-     with =smp-exec-fiber-yield! ('layer-slice ...)= so hot fibers immediately
+     with =actor-exec-fiber-yield! ('layer-slice ...)= so hot fibers immediately
      interleave on Metal GPU.
    - =run-cooperative-hot-cold-wave!= interleaves =priority=1= hot Metal waves
      during both ='mem-pressure= preemption and ='layer-slice= prefetch yields,
-     draining parked continuations via =smp-exec-drain-mem-preempted!= once
+     draining parked continuations via =actor-exec-drain-mem-preempted!= once
      pressure clears.
 
 ** 4. Verification Evidence (Apple M2 Pro Metal + Portable C11)
@@ -122,7 +122,7 @@ All gates passed with zero compiler warnings and zero slab leaks:
 | =gxi dev/codegen/spec-gen.ss --check= | =SPEC_GEN_CHECK_OK (c_headers=1 scheme_macros=2 dag_flags=29 model_props=24)= |
 | Live Metal C11 =kont_verify_layer_slice_0ulp(4, k, h)= (=h in {0,1} x k in {1,2,3}=) | *6/6 literal =memcmp == 0=* with interleaved hot GPU waves, =live_blocks == 0= |
 | =t/integration/server/layer-slice-continuation-test.ss= (5 live suites) | *PASS* (GQA + Hybrid-SSM 3-segment SRFI-226 yield/interleave/92% preemption, FNV-64 exact match, real mmap GGUF =F_RDADVISE= > 0 B & post-eviction global integrity, =live_blocks == 0=) |
-| =t/integration/server/unified-smp-executor-and-continuation-test.ss= (Stage X-1) | *PASS* |
+| =t/integration/server/unified-actor-executor-and-continuation-test.ss= (Stage X-1) | *PASS* |
 | =t/integration/server/hybrid-ssm-test.ss= | *PASS* |
 | =t/integration/server/runtime-profile-framework-test.ss= | *PASS* |
 | Repository hygiene (=CI_DIFF=, =PY_UNDER_T=, =ABS_PATHS_JUST=, =COMPAT_WORD=, all touched/new files =< 1000L=) | *0 violations* (=metal_exec.m= 962L, =metal_hybrid_ssm.m= 995L, =layer_slice.c= 278L, =layer_slice_bounds.h= 114L, =layer-slice-continuation.ss= 387L) |

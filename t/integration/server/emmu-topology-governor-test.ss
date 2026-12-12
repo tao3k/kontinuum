@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Live 3-Node Isolated Loopback TCP True-SMP Integration Suite for ADR-0148:
+;;; Live 3-Node Isolated Loopback TCP Actor-Fanout Integration Suite for ADR-0148:
 ;;;   Table-Driven Distributed EMMU Control-Plane Route Manifest Convergence,
 ;;;   Merkle Prefix-Affinity Topology Rebalance & SLA-Prioritized Multi-Tenant
 ;;;   Evacuation (`Runtime.emmu +manifest-converged-topology`).
@@ -359,8 +359,8 @@
               (release-emmu-topology-governor-node-bundle! b-b)
               (release-emmu-topology-governor-node-bundle! b-c))))))
 
-    (test-case "3. 8-thread True-SMP 200-op concurrency stress on TopologyGovernorCoordinator"
-      (let* ((gov (make-topology-governor-coordinator "smp-stress-cluster"))
+    (test-case "3. 8-thread Actor-Fanout 200-op concurrency stress on TopologyGovernorCoordinator"
+      (let* ((gov (make-topology-governor-coordinator "fanout-stress-cluster"))
              (threads
                (let lp ((i 0) (acc '()))
                  (if (= i 8)
@@ -372,10 +372,10 @@
                              (let loop ((k 0))
                                (when (< k 25)
                                  (let ((rec (topology-governor-score-peer!
-                                              gov "peer-smp" (+ i 1) 8 10 16 4 1 4 #t #f #f)))
+                                              gov "peer-fanout" (+ i 1) 8 10 16 4 1 4 #t #f #f)))
                                    (unless (and (AffinityScoreRecord-admitted? rec)
                                                 (= (AffinityScoreRecord-http-status rec) 200))
-                                     (error "smp-score-failed")))
+                                     (error "fanout-score-failed")))
                                  (loop (+ k 1))))))
                          acc))))))
         (for-each thread-join! threads)

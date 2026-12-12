@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Wave-12 (ADR-0195) True-SMP Integration Test:
+;;; Wave-12 (ADR-0195) Actor-Fanout Integration Test:
 ;;;   1. `REQ-EZPR-5` Cold-Start Boot Barrier gating live HTTP short-circuit.
 ;;;   2. Sealed 5-Route OpenAI JSON short-circuit (`0` GPU wakeup, `0 B` DRAM)
 ;;;      vs `IntentOpen` (`temperature > 0`, `n > 1`, contaminated) GPU fallback.
@@ -11,7 +11,7 @@
 ;;;   4. Single Coherent Invalidation Fence: fact retraction revokes ONLY matching
 ;;;      cone across L0 TLB + flat `still` slab + Defect M9 world-drift + LineagePool
 ;;;      Unsat-Core quarantine while unrelated cone stays 100% warm (`clean-cone-wasted == 0`).
-;;;   5. Zero-Alloc 8-Thread True-SMP M8-Sandboxed Speculative Tree Drafting
+;;;   5. Zero-Alloc 8-Thread Actor-Fanout M8-Sandboxed Speculative Tree Drafting
 ;;;      (`propose-lineage-tree-frontier-scratch!`) + Strict 0-ULP Hot Suffix Salvage
 ;;;      (`salvage-rejected-spec-suffix-zero-ulp`).
 
@@ -182,7 +182,7 @@
           (check (fx>= (hash-ref met "slab_revocations") 1) => #t)
           (check (fx>= (hash-ref met "dirty_cone_blocks") 1) => #t))))
 
-    (test-case "5. 8-Thread True-SMP Zero-Alloc M8 Spec-Tree Drafting + 0-ULP Hot Suffix Salvage"
+    (test-case "5. 8-Thread Actor-Fanout Zero-Alloc M8 Spec-Tree Drafting + 0-ULP Hot Suffix Salvage"
       (reset-draft-provider-metrics!)
       (let* ((dir  (make-temporary-file-name "kont-wave12-spec"))
              (lp   (lineage-pool-create 64 512))

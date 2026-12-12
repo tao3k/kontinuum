@@ -5,7 +5,7 @@
   Formal Safety Proof (`Server.scheduler-plane` / `Server.epistemic-plane`):
   Unified PostBandwidthLiveBridge & EpistemicServingPlane Coherency,
   Seqlock Still-Slab Slot Metadata, Epoch-Stamped L2 Distillation,
-  Bridge-Scoped Observer Isolation & Atomic SMP Telemetry Conservation.
+  Bridge-Scoped Observer Isolation & Atomic fan-out Telemetry Conservation.
 
   Standalone zero-import Lean 4 proof (`lean -DwarningAsError=true`),
   zero `sorry`, zero `axiom`, zero `admit`, zero `private`, zero ASCII digits
@@ -332,7 +332,7 @@ theorem monotonicConfigSyncNeverRegressesGen
   · omega
   · exact Nat.le_refl curGen
 
-/-- AtomicSmpTelemetry: Atomic fetch-add across `n` concurrent SMP increments
+/-- AtomicFanoutTelemetry: Atomic fetch-add across `n` concurrent fan-out increments
     strictly conserves `base + n` with zero lost updates. -/
 theorem atomicTelemetryConservesExactIncrements
     (base n : Nat) :

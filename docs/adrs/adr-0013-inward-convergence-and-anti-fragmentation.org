@@ -133,7 +133,7 @@ coherent stages rather than piecemeal micro-patches:
     =kont_seq_copy_dram_into_reserved= unified as zero-duplication thin wrappers) +
     portable C11 0-ULP oracle =kont_verify_sliced_kv_tiering_0ulp= in
     =csrc/verify/verify_dram.c= (556L).
-  - Modular True-SMP slice worker extracted into =server/kv-slice-worker.ss= (211L)
+  - Modular Actor-Fanout slice worker extracted into =server/kv-slice-worker.ss= (211L)
     and integrated with =server/kv-tiering.ss= (898L), =server/serve-types.ss= (638L),
     =server/mode-selector.ss= (933L, exact 8-row =lineage_cow8= KV-tile scaling,
     sub-32 long-context prefill chunks =16/8/4=, and streaming-victim speculative

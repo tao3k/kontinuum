@@ -351,7 +351,7 @@ orthogonal formal engines:
     content-addressed =(name, canonical-lane-weights-key)= empirical utility
     credit-assignment calibration & TTL exponential-backoff anti-oscillation
     taboo memory, arbitrary N-lane Pareto selection, post-promotion regression
-    watchdog & fail-closed rollback, exception-resilient background SMP actor
+    watchdog & fail-closed rollback, exception-resilient background fan-out actor
     daemon, and durable =:std/encoding/json= N-lane lineage + empirical utility
     persistence & warm-start recovery; Lean 4 Theorems 25–30 +
     =FederatedEvolutionShadowSafety.lean= Theorems 15–16 +
@@ -462,7 +462,7 @@ orthogonal formal engines:
     MoE -> Medium =CausalAscentGovernorProto.= -> Slow auto-synthesis, Pareto
     promotion, live Plane-3 C11 =cooldown_epochs= + host-reserve + 4-lane
     actuation, post-promotion regression watchdog fail-closed rollback +
-    anti-oscillation taboo, background SMP actor daemon, durable JSON lineage
+    anti-oscillation taboo, background fan-out actor daemon, durable JSON lineage
     save/reload, adaptive transport selection, Prometheus/=/metrics= export,
     and Apple Silicon Metal =B=1 == B=4= 0-ULP parity).
   - [[file:../t/integration/server/autonomous-cadence-orchestrator-test.ss][t/integration/server/autonomous-cadence-orchestrator-test.ss]]

@@ -4,7 +4,7 @@
 ;;;
 ;;; Gate-2 Live Apple Silicon + Real POSIX Kernel flock + Loopback TCP/HTTP1.1
 ;;; Strict SSE + Graceful Drain + Zero-Loss Live Standby Handoff + Red-Team +
-;;; 8-Thread True-SMP Integration Test for ADR-0133:
+;;; 8-Thread Actor-Fanout Integration Test for ADR-0133:
 ;;;   Single-Writer Kernel-Locked Graceful Drain & Live Checkpoint Handoff Engine
 ;;;   (`Runtime.emmu +graceful-drain-checkpoint`).
 
@@ -304,10 +304,10 @@
             (dual-silicon-bank-drain! (current-emmu-resumable-silicon-bank))
             (%clean-dir! +gdc-test-dir+)))))
 
-    (test-case "8-Thread True-SMP single-writer flock contention: strictly 1 winner + 7 fail-closed 409"
-      (let ((smp-dir ".cache/test-adr0133-smp-flock"))
-        (%clean-dir! smp-dir)
-        (let* ((mu      (make-mutex 'smp-flock-results))
+    (test-case "8-Thread Actor-Fanout single-writer flock contention: strictly 1 winner + 7 fail-closed 409"
+      (let ((fanout-dir ".cache/test-adr0133-fanout-flock"))
+        (%clean-dir! fanout-dir)
+        (let* ((mu      (make-mutex 'fanout-flock-results))
                (winners '())
                (losers  0)
                (threads
@@ -318,7 +318,7 @@
                         (cons
                           (spawn
                             (lambda ()
-                              (let-values (((ok? code res) (acquire-graceful-drain-coordinator! smp-dir)))
+                              (let-values (((ok? code res) (acquire-graceful-drain-coordinator! fanout-dir)))
                                 (mutex-lock! mu)
                                 (if ok?
                                   (set! winners (cons res winners))
@@ -336,4 +336,4 @@
               (for-each thread-join! threads)
               (check (length winners) => 1)
               (check losers => 7))
-            (%clean-dir! smp-dir)))))))
+            (%clean-dir! fanout-dir)))))))

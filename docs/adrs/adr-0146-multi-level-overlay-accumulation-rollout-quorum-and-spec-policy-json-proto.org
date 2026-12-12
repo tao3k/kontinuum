@@ -30,7 +30,7 @@ Keep ~profiles/inference/json-proto-codec.ss~ as the sole canonical L1 codec (st
 - SysML v2: [[file:../../dev/sysml/compiler/structural-context/multi-level-overlay-and-spec-policy-json-proto.sysml][multi-level-overlay-and-spec-policy-json-proto.sysml]]
 - Quint: [[file:../../dev/proofs/quint/multi-level-overlay-and-spec-policy-json-proto/multi_level_overlay_and_spec_policy_json_proto.qnt][multi_level_overlay_and_spec_policy_json_proto.qnt]]
 - Lean 4: [[file:../../dev/proofs/lean/MultiLevelOverlayAndSpecPolicyJsonProtoSafety.lean][MultiLevelOverlayAndSpecPolicyJsonProtoSafety.lean]] (30 public theorems, 0 private, 0 sorry/axiom/admit, 0 digits in theorem names; cumulative 813 authored public Lean 4 theorems)
-- True-SMP E2E test: [[file:../../t/integration/server/multi-level-overlay-and-spec-policy-json-proto-test.ss][multi-level-overlay-and-spec-policy-json-proto-test.ss]]
+- Actor-Fanout E2E test: [[file:../../t/integration/server/multi-level-overlay-and-spec-policy-json-proto-test.ss][multi-level-overlay-and-spec-policy-json-proto-test.ss]]
 
 * Consequences
 

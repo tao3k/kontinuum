@@ -5,7 +5,7 @@
 ;;; Adversarial Closure Fixture: Tenant Revocation, Packstore Borrow & Lineage Pool (`RT-22 .. RT-27`, `REQ-DELC-15`):
 ;;;   - RT-22a: Epistemic Fabric Governor monotonic revocation & no same-epoch burn-spent reset
 ;;;   - RT-22b: 256-slot replay-ring wraparound advances global rewind epoch & blocks F0 replay
-;;;   - RT-23a: Packstore/Coordinator atomic inflight close fence prevents native UAF under SMP race
+;;;   - RT-23a: Packstore/Coordinator atomic inflight close fence prevents native UAF under fan-out race
 ;;;   - RT-23b: Tier-3 compensating DRed retraction on Tier-1 publish rejection (zero orphan blob)
 ;;;   - RT-24:  Lineage pool atomic singleton, mutex-guarded cursors, and abort eviction of stream chunks
 ;;;   - RT-25:  DELC session serialized open-ledger + MemoryFloorGovernor wave-borrow fencing
@@ -165,7 +165,7 @@
             (when (file-exists? tmp1) (delete-file tmp1))
             (when (file-exists? tmp2) (delete-file tmp2))))))
 
-    (test-case "RT-24: Lineage pool SMP singleton + abort eviction of uncommitted stream chunks"
+    (test-case "RT-24: Lineage pool fan-out singleton + abort eviction of uncommitted stream chunks"
       (clear-lineage-pool!)
       ;; 6 concurrent threads racing ensure-lineage-pool! get exact identical singleton
       (let* ((res (make-vector 6 #f))

@@ -12,7 +12,7 @@
 ;;;     to the stateless C11/Metal actuator (`c-kont-batch-set-layer-slice-plan`).
 ;;;   - Async POSIX cold-layer prefetch (`F_RDADVISE` / `MADV_WILLNEED`) and
 ;;;     post-retirement eviction (`MADV_DONTNEED`) execute exclusively on Stage
-;;;     X-1's Unified Async IO Lane (Lane B, `smp-exec-io-submit!`).
+;;;     X-1's Unified Async IO Lane (Lane B, `actor-exec-io-submit!`).
 ;;;   - Cooperative GPU yielding, hot-request interleaving, and 92% hard-watermark
 ;;;     preemption/resume execute exclusively on Stage X-1's SRFI-226 Delimited-
 ;;;     Continuation Fiber Plane (Lane C, `kont-fiber-scheduler`).
@@ -30,7 +30,7 @@
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/syntax
         :tao3k/kontinuum/server/continuation-plane/layer-stream-coherency
-        :tao3k/kontinuum/server/compute-plane/worker-executor
+        :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
         :tao3k/kontinuum/runtime/decode/features/epistemic-bridge/bridge)
 
@@ -102,7 +102,7 @@
 
 ;; Dedicated Lane C SRFI-226 scheduler managed via atomic handoff with deterministic close.
 (def (live-slice-fiber-min-parked-epoch)
-  (smp-exec-fiber-min-parked-epoch (layer-stream-active-scheduler)))
+  (actor-exec-fiber-min-parked-epoch (layer-stream-active-scheduler)))
 
 (def (reset-layer-slice-continuation-metrics!) => :void
   (fx-counter-set! %slice-segments-executed 0)
@@ -400,7 +400,7 @@
 
 (def (submit-cold-layer-prefetch! eng (layer-start : :fixnum) (layer-end : :fixnum))
   (fx-counter-add! %slice-prefetch-submitted 1)
-  (smp-exec-io-submit!
+  (actor-exec-io-submit!
     'cold-layer-prefetch
     (lambda ()
       (let ((bytes (engine-prefetch-layer-range eng layer-start layer-end)))
@@ -410,7 +410,7 @@
 
 (def (submit-cold-layer-evict! eng (layer-start : :fixnum) (layer-end : :fixnum))
   (fx-counter-add! %slice-evict-submitted 1)
-  (smp-exec-io-submit!
+  (actor-exec-io-submit!
     'cold-layer-evict
     (lambda ()
       (let ((bytes (engine-evict-layer-range eng layer-start layer-end)))
@@ -425,14 +425,14 @@
 ;;; Build a pure SRFI-226 delimited-continuation fiber thunk that executes a
 ;;; compiled multi-segment slice plan on `eng` + `bctx` inside `sched`:
 ;;;   1. Before each segment: checks 92% hard-watermark preemption gate via
-;;;      `smp-exec-maybe-preempt-on-pressure!` (suspends low-priority fibers
+;;;      `actor-exec-maybe-preempt-on-pressure!` (suspends low-priority fibers
 ;;;      cleanly at the exact slice boundary with zero GPU stall).
 ;;;   2. Executes the declarative `[ls, le)` slice via `c-kont-batch-set-layer-slice-plan`
 ;;;      + `c-kont-engine-batch-exec`.
 ;;;   3. Strictly AFTER GPU completion of a cold segment, submits non-blocking
 ;;;      `MADV_DONTNEED` eviction on Lane B.
 ;;;   4. When another cold segment follows, concurrently submits `F_RDADVISE`
-;;;      prefetch on Lane B and yields via `smp-exec-fiber-yield!` (`'layer-slice`)
+;;;      prefetch on Lane B and yields via `actor-exec-fiber-yield!` (`'layer-slice`)
 ;;;      so hot fibers immediately interleave on Metal GPU!
 ;;; Returns `(list ran-count evict-completions)` when all segments complete.
 ;;; Suspension-transparent affine/COW KV slab bracket across SRFI-226 slice yields:
@@ -499,7 +499,7 @@
                         (error "Layer-slice segment denied under residency pressure"
                                s.layer-start s.layer-end srg-lvl))
                       ;; 1. 92% hard-watermark cooperative preemption BEFORE touching GPU
-                      (let ((gate (smp-exec-maybe-preempt-on-pressure!
+                      (let ((gate (actor-exec-maybe-preempt-on-pressure!
                                     sched
                                     (fxmax srg-lvl (:- (pressure-probe-fn) :fixnum))
                                     priority)))
@@ -551,8 +551,8 @@
                               (let ((pay (vector pf-comp pls ple)))
                                 (fx-counter-add! %slice-yields-total 1)
                                 (if (effect-handler-installed? 'layer-slice)
-                                  (smp-exec-perform-effect! 'layer-slice pay)
-                                  (smp-exec-fiber-yield! sched 'layer-slice pay))))
+                                  (actor-exec-perform-effect! 'layer-slice pay)
+                                  (actor-exec-fiber-yield! sched 'layer-slice pay))))
                             (vector-set! inflight 1 #f)
                             (lp (cdr segs) ran ev-comps2)))))))))))))))
 
@@ -585,11 +585,11 @@
                    (let ((comp (vector-ref payload 0)))
                      (when (Completion? comp)
                        (completion-wait! comp)))
-                   (smp-exec-record-lane-c-resume!)
+                   (actor-exec-record-lane-c-resume!)
                    (k 'cold-ready))
                  (mem-pressure (payload k)
                    (on-yield-fn payload)
-                   (smp-exec-record-lane-c-resume!)
+                   (actor-exec-record-lane-c-resume!)
                    (k 'pressure-cleared)))
                 (thunk))))
     (drain-cold-evict-completions! (cadr res))
@@ -645,7 +645,7 @@
 
 ;;; Declarative Wave-Execution Algebraic Effect Handler (`'exec-batch`).
 ;;; Selects the concrete execution handler ONCE at the prompt boundary so inner
-;;; server modules (`smp-spec-verify.ss`, `scheduler-core.ss`) perform `'exec-batch`
+;;; server modules (`fanout-spec-verify.ss`, `scheduler-core.ss`) perform `'exec-batch`
 ;;; uniformly with zero embedded `if sliced else if async else sync` branches.
 (def (make-wave-exec-handler-table model eng await-fn)
   (let* ((cuts (active-layer-slice-cuts model eng))
@@ -653,7 +653,7 @@
           (cond
             ((and (list? cuts) (pair? cuts))
              (let ((nl (c-kont-model-n-layers model)))
-               (smp-exec-tail-handler
+               (actor-exec-tail-handler
                  (lambda (payload)
                    (execute-live-sliced-wave!
                      (vector-ref payload 0)
@@ -664,7 +664,7 @@
                      (:- (vector-ref payload 3) :fixnum)
                      (:- (vector-ref payload 4) :symbol))))))
             ((and await-fn (fx> (c-kont-engine-supports-async-pipeline eng) 0))
-             (smp-exec-tail-handler
+             (actor-exec-tail-handler
                (lambda (payload)
                  (let* ((e   (vector-ref payload 0))
                         (bc  (vector-ref payload 1))
@@ -673,7 +673,7 @@
                         (tkt (c-kont-engine-batch-submit-async e bc det lm)))
                    (if tkt (await-fn tkt bc) -1)))))
             (else
-             (smp-exec-tail-handler
+             (actor-exec-tail-handler
                (lambda (payload)
                  (c-kont-engine-batch-exec
                    (vector-ref payload 0)
@@ -694,7 +694,7 @@
   (let ((pay (vector eng bctx det-gemm logits-mode wave-kind)))
     (:- (if (effect-handler-installed? 'exec-batch)
           (perform! 'exec-batch pay)
-          (smp-exec-with-tail-effect-handlers
+          (actor-exec-with-tail-effect-handlers
             (make-wave-exec-handler-table model eng await-fn)
             (lambda () (perform! 'exec-batch pay))
             'kont-wave-exec-effect))
@@ -724,7 +724,7 @@
             (when (pair? pending-hot)
               (let ((ht (:- (car pending-hot) :procedure)))
                 (set! pending-hot (cdr pending-hot))
-                (let-values (((hst hval) (smp-exec-run-fiber! sched 1 ht)))
+                (let-values (((hst hval) (actor-exec-run-fiber! sched 1 ht)))
                   (unless (eq? hst 'done)
                     (error "Hot priority=1 fiber unexpectedly suspended" hst))
                   (set! hot-results (cons hval hot-results))
@@ -742,7 +742,7 @@
                    (let ((comp (vector-ref payload 0)))
                      (when (Completion? comp)
                        (completion-wait! comp)))
-                   (smp-exec-record-lane-c-resume!)
+                   (actor-exec-record-lane-c-resume!)
                    (k 'cold-ready))
                  (mem-pressure (_payload k)
                    (set! preempts (fx+ preempts 1))
@@ -750,7 +750,7 @@
                    (drain-all-hot!)
                    ;; Drop pressure below hard 92% watermark and resume immediately
                    (set-box! pressure-box 0)
-                   (smp-exec-record-lane-c-resume!)
+                   (actor-exec-record-lane-c-resume!)
                    (k 'pressure-cleared)))
                 (cold-thunk))))
     (drain-all-hot!)

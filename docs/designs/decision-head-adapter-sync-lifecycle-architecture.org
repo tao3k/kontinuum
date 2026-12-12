@@ -9,7 +9,7 @@ Feature: Modular Decision-Head HTTP Adapter Atomic Counter Conservation, Exact-O
 The legacy monolithic =server/http-plane/decision-head-adapter.ss= (798 lines) coupled runtime lifecycle, bounded LRU prefix caching, lock-free Tier-Zero wire-ring lookup, Tier-One/Tier-Two Metal evaluation, autoregressive chat SSE streaming, and the 5-route HTTP server into a single file and exhibited six live concurrency and Post-Bandwidth defects:
 
 1. Unsynchronized mutable counter updates (=req-count=, =total-ms-sum=) on the lock-free Tier-Zero fast path plus full runtime-mutex acquisition on HTTP 400 rejections.
-2. Unsynchronized policy-epoch synchronization outside =rt.mu=, allowing racing SMP actors to double-bump =policy-epoch=.
+2. Unsynchronized policy-epoch synchronization outside =rt.mu=, allowing racing fan-out actors to double-bump =policy-epoch=.
 3. Missing =closed?= / null-session guards across chat generation, PackStore persist/hydrate, and fact-fence mutations, plus unisolated intermediate exceptions during =live-decision-head-runtime-shutdown!=.
 4. Seven raw =(mutex-lock! mu)= sites instead of Gerbil native =:std/sync/mutex-guard= (=with-owned-mutex-wait=).
 5. Unvalidated =decision_request= fields (empty options, non-finite =min_confidence=/=seal_threshold=, OOB =best-idx=) and late validation after opening SSE headers.
@@ -26,4 +26,4 @@ The legacy monolithic =server/http-plane/decision-head-adapter.ss= (798 lines) c
 - Gate 1 (Lean 4): [[file:../../dev/proofs/lean/DecisionHeadAdapterSyncAndLifecycleSafety.lean][DecisionHeadAdapterSyncAndLifecycleSafety.lean]]
 - Gate 2 (Quint): [[file:../../dev/proofs/quint/decision_head_adapter_sync_lifecycle_spec.qnt][decision_head_adapter_sync_lifecycle_spec.qnt]]
 - Gate 3 (SysML v2): [[file:../../dev/sysml/compiler/structural-context/decision-head-adapter-sync-lifecycle.sysml][decision-head-adapter-sync-lifecycle.sysml]]
-- Gate 4 (Declarative PBT + SMP Stress): [[file:../../t/yanxu/Server/decision-head-adapter-sync-lifecycle-pbt-test.ss][decision-head-adapter-sync-lifecycle-pbt-test.ss]]
+- Gate 4 (Declarative PBT + fan-out Stress): [[file:../../t/yanxu/Server/decision-head-adapter-sync-lifecycle-pbt-test.ss][decision-head-adapter-sync-lifecycle-pbt-test.ss]]

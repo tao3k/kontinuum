@@ -5,5 +5,5 @@
 (export module-name module-runtime-plane library-roots)
 
 (def module-name 'epistemic-plane)
-(def module-runtime-plane 'true-smp)
+(def module-runtime-plane 'actor-plane)
 (def library-roots '("dag-compiler" "dfa-tools" "multi-choice" "program-verifiers"))

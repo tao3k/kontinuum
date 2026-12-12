@@ -16,7 +16,7 @@
                 invAttainedMonotone
                 invRemainingConserved
                 invRadixU64MaxEvictable
-                invSmpShardsDisjoint
+                invFanoutShardsDisjoint
                 invAll))
 
 (def PlasSchedulerFairnessFunflow

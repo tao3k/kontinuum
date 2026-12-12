@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Full-Stack True-SMP 8W AOT Benchmark for ADR-0104:
+;;; Full-Stack Actor-Fanout 8W AOT Benchmark for ADR-0104:
 ;;;   Zero-Bubble Ping-Pong Dual-Engine Overlap of REAL Native C11 ARM64 I8MM Kernels:
 ;;;     - Engine 0 (CPU-EMMU): ADR-0103 Dual-Tier Mixed KV (`1,024x` Q8_0 Hot + Q4_0 Warm SMMLA)
 ;;;     - Engine 1 (FFN-I8MM): ADR-0091 Q4_K_M Fused Gate+Up+SwiGLU/GeGLU SMMLA
@@ -124,20 +124,20 @@
              (lambda ()
                (let lp ((L 0 :- :fixnum))
                  (when (fx< L n-layers)
-                   (dynamic-wave-execute-smp! es pool (lambda (_w _s i) (emmu-fn a0-s a1-s L 0 i)) 4 1)
-                   (dynamic-wave-execute-smp! es pool (lambda (_w _s i) (emmu-fn a0-s a1-s L 1 i)) 4 1)
-                   (dynamic-wave-execute-smp! fs pool (lambda (_w _s i) (ffn-fn f0-s f1-s L 0 i)) 4 1)
-                   (dynamic-wave-execute-smp! fs pool (lambda (_w _s i) (ffn-fn f0-s f1-s L 1 i)) 4 1)
+                   (dynamic-wave-execute-fanout! es pool (lambda (_w _s i) (emmu-fn a0-s a1-s L 0 i)) 4 1)
+                   (dynamic-wave-execute-fanout! es pool (lambda (_w _s i) (emmu-fn a0-s a1-s L 1 i)) 4 1)
+                   (dynamic-wave-execute-fanout! fs pool (lambda (_w _s i) (ffn-fn f0-s f1-s L 0 i)) 4 1)
+                   (dynamic-wave-execute-fanout! fs pool (lambda (_w _s i) (ffn-fn f0-s f1-s L 1 i)) 4 1)
                    (lp (fx+ L 1))))))
            (run-unified!
              (lambda ()
-               (execute-emmu-pingpong-unified-steal-smp!
+               (execute-emmu-pingpong-unified-steal-fanout!
                  plan pool
                  (lambda (L mb i) (emmu-fn a0-u a1-u L mb i))
                  (lambda (L mb i) (ffn-fn  f0-u f1-u L mb i)))))
            (run-async!
              (lambda ()
-               (execute-emmu-pingpong-async-engine-smp!
+               (execute-emmu-pingpong-async-engine-fanout!
                  plan pool
                  (lambda (L mb i) (emmu-fn a0-a a1-a L mb i))
                  (lambda (L mb)

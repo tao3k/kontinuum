@@ -10,7 +10,7 @@
 ;;; `mesh-gateway-telemetry-alist`, dynamic `mesh-gateway-select-slot`) and off-lock SSE
 ;;; inference execution (`mesh-gateway-execute-inference!`) with reverse-order partial-init
 ;;; unwind and native `:std/sync/mutex-guard` GPU critical section.
-;;; Pure-Scheme, ZERO raw mutex locking, ZERO custom SMP wrappers, ZERO C/FFI, strictly typed.
+;;; Pure-Scheme, ZERO raw mutex locking, ZERO custom fan-out wrappers, ZERO C/FFI, strictly typed.
 
 (export open-mesh-gateway-from-profiles!
         open-mesh-gateway-from-dynamic-config!

@@ -11,7 +11,7 @@
 ;;;   `dev/proofs/quint/profile-driven-model-kernel-framework/` bit-for-bit.
 ;;;
 ;;;   Typed AOT compiled module so it links directly into
-;;;   AOT True-SMP `kontinuum-serve` via `build.ss --server` AND is wrapped
+;;;   AOT Actor-Fanout `kontinuum-serve` via `build.ss --server` AND is wrapped
 ;;;   by the open C4 self-tuning config system in `configs.ss`.
 
 (import "profile-records.ss")
@@ -91,9 +91,9 @@
     (make-profile-slot-meta 'tier3-disk-mib 'hardware 'range
       '(0 1048576) "MiB" 'exclusive #t
       "Tier-3 disk cartridge LRU capacity budget")
-    (make-profile-slot-meta 'smp-workers 'hardware 'range
+    (make-profile-slot-meta 'host-workers 'hardware 'range
       '(1 64) "threads" 'exclusive #f
-      "True-SMP Gambit host worker pool concurrency")))
+      "Actor-Fanout Gambit host worker pool concurrency")))
 
 (def +runtime-profile-slot-schema+
   (append
@@ -314,7 +314,7 @@
                           s.weight-mem-mode s.kv-dtype eff-ssm-dt
                           m.prefix-publish-policy m.tier3-cartridge-mode
                           s.tier3-enabled? h.tier3-disk-mib
-                          eff-spec-w eff-chunk h.smp-workers
+                          eff-spec-w eff-chunk h.host-workers
                           pool-slots eff-ring-mb ring-rows
                           s.reserved-active-ssm-slots spine-cap
                           req-poo? req-0ulp? req-formal?
@@ -329,7 +329,7 @@
         s.weight-mem-mode s.kv-dtype eff-ssm-dt
         m.prefix-publish-policy m.tier3-cartridge-mode
         s.tier3-enabled? h.tier3-disk-mib
-        eff-spec-w eff-chunk h.smp-workers
+        eff-spec-w eff-chunk h.host-workers
         pool-slots eff-ring-mb ring-rows
         s.reserved-active-ssm-slots spine-cap
         req-poo? req-0ulp? req-formal?
@@ -401,7 +401,7 @@
        (tier3-disk-mib ,cp.tier3-disk-mib)
        (spec-window ,cp.spec-window)
        (prefill-chunk-tokens ,cp.prefill-chunk-tokens)
-       (smp-workers ,cp.smp-workers)
+       (host-workers ,cp.host-workers)
        (ssm-pool-slots ,cp.ssm-pool-slots)
        (ssm-ring-max-mib ,cp.ssm-ring-max-mib)
        (ssm-ring-max-rows ,cp.ssm-ring-max-rows)

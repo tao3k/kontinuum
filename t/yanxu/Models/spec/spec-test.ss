@@ -14,7 +14,8 @@
         "../../../../models/spec/types.ss"
         :tao3k/kontinuum/models/oracles/core-oracles
         :tao3k/kontinuum/models/oracles/spec-batch-oracles
-        :tao3k/kontinuum/server/compute-plane/worker-pool
+        :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
+        :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/draft-staging
         :tao3k/kontinuum/server/compute-plane/batch-prep
         :tao3k/kontinuum/server/compute-plane/quant-dispatch
         :tao3k/kontinuum/std/algorithms/quant-codecs
@@ -132,7 +133,7 @@
                 cases: 80 seed: 20260450)))
         (require-passed rep)))
 
-    (test-case "ADR-0045 PBT: chained FNV-64 prefix-block hashing Scheme == C11 == SMP pool (80 cases)"
+    (test-case "ADR-0045 PBT: chained FNV-64 prefix-block hashing Scheme == C11 == fan-out pool (80 cases)"
       (let* ((gen-ph
               (gen.generator-sequence
                 (list (gen.generator-integer-range 1 8)         ;; num requests R
@@ -143,8 +144,8 @@
               (pbt.make-specification
                 (lambda (v) (and (list? v) (= (length v) 4)))
                 (lambda (v) (car v))))
-             (p1 (create-smp-worker-pool 1 16))
-             (p4 (create-smp-worker-pool 4 16))
+             (p1 (create-actor-worker-pool 1 16))
+             (p4 (create-actor-worker-pool 4 16))
              (rep
               (pbt.check-property gen-ph
                 (lambda (tup)
@@ -175,8 +176,8 @@
                           (vector-set! jobs r (vector sv n-toks salt))
                           (vector-set! tok-vecs r (cons tv salt)))
                         (rlp (+ r 1))))
-                    (smp-pool-hash-prefix-blocks! p1 jobs tpb h1 c1 stride)
-                    (smp-pool-hash-prefix-blocks! p4 jobs tpb h4 c4 stride)
+                    (fanout-pool-hash-prefix-blocks! p1 jobs tpb h1 c1 stride)
+                    (fanout-pool-hash-prefix-blocks! p4 jobs tpb h4 c4 stride)
                     (and (equal? c1 c4)
                          (equal? h1 h4)
                          (let rcmp ((r 0))
@@ -195,10 +196,10 @@
                                        (else (bcmp (+ b 1)))))
                                     (rcmp (+ r 1)))))))))
                 spec-ph
-                name: 'scheme-vs-c11-smp-prefix-block-fnv64-parity
+                name: 'scheme-vs-c11-fanout-prefix-block-fnv64-parity
                 cases: 80 seed: 20260451)))
-        (smp-worker-pool-close! p1)
-        (smp-worker-pool-close! p4)
+        (actor-worker-pool-close! p1)
+        (actor-worker-pool-close! p4)
         (require-passed rep)))
 
     (test-case "ADR-0045 PBT: C11 Radix saturating TTL pin guard, dup-insert idempotence & LRU conservation (60 cases)"
@@ -311,7 +312,7 @@
                 cases: 80 seed: 20260461)))
         (require-passed rep)))
 
-    (test-case "ADR-0046 PBT: Prefix-block Merkle LCP exactness, cross-scope isolation & SMP W1==W4 parity (80 cases)"
+    (test-case "ADR-0046 PBT: Prefix-block Merkle LCP exactness, cross-scope isolation & fan-out W1==W4 parity (80 cases)"
       (let* ((gen-lcp
               (gen.generator-sequence
                 (list (gen.generator-integer-range 2 6)   ;; n-reqs
@@ -351,8 +352,8 @@
                               (tlp (fx+ i 1))))
                           (vector-set! jobs r (vector tv plen saltA)))
                         (rlp (fx+ r 1))))
-                    (smp-parallel-hash-prefix-batch! jobs tpb out1 nb1 nb 1)
-                    (smp-parallel-hash-prefix-batch! jobs tpb out4 nb4 nb 4)
+                    (fanout-hash-prefix-batch! jobs tpb out1 nb1 nb 1)
+                    (fanout-hash-prefix-batch! jobs tpb out4 nb4 nb 4)
                     ;; Verify W1 == W4 bit-exact, LCP(req0, req1) == div-k, and cross-scope LCP == 0!
                     (let* ((parity-ok
                             (let cmp ((k 0))
@@ -381,9 +382,9 @@
                              (= lcp div-k)
                              (= cross-lcp 0))))))
                 spec-lcp
-                name: 'prefix-block-lcp-scope-isolation-and-smp-parity
+                name: 'prefix-block-lcp-scope-isolation-and-fanout-parity
                 cases: 80 seed: 20260462)))
-        (shutdown-default-smp-pool!)
+        (shutdown-default-actor-pool!)
         (require-passed rep)))
 
     (test-case "ADR-0047 PBT: Bidirectional Scheme-vs-C11 UTF-8 decode parity & malformed continuation guard (80 cases)"
@@ -432,13 +433,13 @@
                 cases: 80 seed: 20260471)))
         (require-passed rep)))
 
-    (test-case "ADR-0047 PBT: Synthetic BPE [INST]/<|im_end|> special dispatch, greedy merge oracle & SMP W1==W4 parity (80 cases)"
+    (test-case "ADR-0047 PBT: Synthetic BPE [INST]/<|im_end|> special dispatch, greedy merge oracle & fan-out W1==W4 parity (80 cases)"
       (let* ((tok (c-kont-tok-create-synthetic-bpe))
              (rules '((116 104 0 256) (256 101 1 257) (97 110 2 258) (105 110 3 259)))
              (gen-bpe
               (gen.generator-sequence
                 (list (gen.generator-integer-range 2 6)   ;; n-reqs
-                      (gen.generator-integer-range 4 10)  ;; repeats (ensures >1024B SMP dispatch)
+                      (gen.generator-integer-range 4 10)  ;; repeats (ensures >1024B fan-out dispatch)
                       (gen.generator-integer-range 32 128) ;; stride (tests clamp & full encode)
                       (gen.generator-integer-range 1 500)))) ;; seed
              (spec-bpe
@@ -487,8 +488,8 @@
                                 (vector-set! texts r (apply string-append acc))
                                 (rep-lp (fx+ k 1) (cons seg acc)))))
                           (rlp (fx+ r 1))))
-                      (smp-parallel-tokenize-batch! tok texts out1 lens1 stride 1)
-                      (smp-parallel-tokenize-batch! tok texts out4 lens4 stride 4)
+                      (fanout-tokenize-batch! tok texts out1 lens1 stride 1)
+                      (fanout-tokenize-batch! tok texts out4 lens4 stride 4)
                       (and probe-ok
                            oracle-ok
                            (let lchk ((r 0))
@@ -506,10 +507,10 @@
                                                  (ichk (fx+ i 1))))))
                                       (lchk (fx+ r 1))))))))))
                 spec-bpe
-                name: 'bpe-special-dispatch-greedy-oracle-and-smp-parity
+                name: 'bpe-special-dispatch-greedy-oracle-and-fanout-parity
                 cases: 80 seed: 20260472)))
         (c-kont-tok-destroy tok)
-        (shutdown-default-smp-pool!)
+        (shutdown-default-actor-pool!)
         (require-passed rep)))
 
     (test-case "ADR-0048 PBT: Bidirectional Scheme-vs-C11 Safetensors/GGUF parser bounds, align & traversal guards (80 cases)"
@@ -563,7 +564,7 @@
                 cases: 80 seed: 20260481)))
         (require-passed rep)))
 
-    (test-case "ADR-0048 PBT: Bidirectional FNV-64 span oracle, SMP W1==W4 span hashing & zero-copy u8 BPE parity (80 cases)"
+    (test-case "ADR-0048 PBT: Bidirectional FNV-64 span oracle, fan-out W1==W4 span hashing & zero-copy u8 BPE parity (80 cases)"
       (let* ((tok (c-kont-tok-create-synthetic-bpe))
              (gen-sp
               (gen.generator-sequence
@@ -595,8 +596,8 @@
                       (when (fx< k ns)
                         (vector-set! spans k (cons (fx* k slen) slen))
                         (lp (fx+ k 1))))
-                    (smp-parallel-hash-tensor-spans! buf spans h1 1)
-                    (smp-parallel-hash-tensor-spans! buf spans h4 4)
+                    (fanout-hash-tensor-spans! buf spans h1 1)
+                    (fanout-hash-tensor-spans! buf spans h4 4)
                     ;; Also verify OOB span returns 0 fail-closed
                     (let* ((oob-ok (and (= (format-fnv64-span-u8 buf tot 1) 0)
                                         (= (oracle-format-fnv64-span-u8 buf tot 1) 0)))
@@ -636,17 +637,17 @@
                               (len-s (make-s32vector ns -1))
                               (ids-u (make-s32vector (fx* ns stride) -1))
                               (len-u (make-s32vector ns -1)))
-                          (smp-parallel-tokenize-batch! tok texts ids-s len-s stride 1)
-                          (smp-parallel-tokenize-u8-batch! tok u8p bspans ids-u len-u stride 4)
+                          (fanout-tokenize-batch! tok texts ids-s len-s stride 1)
+                          (fanout-tokenize-u8-batch! tok u8p bspans ids-u len-u stride 4)
                           (and oob-ok
                                span-ok
                                (equal? len-s len-u)
                                (equal? ids-s ids-u)))))))
                 spec-sp
-                name: 'span-fnv64-smp-and-zerocopy-u8-bpe-parity
+                name: 'span-fnv64-fanout-and-zerocopy-u8-bpe-parity
                 cases: 80 seed: 20260482)))
         (c-kont-tok-destroy tok)
-        (shutdown-default-smp-pool!)
+        (shutdown-default-actor-pool!)
         (require-passed rep)))
 
     (test-case "ADR-0049 PBT: Bidirectional Scheme-vs-C11 PLAS/FIFO parity, dup-prog reject & Radix UINT64_MAX evict (80 cases)"
@@ -721,11 +722,11 @@
                 cases: 80 seed: 20260491)))
         (require-passed rep)))
 
-    (test-case "ADR-0049 PBT: Multi-shard persistent-pool SMP PLAS W1==W4 parity & token conservation (80 cases)"
+    (test-case "ADR-0049 PBT: Multi-shard persistent-pool fan-out PLAS W1==W4 parity & token conservation (80 cases)"
       (let* ((gen-sh
               (gen.generator-sequence
                 (list (gen.generator-integer-range 2 6)     ;; n-shards
-                      (gen.generator-integer-range 128 200) ;; n-progs (total >= 512 triggers SMP pool)
+                      (gen.generator-integer-range 128 200) ;; n-progs (total >= 512 triggers fan-out pool)
                       (gen.generator-integer-range 4 16)    ;; budget
                       (gen.generator-integer-range 1 500)))) ;; seed
              (spec-sh
@@ -764,14 +765,14 @@
                          (o4 (make-u32vector (fx* ns bgt) 0))
                          (c1 (make-s32vector ns 0))
                          (c4 (make-s32vector ns 0)))
-                    (smp-parallel-plas-schedule-shards! sh1 bgt 1 o1 c1 bgt 1)
-                    (smp-parallel-plas-schedule-shards! sh4 bgt 1 o4 c4 bgt 4)
+                    (fanout-plas-schedule-shards! sh1 bgt 1 o1 c1 bgt 1)
+                    (fanout-plas-schedule-shards! sh4 bgt 1 o4 c4 bgt 4)
                     (and (equal? c1 c4)
                          (equal? o1 o4))))
                 spec-sh
-                name: 'smp-multishard-plas-w1-eq-w4-parity
+                name: 'fanout-multishard-plas-w1-eq-w4-parity
                 cases: 80 seed: 20260492)))
-        (shutdown-default-smp-pool!)
+        (shutdown-default-actor-pool!)
         (require-passed rep)))
 
     (test-case "ADR-0050 PBT: Bidirectional Scheme-vs-C11 12-dtype sizing, AWQ 0-ULP reject, subnormal MXFP4 & FWHT cap (80 cases)"
@@ -827,10 +828,10 @@
                 cases: 80 seed: 20260501)))
         (require-passed rep)))
 
-    (test-case "ADR-0050 PBT: Persistent-pool SMP MXFP4 quant & dequant W1==W4 parity & AWQ/Q4_0 fail-closed (80 cases)"
+    (test-case "ADR-0050 PBT: Persistent-pool fan-out MXFP4 quant & dequant W1==W4 parity & AWQ/Q4_0 fail-closed (80 cases)"
       (let* ((gen-sq
               (gen.generator-sequence
-                (list (gen.generator-integer-range 32 48)   ;; rows (with cols >= 2048 -> >= 65536 triggers SMP)
+                (list (gen.generator-integer-range 32 48)   ;; rows (with cols >= 2048 -> >= 65536 triggers fan-out)
                       (gen.generator-integer-range 64 80)   ;; nb blocks of 32 (cols = 2048..2560)
                       (gen.generator-integer-range 1 500)))) ;; seed
              (spec-sq
@@ -859,13 +860,13 @@
                             1.0e-44
                             (fl/ (exact->inexact (fx- (fxmodulo (fx+ sd i) 129) 64)) 16.0)))
                         (lp (fx+ i 17))))
-                    (let* ((rq1 (smp-parallel-quant-mxfp4-rows! src q1 rows cols 1))
-                           (rq4 (smp-parallel-quant-mxfp4-rows! src q4 rows cols 4))
-                           (rd1 (smp-parallel-dequant-rows-f32! 10 q1 d1 rows cols 1))
-                           (rd4 (smp-parallel-dequant-rows-f32! 10 q4 d4 rows cols 4))
+                    (let* ((rq1 (fanout-quant-mxfp4-rows! src q1 rows cols 1))
+                           (rq4 (fanout-quant-mxfp4-rows! src q4 rows cols 4))
+                           (rd1 (fanout-dequant-rows-f32! 10 q1 d1 rows cols 1))
+                           (rd4 (fanout-dequant-rows-f32! 10 q4 d4 rows cols 4))
                            ;; Reject AWQ_INT4 (9) & split-SoA Q4_0 (2) fail-closed
-                           (rej-awq (= (smp-parallel-dequant-rows-f32! 9 q1 d1 rows cols 4) 0))
-                           (rej-q4  (= (smp-parallel-dequant-rows-f32! 2 q1 d1 rows cols 4) 0))
+                           (rej-awq (= (fanout-dequant-rows-f32! 9 q1 d1 rows cols 4) 0))
+                           (rej-q4  (= (fanout-dequant-rows-f32! 2 q1 d1 rows cols 4) 0))
                            (hq1 (format-fnv64-span-u8 q1 0 n-u8))
                            (hq4 (format-fnv64-span-u8 q4 0 n-u8)))
                       (and (= rq1 1) (= rq4 1) (= rd1 1) (= rd4 1)
@@ -875,7 +876,7 @@
                            (= (f32vector-ref d1 0) (f32vector-ref d4 0))
                            (= (f32vector-ref d1 (fx- n-f32 1)) (f32vector-ref d4 (fx- n-f32 1)))))))
                 spec-sq
-                name: 'smp-quant-mxfp4-w1-eq-w4-parity
+                name: 'fanout-quant-mxfp4-w1-eq-w4-parity
                 cases: 80 seed: 20260502)))
-        (shutdown-default-smp-pool!)
+        (shutdown-default-actor-pool!)
         (require-passed rep)))))

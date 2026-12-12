@@ -3,7 +3,7 @@
 //
 // ADR-0050: Bounded Quint state-machine model for Universal 12-Dtype Traits
 // Fail-Closed Hardening, Audit0ULP Custody, FWHT Block-Cap Guard, OCP MXFP4
-// Subnormal E8M0 Safety & Multi-Row True-SMP Slice Disjointness.
+// Subnormal E8M0 Safety & Multi-Row Actor-Fanout Slice Disjointness.
 
 module dtype_traits_quant_safety {
   pure val MAX_BYTES: int = 1024
@@ -15,7 +15,7 @@ module dtype_traits_quant_safety {
   var awqFalse0Ulp: bool
   var fwhtWrapped: bool
   var mxfp4SubnormalUb: bool
-  var smpRowOverlap: bool
+  var fanoutRowOverlap: bool
   var stepCount: int
 
   action init = all {
@@ -23,7 +23,7 @@ module dtype_traits_quant_safety {
     awqFalse0Ulp' = false,
     fwhtWrapped' = false,
     mxfp4SubnormalUb' = false,
-    smpRowOverlap' = false,
+    fanoutRowOverlap' = false,
     stepCount' = 0,
   }
 
@@ -39,7 +39,7 @@ module dtype_traits_quant_safety {
       awqFalse0Ulp' = awqFalse0Ulp,
       fwhtWrapped' = fwhtWrapped,
       mxfp4SubnormalUb' = mxfp4SubnormalUb,
-      smpRowOverlap' = smpRowOverlap,
+      fanoutRowOverlap' = fanoutRowOverlap,
       stepCount' = stepCount + 1,
     }
   }
@@ -52,7 +52,7 @@ module dtype_traits_quant_safety {
       awqFalse0Ulp' = (awqFalse0Ulp or (claims0Ulp and not(hasImpl))),
       fwhtWrapped' = fwhtWrapped,
       mxfp4SubnormalUb' = mxfp4SubnormalUb,
-      smpRowOverlap' = smpRowOverlap,
+      fanoutRowOverlap' = fanoutRowOverlap,
       stepCount' = stepCount + 1,
     }
   }
@@ -66,7 +66,7 @@ module dtype_traits_quant_safety {
       awqFalse0Ulp' = awqFalse0Ulp,
       fwhtWrapped' = (fwhtWrapped or (valid and block > MAX_FWHT_BLOCK)),
       mxfp4SubnormalUb' = mxfp4SubnormalUb,
-      smpRowOverlap' = smpRowOverlap,
+      fanoutRowOverlap' = fanoutRowOverlap,
       stepCount' = stepCount + 1,
     }
   }
@@ -82,12 +82,12 @@ module dtype_traits_quant_safety {
       awqFalse0Ulp' = awqFalse0Ulp,
       fwhtWrapped' = fwhtWrapped,
       mxfp4SubnormalUb' = (mxfp4SubnormalUb or (code < 0 or code > 252 or code == 255)),
-      smpRowOverlap' = smpRowOverlap,
+      fanoutRowOverlap' = fanoutRowOverlap,
       stepCount' = stepCount + 1,
     }
   }
 
-  action stepSmpRowPair(r1: int, r2: int, o1: int, o2: int): bool = all {
+  action stepFanoutRowPair(r1: int, r2: int, o1: int, o2: int): bool = all {
     r1 >= 0, r1 < N_ROWS,
     r2 >= 0, r2 < N_ROWS,
     r1 != r2,
@@ -100,7 +100,7 @@ module dtype_traits_quant_safety {
       awqFalse0Ulp' = awqFalse0Ulp,
       fwhtWrapped' = fwhtWrapped,
       mxfp4SubnormalUb' = mxfp4SubnormalUb,
-      smpRowOverlap' = (smpRowOverlap or (idx1 == idx2)),
+      fanoutRowOverlap' = (fanoutRowOverlap or (idx1 == idx2)),
       stepCount' = stepCount + 1,
     }
   }
@@ -124,20 +124,20 @@ module dtype_traits_quant_safety {
     nondet r2 = 0.to(N_ROWS - 1).oneOf()
     nondet o1 = 0.to(ROW_BYTES - 1).oneOf()
     nondet o2 = 0.to(ROW_BYTES - 1).oneOf()
-    stepSmpRowPair(r1, r2, o1, o2),
+    stepFanoutRowPair(r1, r2, o1, o2),
   }
 
   val invMatrixNoOverflow: bool = not(matrixOverflowed)
   val invAwqAudit0UlpSafe: bool = not(awqFalse0Ulp)
   val invFwhtNoWrap: bool = not(fwhtWrapped)
   val invMxfp4NoSubnormalUb: bool = not(mxfp4SubnormalUb)
-  val invSmpRowsDisjoint: bool = not(smpRowOverlap)
+  val invFanoutRowsDisjoint: bool = not(fanoutRowOverlap)
 
   val invAll: bool = all {
     invMatrixNoOverflow,
     invAwqAudit0UlpSafe,
     invFwhtNoWrap,
     invMxfp4NoSubnormalUb,
-    invSmpRowsDisjoint,
+    invFanoutRowsDisjoint,
   }
 }

@@ -7,7 +7,7 @@
 ;;;            four-state exact-once CAS start/stop lifecycle, torn-free
 ;;;            immutable `(policy . policy-version)` snapshots, bounded FIFO
 ;;;            `owner-map` under `:std/sync/mutex-guard`, and eager POO slot
-;;;            materialization for True-SMP `GAMBOPT=p4` Cluster Router EPP.
+;;;            materialization for Actor-Fanout `GAMBOPT=p4` Cluster Router EPP.
 ;;;
 ;;; Strictly ZERO direct C/FFI imports, ZERO raw `mutex-lock!`.
 

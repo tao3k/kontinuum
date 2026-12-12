@@ -13,7 +13,7 @@
 ;;;     3. `kont_msl_ptq1_amx_half_64x64`
 ;;;     4. `kont_msl_ptq1_amx_half_64x64_dirA`
 ;;;
-;;; Compiled AOT True-SMP & standalone `gxi` shader CST module (composable with POO prototypes).
+;;; Compiled AOT Actor-Fanout & standalone `gxi` shader CST module (composable with POO prototypes).
 
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c-ast

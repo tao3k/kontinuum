@@ -55,7 +55,7 @@
 (def PM-GHOST-RESONANCE-MAX-HAMMING 16)
 
 ;; RT-143: Wait-free SRFI-230 atomic helpers over the 20-slot telemetry vector
-;; (eliminates True-SMP torn reads on concurrent `GET /v1/mesh/emmu/paged-bank`).
+;; (eliminates Actor-Fanout torn reads on concurrent `GET /v1/mesh/emmu/paged-bank`).
 (def (%pm-stat-ref st (i : :fixnum)) => :fixnum
   (atomic-fxbox-ref (vector-ref st i) (memory-order acquire)))
 

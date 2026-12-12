@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Scheme-Owned Persistent-Pool True-SMP Coalesced Speculative Co-Execution
+;;; Scheme-Owned Persistent-Pool Actor-Fanout Coalesced Speculative Co-Execution
 ;;; & Cooperative Async Verification Engine (`server/compute-plane/spec-verify.ss`).
 ;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t` types.
 ;;; Re-exports lane helpers from `runtime/decode/features/spec-verify-lanes/lanes.ss`.
@@ -15,38 +15,38 @@
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/profiles/inference/spec-profile
         :tao3k/kontinuum/server/scheduler-plane/runtime-profile
-        :tao3k/kontinuum/server/compute-plane/worker-executor
+        :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
         :tao3k/kontinuum/server/compute-plane/batch-prep
         :tao3k/kontinuum/runtime/decode/features/spec-verify-lanes/lanes
         :tao3k/kontinuum/runtime/decode/features/sampler-config/engine
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines)
 
-(export smp-exec-spec-wave-core!
-        smp-exec-coalesced-spec-wave!
-        smp-verify-spec-logits-f32!
-        smp-spec-resolve-mask-outcome
-        smp-parallel-spec-verify-waves-count
-        smp-spec-verify-pressure-denials-count
-        smp-spec-verify-reset-pressure-denials!
-        smp-spec-verify-reset-metrics!)
+(export actor-exec-spec-wave-core!
+        actor-exec-coalesced-spec-wave!
+        fanout-verify-spec-logits-f32!
+        fanout-spec-resolve-mask-outcome
+        fanout-spec-verify-waves-count
+        fanout-spec-verify-pressure-denials-count
+        fanout-spec-verify-reset-pressure-denials!
+        fanout-spec-verify-reset-metrics!)
 
-(def smp-spec-resolve-mask-outcome spec-verify-resolve-mask-outcome)
-(def smp-parallel-spec-verify-waves-count parallel-spec-verify-waves-count)
-(def smp-spec-verify-reset-metrics! spec-verify-reset-metrics!)
+(def fanout-spec-resolve-mask-outcome spec-verify-resolve-mask-outcome)
+(def fanout-spec-verify-waves-count parallel-spec-verify-waves-count)
+(def fanout-spec-verify-reset-metrics! spec-verify-reset-metrics!)
 
 (def %spec-verify-pressure-denials (make-fx-counter 0))
 
-(def (smp-spec-verify-pressure-denials-count) => :fixnum
+(def (fanout-spec-verify-pressure-denials-count) => :fixnum
   (fx-counter-ref %spec-verify-pressure-denials))
 
-(def (smp-spec-verify-reset-pressure-denials!) => :void
+(def (fanout-spec-verify-reset-pressure-denials!) => :void
   (fx-counter-set! %spec-verify-pressure-denials 0)
   (void))
 
 ;; Engine-level Scheme-owned 3-pass coalesced speculative verification core.
 ;; Works on both live serving (`server-state`) and standalone engine unit tests.
-(def (smp-exec-spec-wave-core! eng model bctx tok
+(def (actor-exec-spec-wave-core! eng model bctx tok
                                (max-batch : :fixnum)
                                (max-seq-len : :fixnum)
                                await-fn
@@ -94,21 +94,21 @@
                (gpu-started? #f)
                (any-borrowed? #f)
                (any-dfa? #f)
-               (n-host-smp 0))
+               (n-host-workers 0))
           (begin
         (let scan ((r 0))
           (when (fx< r num-reqs)
             (let ((d (vector-ref descs-vec r)))
               (when (vector-ref d 7) (set! any-dfa? #t))
-              (when (vector-ref d 10) (set! n-host-smp (fx+ n-host-smp 1))))
+              (when (vector-ref d 10) (set! n-host-workers (fx+ n-host-workers 1))))
             (scan (fx+ r 1))))
         (dynamic-wind
           void
           (lambda ()
             ;; ── Pass 1: Byte-DFA masking + draft prefix pruning ──
           (let ((pass1-failed (make-fx-counter 0))
-                (w1 (if any-dfa? (smp-adaptive-worker-count num-reqs (smp-exec-cutoff 'spec-verify) max-workers) 1)))
-            (smp-exec-parallel-range!
+                (w1 (if any-dfa? (fanout-adaptive-worker-count num-reqs (actor-exec-cutoff 'spec-verify) max-workers) 1)))
+            (actor-exec-parallel-range!
               'spec-verify num-reqs
               (lambda (_tid _sbuf lo hi)
                 (let lp1 ((r lo))
@@ -116,9 +116,9 @@
                     (%pass1-prune-desc! r (vector-ref descs-vec r) tok V max-seq-len
                                         max-w-cap eos row-masks-vec raw-eff-w req-unsat tmp-masks-vec pass1-failed)
                     (lp1 (fx+ r 1)))))
-              (smp-exec-cutoff 'spec-verify) w1)
+              (actor-exec-cutoff 'spec-verify) w1)
             (let ((total-rows 0)
-                  (any-dense-logits? (or collect-hash? (fx> n-host-smp 0)))
+                  (any-dense-logits? (or collect-hash? (fx> n-host-workers 0)))
                   (pack-ok? (fx= (fx-counter-ref pass1-failed) 0)))
             (let pk ((r 0))
               (when (and pack-ok? (fx< r num-reqs))
@@ -262,13 +262,13 @@
                       (if (and gpu-started? any-borrowed?) -2 -1)
                       (begin
                         ;; ── Pass 3: Parallel Persistent-Pool Verification & COW Commit ──
-                        (let* ((sv-min (smp-exec-cutoff 'spec-verify))
-                               (w3 (if (fx>= n-host-smp sv-min)
-                                     (smp-adaptive-worker-count num-reqs sv-min max-workers)
+                        (let* ((sv-min (actor-exec-cutoff 'spec-verify))
+                               (w3 (if (fx>= n-host-workers sv-min)
+                                     (fanout-adaptive-worker-count num-reqs sv-min max-workers)
                                      1))
                                (lanes (%ensure-spec-lanes! w3))
                                (ran-p3?
-                                (smp-exec-parallel-range!
+                                (actor-exec-parallel-range!
                                   'spec-verify num-reqs
                                   (lambda (tid _sbuf lo hi)
                                     (let ((ls (vector-ref lanes tid)))
@@ -438,7 +438,7 @@
       :fixnum))
 
 ;; Live serving adapter over `server-state` & `gen-req` vectors.
-(def (smp-exec-coalesced-spec-wave! (st : server-state)
+(def (actor-exec-coalesced-spec-wave! (st : server-state)
                                     (reqs-vec : :vector)
                                     (eos : :fixnum)
                                     (deterministic-gemm : :fixnum)
@@ -477,7 +477,7 @@
                         r.sampling
                         r.decode-step))))
           (lp (fx+ i 1))))
-      (smp-exec-spec-wave-core!
+      (actor-exec-spec-wave-core!
         s.engine s.model s.bctx s.tok
         (fxmax (fxmax s.max-batch s.prefill-chunk)
                (fxmin (server-gpu-batch-cap)
@@ -489,12 +489,12 @@
         out-chosen-lps out-top-cnts out-top-ids out-top-lps
         max-workers))))
 
-;; Standalone persistent-pool True-SMP speculative Pass-3 verifier over
+;; Standalone persistent-pool Actor-Fanout speculative Pass-3 verifier over
 ;; pre-computed `f32vector` logit rows (AOT M2 Pro benchmarks & PBT parity).
 ;; Each entry in `spec-jobs` is:
 ;; `#(row-logits-vec row-masks-vec drafts-s32 draft-len rev-hist need-hist?
 ;;    temp top-p min-p top-k rep-p pres-p freq-p seed base-step top-n eos)`.
-(def (smp-verify-spec-logits-f32! (vocab-size : :fixnum)
+(def (fanout-verify-spec-logits-f32! (vocab-size : :fixnum)
                                   (spec-jobs : :vector)
                                   (out-stride : :fixnum)
                                   (out-toks : :s32vector)
@@ -504,7 +504,7 @@
                                   (max-workers : :fixnum))
   => :fixnum
   (let* ((n (vector-length spec-jobs))
-         (w (smp-adaptive-worker-count n min-parallel max-workers))
+         (w (fanout-adaptive-worker-count n min-parallel max-workers))
          (lanes (%ensure-spec-lanes! w))
          (verify-one!
           (lambda (ls r-idx)
@@ -562,7 +562,7 @@
                              (lp (fx+ i 1))))))))
                 (u32vector-set! out-cnts r-idx acc))))))
     (let ((ran-p?
-           (smp-exec-parallel-range!
+           (actor-exec-parallel-range!
              'spec-verify n
              (lambda (tid _sbuf lo hi)
                (let ((ls (vector-ref lanes tid)))

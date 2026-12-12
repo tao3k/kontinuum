@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 24 Live Apple M2 Pro Test (`REQ-IDWR-21`, Gambit True-SMP `gxi -:p4`):
+;;; Phase 24 Live Apple M2 Pro Test (`REQ-IDWR-21`, Gambit Actor-Fanout `gxi -:p4`):
 ;;;   End-to-End Zero-Copy `F_NOCACHE` -> `MTLBuffer(bytesNoCopy)` -> REAL Metal 3 AMX
 ;;;   GPU Sparse MoE Compute (`Q4_0` Gemma-4-26B & mixed `IQ4_XS+Q4_K` Qwen4-35B) +
 ;;;   Live `OpenJev-4B` Regime-Conditioned `MarkovExpertTrajectoryPredictor.`!

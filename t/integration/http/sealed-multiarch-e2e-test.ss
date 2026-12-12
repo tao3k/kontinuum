@@ -3,11 +3,11 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 ;;; Pure-Scheme ADR-0013 Stage 4A Multi-Architecture Live E2E Parity Suite:
-;;;   Boots the real `kontinuum-serve` True-SMP HTTP/SSE binary across BOTH
+;;;   Boots the real `kontinuum-serve` Actor-Fanout HTTP/SSE binary across BOTH
 ;;;   Qwen3 (per-head QK-RMSNorm, ChatML) and Llama-3 (bias-free GQA,
 ;;;   rope_theta=500000, Llama-3 chat headers & `<|eot_id|>` EOS) in BOTH
 ;;;   HuggingFace Safetensors (`q4_0` / `f16`) and standalone GGUF v3 (`q8_0`,
-;;;   NeoX vs interleaved RoPE) across BOTH Portable POSIX C11 SMP CPU and
+;;;   NeoX vs interleaved RoPE) across BOTH Portable POSIX C11 fan-out CPU and
 ;;;   Apple Metal — asserting exact cross-backend Metal == CPU parity for
 ;;;   greedy decode, SSE streaming, SplitMix64 seeded sampling, calibrated
 ;;;   logprobs, Byte-DFA JSON Schema structured outputs, and 0-slab SIGTERM drain.

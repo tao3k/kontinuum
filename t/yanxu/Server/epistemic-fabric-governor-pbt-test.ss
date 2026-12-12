@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Declarative Std.Testing PBT, O(1) Complexity Law, Hot-Path Benchmark,
-;;; True-SMP Concurrent Contention Stress & Twelve-Engine Backbone Closure
+;;; Actor-Fanout Concurrent Contention Stress & Twelve-Engine Backbone Closure
 ;;; Suite for `EpistemicFabricGovernorEngine.` (`+epistemic-fabric-governor`).
 
 (import :std/test
@@ -207,9 +207,9 @@
           (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)))
 
 (def epistemic-fabric-governor-pbt-test
-  (test-suite "Epistemic Fabric Governor, True-SMP Concurrency & Twelve-Engine Closure"
+  (test-suite "Epistemic Fabric Governor, Actor-Fanout Concurrency & Twelve-Engine Closure"
 
-    (test-case "True-SMP 4-thread burn-lease conservation and duplicate replay exclusion"
+    (test-case "Actor-Fanout 4-thread burn-lease conservation and duplicate replay exclusion"
       (let* ((st    (efg-store-create 64))
              (key   (efg-derive-tenant-key +efg-test-master-secret+ 7 1 9001))
              (cap0  (%make-valid-graft key 7 1 11))

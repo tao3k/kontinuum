@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Wave-19 (ADR-0209, Ceiling XI) True-SMP Verification Suite:
+;;; Wave-19 (ADR-0209, Ceiling XI) Actor-Fanout Verification Suite:
 ;;;   - `Std.Testing` `define-algorithm-test-suite` PBT + O(1) verification
 ;;;   - Super-Byzantine 100% Sybil Flood Zero-Poisoning (`REQ-BPEM-1`)
 ;;;   - 3-Node Out-of-Order & Duplicated CRDT Semilattice Convergence (`REQ-BPEM-2`)
@@ -11,7 +11,7 @@
 ;;;   - Live Bridges: Wave-17 Skill Cartridge (#32) & Ceiling XXXV Bi-Temporal Collapse
 ;;;   - `Std.Codec` RFC-8259 PCM Wire, CLOS-MOP `clos-gen-cache-call-fast!`,
 ;;;     `:std/interface` `EpistemicStage`, `Std.Telemetry` (`policy-append`)
-;;;   - 8-Worker True-SMP Concurrent Seqlock & CRDT Stress (`0` torn reads)
+;;;   - 8-Worker Actor-Fanout Concurrent Seqlock & CRDT Stress (`0` torn reads)
 
 (import :std/test
         :std/interface
@@ -109,7 +109,7 @@
   ByzantineMeshAlgorithmSpec.)
 
 ;; ============================================================================
-;; 2. Adversarial, Cross-Engine, Codec, MOP & 8-Worker True-SMP Stress Tests
+;; 2. Adversarial, Cross-Engine, Codec, MOP & 8-Worker Actor-Fanout Stress Tests
 ;; ============================================================================
 
 (def wave-nineteen-byzantine-mesh-test
@@ -275,9 +275,9 @@
           (check (pair? lines) => #t)
           (check (element? ByzantineMeshEngineContract derived) => #t))))
 
-    (test-case "True-SMP 8-worker concurrent seqlock reads & CRDT joins (0 torn reads)"
-      (let* ((dst    (byzantine-mesh-create "smp-dst" 3 1 4096))
-             (peer   (byzantine-mesh-create "smp-peer" 3 1 4096))
+    (test-case "Actor-Fanout 8-worker concurrent seqlock reads & CRDT joins (0 torn reads)"
+      (let* ((dst    (byzantine-mesh-create "fanout-dst" 3 1 4096))
+             (peer   (byzantine-mesh-create "fanout-peer" 3 1 4096))
              (ok-fn  (lambda (_d _c _e) #t))
              (bad    (make-atomic-fxbox 0)))
         ;; Pre-seed anchor bit 7 in dst and peer

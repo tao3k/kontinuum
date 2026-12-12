@@ -23,7 +23,7 @@ package KontinuumDelcFabricResidencyGovernor {
      * hotpaths (pressure-blind radix-TTL HBM session/spine pins & rollback replay,
      * static 120s subblock prefix-cache TTL & torn sink reset, hardcoded decode
      * pressure=0 & blind MoE lookahead prefetch under breaker OPEN, pressure-blind
-     * 8x SMP fanout storms / unguarded IO prefetch / non-unwind-safe C bitsets,
+     * 8x fan-out fanout storms / unguarded IO prefetch / non-unwind-safe C bitsets,
      * static 64-entry cone bank inserts under OPEN, and unbounded engine-actor
      * nursery fanout & GPU P/D dispatches under OPEN) behind pure-Scheme
      * `:clan/poo` + tracked CLOS-MOP `FabricResidencyGovernor`.

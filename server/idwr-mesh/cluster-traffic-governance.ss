@@ -14,7 +14,7 @@
 ;;; admin reload/header/body firewalls, and exposes tracked CLOS-MOP
 ;;; `ClusterTrafficGovernanceEngine.`, `ClusterTrafficGovernanceTelemetryCollector.`,
 ;;; and `ClusterTrafficGovernancePipeline.`.
-;;; Pure-Scheme, ZERO raw `mutex-lock!`, ZERO custom SMP wrappers, ZERO C/FFI, strictly typed.
+;;; Pure-Scheme, ZERO raw `mutex-lock!`, ZERO custom fan-out wrappers, ZERO C/FFI, strictly typed.
 
 (export
   ;; Re-export modular codec, state controller, and HTTP route dispatcher

@@ -176,7 +176,7 @@
     (json->string root)))
 
 ;; Eagerly materialize all built-in POO workload preset slots at module load time
-;; so concurrent True-SMP (`GAMBOPT=p4`) readers never race on lazy slot memoization.
+;; so concurrent Actor-Fanout (`GAMBOPT=p4`) readers never race on lazy slot memoization.
 (for-each
   (lambda (pid)
     (let ((p (resolve-workload-preset pid DefaultWorkloadPresetCatalog.)))

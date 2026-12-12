@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; True-SMP Benchmark for Round 10:
+;;; Actor-Fanout Benchmark for Round 10:
 ;;;   - Lever H15: 8-thread wait-free 64-bit atomic lease CAS race (exact single-winner
 ;;;     exclusion) + live 2-node Lane-0 mTLS Bit-30 opcode-13 (96-byte) steal+result RPC.
 ;;;   - Lever H14b: Live 3-node mTLS prefix-affinity routing (`64 MiB` / `256` blks /

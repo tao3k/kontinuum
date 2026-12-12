@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; True-SMP Integration & Architectural Boundary Verification Suite for ADR-0153:
+;;; Actor-Fanout Integration & Architectural Boundary Verification Suite for ADR-0153:
 ;;;   Pure Gerbil-Scheme vs Minimal-C Boundary & Full Distributed EMMU De-C Cutover
 ;;;   (`Runtime.emmu +scheme-pure-boundary`).
 
@@ -157,7 +157,7 @@
         (check (emmu-bloom-contains-prefix? b1 #x12345678 #x9abcdef0) => #t)
         (check (verify-emmu-gossip-seal? "pure-cluster" "pure-node-a" 42 1 1 60000 1000 b1 gs) => #t)))
 
-    (test-case "8-thread True-SMP stress across pure-Scheme distributed EMMU plane"
+    (test-case "8-thread Actor-Fanout stress across pure-Scheme distributed EMMU plane"
       (let* ((threads
               (let lp ((i 0) (acc '()))
                 (if (= i 8)
@@ -169,8 +169,8 @@
                             (let inner ((k 0) (ok 0))
                               (if (= k 200)
                                 ok
-                                (let* ((s (topology-governor-compute-seal 42 (+ (* i 1000) k 1) 8000 2000 4 "smp-cluster"))
-                                       (v (topology-governor-verify-seal 42 (+ (* i 1000) k 1) 8000 2000 4 "smp-cluster" s)))
+                                (let* ((s (topology-governor-compute-seal 42 (+ (* i 1000) k 1) 8000 2000 4 "fanout-cluster"))
+                                       (v (topology-governor-verify-seal 42 (+ (* i 1000) k 1) 8000 2000 4 "fanout-cluster" s)))
                                   (inner (+ k 1) (if v (+ ok 1) ok)))))))
                         acc)))))
              (totals (map thread-join! threads)))

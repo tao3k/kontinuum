@@ -265,7 +265,7 @@
       (let ((cpu-caps (engine-capabilities CpuExecutionEngineProto.))
             (mtl-caps (engine-capabilities MetalExecutionEngineProto.)))
         (check (and (memq 'pure-scheme-poo-engine cpu-caps)
-                    (memq 'smp-cpu-evaluator cpu-caps) #t) => #t)
+                    (memq 'fanout-cpu-evaluator cpu-caps) #t) => #t)
         (check (and (memq 'pure-scheme-poo-engine mtl-caps)
                     (memq 'metal-blind-actuator mtl-caps) #t) => #t))
       ;; 2-arg CLOS multi-dispatch over `(ExecutionEngineProto., ServingRegimeBase.)`.

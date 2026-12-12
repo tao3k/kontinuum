@@ -5,7 +5,7 @@
 ;;; AOT Benchmark for ADR-0091:
 ;;;   ARM64 I8MM (`SMMLA`) / `SDOT` `Q4_K_M` Super-Block GEMM & Zero-Intermediate
 ;;;   Fused `Gate + Up + SwiGLU / GeGLU` on `Qwen4-35B-A3B-Q4_K_M` &
-;;;   `Gemma-4-26B/31B-Q4_K_M` shapes across Gerbil-Scheme True-SMP Chase-Lev.
+;;;   `Gemma-4-26B/31B-Q4_K_M` shapes across Gerbil-Scheme Actor-Fanout Chase-Lev.
 
 (import :tao3k/kontinuum/runtime/substrate-bridge/substrate-bridge
         :tao3k/kontinuum/runtime/wave-compiler/dynamic-pipeline
@@ -58,27 +58,27 @@
          (y-sd1 (make-f32vector (fx* B M) 0.0))
          (y-mm1 (make-f32vector (fx* B M) 0.0))
          (y-mm8 (make-f32vector (fx* B M) 0.0)))
-    (execute-fused-ffn-wave-plan-smp! p1 x wg wu y-sd1 sp +i8mm-mode-sdot+)
-    (execute-fused-ffn-wave-plan-smp! p1 x wg wu y-mm1 sp +i8mm-mode-smmla+)
-    (execute-fused-ffn-wave-plan-smp! p8 x wg wu y-mm8 sp +i8mm-mode-smmla+)
+    (execute-fused-ffn-wave-plan-fanout! p1 x wg wu y-sd1 sp +i8mm-mode-sdot+)
+    (execute-fused-ffn-wave-plan-fanout! p1 x wg wu y-mm1 sp +i8mm-mode-smmla+)
+    (execute-fused-ffn-wave-plan-fanout! p8 x wg wu y-mm8 sp +i8mm-mode-smmla+)
     (unless (and (%f32-eq? y-sd1 y-mm1) (%f32-eq? y-mm1 y-mm8))
       (error "Fused Q4_K_M GLU 0-ULP parity violation" label))
     (let* ((t0 (%now-us))
            (_  (let lp ((i 0 :- :fixnum))
                  (when (fx< i iters)
-                   (execute-fused-ffn-wave-plan-smp! p1 x wg wu y-sd1 sp +i8mm-mode-sdot+)
+                   (execute-fused-ffn-wave-plan-fanout! p1 x wg wu y-sd1 sp +i8mm-mode-sdot+)
                    (lp (fx+ i 1)))))
            (sd1-us (fl/ (fl- (%now-us) t0) (exact->inexact iters)))
            (t1 (%now-us))
            (_  (let lp ((i 0 :- :fixnum))
                  (when (fx< i iters)
-                   (execute-fused-ffn-wave-plan-smp! p1 x wg wu y-mm1 sp +i8mm-mode-smmla+)
+                   (execute-fused-ffn-wave-plan-fanout! p1 x wg wu y-mm1 sp +i8mm-mode-smmla+)
                    (lp (fx+ i 1)))))
            (mm1-us (fl/ (fl- (%now-us) t1) (exact->inexact iters)))
            (t2 (%now-us))
            (_  (let lp ((i 0 :- :fixnum))
                  (when (fx< i iters)
-                   (execute-fused-ffn-wave-plan-smp! p8 x wg wu y-mm8 sp +i8mm-mode-smmla+)
+                   (execute-fused-ffn-wave-plan-fanout! p8 x wg wu y-mm8 sp +i8mm-mode-smmla+)
                    (lp (fx+ i 1)))))
            (mm8-us (fl/ (fl- (%now-us) t2) (exact->inexact iters)))
            ;; 2 projections (Gate + Up) = 4 * B * M * K MAC-FLOPs
@@ -89,7 +89,7 @@
                  " sdot_1W_us=" (fl/ (flround (fl* sd1-us 10.0)) 10.0)
                  " smmla_1W_us=" (fl/ (flround (fl* mm1-us 10.0)) 10.0)
                  " smmla_8W_us=" (fl/ (flround (fl* mm8-us 10.0)) 10.0)
-                 " smp_scale=" (fl/ (flround (fl* (fl/ mm1-us mm8-us) 100.0)) 100.0) "x"
+                 " fanout_scale=" (fl/ (flround (fl* (fl/ mm1-us mm8-us) 100.0)) 100.0) "x"
                  " GOPs=" (fl/ (flround (fl* gops 10.0)) 10.0)
                  " saved_KiB=" (quotient (fused-ffn-wave-plan-saved-dram-bytes p8) 1024)
                  " 0ULP_SDOT_EQ_SMMLA_1W_EQ_8W_OK"))))

@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Workloads [4], [5], and [6] of Kontinuum's Apple Silicon Metal GPU MVP-0 Suite:
-;;;   [4] True-SMP Fibers + C11 SPSC Rings Driving Live Metal GPU MCTS COW Tree
+;;;   [4] Actor-Fanout Fibers + C11 SPSC Rings Driving Live Metal GPU MCTS COW Tree
 ;;;   [5] Live Metal GPU Mid-Stream Semantic Contract Rollback (SRFI-226 vs CFG Retry)
 ;;;   [6] Live Metal GPU Long-Horizon Tool-Agent Resume (Radix-TTL vs Naive LRU)
 
@@ -16,11 +16,11 @@
         :std/sync/nursery
         :tao3k/kontinuum/benchmarks/lib/common)
 
-(export bench-smp-12core-metal-mcts
+(export bench-fanout-12core-metal-mcts
         bench-metal-semantic-rollback
         bench-metal-radix-ttl-tool-agents)
 
-(def (bench-smp-12core-metal-mcts workers)
+(def (bench-fanout-12core-metal-mcts workers)
   (let* ((n-layers 4)
          (hidden-dim 512)
          (n-heads 8)
@@ -156,7 +156,7 @@
       (c-kont-model-destroy model)
       (unless (and (fx= live-after 0) (fx= (atomic-fxbox-ref ring-cmds (memory-order acquire)) 52))
         (error "Metal MCTS invariant failed" live-after))
-      (displayln "  [4] " workers "-Core SMP Fibers + Metal GPU MCTS COW Tree (4L/512d, D=3, 50% Prune -> 32 leaves):")
+      (displayln "  [4] " workers "-Core fan-out Fibers + Metal GPU MCTS COW Tree (4L/512d, D=3, 50% Prune -> 32 leaves):")
       (displayln "      Kontinuum Metal COW Tree: " (fmt-fixed kont-ms 2) " ms (352 GPU steps, peak KV=" kont-peak
                  " slabs) vs Flat Metal Baseline: " (fmt-fixed flat-ms 2) " ms (1024 steps, peak KV=" flat-peak
                  " slabs) -> " (fmt-fixed speedup 2) "x faster GPU, -" (fmt-fixed kv-saved 1) "% KV slabs, zero-leak=#t"))))

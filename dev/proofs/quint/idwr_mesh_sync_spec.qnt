@@ -25,7 +25,7 @@
 module idwr_mesh_sync_spec {
 
   // =========================================================================
-  // Bounded Actor Domain (2 concurrent SMP Actors: 0, 1)
+  // Bounded Actor Domain (2 concurrent fan-out Actors: 0, 1)
   // =========================================================================
   pure val ACTORS = Set(0, 1)
   pure val NO_OWNER = -1

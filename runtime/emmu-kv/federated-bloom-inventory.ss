@@ -76,7 +76,7 @@
 
 ;;; -------------------------------------------------------------------------
 ;;; 1. Pure AOT-Compiled Fixnum 256-bit Merkle Prefix Bloom Core (8 x u32)
-;;;    On 64-bit ARM64 Gambit-SMP, every 32-bit unsigned word fits strictly
+;;;    On 64-bit ARM64 Gambit-Multicore, every 32-bit unsigned word fits strictly
 ;;;    inside a 61-bit unboxed fixnum -> zero heap bignums, zero FFI overhead.
 ;;; -------------------------------------------------------------------------
 
@@ -386,7 +386,7 @@
               (cons 'policy-bits 0)))))))
 
 ;;; -------------------------------------------------------------------------
-;;; 4. True-SMP Mutex-Protected Federated Bloom Inventory Mesh
+;;; 4. Actor-Fanout Mutex-Protected Federated Bloom Inventory Mesh
 ;;; -------------------------------------------------------------------------
 
 (defstruct peer-bloom-record

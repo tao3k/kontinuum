@@ -232,14 +232,14 @@
   WaveTwentySeqlockAbPackstoreSpec.)
 
 (def wave-twenty-packstore-concurrency-and-mop-test
-  (test-suite "Ceiling XXXVIII True-SMP Seqlock Snapshot, Multi-Actor Commit & CLOS-MOP"
-    (test-case "M37a: Concurrent True-SMP seqlock writer vs snapshot produces 0 torn verdicts"
+  (test-suite "Ceiling XXXVIII Actor-Fanout Seqlock Snapshot, Multi-Actor Commit & CLOS-MOP"
+    (test-case "M37a: Concurrent Actor-Fanout seqlock writer vs snapshot produces 0 torn verdicts"
       (let* ((dc    (epistemic-decision-collapse-create 32 0.75))
              (done? (make-atomic-fxbox 0))
              (torn  (make-atomic-fxbox 0))
              (snaps (make-atomic-fxbox 0))
-             (k1    (decision-collapse-canonical-key "s" "t1" "Q?" '("Alpha" "Beta") "m-smp" "bilinear" 1))
-             (c1    (decision-collapse-fact-labels->cone-mask '("fSmp"))))
+             (k1    (decision-collapse-canonical-key "s" "t1" "Q?" '("Alpha" "Beta") "m-fanout" "bilinear" 1))
+             (c1    (decision-collapse-fact-labels->cone-mask '("fFanout"))))
         (epistemic-decision-collapse-seal! dc k1 c1 1 1 0 0.95 "Alpha" #f #f)
         (let ((writer
                (spawn

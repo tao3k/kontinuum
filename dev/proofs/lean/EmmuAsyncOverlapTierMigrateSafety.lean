@@ -3,7 +3,7 @@
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
   ADR-0104 Formal Proof Suite:
-    True-SMP Zero-Bubble Ping-Pong Dual-Engine Overlap (`EMMU` || `FFN/VPT`) &
+    Actor-Fanout Zero-Bubble Ping-Pong Dual-Engine Overlap (`EMMU` || `FFN/VPT`) &
     Seqlock-Protected Hysteresis-Guarded EMMU KV Tier Migration (`Q4_WARM <-> Q8_HOT`).
 -/
 

@@ -43,8 +43,8 @@
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/server/http-plane/metrics-routes
         :tao3k/kontinuum/runtime/concurrency/features/worker-io-lane/lane
-        :tao3k/kontinuum/server/compute-plane/worker-continuation-lane
-        :tao3k/kontinuum/server/compute-plane/worker-executor
+        :tao3k/kontinuum/runtime/concurrency/features/fiber-continuation-lane/lane
+        :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/server/scheduler-plane/runtime-profile
         :tao3k/kontinuum/server/scheduler-plane/online-profile-tuner)
 
@@ -256,8 +256,8 @@
                        all-ss))
              (hot-modules
                '("runtime/concurrency/features/worker-io-lane/lane.ss"
-                 "server/compute-plane/worker-continuation-lane.ss"
-                 "server/compute-plane/worker-executor.ss"
+                 "runtime/concurrency/features/fiber-continuation-lane/lane.ss"
+                 "runtime/concurrency/features/actor-executor/executor.ss"
                  "server/scheduler-plane/runtime-profile.ss"
                  "server/scheduler-plane/online-profile-tuner.ss"))
              (fx-hits
@@ -348,7 +348,7 @@
       (check (element? FeatureContract (.o http-sse: (.o requirement-id: 42))) => #f))
 
     (test-case "5. 128B still-slab telemetry & Prometheus collectors for compute + scheduler planes"
-      (smp-exec-reset!)
+      (actor-exec-reset!)
       (reset-online-profile-tuner!)
       (set-server-gpu-batch-cap! 256)
       (check (server-gpu-batch-cap) => 256)
@@ -365,8 +365,8 @@
       (check (.@ TunerStateSchema. stride-words) => 16)
       (check (.@ TunerStateSchema. field-count) => 12)
       ;; Exercise Lane A + Lane C slabs and verify CLOS-MOP `telemetry-collect` + Prometheus.
-      (smp-exec-parallel-range! 'tokenize 2 (lambda (_w _s lo hi) (fx- hi lo)) 64 1)
-      (smp-exec-record-lane-c-resume!)
+      (actor-exec-parallel-range! 'tokenize 2 (lambda (_w _s lo hi) (fx- hi lo)) 64 1)
+      (actor-exec-record-lane-c-resume!)
       (let ((cp-entries (telemetry-collect ComputePlaneExecutorTelemetryCollector.))
             (rp-entries (telemetry-collect RuntimeProfileTelemetryCollector.))
             (tn-entries (telemetry-collect OnlineProfileTunerTelemetryCollector.))

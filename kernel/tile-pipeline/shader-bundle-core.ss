@@ -13,7 +13,7 @@
 ;;;   `c-tree-validate!`, and unparsing ONCE through `c-tree->string` — ZERO
 ;;;   string slicing, ZERO brace counting, ZERO `string-append` C codegen.
 ;;;
-;;; Compiled AOT True-SMP & standalone `gxi` shader CST module (composable with POO prototypes).
+;;; Compiled AOT Actor-Fanout & standalone `gxi` shader CST module (composable with POO prototypes).
 
 (import (only-in :tao3k/kontinuum/std/ops/hash-ops fnv64-string)
         (only-in :tao3k/kontinuum/std/ops/byte-codec-ops u64->hex16)

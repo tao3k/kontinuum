@@ -71,7 +71,7 @@ the five non-Attention "Stateful Epistemic Microkernel" directions with zero edi
      native router top-=k= selection is *invariant* to prefetch hit/miss state (=0= semantic
      divergence even under 100% misprediction; wrong guesses only consume bounded slack budget).
 4. *=REQ-LOOK-4= Single-Flight Bounded Async Prefetch Queue, Real =Q2_0_EMMU= Warmup & Fresh-Peer EP*:
-   - Thread-safe True-SMP coordinator keyed by =(domain_tag, target_layer, expert_id)= with linear
+   - Thread-safe Actor-Fanout coordinator keyed by =(domain_tag, target_layer, expert_id)= with linear
      ticket FSM =inflight -> ready -> hit | cancelled= (and =inflight -> cancelled= on late arrival
      or misprediction).
    - Single-flight deduplication prevents duplicate transfers/slot thrashing; strictly maintains
@@ -79,7 +79,7 @@ the five non-Attention "Stateful Epistemic Microkernel" directions with zero edi
      =leaked_slots == 0= once a layer reconciles against exact router indices.
    - Executes real async =Cold-Q2_0_EMMU= (=10 B / 32 weights=: =2B= FP16 scale + =8B= 2-bit codes,
      =1.80x= smaller than =Q4_0= =18 B / 32=) decompression warmup to warm =f32= / row-symmetric
-     =Q8_0= compact staging slots on Gambit SMP threads.
+     =Q8_0= compact staging slots on Gambit multicore threads.
    - Partitions remote EP candidates through =cluster-capacity-gossip.ss=
      (=cluster-capacity-fresh-peers=), fail-closed dropping stale or pressured cluster peers.
 5. *=REQ-LOOK-5= EWMA Residual-Drift Hysteresis Cooldown & SRFI-226 Effect Plane*:
@@ -100,5 +100,5 @@ the five non-Attention "Stateful Epistemic Microkernel" directions with zero edi
 - Lean 4 (=-DwarningAsError=true=, =0= holes): [[file:../../dev/proofs/lean/ResidualLookaheadMoeRoutingSafety.lean][ResidualLookaheadMoeRoutingSafety.lean]] (=30= public theorems; =363= cumulative public theorems).
 - Pure Scheme Modules (Zero-C, registered via [[file:../../server/scheduler-plane/plane-roots.ss][plane-roots.ss]]):
   - [[file:../../runtime/residency/lookahead-moe-routing-probe.ss][lookahead-moe-routing-probe.ss]] (Plane-2 pure, =RUNTIME_IMPORTS_SERVER=0=)
-  - [[file:../../server/delta-strata-lookahead-plane.ss][delta-strata-lookahead-plane.ss]] (Plane-3 True-SMP coordinator + SRFI-226 effects + HTTP IoC)
+  - [[file:../../server/delta-strata-lookahead-plane.ss][delta-strata-lookahead-plane.ss]] (Plane-3 Actor-Fanout coordinator + SRFI-226 effects + HTTP IoC)
 - Real-Hardware E2E Suite: [[file:../../t/integration/server/lookahead-moe-routing-e2e-test.ss][lookahead-moe-routing-e2e-test.ss]].

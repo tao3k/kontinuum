@@ -30,7 +30,7 @@ control and runtime planes:
    set. Consequently, flipping a byte inside an unsealed field or empty-list key name could pass
    =.load-disk!= with =200 OK= instead of fail-closed =422=. Additionally, =.save-disk!= used a
    static =.tmp= path and =save-gdn-cartridge-disk!= used a PID-only =.tmp.<pid>= path vulnerable
-   to same-process SMP races.
+   to same-process fan-out races.
 4. *Wave-5 Pure-Scheme EMMU-KV Input/Lifecycle Gaps (=runtime/emmu-kv/{epistemic-arena,spec-memo-index,branch-steal-table}.ss=)*:
    =emmu-pricing-sweep-native!= and =emmu-escape-execute-native!= lacked =flfinite?= guards (allowing
    =NaN= to bypass =(fl<= cal-raw-tps 0.0)= and =+inf.0= to poison =shadow-price=), =emmu-firewall-*=
@@ -80,7 +80,7 @@ We introduce *ADR-0181 (REQ-JPROTO-101..105)* in strictly pure Scheme (=C=0=, =R
 
 * Verification
 
-- True-SMP 8-core CAS compile (=optimize: #t=) of all 15 touched modules and dependents.
+- Actor-Fanout 8-core CAS compile (=optimize: #t=) of all 15 touched modules and dependents.
 - Formal Trinity: SysML v2 =-strict -no-record-cache -validate -calc Audit()=, Quint Rust backend
   (=50,000 x 60=, =invAll=), and Lean 4 =-DwarningAsError=true= (30 public / 0 private / 0 sorry,
   bringing cumulative authored public Lean 4 theorems to =1,263=).

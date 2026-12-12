@@ -1,6 +1,6 @@
 {
   "subcommand": "serve",
-  "description": "True-SMP OpenAI HTTP/1.1 + SSE inference server",
+  "description": "Actor-Fanout OpenAI HTTP/1.1 + SSE inference server",
   "flags": [
     { "flag": "--port",        "arg-hint": "N",    "env-var": "KONTINUUM_PORT",        "group": "canonical", "adr": "ADR-0128", "summary": "HTTP bind port" },
     { "flag": "--model-dir",   "arg-hint": "PATH", "env-var": "KONTINUUM_MODEL_DIR",   "group": "canonical", "adr": "ADR-0128", "summary": "Model checkpoint directory" },

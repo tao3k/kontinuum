@@ -8,7 +8,7 @@
 ;;; Backwards-compatible public facade for the modular Standard Serving Protocol
 ;;; (`standard-serving-{codec,state,routes,protocol}.ss`). Converges all
 ;;; concurrency directly onto native Gerbil `:std/sync/atomic` and
-;;; `:std/sync/mutex-guard`, eagerly materializes POO slots for True-SMP safety,
+;;; `:std/sync/mutex-guard`, eagerly materializes POO slots for Actor-Fanout safety,
 ;;; and exposes tracked `StandardServingProtocolEngine.`,
 ;;; `StandardServingTelemetryCollector.`, and `StandardServingPipeline.`.
 ;;; Pure-Scheme, ZERO raw `mutex-lock!`, ZERO C/FFI, ZERO `Any`.

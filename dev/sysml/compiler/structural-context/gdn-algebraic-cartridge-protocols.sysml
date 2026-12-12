@@ -10,7 +10,7 @@ package KontinuumGdnAlgebraicCartridge {
     requirement <'REQ-CART-1'> ExactAffineMonoidExtraction {
         doc /* Compile arbitrary-length document D into a position-independent
              * left-affine transition operator M_D = (A_D, B_D) over existing
-             * ARM64 NEON ADR-0094 execute-gdn-wy-fused-smp! with zero new C lines
+             * ARM64 NEON ADR-0094 execute-gdn-wy-fused-fanout! with zero new C lines
              * (Pass 1: S_0 = 0 -> B_D; Pass 2: S_0 = I, V = 0 -> A_D). */
         attribute nHeads           : Integer = 32;
         attribute dk               : Integer = 128;

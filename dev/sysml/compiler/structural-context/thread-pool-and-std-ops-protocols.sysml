@@ -29,7 +29,7 @@ package ZeroLegacyThreadPoolAndStdOpsProtocols {
         attribute otoolCryptoSslHits : Integer;
         attribute purePrefixFiles : Integer;
         attribute boundaryCheckPassed : Boolean;
-        attribute liveSmpParityPassed : Boolean;
+        attribute liveFanoutParityPassed : Boolean;
 
         attribute compliant : Boolean =
             (baselineExplicitFfi == 1019) and
@@ -51,7 +51,7 @@ package ZeroLegacyThreadPoolAndStdOpsProtocols {
             (otoolCryptoSslHits == 0) and
             (purePrefixFiles == 0) and
             boundaryCheckPassed and
-            liveSmpParityPassed;
+            liveFanoutParityPassed;
     }
 
     part witnessWaveEightNominal : WaveEightExcisionAudit {
@@ -73,7 +73,7 @@ package ZeroLegacyThreadPoolAndStdOpsProtocols {
         attribute :>> otoolCryptoSslHits = 0;
         attribute :>> purePrefixFiles = 0;
         attribute :>> boundaryCheckPassed = true;
-        attribute :>> liveSmpParityPassed = true;
+        attribute :>> liveFanoutParityPassed = true;
     }
 
     part witnessSpscPoolEradicated : WaveEightExcisionAudit {
@@ -95,7 +95,7 @@ package ZeroLegacyThreadPoolAndStdOpsProtocols {
         attribute :>> otoolCryptoSslHits = 0;
         attribute :>> purePrefixFiles = 0;
         attribute :>> boundaryCheckPassed = true;
-        attribute :>> liveSmpParityPassed = true;
+        attribute :>> liveFanoutParityPassed = true;
     }
 
     part witnessSpinBarrierEradicated : WaveEightExcisionAudit {
@@ -117,7 +117,7 @@ package ZeroLegacyThreadPoolAndStdOpsProtocols {
         attribute :>> otoolCryptoSslHits = 0;
         attribute :>> purePrefixFiles = 0;
         attribute :>> boundaryCheckPassed = true;
-        attribute :>> liveSmpParityPassed = true;
+        attribute :>> liveFanoutParityPassed = true;
     }
 
     part witnessStdTypesAndOpsSsot : WaveEightExcisionAudit {
@@ -139,7 +139,7 @@ package ZeroLegacyThreadPoolAndStdOpsProtocols {
         attribute :>> otoolCryptoSslHits = 0;
         attribute :>> purePrefixFiles = 0;
         attribute :>> boundaryCheckPassed = true;
-        attribute :>> liveSmpParityPassed = true;
+        attribute :>> liveFanoutParityPassed = true;
     }
 
     part witnessModuleBoundaryNonOverlap : WaveEightExcisionAudit {
@@ -161,7 +161,7 @@ package ZeroLegacyThreadPoolAndStdOpsProtocols {
         attribute :>> otoolCryptoSslHits = 0;
         attribute :>> purePrefixFiles = 0;
         attribute :>> boundaryCheckPassed = true;
-        attribute :>> liveSmpParityPassed = true;
+        attribute :>> liveFanoutParityPassed = true;
     }
 
     calc def Audit {

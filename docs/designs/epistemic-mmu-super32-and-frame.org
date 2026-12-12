@@ -45,7 +45,7 @@ delivers:
 |--------+------+-------------|
 | [[file:../../csrc/include/kont_emmu_super32.h][csrc/include/kont_emmu_super32.h]] | Single-source C11 Super32 slab, 6-field frame ABI & CBMC predicates | =< 200L= |
 | [[file:../../csrc/core/emmu_super32.c][csrc/core/emmu_super32.c]] | Directed outward FP16 box builder & ARM64 NEON exact pruner | =< 340L= |
-| [[file:../../server/actor-protocol/epistemic-mmu-frame.ss][server/actor-protocol/epistemic-mmu-frame.ss]] | True-SMP Super32 wrappers & canonical 6-field S-expr codec | =< 170L= |
+| [[file:../../server/actor-protocol/epistemic-mmu-frame.ss][server/actor-protocol/epistemic-mmu-frame.ss]] | Actor-Fanout Super32 wrappers & canonical 6-field S-expr codec | =< 170L= |
 
 ** 2. Formal Requirements & Executable SysML v2 Contracts
 
@@ -114,4 +114,4 @@ valid topological =role= (=0..3=), at most 64 strictly ordered non-empty
 - *CBMC 6.11.0 (=--z3 --unwind 5 --unwinding-assertions=)*: [[file:../../dev/proofs/cbmc/epistemic-mmu-super32-c11/harness.c][epistemic-mmu-super32-c11/harness.c]] directly verifying production [[file:../../csrc/include/kont_emmu_super32.h::kont_emmu_super32_block_prunable][kont_emmu_super32.h]] (=8/8= mutants killed =rc=10=)
 - *Live Apple M2 Pro Measurements*:
   - 4,096-block (=256K= context, =131,072= keys, =d=128=): ARM64 NEON =116.44 us= vs Scalar =518.01 us= (=4.45x=), =3,898/4,094= (=95.21%=) cold blocks pruned, =0= false negatives, bit-exact match.
-  - True-SMP integration: [[file:../../t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test][epistemic-mmu-test.ss]] verifies live 512-block NEON vs Scalar pruning and canonical 6-field 3-repo S-expr round-trip & fail-closed validation.
+  - Actor-Fanout integration: [[file:../../t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test][epistemic-mmu-test.ss]] verifies live 512-block NEON vs Scalar pruning and canonical 6-field 3-repo S-expr round-trip & fail-closed validation.

@@ -41,7 +41,7 @@ Two high-leverage gaps remained for Stage III (Priority 4):
    Gerbil-POO C4 prototype composition with an algebraic 4-axis S-expr AST
    synthesizer turns $O(D \cdot A \cdot E \cdot T)$ kernel authoring into
    $O(D + A + E + T)$ orthogonal descriptors --- while still respecting
-   Kontinuum's strict AOT True-SMP POO-lowered AOT server build boundary and
+   Kontinuum's strict AOT Actor-Fanout POO-lowered AOT server build boundary and
    fail-closed =Audit0ULP= / 32 KiB threadgroup SRAM gates.
 2. *Zero-Scheme External Developer Ingress (Charter Priority 4)*:
    External coding agents (Claude Code / OpenCode) and RLVR/GRPO post-training
@@ -55,7 +55,7 @@ Two high-leverage gaps remained for Stage III (Priority 4):
 *** 1. Dual-Layer Algebraic 4-Axis MSL Tile Staging (=D x A x E x T=)
 1. *POO-lowered AOT Core Algebra*
    ([[file:../../kernel/tile-pipeline/tile-algebra.ss][kernel/tile-pipeline/tile-algebra.ss]]):
-   Compiles into BOTH AOT True-SMP =kontinuum-serve= (zero =:clan/poo/*=
+   Compiles into BOTH AOT Actor-Fanout =kontinuum-serve= (zero =:clan/poo/*=
    imports) and host Gerbil v0.19. Defines 4 orthogonal axes from 12 core
    descriptors:
    - *5 Dequant Axes*: =q4_0=, =q8_0=, =f16=, =bf16=, =mxfp4=
@@ -81,7 +81,7 @@ Two high-leverage gaps remained for Stage III (Priority 4):
    SRAM and =Audit0ULP= custody gates.
 4. *Live =kontinuum-serve= Linkage & Atomic PSO Promotion (Stop-Loss #3)*:
    - [[file:../../server/kernel-staging.ss][server/kernel-staging.ss]] and
-     [[file:../../dev/build-smp-serve.ss][dev/build-smp-serve.ss]] wire
+     [[file:../../dev/build-fanout-serve.ss][dev/build-fanout-serve.ss]] wire
      =tile-algebra.ss= directly into live =kontinuum-serve=.
    - When =hidden-dim >= 64= and =hidden-dim % 64 == 0=,
      =stage-and-promote-model-kernels!= synthesizes the algebraic
@@ -135,7 +135,7 @@ schedules (e.g., =q4_0 x amx-8x64 x silu/residual-add=) will be benchmarked
 steady-state against unfused 2-pass baselines before promotion.
 
 ** Verification Matrix
-- *True-SMP Server & Live Metal Integration*:
+- *Actor-Fanout Server & Live Metal Integration*:
   - [[file:../../t/integration/server/poo-msl-tile-staging-test.ss][poo-msl-tile-staging-test.ss]]
     (60-kernel algebraic synthesis, static SRAM/alignment/AST fail-closed gates,
     live Metal =Q4_0 8x64 AMX= =rc == 1=, negative mutant =rc == 0=, live

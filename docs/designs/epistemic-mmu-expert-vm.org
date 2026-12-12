@@ -48,7 +48,7 @@ specification delivers:
 |--------+------+-------------|
 | [[file:../../csrc/include/kont_emmu_expert_vm.h][csrc/include/kont_emmu_expert_vm.h]] | Single-source C11 Expert VM ABI, inward alignment & CBMC predicates | =< 210L= |
 | [[file:../../csrc/core/emmu_expert_vm.c][csrc/core/emmu_expert_vm.c]] | Multi-shard zero-copy mmap, =F_RDADVISE= sketch prefetch & QSBR reclaim | =< 330L= |
-| [[file:../../server/actor-protocol/epistemic-mmu-expert-vm.ss][server/actor-protocol/epistemic-mmu-expert-vm.ss]] | Gerbil-POO =EmmuMemoryResidencyPolicy.= & True-SMP Expert VM wrappers | =< 220L= |
+| [[file:../../server/actor-protocol/epistemic-mmu-expert-vm.ss][server/actor-protocol/epistemic-mmu-expert-vm.ss]] | Gerbil-POO =EmmuMemoryResidencyPolicy.= & Actor-Fanout Expert VM wrappers | =< 220L= |
 
 ** 2. Formal Requirements & Executable SysML v2 Contracts
 
@@ -121,4 +121,4 @@ overrides without C11 edits.
 - *Live 43.28 GiB Apple M2 Pro Results (32.00 GiB RAM, 16 KiB OS pages)*:
   - Zero-copy attach of =Qwen4-35B-A3B= (2 shards, 29.84 GiB) + =Gemma-4-26B-A4B= (13.45 GiB) = =43.28 GiB= in =1.54 ms=, =phys_footprint= =1.42 -> 1.47 MiB= (=+0.05 MiB=).
   - Plane-B =moe_routing_sketch= =F_RDADVISE= prefetch: =15.42 ms= cold vs =0.04 ms= hot fault (=376.10x=); strict =128 MiB= budget obeyed (=127.0 MiB=, =74= evictions, =active_phys_footprint = 3.33 MiB=); pinned backbones 100% untouched (=32.00 MiB -> 32.00 MiB=).
-  - True-SMP integration: [[file:../../t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test][epistemic-mmu-test.ss]] PASS across =-:p1=, =-:p4=, and =-:p8=.
+  - Actor-Fanout integration: [[file:../../t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test][epistemic-mmu-test.ss]] PASS across =-:p1=, =-:p4=, and =-:p8=.

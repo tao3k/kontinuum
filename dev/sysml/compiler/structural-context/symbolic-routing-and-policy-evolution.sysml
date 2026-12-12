@@ -17,7 +17,7 @@ package KontinuumSymbolicRoutingAndPolicyEvolution {
 
     part def EpistemicRequestScheduler {
         attribute schedulerNamespace : String = "Server.scheduler-plane";
-        attribute smpNamespace : String = "Server.smp-plane";
+        attribute fanoutNamespace : String = "Server.fanout-plane";
         attribute httpNamespace : String = "Server.http-plane";
         attribute pCoreDirectGpuSubmits : Integer = 0;
         attribute pCoreDirectDramBytes : Integer = 0;
@@ -42,7 +42,7 @@ package KontinuumSymbolicRoutingAndPolicyEvolution {
     }
 
     requirement <'REQ-SRPE-1'> ZeroGpuSymbolicRequestRoutingRequirement {
-        doc /* Server.scheduler-plane, Server.smp-plane, and Server.http-plane MUST route
+        doc /* Server.scheduler-plane, Server.fanout-plane, and Server.http-plane MUST route
              * every request with `unresolvedBifurcations == 0` straight to P-core symbolic
              * execution (`0` GPU submits, `0 B` DRAM weights), batching only genuine L3 faults. */
     }

@@ -427,17 +427,17 @@ theorem seam_leanpoo_c4_prefix_vs_bpe_boundary :
     refine ⟨tail.flatMap tokReg, ?_⟩
     rw [hroot, List.flatMap_append]
 
-/-! ### 8. Seam `C6 x Gambit-SMP`: 60-Bit Unboxed Fixnum Residency Word (`tier:2 | pins:14 | epoch:44`)
+/-! ### 8. Seam `C6 x Gambit-Multicore`: 60-Bit Unboxed Fixnum Residency Word (`tier:2 | pins:14 | epoch:44`)
 
     CBMC (`dual-epoch-qsbr-pso/harness.c`) proves C11 `uint64_t` `tier:2 | pins:14 | epoch:48`.
-    In 64-bit Gambit-SMP Scheme, signed unboxed fixnums hold 61 non-negative value bits (`< 2^61`),
+    In 64-bit Gambit-Multicore Scheme, signed unboxed fixnums hold 61 non-negative value bits (`< 2^61`),
     so packing `epoch` into 44 bits (`2 + 14 + 44 = 60` bits total) guarantees zero heap boxing
     AND exact field roundtrip bijection across `65535 -> 65536` (zero 16-bit ABA wrap). -/
 
 def packFixnum60 (tier pins epoch : Nat) : Nat :=
   tier + 4 * pins + 65536 * epoch
 
-/-- Theorem 8 (Seam `C6 x Gambit-SMP` 60-Bit Unboxed Fixnum Packing & Zero-ABA Wrap):
+/-- Theorem 8 (Seam `C6 x Gambit-Multicore` 60-Bit Unboxed Fixnum Packing & Zero-ABA Wrap):
       1. Exact bijection for all `tier < 4`, `pins < 16384`, `epoch < 2^44`, with packed word
          strictly `< 2^60` (fits inside a 61-bit signed Gambit fixnum with zero boxing).
       2. Strict monotonicity across the legacy 16-bit wrap boundary `65535 -> 65536`

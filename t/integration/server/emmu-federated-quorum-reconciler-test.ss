@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Live Three-Node Isolated Loopback TCP Integration, SSE Stream Re-Attach,
-;;; Split-Brain Quarantine Red-Team & 8-Thread True-SMP Concurrency Suite
+;;; Split-Brain Quarantine Red-Team & 8-Thread Actor-Fanout Concurrency Suite
 ;;; for ADR-0145 (`Runtime.emmu +federated-quorum-reconciler`).
 
 (import :std/test
@@ -412,15 +412,15 @@
             (release-emmu-federated-reconciler-node-bundle! bnd-b)
             (release-emmu-federated-reconciler-node-bundle! bnd-c)))))
 
-    (test-case "8-Thread True-SMP Concurrent Reconciliation & Stream Re-Attach Stress (200 ops)"
-      (let* ((rec (make-federated-quorum-reconciler "smp-reconciler-node"))
+    (test-case "8-Thread Actor-Fanout Concurrent Reconciliation & Stream Re-Attach Stress (200 ops)"
+      (let* ((rec (make-federated-quorum-reconciler "fanout-reconciler-node"))
              (td  8192))
         (federated-reconciler-register-stream!
-          rec "smp-stream" td 10 4
+          rec "fanout-stream" td 10 4
           min-retained-seq: 0
           initial-chunks: (list "c1" "c2" "c3" "c4"))
         (let* ((seal (federated-reconciler-compute-reattach-seal
-                       td "smp-stream" "smp-reconciler-node" 10 4 1))
+                       td "fanout-stream" "fanout-reconciler-node" 10 4 1))
                (threads
                 (let loop ((t 0) (acc '()))
                   (if (= t 8)
@@ -443,7 +443,7 @@
                                                     td "p1" 5 2 'committed "d1" "p2" 3 1 'committed "d2"))
                                                  ((ok3 _c3 _rs3 nxt3 rep3 _ch3)
                                                   (federated-reconciler-validate-stream-reattach!
-                                                    rec "smp-stream" td 10 4 1 seal)))
+                                                    rec "fanout-stream" td 10 4 1 seal)))
                                       (lp (+ i 1)
                                           (if (and ok1 ok2 ok3 (= nxt3 2) (= rep3 3))
                                             (+ ok 1)

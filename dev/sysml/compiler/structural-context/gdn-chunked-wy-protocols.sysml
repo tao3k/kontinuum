@@ -20,8 +20,8 @@ package KontinuumGdnChunkedWyProtocols {
                eliminating per-layer COW state snapshots. */
     }
 
-    requirement <'REQ-GDNWY-3'> DisjointHeadWaveSmpContract {
-        doc /* Gerbil-Scheme compiles disjoint (chain, head) slices across True-SMP
+    requirement <'REQ-GDNWY-3'> DisjointHeadWaveFanoutContract {
+        doc /* Gerbil-Scheme compiles disjoint (chain, head) slices across Actor-Fanout
                Chase-Lev workers with L1-resident Gram matrices (<= 8 KiB) and
                1W == 8W 0-ULP bit-identity. */
     }

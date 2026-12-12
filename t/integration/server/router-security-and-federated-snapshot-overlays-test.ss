@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; ADR-0147 (`REQ-JPROTO-31..35`) True-SMP Integration & Live TCP Security Test:
+;;; ADR-0147 (`REQ-JPROTO-31..35`) Actor-Fanout Integration & Live TCP Security Test:
 ;;;   - REQ-JPROTO-31 (Audit F24): hardened single-segment `proto-prefix-item-match?`
 ;;;                    enforced live on `cluster-router-epp.ss` (`/v1/responses/{id}`,
 ;;;                    `/v1/protocols/{id}`), blocking empty `{id}`, `.`, `..`, `/`,

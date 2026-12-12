@@ -7,7 +7,7 @@
 ;;;   `raise-syntax-error` and expands directly into calls to the ONE shared
 ;;;   `compiler/abi/c/tree.ss` + `compiler/abi/c-ast.ss` lowering core — zero
 ;;;   duplicate lowering logic, zero bespoke AST structs, zero `:gerbil-parser`
-;;;   or `:clan/poo` runtime imports (AOT True-SMP safe).
+;;;   or `:clan/poo` runtime imports (AOT Actor-Fanout safe).
 
 (import "./c/tree.ss"
         "./c-ast.ss")

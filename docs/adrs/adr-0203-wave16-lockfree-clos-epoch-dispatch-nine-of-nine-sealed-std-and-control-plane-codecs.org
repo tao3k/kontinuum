@@ -56,6 +56,6 @@ gaps remained:
   - SysML v2 #68th package: =dev/sysml/compiler/structural-context/lockfree-clos-epoch-and-sealed-std.sysml=
     (=sysml -validate -strict=, 0 errors, 5 witnesses =REQ-LCES-1..5=).
 - *Gate 2 Silicon (=GAMBOPT=p8= Apple M2 Pro)*:
-  - =INIT_OK= + =--no-cache= True-SMP suites including
+  - =INIT_OK= + =--no-cache= Actor-Fanout suites including
     =t/yanxu/Std/std-wave-sixteen-lockfree-epoch-and-sealed-std-test.ss=.
   - Zero new FFI, zero C/Metal changes, zero raw JSON strings, all files =<= 800= lines.

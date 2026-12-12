@@ -5,7 +5,7 @@
   Kontinuum Phase N (ADR-0010 Part II) Unbounded Formal Guarantees (Lean 4.36.0):
     Theorem 60: Online Minimum-Envelope T_1 Monotone Self-Healing & Budget Bounds
     Theorem 61: Disjoint-Slab Async Prefetch Race-Freedom & 3-Stage Slab Conservation
-    Theorem 62: True-SMP CPU<->GPU Async Prefetch Overlap Latency Bound
+    Theorem 62: Actor-Fanout CPU<->GPU Async Prefetch Overlap Latency Bound
 -/
 
 namespace Kontinuum.PhaseN
@@ -69,7 +69,7 @@ theorem min_envelope_t1_monotone_healing_and_bounds
 
 /-- Theorem 61 (Phase N2): Disjoint-Slab Async Prefetch Race-Freedom & Conservation.
     (a) If `reserved` slabs are allocated exclusively from free slabs disjoint from
-        `active` GPU slabs (`∀ b, b ∈ reserved → b ∉ active`), the concurrent SMP
+        `active` GPU slabs (`∀ b, b ∈ reserved → b ∉ active`), the concurrent fan-out
         copy worker and in-flight GPU kernel access strictly disjoint physical slabs;
     (b) Across the 3-stage async prefetch lifecycle (`reserve: hbm + n`, `copy: unchanged`,
         `commit + destroy DRAM: dram - n`), final total slabs equal initial `hbm + dram`
@@ -87,8 +87,8 @@ theorem disjoint_slab_async_prefetch_race_freedom_and_conservation
   refine ⟨fun b hr ha => hdisj b hr ha, ?_⟩
   omega
 
-/-- Theorem 62 (Phase N2): True-SMP CPU<->GPU Async Prefetch Overlap Latency Bound.
-    Overlapping an async DRAM->HBM copy of duration `T_copy` on a free SMP core
+/-- Theorem 62 (Phase N2): Actor-Fanout CPU<->GPU Async Prefetch Overlap Latency Bound.
+    Overlapping an async DRAM->HBM copy of duration `T_copy` on a free fan-out core
     with an in-flight GPU wave of duration `T_gpu` achieves wall time
     `max T_gpu T_copy ≤ T_gpu + T_copy`, hiding `min T_gpu T_copy` of stall time
     (zero critical-path copy stall whenever `T_copy ≤ T_gpu`, e.g. `40 ms ≤ 180 ms`). -/

@@ -30,9 +30,9 @@
         make-emmu-batched-tree-gdn-plan
         emmu-batched-tree-gdn-plan?
         compile-emmu-batched-tree-gqa-plan
-        execute-emmu-batched-tree-8q-gqa-smp!
+        execute-emmu-batched-tree-8q-gqa-fanout!
         compile-emmu-batched-tree-gdn-plan
-        execute-emmu-batched-tree-gdn-smp!)
+        execute-emmu-batched-tree-gdn-fanout!)
 
 (def +emmu-ext-cap-8q-smmla-tree-gqa+ 1)
 (def +emmu-ext-cap-batched-q8-gdn+    2)
@@ -95,7 +95,7 @@
       B n-q-heads n-kv-heads n-blocks blk-tokens head-dim wave-domain
       n-sink n-local threshold (fl/ 1.0 (flsqrt (exact->inexact head-dim))) w)))
 
-(def (execute-emmu-batched-tree-8q-gqa-smp! (plan : emmu-batched-tree-gqa-plan)
+(def (execute-emmu-batched-tree-8q-gqa-fanout! (plan : emmu-batched-tree-gqa-plan)
                                             (q-batch : :f32vector)
                                             (k-min : :u16vector)
                                             (k-max : :u16vector)
@@ -122,10 +122,10 @@
                     p.batch-size nq p.n-kv-heads 0 nq p.n-blocks p.blk-tokens p.head-dim
                     p.wave-domain req-domains p.n-sink p.n-local p.threshold p.inv-sqrt-d
                     out-batch kept-out)))
-          (unless (fx= ok 1) (error "execute-emmu-batched-tree-8q-gqa-smp!: C kernel failed"))
+          (unless (fx= ok 1) (error "execute-emmu-batched-tree-8q-gqa-fanout!: C kernel failed"))
           1)
         (begin
-          (dynamic-wave-execute-smp!
+          (dynamic-wave-execute-fanout!
             slices slab-pool
             (lambda (_wid _slab sidx)
               (let* ((lo (fx* sidx per))
@@ -136,7 +136,7 @@
                            p.batch-size nq p.n-kv-heads lo hi p.n-blocks p.blk-tokens p.head-dim
                            p.wave-domain req-domains p.n-sink p.n-local p.threshold p.inv-sqrt-d
                            out-batch kept-out)))
-                (unless (fx= ok 1) (error "execute-emmu-batched-tree-8q-gqa-smp!: C slice failed" lo hi))))
+                (unless (fx= ok 1) (error "execute-emmu-batched-tree-8q-gqa-fanout!: C slice failed" lo hi))))
             slices 1)
           slices)))))
 
@@ -161,7 +161,7 @@
          (w     (fxmin total (fxmax 1 hw))))
     (make-emmu-batched-tree-gdn-plan b-req n-heads k-tree dk dv wave-domain w)))
 
-(def (execute-emmu-batched-tree-gdn-smp! (plan : emmu-batched-tree-gdn-plan)
+(def (execute-emmu-batched-tree-gdn-fanout! (plan : emmu-batched-tree-gdn-plan)
                                          (topo : emmu-spec-tree-topology)
                                          (state-i8-all : :u8vector)
                                          (state-scales-all : :f32vector)
@@ -180,16 +180,16 @@
            (per    (fxquotient (fx+ total (fx- w 1)) w))
            (slices (fxquotient (fx+ total (fx- per 1)) per)))
       (unless (fx= t.k p.k-tree)
-        (error "execute-emmu-batched-tree-gdn-smp!: topology K mismatch" t.k p.k-tree))
+        (error "execute-emmu-batched-tree-gdn-fanout!: topology K mismatch" t.k p.k-tree))
       (if (fx= slices 1)
         (let ((ok (emmu-gdn-q8-batched-req-range!
                     state-i8-all state-scales-all q-all k-all v-all alpha-all beta-all
                     t.parent t.ancestor-mask p.b-req p.n-heads 0 total p.k-tree p.dk p.dv
                     p.wave-domain req-domains out-all)))
-          (unless (fx= ok 1) (error "execute-emmu-batched-tree-gdn-smp!: C kernel failed"))
+          (unless (fx= ok 1) (error "execute-emmu-batched-tree-gdn-fanout!: C kernel failed"))
           1)
         (begin
-          (dynamic-wave-execute-smp!
+          (dynamic-wave-execute-fanout!
             slices slab-pool
             (lambda (_wid _slab sidx)
               (let* ((lo (fx* sidx per))
@@ -198,6 +198,6 @@
                            state-i8-all state-scales-all q-all k-all v-all alpha-all beta-all
                            t.parent t.ancestor-mask p.b-req p.n-heads lo hi p.k-tree p.dk p.dv
                            p.wave-domain req-domains out-all)))
-                (unless (fx= ok 1) (error "execute-emmu-batched-tree-gdn-smp!: C slice failed" lo hi))))
+                (unless (fx= ok 1) (error "execute-emmu-batched-tree-gdn-fanout!: C slice failed" lo hi))))
             slices 1)
           slices)))))

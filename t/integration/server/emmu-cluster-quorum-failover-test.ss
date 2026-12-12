@@ -5,7 +5,7 @@
 ;;; Live Three-Node Loopback TCP Automatic Quorum Failover, Per-Node Circuit
 ;;; Breaker (CLOSED->OPEN->HALF_OPEN->CLOSED), Idempotent Two-Phase Handoff
 ;;; (PREPARE->COMMIT + Lost-ACK Replay), 5-Level POO json-proto Inheritance,
-;;; Explicit POO Enum Verification & 8-Thread True-SMP Concurrency Suite
+;;; Explicit POO Enum Verification & 8-Thread Actor-Fanout Concurrency Suite
 ;;; for ADR-0143 (`Runtime.emmu +cluster-quorum-failover`).
 
 (import :std/test
@@ -305,32 +305,32 @@
             (release-emmu-cluster-quorum-node-bundle! bnd-b)
             (release-emmu-cluster-quorum-node-bundle! bnd-c)))))
 
-    (test-case "8-Thread True-SMP Concurrent Quorum Lease, Circuit Breaker & 2PC Stress"
-      (let* ((coord (make-cluster-quorum-failover-coordinator "smp-node-root" cluster-size: 5))
+    (test-case "8-Thread Actor-Fanout Concurrent Quorum Lease, Circuit Breaker & 2PC Stress"
+      (let* ((coord (make-cluster-quorum-failover-coordinator "fanout-node-root" cluster-size: 5))
              (run-worker
               (lambda (tid)
                 (let inner ((i 0) (ok-cnt 0))
                   (if (= i 25)
                     ok-cnt
-                    (let* ((sid (string-append "smp-s-" (number->string tid) "-" (number->string i)))
-                           (txid (string-append "smp-tx-" (number->string tid) "-" (number->string i)))
+                    (let* ((sid (string-append "fanout-s-" (number->string tid) "-" (number->string i)))
+                           (txid (string-append "fanout-tx-" (number->string tid) "-" (number->string i)))
                            (td (+ 100 tid))
                            (dhi (+ 1000 (* tid 100) i))
                            (dlo (+ 5000 i)))
                       (let-values (((lok? _lc _ls _lr _rec _qn)
                                     (cluster-quorum-acquire-lease!
-                                      coord sid td "smp-target" 3 1 cluster-size: 5 now-ms: 1000)))
+                                      coord sid td "fanout-target" 3 1 cluster-size: 5 now-ms: 1000)))
                         (let* ((ps (cluster-quorum-compute-tx-seal
-                                     td sid "smp-node-root" "smp-target" 1 dhi dlo 'prepare))
+                                     td sid "fanout-node-root" "fanout-target" 1 dhi dlo 'prepare))
                                (cs (cluster-quorum-compute-tx-seal
-                                     td sid "smp-node-root" "smp-target" 1 dhi dlo 'commit)))
+                                     td sid "fanout-node-root" "fanout-target" 1 dhi dlo 'commit)))
                           (let-values (((pok? _pc _pp _pi _pr _prec)
                                         (cluster-quorum-step-tx!
-                                          coord txid sid td "smp-node-root" "smp-target"
+                                          coord txid sid td "fanout-node-root" "fanout-target"
                                           'prepare 1 dhi dlo ps now-ms: 1001))
                                        ((cok? _cc _cp _ci _cr _crec)
                                         (cluster-quorum-step-tx!
-                                          coord txid sid td "smp-node-root" "smp-target"
+                                          coord txid sid td "fanout-node-root" "fanout-target"
                                           'commit 1 dhi dlo cs now-ms: 1002)))
                             (inner (+ i 1) (if (and lok? pok? cok?) (+ ok-cnt 1) ok-cnt))))))))))
              (threads (map (lambda (tid) (spawn (lambda () (run-worker tid))))

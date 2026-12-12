@@ -44,8 +44,8 @@ and focused formal verification anchored to =composable-continuation-program-and
      =compacted_dropped_nodes=, =session_table_nodes=, =cartridge_spine_key=).
 2. *Tier-3 SHA-256 KV-Cartridge Spine Pin & Cold-Restart Hydration (=server/kv-disk-store.ss=)*:
    - Added =kv-disk-pin-cartridge!= and =kv-disk-hydrate-cartridge!= over the
-     existing True-SMP FIPS 180-4 SHA-256 disk store (=smp-parallel-disk-persist-prefix!=
-     & =smp-parallel-disk-hydrate-prefix!=), hydrating *100% of full Spine blocks*
+     existing Actor-Fanout FIPS 180-4 SHA-256 disk store (=fanout-disk-persist-prefix!=
+     & =fanout-disk-hydrate-prefix!=), hydrating *100% of full Spine blocks*
      (=floor(n_spine_tokens / tpb)=) with zero last-block drop (resolving
      vLLM =#51250= and SGLang =#53151=).
 
@@ -55,8 +55,8 @@ and focused formal verification anchored to =composable-continuation-program-and
 Anchors vLLM =#53912/#54360/#49210= & =llama.cpp #28286=. Exercises *all four*
 simultaneously in one live engine: Hybrid Gated DeltaNet SSM + GQA (="SSSA"=,
 =KONT_STATE_SSM_SNAPSHOT=), shared O(1) COW Prefix Cache (=R=16= forks saving
-=30= prefix blocks), 5 waves of Speculative Decoding (=W=3= via =smp-exec-spec-wave-core!=
-on 4 SMP workers with forced draft rejections across block boundaries), and
+=30= prefix blocks), 5 waves of Speculative Decoding (=W=3= via =actor-exec-spec-wave-core!=
+on 4 fan-out workers with forced draft rejections across block boundaries), and
 Lock-Free CAS Byte-DFA (6-state =</think>= -> JSON tool-call grammar precompiled
 in parallel) + mixed greedy/SplitMix64 samplers + partial masks.
 
@@ -83,12 +83,12 @@ blocks restored into a brand-new arena).
 - *Charter Interface-Mounted =PureCAS.= FunFlow (=composable-continuation-program-and-plan-ir=)*:
   expanded =scope-paths= to bind =compiler/c4-graph-kv/core.ss=,
   =server/graph-kv-serve.ss=, =server/kv-disk-store.ss=, and
-  =server/smp-spec-verify.ss= directly to the existing Lean 4 + Quint global
+  =server/fanout-spec-verify.ss= directly to the existing Lean 4 + Quint global
   contract.
 - *Official =:clan/poo/testing/property= PBT (=t/yanxu/Proofs.Quint/composable-continuation-program-and-plan-ir/composable-continuation-program-and-plan-ir-test.ss=)*:
   +160 cases proving Lean Theorem 5 (=c4-compact-tail-node-table= 100% Spine
   immunity, exact dropped-node accounting, and fail-closed Spine-drop rejection)
   and Theorem 6 (COW group prefix conservation).
-- *True-SMP Server Integration Suite (=t/integration/server/stage1a-wedge-a-compaction-and-hybrid-4in1-test.ss=)*:
+- *Actor-Fanout Server Integration Suite (=t/integration/server/stage1a-wedge-a-compaction-and-hybrid-4in1-test.ss=)*:
   verifies live =route-contract=, mutex-safe =graph-kv-serve= tail compaction,
   and 16-way Hybrid-SSM 4-in-1 0-ULP parity vs =R=1= under =gerbil test=.

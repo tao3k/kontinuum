@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Live 3-Node Isolated Loopback TCP True-SMP Integration Suite for ADR-0150:
+;;; Live 3-Node Isolated Loopback TCP Actor-Fanout Integration Suite for ADR-0150:
 ;;;   Scheme-First Federated EMMU Merkle Prefix Bloom Inventory Gossip,
 ;;;   Zero-False-Negative Hot-Prefix Discovery & Bounded Read-Only Replica Prewarm.
 
@@ -267,8 +267,8 @@
               (release-emmu-federated-bloom-node-bundle! bb)
               (release-emmu-federated-bloom-node-bundle! bc))))))
 
-    (test-case "4. 8-Thread True-SMP 200-Op Concurrent Bloom & Prewarm Stress"
-      (let* ((mesh (make-federated-bloom-inventory-mesh "smp-node" cluster-id: "smp-cluster"))
+    (test-case "4. 8-Thread Actor-Fanout 200-Op Concurrent Bloom & Prewarm Stress"
+      (let* ((mesh (make-federated-bloom-inventory-mesh "fanout-node" cluster-id: "fanout-cluster"))
              (threads
                (let lp ((tid 0) (acc '()))
                  (if (= tid 8)

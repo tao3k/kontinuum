@@ -55,7 +55,7 @@ package KontinuumLiveCartridgeRevocationCoherency {
   }
 
   requirement def SeqlockStillCartridgeSlabReq {
-    doc /* REQ-LCRC-4: skill-cartridge-bank MUST consolidate numeric slot metadata into a monolithic Gambit still u64vector slab protected by writer SpinLock and per-slot SRFI-230 atomic seqlocks for zero torn reads under True-SMP. */
+    doc /* REQ-LCRC-4: skill-cartridge-bank MUST consolidate numeric slot metadata into a monolithic Gambit still u64vector slab protected by writer SpinLock and per-slot SRFI-230 atomic seqlocks for zero torn reads under Actor-Fanout. */
   }
 
   requirement def ZeroAnyStdAndAcyclicYuanxuFloorReq {

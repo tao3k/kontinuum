@@ -11,7 +11,7 @@
 ;;;      `topology_digest` changes) with literal `Audit0ULP` bit-exact output!
 ;;;   3. Measure M2 Pro Metal single-request decode latency (fused vs split QKV).
 ;;;   4. Verify dual-path speculative Byte-DFA `'mask-failed` fail-closed parity
-;;;      between C11 `c-kont-spec-wave-exec-ex-s32` and Scheme `smp-exec-spec-wave-core!`.
+;;;      between C11 `c-kont-spec-wave-exec-ex-s32` and Scheme `actor-exec-spec-wave-core!`.
 
 (import
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
@@ -19,7 +19,8 @@
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-wave-runtime :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
         :tao3k/kontinuum/server/epistemic-plane/dag-compiler
         :tao3k/kontinuum/server/compute-plane/spec-verify
-        :tao3k/kontinuum/server/compute-plane/worker-pool)
+        :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
+        :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/draft-staging)
 (export main)
 
 (def (verify-backend-qkv-plan backend-name)
@@ -107,8 +108,8 @@
             (error "backend QKV plan verification failed" backend-name live)))))))
 
 (def (verify-dual-path-mask-failclosed!)
-  ;; Confirm BOTH C11 (`c-kont-spec-wave-exec-ex-s32`) AND Scheme SMP
-  ;; (`smp-exec-spec-wave-core!`) fail closed (`-1`, zero slab leaks) when an
+  ;; Confirm BOTH C11 (`c-kont-spec-wave-exec-ex-s32`) AND Scheme fan-out
+  ;; (`actor-exec-spec-wave-core!`) fail closed (`-1`, zero slab leaks) when an
   ;; active Byte-DFA has an invalid state `-1` (never falling back to unconstrained!).
   (let* ((m   (c-kont-model-create 1 64 4 2 128 128 16 42))
          (ar  (emmu-arena-create 32 (c-kont-model-kv-block-bytes m)))
@@ -130,7 +131,7 @@
          ;; Corrupt state `-1` with active DFA -> MUST return `-1` in BOTH paths!
          (desc0 (vector s1 0 1 dr 0 2 #f dfa -1 #f #f #f #f #f #f #f))
          (desc1 (vector s2 0 1 dr 0 2 #f dfa -1 #f #f #f #f #f #f #f))
-         (rc-smp (smp-exec-spec-wave-core!
+         (rc-fanout (actor-exec-spec-wave-core!
                    eng m bc tok 8 64 #f (vector desc0 desc1) -1 1 #f 8
                    out-t out-c out-w out-h out-lp out-tc out-ti out-tl 4))
          (wave (spec-wave-create 4 4))
@@ -140,8 +141,8 @@
       wave s1 0 1 dr 0 2 #f dfa tok cfg-s32 fp-f64 1 (make-s32vector 0 0))
     (let ((rc-c11 (engine-spec-wave-exec-ex-s32!
                     wave eng bc 1 0 out-t out-c out-w out-h out-lp out-tc out-ti out-tl)))
-      (displayln "  [DUAL-PATH MASK-FAILED] c11_rc=" rc-c11 " smp_rc=" rc-smp
-                 " parity=" (and (fx= rc-c11 -1) (fx= rc-smp -1)))
+      (displayln "  [DUAL-PATH MASK-FAILED] c11_rc=" rc-c11 " fanout_rc=" rc-fanout
+                 " parity=" (and (fx= rc-c11 -1) (fx= rc-fanout -1)))
       (spec-wave-destroy! wave)
       (emmu-seq-release-all! s1)
       (emmu-seq-release-all! s2)
@@ -152,8 +153,8 @@
       (let ((live (emmu-arena-live-blocks ar)))
         (emmu-arena-destroy! ar)
         (c-kont-model-destroy m)
-        (unless (and (fx= rc-c11 -1) (fx= rc-smp -1) (fx= live 0))
-          (error "dual-path mask-failed fail-closed mismatch" rc-c11 rc-smp live))))))
+        (unless (and (fx= rc-c11 -1) (fx= rc-fanout -1) (fx= live 0))
+          (error "dual-path mask-failed fail-closed mismatch" rc-c11 rc-fanout live))))))
 
 (def (main . _args)
   (displayln "ADR-0051 SCHEME-DRIVEN GQA QKV EXECUTION PLAN & DUAL-PATH MASK CONTRACT E2E:")
@@ -161,5 +162,5 @@
   (when (fx= (c-kont-backend-available "metal") 1)
     (verify-backend-qkv-plan "metal"))
   (verify-dual-path-mask-failclosed!)
-  (shutdown-default-smp-pool!)
+  (shutdown-default-actor-pool!)
   (displayln "ADR_0051_E2E_ALL_OK"))

@@ -71,7 +71,7 @@ many windows without entering the ready index.
 | Supplier or existing owner | Reused contract |
 |----------------------------+-----------------|
 | [[file:../../../worktrees/gerbil-smp/src/std/actor/nursery.ss::(def (actor-call-async][Gerbil local call]] and [[file:../../../worktrees/gerbil-smp/src/std/sync/completion.ss][Completion]] | The fresh reply cell and the envelope's actor context specify who receives the reply. Settled or abandoned cells and unauthenticated messages do not grant a current wait. |
-| [[file:../../../../dev/refactoring/modern-c/models/lean/ParallelWorkStealingForkJoinRefinement.lean::theorem future_claim_at_most_once][SMP future claim]] and [[file:../../dev/proofs/lean/GambitActorHandoff.lean::def actorTurn][engine actor handoff]] | The Lean gate imports the supplier CAS and invokes the existing actor transition. Its fiber specialization refines the existing home-routed delivery including target-entry failure. |
+| [[file:../../../../dev/refactoring/modern-c/models/lean/ParallelWorkStealingForkJoinRefinement.lean::theorem future_claim_at_most_once][fan-out future claim]] and [[file:../../dev/proofs/lean/GambitActorHandoff.lean::def actorTurn][engine actor handoff]] | The Lean gate imports the supplier CAS and invokes the existing actor transition. Its fiber specialization refines the existing home-routed delivery including target-entry failure. |
 | [[file:../../../../dev/refactoring/modern-c/models/lean/VMResizeTransaction.lean::theorem publishRequiresEveryCreate][VM resize transaction]] | New carrier membership has initialization, creation and rooting evidence. Uncertain creation, retirement and refund retain upstream custody semantics. A second announcement of the same carrier creates no additional calendar capacity. |
 
 *** What scales and where the pressure moves
@@ -120,7 +120,7 @@ state and pins. Only a runnable turn consumes carrier service.
 | Inference engine and branch actor | The ticket owner retires the original row and its device leases. Once that result is durable, an owner delivery needs a reachable turn and its backed reply cell. Its incremental device time, command slots and KV pages are zero. |
 
 The reference policy orders homes within a compatible resource pool. A
-certified head has a finite cost and a versioned binding. With several SMP
+certified head has a finite cost and a versioned binding. With several fan-out
 workers, speculative decisions are reconciled by the pool publication
 protocol below. Carrier time comes from disjoint
 real slices. Device intervals, slots and pages are shared across those
@@ -383,7 +383,7 @@ does not close this schedule. The Gambit work-stealing invariant supplies an
 awake worker when work is present. The SRFI-230 pair CAS supplies a
 linearization point and the winner's stamp on mismatch. Neither primitive
 chooses which pool obligation a winning turn carries.
-[[file:../../../../dev/refactoring/modern-c/models/lean/ParallelWorkStealingForkJoinRefinement.lean::theorem push_wakes_if_sleeping][SMP wake invariant]],
+[[file:../../../../dev/refactoring/modern-c/models/lean/ParallelWorkStealingForkJoinRefinement.lean::theorem push_wakes_if_sleeping][fan-out wake invariant]],
 [[file:../../../../dev/refactoring/modern-c/models/lean/Srfi230AtomicPairCasAndOrderRefinement.lean::def pairCas][supplier pair CAS]],
 [[file:../../dev/proofs/lean/PoolRetirementProgress.lean::theorem awake_worker_allows_starvation][unbounded losing schedule after a worker wake]].
 
@@ -843,7 +843,7 @@ The upstream Quint resize transaction and the engine's branch/slot reuse
 scenarios provide concrete protocol traces. The inductive Lean results
 quantify over demand lists and service windows of arbitrary finite length.
 [[file:../../dev/proofs/lean/ContinuationRegionDemand.lean::theorem launch_once][Producer accounting]] ·
-[[file:../../dev/proofs/lean/ContinuationRegionDemand.lean::theorem cas_refines_directory][SMP future runs per producer]] ·
+[[file:../../dev/proofs/lean/ContinuationRegionDemand.lean::theorem cas_refines_directory][fan-out future runs per producer]] ·
 [[file:../../dev/proofs/lean/ContinuationRegionDemand.lean::theorem all_homes_drained][Per-home service]] ·
 [[file:../../dev/proofs/lean/ContinuationRegionDemand.lean::theorem old_or_cancelled][Old receipts]] ·
 [[file:../../dev/sysml/clause/c4-context.sysml::calc def ElasticRegionService][Phase composition]]

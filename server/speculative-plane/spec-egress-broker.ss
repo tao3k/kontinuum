@@ -6,9 +6,9 @@
 ;;; Feature: speculative-pipeline-vsync-lifecycle-closure
 ;;;
 ;;; Post-step SSE egress worker built directly on Gerbil Scheme's native
-;;; True-SMP `:std/sync/channel` (128B-padded lock-free Vyukov MPMC with
+;;; Actor-Fanout `:std/sync/channel` (128B-padded lock-free Vyukov MPMC with
 ;;; built-in EOF drain) and `:std/sync/completion` (zero custom mutexes,
-;;; zero custom condvars, zero custom SMP broker abstraction).
+;;; zero custom condvars, zero custom fan-out broker abstraction).
 ;;; Strictly ZERO `Any` / `:t`, ZERO FFI.
 
 (import :gerbil/runtime/thread
@@ -20,17 +20,17 @@
         :tao3k/kontinuum/runtime/substrate-bridge/engine-runtime
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines)
 
-(export start-smp-post-worker!
-        stop-smp-post-worker!
-        smp-post-worker-active?
-        smp-post-emit-token!
-        smp-post-emit-token-nosig!
-        smp-post-egress-flush-signal!
-        smp-post-emit-done!
-        smp-post-discard-stream-tail!
-        smp-post-clear-stream-tails!
-        smp-post-stream-tail-count
-        smp-post-egress-metrics)
+(export start-fanout-post-worker!
+        stop-fanout-post-worker!
+        fanout-post-worker-active?
+        fanout-post-emit-token!
+        fanout-post-emit-token-nosig!
+        fanout-post-egress-flush-signal!
+        fanout-post-emit-done!
+        fanout-post-discard-stream-tail!
+        fanout-post-clear-stream-tails!
+        fanout-post-stream-tail-count
+        fanout-post-egress-metrics)
 
 ;; Minimal lifecycle handle pairing Gerbil's native closeable Channel and Completion.
 (defstruct %post-egress-handle
@@ -50,16 +50,16 @@
 (def *stream-tail-discards* (make-atomic-fxbox 0))
 (def *stream-utf8-tail* (make-concurrent-table 256 equal? equal?-hash))
 
-(def (smp-post-stream-tail-count) => :fixnum
+(def (fanout-post-stream-tail-count) => :fixnum
   (fxmax 0 (:- (atomic-fxbox-ref *stream-tail-live* (memory-order acquire)) :fixnum)))
 
-(def (smp-post-worker-active? (st : server-state)) => :boolean
+(def (fanout-post-worker-active? (st : server-state)) => :boolean
   (using (s st :- server-state)
     (and (%post-egress-handle? s.post-chan)
          (using (h (:- s.post-chan %post-egress-handle) :- %post-egress-handle)
            (not (channel-closed? h.ch))))))
 
-(def (smp-post-egress-metrics)
+(def (fanout-post-egress-metrics)
   (let ((rs (req-egress-stats)))
     (hash ("batches" (atomic-fxbox-ref *post-batches* (memory-order acquire)))
           ("coalesced_items" (atomic-fxbox-ref *post-coalesced* (memory-order acquire)))
@@ -70,7 +70,7 @@
           ("inline_fallbacks" (atomic-fxbox-ref *post-inline-fallbacks* (memory-order acquire)))
           ("worker_restarts" (atomic-fxbox-ref *post-worker-restarts* (memory-order acquire)))
           ("worker_stops" (atomic-fxbox-ref *post-worker-stops* (memory-order acquire)))
-          ("stream_tail_live" (smp-post-stream-tail-count))
+          ("stream_tail_live" (fanout-post-stream-tail-count))
           ("stream_tail_discards" (atomic-fxbox-ref *stream-tail-discards* (memory-order acquire)))
           ("req_events_enqueued" (cdr (assq 'events_enqueued rs)))
           ("req_wake_signals" (cdr (assq 'wake_signals rs)))
@@ -98,14 +98,14 @@
         #t)
       #f)))
 
-(def (smp-post-discard-stream-tail! (rid : :string)) => :boolean
+(def (fanout-post-discard-stream-tail! (rid : :string)) => :boolean
   (if (%stream-tail-delete! rid)
     (begin
       (atomic-fxbox-fetch-add! *stream-tail-discards* 1 (memory-order relaxed))
       #t)
     #f))
 
-(def (smp-post-clear-stream-tails!) => :void
+(def (fanout-post-clear-stream-tails!) => :void
   (set! *stream-utf8-tail* (make-concurrent-table 256 equal? equal?-hash))
   (atomic-fxbox-set! *stream-tail-live* 0 (memory-order release))
   (void))
@@ -168,7 +168,7 @@
         (%flush-stream-utf8-tail! req)
         (req-push-event! req (cons 'done arg)))))))
 
-(def (stop-smp-post-worker! (st : server-state)) => :void
+(def (stop-fanout-post-worker! (st : server-state)) => :void
   (using (s st :- server-state)
     (let ((cur s.post-chan))
       (when (%post-egress-handle? cur)
@@ -180,11 +180,11 @@
           (completion-wait! h.done-comp)))))
   (void))
 
-(def (start-smp-post-worker! (st : server-state)) => :void
+(def (start-fanout-post-worker! (st : server-state)) => :void
   (using (s st :- server-state)
     (when (%post-egress-handle? s.post-chan)
       (atomic-fxbox-fetch-add! *post-worker-restarts* 1 (memory-order relaxed))
-      (stop-smp-post-worker! st))
+      (stop-fanout-post-worker! st))
     (let* ((ch (make-channel))
            (done-comp (make-completion 'kont-post-egress-done))
            (handle (make-%post-egress-handle ch done-comp)))
@@ -235,7 +235,7 @@
           (atomic-fxbox-fetch-add! *post-enq* 1 (memory-order relaxed))
           #t)))))
 
-(def (smp-post-emit-token! (st : server-state) (req : gen-req) (tok-id : :fixnum)) => :void
+(def (fanout-post-emit-token! (st : server-state) (req : gen-req) (tok-id : :fixnum)) => :void
   (using (s st :- server-state)
     (let ((chan s.post-chan))
       (unless (and (%post-egress-handle? chan)
@@ -243,7 +243,7 @@
         (%emit-stream-utf8-token! s.tok req tok-id))))
   (void))
 
-(def (smp-post-emit-token-nosig! (st : server-state) (req : gen-req) (tok-id : :fixnum)) => :void
+(def (fanout-post-emit-token-nosig! (st : server-state) (req : gen-req) (tok-id : :fixnum)) => :void
   (using (s st :- server-state)
     (let ((chan s.post-chan))
       (unless (and (%post-egress-handle? chan)
@@ -251,13 +251,13 @@
         (%emit-stream-utf8-token! s.tok req tok-id))))
   (void))
 
-(def (smp-post-egress-flush-signal! (st : server-state)) => :void
+(def (fanout-post-egress-flush-signal! (st : server-state)) => :void
   (using (s st :- server-state)
     (when (%post-egress-handle? s.post-chan)
       (atomic-fxbox-fetch-add! *post-batch-flushes* 1 (memory-order relaxed))))
   (void))
 
-(def (smp-post-emit-done! (st : server-state) (req : gen-req) (payload : :list)) => :void
+(def (fanout-post-emit-done! (st : server-state) (req : gen-req) (payload : :list)) => :void
   (using (s st :- server-state)
     (let ((chan s.post-chan))
       (unless (and (%post-egress-handle? chan)

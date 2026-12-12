@@ -5,7 +5,7 @@
 ;;; Namespace: `:tao3k/kontinuum/runtime/emmu-kv/offheap-tcp-lane`
 ;;; Feature:   ActorOffheapLanePipelineProtocol
 ;;;
-;;; Pure-Scheme True-SMP Striped TCP + OpenSSL 3 Encrypt-then-MAC AEAD Bulk
+;;; Pure-Scheme Actor-Fanout Striped TCP + OpenSSL 3 Encrypt-then-MAC AEAD Bulk
 ;;; KV-Slab Client & Public Transport Facade:
 ;;;   - Zero condition variables (`fl-mu`/`fl-cv` eliminated); lock-free packed
 ;;;     `(closed-bit | in-flight)` inline MOP atomic admission word and

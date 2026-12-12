@@ -16,7 +16,7 @@
 ;;;     - Fused Multi-Proj (2..4 projs): `multi_b1` (BM=1 NR=2),
 ;;;                  `multi_bm4` (BM=4 NR=4), `multi_bm8` (BM=8 NR=2)
 ;;;
-;;; Compiled AOT True-SMP & standalone `gxi` shader CST module (composable with POO prototypes).
+;;; Compiled AOT Actor-Fanout & standalone `gxi` shader CST module (composable with POO prototypes).
 
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c-ast

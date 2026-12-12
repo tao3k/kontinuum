@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Wave-26 (ADR-0216, Ceiling IX) True-SMP Adversarial Verification Suite:
+;;; Wave-26 (ADR-0216, Ceiling IX) Actor-Fanout Adversarial Verification Suite:
 ;;;   - `Std.Testing` Property-Based Testing (`REQ-MCDE-1..4`, Red-Team D1/D2)
 ;;;   - `complexity-law` empirical `O(1)` verification on L1 immortal `still` slab
 ;;;   - Heterogeneous & uniform Lipschitz suffix-sum monotonicity & conservation
@@ -13,7 +13,7 @@
 ;;;   - `Std.Codec` staged RFC-8259 JSON round-trip, `Std.Protocols` CLOS-MOP
 ;;;     fast cache, native `EpistemicStage`, `Std.Telemetry` collector, and
 ;;;     sealed explicit POO `McdeEngineContract`
-;;;   - 8-worker True-SMP concurrent scanner + calibrator seqlock stress (`0` torn reads)
+;;;   - 8-worker Actor-Fanout concurrent scanner + calibrator seqlock stress (`0` torn reads)
 
 (import :std/test
         :std/interface
@@ -130,7 +130,7 @@
   McdeStillSlabSpec.)
 
 ;; ============================================================================
-;; 2. Full Functional, 3-Bridge, Codec/MOP/Stage/Telemetry & 8-Worker SMP Suite
+;; 2. Full Functional, 3-Bridge, Codec/MOP/Stage/Telemetry & 8-Worker fan-out Suite
 ;; ============================================================================
 
 (def std-wave-twentysix-margin-certified-depth-exit-test
@@ -297,7 +297,7 @@
         (check (engine-contract-admissible? MarginCertifiedDepthExitEngine.
                  '((check-us . 50) (slice-us . 745) (layer . 16) (tail-rec-delta . 0))) => #f)))
 
-    (test-case "8-Worker True-SMP Concurrent Lock-Free Scanner + Seqlock Calibrator Stress"
+    (test-case "8-Worker Actor-Fanout Concurrent Lock-Free Scanner + Seqlock Calibrator Stress"
       (let* ((st      (mcde-store-create 32 16 50 45 65536))
              (logits  (##still-copy (make-s64vector 64 0)))
              (new-lip (##still-copy (make-s64vector 32 40)))

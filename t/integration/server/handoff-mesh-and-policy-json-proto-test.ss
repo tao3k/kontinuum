@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; ADR-0144 (`REQ-JPROTO-21..25`) True-SMP Integration & Parity Test:
+;;; ADR-0144 (`REQ-JPROTO-21..25`) Actor-Fanout Integration & Parity Test:
 ;;;   - REQ-JPROTO-21: Table-driven `ADR-0139` + `ADR-0141` multi-node handoff
 ;;;                    mesh in `distributed-protocol-bridge.json` (10 entries:
 ;;;                    7 primary incl. 4 handoff + 3 fallback, 6 order constraints),
@@ -299,7 +299,7 @@
              => #t))
 
     (test-case "REQ-JPROTO-24: Plane-1 concurrency-core 4 zero-digit L1 json-proto parity"
-      (let ((exp-cc  (make-concurrency-profile-desc 'default-smp-4 4 64 4 4 4 64 2 2 192 1 1))
+      (let ((exp-cc  (make-concurrency-profile-desc 'default-fanout-4 4 64 4 4 4 64 2 2 192 1 1))
             (exp-unb (make-memory-envelope-desc 'mem-unbounded 0 80 92 98 250 #t 0))
             (exp-4g  (make-memory-envelope-desc 'mem-27b-4g 4096 80 92 98 150 #t 12))
             (exp-5g  (make-memory-envelope-desc 'mem-27b-5g 5120 82 92 98 200 #t 0)))

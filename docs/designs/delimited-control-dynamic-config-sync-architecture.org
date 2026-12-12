@@ -40,9 +40,9 @@ remained disconnected from =DynamicConfiguration=:
 
 * 2. Architectural Design
 
-** 2.1 Four-Tier Native Sync Precedence & Zero Custom SMP Wrappers
+** 2.1 Four-Tier Native Sync Precedence & Zero Custom fan-out Wrappers
 
-All synchronization converges directly onto native Gerbil-SMP =:std/sync/atomic= and
+All synchronization converges directly onto native Gerbil-Actor =:std/sync/atomic= and
 =:std/sync/mutex-guard= in strict precedence order:
 
 1. =wait-free-atomic-catalog-snapshot= (=atomic-box= with =acquire=/=release= fences for immutable

@@ -5,5 +5,5 @@
 (export module-name module-runtime-plane library-roots)
 
 (def module-name 'continuation-plane)
-(def module-runtime-plane 'true-smp)
+(def module-runtime-plane 'actor-plane)
 (def library-roots '("continuation-vm" "layer-stream-coherency" "rollback-engine"))

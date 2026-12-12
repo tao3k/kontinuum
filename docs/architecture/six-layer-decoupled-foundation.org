@@ -23,7 +23,7 @@
 #+begin_quote
 No monolithic inference engine — and no gateway/governance control plane inside
 the inference engine. Stable semantic contracts, independently evolvable
-compiler extensions, a unified true-SMP programmable runtime, and strict
+compiler extensions, a unified actor-fanout programmable runtime, and strict
 separation from the external Weaver Agent Gateway ([[file:../adrs/adr-0015-weaver-kontinuum-boundary.org][ADR-0015]]).
 #+end_quote
 
@@ -33,7 +33,7 @@ sidecar) and [[file:../adrs/adr-0003-scheme-unified-tile-ir-vs-tilelang.org][ADR
 six-layer architecture unifies *Apache TVM TIRx*-grade extension decoupling,
 *gerbil-poo* open target prototypes and local incremental graph repair,
 *gerbil-ascent* checked admissibility & cross-device overlap/effect analysis,
-and *True-SMP Gambit-C* execution over a single audited C11/C++ ABI toolchain.
+and *Actor-Fanout Gambit-C* execution over a single audited C11/C++ ABI toolchain.
 
 ** Six Decoupled Architectural Layers
 
@@ -43,7 +43,7 @@ and *True-SMP Gambit-C* execution over a single audited C11/C++ ABI toolchain.
 | *Layer 2 · Semantic IR* | Typed Compute Graph IR (shape, layout, dtype, memory tier, effects) + POO local incremental invalidation | Very High (minimal stable core) | [[file:../../compiler/graph-ir/interface.ss][Compiler.graph-ir]] |
 | *Layer 3 · Optimization & Contract Admission* | Machine-checkable =CompilerExtensionManifest=, Ascent admissibility gate (compile/regime boundary only, never per-token hot path), cost-model selection | High | [[file:../../compiler/extension-registry/interface.ss][Compiler.extension-registry]], =Compiler.contract-decoder=, =Compiler.ascent-scheduler= |
 | *Layer 4 · Decoupled Compilation & Kernel Extensions* | Independently evolvable backend extensions registered over pure C ABI (Unified Scheme =def-tile-pipeline= POO targets for C11+Accelerate/Metal, CUDA VMM+FlashInfer, CuTe/TileIR; optional pre-compiled C-ABI artifacts) | Medium-High (independently deployable) | [[file:../../kernel/tile-pipeline/interface.ss][Kernel.tile-pipeline]], =Kernel.tile-schedule=, =Kernel.substrate=, =csrc/kontinuum_substrate.h= |
-| *Layer 5 · Unified True-SMP Execution* | Chase-Lev Fibers, zero-bridge =ActorNursery=, Micro-Batch Coalescer, Fast-Path Autellix PLAS + Continuum Radix-TTL, off-heap C11 atomic KV/MLA/SSM arenas & SPSC rings | Very High (strict C11 ABI gate) | =Runtime.fiber-scheduler=, =Runtime.batch-coalescer=, =Runtime.recurrent-state=, =Kernel.ring-buffer= |
+| *Layer 5 · Unified Actor-Fanout Execution* | Chase-Lev Fibers, zero-bridge =ActorNursery=, Micro-Batch Coalescer, Fast-Path Autellix PLAS + Continuum Radix-TTL, off-heap C11 atomic KV/MLA/SSM arenas & SPSC rings | Very High (strict C11 ABI gate) | =Runtime.fiber-scheduler=, =Runtime.batch-coalescer=, =Runtime.recurrent-state=, =Kernel.ring-buffer= |
 | *Layer 6 · Formal & Empirical Evidence* | Quint protocol model checking, Lean 4 conservation proofs, 0-ULP batch-invariance gates, $C_{\text{token}}$ cost attribution feeding back into Layer 3 | Continuous | =Proofs.Quint=, =dev/proofs/lean/=, =dev/evidence/= |
 
 ** Differentiation Against Apache TVM TIRx and OCaml Raven
@@ -55,7 +55,7 @@ and *True-SMP Gambit-C* execution over a single audited C11/C++ ABI toolchain.
    illegal optimizations such as non-deterministic kernels under 0-ULP RLVR
    regimes, device mismatches, or unverified Quint receipts), paired with
    dependency-tracked incremental graph repair (=Compiler.graph-ir=) and a
-   first-class True-SMP serving runtime.
+   first-class Actor-Fanout serving runtime.
 2. *Beyond OCaml Raven (Functional GPU Language -> Rule-Driven Incremental Serving)*:
    Kontinuum's leverage is not "functional syntax for tensors", but avoiding
    unnecessary recompilation, graph reconstruction, invalid token generation,

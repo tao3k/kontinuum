@@ -67,7 +67,7 @@ and deterministic 0-ULP GPU kernels.
 To prevent heuristic overclaiming and provide rigorous engineering levers, this
 ADR seals five closed-form mathematical models directly paired with machine-checked
 Lean 4.36.0 theorems (Theorems 24--34) and Quint Specs #7--#8
-(=smp-speculative-cow-pipeline= and =cow-speculative-tree-verifier=, 12
+(=fanout-speculative-cow-pipeline= and =cow-speculative-tree-verifier=, 12
 adversarial fault-injection mutants).
 
 ** Model 1: Hierarchical Content-Addressed C4 Stratum Prefix-Tree Sharing
@@ -215,7 +215,7 @@ horizon ($w_{\text{eff}} = 0$) to cap low-overlap overhead.
 
 Machine-checked unbounded proofs: Lean 4 Theorems 18, 26, 29, 30, and 33.
 
-** Model 4: P3/P3b 0-ULP Fused Metal Kernels & P4 Async SMP Post-Step Pipeline
+** Model 4: P3/P3b 0-ULP Fused Metal Kernels & P4 Async fan-out Post-Step Pipeline
 
 *** P3/P3b Fused =Gate+Up+SwiGLU=, Fused =QKV=, & Multi-Row =vec4= LM-Head
 
@@ -235,10 +235,10 @@ $F = 11008$ on 3B):
   $B = 5$ speculative verification LM-Head DRAM traffic by $4\times$ with
   identical per-$(b, n)$ FP32 reduction order (Lean Theorems 14 & 31, =memcmp == 0=).
 
-*** P4 Async SMP Control Plane & Hardware GPU Execution Timeline
+*** P4 Async fan-out Control Plane & Hardware GPU Execution Timeline
 
 Decoupling post-step token detokenization, SSE JSON chunk framing, and event
-dispatch onto dedicated true-SMP Gambit workers fed by a lock-free Vyukov
+dispatch onto dedicated actor-fanout Gambit workers fed by a lock-free Vyukov
 channel (=:std/sync/channel=) overlaps host CPU work with Metal command buffer
 execution:
 $$T_{\text{step}}^{\text{P4}} = \max\!\left(T_{\text{GPU}},\, T_{\text{host\_post}}\right)
@@ -273,7 +273,7 @@ Machine-checked unbounded proof: Lean 4 Theorem 34 (=factorial_2x2_amdahl_compos
 | M1: Hierarchical C4 Prefix-Tree | #7 =invHierPrefixRefcountConservation=, Mutants 1--2 | Thm 24 (=hierarchical_c4_prefix_cow_conservation=), Thm 25 (=c4_diamond_order_invariance_prefix_bound=) |
 | M2: Optimal Epoch-Rebase $T^*$ | #6 =invEpochRebaseZeroLeak= + =c4-optimal-rebase-threshold= | Thm 21 (=epoch_rebase_conserves_slabs_and_drops_dead=) |
 | M3: COW Speculative Tree + 152k Bitset + Adaptive Cutoff | #7 =invSpecMatchesSerialOracle=, #8 =invUniqueOracleWinner=, =invBranchPrivateTailIsolated=, =invCommittedMaskAndOracleSafe=, 6 Mutants | Thms 18, 26, 29 (=cow_tree_spec_verify_equals_serial_oracle=), 30 (=cow_tree_multibranch_slab_conservation=), 33 (=adaptive_spec_breakeven_cutoff=) |
-| M4: P3/P3b Fused 0-ULP & P4 SMP Timeline | #7 =invSmpFifoTokenOrder=, =invSmpCancelZeroLeak=, Mutants 5--6 | Thms 27, 28, 31 (=q4_vec4_lm_head_batch_invariance=), 32 (=fused_qkv_0ulp_equivalence=) |
+| M4: P3/P3b Fused 0-ULP & P4 fan-out Timeline | #7 =invFanoutFifoTokenOrder=, =invFanoutCancelZeroLeak=, Mutants 5--6 | Thms 27, 28, 31 (=q4_vec4_lm_head_batch_invariance=), 32 (=fused_qkv_0ulp_equivalence=) |
 | M5: 2×2 Factorial Combined Ablation | Empirically verified on 12-Sub-Agent × 3-Repo × 2-Turn workflow | Thm 34 (=factorial_2x2_amdahl_composition=) |
 | M6: Lineage-Clustered Shared-Prefix FlashGQA | #9 =invLineageGroupPrefixHomogeneous=, =invZeroUlpSplit8OrderPreserved=, =invInflightSharedSlabPinSafe=, 6 Mutants | Thm 35 (=lineage_two_phase_split8_0ulp_equivalence=), Thm 36 (=lineage_shared_prefix_dram_and_inflight_pin=) |
 

@@ -77,7 +77,7 @@ represented realistic serving workloads and added maintenance noise.
 3. *Complete Retirement of Obsolete 0.5B Tests, Presets, and Benchmark Defaults*:
    - Remove =Qwen25-0.5B-Instruct.= and =qwen25-0.5b-config= from
      =models/qwen2/{objects,interface,types}.ss= and =t/yanxu/Models/qwen2/qwen2-test.ss=.
-   - Remove =benchmarks/smp-qwen25-metal-mvp1-bench.ss=, the =bench-smp-qwen25=
+   - Remove =benchmarks/fanout-qwen25-metal-mvp1-bench.ss=, the =bench-fanout-qwen25=
      recipe, and the 0.5B GGUF test arm in =sealed-governance-stress-e2e-test.ss=.
    - Standardize all live HTTP/SSE integration tests (=t/integration/http/*.ss=),
      =substrate-test.ss=, =dev/just/{bench,test,serve}.just=,
@@ -97,8 +97,8 @@ represented realistic serving workloads and added maintenance noise.
    - Auto-discover C11 and Metal sources in =dev/just/build.just= and collapse
      15 fragmented per-feature recipes in =dev/just/test.just= (146L -> 47L)
      and =dev/just/bench.just= (110L -> 39L) into unified =gerbil test=
-     (=test=, =test-server-unit=, =test-e2e=) and parameterized SMP runners
-     (=verify-script=, =bench-smp=, =bench-suite=).
+     (=test=, =test-server-unit=, =test-e2e=) and parameterized fan-out runners
+     (=verify-script=, =bench-fanout=, =bench-suite=).
 
 ** Verification & Real Hardware Measurements
 

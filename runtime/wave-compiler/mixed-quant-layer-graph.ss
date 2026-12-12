@@ -11,10 +11,10 @@
 ;;; Closes 100% of production GGUF quantized formats (`Q4_0`, `Q8_0`, `Q4_K_M`,
 ;;; `Q6_K`) for `Qwen4-35B-A3B` and `Gemma-4-26B/31B` under the Gerbil-Scheme
 ;;; and C Frameworks separation:
-;;;   - `compile-q6k-gemm-plan` / `execute-q6k-gemm-plan-smp!`: Standalone `Q6_K`
+;;;   - `compile-q6k-gemm-plan` / `execute-q6k-gemm-plan-fanout!`: Standalone `Q6_K`
 ;;;     wide LM-Head (`Qwen4 V=151,665`, `Gemma-4 V=262,144`) or fused
-;;;     `Q6_K Down + Residual Add` over True-SMP Chase-Lev `dynamic-wave-execute-smp!`.
-;;;   - `compile-mixed-quant-ffn-block-plan` / `execute-mixed-quant-ffn-block-smp!`:
+;;;     `Q6_K Down + Residual Add` over Actor-Fanout Chase-Lev `dynamic-wave-execute-fanout!`.
+;;;   - `compile-mixed-quant-ffn-block-plan` / `execute-mixed-quant-ffn-block-fanout!`:
 ;;;     Declaratively chains Stage 1 (`ADR-0091` Fused `Q4_K_M` `Gate+Up+SwiGLU/GeGLU`)
 ;;;     into Stage 2 (`ADR-0092` Fused `Q6_K` `Down + Residual Add`) with zero
 ;;;     `gate`/`up` intermediate buffers and zero separate residual-add pass.
@@ -39,8 +39,8 @@
         q6k-gemm-plan-has-residual?
         compile-q6k-gemm-plan
         compile-q6k-gemm-plan/caps
-        execute-q6k-gemm-plan-smp!
-        execute-q6k-gemm-plan-with-residual-smp!
+        execute-q6k-gemm-plan-fanout!
+        execute-q6k-gemm-plan-with-residual-fanout!
         mixed-quant-ffn-block-plan
         make-mixed-quant-ffn-block-plan
         mixed-quant-ffn-block-plan?
@@ -52,7 +52,7 @@
         mixed-quant-ffn-block-plan-stage2
         mixed-quant-ffn-block-plan-total-saved-bytes
         compile-mixed-quant-ffn-block-plan
-        execute-mixed-quant-ffn-block-smp!)
+        execute-mixed-quant-ffn-block-fanout!)
 
 ;; ============================================================================
 ;; 1. Q6_K Super-Block GEMM & Fused Residual Add Wave Plan
@@ -124,9 +124,9 @@
            (pre-u8  (make-u8vector need-b 0))
            (pack-ok (simd-q8-prepack-acts! x-f32 B K 0 pre-u8)))
       (unless (fx= pack-ok 1)
-        (error "execute-q6k-gemm-plan-smp!: Q8_0 activation prepack failed" B K need-b))
+        (error "execute-q6k-gemm-plan-fanout!: Q8_0 activation prepack failed" B K need-b))
       (let ((n-tiles (fxquotient (fx+ M (fx- trows 1)) trows)))
-        (dynamic-wave-execute-smp!
+        (dynamic-wave-execute-fanout!
           n-tiles slab-pool
           (lambda (_wid _slab tidx)
             (let* ((rlo (fx* tidx trows))
@@ -135,12 +135,12 @@
                           pre-u8 B w-q6k-u8 M K rlo rhi mode
                           (if has-res? res-f32 #f) out-f32)))
               (unless (fx= ok 1)
-                (error "execute-q6k-gemm-plan-smp!: C Q6_K microkernel rejected arguments"
+                (error "execute-q6k-gemm-plan-fanout!: C Q6_K microkernel rejected arguments"
                        rlo rhi mode))))
           workers 1)
         n-tiles))))
 
-(def (execute-q6k-gemm-plan-smp! (plan : q6k-gemm-plan)
+(def (execute-q6k-gemm-plan-fanout! (plan : q6k-gemm-plan)
                                  (x-f32 : :f32vector)
                                  (w-q6k-u8 : :u8vector)
                                  (out-f32 : :f32vector)
@@ -148,7 +148,7 @@
                                  (override-mode : :fixnum := 0)) => :fixnum
   (%exec-q6k-core! plan x-f32 w-q6k-u8 #f +empty-f32+ out-f32 slab-pool override-mode))
 
-(def (execute-q6k-gemm-plan-with-residual-smp! (plan : q6k-gemm-plan)
+(def (execute-q6k-gemm-plan-with-residual-fanout! (plan : q6k-gemm-plan)
                                                (x-f32 : :f32vector)
                                                (w-q6k-u8 : :u8vector)
                                                (residual-f32 : :f32vector)
@@ -182,7 +182,7 @@
          (saved (+ (fused-ffn-wave-plan-saved-dram-bytes st1) (* 8 (* batch hidden-dim)))))
     (make-mixed-quant-ffn-block-plan act-sym batch hidden-dim ffn-dim st1 st2 saved)))
 
-(def (execute-mixed-quant-ffn-block-smp! (plan : mixed-quant-ffn-block-plan)
+(def (execute-mixed-quant-ffn-block-fanout! (plan : mixed-quant-ffn-block-plan)
                                          (x-in-f32 : :f32vector)
                                          (residual-f32 : :f32vector)
                                          (w-gate-q4k : :u8vector)
@@ -193,8 +193,8 @@
                                          (slab-pool : worker-slab-pool)
                                          (override-mode : :fixnum := 0)) => :fixnum
   (using (p plan :- mixed-quant-ffn-block-plan)
-    (let ((t1 (execute-fused-ffn-wave-plan-smp! p.stage1 x-in-f32 w-gate-q4k w-up-q4k
+    (let ((t1 (execute-fused-ffn-wave-plan-fanout! p.stage1 x-in-f32 w-gate-q4k w-up-q4k
                                                 mid-ffn-f32 slab-pool override-mode))
-          (t2 (execute-q6k-gemm-plan-with-residual-smp! p.stage2 mid-ffn-f32 w-down-q6k
+          (t2 (execute-q6k-gemm-plan-with-residual-fanout! p.stage2 mid-ffn-f32 w-down-q6k
                                                         residual-f32 out-f32 slab-pool override-mode)))
       (fx+ t1 t2))))

@@ -19,7 +19,7 @@
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime :std/test
         :tao3k/kontinuum/profiles/inference/concurrency-core
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
-        :tao3k/kontinuum/server/compute-plane/worker-executor
+        :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
         :tao3k/kontinuum/runtime/residency/features/checkpoint-protocol/protocol
@@ -81,7 +81,7 @@
         (check (>= (hash-get em "double_resume_rejected") 2) => #t)))
 
     (test-case "2. Declarative 'exec-batch effect handler & cooperative hot-cold wave (0-ULP)"
-      (smp-exec-reset!)
+      (actor-exec-reset!)
       (reset-memory-governor!)
       (reset-layer-slice-continuation-metrics!)
       (let* ((m (c-kont-model-create 4 64 4 2 128 64 8 15065))
@@ -147,7 +147,7 @@
             (c-kont-engine-destroy eng)
             (emmu-arena-destroy! a)
             (c-kont-model-destroy m)
-            (smp-exec-shutdown!)))))
+            (actor-exec-shutdown!)))))
 
     (test-case "4. Stage XV-2: Unified checkpoint prompt & Continuation-VM fork effect convergence"
       (reset-effect-handler-metrics!)

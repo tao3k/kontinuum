@@ -370,7 +370,7 @@
           (values rows ep))))))
 
 ;; Lock-free zero-condvar wait-or-drain using 3-state Completion-slot Dekker exchange
-;; and Gerbil-SMP 4-state `%completion-wait-deadline!` (32-iter cross-core SMP spin).
+;; and Gerbil-Actor 4-state `%completion-wait-deadline!` (32-iter cross-core fan-out spin).
 (def (micro-stream-wait-or-drain! (brk : micro-stream-broker)
                                   (max-batch : :fixnum := 64)
                                   (timeout-s #f))

@@ -351,7 +351,7 @@ module bitemporal_zombie_free_collapse_seqlock_spec {
     disjointPreservedHits' = disjointPreservedHits, zombieBlocks' = zombieBlocks,
   }
 
-  // Toggle concurrent Metal GPU mutex held by another SMP core
+  // Toggle concurrent Metal GPU mutex held by another fan-out core
   action toggleMetalMutex = all {
     metalMutexHeld' = not(metalMutexHeld),
     curWorldEpoch' = curWorldEpoch,

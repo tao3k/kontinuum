@@ -164,7 +164,7 @@
                    (q8b  (simd-q8-prepack-bytes 1 64))
                    (pre  (make-u8vector q8b 0))
                    (pool (create-worker-slab-pool 1)))
-              (execute-rmsnorm-to-q8-smp! h4 wn 1 64 1.0e-5 pre pool 1)
+              (execute-rmsnorm-to-q8-fanout! h4 wn 1 64 1.0e-5 pre pool 1)
               (check (> q8b 0) => #t))
             ;; Predict top-4 from h4: scores proportional to
             ;; e0: 3.0*4.0=12.0, e2: 2.2*4.0=8.8, e1: 1.4*4.0=5.6, e4: 3.0*1.5=4.5 (> e3: 0.2*4.0=0.8).
@@ -238,7 +238,7 @@
                 (check (= (f32vector-ref sentinel 0) -99.5) => #t)
                 (check (= (f32vector-ref sentinel (fx- total 1)) -99.5) => #t)))))))
 
-    (test-case "REQ-LOOK-3/4: True-SMP 8-thread dedup race, fresh-peer EP & 100% miss invariance"
+    (test-case "REQ-LOOK-3/4: Actor-Fanout 8-thread dedup race, fresh-peer EP & 100% miss invariance"
       (let-values (((okc _cc coord)
                     (new-lookahead-prefetch-coordinator
                       12 6 +dom-good+ +pol-good+ +model-qwen4+
@@ -302,7 +302,7 @@
                                                        gossip-dir: gdir now-epoch: 10 max-stale-epochs: 5
                                                        ep-prefetch-fn: ep-fn warmup-mode: 'q8 async?: #t)))
                                          (and ok (hash-get rep "dispatched"))))
-                                     'smp-dedup-racer))
+                                     'fanout-dedup-racer))
                                  acc))))))
             (let wait-r ()
               (when (fx< (atomic-fxbox-ref ready-n (memory-order acquire)) 8)
@@ -310,7 +310,7 @@
                 (wait-r)))
             (atomic-fxbox-set! go-flag 1 (memory-order release))
             (let ((disp-sum (apply + (map thread-join! threads))))
-              ;; Across 8 concurrent SMP threads, ONLY 3 unique tickets (experts 1, 2, 3) are issued!
+              ;; Across 8 concurrent fan-out threads, ONLY 3 unique tickets (experts 1, 2, 3) are issued!
               (check disp-sum => 3))
             (lookahead-await-inflight! coord)
             ;; Remote EP ONLY contacted `peer-fresh` (never stale or pressured!).

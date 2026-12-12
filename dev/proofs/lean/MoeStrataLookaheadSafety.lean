@@ -152,7 +152,7 @@ def unpackEpoch (w : Nat) : Nat := w / 65536
 /-- Theorem 6 (SRFI-230 Packed Atomic CAS Word Bijection — Zero Bitfield Aliasing):
     Packing `(tier < 4, pins < 16384, epoch < 65536)` into a single 32-bit SRFI-230
     atomic fixnum word recovers each field losslessly, enabling wait-free single-CAS
-    transitions across Gerbil True-SMP Actors with zero mutex locks. -/
+    transitions across Gerbil Actor-Fanout Actors with zero mutex locks. -/
 theorem atomic_packed_word_bijection
     (tier pins epoch : Nat)
     (ht : tier < 4) (hp : pins < 16384) :

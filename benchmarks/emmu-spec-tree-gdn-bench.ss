@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Full-Stack True-SMP 8W AOT Benchmark for ADR-0106 (`Runtime.emmu +spec-tree-verify`):
+;;; Full-Stack Actor-Fanout 8W AOT Benchmark for ADR-0106 (`Runtime.emmu +spec-tree-verify`):
 ;;;   1. Q8_0 I8MM (SMMLA) GDN State (15 MiB SLC-resident, 4x cut) vs FP32 GDN State (60 MiB)
 ;;;      across 30 GDN layers x 32 heads x 128x128 (`K=8` speculative tree tokens).
 ;;;   2. FULL-MODEL Parameterized Multi-Token Speculative Tree Verification (`K=8` drafted
@@ -69,16 +69,16 @@
          (pq8   (compile-emmu-gdn-q8-spec-plan nh K dk dv 42 8))
          (pf8   (compile-emmu-strat-gdn-plan tiers nh K dk dv 8)))
     (quantize-emmu-gdn-q8-state! sf32 nh dv dk si8 ssc)
-    (execute-emmu-gdn-q8-spec-tree-smp! pq1 topo si8 ssc q k v al be #f 0 42 o-q8-1 pool)
-    (execute-emmu-gdn-q8-spec-tree-smp! pq8 topo si8 ssc q k v al be #f 0 42 o-q8-8 pool)
-    (execute-emmu-strat-gdn-wy-smp! pf8 tiers pack offs caps sf32 q k v al be 0 df32 of32 pool)
+    (execute-emmu-gdn-q8-spec-tree-fanout! pq1 topo si8 ssc q k v al be #f 0 42 o-q8-1 pool)
+    (execute-emmu-gdn-q8-spec-tree-fanout! pq8 topo si8 ssc q k v al be #f 0 42 o-q8-8 pool)
+    (execute-emmu-strat-gdn-wy-fanout! pf8 tiers pack offs caps sf32 q k v al be 0 df32 of32 pool)
     (let* ((eq-0ulp (%f32-eq? o-q8-1 o-q8-8))
            (t0 (%now-us))
            (_  (let lp ((i 0 :- :fixnum))
                  (when (fx< i iters)
                    (let l-lp ((l 0 :- :fixnum))
                      (when (fx< l n-gdn-layers)
-                       (execute-emmu-strat-gdn-wy-smp! pf8 tiers pack offs caps sf32 q k v al be 0 df32 of32 pool)
+                       (execute-emmu-strat-gdn-wy-fanout! pf8 tiers pack offs caps sf32 q k v al be 0 df32 of32 pool)
                        (l-lp (fx+ l 1))))
                    (lp (fx+ i 1)))))
            (us-fp32 (fl/ (fl- (%now-us) t0) (exact->inexact iters)))
@@ -87,7 +87,7 @@
                  (when (fx< i iters)
                    (let l-lp ((l 0 :- :fixnum))
                      (when (fx< l n-gdn-layers)
-                       (execute-emmu-gdn-q8-spec-tree-smp! pq8 topo si8 ssc q k v al be #f 0 42 o-q8-8 pool)
+                       (execute-emmu-gdn-q8-spec-tree-fanout! pq8 topo si8 ssc q k v al be #f 0 42 o-q8-8 pool)
                        (l-lp (fx+ l 1))))
                    (lp (fx+ i 1)))))
            (us-q8 (fl/ (fl- (%now-us) t1) (exact->inexact iters)))
@@ -229,14 +229,14 @@
                    (let ((fn (if (fx= (u8vector-ref sched L) +emmu-layer-kind-gdn-5tier+)
                                (lambda (mb i) (gdn-fn g0-s g1-s L mb i))
                                (lambda (mb i) (gqa-fn a0-s a1-s L mb i)))))
-                     (dynamic-wave-execute-smp! es pool (lambda (_w _s i) (fn 0 i)) 4 1)
-                     (dynamic-wave-execute-smp! es pool (lambda (_w _s i) (fn 1 i)) 4 1))
-                   (dynamic-wave-execute-smp! fs pool (lambda (_w _s i) (ffn-fn f0-s f1-s L 0 i)) 4 1)
-                   (dynamic-wave-execute-smp! fs pool (lambda (_w _s i) (ffn-fn f0-s f1-s L 1 i)) 4 1)
+                     (dynamic-wave-execute-fanout! es pool (lambda (_w _s i) (fn 0 i)) 4 1)
+                     (dynamic-wave-execute-fanout! es pool (lambda (_w _s i) (fn 1 i)) 4 1))
+                   (dynamic-wave-execute-fanout! fs pool (lambda (_w _s i) (ffn-fn f0-s f1-s L 0 i)) 4 1)
+                   (dynamic-wave-execute-fanout! fs pool (lambda (_w _s i) (ffn-fn f0-s f1-s L 1 i)) 4 1)
                    (lp (fx+ L 1))))))
            (run-unified!
              (lambda ()
-               (execute-emmu-hybrid-graph-pingpong-smp!
+               (execute-emmu-hybrid-graph-pingpong-fanout!
                  plan pool
                  (lambda (L mb i) (gdn-fn g0-u g1-u L mb i))
                  (lambda (L mb i) (gqa-fn a0-u a1-u L mb i))
@@ -260,7 +260,7 @@
                    " 0ulp=" eq-0ulp)))))
 
 (def (main . _args)
-  (displayln "=== ADR-0106 Multi-Token Speculative Tree Verify & Q8_0 I8MM GDN (8W True-SMP) ===")
+  (displayln "=== ADR-0106 Multi-Token Speculative Tree Verify & Q8_0 I8MM GDN (8W Actor-Fanout) ===")
   (displayln "cap_emmu_spec_tree_i8mm_gdn=" (substrate-has-emmu-spec-tree-i8mm-gdn?)
              " policy_bits=" (substrate-caps-policy-bits (active-substrate-caps)))
   (%bench-gdn-q8-vs-fp32 32 8 128 128 30 5)

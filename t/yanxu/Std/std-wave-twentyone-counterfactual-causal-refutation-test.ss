@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Wave-21 (ADR-0211, Ceiling X, `REQ-CCCR-1..4`) True-SMP Verification Suite:
+;;; Wave-21 (ADR-0211, Ceiling X, `REQ-CCCR-1..4`) Actor-Fanout Verification Suite:
 ;;;   - `Std.Testing` `define-algorithm-test-suite` PBT + O(1) complexity check
 ;;;   - Independent Sound Over-Approximate Pre-Execution Refutation (`REQ-CCCR-1`)
 ;;;   - Zero False Rejections & M1 Witness-Verified Peer Censorship Defense (`REQ-CCCR-2`)
@@ -12,7 +12,7 @@
 ;;;     and Bi-Temporal Causal-IR / Abduction Loop (`causal-extract-minimal-unsat-core`)
 ;;;   - `Std.Codec` RFC-8259 Wire, CLOS-MOP `clos-gen-cache-call-fast!`,
 ;;;     `:std/interface` `EpistemicStage`, `Std.Telemetry` (`policy-append`)
-;;;   - 8-Worker True-SMP Concurrent Seqlock Stress (`0` torn reads)
+;;;   - 8-Worker Actor-Fanout Concurrent Seqlock Stress (`0` torn reads)
 
 (import :std/test
         :std/interface
@@ -122,7 +122,7 @@
   CccrStillBitsetSpec.)
 
 ;; ============================================================================
-;; 2. Full Functional, Bridge, Codec/MOP, & 8-Worker True-SMP Verification
+;; 2. Full Functional, Bridge, Codec/MOP, & 8-Worker Actor-Fanout Verification
 ;; ============================================================================
 
 (def wave-twentyone-counterfactual-causal-refutation-test
@@ -311,7 +311,7 @@
           (check (element? CccrEngineContract derived) => #t)
           (check (element? AlgorithmContract derived) => #t))))
 
-    (test-case "8-Worker True-SMP Concurrent Seqlock Stress (`0` torn reads, Lyapunov -> 0)"
+    (test-case "8-Worker Actor-Fanout Concurrent Seqlock Stress (`0` torn reads, Lyapunov -> 0)"
       (let* ((n     512)
              (st    (cccr-store-create 1024))
              (done1 (make-atomic-fxbox 0))

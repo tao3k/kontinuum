@@ -19,7 +19,7 @@
   tags: '(kontinuum
           kontinuum.layer.runtime
           kontinuum.cap.continuation
-          kontinuum.cap.smp-tree-search
+          kontinuum.cap.fanout-tree-search
           kontinuum.cap.zero-c-core-engine)
   core:
   (.o admissions: (.o)

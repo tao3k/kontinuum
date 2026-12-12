@@ -15,7 +15,7 @@ package KontinuumDelcEventLatchAndPortableDispatch {
   requirement def <'REQ-DELC-61'> EventLatchAndPortableDispatchRequirement {
     doc /*
      * EventLatchAndPortableDispatch: introduces the zero-mutex, zero-condvar,
-     * zero-thread-sleep native Gerbil-SMP Completion-Chain `EventLatch` Feature
+     * zero-thread-sleep native Gerbil-Actor Completion-Chain `EventLatch` Feature
      * under `runtime/concurrency/features/event-latch/` mounted into
      * `runtime/concurrency/interface.ss`; eradicates all 12 executable
      * `(thread-sleep! ...)` polling loops across `runtime/` and `server/`

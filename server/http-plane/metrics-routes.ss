@@ -64,7 +64,7 @@
         :tao3k/kontinuum/server/epistemic-plane/dag-compiler
         :tao3k/kontinuum/server/compute-plane/kernel-staging
         :tao3k/kontinuum/server/continuation-plane/continuation-vm
-        :tao3k/kontinuum/server/compute-plane/worker-executor
+        :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/server/scheduler-plane/epistemic-bridge
         :tao3k/kontinuum/runtime/residency/overclock-telemetry
         (only-in :tao3k/kontinuum/runtime/continuation/features/think-trap/governor
@@ -76,8 +76,8 @@
         (only-in :tao3k/kontinuum/runtime/residency/features/epistemic-backbone/pipeline
                  EpistemicBackboneTelemetryCollector.)
         (only-in :tao3k/kontinuum/server/compute-plane/batch-prep
-                 smp-tokenize-waves-count
-                 smp-c4-compile-waves-count))
+                 fanout-tokenize-waves-count
+                 fanout-c4-compile-waves-count))
 
 (export build-health-payload
         build-models-payload
@@ -285,7 +285,7 @@
             ("runtime_profile" (runtime-profile-health-payload))
             ("online_profile_tuner" (online-profile-tuner-metrics))
             ("layer_slice_continuation" (layer-slice-continuation-metrics))
-            ("smp_executor" (smp-exec-metrics))
+            ("actor_executor" (actor-exec-metrics))
             ("scheme_dag" (scheme-dag-health-payload s.engine))
             ("staged_kernels" (staged-kernels-health-payload))
             ("async_pipeline" (= (c-kont-engine-supports-async-pipeline s.engine) 1))
@@ -344,10 +344,10 @@
             ("speculative_throttled_steps" (atomic-fxbox-ref s.spec-throttled-t (memory-order acquire)))
             ("coalesced_spec_waves" (coalesced-spec-waves-count))
             ("coalesced_spec_reqs" (coalesced-spec-reqs-count))
-            ("smp_parallel_spec_verify_waves" (smp-parallel-spec-verify-waves-count))
-            ("smp_tokenize_waves" (smp-tokenize-waves-count))
-            ("smp_c4_compile_waves" (smp-c4-compile-waves-count))
-            ("smp_executor" (smp-exec-metrics))
+            ("fanout_spec_verify_waves" (fanout-spec-verify-waves-count))
+            ("fanout_tokenize_waves" (fanout-tokenize-waves-count))
+            ("fanout_c4_compile_waves" (fanout-c4-compile-waves-count))
+            ("actor_executor" (actor-exec-metrics))
             ("online_profile_tuner" (online-profile-tuner-metrics))
             ("layer_slice_continuation" (layer-slice-continuation-metrics))
             ("mode_selector" (mode-selector-metrics))
@@ -390,7 +390,7 @@
             ("lineage_gqa_batches" (c-kont-engine-lineage-gqa-batches s.engine))
             ("lineage_shared_slabs_saved" (c-kont-engine-lineage-slabs-saved s.engine))
             ("lineage_kv_bytes_saved" (c-kont-engine-lineage-kv-bytes-saved s.engine))
-            ("smp_post_pipeline" #t)
+            ("fanout_post_pipeline" #t)
             ("linear_mode" s.linear-mode)
             ("linear_provider" s.linear-provider)
             ("external_linear_dispatches" (c-kont-linear-mps-dispatch-count))
@@ -431,7 +431,7 @@
             ("credit_stock" (server-credit-metrics s))
             ("actor_ingress" (server-actor-ingress-metrics s))
             ("scheduler_fastpath" (scheduler-fastpath-metrics))
-            ("sse_egress" (smp-post-egress-metrics))
+            ("sse_egress" (fanout-post-egress-metrics))
             ("q2t_mmap_bytes" (c-kont-engine-q2t-mmap-bytes s.engine))
             ("q2t_mmap_mb" (quotient (c-kont-engine-q2t-mmap-bytes s.engine) (* 1024 1024)))
             ("looped_prelude_core0_skips" (c-kont-batch-looped-prelude-skips s.bctx))

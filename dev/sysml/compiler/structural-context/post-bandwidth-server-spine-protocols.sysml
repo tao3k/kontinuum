@@ -67,7 +67,7 @@ package PostBandwidthServerSpineProtocols {
         attribute tornAstCommits : Integer;
         attribute byzantinePoisonedAdmissions : Integer;
         attribute autonomousGodelianMutations : Integer;
-        attribute zeroProdSmpFilenames : Boolean;
+        attribute zeroProdFanoutFilenames : Boolean;
 
         attribute compliant : Boolean =
             (maxWaveOps <= 16) and
@@ -77,7 +77,7 @@ package PostBandwidthServerSpineProtocols {
             (tornAstCommits == 0) and
             (byzantinePoisonedAdmissions == 0) and
             (autonomousGodelianMutations == 0) and
-            zeroProdSmpFilenames;
+            zeroProdFanoutFilenames;
     }
 
     part schedulerWitness : EpistemicFrameSchedulerAudit {
@@ -113,7 +113,7 @@ package PostBandwidthServerSpineProtocols {
         attribute :>> tornAstCommits = 0;
         attribute :>> byzantinePoisonedAdmissions = 0;
         attribute :>> autonomousGodelianMutations = 0;
-        attribute :>> zeroProdSmpFilenames = true;
+        attribute :>> zeroProdFanoutFilenames = true;
     }
 
     part adversarialVsyncOverflow : EpistemicFrameSchedulerAudit {

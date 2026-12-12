@@ -65,8 +65,8 @@ silicon measurements exposed two remaining architectural ceilings:
   (`24/24` theorems, `-DwarningAsError=true`, `0 sorry`, `0 axioms`, `DIGIT_IDENTS=[]`).
 - *SysML v2*: `dev/sysml/compiler/structural-context/seqlock-lineage-and-serving-bridge-protocols.sysml`
   (`sysml -validate -strict`, `0 errors`, `Audit() = true`).
-- *True-SMP Silicon (`-:p8` Apple M2 Pro)*:
+- *Actor-Fanout Silicon (`-:p8` Apple M2 Pro)*:
   `LineagePoolDrafter.` scales from `439.9 kops/s` (`w=1`) -> `1,515.5 kops/s`
   (`w=4`, `3.45x`) -> `2,583.0 kops/s` (`w=8`, `5.87x` scaling, `8.05x` faster
   than Wave-10C's `320.7 kops/s` and `8.94x` faster than Wave-9's `289 kops/s`),
-  with `0` new FFI bindings and `0` production `smp` filenames.
+  with `0` new FFI bindings and `0` production `fanout` filenames.

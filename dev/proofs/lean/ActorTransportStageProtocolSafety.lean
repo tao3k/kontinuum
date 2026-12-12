@@ -5,7 +5,7 @@
   Namespace: Proofs.Lean.Server.ActorProtocol
   Feature:   ActorTransportStageProtocol
 
-  Unbounded Universal Safety Proofs for Native Gerbil-SMP Zero-Condvar
+  Unbounded Universal Safety Proofs for Native Gerbil-Actor Zero-Condvar
   Transport & Staging Actor Protocol (`pd-slab-stage`, `ensemble-peer-tx`,
   `engine-fast-lanes`), mechanized directly on `tao3k/lean-poo` (`v4.34.0`).
 

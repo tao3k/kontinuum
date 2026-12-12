@@ -4,7 +4,7 @@
 // Strict SysML v2 Structural & Behavioral Contract for ADR-0188 (61st Session Package):
 //   Wave-9 Ascent-Calibrated Zero-FFI Lineage Pool, Complete `ffi-superwave` &
 //   Legacy Non-Hardware C Excision (`539 -> 492`, Breaking Sub-500 Explicit FFI),
-//   Zero-`smp` Production Filename Convergence (`server/compute-plane/`), and
+//   Zero-`fanout` Production Filename Convergence (`server/compute-plane/`), and
 //   Top-Level `Std.Ops` (`HashOps.`) SSOT Deduplication.
 
 package AscentLineageAndSubFiveHundredFfiProtocols {
@@ -24,12 +24,12 @@ package AscentLineageAndSubFiveHundredFfiProtocols {
         attribute duplicateFfiCount : Integer;
         attribute remainingLineagePoolFfi : Integer;
         attribute remainingSuperwaveFfi : Integer;
-        attribute remainingProdSmpFilenames : Integer;
+        attribute remainingProdFanoutFilenames : Integer;
         attribute deletedLegacyFiles : Integer;
         attribute excisedDylibSymbols : Integer;
         attribute otoolCryptoSslHits : Integer;
         attribute boundaryCheckPassed : Boolean;
-        attribute liveSmpParityPassed : Boolean;
+        attribute liveFanoutParityPassed : Boolean;
 
         attribute compliant : Boolean =
             (baselineExplicitFfi == 1019) and
@@ -49,12 +49,12 @@ package AscentLineageAndSubFiveHundredFfiProtocols {
             (duplicateFfiCount == 0) and
             (remainingLineagePoolFfi == 0) and
             (remainingSuperwaveFfi == 0) and
-            (remainingProdSmpFilenames == 0) and
+            (remainingProdFanoutFilenames == 0) and
             (deletedLegacyFiles >= 12) and
             (excisedDylibSymbols == 0) and
             (otoolCryptoSslHits == 0) and
             boundaryCheckPassed and
-            liveSmpParityPassed;
+            liveFanoutParityPassed;
     }
 
     part def AscentCalibratedLineagePoolContract {
@@ -72,16 +72,16 @@ package AscentLineageAndSubFiveHundredFfiProtocols {
             separatorBoundaryIsolated and ascentEdbFactsExported;
     }
 
-    part def ZeroSmpFilenameAndStdOpsContract {
+    part def ZeroFanoutFilenameAndStdOpsContract {
         attribute computePlaneUnified : Boolean;
-        attribute prodSmpFilenamesCount : Integer;
+        attribute prodFanoutFilenamesCount : Integer;
         attribute hashOpsDeduplicatedModules : Integer;
         attribute quantCodecMultiRowZeroFfi : Boolean;
         attribute prefixBoundaryPureScheme : Boolean;
 
         attribute compliant : Boolean =
             computePlaneUnified and
-            (prodSmpFilenamesCount == 0) and
+            (prodFanoutFilenamesCount == 0) and
             (hashOpsDeduplicatedModules >= 6) and
             quantCodecMultiRowZeroFfi and
             prefixBoundaryPureScheme;
@@ -101,12 +101,12 @@ package AscentLineageAndSubFiveHundredFfiProtocols {
         attribute :>> duplicateFfiCount = 0;
         attribute :>> remainingLineagePoolFfi = 0;
         attribute :>> remainingSuperwaveFfi = 0;
-        attribute :>> remainingProdSmpFilenames = 0;
+        attribute :>> remainingProdFanoutFilenames = 0;
         attribute :>> deletedLegacyFiles = 17;
         attribute :>> excisedDylibSymbols = 0;
         attribute :>> otoolCryptoSslHits = 0;
         attribute :>> boundaryCheckPassed = true;
-        attribute :>> liveSmpParityPassed = true;
+        attribute :>> liveFanoutParityPassed = true;
     }
 
     part witnessAscentLineage : AscentCalibratedLineagePoolContract {
@@ -119,9 +119,9 @@ package AscentLineageAndSubFiveHundredFfiProtocols {
         attribute :>> ascentEdbFactsExported = true;
     }
 
-    part witnessZeroSmpAndStdOps : ZeroSmpFilenameAndStdOpsContract {
+    part witnessZeroFanoutAndStdOps : ZeroFanoutFilenameAndStdOpsContract {
         attribute :>> computePlaneUnified = true;
-        attribute :>> prodSmpFilenamesCount = 0;
+        attribute :>> prodFanoutFilenamesCount = 0;
         attribute :>> hashOpsDeduplicatedModules = 7;
         attribute :>> quantCodecMultiRowZeroFfi = true;
         attribute :>> prefixBoundaryPureScheme = true;
@@ -141,17 +141,17 @@ package AscentLineageAndSubFiveHundredFfiProtocols {
         attribute :>> duplicateFfiCount = 0;
         attribute :>> remainingLineagePoolFfi = 12;
         attribute :>> remainingSuperwaveFfi = 0;
-        attribute :>> remainingProdSmpFilenames = 0;
+        attribute :>> remainingProdFanoutFilenames = 0;
         attribute :>> deletedLegacyFiles = 5;
         attribute :>> excisedDylibSymbols = 12;
         attribute :>> otoolCryptoSslHits = 0;
         attribute :>> boundaryCheckPassed = false;
-        attribute :>> liveSmpParityPassed = true;
+        attribute :>> liveFanoutParityPassed = true;
     }
 
-    part adversarialSmpFilenameLeak : ZeroSmpFilenameAndStdOpsContract {
+    part adversarialFanoutFilenameLeak : ZeroFanoutFilenameAndStdOpsContract {
         attribute :>> computePlaneUnified = false;
-        attribute :>> prodSmpFilenamesCount = 14;
+        attribute :>> prodFanoutFilenamesCount = 14;
         attribute :>> hashOpsDeduplicatedModules = 0;
         attribute :>> quantCodecMultiRowZeroFfi = false;
         attribute :>> prefixBoundaryPureScheme = false;
@@ -160,8 +160,8 @@ package AscentLineageAndSubFiveHundredFfiProtocols {
     calc def Audit {
         witnessWaveNineAudit.compliant and
         witnessAscentLineage.compliant and
-        witnessZeroSmpAndStdOps.compliant and
+        witnessZeroFanoutAndStdOps.compliant and
         (not adversarialCLineageLeak.compliant) and
-        (not adversarialSmpFilenameLeak.compliant)
+        (not adversarialFanoutFilenameLeak.compliant)
     }
 }

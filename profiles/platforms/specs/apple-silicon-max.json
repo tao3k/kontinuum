@@ -8,6 +8,6 @@
     "ssm-pool-mib": 16384,
     "ssm-ring-max-mib": 2048,
     "tier-disk-mib": 32768,
-    "smp-workers": 12
+    "host-workers": 12
   }
 }

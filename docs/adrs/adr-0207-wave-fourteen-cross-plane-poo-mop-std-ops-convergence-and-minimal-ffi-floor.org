@@ -32,7 +32,7 @@ two remaining sources of structural bloat persisted across the repository:
      (=write-buf-{u8,u32,f32}=, =read-buf-{u32,f32}=), standalone =compile-pso=,
      and non-GPU =c-kont-gpu-process-majflt= (=getrusage=).
    - =csrc/ffi-shm.ss= (9 bindings) and =csrc/ffi-platform.ss= (1 binding) +
-     =csrc/ffi.ss= duplicated in-process Gambit-SMP =##still-copy= arenas,
+     =csrc/ffi.ss= duplicated in-process Gambit-Multicore =##still-copy= arenas,
      Gerbil =:std/os/{file,device,fcntl,flock}= file I/O, and cached pure-Scheme
      OS probes while 157 production and test files carried dead =csrc/ffi= /
      =csrc/ffi-platform= imports referencing zero FFI symbols.

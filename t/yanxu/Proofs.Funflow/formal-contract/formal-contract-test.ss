@@ -37,8 +37,8 @@
              (compose-dag (.get fc formal-funflow-compose-dag))
              (ff-radix (.get (.get Proofs.Quint radix-ttl-lru-eviction) funflow))
              (ff-tier  (.get (.get Proofs.Quint kv-tier-dram-hbm-aba) funflow))
-             (ff-pool  (.get (.get Proofs.Quint smp-persistent-worker-pool) funflow))
-             (ff-prep  (.get (.get Proofs.Quint smp-concurrent-prep-and-arena-spec) funflow))
+             (ff-pool  (.get (.get Proofs.Quint fanout-persistent-worker-pool) funflow))
+             (ff-prep  (.get (.get Proofs.Quint fanout-concurrent-prep-and-arena-spec) funflow))
              (all-ffs  (list ff-radix ff-tier ff-pool ff-prep))
              (dag1     (compose-dag all-ffs 8))
              (dag2     (compose-dag all-ffs 8)))
@@ -51,7 +51,7 @@
         (check ((.get ff-radix matches-paths?) '("csrc/core/scheduler.c")) => #t)
         (check ((.get ff-radix matches-paths?) '("csrc/core/arena_dram.c")) => #f)
         (check ((.get ff-tier  matches-paths?) '("csrc/core/arena_dram.c")) => #t)
-        (check ((.get ff-pool  matches-paths?) '("server/compute-plane/worker-pool.ss")) => #t)
+        (check ((.get ff-pool  matches-paths?) '("runtime/concurrency/features/actor-worker-pool/pool.ss")) => #t)
         (check ((.get ff-prep  matches-paths?) '("csrc/core/lineage_pool.c")) => #t)
         ;; Deterministic DAG digest across pure invocations (4+4+4+6 = 18 atomic nodes)
         (check (= (length (.ref dag1 'topological-order)) 18) => #t)
@@ -62,12 +62,12 @@
              (compose-dag (.get fc formal-funflow-compose-dag))
              (ff-radix (.get (.get Proofs.Quint radix-ttl-lru-eviction) funflow))
              (ff-tier  (.get (.get Proofs.Quint kv-tier-dram-hbm-aba) funflow))
-             (ff-pool  (.get (.get Proofs.Quint smp-persistent-worker-pool) funflow))
-             (ff-prep  (.get (.get Proofs.Quint smp-concurrent-prep-and-arena-spec) funflow))
+             (ff-pool  (.get (.get Proofs.Quint fanout-persistent-worker-pool) funflow))
+             (ff-prep  (.get (.get Proofs.Quint fanout-concurrent-prep-and-arena-spec) funflow))
              (units    (vector ff-radix ff-tier ff-pool ff-prep))
              (paths    (vector "csrc/core/scheduler.c"
                                "csrc/core/arena_dram.c"
-                               "server/compute-plane/worker-pool.ss"
+                               "runtime/concurrency/features/actor-worker-pool/pool.ss"
                                "csrc/core/lineage_pool.c"
                                "models/oracles/core-oracles.ss"
                                "README.org"

@@ -97,7 +97,7 @@ Zero edits to =csrc/=, =runtime/emmu/=, =server/delimited-control/=, =server/idw
    - When =.kbp= is present, computes exact 16 KiB (=16384 B=) aligned page counts for zero-recompute
      bilinear =Plane0 -> Plane1= residual upgrade.
 5. *=REQ-MICRO-5= Late-Arrival Prefetch Race Conservation & Direct 7-Effect Coverage*:
-   - Proves formally (Lean 4 + Quint) and on True-SMP hardware with an explicit blocking barrier
+   - Proves formally (Lean 4 + Quint) and on Actor-Fanout hardware with an explicit blocking barrier
      that an early layer arrival cancelling an ='inflight= ticket rejects the subsequent late worker
      completion without corrupting =ready=, =active_keys=, or =issued == inflight + ready + hit + cancelled=.
 

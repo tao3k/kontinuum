@@ -107,7 +107,7 @@ def hasSlot {Slot Val : Type} (l : Layer Slot Val) (s : Slot) : Bool :=
 /-- Hardware descriptor slots (`make-platform-hardware-contract`). -/
 inductive HwSlot where
   | hwId | backend | siliconTarget | maxSram | ramMib
-  | ssmPool | ssmRing | tierDisk | smpWorkers
+  | ssmPool | ssmRing | tierDisk | hostWorkers
   deriving DecidableEq, Repr
 
 def appleProHw : Layer HwSlot Nat
@@ -119,7 +119,7 @@ def appleProHw : Layer HwSlot Nat
   | .ssmPool       => some 4096
   | .ssmRing       => some 512
   | .tierDisk      => some 8192
-  | .smpWorkers    => some 8
+  | .hostWorkers    => some 8
 
 def appleMaxHwOverride : Layer HwSlot Nat
   | .hwId          => some 2
@@ -130,7 +130,7 @@ def appleMaxHwOverride : Layer HwSlot Nat
   | .ssmPool       => some 16384
   | .ssmRing       => some 2048
   | .tierDisk      => some 32768
-  | .smpWorkers    => some 12
+  | .hostWorkers    => some 12
 
 def appleMaxHwComposed : Layer HwSlot Nat :=
   composeLayer appleMaxHwOverride appleProHw
@@ -291,7 +291,7 @@ theorem apple_max_inherits_max_sram_from_pro :
   decide
 
 theorem apple_max_overrides_ram_and_workers :
-    appleMaxHwComposed .ramMib = some 131072 ∧ appleMaxHwComposed .smpWorkers = some 12 := by
+    appleMaxHwComposed .ramMib = some 131072 ∧ appleMaxHwComposed .hostWorkers = some 12 := by
   decide
 
 theorem apple_max_all_hardware_slots_defined (s : HwSlot) :

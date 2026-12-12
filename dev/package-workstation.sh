@@ -213,7 +213,7 @@ Serve options:
   --max-mem-mb <mb>       Fail-closed anonymous physical footprint cap in MB (default: 0 / 2048 with --27b-low-ram)
   --cartridge-dir <dir>   Enable Tier-3 SHA-256 Disk KV-Cartridge store directory
   --providers <so1:so2>   Load Layer-4 dynamic shared-library provider plugins (fail-closed)
-  --workers <n>           Gambit True-SMP OS worker threads (default: 4)
+  --workers <n>           Gambit Actor-Fanout OS worker threads (default: 4)
   --max-heap <size>       Gambit heap limit (default: 2G)
 HELP
 }

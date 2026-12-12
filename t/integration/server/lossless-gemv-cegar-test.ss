@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; True-SMP Integration & Live Apple Silicon Metal 3 0-ULP Test Suite for ADR-0157:
+;;; Actor-Fanout Integration & Live Apple Silicon Metal 3 0-ULP Test Suite for ADR-0157:
 ;;;   1. Corrected Tier-0 Scheme Foundation x 5-Cap `metal-objc-gpu` Native Sidecar
 ;;;      (ZERO per-component FFI, ZERO C-to-AST conversion, ZERO C domain semantics).
 ;;;   2. Pure Scheme `c-ast` -> Metal 3 Live `0-ULP` (`memcmp == 0`) Verification:

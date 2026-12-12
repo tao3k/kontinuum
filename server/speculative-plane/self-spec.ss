@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Stage XVI-1 (ADR-0067): True-SMP `:std/actor` Spec-Actor Pool & Cooperative
+;;; Stage XVI-1 (ADR-0067): Actor-Fanout `:std/actor` Spec-Actor Pool & Cooperative
 ;;; Multi-Actor Self-Speculation Orchestrator (`server/speculative-plane/self-spec.ss`).
 ;;; Typed AOT hot-path module (consumes POO-lowered snapshots): ZERO `Any`/`:t`, ZERO `(thread-sleep!`.
 ;;; Re-exports core self-speculation & metrics from `server/speculative-plane/self-spec-core.ss`.
@@ -18,7 +18,7 @@
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
         :tao3k/kontinuum/server/scheduler-plane/residency-wave-guard
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
-        :tao3k/kontinuum/server/compute-plane/worker-executor
+        :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/server/speculative-plane/self-spec-core
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation)
 
@@ -60,10 +60,10 @@
         self-spec-metrics)
 
 ;;; =========================================================================
-;;; True-SMP Gerbil `:std/actor` Spec-Slice Worker (`proto:/kontinuum-spec-actor`)
+;;; Actor-Fanout Gerbil `:std/actor` Spec-Slice Worker (`proto:/kontinuum-spec-actor`)
 ;;; =========================================================================
 
-;;; Start a dedicated True-SMP `:std/actor` worker owning an isolated `spec-actor-ctx`.
+;;; Start a dedicated Actor-Fanout `:std/actor` worker owning an isolated `spec-actor-ctx`.
 ;;; Returns `(values peer thread)` so callers can cleanly `stop-spec-actor!`.
 (def (start-spec-actor! (actor-name : :symbol := 'kont-spec-actor))
   (let* ((ctx         (create-spec-actor-ctx))
@@ -96,7 +96,7 @@
                      (serve))
                     (['step st req eos]
                      (let ((res
-                            (smp-exec-with-tail-effect-handlers
+                            (actor-exec-with-tail-effect-handlers
                               (make-default-spec-effect-handlers)
                               (lambda ()
                                 (run-self-spec-step-with-ctx!
@@ -135,7 +135,7 @@
     (with-catch void (lambda () (thread-join! th))))
   (void))
 
-;;; Lazily initialize a supervised True-SMP pool of `n` `:std/actor` Spec-Slice
+;;; Lazily initialize a supervised Actor-Fanout pool of `n` `:std/actor` Spec-Slice
 ;;; workers, each owning a strictly isolated `spec-actor-ctx` (zero mutexes via
 ;;; immutable atomic snapshot CAS with exact-once rollback on CAS loss).
 (defstruct %ss-pool-snap
@@ -217,9 +217,9 @@
       ((eq? (car cur) target) (lp (cdr cur) acc))
       (else (lp (cdr cur) (cons (car cur) acc))))))
 
-;;; True-SMP Multi-Actor Concurrent `Looped T=3` Self-Spec / Dynamic-Depth Batch Driver:
+;;; Actor-Fanout Multi-Actor Concurrent `Looped T=3` Self-Spec / Dynamic-Depth Batch Driver:
 ;;;   1. Fans out parallel `:std/actor` async Lineage proposals across the supervised
-;;;      True-SMP actor pool (`actor-call-async`, zero `(thread-sleep!`).
+;;;      Actor-Fanout actor pool (`actor-call-async`, zero `(thread-sleep!`).
 ;;;   2. Executes each request's Spec-Slice step inside `with-effect-handlers` using
 ;;;      its pre-proposed Lineage drafts and isolated context, cleanly finishing any
 ;;;      completed requests and returning the updated `active` list.
@@ -255,7 +255,7 @@
                              #f))
              (wave-rows 0))
         (atomic-fxbox-fetch-add! %ss-multi-actor-batches 1 (memory-order relaxed))
-        ;; Phase 1: Fan out parallel True-SMP `:std/actor` async Lineage proposals!
+        ;; Phase 1: Fan out parallel Actor-Fanout `:std/actor` async Lineage proposals!
         (when looped?
           (let* ((is-ssm? (fx= (c-kont-model-state-kind s.model) 2))
                  (solo-cap (compute-solo-lineage-cap is-ssm? (memory-governor-budget-mb) s.max-batch rwg-lvl)))
@@ -290,7 +290,7 @@
                      (plen (if (and (pair? pr) (fixnum? (car pr))) (:- (car pr) :fixnum) -1))
                      (pbuf (if (pair? pr) (cdr pr) #f))
                      (st-sym
-                      (:- (smp-exec-with-tail-effect-handlers
+                      (:- (actor-exec-with-tail-effect-handlers
                             (make-default-spec-effect-handlers)
                             (lambda ()
                               (run-self-spec-step-with-ctx!
@@ -334,13 +334,13 @@
             (when (pair? pending-hot)
               (let ((ht (:- (car pending-hot) :procedure)))
                 (set! pending-hot (cdr pending-hot))
-                (let-values (((hst hval) (smp-exec-run-fiber! sched 1 ht)))
+                (let-values (((hst hval) (actor-exec-run-fiber! sched 1 ht)))
                   (unless (eq? hst 'done)
                     (error "Hot priority=1 fiber unexpectedly suspended during spec-slice" hst))
                   (set! hot-results (cons hval hot-results))
                   (set! interleaves (fx+ interleaves 1)))))))
          (handlers (make-default-spec-effect-handlers (lambda (_pay) (run-one-hot!))))
-         (spec-res (smp-exec-with-tail-effect-handlers handlers spec-thunk 'kont-coop-spec-actor)))
+         (spec-res (actor-exec-with-tail-effect-handlers handlers spec-thunk 'kont-coop-spec-actor)))
     (let drain ()
       (when (pair? pending-hot)
         (run-one-hot!)

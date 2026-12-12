@@ -25,7 +25,7 @@
 
 Auditing the newly unified ADR-0195 HTTP short-circuit plane (`epistemic-short-circuit-adapter.ss`, `post-bandwidth-live-bridge.ss`, `draft-provider.ss`) jointly against Ceilings XXIII (Defect M8), XXIV (Defect M9), and XXX (Defect M22) exposed four coupled cross-plane bugs:
 
-1. *Defect M23a (`M8 x True-SMP` Cold-Miss Branch Pool Starvation & Cross-Epoch Release Safety)*:
+1. *Defect M23a (`M8 x Actor-Fanout` Cold-Miss Branch Pool Starvation & Cross-Epoch Release Safety)*:
    - `propose-lineage-tree-frontier-scratch!` forks `mb` branches via `post-bandwidth-spec-branch-fork!` and calls `post-bandwidth-spec-branch-commit!` with `verified? = (fx> added 0)` in its `dynamic-wind` cleanup.
    - Because `branch-gov-commit-winner!` only resets `active-branches` when `verified? = #t` and `base-epoch = committed-epoch`, **two consecutive cold lineage misses (`added == 0`) permanently saturate `active-branches = 8`**, starving every subsequent speculative wave (`m8-ep = -1`) forever.
    - Fix: Wave-scoped `branch-gov-release-wave!` + `post-bandwidth-spec-branch-finish!` releasing `min(active, wave-count)` strictly when `wave-epoch == committed-epoch` and executing a zero-clobber no-op when `wave-epoch != committed-epoch`.

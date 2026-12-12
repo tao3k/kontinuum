@@ -22,7 +22,7 @@
         :tao3k/kontinuum/std/algorithms/lowmem-asymmetric-silicon
         :tao3k/kontinuum/std/algorithms/lowmem-pingpong-stream
         :tao3k/kontinuum/std/algorithms/lowmem-energy-store
-        :tao3k/kontinuum/server/compute-plane/worker-executor
+        :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/runtime/residency/features/memory-governor-policy/policy)
 
 (export
@@ -243,7 +243,7 @@
          (old  (atomic-box-swap! %lsc-sched-box next (memory-order acquire-release))))
     (atomic-fxbox-fetch-add! %lsc-sched-swaps-b 1 (memory-order relaxed))
     (when (kont-fiber-scheduler? old)
-      (smp-exec-continuation-scheduler-close! old)
+      (actor-exec-continuation-scheduler-close! old)
       (atomic-fxbox-fetch-add! %lsc-sched-closed-b 1 (memory-order relaxed)))
     next))
 

@@ -5,7 +5,7 @@
 (export module-name module-runtime-plane library-roots formal-requirements)
 
 (def module-name 'delta-strata)
-(def module-runtime-plane 'true-smp)
+(def module-runtime-plane 'actor-plane)
 (def library-roots '("epistemic-microkernel" "async-microkernel-wave" "microkernel-serving" "unified-http-listener" "rest"))
 (def formal-requirements
   '("REQ-CART-1" "REQ-CART-2" "REQ-CART-3" "REQ-CART-4" "REQ-CART-5" "REQ-CART-6"

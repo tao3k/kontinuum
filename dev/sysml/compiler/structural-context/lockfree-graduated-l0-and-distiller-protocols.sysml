@@ -40,7 +40,7 @@ package LockFreeGraduatedL0AndDistillerProtocols {
     requirement def SealedFiveRouteAndZeroFfiPurity {
         doc /* REQ-W13-5: All Wave-13 capabilities preserve the sealed 5-route
              * OpenAI HTTP surface, introduce ZERO new C/FFI bindings, and maintain
-             * zero redundant smp/pure filenames. */
+             * zero redundant fanout/pure filenames. */
     }
 
     part def PaddedPerCpuStripedCounter {

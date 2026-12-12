@@ -23,7 +23,7 @@
         :tao3k/kontinuum/server/speculative-plane/draft-provider
         :tao3k/kontinuum/server/speculative-plane/external-draft
         :tao3k/kontinuum/runtime/continuation/features/effect-handlers/handlers
-        :tao3k/kontinuum/server/compute-plane/worker-executor
+        :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation)
 
 (export proto:/kontinuum-spec-actor
@@ -89,7 +89,7 @@
 (def %ss-coalesced-t1-steps      (make-atomic-fxbox 0))
 (def %ss-next-actor-id           (make-fx-counter 1))
 
-;; Supervised True-SMP `:std/actor` worker pool for concurrent multi-request fan-out.
+;; Supervised Actor-Fanout `:std/actor` worker pool for concurrent multi-request fan-out.
 (def %ss-pool-size-box (make-atomic-fxbox 0))
 
 ;;; Per-actor / per-fiber isolated scratch context (ZERO shared mutable buffers!).
@@ -277,7 +277,7 @@
               (set! r.last-tok nt)
               (set! r.decode-step (fx+ r.decode-step 1))
               (when r.stream?
-                (smp-post-emit-token! s r nt))
+                (fanout-post-emit-token! s r nt))
               (if (fx>= r.decode-step r.max-tokens)
                 'length
                 (lp (fx+ i 1))))))))))
@@ -291,21 +291,21 @@
 (def (%build-spec-effect-handlers (on-yield-fn : :procedure))
   (make-effect-handler-table
     (cons 'spec-lineage-propose
-          (smp-exec-tail-handler
+          (actor-exec-tail-handler
             (lambda (payload)
               (%propose-lineage-into-ctx!
                 (:- (vector-ref payload 0) gen-req)
                 (:- (vector-ref payload 1) :fixnum)
                 (:- (vector-ref payload 2) spec-actor-ctx)))))
     (cons 'spec-coda-prefetch
-          (smp-exec-tail-handler
+          (actor-exec-tail-handler
             (lambda (payload)
               (submit-cold-layer-prefetch!
                 (vector-ref payload 0)
                 (:- (vector-ref payload 1) :fixnum)
                 (:- (vector-ref payload 2) :fixnum)))))
     (cons 'spec-coda-evict
-          (smp-exec-tail-handler
+          (actor-exec-tail-handler
             (lambda (payload)
               (let ((comp (submit-cold-layer-evict!
                             (vector-ref payload 0)
@@ -315,7 +315,7 @@
                   (completion-wait! comp))
                 'evicted))))
     (cons 'spec-slice-yield
-          (smp-exec-tail-handler
+          (actor-exec-tail-handler
             (lambda (payload)
               (atomic-fxbox-fetch-add! %ss-fiber-yields 1 (memory-order relaxed))
               (on-yield-fn payload)
@@ -536,7 +536,7 @@
   => :symbol
   (if (effect-handler-installed? 'spec-slice-yield)
     (run-self-spec-step-with-ctx! st req eos %default-spec-ctx)
-    (:- (smp-exec-with-tail-effect-handlers
+    (:- (actor-exec-with-tail-effect-handlers
           (make-default-spec-effect-handlers)
           (lambda () (run-self-spec-step-with-ctx! st req eos %default-spec-ctx))
           'kont-self-spec-effect)

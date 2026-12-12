@@ -14,7 +14,7 @@
 ;;;   - Bounded amortized-O(1) FIFO resident response store eviction;
 ;;;   - Bounded inventory snapshot with truncation metadata;
 ;;;   - Wait-free O(1) atomic telemetry synced with legacy lifecycle boxes.
-;;; ZERO raw `mutex-lock!`, ZERO custom SMP wrappers, ZERO C/FFI, ZERO `Any`.
+;;; ZERO raw `mutex-lock!`, ZERO custom fan-out wrappers, ZERO C/FFI, ZERO `Any`.
 
 (export +state-handoff-default-max-entries+
         +state-handoff-default-max-inventory+

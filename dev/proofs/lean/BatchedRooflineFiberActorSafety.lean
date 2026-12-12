@@ -5,7 +5,7 @@
 --   1. Vectorized PTQ1_0 4-thread TG-LUT AMX unpacker alignment & 128-element coverage
 --   2. `KONT_SLICE_KEEP_GPU_X` GPU-resident `buf_X` continuity soundness (fail-closed)
 --   3. Rolling Coda 5x I/O amortization dominance for `w=4` speculative verification
---   4. True-SMP Scheme `:std/actor` per-actor `spec-actor-ctx` non-aliasing
+--   4. Actor-Fanout Scheme `:std/actor` per-actor `spec-actor-ctx` non-aliasing
 --   5. Cooperative SRFI-226 `'spec-slice-yield` priority=1 hot-fiber non-starvation
 --   6. Fail-closed `Audit0ULP` custody blocking `8x32` FP16 AMX under `require0Ulp = true`
 
@@ -87,10 +87,10 @@ structure SpecActorCtx where
   scratchTag : Nat
   hInjective : scratchTag = actorId
 
-/-- Theorem 4 (True-SMP Scheme Actor Scratch Non-Aliasing):
+/-- Theorem 4 (Actor-Fanout Scheme Actor Scratch Non-Aliasing):
     Any two distinct `:std/actor` workers (`a1.actorId ≠ a2.actorId`) own
     strictly disjoint scratch buffers (`a1.scratchTag ≠ a2.scratchTag`),
-    eliminating shared mutable FFI vector races under parallel SMP execution. -/
+    eliminating shared mutable FFI vector races under parallel fan-out execution. -/
 theorem actor_isolated_ctx_non_aliasing (a1 a2 : SpecActorCtx)
     (hne : a1.actorId ≠ a2.actorId) :
     a1.scratchTag ≠ a2.scratchTag := by

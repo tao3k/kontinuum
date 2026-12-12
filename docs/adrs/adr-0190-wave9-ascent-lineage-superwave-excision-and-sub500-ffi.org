@@ -1,4 +1,4 @@
-#+TITLE: ADR-0190: Wave-9 Ascent-Calibrated Zero-FFI Lineage Pool, Complete Superwave FFI Excision (-47 FFI to 455), Zero-SMP Production Filenames & Std.Ops SSOT
+#+TITLE: ADR-0190: Wave-9 Ascent-Calibrated Zero-FFI Lineage Pool, Complete Superwave FFI Excision (-47 FFI to 455), Zero-fan-out Production Filenames & Std.Ops SSOT
 #+AUTHOR: tao3k / Kontinuum Architecture
 #+DATE: 2026-12-08
 #+PROPERTY: ID kont-adr-0190
@@ -19,9 +19,9 @@ structural tensions constrained our pure Gerbil Scheme + Actor + Ascent mental m
    (=epoch_ledger.c= 138L, =lineage_cluster.c= 155L), dead dynamic C plugin / CUDA stubs
    (=c-kont-provider-*=), and zero-prod legacy getters kept the explicit FFI surface
    above 500 (=539=).
-3. *Redundant =smp-= Production Naming & Scattered Hash Duplicates*:
-   With True-SMP natively integrated into Gerbil's thread & Actor runtime, keeping a
-   separate =server/smp-plane/= directory and =smp-*.ss= / =idwr-smp-amb.ss= filenames
+3. *Redundant =fanout-= Production Naming & Scattered Hash Duplicates*:
+   With Actor-Fanout natively integrated into Gerbil's thread & Actor runtime, keeping a
+   separate =server/fanout-plane/= directory and =fanout-*.ss= / =idwr-fanout-amb.ss= filenames
    polluted the unified Actor mental model. Likewise, duplicate local FNV-64 / SplitMix64
    implementations remained scattered across =runtime/= and =server/=.
 
@@ -51,16 +51,16 @@ structural tensions constrained our pure Gerbil Scheme + Actor + Ascent mental m
    - Excise =c-kont-substrate-host-total-ram-bytes= (-1 FFI), =c-kont-provider-*= &
      =c-kont-linear-cuda-cublaslt-register-dynamic= (-5 FFI), =c-kont-model-spec-*= (-3 FFI),
      and 12 zero-prod / superseded engine, arena, DFA, and sampler FFI (-12 FFI).
-3. *Zero-=smp= Production Filename Convergence & =Std.Ops= SSOT Deduplication*:
-   - Rename =server/smp-plane/= -> =server/compute-plane/= (=worker-executor.ss=,
+3. *Zero-=fanout= Production Filename Convergence & =Std.Ops= SSOT Deduplication*:
+   - Rename =server/fanout-plane/= -> =server/compute-plane/= (=worker-executor.ss=,
      =worker-pool.ss=, =batch-prep.ss=, =batch-prep-core.ss=, =batch-prep-lanes.ss=,
      =quant-dispatch.ss=, =spec-verify.ss=, =spec-verify-lanes.ss=) and
-     =server/actor-protocol/idwr-smp-amb.ss= -> =server/actor-protocol/idwr-actor-amb.ss=
-     across all 108 importers (=PROD_SMP_FILENAMES=0=).
+     =server/actor-protocol/idwr-fanout-amb.ss= -> =server/actor-protocol/idwr-actor-amb.ss=
+     across all 108 importers (=PROD_FANOUT_FILENAMES=0=).
    - Consolidate duplicate FNV-64 / SplitMix64 helpers across 7 =runtime/= and =server/=
      modules onto =std/ops/hash-ops.ss= (=HashOps.=).
    - Enforce clean positive structural plane boundaries in =dev/check-actuator-boundary.ss=
-     Rule 4 (=std/= zero =csrc/ffi*= imports; production Scheme planes zero =smp= filenames),
+     Rule 4 (=std/= zero =csrc/ffi*= imports; production Scheme planes zero =fanout= filenames),
      without legacy dead-symbol blacklists.
 
 * Verification
@@ -68,7 +68,7 @@ structural tensions constrained our pure Gerbil Scheme + Actor + Ascent mental m
   (zero imports, =-DwarningAsError=true=, zero axioms).
 - *SysML v2 (#61st)*: =dev/sysml/compiler/structural-context/ascent-lineage-and-sub-five-hundred-ffi-protocols.sysml=
   (=sysml -validate -strict=, 0 errors, =Audit() = true=).
-- *Native Substrate & True-SMP M2 Pro (=:p8=)*:
+- *Native Substrate & Actor-Fanout M2 Pro (=:p8=)*:
   =EXACT_CKONT_FFI_TOTAL=455= (post-rebase with ADR-0188, cumulative =-564= explicit from =1,019=, >-55.3%),
-  =EXCISED_DYLIB_SYMBOLS=0=, =OTOOL_CRYPTO_SSL_HITS=0=, =PROD_SMP_FILENAMES=0=,
-  =UNRESOLVED_EXCISED_HITS=0=, all affected =--no-cache= True-SMP test suites =HARNESS-OK=.
+  =EXCISED_DYLIB_SYMBOLS=0=, =OTOOL_CRYPTO_SSL_HITS=0=, =PROD_FANOUT_FILENAMES=0=,
+  =UNRESOLVED_EXCISED_HITS=0=, all affected =--no-cache= Actor-Fanout test suites =HARNESS-OK=.

@@ -25,7 +25,7 @@ inductive AnchorVerdict where
 
 /-- Unified cross-plane state linking:
     - M29a: live Runtime.config semantic policy epoch <-> probationary distiller
-    - M29b: True-SMP Decision-Head Metal UMA mount exclusive lease + generation
+    - M29b: Actor-Fanout Decision-Head Metal UMA mount exclusive lease + generation
     - M29c: Decision-Head GDN prefix-anchor cache <-> soft-slot-limit & epochs -/
 structure CoherentUmaConfigState where
   -- M29a: Dynamic Config & Probationary Distiller Coherency

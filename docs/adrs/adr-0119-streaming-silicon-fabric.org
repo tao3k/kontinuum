@@ -56,7 +56,7 @@ serving gaps remained:
      =.m= files or Metal shader edits.
 2. *Pure Hexagonal Yuanxu DI (=Runtime.emmu +streaming-silicon-fabric=) with Explicit Sealed POO Types*:
    - Dedicated Lever-E FFI [[file:../../csrc/ffi-streaming-silicon-fabric.ss][ffi-streaming-silicon-fabric.ss]]
-     registered in =dev/build-smp-serve.ss=; hexagonal runtime module
+     registered in =dev/build-fanout-serve.ss=; hexagonal runtime module
      [[file:../../runtime/emmu/streaming-silicon-fabric.ss][streaming-silicon-fabric.ss]]
      mounted under
      [[file:../../runtime/emmu/features/streaming-silicon-fabric/types.ss][types.ss]],
@@ -99,7 +99,7 @@ serving gaps remained:
   [[file:../../t/integration/server/emmu-streaming-silicon-fabric-test.ss][emmu-streaming-silicon-fabric-test.ss]]
   and [[file:../../benchmarks/emmu-streaming-silicon-fabric-bench.ss][emmu-streaming-silicon-fabric-bench.ss]]
   verify live loopback TCP/HTTP1.1 + strict SSE streaming over resident Metal 3 MoE Ring +
-  ARM64 =I8MM Q6_K= Sparse LM-Head, 8-thread True-SMP contention, mid-stream UMA park/resume,
+  ARM64 =I8MM Q6_K= Sparse LM-Head, 8-thread Actor-Fanout contention, mid-stream UMA park/resume,
   mid-park Causal Firewall downgrade, and exact handle conservation (=opened == closed=).
 
 ** Consequences

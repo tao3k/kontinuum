@@ -15,11 +15,11 @@
 Prior to this convergence, =server/delta-strata/= retained =70= executable raw
 =mutex-lock!= / =mutex-unlock!= operations across =15= modules, leaving five
 concrete concurrency, memory-ordering, and continuation-escape hazards under
-True-SMP execution:
+Actor-Fanout execution:
 
 1. *Unsynchronized Bare-=set!= DCL Data Race (=ascent-policy-cone.ss=)*:
    =%policy-cone-prog= was read outside =%policy-cone-mu= and populated via
-   plain =set!= without acquire/release fences, allowing ARM64 True-SMP readers
+   plain =set!= without acquire/release fences, allowing ARM64 Actor-Fanout readers
    to observe a partially published Datalog program object.
 2. *SRFI-226 Delimited-Continuation Escape Deadlock Across Eight Core Guards*:
    =epistemic-microkernel.ss= (7-effect SRFI-226 policy table), =trap-syscall.ss=
@@ -46,8 +46,8 @@ True-SMP execution:
 
 * 2. Native =:std/sync/{atomic,mutex-guard}= Architecture
 
-All =15= modules converge directly onto Gerbil-SMP native primitives with zero
-custom SMP abstraction layers:
+All =15= modules converge directly onto Gerbil-Actor native primitives with zero
+custom fan-out abstraction layers:
 
 - *Owned-Mutex Escape-Safe Guards (=:std/sync/mutex-guard=)*:
   Every critical section uses =with-owned-mutex-wait= (=dynamic-wind= unwind on

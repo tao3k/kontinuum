@@ -12,7 +12,7 @@
 ;;;     7-9. `kont_msl_flash_gqa_cascade_priv_{f32,f16,q8}_d256`       (private tail split 7, 64t)
 ;;;
 ;;; Reuses shared d=256 CST helpers from `flash-gqa-d256-ast.ss`.
-;;; Compiled AOT True-SMP & standalone `gxi` shader CST module (composable with POO prototypes).
+;;; Compiled AOT Actor-Fanout & standalone `gxi` shader CST module (composable with POO prototypes).
 
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c/audit

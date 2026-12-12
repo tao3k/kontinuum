@@ -8,7 +8,7 @@
 ;;; official `:clan/poo/testing/property` PBT).
 ;;;
 ;;; Pure Scheme typed AOT module (zero FFI dependency) compiling cleanly
-;;; into BOTH Yuanxu test suites AND AOT True-SMP `gsc -O` binaries.
+;;; into BOTH Yuanxu test suites AND AOT Actor-Fanout `gsc -O` binaries.
 
 (import ./core-spec-sampler-oracles)
 

@@ -82,8 +82,8 @@ Live Evolution:
     4. Fail-closed collapse on hardware fault (=dusa_faulted_worker_fail_closed=),
     5. Monotonic commitment (=dusa_epoch_decision_monotonic=).
 
-*** 5. Gambit-SMP (SRFI-230 + SRFI-226) → Gerbil Scheme Actor Concurrency Spine
-- *Current foundation*: True-SMP Gambit runtime with SRFI-230 atomic pair CAS
+*** 5. Gambit-Multicore (SRFI-230 + SRFI-226) → Gerbil Scheme Actor Concurrency Spine
+- *Current foundation*: Actor-Fanout Gambit runtime with SRFI-230 atomic pair CAS
   & memory orders, SRFI-226 lock-free one-shot/multi-shot delimited
   continuations, Dekker seqCst cross-scheduler wake, and unified Gerbil
   =:std/actor= / =:std/sync/nursery= ([[file:../../../runtime/concurrency/interface.ss][runtime/concurrency]]).
@@ -95,7 +95,7 @@ Live Evolution:
      winning publications are linearizable and SATB-shaded
      (=epoch_cas_publish_linearizable=).
   2. *Dekker Cross-Scheduler Wake*: Device completions and revision notices
-     across Gambit SMP processors never lose wakeups (=epoch_wake_never_lost=).
+     across Gambit multicore processors never lose wakeups (=epoch_wake_never_lost=).
   3. *SRFI-226 One-Shot + Gerbil Actor Turn*: Every branch actor owns its
      continuation, parser cursor, Graph-KV handle, and =EpochGuard=. At a safe
      point (=ClauseCut= / effect resumption), =actorEpochTurn= authenticates

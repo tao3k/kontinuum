@@ -15,7 +15,7 @@
 --   6. strat_elided_zero_state_exact: FAST_ELIDED head with S_0 = 0 yields P = 0, R = 0 identically
 --   7. strat_tier_bytes_bounded: every EMMU tier (0..4) uses <= 32,768 B (<= 50% of 64 KiB FP32)
 --   8. strat_cow_and_elided_zero_bytes: COW_PARENT and FAST_ELIDED tiers require 0 serialized bytes
---   9. emmu_head_slice_disjoint: disjoint (kv_head / gdn_head) slices are data-race-free in SMP
+--   9. emmu_head_slice_disjoint: disjoint (kv_head / gdn_head) slices are data-race-free in fan-out
 --  10. emmu_exec_substrate_zero_policy: C EMMU execution substrate enforces policy_bits == 0
 
 namespace EmmuNativeSuper32AndStratGdnSafety

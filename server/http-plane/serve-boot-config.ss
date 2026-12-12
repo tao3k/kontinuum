@@ -44,7 +44,7 @@
 ;; (`runtime/residency/manifests/cli-serve-flags.json`), decoupled from heavy GPU/mesh binaries.
 (def (kontinuum-usage-string)
   (string-append
-    "Kontinuum Unified True-SMP Binary\n\n"
+    "Kontinuum Unified Actor-Fanout Binary\n\n"
     "Usage:\n"
     (proto-format-cli-serve-usage) "\n"
     "  kontinuum gateway [http-port]\n"

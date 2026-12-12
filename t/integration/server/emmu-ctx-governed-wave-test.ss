@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Live Apple Silicon Hardware E2E, Red-Team & 8x True-SMP Stress Suite
+;;; Live Apple Silicon Hardware E2E, Red-Team & 8x Actor-Fanout Stress Suite
 ;;; for ADR-0116 (Context-Governed Active-Shared & Spine-Pure Mega-Wave Engine
 ;;; x Live Native Mach UMA Pressure Sensor x Unified Island-2 Serving Closure).
 
@@ -280,7 +280,7 @@
           (check c4 => 200)
           (check (= (hash-get (tl-parse-json b4) "waves_observed") 2) => #t)))))))
 
-    (test-case "5. 8x True-SMP concurrent multi-tenant governed-wave stress (bit-exact EMA convergence)"
+    (test-case "5. 8x Actor-Fanout concurrent multi-tenant governed-wave stress (bit-exact EMA convergence)"
       (reset-emmu-session-telemetry!)
       (let* ((n-workers 8)
              (n-iters   12)
@@ -307,7 +307,7 @@
                                   (when (< i n-iters)
                                     (let-values (((c ct b) (dispatch-emmu-unified-wave-route
                                                              "POST" "/v1/emmu/sessions/governed-wave" payload)))
-                                      (unless (= c 200) (error "SMP governed-wave failed" c tid)))
+                                      (unless (= c 200) (error "fan-out governed-wave failed" c tid)))
                                     (step (+ i 1)))))))
                            acc)))))))
         (for-each thread-join! threads)

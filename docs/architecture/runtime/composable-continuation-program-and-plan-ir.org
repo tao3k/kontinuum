@@ -22,7 +22,7 @@ Accepted architectural charter and formal specification contract under feature
 namespace =Kontinuum.Architecture.ComposableContinuationProgramAndPlanIr= /
 =composable_continuation_program_and_plan_ir=.
 
-- *Priority 1 (Wedge A Foundation & Bench 1/2)*, *Priority 2 (Route 1 Programmable Inference VM, Async SMP Verifiers, 0-ULP RLVR/GRPO & Bench 3/4)*, *Priority 3 (Route 2 Levels 1--3: Scheme Plan Bytecode, Homoiconic Apple Silicon MSL Staging & Layer-4 NVIDIA CUDA Provider ABI)*, *Priority 4 (POO Algebraic 4-Axis MSL Tile Staging, Dynamic =dlopen()= Layer-4 CUDA Provider Plugins + =libcublasLt.so= Bridge, Live =rmsnorm_fwht_f32= Metal PSO Promotion, Relocatable Single-Bundle Workstation Distribution & CBMC #41--#42, [[file:../../adrs/adr-0053-poo-algebraic-msl-tile-staging-and-sdk.org][POO Algebraic Tile Staging Record]])*, and *Pure-Engine Convergence (Live Embedded =:gerbil-ascent= Semi-Naive Datalog inside C4 Graph-KV + Continuation VM Global Spine, Tier-3 SHA-256 Disk KV-Cartridge Hydration & Coalesced Multi-Turn GPU Feedback Prefill)*: *IMPLEMENTED & VERIFIED LIVE* on Portable C11 CPU, Apple M2 Pro Metal (including relocated =env -i= 27B =Ternary-Bonsai-2.5-27B-PTQ1_0.gguf= HTTP/SSE serving and live =Qwen2.5-3B-Instruct= =Q4_0= 0-ULP benchmarks), C++17 CUDA CI (native kernel registry frozen at =93u=), and formal proofs (=just verify-formal-unit composable-continuation-program-and-plan-ir=, 18/18 cold FunFlow nodes, CBMC #40--#42).
+- *Priority 1 (Wedge A Foundation & Bench 1/2)*, *Priority 2 (Route 1 Programmable Inference VM, Async fan-out Verifiers, 0-ULP RLVR/GRPO & Bench 3/4)*, *Priority 3 (Route 2 Levels 1--3: Scheme Plan Bytecode, Homoiconic Apple Silicon MSL Staging & Layer-4 NVIDIA CUDA Provider ABI)*, *Priority 4 (POO Algebraic 4-Axis MSL Tile Staging, Dynamic =dlopen()= Layer-4 CUDA Provider Plugins + =libcublasLt.so= Bridge, Live =rmsnorm_fwht_f32= Metal PSO Promotion, Relocatable Single-Bundle Workstation Distribution & CBMC #41--#42, [[file:../../adrs/adr-0053-poo-algebraic-msl-tile-staging-and-sdk.org][POO Algebraic Tile Staging Record]])*, and *Pure-Engine Convergence (Live Embedded =:gerbil-ascent= Semi-Naive Datalog inside C4 Graph-KV + Continuation VM Global Spine, Tier-3 SHA-256 Disk KV-Cartridge Hydration & Coalesced Multi-Turn GPU Feedback Prefill)*: *IMPLEMENTED & VERIFIED LIVE* on Portable C11 CPU, Apple M2 Pro Metal (including relocated =env -i= 27B =Ternary-Bonsai-2.5-27B-PTQ1_0.gguf= HTTP/SSE serving and live =Qwen2.5-3B-Instruct= =Q4_0= 0-ULP benchmarks), C++17 CUDA CI (native kernel registry frozen at =93u=), and formal proofs (=just verify-formal-unit composable-continuation-program-and-plan-ir=, 18/18 cold FunFlow nodes, CBMC #40--#42).
 - *Next Pure-Engine Convergence Phase*: real =csrc/= net LOC reduction via parametric MSL templates & Scheme staging consolidation, and every-layer 27B =residual_rmsnorm_fwht_f32= specialized MSL staging (127/128 norm+Hadamard dispatches/token); gateway routing, coding-agent HTTP proxies, and Cedar governance live strictly in *Weaver* per =REQ-GATEWAY-ENGINE-SEPARATION=.
 
 ** 1. Honest Structural Audit: Why Incremental Optimization Alone Cannot Separate Kontinuum from vLLM and SGLang
@@ -47,7 +47,7 @@ Three concrete architectural warning signs confirm this inversion:
    [[file:../../../kernel/tile-pipeline/objects.ss][tile-pipeline/objects.ss]] do
    not drive live forward execution or emit executable GPU/CPU code.
 2. *Under-Leveraging Scheme's Unique Capabilities*:
-   Using Gambit-SMP primarily to parallelize individual C helper loops and write
+   Using Gambit-Multicore primarily to parallelize individual C helper loops and write
    PBT reference oracles delivers capabilities that Rust + Rayon or C++ thread
    pools can replicate, while leaving Scheme's defining advantages ---
    *first-class delimited continuations (SRFI-226)*, *homoiconic staging /
@@ -111,7 +111,7 @@ at zero distance from the COW KV/SSM arena:
 3. =rewind-with-constraint=: microsecond atomic rollback of =BranchState= with
    counterfactual logit mask / tightened Byte-DFA / minimal diagnostic delta.
 4. =race-verified=: concurrent shared-prefix branches in one GPU batch overlapped
-   with SMP-parallel external verifiers (=pytest=, compiler, SQLite, Lean 4,
+   with fan-out-parallel external verifiers (=pytest=, compiler, SQLite, Lean 4,
    semantic contracts); upon first valid winner, atomic CAS cancels all losing
    siblings and reclaims their private COW slabs immediately.
 5. =set-loop-depth!=: zero-refold dynamic Looped-Depth escalation (=T=1 <-> T=3=)
@@ -212,7 +212,7 @@ Reverses the 71.8k LOC handwritten C inversion across three staged levels:
   =kv_cartridge= in =server/route-contract.ss=), stateless Global Spine
   pinning (=server/rollback-engine.ss=), deeper Tier-3 Disk KV-Cartridge
   hydration with immediate HBM spine re-pinning (=server/spec-pipeline.ss=,
-  =server/kv-disk-store.ss=), 19/19 True-SMP server unit suites
+  =server/kv-disk-store.ss=), 19/19 Actor-Fanout server unit suites
   (=agent-context-shield-test.ss=), 200/200 official PBT cases
   (=agent-shield-pbt-test.ss=), live HTTP/SSE E2E suite
   (=sealed-wedge-a-agent-hybrid-e2e-test.ss=), and verified Apple M2 Pro
@@ -234,11 +234,11 @@ Reverses the 71.8k LOC handwritten C inversion across three staged levels:
     (=disk_restored=#t=, *5.95x* cold-restart speedup =13,074.0 -> 2,196.4 ms=)
     and immediately pins HBM Global Spine for the next stateless turn
     (=global_spine_hit=#t=, =1,094.8 ms=).
-- *Priority 2 (Completed — Stage I-B: Route 1 Programmable Inference VM, Async SMP Verifiers, 0-ULP RLVR/GRPO & Bench 3/4)*:
+- *Priority 2 (Completed — Stage I-B: Route 1 Programmable Inference VM, Async fan-out Verifiers, 0-ULP RLVR/GRPO & Bench 3/4)*:
   Landed pure single-source Bounded Kontinuum Program IR & 0-ULP RLVR rollout
   schema ([[file:../../../compiler/program-ir/core.ss][compiler/program-ir/core.ss]],
   fail-closed hard budgets, zero =eval=/=shell_cmd=, atomic 6-tuple rollback
-  & COW prefix conservation algebra), True-SMP parallel verifier pipeline
+  & COW prefix conservation algebra), Actor-Fanout parallel verifier pipeline
   ([[file:../../../server/program-verifiers.ss][server/program-verifiers.ss]]:
   built-in JSON/keys/substrings, Byte-DFA regex, and opt-in
   =KONTINUUM_ALLOW_EXTERNAL_VERIFIER=1= isolated =sqlite3 :memory:= &
@@ -249,7 +249,7 @@ Reverses the 71.8k LOC handwritten C inversion across three staged levels:
   =vm-race-verified!=, =vm-set-loop-depth!=, =vm-with-linear-effect!=) wired
   into the sealed 5-route OpenAI surface
   (=server/route-contract.ss=, =server/metrics-routes.ss=,
-  =bin/kontinuum-serve.ss=). Verified by =22/22= True-SMP server unit suites
+  =bin/kontinuum-serve.ss=). Verified by =22/22= Actor-Fanout server unit suites
   ([[file:../../../t/integration/server/continuation-vm-test.ss][continuation-vm-test.ss]]),
   =200/200= official PBT cases
   ([[file:../../../t/yanxu/Compiler/contract-decoder/program-ir-pbt-test.ss][program-ir-pbt-test.ss]]),
@@ -258,12 +258,12 @@ Reverses the 71.8k LOC handwritten C inversion across three staged levels:
   =8/8= 0-ULP =G=8= parity + =ssm-snapshot= atomic rewind), and live Apple M2
   Pro Metal Bench 3 & Bench 4 on =Qwen2.5-3B-Instruct= (=Q4_0=, =audit= 0-ULP)
   ([[file:../../../benchmarks/bench-route1-continuation-vm-and-rlvr.ss][bench-route1-continuation-vm-and-rlvr.ss]]):
-  - *Bench 3 (Verifier-in-the-Loop Continuation Tree Search, =K=4= COW + SMP
+  - *Bench 3 (Verifier-in-the-Loop Continuation Tree Search, =K=4= COW + fan-out
     =sqlite3 :memory:= / =python3 -I -S= + SRFI-226 Rewind)*:
     ABBA SQLite search cuts end-to-end wall from =13,525.8 ms= (4x external
     HTTP, =4,960= prefilled prompt tokens) to =3,615.4 ms= (*3.74x* speedup,
     =1= shared prefill of =1,240= tokens, =reprefilled=0=, =234= COW blocks
-    saved, =3= CAS-pruned losers, =23.66--25.42 ms= SMP verification,
+    saved, =3= CAS-pruned losers, =23.66--25.42 ms= fan-out verification,
     =verified=#t=, =slabs_delta=0=); live =python3 -I -S= =race_verified=
     (=K=4=, branch 0 initial ban) verifies =fib(7)==13= in =2,422.2 ms=
     (=72= COW blocks saved, =3= losers pruned, =slabs_delta=0=); live
@@ -316,7 +316,7 @@ Reverses the 71.8k LOC handwritten C inversion across three staged levels:
     immediate HBM spine re-pinning, exact multi-stratum net-pinned slab delta
     accounting, and lockstep coalesced multi-sequence GPU feedback prefill
     waves (=vm-coalesced-feedback-prefill!=), surfacing telemetry under
-    =/metrics -> continuation_vm.prefill=. Verified across =24/24= True-SMP
+    =/metrics -> continuation_vm.prefill=. Verified across =24/24= Actor-Fanout
     server unit suites
     ([[file:../../../t/integration/server/continuation-vm-test.ss][continuation-vm-test.ss]]),
     =4/4= live HTTP E2E suites
@@ -356,14 +356,14 @@ Reverses the 71.8k LOC handwritten C inversion across three staged levels:
     replace monolithic exclusive GPU holding with single-wave FIFO cooperative
     quanta (=enqueue-scheduler-wave-quantum!= / =drain-scheduler-wave-quantum-one!=,
     active-VM shutdown drain guard, per-wave scoped =loop_passes=, and
-    out-of-lock True-SMP external verifier overlap), wire 0-ULP cross-sibling
+    out-of-lock Actor-Fanout external verifier overlap), wire 0-ULP cross-sibling
     Lineage-Shared Speculative Decoding (=speculative_w= in =[0, 8]=,
-    =smp-exec-spec-wave-core!= + =ProducerDigest=/=kv_scope=-salted
+    =actor-exec-spec-wave-core!= + =ProducerDigest=/=kv_scope=-salted
     =lineage_pool= + sub-wave batch packing), and add zero-recompute
     top-2-margin SRFI-226 counterfactual forking (=strategy: "fork_on_uncertainty"=,
     =fork_margin_threshold=). Verified by =280/280= official PBT cases
     ([[file:../../../t/yanxu/Compiler/contract-decoder/program-ir-pbt-test.ss][program-ir-pbt-test.ss]]),
-    =26/26= True-SMP server unit suites
+    =26/26= Actor-Fanout server unit suites
     ([[file:../../../t/integration/server/continuation-vm-spec-and-fork-test.ss][continuation-vm-spec-and-fork-test.ss]]),
     =4/4= live HTTP E2E suites
     ([[file:../../../t/integration/http/sealed-continuation-vm-rlvr-e2e-test.ss][sealed-continuation-vm-rlvr-e2e-test.ss]]),
@@ -394,7 +394,7 @@ Reverses the 71.8k LOC handwritten C inversion across three staged levels:
   multi-dimensional serving dominance vs SGLang / vLLM / MLX baselines.
 
 *** Four Binding Stop-Loss Rules
-1. *No more isolated single-function C -> =smp-pool= micro-loop sprints* that
+1. *No more isolated single-function C -> =fanout-pool= micro-loop sprints* that
    do not move end-to-end Bench 1--4 outcomes.
 2. *Freeze naive handwritten CUDA kernel expansion* (no further unprofiled CUDA
    GEMM/attention kernels without real hardware roofline justification or

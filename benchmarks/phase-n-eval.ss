@@ -11,7 +11,7 @@
 ;;;                 verifies Quint #18 `invOperatorPinnedBudgetImmutable` live on silicon!)
 ;;;            Measures healed T_1 envelope, B_itl, 4xSSE + 6.4K storm ITL p50/p95/MAX,
 ;;;            4/4 0-ULP output + 152k logits FNV-64 parity, and 0 HBM slab leaks.
-;;;   Exp N-B: True-SMP Disjoint-Slab Async DRAM->HBM Prefetch Overlap vs Sync Restore
+;;;   Exp N-B: Actor-Fanout Disjoint-Slab Async DRAM->HBM Prefetch Overlap vs Sync Restore
 ;;;            + 8-Session / 16-Turn Long-Horizon Tight-HBM Zero-Drift & Zero-Leak Stress
 ;;;            (`arena_blocks=760`, 8 distinct ~4K sessions = ~2,100 slabs = 2.8x HBM!).
 ;;;            Overlaps DRAM->HBM memcpy with BPE tokenization AND concurrent Metal GPU waves,
@@ -34,7 +34,7 @@
   (let* ((tag (string-append "PHASE_N_TENANT_" (number->string idx)))
          (unit (string-append
                  "[" tag "] epoch=" (number->string (+ 200 idx))
-                 " async_prefetch=disjoint_slab_smp invariant=zero_uaf_zero_drift "
+                 " async_prefetch=disjoint_slab_fanout invariant=zero_uaf_zero_drift "
                  "audit_sig=S" (number->string (* 41 (+ 1 idx)))
                  " accounting=separate_rss_hbm_dram_and_cumulative_kv_reads.\n")))
     (string-append "TENANT CONTEXT FOR " tag ":\n" (str-repeat unit repeat-k))))
@@ -139,7 +139,7 @@
       (finally (kill-pid! pid) (with-catch void (lambda () (process-status proc))) (close-port proc)))))
 
 ;; ============================================================================
-;; Exp N-B: True-SMP Async DRAM->HBM Prefetch Overlap + 8-Session / 16-Turn Stress
+;; Exp N-B: Actor-Fanout Async DRAM->HBM Prefetch Overlap + 8-Session / 16-Turn Stress
 ;; ============================================================================
 (def (run-exp-nb serve-bin model-dir dtype label async-pf? ref-resumes)
   (let* ((port (pick-free-port))
@@ -326,7 +326,7 @@
                  (= (hget na-heal "live_end") 0)
                  (= (hget na-pin "live_end") 0))
       (error "Exp N-A invariant failed!" name na-stat na-heal na-pin)))
-  ;; Exp N-B: Sync Restore (M) vs True-SMP Disjoint-Slab Async Prefetch (N) across 8 sessions / 16 turns.
+  ;; Exp N-B: Sync Restore (M) vs Actor-Fanout Disjoint-Slab Async Prefetch (N) across 8 sessions / 16 turns.
   (let* ((nb-sync  (run-exp-nb serve-bin model-dir dtype "Sync-Restore(M)" #f #f))
          (nb-async (run-exp-nb serve-bin model-dir dtype "Async-Prefetch(N)" #t (hget nb-sync "resumes"))))
     (displayln "  => Exp N-B Summary: Critical-Path Restore Stall "

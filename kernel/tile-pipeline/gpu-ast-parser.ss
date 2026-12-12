@@ -16,7 +16,7 @@
 ;;;       -> Literal `(equal? forward-tree reverse-tree)` Proof + `ParsedGpuUnitContract`.
 ;;;
 ;;;   Host / Verification plane module: keeps `:gerbil-parser` and `:clan/poo/*`
-;;;   completely out of the AOT True-SMP `kontinuum-serve` closure.
+;;;   completely out of the AOT Actor-Fanout `kontinuum-serve` closure.
 
 (import :clan/poo/object
         (only-in :clan/poo/type define-type Type. Record Bool Symbol String List element?)

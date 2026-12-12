@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; True-SMP Integration Suite: ADR-0059 §6 / ADR-0062 Stage X-2 Pure
+;;; Actor-Fanout Integration Suite: ADR-0059 §6 / ADR-0062 Stage X-2 Pure
 ;;; Declarative Layer-Slice Plan, Live Apple Metal 0-ULP Slice Invariance
 ;;; (`memcmp == 0` with Interleaved Hot-Request GPU Execution), SRFI-226
 ;;; Delimited-Continuation Yield/Resume on Stage X-1 Lanes B/C, 92% Hard-
@@ -15,7 +15,7 @@
         :std/sync/completion
         :tao3k/kontinuum/profiles/inference/concurrency-core
         :tao3k/kontinuum/server/http-plane/http-json
-        :tao3k/kontinuum/server/compute-plane/worker-executor
+        :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation)
 
@@ -27,11 +27,11 @@
     (c-kont-model-create n-layers 128 4 2 256 vocab tpb 20931)))
 
 (def (%run-live-cooperative-0ulp-case! (hybrid? : :boolean))
-  (smp-exec-reset!)
+  (actor-exec-reset!)
   (reset-memory-governor!)
   (reset-layer-slice-continuation-metrics!)
   (let* ((pol (make-concurrency-profile-desc 'x2-live 4 64 4 4 4 64 2 2 192 2 1))
-         (_   (smp-exec-install-policy! pol +ref-mem-envelope-27b-4g+))
+         (_   (actor-exec-install-policy! pol +ref-mem-envelope-27b-4g+))
          (_   (apply-memory-envelope-policy! +ref-mem-envelope-27b-4g+))
          (n-layers 4)
          (vocab 256)
@@ -91,7 +91,7 @@
                       (check slc-fnv => ref-fnv)))))))
           '((0 . 7) (1 . 19)))
         (let ((sm (layer-slice-continuation-metrics))
-              (em (smp-exec-metrics)))
+              (em (actor-exec-metrics)))
           (check (>= (hash-get sm "slice_segments_executed") 6) => #t)
           (check (>= (hash-get sm "slice_yields_total") 4) => #t)
           (check (>= (hash-get sm "slice_prefetch_submitted") 4) => #t)
@@ -99,7 +99,7 @@
           (check (>= (hash-get sm "slice_preempt_resumes") 2) => #t)
           (check (>= (hash-get em "lane_c_mem_preemptions") 2) => #t)
           (check (>= (hash-get em "lane_b_completed") 8) => #t)
-          (check (smp-exec-fiber-scheduler-suspended-count sched) => 0)))
+          (check (actor-exec-fiber-scheduler-suspended-count sched) => 0)))
       (lambda ()
         (emmu-seq-release-all! seq-ref)
         (emmu-seq-release-all! seq-slc)
@@ -111,7 +111,7 @@
         (check (emmu-arena-live-blocks arena) => 0)
         (emmu-arena-destroy! arena)
         (c-kont-model-destroy m)
-        (smp-exec-shutdown!)
+        (actor-exec-shutdown!)
         (reset-memory-governor!)))))
 
 (def layer-slice-continuation-test
@@ -160,10 +160,10 @@
       (%run-live-cooperative-0ulp-case! #t))
 
     (test-case "5. Real file-backed mmap GGUF: Lane B F_RDADVISE prefetch, 0-ULP slice & MADV_DONTNEED eviction"
-      (smp-exec-reset!)
+      (actor-exec-reset!)
       (reset-layer-slice-continuation-metrics!)
       (let* ((pol (make-concurrency-profile-desc 'x2-mmap 4 64 4 4 4 64 2 2 192 1 1))
-             (_   (smp-exec-install-policy! pol +ref-mem-envelope-27b-4g+))
+             (_   (actor-exec-install-policy! pol +ref-mem-envelope-27b-4g+))
              (gguf-path (string-append "/tmp/kont-x2-mmap-" (number->string (getpid)) "-"
                                        (number->string (inexact->exact (floor (* (now-s) 1000)))) ".gguf"))
              (m-src (c-kont-model-create 4 128 4 2 256 256 16 20933))
@@ -223,7 +223,7 @@
             (emmu-arena-destroy! arena)
             (c-kont-model-destroy m)
             (when (file-exists? gguf-path) (delete-file gguf-path))
-            (smp-exec-shutdown!)))))
+            (actor-exec-shutdown!)))))
 
     (test-case "6. Stage XV-3 Looped T=3 Semantic 3-Stage Slicing (Hot Core Pin + Tri-Window Coda + Live Metal 0-ULP)"
       ;; Pure policy invariants mirroring Lean 4 Theorems 1, 2, 6:
@@ -234,10 +234,10 @@
       (check (compute-looped-3stage-cuts 64 40 24 1) => '(40 48 56))
       (check (compute-looped-3stage-cuts 64 40 30 2) => '(40 48 56))
       ;; Live Looped T=3 Hybrid-SSM Metal 0-ULP verification: unsliced == 3-stage sliced!
-      (smp-exec-reset!)
+      (actor-exec-reset!)
       (reset-layer-slice-continuation-metrics!)
       (let* ((pol (make-concurrency-profile-desc 'xv3-looped 4 64 4 4 4 64 2 2 192 1 1))
-             (_   (smp-exec-install-policy! pol +ref-mem-envelope-27b-4g+))
+             (_   (actor-exec-install-policy! pol +ref-mem-envelope-27b-4g+))
              (m (c-kont-model-create-hybrid-ssm 6 128 4 2 1 4 32 32 4 "SSASAS" 0 0 0 256 256 16 20935))
              (_ (check (c-kont-model-attach-synthetic-looped-adapter m 2 4 3 3 8 8 8 16.0 2 0.5 1 2026) => 1))
              (arena (emmu-arena-create 16 (c-kont-model-kv-block-bytes m)))
@@ -277,4 +277,4 @@
             (check (emmu-arena-live-blocks arena) => 0)
             (emmu-arena-destroy! arena)
             (c-kont-model-destroy m)
-            (smp-exec-shutdown!)))))))
+            (actor-exec-shutdown!)))))))

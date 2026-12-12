@@ -264,8 +264,8 @@
                 (error "intentional-scratch-abort")))))
         (check (spec-draft-scratch-active-count coord) => 0)))
 
-    (test-case "True-SMP concurrent lease-slot borrow/swap/clear and live memo-cascade stress"
-      (let* ((slot        (create-spec-lease-slot 'smp-stress-slot))
+    (test-case "Actor-Fanout concurrent lease-slot borrow/swap/clear and live memo-cascade stress"
+      (let* ((slot        (create-spec-lease-slot 'fanout-stress-slot))
              (uaf-b       (make-atomic-fxbox 0))
              (dbl-b       (make-atomic-fxbox 0))
              (created-b   (make-atomic-fxbox 0))
@@ -342,11 +342,11 @@
                              (when (< i 80)
                                (spec-cascade-record-committed! 991234 0 hist 8)
                                (spec-cascade-propose-drafts!
-                                 "smp-c" #f #f 0 #f -1 40 2 4 0 hist 4 #f 991234 0 out)
+                                 "fanout-c" #f #f 0 #f -1 40 2 4 0 hist 4 #f 991234 0 out)
                                (when (= (modulo i 17) 0)
                                  (reset-live-spec-memo-index!))
                                (lp (+ i 1)))))))))
-                 ;; Thread 5: concurrent spec-wave-cascade SMP wave + external-draft leaf parity
+                 ;; Thread 5: concurrent spec-wave-cascade fan-out wave + external-draft leaf parity
                  (spawn
                    (lambda ()
                      (with-catch

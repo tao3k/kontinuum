@@ -12,7 +12,7 @@
 ;;;      (`spawn-native-selective-coalescing-actor!`, `idwr-mesh-actor-call`,
 ;;;       `idwr-mesh-actor-call-async`, `stop-idwr-mesh-actor!`):
 ;;;      - Replaces the legacy external mutex/condvar/append-list queue with
-;;;        Gerbil-SMP's own native `:std/actor` (`LocalActor`, zero-hop
+;;;        Gerbil-Actor's own native `:std/actor` (`LocalActor`, zero-hop
 ;;;        `DirectReplyPeer` `actor-call` / `actor-call-async`, inline atomic
 ;;;        `closed-slot`, and non-blocking selective `<- ... (else ...)`
 ;;;        mailbox extraction).
@@ -125,7 +125,7 @@
               (let lp ((batch (list first-item)) (cnt 1))
                 (if (fx>= cnt max-m)
                   (reverse batch)
-                  ;; Native Gerbil-SMP deadline-bounded selective mailbox extraction:
+                  ;; Native Gerbil-Actor deadline-bounded selective mailbox extraction:
                   ;; flushes IMMEDIATELY at 0ms once `max-m` fills, and blocks on
                   ;; native actor mailbox `timeout:` (zero `thread-sleep!`) until deadline!
                   (let ((rem (if (> deadline 0.0)
@@ -187,7 +187,7 @@
       hdl)))
 
 ;; ============================================================================
-;; 2. Live True-SMP Native Coalescing Mesh Actor (`REQ-IDWR-15`, `REQ-NAZAP-5`)
+;; 2. Live Actor-Fanout Native Coalescing Mesh Actor (`REQ-IDWR-15`, `REQ-NAZAP-5`)
 ;; ============================================================================
 
 (def (spawn-idwr-mesh-actor! gguf-path head-path

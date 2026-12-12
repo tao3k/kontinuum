@@ -334,7 +334,7 @@
           (check (sum-u32 gdn-c) => 0) (check (sum-u32 gqa-c) => 0)
           (check (%f32-exact-eq? o0 o0-s) => #t)
           (check (%f32-exact-eq? o1 o1-s) => #t))
-        ;; Real hardware 8-layer CPU SMP || Metal 19-core GPU ping-pong overlap!
+        ;; Real hardware 8-layer CPU fan-out || Metal 19-core GPU ping-pong overlap!
         (when (emmu-metal-async-ffn-available?)
           (init-emmu-metal-async-ffn-pool! B-mb M-ffn K-dim wg wu)
           (let-values (((ok c r) (execute-policy-sealed-hybrid-uma-pingpong!

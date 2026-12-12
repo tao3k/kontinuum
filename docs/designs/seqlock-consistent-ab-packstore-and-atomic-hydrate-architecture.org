@@ -4,7 +4,7 @@
 
 * 1. Problem Statement & Formal-Verification Blind Spot
 Audit of Ceiling XXXV (`UnifiedDecisionEscalationAndDurablePackstoreSafety.lean` and
-`std/algorithms/epistemic-decision-packstore.ss`) exposed five concrete True-SMP concurrency
+`std/algorithms/epistemic-decision-packstore.ss`) exposed five concrete Actor-Fanout concurrency
 and durability blind spots:
 
 - *M37a (Unfenced Seqlock Torn Snapshot & Seal Policy Drift)*: `decision-packstore-slab->words`

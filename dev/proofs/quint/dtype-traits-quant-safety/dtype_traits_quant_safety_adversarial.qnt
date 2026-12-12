@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
 // Adversarial mutant suite for `dtype_traits_quant_safety.qnt` (ADR-0050).
-// Verifies all 5 injected dtype-traits & SMP quantization bugs break invariants.
+// Verifies all 5 injected dtype-traits & fan-out quantization bugs break invariants.
 
 module dtype_traits_quant_safety_adversarial {
   import dtype_traits_quant_safety.* from "./dtype_traits_quant_safety"
@@ -12,7 +12,7 @@ module dtype_traits_quant_safety_adversarial {
     awqFalse0Ulp' = awqFalse0Ulp,
     fwhtWrapped' = fwhtWrapped,
     mxfp4SubnormalUb' = mxfp4SubnormalUb,
-    smpRowOverlap' = smpRowOverlap,
+    fanoutRowOverlap' = fanoutRowOverlap,
     stepCount' = stepCount + 1,
   }
 
@@ -21,7 +21,7 @@ module dtype_traits_quant_safety_adversarial {
     awqFalse0Ulp' = true,
     fwhtWrapped' = fwhtWrapped,
     mxfp4SubnormalUb' = mxfp4SubnormalUb,
-    smpRowOverlap' = smpRowOverlap,
+    fanoutRowOverlap' = fanoutRowOverlap,
     stepCount' = stepCount + 1,
   }
 
@@ -30,7 +30,7 @@ module dtype_traits_quant_safety_adversarial {
     awqFalse0Ulp' = awqFalse0Ulp,
     fwhtWrapped' = true,
     mxfp4SubnormalUb' = mxfp4SubnormalUb,
-    smpRowOverlap' = smpRowOverlap,
+    fanoutRowOverlap' = fanoutRowOverlap,
     stepCount' = stepCount + 1,
   }
 
@@ -39,16 +39,16 @@ module dtype_traits_quant_safety_adversarial {
     awqFalse0Ulp' = awqFalse0Ulp,
     fwhtWrapped' = fwhtWrapped,
     mxfp4SubnormalUb' = true,
-    smpRowOverlap' = smpRowOverlap,
+    fanoutRowOverlap' = fanoutRowOverlap,
     stepCount' = stepCount + 1,
   }
 
-  action mutSmpRowCollision: bool = all {
+  action mutFanoutRowCollision: bool = all {
     matrixOverflowed' = matrixOverflowed,
     awqFalse0Ulp' = awqFalse0Ulp,
     fwhtWrapped' = fwhtWrapped,
     mxfp4SubnormalUb' = mxfp4SubnormalUb,
-    smpRowOverlap' = true,
+    fanoutRowOverlap' = true,
     stepCount' = stepCount + 1,
   }
 
@@ -64,6 +64,6 @@ module dtype_traits_quant_safety_adversarial {
   run catchMxfp4SubnormalUbTest =
     init.then(mutMxfp4SubnormalUb).expect(not(invMxfp4NoSubnormalUb))
 
-  run catchSmpRowCollisionTest =
-    init.then(mutSmpRowCollision).expect(not(invSmpRowsDisjoint))
+  run catchFanoutRowCollisionTest =
+    init.then(mutFanoutRowCollision).expect(not(invFanoutRowsDisjoint))
 }

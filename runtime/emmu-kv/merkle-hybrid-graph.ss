@@ -40,7 +40,7 @@
         seal-and-dedup-emmu-merkle-prefix!
         compile-emmu-hybrid-layer-graph-plan/caps
         compile-emmu-hybrid-layer-graph-plan
-        execute-emmu-hybrid-graph-pingpong-smp!)
+        execute-emmu-hybrid-graph-pingpong-fanout!)
 
 (def +emmu-layer-kind-gdn-5tier+    0)
 (def +emmu-layer-kind-gqa-mix1024x+ 1)
@@ -169,7 +169,7 @@
 
 ;; Executes ANY parameterized hybrid layer schedule under Zero-Bubble Ping-Pong
 ;; Async Dual-Engine Overlap (`mode: 'async-dual`) or Unified Chase-Lev Stealing (`'unified-steal`).
-(def (execute-emmu-hybrid-graph-pingpong-smp! (plan : emmu-hybrid-graph-plan)
+(def (execute-emmu-hybrid-graph-pingpong-fanout! (plan : emmu-hybrid-graph-plan)
                                               (slab-pool : worker-slab-pool)
                                               (gdn-slice-fn! : :procedure)
                                               (gqa-slice-fn! : :procedure)
@@ -184,5 +184,5 @@
                  (gdn-slice-fn! L mb sidx)
                  (gqa-slice-fn! L mb sidx)))))
       (if (eq? mode 'unified-steal)
-        (execute-emmu-pingpong-unified-steal-smp! ovl slab-pool dispatch-emmu! ffn-fn!)
-        (execute-emmu-pingpong-async-engine-smp! ovl slab-pool dispatch-emmu! ffn-fn!)))))
+        (execute-emmu-pingpong-unified-steal-fanout! ovl slab-pool dispatch-emmu! ffn-fn!)
+        (execute-emmu-pingpong-async-engine-fanout! ovl slab-pool dispatch-emmu! ffn-fn!)))))

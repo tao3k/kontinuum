@@ -2,9 +2,9 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; True-SMP E2E & Adversarial Security Gate for ADR-0164 (REQ-JPROTO-56..60):
-;;;   1. REQ-JPROTO-56: Native True-SMP `compile --cas` enabled by default across
-;;;      `dev/just/build.just` (`build-smp-ffi`) and `dev/just/serve.just`
+;;; Actor-Fanout E2E & Adversarial Security Gate for ADR-0164 (REQ-JPROTO-56..60):
+;;;   1. REQ-JPROTO-56: Native Actor-Fanout `compile --cas` enabled by default across
+;;;      `dev/just/build.just` (`build-fanout-ffi`) and `dev/just/serve.just`
 ;;;      (`build-serve-libs`, `build-serve`, `build-serve-debug`), plus live
 ;;;      `attach-json-proto-extra-inputs` hashing all embedded `.json` files.
 ;;;   2. REQ-JPROTO-57: Zero unanchored `http-str-find-sub` route matchers across
@@ -86,7 +86,7 @@
 (def cas-default-build-unanchored-route-purge-and-tenant-stream-hardening-test
   (test-suite "ADR-0164 CAS default build, unanchored route purge, tenant isolation & stream F19"
 
-    (test-case "REQ-JPROTO-56: Default True-SMP compile --cas in Justfile & content-addressed json-proto extra-inputs"
+    (test-case "REQ-JPROTO-56: Default Actor-Fanout compile --cas in Justfile & content-addressed json-proto extra-inputs"
       (check (fx<= (count-file-lines "build.ss") 60) => #t)
       (check (sexp-file-has-symbol? "build.ss" 'attach-json-proto-extra-inputs) => #t)
       (check (sexp-file-has-symbol? "profiles/inference/json-proto-codec.ss" 'attach-json-proto-extra-inputs) => #t)

@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-;;; Live 8-core True-SMP verification driver for Kontinuum's unified
+;;; Live 8-core Actor-Fanout verification driver for Kontinuum's unified
 ;;; `Runtime.concurrency` (`atomic.ss`, `control.ss`, `nursery.ss`),
 ;;; `:std/actor` (`with-actor-nursery`, `DirectReplyPeer` `actor-call` /
 ;;; `actor-call-async`, `completion-try-abandon!`, `with-actor-context`,

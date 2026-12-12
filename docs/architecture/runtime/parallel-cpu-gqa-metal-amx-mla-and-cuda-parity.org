@@ -19,7 +19,7 @@
 
 ** 1. Context & Architectural Motivation
 
-A multi-backend compute audit across Portable C11 SMP CPU attention, Apple
+A multi-backend compute audit across Portable C11 fan-out CPU attention, Apple
 Silicon Metal MLA absorbed projections, NVIDIA CUDA frontier layer scheduling,
 and C11 file modularity exposed four high-leverage convergence opportunities:
 

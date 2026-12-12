@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Round 18 True-SMP Conformance Test (`M14a` + `M14b` + `M14c`):
+;;; Round 18 Actor-Fanout Conformance Test (`M14a` + `M14b` + `M14c`):
 ;;;   - M14a: Sparse-Interval 16-Wide ARM64 NEON Penalized & Biased Sampler
 ;;;     (`0` binary searches across untouched vocab, `0-ULP` FP64->FP32 floor skip)
 ;;;   - M14b: Explicit `top_n = -1` Zero-Waste Logprobs Gate vs legacy `top_n >= 0`
@@ -126,7 +126,7 @@
         (check tok-ref => 64)
         (check tok-neon => 64)))
 
-    (test-case "M14c: True-SMP penalized+biased batch sampling 0-ULP parity across w=1/4/8/auto"
+    (test-case "M14c: Actor-Fanout penalized+biased batch sampling 0-ULP parity across w=1/4/8/auto"
       (for-each
         (lambda (V)
           (let* ((R 16)
@@ -209,17 +209,17 @@
                   (s4 (make-s32vector R -1))
                   (s8 (make-s32vector R -1))
                   (sa (make-s32vector R -1)))
-              (check (smp-parallel-sample-logits-f32! V jobs-neg ref-neg clps1 tcnt1 tids1 tlps1 2 4) => 4)
-              (check (smp-parallel-sample-logits-f32! V jobs-zro ref-zro clps2 tcnt2 tids2 tlps2 2 4) => 4)
+              (check (fanout-sample-logits-f32! V jobs-neg ref-neg clps1 tcnt1 tids1 tlps1 2 4) => 4)
+              (check (fanout-sample-logits-f32! V jobs-zro ref-zro clps2 tcnt2 tids2 tlps2 2 4) => 4)
               (check ref-neg => ref-zro)
               ;; top_n=-1 skipped Pass 2; top_n=0 computed negative calibrated logprobs
               (check (f64vector-ref clps1 0) => 0.0)
               (check (< (f64vector-ref clps2 0) 0.0) => #t)
-              ;; M14c True-SMP penalized batch sampling across w=1, 4, 8, auto
-              (check (smp-parallel-sample-penalized-f32! packed R V params top-ks seeds steps h-all b-ids b-vals spans s1 active-w: 1) => R)
-              (check (smp-parallel-sample-penalized-f32! packed R V params top-ks seeds steps h-all b-ids b-vals spans s4 active-w: 4) => R)
-              (check (smp-parallel-sample-penalized-f32! packed R V params top-ks seeds steps h-all b-ids b-vals spans s8 active-w: 8) => R)
-              (check (smp-parallel-sample-penalized-f32! packed R V params top-ks seeds steps h-all b-ids b-vals spans sa active-w: 0) => R)
+              ;; M14c Actor-Fanout penalized batch sampling across w=1, 4, 8, auto
+              (check (fanout-sample-penalized-f32! packed R V params top-ks seeds steps h-all b-ids b-vals spans s1 active-w: 1) => R)
+              (check (fanout-sample-penalized-f32! packed R V params top-ks seeds steps h-all b-ids b-vals spans s4 active-w: 4) => R)
+              (check (fanout-sample-penalized-f32! packed R V params top-ks seeds steps h-all b-ids b-vals spans s8 active-w: 8) => R)
+              (check (fanout-sample-penalized-f32! packed R V params top-ks seeds steps h-all b-ids b-vals spans sa active-w: 0) => R)
               (check s1 => ref-zro)
               (check s4 => ref-zro)
               (check s8 => ref-zro)

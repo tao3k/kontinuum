@@ -468,6 +468,6 @@
             (spec-cn (engine-specialize EmmuKvTierDiskStoreEngine. ColdNoveltyServingRegime.)))
         (check (not (not (memq 'lstat-symlink-and-reserved-word-firewall caps))) => #t)
         (check (not (not (memq 'exact-disk-byte-budget-conservation caps))) => #t)
-        (check (cdr (assq 'parallel-smp-io? spec-pb)) => #t)
+        (check (cdr (assq 'parallel-fanout-io? spec-pb)) => #t)
         (check (cdr (assq 'lstat-nofollow? spec-cn)) => #t))
       (%cleanup-registered-tmp-dirs!))))

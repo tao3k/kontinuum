@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Property-based, O(1) complexity, micro-benchmark, and True-SMP verification
+;;; Property-based, O(1) complexity, micro-benchmark, and Actor-Fanout verification
 ;;; for Single-Authority EMMU-KV Convergence across `runtime/emmu-kv/` engines
 ;;; (`emmu-slab-arena`, `tier-dram-bank`, `delc-zero-trust-ensemble`,
 ;;; `delc-right-affine-algebra`) and thin `server/emmu-kv-tiering-plane/` adapters.
@@ -215,7 +215,7 @@
                => 'closed-rejected)
         (delc-kv-transfer-reopen!)))
 
-    (test-case "True-SMP 4-thread atomic latency, slice exclusion, and exact-once EMMU-KV close"
+    (test-case "Actor-Fanout 4-thread atomic latency, slice exclusion, and exact-once EMMU-KV close"
       (reset-kv-tiering-stats!)
       (delc-reset-sink-tail-transfer-stats!)
       ;; Slice mutual exclusion blocks overlapping offload/restore inside runtime/emmu-kv

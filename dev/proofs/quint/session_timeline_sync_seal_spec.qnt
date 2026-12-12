@@ -27,7 +27,7 @@ module session_timeline_sync_seal_spec {
   var diskSaves: int
   var diskLoads: int
 
-  // In-flight decoded actor snapshots (two concurrent SMP actors)
+  // In-flight decoded actor snapshots (two concurrent fan-out actors)
   var actorPending: int -> bool
   var actorSnapRev: int -> int
   var actorSnapTurns: int -> int

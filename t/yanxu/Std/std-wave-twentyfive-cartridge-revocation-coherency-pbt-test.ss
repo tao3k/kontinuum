@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Wave-25 (Ceiling XLII / Defects M41a-M41e) Hygienic `Std.Testing`
-;;; POO PBT, O(1) Complexity, True-SMP Seqlock, Non-Laundering PackStore &
+;;; POO PBT, O(1) Complexity, Actor-Fanout Seqlock, Non-Laundering PackStore &
 ;;; Cross-Plane Bridge Coherency Suite
 ;;; (`t/yanxu/Std/std-wave-twentyfive-cartridge-revocation-coherency-pbt-test.ss`).
 
@@ -28,7 +28,7 @@
         :tao3k/kontinuum/server/http-plane/decision-collapse-coordinator)
 
 (export wave-twentyfive-cartridge-revocation-coherency-pbt-test
-        wave-twentyfive-bridge-packstore-and-smp-seqlock-test)
+        wave-twentyfive-bridge-packstore-and-fanout-seqlock-test)
 
 (def (%mk-tmp-dir (tag : :string)) => :string
   (let ((d (string-append "/tmp/kont_w18_" tag "_" (number->string (getpid)) "_"
@@ -167,8 +167,8 @@
   "Wave-25 M41a/M41b Proof-Carrying Cartridge & PackStore PBT + O(1)"
   CartridgeRevocationCoherencySpec.)
 
-(def wave-twentyfive-bridge-packstore-and-smp-seqlock-test
-  (test-suite "Wave-25 M41b/M41c/M41d Bridge Coherency, Seqlock True-SMP & Zero-Any Std"
+(def wave-twentyfive-bridge-packstore-and-fanout-seqlock-test
+  (test-suite "Wave-25 M41b/M41c/M41d Bridge Coherency, Seqlock Actor-Fanout & Zero-Any Std"
     (test-case "REQ-LCRC-3: PostBandwidthLiveBridge mutated reverify & semantic policy reload propagate to dc"
       (let* ((br    (epistemic-bridge-create))
              (dc    (epistemic-decision-collapse-create 64 0.75))
@@ -208,9 +208,9 @@
             (check (and (memq 'retract evts) (memq 'reverify-mutated evts) (memq 'policy-bump evts)) ? values))
           (decision-collapse-detach-bridge-observer! obsid))))
 
-    (test-case "REQ-LCRC-4: StillSlabIface & True-SMP concurrent seqlock stress on skill-cartridge-bank"
+    (test-case "REQ-LCRC-4: StillSlabIface & Actor-Fanout concurrent seqlock stress on skill-cartridge-bank"
       (let* ((cap-all (fxior +PCC-CAP-READ-AST+ +PCC-CAP-PURE-DECISION+))
-             (bank    (skill-cartridge-bank-create 18 "iface-smp" "gram-smp" cap-all 128 7500))
+             (bank    (skill-cartridge-bank-create 18 "iface-fanout" "gram-fanout" cap-all 128 7500))
              (dc      (epistemic-decision-collapse-create 128 0.75))
              (slab-if (StillSlabIface bank))
              (torn-bx (make-atomic-fxbox 0))
@@ -220,8 +220,8 @@
         (check (fx>= (StillSlabIface-byte-footprint slab-if) (fx* 128 128)) => #t)
         (decision-collapse-attach-cartridge-bank! bank dc)
         ;; Pre-seed host-native entry 9001
-        (skill-cartridge-bank-import! bank 18 "iface-smp" "gram-smp" cap-all 0 #t 5 9001 1 0 9500 "native-ok" 1)
-        ;; Launch 3 concurrent reader threads + 1 writer/revoker thread under True-SMP
+        (skill-cartridge-bank-import! bank 18 "iface-fanout" "gram-fanout" cap-all 0 #t 5 9001 1 0 9500 "native-ok" 1)
+        ;; Launch 3 concurrent reader threads + 1 writer/revoker thread under Actor-Fanout
         (let* ((readers
                 (map (lambda (_tid)
                        (thread-start!
@@ -245,7 +245,7 @@
                     (lambda ()
                       (let lp ((i 0))
                         (when (fx< i 400)
-                          (skill-cartridge-bank-import! bank 18 "iface-smp" "gram-smp" cap-all 7 #t 9 9002 2 1 9100 "for-v" 0)
+                          (skill-cartridge-bank-import! bank 18 "iface-fanout" "gram-fanout" cap-all 7 #t 9 9002 2 1 9100 "for-v" 0)
                           (skill-cartridge-bank-verify-local! bank 9002 (lambda (_k _c _t) #t))
                           (decision-collapse-seed-from-cartridge! bank 9002 dc)
                           (when (fx= (fxremainder i 40) 0)

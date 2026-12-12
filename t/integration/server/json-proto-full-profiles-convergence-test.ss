@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; ADR-0140 (`REQ-JPROTO-11..15`) True-SMP Integration & Bit-Exact Parity Test:
+;;; ADR-0140 (`REQ-JPROTO-11..15`) Actor-Fanout Integration & Bit-Exact Parity Test:
 ;;;   - REQ-JPROTO-11: Apple Silicon (`macos-apple-silicon.ss`) L1 `json-proto`
 ;;;     nested `hardware` + `concurrency` POO inheritance, 39 dispatch rules,
 ;;;     101 staged specs across 9 tables, 19 semantic kernel families, fail-closed
@@ -68,11 +68,11 @@
       (check (hardware-profile-desc-ssm-pool-mib +ref-hw-apple9-m4max-128gb+) => 16384)
       (check (hardware-profile-desc-ssm-ring-max-mib +ref-hw-apple9-m4max-128gb+) => 2048)
       (check (hardware-profile-desc-tier3-disk-mib +ref-hw-apple9-m4max-128gb+) => 32768)
-      (check (hardware-profile-desc-smp-workers +ref-hw-apple9-m4max-128gb+) => 12)
+      (check (hardware-profile-desc-host-workers +ref-hw-apple9-m4max-128gb+) => 12)
       ;; Max inherits complete concurrency record from Pro
       (check (equal? (lower-concurrency-desc (.ref AppleSiliconMaxProfile. 'concurrency))
                      +ref-concurrency-27b-m2pro+) => #t)
-      (check (concurrency-profile-desc-id +ref-concurrency-27b-m2pro+) => 'm2pro-27b-smp-8)
+      (check (concurrency-profile-desc-id +ref-concurrency-27b-m2pro+) => 'm2pro-27b-fanout-8)
       (check (concurrency-profile-desc-pool-workers +ref-concurrency-27b-m2pro+) => 8)
       (check (concurrency-profile-desc-kv-slice-slabs +ref-concurrency-27b-m2pro+) => 128)
       ;; Dispatch rules (38 + genesis = 39) & 9 staged spec tables (101 total)

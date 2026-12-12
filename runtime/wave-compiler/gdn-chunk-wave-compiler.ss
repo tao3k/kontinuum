@@ -13,12 +13,12 @@
 ;;;   1. Dynamic Chunk-Wave Planner (`compile-gdn-chunk-wave-plan`): selects
 ;;;      L1-resident chunking (`T <= 32`, Gram <= `8 KiB`), computes exact state
 ;;;      sweep reduction (`4*T -> 2`, `32x` at `T=16`), COW snapshot bytes saved
-;;;      (`2 MiB/layer`), and balanced `(chain, head)` slices across True-SMP.
-;;;   2. Zero-Rollback Speculative Verification (`execute-gdn-wy-eval-smp!` +
-;;;      `execute-gdn-wy-commit-prefix-smp!`): evaluates all `T` draft tokens
+;;;      (`2 MiB/layer`), and balanced `(chain, head)` slices across Actor-Fanout.
+;;;   2. Zero-Rollback Speculative Verification (`execute-gdn-wy-eval-fanout!` +
+;;;      `execute-gdn-wy-commit-prefix-fanout!`): evaluates all `T` draft tokens
 ;;;      against immutable `S_0`, then commits ONLY the accepted prefix
 ;;;      `commit_len in [0, T]` in ONE write sweep (zero 60 MiB COW copy!).
-;;;   3. Parallel Chunked Prefill/Multi-Token (`execute-gdn-wy-fused-smp!`):
+;;;   3. Parallel Chunked Prefill/Multi-Token (`execute-gdn-wy-fused-fanout!`):
 ;;;      dispatches disjoint head slices across Chase-Lev workers (`1W == 8W`
 ;;;      literal `0-ULP` bit-identity).
 ;;; Strictly ZERO dynamic Any types, ZERO blocking thread sleeps, ZERO env overrides.
@@ -43,9 +43,9 @@
         gdn-chunk-wave-plan-gram-bytes
         compile-gdn-chunk-wave-plan/caps
         compile-gdn-chunk-wave-plan
-        execute-gdn-wy-eval-smp!
-        execute-gdn-wy-commit-prefix-smp!
-        execute-gdn-wy-fused-smp!)
+        execute-gdn-wy-eval-fanout!
+        execute-gdn-wy-commit-prefix-fanout!
+        execute-gdn-wy-fused-fanout!)
 
 (def +gdn-wy-max-chunk+ 32)
 
@@ -102,7 +102,7 @@
 
 ;; Read-only speculative evaluation: computes all `T` outputs & deltas across
 ;; disjoint head slices without mutating `s-f32` (`S_0` remains bit-exact).
-(def (execute-gdn-wy-eval-smp! (plan : gdn-chunk-wave-plan)
+(def (execute-gdn-wy-eval-fanout! (plan : gdn-chunk-wave-plan)
                                (s-f32 : :f32vector)
                                (q-f32 : :f32vector)
                                (k-f32 : :f32vector)
@@ -125,10 +125,10 @@
                     s-f32 q-f32 k-f32 v-f32 alpha-f32 beta-f32
                     nh 0 nh T dk dv delta-f32 out-f32)))
           (unless (fx= ok 1)
-            (error "execute-gdn-wy-eval-smp!: C GDN WY eval failed" nh T dk dv))
+            (error "execute-gdn-wy-eval-fanout!: C GDN WY eval failed" nh T dk dv))
           1)
         (begin
-          (dynamic-wave-execute-smp!
+          (dynamic-wave-execute-fanout!
             slices slab-pool
             (lambda (_wid _slab sidx)
               (let* ((hlo (fx* sidx per))
@@ -137,13 +137,13 @@
                             s-f32 q-f32 k-f32 v-f32 alpha-f32 beta-f32
                             nh hlo hhi T dk dv delta-f32 out-f32)))
                 (unless (fx= ok 1)
-                  (error "execute-gdn-wy-eval-smp!: C slice failed" hlo hhi T))))
+                  (error "execute-gdn-wy-eval-fanout!: C slice failed" hlo hhi T))))
             slices 1)
           slices)))))
 
 ;; Single-sweep prefix commit: advances `s-f32` by exactly `commit-len in [0, T]` tokens.
 ;; When `commit-len == 0`, returns immediately with zero writes (zero-rollback reject!).
-(def (execute-gdn-wy-commit-prefix-smp! (plan : gdn-chunk-wave-plan)
+(def (execute-gdn-wy-commit-prefix-fanout! (plan : gdn-chunk-wave-plan)
                                         (s-f32 : :f32vector)
                                         (k-f32 : :f32vector)
                                         (delta-f32 : :f32vector)
@@ -152,7 +152,7 @@
                                         (slab-pool : worker-slab-pool)) => :fixnum
   (using (p plan :- gdn-chunk-wave-plan)
     (unless (and (fx>= commit-len 0) (fx<= commit-len p.chunk-len))
-      (error "execute-gdn-wy-commit-prefix-smp!: invalid commit-len" commit-len p.chunk-len))
+      (error "execute-gdn-wy-commit-prefix-fanout!: invalid commit-len" commit-len p.chunk-len))
     (if (fx= commit-len 0)
       0
       (let* ((nh      p.n-heads)
@@ -166,10 +166,10 @@
           (let ((ok (simd-gdn-wy-commit-heads-range!
                       s-f32 k-f32 delta-f32 alpha-f32 nh 0 nh T commit-len dk dv)))
             (unless (fx= ok 1)
-              (error "execute-gdn-wy-commit-prefix-smp!: C GDN WY commit failed" nh commit-len))
+              (error "execute-gdn-wy-commit-prefix-fanout!: C GDN WY commit failed" nh commit-len))
             1)
           (begin
-            (dynamic-wave-execute-smp!
+            (dynamic-wave-execute-fanout!
               slices slab-pool
               (lambda (_wid _slab sidx)
                 (let* ((hlo (fx* sidx per))
@@ -177,12 +177,12 @@
                        (ok  (simd-gdn-wy-commit-heads-range!
                               s-f32 k-f32 delta-f32 alpha-f32 nh hlo hhi T commit-len dk dv)))
                   (unless (fx= ok 1)
-                    (error "execute-gdn-wy-commit-prefix-smp!: C slice failed" hlo hhi commit-len))))
+                    (error "execute-gdn-wy-commit-prefix-fanout!: C slice failed" hlo hhi commit-len))))
               slices 1)
             slices))))))
 
 ;; Fused parallel chunked prefill / multi-token GDN step (eval + commit in one wave).
-(def (execute-gdn-wy-fused-smp! (plan : gdn-chunk-wave-plan)
+(def (execute-gdn-wy-fused-fanout! (plan : gdn-chunk-wave-plan)
                                 (s-f32 : :f32vector)
                                 (q-f32 : :f32vector)
                                 (k-f32 : :f32vector)
@@ -203,16 +203,16 @@
            (per     (fxquotient (fx+ nh (fx- workers 1)) workers))
            (slices  (fxquotient (fx+ nh (fx- per 1)) per)))
       (unless (and (fx>= clen 0) (fx<= clen T))
-        (error "execute-gdn-wy-fused-smp!: invalid commit-len" clen T))
+        (error "execute-gdn-wy-fused-fanout!: invalid commit-len" clen T))
       (if (fx= slices 1)
         (let ((ok (simd-gdn-wy-fused-heads-range!
                     s-f32 q-f32 k-f32 v-f32 alpha-f32 beta-f32
                     nh 0 nh T clen dk dv delta-f32 out-f32)))
           (unless (fx= ok 1)
-            (error "execute-gdn-wy-fused-smp!: C GDN WY fused failed" nh T clen))
+            (error "execute-gdn-wy-fused-fanout!: C GDN WY fused failed" nh T clen))
           1)
         (begin
-          (dynamic-wave-execute-smp!
+          (dynamic-wave-execute-fanout!
             slices slab-pool
             (lambda (_wid _slab sidx)
               (let* ((hlo (fx* sidx per))
@@ -221,6 +221,6 @@
                             s-f32 q-f32 k-f32 v-f32 alpha-f32 beta-f32
                             nh hlo hhi T clen dk dv delta-f32 out-f32)))
                 (unless (fx= ok 1)
-                  (error "execute-gdn-wy-fused-smp!: C slice failed" hlo hhi T clen))))
+                  (error "execute-gdn-wy-fused-fanout!: C slice failed" hlo hhi T clen))))
             slices 1)
           slices)))))

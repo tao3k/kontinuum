@@ -13,7 +13,7 @@
 ;;;   - Dynamically supports ALL 3 `DecisionHeadKindSymbol` architectures
 ;;;     (`option-set-interactor-bilinear`, `linear-probe`, `mlp-verifier`)
 ;;;     for ANY hidden/set/layer/head/FFN geometry.
-;;;   - Exclusive True-SMP UMA mount lease (`DecisionHeadUmaLeaseEngine.`) +
+;;;   - Exclusive Actor-Fanout UMA mount lease (`DecisionHeadUmaLeaseEngine.`) +
 ;;;     M22 zero-copy resident execution (`decision-head-eval-device-resident!`)
 ;;;     over reset-immune `storage-kind = 0` device buffers, with clean automatic
 ;;;     CPU fallback when the resolved profile is `'portable-cpu` or no compiled

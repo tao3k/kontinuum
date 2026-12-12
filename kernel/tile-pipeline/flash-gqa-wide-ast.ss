@@ -13,7 +13,7 @@
 ;;;      10. `kont_msl_flash_gqa_s8_merge_d256`             (Split-8 d=256 merge)
 ;;;
 ;;; Also exports shared d=256 CST helpers reused by `lineage-gqa-d256-ast.ss`.
-;;; Compiled AOT True-SMP & standalone `gxi` shader CST module (composable with POO prototypes).
+;;; Compiled AOT Actor-Fanout & standalone `gxi` shader CST module (composable with POO prototypes).
 
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c/audit

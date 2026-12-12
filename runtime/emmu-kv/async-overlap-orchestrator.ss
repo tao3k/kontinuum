@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Gerbil-Scheme True-SMP Zero-Bubble Ping-Pong Dual-Engine Overlap &
+;;; Gerbil-Scheme Actor-Fanout Zero-Bubble Ping-Pong Dual-Engine Overlap &
 ;;; Hysteresis-Guarded EMMU KV Tier Migration Orchestrator
 ;;; (`runtime/emmu-kv/async-overlap-orchestrator.ss`, ADR-0104).
 ;;;
@@ -44,8 +44,8 @@
         compile-emmu-tier-hysteresis-policy
         decide-emmu-block-tier-migration
         migrate-emmu-block-tier!
-        execute-emmu-pingpong-unified-steal-smp!
-        execute-emmu-pingpong-async-engine-smp!)
+        execute-emmu-pingpong-unified-steal-fanout!
+        execute-emmu-pingpong-async-engine-fanout!)
 
 (defstruct emmu-pingpong-overlap-plan
   ((batch-size  : :fixnum)
@@ -194,7 +194,7 @@
 ;;   overhead, automatic cross-engine work-stealing, and strict 0-ULP equivalence!
 ;;   - `emmu-slice-fn!` receives `(layer mb-id slice-idx)` where `mb-id` is `0` or `1`
 ;;   - `ffn-slice-fn!`  receives `(layer mb-id slice-idx)` where `mb-id` is `0` or `1`
-(def (execute-emmu-pingpong-unified-steal-smp! (plan : emmu-pingpong-overlap-plan)
+(def (execute-emmu-pingpong-unified-steal-fanout! (plan : emmu-pingpong-overlap-plan)
                                                (slab-pool : worker-slab-pool)
                                                (emmu-slice-fn! : :procedure)
                                                (ffn-slice-fn! : :procedure)) => :fixnum
@@ -205,7 +205,7 @@
           (tot   (fx+ p.emmu-slices p.ffn-slices))
           (w     p.workers))
       ;; Prologue: Layer 0, MB0 EMMU
-      (dynamic-wave-execute-smp!
+      (dynamic-wave-execute-fanout!
         es slab-pool
         (lambda (_wid _slab sidx) (emmu-slice-fn! 0 0 sidx))
         (fxmin es w) 1)
@@ -213,7 +213,7 @@
       (let lp ((L 0 :- :fixnum))
         (when (fx< L nl)
           ;; Stage A: EMMU(L, MB1) || FFN(L, MB0) in ONE unified Chase-Lev wave!
-          (dynamic-wave-execute-smp!
+          (dynamic-wave-execute-fanout!
             tot slab-pool
             (lambda (_wid _slab idx)
               (if (fx< idx es)
@@ -223,7 +223,7 @@
           ;; Stage B: if next layer exists, EMMU(L+1, MB0) || FFN(L, MB1) in ONE wave!
           (let ((L1 (fx+ L 1)))
             (when (fx< L1 nl)
-              (dynamic-wave-execute-smp!
+              (dynamic-wave-execute-fanout!
                 tot slab-pool
                 (lambda (_wid _slab idx)
                   (if (fx< idx es)
@@ -232,16 +232,16 @@
                 w 1)))
           (lp (fx+ L 1))))
       ;; Epilogue: Final Layer (nl - 1), MB1 FFN
-      (dynamic-wave-execute-smp!
+      (dynamic-wave-execute-fanout!
         fs slab-pool
         (lambda (_wid _slab sidx) (ffn-slice-fn! (fx- nl 1) 1 sidx))
         (fxmin fs w) 1)
       (fx- (fx* 2 nl) 1))))
 
 ;; True Heterogeneous Dual-Engine Async Overlap (`dynamic-wave-execute-async!` || GPU-VPT):
-;;   Submits CPU-EMMU slices asynchronously onto the True-SMP Chase-Lev pool while
+;;   Submits CPU-EMMU slices asynchronously onto the Actor-Fanout Chase-Lev pool while
 ;;   simultaneously executing the external GPU-VPT/FFN command callback on the caller thread!
-(def (execute-emmu-pingpong-async-engine-smp! (plan : emmu-pingpong-overlap-plan)
+(def (execute-emmu-pingpong-async-engine-fanout! (plan : emmu-pingpong-overlap-plan)
                                               (slab-pool : worker-slab-pool)
                                               (cpu-emmu-slice-fn! : :procedure)
                                               (gpu-ffn-wave-fn! : :procedure)) => :fixnum
@@ -250,7 +250,7 @@
           (es p.emmu-slices)
           (w  p.workers))
       ;; Prologue: Layer 0, MB0 CPU-EMMU
-      (dynamic-wave-execute-smp!
+      (dynamic-wave-execute-fanout!
         es slab-pool
         (lambda (_wid _slab sidx) (cpu-emmu-slice-fn! 0 0 sidx))
         (fxmin es w) 1)

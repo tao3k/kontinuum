@@ -111,7 +111,7 @@
 ;; `'cancelled`, `'timeout`, or `'oom`.
 (def (spec-cleanup-aborted-req! (req-id : :string)) => :void
   (let ((had-ctrl? (and (take-spec-ctrl! req-id) #t))
-        (had-tail? (smp-post-discard-stream-tail! req-id)))
+        (had-tail? (fanout-post-discard-stream-tail! req-id)))
     (when (or had-ctrl? had-tail?)
       (atomic-fxbox-fetch-add! *spec-aborted-cleanups* 1 (memory-order relaxed))))
   (void))
@@ -141,7 +141,7 @@
             (set! r.last-tok nt)
             (set! r.decode-step (fx+ r.decode-step 1))
             (when r.stream?
-              (smp-post-emit-token! s r nt))
+              (fanout-post-emit-token! s r nt))
             (if (fx>= r.decode-step r.max-tokens)
               (begin
                 (atomic-fxbox-fetch-add! *spec-forced-span-tokens* (fx+ emitted 1) (memory-order relaxed))
@@ -451,7 +451,7 @@
                                  (set! r.last-tok nt)
                                  (set! r.decode-step (fx+ r.decode-step 1))
                                  (when r.stream?
-                                   (smp-post-emit-token! s r nt))
+                                   (fanout-post-emit-token! s r nt))
                                  (if (fx>= r.decode-step r.max-tokens)
                                    'length
                                    (commit-loop (fx+ i 1))))))))))

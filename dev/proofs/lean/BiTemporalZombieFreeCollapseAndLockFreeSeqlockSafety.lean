@@ -3,7 +3,7 @@
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
   Wave-17 (Ceiling XXXV / Defects M34a-M34e) Formal Proof:
-  Bi-Temporal Zombie-Free Causal-Epoch Still Slab, Lock-Free True-SMP Seqlock
+  Bi-Temporal Zombie-Free Causal-Epoch Still Slab, Lock-Free Actor-Fanout Seqlock
   Tier-Zero Serving, Request-Cone Symmetry & SRFI-230 Still Wire-Ring Bounds.
 
   Machine-checked with standalone zero-import Lean 4 (`lean -DwarningAsError=true`,
@@ -237,7 +237,7 @@ theorem seqlockOddSequenceRejectsReader
 
 /-- Theorem 9 (Blue-Team M34c Closure — Lock-Free Tier-Zero Zero Metal Wait):
     Because `blueCanServe` is completely independent of `st.metalMutexHeld`, a
-    Tier-Zero L0 hit succeeds with `0 ms` wait even when another SMP core holds
+    Tier-Zero L0 hit succeeds with `0 ms` wait even when another fan-out core holds
     the Metal GPU mutex during a 486 ms Tier-One miss. -/
 theorem lockFreeTierZeroIndependentOfMetalMutex
     (st : CollapseMachine) (reqKey reqCone minConfBp sBefore sAfter : Nat)

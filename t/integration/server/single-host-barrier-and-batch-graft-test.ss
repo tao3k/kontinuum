@@ -11,7 +11,7 @@
 ;;;   - M4: Dual L2-cluster partition & local-first steal order, live back-to-back
 ;;;     `shm_batch_ops.c` Dekker zero-syscall adaptive spin-then-sleep waves
 ;;;     (verifying exact digests, 0 stuck pins, `zero-syscall-wakes + cond-wakes == dispatches`),
-;;;     and `server/compute-plane/worker-pool.ss` persistent hot-P-core worker QoS wiring.
+;;;     and `runtime/concurrency/features/actor-worker-pool/pool.ss` persistent hot-P-core worker QoS wiring.
 ;;;   - M5a / M8: Native `16 KiB` `MTLBuffer(bytesNoCopy:)` alignment & triple-overlap.
 ;;;
 ;;; Grounded in `SingleHostBarrierAndBatchGraftSafety.lean` (10/10 -> 100/100)
@@ -22,7 +22,8 @@
         :std/sync/atomic
         :std/sync/threads
         :std/time/time
-        :tao3k/kontinuum/server/compute-plane/worker-pool
+        :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
+        :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/draft-staging
         :tao3k/kontinuum/server/actor-protocol/shm-slab-lane
         :tao3k/kontinuum/server/actor-protocol/offheap-data-lane
         :tao3k/kontinuum/server/actor-protocol/silicon-concurrency)
@@ -144,7 +145,7 @@
                 (check (atomic-fxbox-ref torn (memory-order acquire)) => 0))))
           (lambda () (close-spec-memo-index! idx)))))
 
-    (test-case "M4 dual L2-cluster partition, live spin-barrier SHM waves & smp-pool QoS"
+    (test-case "M4 dual L2-cluster partition, live spin-barrier SHM waves & fanout-pool QoS"
       ;; Pure dual L2-cluster partition & local-first steal order
       (let-values (((a0 a1 b0 b1) (m4-partition-dual-cluster 256 4 4))
                    ((c0 c1 d0 d1) (m4-partition-dual-cluster 256 8 4))
@@ -158,7 +159,7 @@
       (check (m4-pick-cluster-cursor 1 10 0) => 0)
       (check (m4-pick-cluster-cursor 0 0 0) => -1)
 
-      ;; Live back-to-back parallel fill+verify SHM waves on native True-SMP Gambit pool!
+      ;; Live back-to-back parallel fill+verify SHM waves on native Actor-Fanout Gambit pool!
       (let* ((path (string-append "/tmp/kont_r14_m4t_" (number->string (getpid)) "_"
                                   (number->string (inexact->exact (floor (* (time->seconds (current-time)) 1000000.0))))
                                   ".ring"))
@@ -172,7 +173,7 @@
             (let* ((out (make-u64vector (fx* 32 4) 0))
                    (bv  (vector 14 1 32 out)))
               (do ((w 0 (fx+ w 1))) ((fx= w 8))
-                ;; 32 x 64 KiB = 2 MiB (>= 1 MiB fanout threshold) exercises True-SMP multi-core!
+                ;; 32 x 64 KiB = 2 MiB (>= 1 MiB fanout threshold) exercises Actor-Fanout multi-core!
                 (check (u64vector? (shm-ring-fill-seal-batch-par!
                                      ring 32 w 65536 stream-id: 1 base-block-idx: (fx* w 32)
                                      audit-0ulp?: #t workers: 8 out-u64: out)) => #t)
@@ -187,16 +188,16 @@
           (lambda ()
             (close-shm-slab-ring! ring unlink?: #t))))
 
-      ;; smp-pool.ss persistent hot-P-core worker execution sanity
-      (let ((pool (create-smp-worker-pool 4 16))
+      ;; fanout-pool.ss persistent hot-P-core worker execution sanity
+      (let ((pool (create-actor-worker-pool 4 16))
             (acc (make-atomic-fxbox 0)))
         (dynamic-wind void
           (lambda ()
-            (smp-pool-for-each-range! pool 64
+            (actor-pool-for-each-range! pool 64
               (lambda (_tid _sb lo hi)
                 (atomic-fxbox-fetch-add! acc (fx- hi lo) (memory-order relaxed))))
             (check (atomic-fxbox-ref acc (memory-order acquire)) => 64))
-          (lambda () (smp-worker-pool-close! pool)))))
+          (lambda () (actor-worker-pool-close! pool)))))
 
     (test-case "M5a native 16 KiB bytesNoCopy alignment & M8 triple-overlap algebra"
       (check (m5-bytes-nocopy-eligible? 32768 65536 16384) => #t)

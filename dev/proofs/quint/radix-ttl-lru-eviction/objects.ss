@@ -23,7 +23,7 @@
     scope-paths: '("csrc/core/scheduler.c"
                    "csrc/verify/verify_kv_quant.c"
                    "models/oracles/core-oracles.ss"
-                   "server/compute-plane/worker-pool.ss")
+                   "runtime/concurrency/features/actor-worker-pool/pool.ss")
     quint-spec: "dev/proofs/quint/radix-ttl-lru-eviction/radix_ttl_lru_eviction.qnt"
     quint-adversarial: "dev/proofs/quint/radix-ttl-lru-eviction/radix_ttl_lru_eviction_adversarial.qnt"
     quint-invariant: "invAll"

@@ -7,7 +7,7 @@
   128B Cache-Line Header Compensation, Modulo-2^60 Seqlock Wrap & Zero-SIGSEGV
   Flat Dispatch Table):
     1. Gambit 64-bit unsigned fixnum ceiling (`< 2^60`, empirically verified on
-       True-SMP `gxi`: `2^60 - 1` is fixnum, `2^60` boxes to Bignum) & exact
+       Actor-Fanout `gxi`: `2^60 - 1` is fixnum, `2^60` boxes to Bignum) & exact
        30-dimension 2-bit Dusa packing (`30 * 2 = 60`).
     2. Full 256-bit FWHT signature lossless 5-lane unboxed encoding
        (`4 * 60 + 16 = 256` bits, every lane `< 2^60`, `0` dropped bits,
@@ -23,7 +23,7 @@
        and flat procedures allocate `0 B` closure frames per invocation.
 
   Note on Formal Division of Labor:
-    Stateful True-SMP concurrency protocols (STW-GC safepoint vs. odd Seqlock
+    Stateful Actor-Fanout concurrency protocols (STW-GC safepoint vs. odd Seqlock
     AB-BA deadlock freedom, `still` slab hardware-doorbell refcount pinning,
     sentinel revocation safety, and bounded Seqlock retry yielding) live exclusively in Quint:
     `dev/proofs/quint/gambit_zero_ffi_emmu_slab_spec.qnt`.

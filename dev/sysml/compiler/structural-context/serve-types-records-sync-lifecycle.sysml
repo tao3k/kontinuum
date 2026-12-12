@@ -38,7 +38,7 @@ package ServeTypesRecordsSyncLifecycle {
   }
 
   requirement def <'REQ-STRS-1'> NativeStdSyncConvergence {
-    doc /* All scheduler serving record, mailbox, ingress, and fact-invalidation synchronization shall converge directly onto native Gerbil :std/sync/atomic and :std/sync/mutex-guard with zero raw mutex-lock! calls and zero custom SMP counter wrappers. */
+    doc /* All scheduler serving record, mailbox, ingress, and fact-invalidation synchronization shall converge directly onto native Gerbil :std/sync/atomic and :std/sync/mutex-guard with zero raw mutex-lock! calls and zero custom fan-out counter wrappers. */
   }
 
   requirement def <'REQ-STRS-2'> MultiWaiterAtomicEgressWakeup {
@@ -50,7 +50,7 @@ package ServeTypesRecordsSyncLifecycle {
   }
 
   requirement def <'REQ-STRS-4'> ExactOnceResourceReclamation {
-    doc /* Request resource reclamation shall be gated by an exact-once 0-to-1 atomic CAS scoped to the request lifecycle, eliminating concurrent double-free under True-SMP actors. */
+    doc /* Request resource reclamation shall be gated by an exact-once 0-to-1 atomic CAS scoped to the request lifecycle, eliminating concurrent double-free under Actor-Fanout actors. */
   }
 
   requirement def <'REQ-STRS-5'> CoalescingBoundedFactInvalidation {
@@ -62,7 +62,7 @@ package ServeTypesRecordsSyncLifecycle {
   }
 
   verification def VerifyServeTypesRecordsSyncLifecycle {
-    doc /* Closed-loop verification combining Lean 4 proofs, Quint state-machine simulation, zero-GPU Std.Testing PBT/complexity/bench, and GAMBOPT=p4 True-SMP nursery stress. */
+    doc /* Closed-loop verification combining Lean 4 proofs, Quint state-machine simulation, zero-GPU Std.Testing PBT/complexity/bench, and GAMBOPT=p4 Actor-Fanout nursery stress. */
     objective {
       verify requirement : NativeStdSyncConvergence;
       verify requirement : MultiWaiterAtomicEgressWakeup;

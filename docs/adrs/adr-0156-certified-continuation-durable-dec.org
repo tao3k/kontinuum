@@ -21,7 +21,7 @@
 ** Decision
 
 1. *Full De-C of Zero-Syscall `durable-streaming-checkpoint` (`-887L` C/H/FFI + CBMC deleted)*:
-   - Physically deleted `kont_emmu_durable_streaming_checkpoint.h`, `substrate_durable_streaming_checkpoint.c`, `ffi-durable-streaming-checkpoint.ss`, and `dev/proofs/cbmc/emmu-durable-streaming-checkpoint/harness.c`; removed `csrc/ffi-durable-streaming-checkpoint` from [[file:../../dev/build-smp-serve.ss][build-smp-serve.ss]].
+   - Physically deleted `kont_emmu_durable_streaming_checkpoint.h`, `substrate_durable_streaming_checkpoint.c`, `ffi-durable-streaming-checkpoint.ss`, and `dev/proofs/cbmc/emmu-durable-streaming-checkpoint/harness.c`; removed `csrc/ffi-durable-streaming-checkpoint` from [[file:../../dev/build-fanout-serve.ss][build-fanout-serve.ss]].
    - Migrated [[file:../../runtime/emmu/durable-checkpoint-codec.ss][durable-checkpoint-codec.ss]] and [[file:../../runtime/emmu/durable-streaming-checkpoint.ss][durable-streaming-checkpoint.ss]] to 100% pure Gerbil-Scheme using `:std/crypto/digest` (`sha256`) and `:std/encoding/hex` (`hex-encode`) directly, preserving exact 88-byte LE canonical serialization, constant-time 32-byte digest comparison, Dual-Slot A/B self-heal, poison-proof rotation, and monotonic quarantine latching.
    - Promoted `durable-streaming-checkpoint` into `+emmu-scheme-pure-domains+` in [[file:../../runtime/emmu/features/scheme-pure-boundary/objects.ss][objects.ss]] (now 7 zero-FFI pure-Scheme EMMU domains).
 2. *Minimal-POSIX Kernel Syscall Leaf Slimming (`~-1,850L` C/H/FFI + 3 pure-math CBMC harnesses deleted)*:

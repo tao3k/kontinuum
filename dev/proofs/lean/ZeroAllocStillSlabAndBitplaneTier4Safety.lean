@@ -113,14 +113,14 @@ theorem unbounded_trace_zero_alloc_and_wellformed
 -- 2. Unbounded Integer 0-ULP Progressive Bit-Plane Exactness & Dynamic Scaling
 -- ============================================================================
 
-def resolvedSmpThreads (hostNcpu : Nat) : Nat :=
+def resolvedFanoutThreads (hostNcpu : Nat) : Nat :=
   if hostNcpu ≥ 1 then hostNcpu else 1
 
-/-- Universal dynamic-SMP thread count over all `hostNcpu : Nat` (never fixed at 8). -/
-theorem dynamic_smp_threads_universal (hostNcpu : Nat) :
-    resolvedSmpThreads hostNcpu ≥ 1 ∧
-    (hostNcpu ≥ 1 → resolvedSmpThreads hostNcpu = hostNcpu) := by
-  unfold resolvedSmpThreads
+/-- Universal dynamic-fan-out thread count over all `hostNcpu : Nat` (never fixed at 8). -/
+theorem dynamic_fanout_threads_universal (hostNcpu : Nat) :
+    resolvedFanoutThreads hostNcpu ≥ 1 ∧
+    (hostNcpu ≥ 1 → resolvedFanoutThreads hostNcpu = hostNcpu) := by
+  unfold resolvedFanoutThreads
   split
   · constructor <;> omega
   · constructor

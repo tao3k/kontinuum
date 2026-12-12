@@ -8,7 +8,7 @@
 Following Wave-22 (Ceiling XL) hardening of =still-arena-ops.ss= and =shm-slab-engine.ss=,
 a Red-Team adversarial audit of the immediately layered pure-Scheme COW KV/MLA/SSM slab
 arena (=runtime/emmu-kv/emmu-slab-arena.ss=, ADR-0191, 756 lines) exposed five structural
-concurrency, lifecycle, and refcount conservation defects under True-SMP multi-core execution:
+concurrency, lifecycle, and refcount conservation defects under Actor-Fanout multi-core execution:
 
 - *M40a (Non-Atomic Destroy, Closed-Arena UAF & Unchecked Zero-Fill Leak)*:
   =emmu-slab-arena-closed?= was a plain non-atomic boolean mutated outside =arena.mu=,

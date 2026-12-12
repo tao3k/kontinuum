@@ -37,7 +37,7 @@ package AscentMonotonicLongHorizonFixpoint {
 
   requirement <'REQ-AMLH-4'> ConfluentStratifiedOrderIndependence {
     doc /* Lattice join over fact bitsets MUST be commutative, associative, and
-           idempotent while stratumId advances monotonically across SMP workers. */
+           idempotent while stratumId advances monotonically across fan-out workers. */
     attribute latticeConfluent : Boolean = true;
     attribute stratumMonotonic : Boolean = true;
     require constraint { latticeConfluent and stratumMonotonic }

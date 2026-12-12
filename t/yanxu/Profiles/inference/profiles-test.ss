@@ -223,7 +223,7 @@
             (check (.@ mac-hw silicon-target) => 'apple8-m2pro)
             (check (.@ mac-m4 ram-mib) => 131072)
             (check (.@ cu89-hw max-sram-bytes) => 49152)
-            (check (.@ cu90-hw smp-workers) => 16)
+            (check (.@ cu90-hw host-workers) => 16)
             (check (compiled-runtime-profile-require-audit-0ulp? cp) => #t)
             (check (> (compiled-runtime-profile-bundle-digest cp) 0) => #t)))))
 

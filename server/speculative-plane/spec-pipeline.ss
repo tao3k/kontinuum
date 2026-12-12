@@ -6,7 +6,7 @@
 ;;; Feature: speculative-pipeline-vsync-lifecycle-closure
 ;;;
 ;;; Backwards-compatible facade for `Server.speculative-plane` uniting:
-;;;   - `spec-egress-broker.ss`    (drain-safe True-SMP SSE post-egress broker)
+;;;   - `spec-egress-broker.ss`    (drain-safe Actor-Fanout SSE post-egress broker)
 ;;;   - `spec-prefix-admission.ss` (strict-prefix disk hydration & request init)
 ;;;   - `spec-decode-step.ss`      (VSync-clamped four-tier decode & abort cleanup)
 ;;; plus POO / tracked CLOS-MOP, `Std.Telemetry`, and `Std.Pipelines` wiring.
@@ -41,17 +41,17 @@
         parse-spec-options
         build-gen-req
         build-kont-response-meta
-        start-smp-post-worker!
-        stop-smp-post-worker!
-        smp-post-worker-active?
-        smp-post-emit-token!
-        smp-post-emit-token-nosig!
-        smp-post-egress-flush-signal!
-        smp-post-emit-done!
-        smp-post-discard-stream-tail!
-        smp-post-clear-stream-tails!
-        smp-post-stream-tail-count
-        smp-post-egress-metrics
+        start-fanout-post-worker!
+        stop-fanout-post-worker!
+        fanout-post-worker-active?
+        fanout-post-emit-token!
+        fanout-post-emit-token-nosig!
+        fanout-post-egress-flush-signal!
+        fanout-post-emit-done!
+        fanout-post-discard-stream-tail!
+        fanout-post-clear-stream-tails!
+        fanout-post-stream-tail-count
+        fanout-post-egress-metrics
         sweep-expired-sessions!
         admit-req!
         extract-stratum-prefix-entries
@@ -87,7 +87,7 @@
 (def (spec-pipeline-telemetry-snapshot)
   (let ((h (spec-decode-step-metrics)))
     (hash-put! h "disk_overhydrate_rejects" (spec-disk-overhydrate-rejects))
-    (hash-put! h "egress" (smp-post-egress-metrics))
+    (hash-put! h "egress" (fanout-post-egress-metrics))
     h))
 
 ;;; =========================================================================
@@ -98,9 +98,9 @@
   feature-name:           'speculative-pipeline-vsync-lifecycle
   implementation-name:    'modular-drain-safe-vsync-four-tier-speculative-pipeline
   zero-ulp-exact?:        #t
-  start-egress-worker!:   start-smp-post-worker!
-  stop-egress-worker!:    stop-smp-post-worker!
-  egress-worker-active?:  smp-post-worker-active?
+  start-egress-worker!:   start-fanout-post-worker!
+  stop-egress-worker!:    stop-fanout-post-worker!
+  egress-worker-active?:  fanout-post-worker-active?
   clamp-vsync-dimensions: spec-vsync-clamped-dimensions
   break-even-admissible?: spec-break-even-admissible?
   disk-prefix-admissible?: spec-disk-prefix-admissible?

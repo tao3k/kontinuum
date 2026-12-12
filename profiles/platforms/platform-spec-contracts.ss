@@ -42,7 +42,7 @@
       (list 'ssm-pool-mib     ProtoInteger default-ssm-pool)
       (list 'ssm-ring-max-mib ProtoInteger default-ssm-ring)
       (list 'tier-disk-mib    ProtoInteger default-tier-disk)
-      (list 'smp-workers      ProtoInteger default-workers))))
+      (list 'host-workers      ProtoInteger default-workers))))
 
 (def PlatformDispatchRuleContract
   (ProtoRecord
@@ -73,7 +73,7 @@
 (def PlatformConcurrencyContract
   (ProtoRecord
     (list
-      (list 'id                      ProtoSymbol  'default-smp)
+      (list 'id                      ProtoSymbol  'default-fanout)
       (list 'pool-workers            ProtoInteger 8)
       (list 'pool-scratch-cap        ProtoInteger 128)
       (list 'min-batch-tokenize      ProtoInteger 4)
@@ -139,7 +139,7 @@
     (.ref hw 'ssm-pool-mib)
     (.ref hw 'ssm-ring-max-mib)
     (.ref hw 'tier-disk-mib)
-    (.ref hw 'smp-workers)))
+    (.ref hw 'host-workers)))
 
 (def (lower-staged-spec s)
   (make-staged-kernel-spec

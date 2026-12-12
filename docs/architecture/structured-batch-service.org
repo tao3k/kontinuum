@@ -659,7 +659,7 @@ appends its pieces directly to the request's list. =finish-req!= then sends
 =done= through the shared queue. The private list has no independent byte
 credit. With an initial backlog of =a=, appending =n= events with no pops
 traverses =n*a + n*(n-1)/2= old cons cells, counted by =Terminal.append_cost=.
-[[file:../../server/spec-pipeline.ss::(def (start-smp-post-worker!][Post worker]] ·
+[[file:../../server/spec-pipeline.ss::(def (start-fanout-post-worker!][Post worker]] ·
 [[file:../../server/serve-types.ss::(def (req-push-event!][Event list]] ·
 [[file:../../bin/kontinuum-serve.ss::(def (finish-req!][Finalization]]
 
@@ -704,7 +704,7 @@ failed the corresponding Quint assertions.
 
 *** When a full Gerbil channel has no readable hint
 
-In the compiled SMP =:std/sync/channel= capacity-one path, the producer claims
+In the compiled fan-out =:std/sync/channel= capacity-one path, the producer claims
 the tail by CAS, stores its payload and then publishes the slot sequence. A
 consumer claims the head before clearing the payload and recycling the slot.
 For any position =p= the four observations below follow from the two sequence
@@ -1020,7 +1020,7 @@ The dense route has three handoffs.
 | Metal queue and retirement owner | The device reads the bound resource at execution. Keep the slot exclusive until the original =(queue,slot,epoch)= completes and retires at the FIFO head. Retain outputs in original ordinal order. Other slots may stage independently when their physical buffers are disjoint. |
 
 The CPU performing the copy needs a happens-before path from the actor's
-acquire. One sequenced execution suffices. If another SMP processor takes
+acquire. One sequenced execution suffices. If another fan-out processor takes
 over, the Gerbil message or migrated continuation must carry that ordering
 and the immutable table. The C11 control passes one shard through a collecting
 actor to a separate submitter. When the submitter acquires the release-published
@@ -1276,7 +1276,7 @@ final mask or a copied shard number can all select the wrong ID.
 |-------+------------------|
 | POO and contract-decoder | Freeze the token-to-byte relation, content domain including holes and controls, decoder context, grammar and complete starting stack. Partition pure byte-transition reads from terminal reads by original ID. Include every fact consulted during a byte transition in the shared key. The fixture has a grammar where changing one fact rejects the opening bracket before any terminal is reached. |
 | Ascent and coalescer | Require qualified vocabulary coverage and identical reachable parser results, including failures, within the permitted sharing domain. An implementation may intern a full equivalent read set. Hash, same continuation family and equal output text alone each leave dependencies unresolved. On these qualified rows compare the cheapest available private bid with row-local binding, then check the protected service calendar. |
-| Gerbil actor and SMP nursery | A producer owns its physical =(slot, epoch)= and its worker until original scope exit. Each consumer gets a fresh subscription serial even on reattachment to the same wait. Validate the producer ticket, subscription, full row key and active plan before installing. Dropping A's interest preserves B's. The last detach can start draining. Slot reuse requires zero interests and original join. A published table grants read access. The actor retains its one-shot, KV and stream credit. |
+| Gerbil actor and fan-out nursery | A producer owns its physical =(slot, epoch)= and its worker until original scope exit. Each consumer gets a fresh subscription serial even on reattachment to the same wait. Validate the producer ticket, subscription, full row key and active plan before installing. Dropping A's interest preserves B's. The last detach can start draining. Slot reuse requires zero interests and original join. A published table grants read access. The actor retains its one-shot, KV and stream credit. |
 | Backend and writer | Each admitted row still runs its qualified target step. The original ticket and ordinal carry its result to the owner, which reviews the selected ID and bytes and advances the private checkpoint. Local writer progress uses the row's own connection and byte offset. |
 
 The gateway already has inexpensive private paths. =effective-step-bitset!=
@@ -1342,7 +1342,7 @@ original exit probe, B's scan and B's timeout at the common eligible turn
 in all 120 orders, followed by original scope exit when still pending.
 [[file:../../dev/proofs/quint/async-metal-pipeline/shared_syntax_mask.qnt][Independent scalar oracle, deadlines, writer traces and permutations]]
 
-For a generator-backed producer, Gambit SMP C57 distinguishes
+For a generator-backed producer, Gambit multicore C57 distinguishes
 an outer effect that suspends caller winding from a terminal winding fault.
 The former retains the running generator and nursery. A non-suspending
 caller abort ends the generator. When the original scope unwinds and joins,
@@ -1404,7 +1404,7 @@ measure different costs.
 | ModelSpec / POO and contract-decoder | Bind the loaded tokenizer and physical ID domain, parser and effects, terminal policy, weight/state and numeric policy. Build only pure successor edges under that binding. Stop preview at an observable cut, tool, changing fact or unknown effect. A model with different weights can pick another legal first ID. |
 | Graph IR and Ascent | Check that the original selected ID is the SSA operand for both lookup and embedding, that the first state output feeds the child, and that all intermediate observers are accounted for. Every offered edge matches the reference mask. Promise both positions only when every possible first winner has a usable edge and every continuation can produce its required result within the cut limits. |
 | Backend | Qualify the binary for the loaded shape, arithmetic, masking and signed selector. Order root writes and selector completion before the second phase reads them. On a dictionary miss expose the first result and its recoverable state. Keep private allocations and per-position outputs under the original submission until retirement. |
-| Gerbil / SMP and writer | The actor retains adoption authority. It checks the full ticket and output ordinal, current wait, selected parent ID, parser and live credit at each landing. A first ID can enter staging. Cancellation before seal drops that provisional state. The peer independently reviews and flushes its own row on retirement. |
+| Gerbil / fan-out and writer | The actor retains adoption authority. It checks the full ticket and output ordinal, current wait, selected parent ID, parser and live credit at each landing. A first ID can enter staging. Cancellation before seal drops that provisional state. The peer independently reviews and flushes its own row on retirement. |
 
 The example reserves one control permit and at most seven workers. Prepare
 the four-range A and three-range B root masks in separate worker grants
@@ -1798,7 +1798,7 @@ original packed result, actor adoption and a JSON-string SSE event while A's
 write is parked. Unescaping the local frame's data yields the four content
 bytes =22 C3 A9 22=, the JSON string ="é"=. The trace checks an exact finite
 wire envelope. Native borrow lifetimes, JSON serialization of arbitrary
-events, client receipt and actual SMP timing remain to be qualified.
+events, client receipt and actual fan-out timing remain to be qualified.
 [[file:../../dev/proofs/quint/async-metal-pipeline/tokenizer_byte_wave.qnt][Byte, permit and image-lifetime traces]] ·
 [[file:../../dev/sysml/kernel/substrate/tokenizer-byte-view.sysml][Substrate view]] ·
 [[file:../../dev/sysml/clause/structured-batch.sysml][Cross-module binding and retirement]]
@@ -2786,7 +2786,7 @@ the first group, so its own reachable menu has only two queries.
 [[file:../../dev/proofs/quint/async-metal-pipeline/guarded_head_cells.qnt::run guardBatchTest][Tickets and serial postconditions]] ·
 [[file:../../dev/proofs/quint/async-metal-pipeline/guarded_head_cells.qnt::run guardCutTest][Semantic and projection changes]]
 
-The SMP worker publishes this immutable result to the actor. The Gambit
+The fan-out worker publishes this immutable result to the actor. The Gambit
 bridge supplies the C63 worker prompt isolation and the C62 thread-local
 capability check. A worker holding a numerical answer still needs a wake
 on the owning scheduler and a fresh landing check. The integrated Quint

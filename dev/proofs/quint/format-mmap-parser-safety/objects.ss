@@ -16,7 +16,7 @@
                 invGgufCursorSafe
                 invGgufAlignPow2
                 invShardPathSafe
-                invSmpSpansDisjoint
+                invFanoutSpansDisjoint
                 invAll))
 
 (def FormatMmapParserSafetyFunflow
@@ -30,5 +30,5 @@
     quint-spec: "dev/proofs/quint/format-mmap-parser-safety/format_mmap_parser_safety.qnt"
     quint-adversarial: "dev/proofs/quint/format-mmap-parser-safety/format_mmap_parser_safety_adversarial.qnt"
     quint-invariant: "invAll"
-    lean-suites: '("dev/proofs/lean/FormatMmapParserAndSpanSmpSafety.lean")
+    lean-suites: '("dev/proofs/lean/FormatMmapParserAndSpanFanoutSafety.lean")
     cbmc-harnesses: '("dev/proofs/cbmc/format-mmap-parser-c11/harness.c")))

@@ -77,7 +77,7 @@
     export: ProfilesSource
     :test-dir "./t"
 
-  ;; ── Continuation-Native True-SMP Execution Plane (Explicit DI Modules + Features) ──
+  ;; ── Continuation-Native Actor-Fanout Execution Plane (Explicit DI Modules + Features) ──
   :load-modules "./runtime"
     mode: explicit
     mount: Runtime
@@ -99,6 +99,8 @@
       +adaptive-actor-supervisor
       +actor-worker-pool
       +worker-io-lane
+      +fiber-continuation-lane
+      +actor-executor
       +thread-scenarios)
     (batch-coalescer)
     (decode
@@ -310,7 +312,7 @@
     :test-dir "./t"
     (paper)
 
-  ;; ── True-SMP Continuous-Batching HTTP/SSE & Delimited-Continuation Server Plane ──
+  ;; ── Actor-Fanout Continuous-Batching HTTP/SSE & Delimited-Continuation Server Plane ──
   ;; Domain-modularized under `./server` following the Yuanxu +feature architecture
   ;; (`poo-flow/modules/sandbox` pattern) so every server capability is explicit,
   ;; composable, and independently maintainable:

@@ -12,7 +12,7 @@
     (test-case "explicit Server.delimited-control Yuanxu module exposes delimited-continuation contract"
       (def dc (.get Server delimited-control))
       (check (.@ dc name) => 'delimited-control)
-      (check (.@ dc runtime-plane) => 'true-smp)
+      (check (.@ dc runtime-plane) => 'actor-plane)
       (check (.@ dc control-substrate) => 'std-control-native-prompts)
       (check (not (not (member 'worker-sigkill-crash-recovery (.@ dc capabilities)))) => #t)
       (check (not (not (member 'entropy-gated-branch-pruning (.@ dc capabilities)))) => #t)

@@ -17,8 +17,8 @@
       (compile-emmu-tier-hysteresis-policy := compile-emmu-tier-hysteresis-policy)
       (decide-emmu-block-tier-migration := decide-emmu-block-tier-migration)
       (migrate-emmu-block-tier! := migrate-emmu-block-tier!)
-      (execute-emmu-pingpong-unified-steal-smp! := execute-emmu-pingpong-unified-steal-smp!)
-      (execute-emmu-pingpong-async-engine-smp! := execute-emmu-pingpong-async-engine-smp!)))
+      (execute-emmu-pingpong-unified-steal-fanout! := execute-emmu-pingpong-unified-steal-fanout!)
+      (execute-emmu-pingpong-async-engine-fanout! := execute-emmu-pingpong-async-engine-fanout!)))
 
 (def (EnableEmmuAsyncOverlap (inherited :~ object?))
   (.o (:: self inherited)

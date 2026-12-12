@@ -319,7 +319,7 @@
 
 ;; ============================================================================
 ;; Event-Driven Hardware-Fence Wakeup (`##wait-for-io!`) & Zero-Sleep
-;; Proactive COW Session Reclamation (`ActorSmpZeroSleepWakeup.lean`).
+;; Proactive COW Session Reclamation (`ActorFanoutZeroSleepWakeup.lean`).
 ;; ============================================================================
 
 (def %gpu-wake-buf (make-u8vector 64 0))
@@ -332,7 +332,7 @@
       (when (and (fixnum? n) (fx> n 0))
         (lp)))))
 
-;; Proved lost-wakeup-free order (`ActorSmpZeroSleepWakeup.lean`):
+;; Proved lost-wakeup-free order (`ActorFanoutZeroSleepWakeup.lean`):
 ;; drain stale bytes BEFORE acquire-recheck of hardware fence status.
 (def (await-engine-ticket-coop! (st : server-state) ticket (bctx : :t))
   => :fixnum

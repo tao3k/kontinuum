@@ -30,7 +30,7 @@ Feature:   Nine-Engine Still-Slab Frontier Margin-Certified Depth-Adaptive Early
    - `frontier-governance` previously coordinated eight Still-Slab engines and fell back to a stateless scalar depth-exit helper without per-layer Lipschitz suffix tables, saved-layer/byte/us accounting, or live cross-engine bridges (`mcde-exit-and-fuse-prefix!`, `mcde-certify-via-sev!`, `mcde-exit-and-pack-residual!`).
    - `stratum-margin-certified-early-exit?` in `post-bandwidth-decode-bridge.ss` and `layer-slice-continuation.ss` bypassed `mcde-store` and lacked frontier closed/rewind/SEV fencing.
 2. *Yield-Under-Lock Convoy & Unprotected Mutex Deadlock in VSync Wave Guard*:
-   - `vsync-pre-wave-admit!` and `vsync-pre-wave-begin-frame!` acquired a raw mutex without `unwind-protect` and invoked `vsync-admit-slice-or-yield!` (which calls `(thread-yield!)`) *while holding the global mutex*, stalling concurrent SMP waves and exposing deadlock on interrupts/exceptions.
+   - `vsync-pre-wave-admit!` and `vsync-pre-wave-begin-frame!` acquired a raw mutex without `unwind-protect` and invoked `vsync-admit-slice-or-yield!` (which calls `(thread-yield!)`) *while holding the global mutex*, stalling concurrent fan-out waves and exposing deadlock on interrupts/exceptions.
    - `vsync-pre-wave-telemetry` read `frame-bank-ui-headroom-us` without lock or atomic snapshot synchronization.
 3. *Signed Negative Budget & Non-Finite Perturbation Bypass*:
    - `margin-certified-depth-exit-admissible?` checked `(fx<= check-overhead-us 40)` and `(fx<= slice-us 1500)` without lower bounds (`check-overhead-us >= 0`, `slice-us > 0`) or finite/non-negative checks on `rem-perturb-bound` and logits.

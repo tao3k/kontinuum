@@ -123,7 +123,7 @@
             (u8vector-set! vis (fx+ (fx* b nk) 2) 0)
             (b-lp (fx+ b 1))))
         (let ((plan (compile-emmu-batched-super32-plan B nq nkv nb nk bt hd 77 rdoms 8)))
-          (execute-emmu-super32-batched-attn-smp! plan q ks vs rdoms kept vis out pool)
+          (execute-emmu-super32-batched-attn-fanout! plan q ks vs rdoms kept vis out pool)
           (check (%f32-all-finite? out) => #t))))
 
     (test-case "Blue-Team #1 & #2: Qwen4 & Gemma-4 0-ULP batch invariance (B=1 == B=16 slot 0) & 1W == 8W"
@@ -158,9 +158,9 @@
                (psrv (spec-batch-compile-emmu-batched-super32-plan B nq nkv nb nk bt hd 55 rdoms)))
           (check (emmu-batched-super32-plan-kv-load-groups psrv) => 4)
           (check (> (emmu-batched-super32-plan-compound-saving-milli psrv) 950) => #t)
-          (execute-emmu-super32-batched-attn-smp! p1 q ks vs rdoms kept vis o-1w pool)
-          (execute-emmu-super32-batched-attn-smp! p8 q ks vs rdoms kept vis o-8w pool)
-          (execute-emmu-super32-batched-attn-smp! pb1 q1 ks vs rdom1 kept vis1 o-b1 pool)
+          (execute-emmu-super32-batched-attn-fanout! p1 q ks vs rdoms kept vis o-1w pool)
+          (execute-emmu-super32-batched-attn-fanout! p8 q ks vs rdoms kept vis o-8w pool)
+          (execute-emmu-super32-batched-attn-fanout! pb1 q1 ks vs rdom1 kept vis1 o-b1 pool)
           (check (%f32-bit-eq? o-1w o-8w) => #t)
           (check (%f32-prefix-bit-eq? o-8w o-b1 (fx* nq hd)) => #t))))
 
@@ -204,13 +204,13 @@
                 (slab8 (make-u8vector (fxmax 1 total) 0))
                 (p1    (compile-emmu-strat-gdn-plan tiers nh T dk dv 1))
                 (p8    (compile-emmu-strat-gdn-plan tiers nh T dk dv 8)))
-            (execute-emmu-strat-gdn-wy-smp! p1 tiers slab1 offs caps par q k v a b 4 d1 o1 pool)
-            (execute-emmu-strat-gdn-wy-smp! p8 tiers slab8 offs caps par q k v a b 4 d8 o8 pool)
+            (execute-emmu-strat-gdn-wy-fanout! p1 tiers slab1 offs caps par q k v a b 4 d1 o1 pool)
+            (execute-emmu-strat-gdn-wy-fanout! p8 tiers slab8 offs caps par q k v a b 4 d8 o8 pool)
             (check (%f32-all-finite? o8) => #t)
             (check (%f32-bit-eq? o1 o8) => #t)
             (check (%f32-bit-eq? d1 d8) => #t)
             ;; Red-Team Attack #4: truncate FAST_Q4 cap on head 2 (9216 -> 100 bytes) -> MUST reject!
             (u32vector-set! caps 2 100)
             (check (%raises? (lambda ()
-                               (execute-emmu-strat-gdn-wy-smp! p1 tiers slab1 offs caps par q k v a b 4 d1 o1 pool)))
+                               (execute-emmu-strat-gdn-wy-fanout! p1 tiers slab1 offs caps par q k v a b 4 d1 o1 pool)))
                    => #t)))))))

@@ -41,7 +41,7 @@ package KontinuumActorDirectForwardDispatchProtocol {
     doc /* engine-actor supervisor, engine-fast-lanes (kv and ctrl), single-flight-forest, merkle-kv-prefix, branch-steal-mesh, spec-memo-tree, offheap-session, and triple-overlap-scheduler all spawn via native spawn-actor with eager ActorState, mailbox-take-deadline! + mailbox-take-nonblocking! burst draining, and thread-send-fast! signaling. */
   }
 
-  requirement def <'REQ-NADFDP-6'> StrictLeanQuintDivisionAndVerifiedSmpEvidence {
+  requirement def <'REQ-NADFDP-6'> StrictLeanQuintDivisionAndVerifiedFanoutEvidence {
     doc /* Lean 4 on tao3k/lean-poo mechanizes unbounded C3 precedence, typed RecordDescription cold-slot framing, Patch/Obligation stability, SharedCellRefinement, ComponentPublication, hardware-adaptive worker sizing bounds and pressure antitonicity, packed admission bijection, Drain-Before-Stop conservation, and DirectReplyPeer exact-once delivery; Quint independently model-checks bounded fine-grained multi-Actor interleavings with zero duplicated obligations. */
   }
 

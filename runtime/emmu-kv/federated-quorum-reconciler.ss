@@ -10,7 +10,7 @@
 ;;; Architectural Guarantees (ADR-0153 Pure Scheme Boundary):
 ;;;   - 100% Pure Gerbil-Scheme: ZERO `csrc/ffi-*` imports, ZERO hand-written C,
 ;;;     ZERO bit-packed `uint64_t` shims, `:std/crypto/digest` SHA-256 sealing
-;;;   - Thread-safe mutex-protected state for Gambit-SMP multi-core serving
+;;;   - Thread-safe mutex-protected state for Gambit-Multicore multi-core serving
 
 (import (only-in :std/crypto/digest sha256)
         (only-in :std/sync/mutex-guard with-owned-mutex-wait)

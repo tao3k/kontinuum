@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Plane-3 True-SMP Speculative Cross-Layer Lookahead MoE Prefetch Coordinator,
+;;; Plane-3 Actor-Fanout Speculative Cross-Layer Lookahead MoE Prefetch Coordinator,
 ;;; EWMA Drift-Hysteresis Cooldown & SRFI-226 Algebraic Effect Plane
 ;;; (`server/delta-strata/lookahead-plane.ss`, ADR-0123 / REQ-LOOK-3..5).
 ;;;
@@ -11,9 +11,9 @@
 ;;;   1. `runtime/residency/lookahead-moe-routing-probe.ss`: low-rank residual probe
 ;;;      `P_{L->L+delta}(h_L)`, `Cold-Q2_0_EMMU` (`10 B/32`) warmup dequant/repack,
 ;;;      64-bit anti-`u32`-collision sealing (`403`), and fresh-peer EP partitioner.
-;;;   2. True-SMP single-flight bounded warmup queue (`inflight + ready <= max_warm_slots`,
+;;;   2. Actor-Fanout single-flight bounded warmup queue (`inflight + ready <= max_warm_slots`,
 ;;;      `inflight + ready + hit + cancelled == issued`, `leaked_slots == 0` after reconcile)
-;;;      executing real async Gambit SMP warmup threads inside the `122.47 ms` CPU slack.
+;;;      executing real async Gambit multicore warmup threads inside the `122.47 ms` CPU slack.
 ;;;   3. Exact routing semantic invariance: `lookahead-reconcile-exact-route!` computes
 ;;;      exact native `select-canonical-topk-experts` strictly independent of warm state.
 ;;;   4. EWMA hit-rate & residual-cosine drift hysteresis cooldown (`recover_hit_bps > min_hit_bps`).

@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Wave-10D (ADR-0193) True-SMP Stress, PBT & Live Serving Bridge Suite:
+;;; Wave-10D (ADR-0193) Actor-Fanout Stress, PBT & Live Serving Bridge Suite:
 ;;;   1. SRFI-230 Seqlock concurrent 8-reader + live-writer/evictor test
 ;;;      verifying ZERO torn drafts & exact 16-way striped hit conservation.
 ;;;   2. Multi-branch zero-alloc scratch parity (`lineage-pool-propose-tree-scratch!`)

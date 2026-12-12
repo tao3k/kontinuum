@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; 100% Pure-Scheme Cached OS Telemetry, RSS Watchdog & Gambit-SMP Thread QoS
+;;; 100% Pure-Scheme Cached OS Telemetry, RSS Watchdog & Gambit-Multicore Thread QoS
 ;;; (`runtime/substrate-bridge/host-os-probe.ss`, ADR-0207).
 ;;;
 ;;; Completely replaces `c-kont-host-telemetry-u64`, `c-kont-silicon-lane-qos`,
@@ -13,7 +13,7 @@
 ;;;     read from `/proc` on Linux (0 forks) or cached 200ms via macOS `vm_stat`
 ;;;     + `sysctl` + `ps`.
 ;;;   - Thread lane QoS (`hot-p-core` / `all-async` / `bg-e-core`) backed by
-;;;     native Gambit-SMP `thread-base-priority-set!` + thread-local QoS class.
+;;;     native Gambit-Multicore `thread-base-priority-set!` + thread-local QoS class.
 
 (import :std/sync/atomic
         :std/sync/mutex-guard
@@ -502,7 +502,7 @@
        (* (%parse-int-or (%run-cmd-str (list "/bin/ps" "-o" "rss=" "-p" (number->string pid))) 0) 1024))
       (else 0))))
 
-;; Pure Gambit-SMP thread lane QoS (`op < 0` query; `0=hot-p-core, 1=bg-e-core, 2=all-async`).
+;; Pure Gambit-Multicore thread lane QoS (`op < 0` query; `0=hot-p-core, 1=bg-e-core, 2=all-async`).
 (def %qos-mu  (make-mutex 'host-os-qos))
 (def %qos-tbl (make-hash-table-eq weak-keys: #t))
 

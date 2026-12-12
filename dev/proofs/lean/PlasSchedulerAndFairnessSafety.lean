@@ -2,7 +2,7 @@
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 --
 -- ADR-0049: Autellix PLAS Scheduler Fail-Closed Determinism, Attained-Service
--- Saturation, Token Conservation & Multi-Shard True-SMP Slice Disjointness.
+-- Saturation, Token Conservation & Multi-Shard Actor-Fanout Slice Disjointness.
 --
 -- Zero external imports (`lean -DwarningAsError=true`), 0 `sorry`, 4 theorems:
 --   1. `plas_remaining_token_conservation`: decrementing `picked` distinct
@@ -11,7 +11,7 @@
 --      attained service below its prior value.
 --   3. `plas_lex_key_trans`: lexicographic `(attained, arrival, prog_id)`
 --      priority order is transitive and irreflexive (strict deterministic order).
---   4. `smp_plas_shard_slices_disjoint`: distinct tenant shards `s1 != s2`
+--   4. `fanout_plas_shard_slices_disjoint`: distinct tenant shards `s1 != s2`
 --      write strictly disjoint ranges into `out_picked_u32`.
 
 namespace Kontinuum.PlasSchedulerAndFairnessSafety
@@ -55,9 +55,9 @@ theorem plas_lex_key_irrefl_and_trans :
     unfold plasLt at h12 h23 ⊢
     omega
 
-/-- Theorem 4: Multi-shard True-SMP PLAS scheduling writes disjoint flat
+/-- Theorem 4: Multi-shard Actor-Fanout PLAS scheduling writes disjoint flat
     slices `[s * stride, (s + 1) * stride)` for distinct shards `s1 != s2`. -/
-theorem smp_plas_shard_slices_disjoint
+theorem fanout_plas_shard_slices_disjoint
     (s1 s2 stride o1 o2 : Nat)
     (hNe : s1 ≠ s2)
     (ho1 : o1 < stride)

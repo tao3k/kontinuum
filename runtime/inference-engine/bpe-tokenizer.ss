@@ -44,7 +44,7 @@
 (def +small-chunk-cap+ 24)
 (def +json-read-opts+  (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
 
-;; Immutable still-object BPE tables (lock-free shared across True-SMP threads)
+;; Immutable still-object BPE tables (lock-free shared across Actor-Fanout threads)
 (defstruct bpe-table
   (num-tokens eos-id is-spm?
    raw-u8 raw-offs raw-lens dec-u8 dec-offs dec-lens

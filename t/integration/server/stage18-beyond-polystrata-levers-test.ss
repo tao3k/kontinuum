@@ -2,9 +2,9 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Stage XVIII-2 & XVIII-3 (ADR-0070) True-SMP Trinity Integration Suite:
+;;; Stage XVIII-2 & XVIII-3 (ADR-0070) Actor-Fanout Trinity Integration Suite:
 ;;; Verifies SRFI-226 (Delimited Algebraic Effects) x SRFI-230 (`:std/sync/atomic`
-;;; Lock-Free Packed CAS) x Gerbil `:std/actor` (Supervised SMP Actor Mesh) across:
+;;; Lock-Free Packed CAS) x Gerbil `:std/actor` (Supervised fan-out Actor Mesh) across:
 ;;;   1. Predictive 3-Tier Speculative Router-Lookahead MoE Strata Cache
 ;;;      (`server/emmu-kv-tiering-plane/moe-strata-cache.ss`) + `MoE-Lookahead-Actor`
 ;;;   2. Depth-Parallel Zero-Clone Hybrid-SSM + GQA Speculative Tree Engine
@@ -20,7 +20,7 @@
 (export stage18-beyond-polystrata-levers-test)
 
 (def stage18-beyond-polystrata-levers-test
-  (test-suite "Stage XVIII-2 & XVIII-3: Beyond-PolyStrata True-SMP Trinity (SRFI-226 x SRFI-230 x Gerbil Actor)"
+  (test-suite "Stage XVIII-2 & XVIII-3: Beyond-PolyStrata Actor-Fanout Trinity (SRFI-226 x SRFI-230 x Gerbil Actor)"
     (test-case "SRFI-230 Packed Residency Word Bijection (Lean Theorem 6)"
       (for-each
         (lambda (tier)
@@ -76,7 +76,7 @@
           (check (hash-ref st "pinned_hot") => 0))
         (check (stop-moe-lookahead-actor! actor) => 'stopped)))
 
-    (test-case "Spec-Tree-Actor-Pool (4 SMP Actors) + SRFI-230 Wait-Free Frontier + SRFI-226 Effects: 6x Dominance Over Linear"
+    (test-case "Spec-Tree-Actor-Pool (4 fan-out Actors) + SRFI-230 Wait-Free Frontier + SRFI-226 Effects: 6x Dominance Over Linear"
       (let* ((pool (spawn-spec-tree-actor-pool! 4))
              (effect-seen #f)
              (branches '((1001 1002 1003 1004 1005)

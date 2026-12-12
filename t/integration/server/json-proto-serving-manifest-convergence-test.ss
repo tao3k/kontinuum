@@ -6,7 +6,7 @@
 ;;;   - REQ-JPROTO-1: Plane-2 `json-proto-codec` schema validation (unknown slot,
 ;;;     wrong type, empty `ProtoNonEmptyString`, invalid `ProtoEnum`, non-object
 ;;;     root, invalid JSON, nested `ProtoList (ProtoRecord ...)`, absent-slot POO
-;;;     inheritance, recursive `proto->json-hash`) & `dev/build-smp-serve.ss`
+;;;     inheritance, recursive `proto->json-hash`) & `dev/build-fanout-serve.ss`
 ;;;     `json-proto` dirty-closure scanner.
 ;;;   - REQ-JPROTO-2: L1 JSON-proto 3-island & CLI manifests (`7 + 28 + 25 = 60`,
 ;;;     4/4 intra-island order constraints, zero duplicates, zero collisions,
@@ -99,7 +99,7 @@
           (check (string? (hash-get (car (hash-get h "routes")) "path")) => #t)))
       ;; Verify canonical codec + root `build.ss` track `(json-proto ...)` via S-exp AST check
       ;; and redundant `dev/build-*.ss` drivers are purged (ADR-0161).
-      (check (file-exists? "dev/build-smp-serve.ss") => #f)
+      (check (file-exists? "dev/build-fanout-serve.ss") => #f)
       (check (file-exists? "dev/build-kontinuum.ss") => #f)
       (check (sexp-file-has-symbol? "build.ss" 'invalidate-stale-json-protos!) => #t)
       (check (sexp-file-has-symbol? "profiles/inference/json-proto-codec.ss" 'scan-json-proto!) => #t)

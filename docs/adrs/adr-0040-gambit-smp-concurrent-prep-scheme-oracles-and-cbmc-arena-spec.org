@@ -2,11 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-#+TITLE: ADR 0040 — True Gambit-SMP Concurrent Host Preparation, Pure-Scheme Core Reference Oracles & CBMC Arena/Speculative Proofs
+#+TITLE: ADR 0040 — True Gambit-Multicore Concurrent Host Preparation, Pure-Scheme Core Reference Oracles & CBMC Arena/Speculative Proofs
 #+OPTIONS: toc:2
 #+PROPERTY: ARTIFACT_CLASS adr
 
-* ADR 0040 — True Gambit-SMP Concurrent Host Preparation, Pure-Scheme Core Reference Oracles & CBMC Arena/Speculative Proofs :adr:sdd:
+* ADR 0040 — True Gambit-Multicore Concurrent Host Preparation, Pure-Scheme Core Reference Oracles & CBMC Arena/Speculative Proofs :adr:sdd:
 :PROPERTIES:
 :ID: kont-adr-0040
 :ARTIFACT_KIND: adr
@@ -23,15 +23,15 @@ Accepted and implemented on =feat/inward-convergence-v2=.
 ** Context
 [[file:../architecture/runtime/scheme-dag-sovereignty-and-zero-legacy-lowering.org][Scheme Compute DAG Sovereignty]] established Scheme control-plane sovereignty (=compiler/graph-ir/dag-lowerer.ss=,
 =server/dag-compiler.ss=, zero C hot-path =getenv= calls) and constitutionalized
-=REQ-TRUE-SMP-CONCURRENT-COMPUTE= in =project.sysml=. Three concrete Phase-B
+=REQ-ACTOR-FANOUT-CONCURRENT-COMPUTE= in =project.sysml=. Three concrete Phase-B
 gaps remained to turn that constitution into measured multi-core compute,
 Single-Source-of-Truth Scheme reference semantics, and bit-accurate C11/PSO
 proofs of the core memory and speculative engines:
 
-1. *Unproven Multi-Core Gambit-SMP Host Scaling*: Multi-request host preparation
+1. *Unproven Multi-Core Gambit-Multicore Host Scaling*: Multi-request host preparation
    (speculative N-gram proposal, Scheme DAG policy lowering, 152k-vocab bitset
    compilation, and reference oracle verification) lacked a contention-free
-   True-SMP parallel pipeline (=:std/sync/nursery=) with empirical =-:p1= vs
+   Actor-Fanout parallel pipeline (=:std/sync/nursery=) with empirical =-:p1= vs
    =-:p4= vs =-:p8= scaling and bit-exact determinism proof on Apple Silicon.
 2. *Verification Semantics Concentrated in C*: =csrc/verify/= grew to 14 files
    (~7.1k LOC), whereas =models/looped-depth/oracles.ss= demonstrated the
@@ -49,7 +49,7 @@ proofs of the core memory and speculative engines:
 ** Decision
 1. *Pure-Scheme Core Reference Oracles (=models/oracles/core-oracles.ss=)*:
    Implement zero-=:clan/poo=, zero-FFI typed Gerbil v0.19 executable reference
-   specifications compiled into BOTH Yuanxu and AOT True-SMP =dev/build-smp-serve.ss=:
+   specifications compiled into BOTH Yuanxu and AOT Actor-Fanout =dev/build-fanout-serve.ss=:
    - Numerics: canonical batch-invariant =oracle-rmsnorm-f32=, =oracle-swiglu-f32=,
      max-shifted =oracle-softmax-f32=, norm-preserving =oracle-rope-neox-f32= and
      =oracle-rope-interleaved-f32=.
@@ -59,20 +59,20 @@ proofs of the core memory and speculative engines:
    - Speculative verification (=csrc/core/speculative.c= bit-exact mirror):
      =oracle-spec-propose-ngram=, =oracle-spec-propose-tree-branches=,
      =oracle-spec-verify-greedy=, =oracle-spec-keep-blocks=.
-2. *True Gambit-SMP Concurrent Host Preparation (=server/smp-prep.ss=)*:
+2. *True Gambit-Multicore Concurrent Host Preparation (=server/fanout-prep.ss=)*:
    Build a zero-=:clan/poo= multi-core host preparation module over
    =:tao3k/kontinuum/runtime/concurrency/nursery= (=:std/sync/nursery= under
-   True-SMP =gerbil-smp-pr12=, portable Gambit threads fallback under non-SMP):
-   - =smp-parallel-map-vector=: static disjoint chunk slicing =[lo, hi)= into
+   Actor-Fanout =gerbil-smp-pr12=, portable Gambit threads fallback under non-fan-out):
+   - =fanout-map-vector=: static disjoint chunk slicing =[lo, hi)= into
      pre-allocated result slots (zero mutex contention, exact deterministic
      index order =p1 == p2 == p4 == p8=).
-   - =smp-parallel-propose-drafts=, =smp-parallel-propose-drafts-c11=,
-     =smp-parallel-propose-and-plan=, =smp-parallel-compile-bitsets= (152k-vocab
-     off-heap =kont_bitset_t= via =c-lambda=), and =smp-parallel-eval-oracles=.
+   - =fanout-propose-drafts=, =fanout-propose-drafts-c11=,
+     =fanout-propose-and-plan=, =fanout-compile-bitsets= (152k-vocab
+     off-heap =kont_bitset_t= via =c-lambda=), and =fanout-eval-oracles=.
    - Wire =runtime/concurrency/{atomic,control,nursery}=,
-     =models/oracles/core-oracles=, and =server/smp-prep= into
-     =dev/build-smp-serve.ss=.
-3. *Real Apple M2 Pro AOT True-SMP Scaling Benchmark (=benchmarks/smp-scaling-p1-p4-p8-bench.ss=)*:
+     =models/oracles/core-oracles=, and =server/fanout-prep= into
+     =dev/build-fanout-serve.ss=.
+3. *Real Apple M2 Pro AOT Actor-Fanout Scaling Benchmark (=benchmarks/fanout-scaling-p1-p4-p8-bench.ss=)*:
    Measured on Apple M2 Pro (3-trial medians under =gerbil-smp-pr12= =gxc -O=,
    =runtime=unified-threads=, 1,024 oracle jobs + 2,048 propose+DAG-plan jobs +
    256 x 152k-vocab bitset jobs):
@@ -99,23 +99,23 @@ proofs of the core memory and speculative engines:
      Hybrid SSM step-ring snapshot restore on partial reject + 3 negative mutants
      (=MUTANT_ACCEPT_ZERO_TOKENS=, =MUTANT_KEEP_REJECTED_TAIL_BLOCK=,
      =MUTANT_SKIP_SSM_RING_RESTORE=). Total: *8 CBMC harnesses / 25 mutants caught*.
-   - *Lean 4 Suite* (=dev/proofs/lean/SmpConcurrentPrepAndArenaSpecSafety.lean=,
+   - *Lean 4 Suite* (=dev/proofs/lean/FanoutConcurrentPrepAndArenaSpecSafety.lean=,
      Theorems 176--179, =-DwarningAsError=true=, 0 =sorry=/axioms): proves
-     =smp_chunk_disjoint= & =smp_chunk_full_coverage= (Thm 176),
+     =fanout_chunk_disjoint= & =fanout_chunk_full_coverage= (Thm 176),
      =arena_slab_aba_generation_monotone= (Thm 177),
      =speculative_cow_keep_blocks_exact_conservation= (Thm 178), and
      =mxfp4_e8m0_fail_closed_and_sym= (Thm 179).
-   - *Quint Spec #48* (=dev/proofs/quint/smp-concurrent-prep-and-arena-spec/=,
+   - *Quint Spec #48* (=dev/proofs/quint/fanout-concurrent-prep-and-arena-spec/=,
      5 adversarial mutants + sealed POO descriptor + Yuanxu test).
    - *Official =:clan/poo/testing/property= PBT*
      (=t/yanxu/Compiler/graph-ir/graph-ir-test.ss=): +290 new randomized cases
      (150 Scheme-vs-C11 =spec-propose= & tree-branch parity cases + 100 MXFP4 /
-     Softmax / RoPE / greedy-verify algebraic law cases + 40 Gambit-SMP
+     Softmax / RoPE / greedy-verify algebraic law cases + 40 Gambit-Multicore
      =workers=1 == workers=4= host-prep determinism cases; 410 total PBT cases in
      =graph-ir-test.ss=).
 
 ** Consequences
-- Demonstrates real multi-core Gambit-SMP speedup (*5.69x* at =-:p4=, *6.74x* at
+- Demonstrates real multi-core Gambit-Multicore speedup (*5.69x* at =-:p4=, *6.74x* at
   =-:p8=) with 100% bit-exact output parity on production host-preparation
   workloads directly in compiled AOT Gerbil Scheme.
 - Establishes pure-Scheme POO-lowered AOT reference oracles as the executable Single

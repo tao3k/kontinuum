@@ -23,11 +23,11 @@
 
 ** 1. Module Architecture & Adversarial Failure-Mode Firewall (Defect M8)
 
-Sequential trial-and-error across `B` candidate sub-horizon plans incurs `O(B * K_max)` wall-clock latency. Parallel SMP exploration collapses latency by factor `B`, but unisolated parallel execution introduces *Cross-Plane Defect M8*: losing speculative branches mutate shared Ascent/Lineage state or replay stale deltas into the winning causal cone (`crossBranchLeaks > 0`). Kontinuum neutralizes Defect M8 via epoch-sandboxed parallel branch cones (`activeBranches <= 8`), atomic verified-winner commit fenced to `branchBaseEpoch == committedEpoch`, and `O(1)` epoch-bump bulk excision of all losing siblings.
+Sequential trial-and-error across `B` candidate sub-horizon plans incurs `O(B * K_max)` wall-clock latency. Parallel fan-out exploration collapses latency by factor `B`, but unisolated parallel execution introduces *Cross-Plane Defect M8*: losing speculative branches mutate shared Ascent/Lineage state or replay stale deltas into the winning causal cone (`crossBranchLeaks > 0`). Kontinuum neutralizes Defect M8 via epoch-sandboxed parallel branch cones (`activeBranches <= 8`), atomic verified-winner commit fenced to `branchBaseEpoch == committedEpoch`, and `O(1)` epoch-bump bulk excision of all losing siblings.
 
 | Yuanxu Plane | Responsibility | Hard Invariant / Envelope | Implementation Substrate |
 |---|---|---|---|
-| =Runtime.evolution= & =Runtime.concurrency= | Bounded SMP speculative fan-out (`activeBranches <= 8`), isolated branch sandboxes, and atomic winner epoch commit | `activeBranches <= 8`, `crossBranchLeaks == 0`, monotonic `committedEpoch` | [[file:../../runtime/evolution/long-horizon-coordinator.ss][long-horizon-coordinator.ss]] |
+| =Runtime.evolution= & =Runtime.concurrency= | Bounded fan-out speculative fan-out (`activeBranches <= 8`), isolated branch sandboxes, and atomic winner epoch commit | `activeBranches <= 8`, `crossBranchLeaks == 0`, monotonic `committedEpoch` | [[file:../../runtime/evolution/long-horizon-coordinator.ss][long-horizon-coordinator.ss]] |
 | =Std.algorithms= (`+long-horizon-lineage-ascent-evolution`) | Epoch-fenced bitwise delta commit, `O(1)` sibling loser excision, and monotonic committed-mask retention | `unverifiedCommitAllowed == 0`, `committedFactLossAllowed == 0` | [[file:../../std/algorithms/long-horizon-lineage-ascent-evolution.ss][long-horizon-lineage-ascent-evolution.ss]] |
 
 ** 2. Requirements & Scenarios (1-to-1 SysML v2 Bound)
@@ -39,7 +39,7 @@ Sequential trial-and-error across `B` candidate sub-horizon plans incurs `O(B * 
 :REQ_MODALITY: MUST
 :END:
 
-Speculative SMP parallel branching MUST enforce `activeBranches <= 8` and reject over-capacity forks fail-closed.
+Speculative fan-out parallel branching MUST enforce `activeBranches <= 8` and reject over-capacity forks fail-closed.
 
 **** Scenario: Over-Capacity Fork Is Refused Fail-Closed
 - WHEN `6` speculative branches are already active and a fork of `4` additional branches is requested

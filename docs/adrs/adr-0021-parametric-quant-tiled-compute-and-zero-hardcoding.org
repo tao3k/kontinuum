@@ -51,7 +51,7 @@ by localized patches:
    files on every edit (~10--15 minutes even for a 1-line server edit), instead
    of delegating dependency-aware incremental compilation to Gerbil v0.19's
    official =:std/make= library (already used by =build.ss= and
-   =build-smp-upstream=).
+   =build-fanout-upstream=).
 
 ** 2. Adversarial Self-Reflection (Falsification Before Implementation)
 
@@ -161,7 +161,7 @@ COW =n=4= achieves *2.72x--2.99x* uniformly across all 5 dtypes with 5/5 exact
 *** 5.4 Official =:std/make= Incremental =build-serve= Timings
 
 - Pre-ADR-0021 (=gxc -O= across all 37 modules unconditionally): =~720 s= (~12 min).
-- ADR-0021 ([[file:../../dev/build-smp-serve.ss][dev/build-smp-serve.ss]] delegating to official Gerbil v0.19 =:std/make=):
+- ADR-0021 ([[file:../../dev/build-fanout-serve.ss][dev/build-fanout-serve.ss]] delegating to official Gerbil v0.19 =:std/make=):
   warm incremental rebuild measured *19 s* (host load ~12) and *34 s* (host
   load ~49) — a *21x--38x* speedup with zero custom dependency-graph code.
   (Note: the residual 19 s vs the <15 s target is static executable relinking

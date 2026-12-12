@@ -6,7 +6,7 @@
 ;;; Feature:   actor-zero-alloc-protocol
 ;;;
 ;;; Fast zero-GPU `Std.Testing` PBT, O-const complexity, microbenchmark &
-;;; adversarial test suite for Native Gerbil-SMP Zero-Allocation Inline-Atomic
+;;; adversarial test suite for Native Gerbil-Actor Zero-Allocation Inline-Atomic
 ;;; `:std/actor` Protocol (`REQ-NAZAP-1..6`):
 ;;;   - Inline MOP atomic struct slots & Release-Before-Reply linearizability
 ;;;   - Zero-capture uncontended admission & shard-persistent O(1) lexical capability

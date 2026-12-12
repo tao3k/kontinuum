@@ -13,7 +13,7 @@
 ;;; CAS HTTP lifecycle, publishes tear-free immutable telemetry snapshots, validates
 ;;; inputs and feedback verdicts fail-closed, and exposes tracked CLOS-MOP
 ;;; `MeshGatewayEngine.`, `MeshGatewayTelemetryCollector.`, and `MeshGatewayPipeline.`.
-;;; Pure-Scheme, ZERO raw mutex locking, ZERO custom SMP wrappers, ZERO C/FFI, strictly typed.
+;;; Pure-Scheme, ZERO raw mutex locking, ZERO custom fan-out wrappers, ZERO C/FFI, strictly typed.
 
 (export
   ;; Re-export modular codec, state controller, executor, and HTTP route dispatcher

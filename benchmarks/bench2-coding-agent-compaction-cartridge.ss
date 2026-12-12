@@ -23,7 +23,8 @@
         :tao3k/kontinuum/runtime/emmu-kv/features/kv-scope/scope
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/kv-disk-store
-        :tao3k/kontinuum/server/compute-plane/worker-pool)
+        :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
+        :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/draft-staging)
 
 (export main)
 
@@ -198,7 +199,7 @@
              (cold-ms (- (now-ms) t-cold0))
              (cold-fnv (c-kont-engine-batch-logits-fnv64 eng 0))
              (cold-tok (c-kont-batch-result-token bctx 0))
-             (persisted (smp-parallel-disk-persist-prefix! ds seq-cold last-c4-toks spine-aligned-toks scope-key 4 4)))
+             (persisted (fanout-disk-persist-prefix! ds seq-cold last-c4-toks spine-aligned-toks scope-key 4 4)))
         (unless (= persisted n-full-spine-blks)
           (error "Cartridge spine persist block count mismatch" persisted n-full-spine-blks))
         (emmu-seq-release-all! seq-cold)
@@ -209,7 +210,7 @@
                (eng2 (c-kont-engine-create bk m a2 16 1024))
                (t-hyd0 (now-ms)))
           (let-values (((seq-hyd loaded)
-                        (smp-parallel-disk-hydrate-prefix!
+                        (fanout-disk-hydrate-prefix!
                           ds a2 (+ (quotient total-toks tpb) 4) last-c4-toks spine-aligned-toks scope-key 4 4)))
             (unless (and seq-hyd (= loaded n-full-spine-blks))
               (error "Cartridge cold-restart hydration failed" loaded n-full-spine-blks))
@@ -247,5 +248,5 @@
   (displayln "CHARTER BENCH 2 (ADR-0052): CODING AGENT COMPACTION & TIER-3 SHA-256 KV-CARTRIDGE (SGLang #46591/#49550/#53151):")
   (%run-bench2-backend "cpu")
   (%run-bench2-backend "metal")
-  (shutdown-default-smp-pool!)
+  (shutdown-default-actor-pool!)
   (displayln "BENCH2_CODING_AGENT_COMPACTION_ALL_OK"))

@@ -36,7 +36,7 @@ production mandates on Apple Silicon macOS Metal for the 27B main battlefield
    higher effective throughput than SGLang / vLLM macOS equivalents
    (=vllm-metal=, =mlx-serve=, and bandwidth-normalized PrismML =llama.cpp PQ2_0=)
    across single-stream, concurrent (=K=8=), and looped (=T=3=) 27B workloads.
-3. *Control-Flow & Extensibility Mandate (=REQ-DELIMITED-CONTINUATION-CONTROL-FLOW= & =REQ-UNIFIED-SCHEME-SMP-CONCURRENCY=)*:
+3. *Control-Flow & Extensibility Mandate (=REQ-DELIMITED-CONTINUATION-CONTROL-FLOW= & =REQ-UNIFIED-SCHEME-FANOUT-CONCURRENCY=)*:
    - *Gerbil-POO C4 Object System (=profiles/inference/=)* owns *all*
      declarative model, hardware, memory-envelope, kernel-dispatch, speculative,
      and concurrency policies, enabling dynamic model-driven self-modification
@@ -45,7 +45,7 @@ production mandates on Apple Silicon macOS Metal for the 27B main battlefield
      non-trivial execution control flow (=if/else= branch/retry, speculative
      rewind, memory-pressure suspend/resume, async NVMe cold-layer =F_RDADVISE=
      yield/resume, semantic plan repair, multi-branch agent fork/join, and
-     unified Scheme True-SMP concurrency).
+     unified Scheme Actor-Fanout concurrency).
    - *C11/Metal/CUDA Substrate (=csrc/=)* remains a thin, stateless, table-driven
      numeric accelerator executing pure AST-synthesized or certified kernels and
      O(1) refcounted slab primitives.
@@ -140,7 +140,7 @@ production mandates on Apple Silicon macOS Metal for the 27B main battlefield
   Emission): =head_rmsnorm + RoPE + Q8_0 KV Scatter= and native =BF16/FP16=
   Zero-Copy Looped LoRA matvec (halving LoRA memory & BW).
 
-*** Lever 5: Delimited Continuations (Control Flow) + Gerbil-POO Profiles (Declarative State) + Unified Scheme True-SMP Concurrency
+*** Lever 5: Delimited Continuations (Control Flow) + Gerbil-POO Profiles (Declarative State) + Unified Scheme Actor-Fanout Concurrency
 This is the *architectural multiplier* that prevents Levers 1--4 from decaying
 into unmaintainable C =if/else= spaghetti:
 
@@ -154,7 +154,7 @@ into unmaintainable C =if/else= spaghetti:
        =FLASH_GQA=, =NORM_FWHT=, =SIGMOID_GATE_FWHT= -- *zero hardcoded =if (B >= 96)= in C!*),
      - =MemoryEnvelopeProfile.= (=max_unified_mb= =4096/5120/24576=, watermarks
        =80/92/98%=, =rolling_cold_layers=, =f_rdadvise_lead_layers=, =bf16_looped?=),
-     - =ConcurrencyProfile.= (unified Scheme True-SMP pool workers, lane caps,
+     - =ConcurrencyProfile.= (unified Scheme Actor-Fanout pool workers, lane caps,
        cold/warm DFA cutoffs, BPE/C4/sampling/spec-verify cutoffs, HBM<->DRAM slice
        budget, async =F_RDADVISE= IO worker lanes, Continuation VM wave quantum).
    - *Model-Driven Self-Optimization*: Runtime telemetry (=true_unified_mb=,
@@ -172,14 +172,14 @@ into unmaintainable C =if/else= spaghetti:
    - *4--5 GB Synergy*: When a request hits a cold-layer boundary (=layers 52..63=)
      or a =hard (92%)= memory-pressure watermark, Scheme captures & suspends its
      delimited continuation cleanly at the exact layer/token boundary, yields the
-     Metal GPU immediately to hot requests while SMP workers run =F_RDADVISE= or
+     Metal GPU immediately to hot requests while fan-out workers run =F_RDADVISE= or
      evict cold slabs, and resumes the exact continuation with 0-ULP parity once
      ready -- zero GPU stall, zero C state-machine explosion, zero Jetsam kills!
-3. *Unified Scheme True-SMP Concurrency Substrate*:
-   - Consolidates all 6 fragmented SMP modules (=smp-pool.ss=, =smp-prep.ss=,
-     =smp-spec-verify.ss=, =kv-slice-worker.ss=, =scheduler-core.ss=,
+3. *Unified Scheme Actor-Fanout Concurrency Substrate*:
+   - Consolidates all 6 fragmented fan-out modules (=fanout-pool.ss=, =fanout-prep.ss=,
+     =fanout-spec-verify.ss=, =kv-slice-worker.ss=, =scheduler-core.ss=,
      =continuation-vm.ss=) plus async =F_RDADVISE= cold-weight prefetch into one
-     POO-governed Delimited-Continuation Fiber + Persistent True-SMP Executor.
+     POO-governed Delimited-Continuation Fiber + Persistent Actor-Fanout Executor.
 
 ** 4. Audit of P2 (Contract-First POO Profiles & Unified Table-Driven Loader)
 
@@ -203,9 +203,9 @@ the canonical contract-first POO pattern that Stage X extends:
 - *Three Remaining Unification Gaps Exposed by Audit*:
   1. *Scheme Concurrency Fragmentation (Priority #1)*: 7 separate modules carry
      scattered thread pools, ad-hoc batch cutoffs, and independent queues
-     (=smp-pool.ss=, =smp-prep.ss=, =smp-spec-verify.ss=, =kv-slice-worker.ss=,
+     (=fanout-pool.ss=, =fanout-prep.ss=, =fanout-spec-verify.ss=, =kv-slice-worker.ss=,
      =kv-disk-store.ss=, =dfa-tools.ss=, =scheduler-core.ss:286=, =continuation-vm.ss=),
-     while =HardwareConfig.smp-workers= is a single unwired scalar.
+     while =HardwareConfig.host-workers= is a single unwired scalar.
   2. *Memory Envelope & Layer-Slice Boundary*: Stage IX's =server/memory-governor.ss=
      still reads raw env vars instead of a POO =MemoryEnvelopeConfig.=, and C11
      forward execution lacks a stateless =(layer_start, layer_end)= slice hook
@@ -224,15 +224,15 @@ the exact =ObjectContract.= + POO-lowered AOT lowering pattern of P2:
 
 | Slot | Domain / Default | Hot-Swappable? | Governs |
 |------+------------------+----------------+---------|
-| =profile-id= | =Symbol= (='default-smp-8=) | no | Identity & provenance |
-| =pool-workers= | =1..32= (default =HardwareConfig.smp-workers=) | no (pool resize on drain) | Persistent zero-alloc Gambit-SMP pool (=server/smp-pool.ss=) |
+| =profile-id= | =Symbol= (='default-fanout-8=) | no | Identity & provenance |
+| =pool-workers= | =1..32= (default =HardwareConfig.host-workers=) | no (pool resize on drain) | Persistent zero-alloc Gambit-Multicore pool (=server/fanout-pool.ss=) |
 | =pool-scratch-cap= | =16..4096= (default =64=) | no | Per-lane pre-allocated =s32vector= scratch |
-| =min-batch-tokenize= | =1..256= (default =4=) | *yes* | =smp-prep.ss= BPE tokenize & prefix-hash fanout |
-| =min-batch-c4-compile= | =1..256= (default =4=) | *yes* | =smp-prep.ss= C4 Graph-KV compilation |
+| =min-batch-tokenize= | =1..256= (default =4=) | *yes* | =fanout-prep.ss= BPE tokenize & prefix-hash fanout |
+| =min-batch-c4-compile= | =1..256= (default =4=) | *yes* | =fanout-prep.ss= C4 Graph-KV compilation |
 | =min-batch-cold-dfa= | =1..256= (default =4=) | *yes* | Replaces hardcoded =4= in =scheduler-core.ss:286= & =dfa-tools.ss= |
 | =min-batch-warm-dfa= | =1..512= (default =64=) | *yes* | Replaces hardcoded =64= in =scheduler-core.ss:286= |
-| =min-batch-sample= | =1..256= (default =4=) | *yes* | =smp-prep.ss= & =smp-spec-verify.ss= parallel vocab sampling |
-| =min-batch-spec-verify= | =1..256= (default =2=) | *yes* | =smp-spec-verify.ss= 3-pass coalesced speculative verification |
+| =min-batch-sample= | =1..256= (default =4=) | *yes* | =fanout-prep.ss= & =fanout-spec-verify.ss= parallel vocab sampling |
+| =min-batch-spec-verify= | =1..256= (default =2=) | *yes* | =fanout-spec-verify.ss= 3-pass coalesced speculative verification |
 | =kv-slice-slabs= | =1..64= (default =8=) | *yes* | =kv-slice-worker.ss= bounded HBM<->DRAM copy slice |
 | =io-prefetch-lanes= | =0..4= (default =1=) | no | Unified async IO lane (Tier-3 disk + =F_RDADVISE= cold-layer prefetch) |
 | =cont-vm-quanta-per-tick= | =1..16= (default =1=) | *yes* | =continuation-vm.ss= cooperative wave quantum budget |
@@ -240,16 +240,16 @@ the exact =ObjectContract.= + POO-lowered AOT lowering pattern of P2:
 *** 5.2 Exact Three-Lane Unified Scheme Concurrency Architecture
 
 All Scheme concurrent execution converges behind *one* POO-lowered AOT facade
-(=runtime/concurrency/executor.ss= or =server/smp-executor.ss=) fed by
+(=runtime/concurrency/executor.ss= or =server/actor-executor.ss=) fed by
 =compiled-concurrency-policy= lowered from =ConcurrencyConfig.=:
 
-1. *Lane A -- CPU Data-Parallel Persistent Pool (=smp-exec-parallel-range!=)*:
-   - Backed by =server/smp-pool.ss= (=W-1= persistent OS worker threads + inline
+1. *Lane A -- CPU Data-Parallel Persistent Pool (=actor-exec-parallel-range!=)*:
+   - Backed by =server/fanout-pool.ss= (=W-1= persistent OS worker threads + inline
      caller lane 0, zero per-wave heap allocation, monotone epoch guard).
-   - Every CPU host workload (=smp-prep.ss=, =smp-spec-verify.ss=, =dfa-tools.ss=,
-     =smp-quant.ss=, =scheduler-core.ss=) queries =(concurrency-policy-should-parallelize? kind count)=
+   - Every CPU host workload (=fanout-prep.ss=, =fanout-spec-verify.ss=, =dfa-tools.ss=,
+     =fanout-quant.ss=, =scheduler-core.ss=) queries =(concurrency-policy-should-parallelize? kind count)=
      from the active compiled POO policy instead of duplicating magic constants.
-2. *Lane B -- Unified Non-Blocking Async IO & Memory-Tiering Lane (=smp-exec-io-submit!=)*:
+2. *Lane B -- Unified Non-Blocking Async IO & Memory-Tiering Lane (=actor-exec-io-submit!=)*:
    - Unifies HBM<->DRAM sliced offload/prefetch (=kv-slice-worker.ss=), Tier-3
      SHA-256 KV-Cartridge disk persist/hydrate (=kv-disk-store.ss=), and 4--5 GB
      cold-layer =fcntl(fd, F_RDADVISE)= prefetch onto *one* structured channel +
@@ -337,7 +337,7 @@ To prevent merge churn across the three active work sessions on
 |---------------------------+------------------------------+-------------------------------|
 | =kontinuum-pr1= (Session A, landed ADR-0060) | 27B Metal silicon kernels (=csrc/backends/metal/shaders_*=, =metal_lineage_gqa.m=, =metal_q2t.m=, =metal_exec.m=) | Stage X-1 touches *zero* Metal kernel/shader files |
 | =kontinuum-p1-p2= (Session B, landed P2, now implementing *P3 + P4*) | *P3*: Unified Plan Bytecode VM (=csrc/core/plan_vm.*= + CPU/Metal/CUDA forward loop convergence); *P4*: Cross-Backend S-expr Kernel Emission (=kernel/tile-pipeline/*=, MSL + CUDA C++) | Stage X-1 touches *zero* C/Metal/CUDA forward loops and *zero* =kernel/tile-pipeline/*= emitters |
-| =kontinuum-stage4-route2= (This Session, ADR-0059) | *Stage X-1*: POO =ConcurrencyProfileContract= + =MemoryEnvelopeContract= (=profiles/inference/*=), unified Scheme 3-lane executor (=server/smp-executor.ss=), and migrating =server/{smp-*,kv-slice-worker,kv-disk-store,dfa-tools,scheduler-core,continuation-vm,memory-governor,runtime-profile}.ss= | Exclusive ownership of Scheme Concurrency, Delimited Continuation control plane, and 4--5 GB Memory Governor |
+| =kontinuum-stage4-route2= (This Session, ADR-0059) | *Stage X-1*: POO =ConcurrencyProfileContract= + =MemoryEnvelopeContract= (=profiles/inference/*=), unified Scheme 3-lane executor (=server/actor-executor.ss=), and migrating =server/{fanout-*,kv-slice-worker,kv-disk-store,dfa-tools,scheduler-core,continuation-vm,memory-governor,runtime-profile}.ss= | Exclusive ownership of Scheme Concurrency, Delimited Continuation control plane, and 4--5 GB Memory Governor |
 
 *** 7.2 Phased Delivery Sequence
 
@@ -350,8 +350,8 @@ To prevent merge churn across the three active work sessions on
      =MemoryEnvelopeContract= (=MemoryEnvelopeConfig.=) to
      =profiles/inference/{types,poo-profiles,runtime-core}.ss= and
      =server/runtime-profile.ss=.
-  2. Introduce unified POO-lowered AOT =server/smp-executor.ss= (Lanes A/B/C) and
-     migrate all 6 fragmented SMP/IO modules + =server/memory-governor.ss= onto
+  2. Introduce unified POO-lowered AOT =server/actor-executor.ss= (Lanes A/B/C) and
+     migrate all 6 fragmented fan-out/IO modules + =server/memory-governor.ss= onto
      the single POO-compiled runtime policy (eliminating scattered env/magic
      constants, with zero edits to =csrc/backends/*= or =kernel/tile-pipeline/*=).
 - *Stage X-2 (Stateless Layer-Range Continuation Yield -- Aligned with P3 Unified Plan Bytecode VM)*:
@@ -393,7 +393,7 @@ To prevent merge churn across the three active work sessions on
     on shutdown (=drain-preempted-reqs-on-shutdown!=).
   - Exposed live ="online_profile_tuner"= telemetry on both =/health= and
     =/metrics=.
-- Locked fail-closed build contract in =dev/build-smp-serve.ss= and
+- Locked fail-closed build contract in =dev/build-fanout-serve.ss= and
   =dev/just/serve.just=: forbids =KONTINUUM_BUILD_PARALLEL=0= on =exe:= builds
   (preventing accidental 5+ min monolithic serial =gsc -exe= stalls) and adds
   parallel diagnostic recipe =just build-serve-debug=.
@@ -431,7 +431,7 @@ To prevent merge churn across the three active work sessions on
   (=-Wall -Wextra -Werror=), =ZERO_THREAD_SLEEP_IN_SERVER=,
   =BUILD_CONTRACT_REJECTED_OK=, =just verify-portable-c11= (=CUDA kernels=93=,
   =PORTABLE_CPU_VERIFY_ALL_OK= with =looped_ptq1=ok= on both =arm64-neon= &
-  =c11-scalar=), =9/9= Yuanxu POO & True-SMP integration suites (=OK= including
+  =c11-scalar=), =9/9= Yuanxu POO & Actor-Fanout integration suites (=OK= including
   live Metal =c-kont-verify-looped-ptq1-0ulp= with native ="BF16"= safetensors
   + =qwen35= grouped->tiled permute), and live =Qwen2.5-3B-Instruct= Metal
   HTTP E2E (=LIVE_STAGE11_E2E_OK out='42' regime=balanced-normal ticks=4
@@ -604,7 +604,7 @@ two subtle production & formal-verification gaps:
 | 2. Native Zero-Copy =BF16= Looped =T=3= Overlay | =<= 100 MB= overlay, low idle RAM | Stage XI-B + =ckpt_200.safetensors=: =zc_loop=161.20 MiB=, active Looped =T=3= =phys=365--446 MiB= (*2.67x* smaller / *-631 MiB* vs prior =1,009 MiB= idle), =+21%= faster =Audit0ULP= | *CLOSED* |
 | 3. 0-ULP =Lineage-GQA= (=d=256=) & Decoupled SSM | =>= 2x= shared-prefix attention, bounded SSM | ADR-0060 + Stage IX: =2.31x= up to =4.01x--5.98x= on =SUPER32=; decoupled =Q8_0/F32= SSM keeps live 27B HTTP =phys=260--264 MiB= (Base) & =446 MiB= (Looped =T=3=) | *CLOSED* |
 | 4. Closed-Loop POO + SRFI-226 Layer-Slice Yield | 4--5 GB envelope, zero false-503, zero stall | Real 27B 64L slice =(48, 56)= =memcmp=0=; Darwin =F_RDADVISE=-only fix (=phys= =2,392 -> 263 MiB=); live 4.5 GB (=4.10 GiB=) & 5.0 GB (=4.42--4.44 GiB=) HTTP E2E 3/3 =200=; Lean 4 (8 thms) + Quint Apalache (=invAll= 7 VCs, 7/7 mutants) | *CLOSED* |
-| 5. Portable C11 + Three-Plane Sovereignty + Hygiene | =< 1000L=, =0= warnings, =93= CUDA kernels | =PORTABLE_POSIX_C11_SUBSTRATE_OK= (=CUDA kernels=93=), =ZERO_COMPILER_WARNINGS=, =ZERO_THREAD_SLEEP_IN_SERVER=, =7/7= True-SMP Metal suites =OK= (incl. warm-startup auto-evict test) | *CLOSED* |
+| 5. Portable C11 + Three-Plane Sovereignty + Hygiene | =< 1000L=, =0= warnings, =93= CUDA kernels | =PORTABLE_POSIX_C11_SUBSTRATE_OK= (=CUDA kernels=93=), =ZERO_COMPILER_WARNINGS=, =ZERO_THREAD_SLEEP_IN_SERVER=, =7/7= Actor-Fanout Metal suites =OK= (incl. warm-startup auto-evict test) | *CLOSED* |
 
 
 

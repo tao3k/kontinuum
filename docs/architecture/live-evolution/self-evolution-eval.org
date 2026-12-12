@@ -102,7 +102,7 @@ Verified in [[file:../../../dev/proofs/lean/SelfEvolutionEval.lean][SelfEvolutio
     =provenance?: #t=), and =rank-admissible-candidates= (drops every
     hallucinated candidate regardless of raw score, preserves all diverse
     admissible candidates, and ranks by Context-scoped =evidence-weights=).
-- *SMP HTTP/1.1 Endpoint (=live-evolution-routes.ss=)*:
+- *fan-out HTTP/1.1 Endpoint (=live-evolution-routes.ss=)*:
   - Internal =Runtime.evolution= + =Compiler.live-evolution= calibration returning =verdict=,
     =admissible_verdicts=, =hallucination_caught=, =effective_score=, and
     exact =broken_edges= for =marlin-agent-core=.

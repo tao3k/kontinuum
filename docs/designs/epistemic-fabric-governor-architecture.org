@@ -23,12 +23,12 @@
 
 ** 1. Architectural Mandate
 
-To eliminate dense multi-megabyte KV transfers across peer actors while preserving True-SMP linearizability and cryptographic tenant isolation, Kontinuum introduces =EpistemicFabricGovernor.= (=std/algorithms/epistemic-fabric-governor.ss=, feature =+epistemic-fabric-governor=) as the twelfth verified Still-Slab engine of the unified epistemic execution backbone.
+To eliminate dense multi-megabyte KV transfers across peer actors while preserving Actor-Fanout linearizability and cryptographic tenant isolation, Kontinuum introduces =EpistemicFabricGovernor.= (=std/algorithms/epistemic-fabric-governor.ss=, feature =+epistemic-fabric-governor=) as the twelfth verified Still-Slab engine of the unified epistemic execution backbone.
 
 ** 2. Verified Still-Slab Mechanisms (=REQ-EFG-1..6=)
 
 1. *Atomic Conserved Burn-Lease Escrow (=REQ-EFG-1=)*:
-   Fixed-capacity 128-byte cache-line-aligned =##still-copy= =u64vector= ledger holding per-tenant `(domain-tag, lease-epoch, expiry-epoch, burn-limit, burn-spent, revoked, rewind-floor)` with ARM64 acquire-release seqlock readers and serialized single-critical-section atomic debits preserving =0 <= burn_spent <= burn_limit= under True-SMP contention.
+   Fixed-capacity 128-byte cache-line-aligned =##still-copy= =u64vector= ledger holding per-tenant `(domain-tag, lease-epoch, expiry-epoch, burn-limit, burn-spent, revoked, rewind-floor)` with ARM64 acquire-release seqlock readers and serialized single-critical-section atomic debits preserving =0 <= burn_spent <= burn_limit= under Actor-Fanout contention.
 2. *Rewind-Epoch & Anti-Replay Firewall (=REQ-EFG-2=)*:
    Binds every incoming 284-byte authenticated speculative tree graft frame's wire =frame-epoch= to both the active =lease-epoch= and the backbone's monotonic =rewind-floor=, and checks a bounded wait-free open-addressed 64-bit digest replay ring before debiting burn quota.
 3. *Compact Graft Wire Dominance & Exact Integer Sink-Tail Paging (=REQ-EFG-3..4=)*:

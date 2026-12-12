@@ -235,7 +235,7 @@ theorem non_retracting_fixpoint_terminates_within_domainCap
 
 /-- Theorem 7 (Lattice Join Confluence — Commutativity & Associativity):
     Bitwise-OR (`|||`) lattice join over finite fact bitsets is commutative,
-    associative, and idempotent, so parallel SMP Ascent workers converge to
+    associative, and idempotent, so parallel fan-out Ascent workers converge to
     the exact same fixpoint regardless of scheduling order. -/
 theorem lattice_join_confluent (a b c : Nat) :
     (a ||| b) = (b ||| a) ∧

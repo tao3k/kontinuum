@@ -39,7 +39,7 @@ and =ADR-0190= pushed =e6259bb9= at =455= explicit FFI), two high-leverage execu
      drafts and retry amnesia), Ceiling VIII/XI/XII portable cartridge confinement,
      Super-Byzantine CRDT merge (`<= 500 us` E-core anti-DoS cap), inductively sound
      verifier refinement + Sovereign Godelian epoch gate, and Ceiling IX depth-adaptive exit.
-3. *Lock-Sharded True-SMP =LineagePoolDrafter.= & =Server.speculative-plane= VSync Clamp*:
+3. *Lock-Sharded Actor-Fanout =LineagePoolDrafter.= & =Server.speculative-plane= VSync Clamp*:
    - Upgrade =std/algorithms/lineage-pool.ss= to a strict 2-level deadlock-free lock DAG
      (`pool.mu -> slot.mu`), O(1) =key->slot= lookup table, lock-free =:std/sync/atomic=
      counters (`hits`, `appends`, `clock`), and =lineage-pool-propose-vsync!= (Tier-0
@@ -52,8 +52,8 @@ and =ADR-0190= pushed =e6259bb9= at =455= explicit FFI), two high-leverage execu
   (zero imports, =-DwarningAsError=true=, zero axioms, zero digit identifiers).
 - *SysML v2*: =dev/sysml/compiler/structural-context/post-bandwidth-server-spine-protocols.sysml=
   (=sysml -validate -strict=, 0 errors, =Audit() = true=).
-- *True-SMP Silicon (=:p8=)*: =EXACT_CKONT_FFI_TOTAL=455= (`0` new FFI),
-  =PROD_SMP_FILENAMES=0=, =CHECK_ACTUATOR_BOUNDARY_RC=0=,
+- *Actor-Fanout Silicon (=:p8=)*: =EXACT_CKONT_FFI_TOTAL=455= (`0` new FFI),
+  =PROD_FANOUT_FILENAMES=0=, =CHECK_ACTUATOR_BOUNDARY_RC=0=,
   =t/integration/server/post-bandwidth-server-spine-test.ss= + full regression suites
   =--no-cache HARNESS-OK=, live M2 Pro `:p8` sharded `w=1..w=8` positive multi-core scaling
   and live `VCV / NSR / UI-headroom` telemetry verified.

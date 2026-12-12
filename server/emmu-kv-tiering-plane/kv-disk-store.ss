@@ -17,7 +17,7 @@
         :tao3k/kontinuum/runtime/residency/dispatch-residency-governor
         (only-in :clan/poo/object .call)
         :tao3k/kontinuum/runtime/substrate-bridge/emmu-arena-runtime
-        :tao3k/kontinuum/server/compute-plane/worker-executor
+        :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/server/http-plane/http-json
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines)
 
@@ -37,10 +37,10 @@
         kv-disk-restore-prefix!
         kv-disk-pin-cartridge!
         kv-disk-hydrate-cartridge!
-        smp-parallel-disk-persist-prefix!
-        smp-parallel-disk-hydrate-prefix!
-        smp-disk-persist-waves-count
-        smp-disk-hydrate-waves-count
+        fanout-disk-persist-prefix!
+        fanout-disk-hydrate-prefix!
+        fanout-disk-persist-waves-count
+        fanout-disk-hydrate-waves-count
         record-disk-cartridge-hit!
         record-disk-cartridge-persist!
         kv-disk-store-metrics
@@ -57,8 +57,8 @@
 (def *disk-cartridge-hits* (make-atomic-fxbox 0))
 (def *disk-cartridge-tokens* (make-atomic-fxbox 0))
 (def *disk-cartridge-persists* (make-atomic-fxbox 0))
-(def *disk-smp-persist-waves* (make-fx-counter 0))
-(def *disk-smp-hydrate-waves* (make-fx-counter 0))
+(def *disk-fanout-persist-waves* (make-fx-counter 0))
+(def *disk-fanout-hydrate-waves* (make-fx-counter 0))
 ;; Lock-free atom for `*disk-restore-ms*` and atomic `concurrent-table-update!`
 ;; for `*disk-req-inflight*` RMW and `*disk-hydrate-ct*` insert-once (0 mutexes).
 (def *disk-restore-ms*    (atom 0.0))
@@ -118,11 +118,11 @@
   (atomic-fxbox-fetch-add! *disk-cartridge-persists* 1 (memory-order relaxed))
   (void))
 
-(def (smp-disk-persist-waves-count) => :fixnum
-  (fx-counter-ref *disk-smp-persist-waves*))
+(def (fanout-disk-persist-waves-count) => :fixnum
+  (fx-counter-ref *disk-fanout-persist-waves*))
 
-(def (smp-disk-hydrate-waves-count) => :fixnum
-  (fx-counter-ref *disk-smp-hydrate-waves*))
+(def (fanout-disk-hydrate-waves-count) => :fixnum
+  (fx-counter-ref *disk-fanout-hydrate-waves*))
 
 (def (reset-kv-disk-store-stats!)
   => :void
@@ -131,8 +131,8 @@
   (atomic-fxbox-set! *disk-cartridge-hits* 0 (memory-order release))
   (atomic-fxbox-set! *disk-cartridge-tokens* 0 (memory-order release))
   (atomic-fxbox-set! *disk-cartridge-persists* 0 (memory-order release))
-  (fx-counter-set! *disk-smp-persist-waves* 0)
-  (fx-counter-set! *disk-smp-hydrate-waves* 0)
+  (fx-counter-set! *disk-fanout-persist-waves* 0)
+  (fx-counter-set! *disk-fanout-hydrate-waves* 0)
   (atomic-fxbox-set! *disk-async-sub* 0 (memory-order release))
   (atomic-fxbox-set! *disk-async-zero-wt* 0 (memory-order release))
   (atomic-fxbox-set! *disk-async-waited* 0 (memory-order release))
@@ -217,10 +217,10 @@
   => :string
   (string-append *disk-engine-prefix* scope-key))
 
-;; Persistent-pool True-SMP parallel Tier-3 block persist: derives the `n_full`
+;; Persistent-pool Actor-Fanout parallel Tier-3 block persist: derives the `n_full`
 ;; 32-byte Merkle chain keys once, then executes FIPS 180-4 SHA-256 + atomic
 ;; temp-file write + POSIX rename across disjoint `[lo, hi)` block ranges.
-(def (smp-parallel-disk-persist-prefix! ds
+(def (fanout-disk-persist-prefix! ds
                                         (seq : :t)
                                         (tok-u32 : :u32vector)
                                         (n-tokens : :fixnum)
@@ -236,7 +236,7 @@
         (if (fx<= n-full 0)
           0
           (let* ((rc-s32 (make-s32vector n-full 0))
-                 (ran-p? (smp-exec-parallel-range!
+                 (ran-p? (actor-exec-parallel-range!
                            'disk-io n-full
                            (lambda (_tid _sbuf lo hi)
                              (let lp ((b lo))
@@ -245,7 +245,7 @@
                                    (emmu-disk-store-put-block-keyed! ds seq b keys-u8 (fx* b 32)))
                                  (lp (fx+ b 1)))))
                            min-parallel workers)))
-            (when ran-p? (fx-counter-add! *disk-smp-persist-waves* 1))
+            (when ran-p? (fx-counter-add! *disk-fanout-persist-waves* 1))
             (let lp ((b 0) (written 0) (err? #f))
               (if (fx>= b n-full)
                 (if err? -1 written)
@@ -254,12 +254,12 @@
                       (if (fx> rc 0) (fx+ written 1) written)
                       (or err? (fx< rc 0))))))))))))
 
-;; Persistent-pool True-SMP parallel Tier-3 block hydrate: derives the `n_full`
+;; Persistent-pool Actor-Fanout parallel Tier-3 block hydrate: derives the `n_full`
 ;; 32-byte Merkle chain keys once, concurrently verifies `O_NOFOLLOW` + header +
 ;; FIPS 180-4 SHA-256 into disjoint `bids-s32[b]` slabs across `W` workers, then
 ;; assembles ONLY the contiguous verified prefix `[0..k-1]` and releases all
 ;; trailing speculative blocks `[k..n_full-1]` fail-closed with zero HBM leaks.
-(def (smp-parallel-disk-hydrate-prefix! ds
+(def (fanout-disk-hydrate-prefix! ds
                                         (arena : :t)
                                         (max-blocks : :fixnum)
                                         (tok-u32 : :u32vector)
@@ -274,7 +274,7 @@
       (if (fx<= n-full 0)
         (values #f 0)
         (let* ((bids-s32 (make-s32vector n-full -1))
-               (ran-p?   (smp-exec-parallel-range!
+               (ran-p?   (actor-exec-parallel-range!
                            'disk-io n-full
                            (lambda (_tid _sbuf lo hi)
                              (let lp ((b lo))
@@ -283,7 +283,7 @@
                                    (emmu-disk-store-load-block-keyed! ds arena keys-u8 (fx* b 32)))
                                  (lp (fx+ b 1)))))
                            min-parallel workers)))
-          (when ran-p? (fx-counter-add! *disk-smp-hydrate-waves* 1))
+          (when ran-p? (fx-counter-add! *disk-fanout-hydrate-waves* 1))
           (let ((seq (emmu-seq-assemble-from-blocks arena max-blocks bids-s32 n-full)))
             (if seq
               (values seq (emmu-seq-block-count seq))
@@ -292,7 +292,7 @@
 (def (%persist-u32-with-optional-ssm! (seq : :t) (u32 : :u32vector)
                                       (lim : :fixnum) (dom : :string) (workers : :fixnum))
   => :fixnum
-  (let ((n (smp-parallel-disk-persist-prefix! *disk-store* seq u32 lim dom 4 workers)))
+  (let ((n (fanout-disk-persist-prefix! *disk-store* seq u32 lim dom 4 workers)))
     (if (fx< n 0)
       -1
       (if (and *disk-ssm-decoupled?*
@@ -312,7 +312,7 @@
       (if (and seq (fx> cnt 0))
         (values seq cnt)
         (values #f 0)))
-    (smp-parallel-disk-hydrate-prefix! *disk-store* arena max-blocks u32 lim dom 4 workers)))
+    (fanout-disk-hydrate-prefix! *disk-store* arena max-blocks u32 lim dom 4 workers)))
 
 (def (kv-disk-persist-prefix! (seq : :t)
                               (pvec : :vector)
@@ -377,14 +377,14 @@
                 (cons rec (if (and existed? (list? prev)) prev '()))))
             (lf-queue-enqueue! *disk-all-inflight* rec)
             (atomic-fxbox-fetch-add! *disk-async-sub* 1 (memory-order relaxed))
-            (smp-exec-io-submit!
+            (actor-exec-io-submit!
               'tier3-persist
               (lambda ()
                 (let ((t0 (now-s)))
                   (dynamic-wind
                     void
                     (lambda ()
-                      (let ((n (smp-parallel-disk-persist-prefix! ds snap u32 lim dom 4 4)))
+                      (let ((n (fanout-disk-persist-prefix! ds snap u32 lim dom 4 4)))
                         (when (fx>= n 0)
                           (atomic-fxbox-fetch-add! *disk-persist-calls* 1 (memory-order relaxed)))
                         (when (and cartridge? (fx> n 0))
@@ -490,14 +490,14 @@
           (begin
             (lf-queue-enqueue! *disk-all-hydrates* rec)
             (atomic-fxbox-fetch-add! *disk-hyd-sub* 1 (memory-order relaxed))
-            (smp-exec-io-submit!
+            (actor-exec-io-submit!
               'tier3-hydrate
               (lambda ()
                 (let ((t0 (now-s)))
                   (dynamic-wind void
                     (lambda ()
                       (let-values (((seq loaded)
-                                    (smp-parallel-disk-hydrate-prefix! ds arena max-blocks u32 eff-n dom 4 4)))
+                                    (fanout-disk-hydrate-prefix! ds arena max-blocks u32 eff-n dom 4 4)))
                         (set-box! res-box (cons seq loaded))
                         loaded))
                     (lambda ()
@@ -642,7 +642,7 @@
 ;; AOT Tier-3 SHA-256 KV-Cartridge Spine Pin (Charter Bench 2 / SGLang #53151):
 ;; persists ALL `floor(n-spine-tokens / tpb)` full immutable Stratum-0/1 Spine
 ;; blocks (plus matching `.kssm` snapshot on decoupled SSM pools) under a
-;; 4-tuple scope-fenced domain key via True-SMP parallel SHA-256 persistence.
+;; 4-tuple scope-fenced domain key via Actor-Fanout parallel SHA-256 persistence.
 (def (kv-disk-pin-cartridge! (seq : :t)
                              (tok-u32 : :u32vector)
                              (n-spine-tokens : :fixnum)
@@ -709,8 +709,8 @@
             ("cartridge_hits" 0)
             ("cartridge_tokens" 0)
             ("cartridge_persists" 0)
-            ("smp_persist_waves" 0)
-            ("smp_hydrate_waves" 0)
+            ("fanout_persist_waves" 0)
+            ("fanout_hydrate_waves" 0)
             ("async_persists_submitted" 0)
             ("async_persists_overlapped_zero_wait" 0)
             ("async_persists_waited" 0)
@@ -742,8 +742,8 @@
             ("cartridge_hits" (atomic-fxbox-ref *disk-cartridge-hits* (memory-order acquire)))
             ("cartridge_tokens" (atomic-fxbox-ref *disk-cartridge-tokens* (memory-order acquire)))
             ("cartridge_persists" (atomic-fxbox-ref *disk-cartridge-persists* (memory-order acquire)))
-            ("smp_persist_waves" (smp-disk-persist-waves-count))
-            ("smp_hydrate_waves" (smp-disk-hydrate-waves-count))
+            ("fanout_persist_waves" (fanout-disk-persist-waves-count))
+            ("fanout_hydrate_waves" (fanout-disk-hydrate-waves-count))
             ("async_persists_submitted" (atomic-fxbox-ref *disk-async-sub* (memory-order acquire)))
             ("async_persists_overlapped_zero_wait" (atomic-fxbox-ref *disk-async-zero-wt* (memory-order acquire)))
             ("async_persists_waited" (atomic-fxbox-ref *disk-async-waited* (memory-order acquire)))

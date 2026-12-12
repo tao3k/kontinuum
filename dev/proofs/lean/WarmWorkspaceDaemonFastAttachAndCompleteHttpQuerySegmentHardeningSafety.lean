@@ -3,7 +3,7 @@
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
   Lean 4 Formal Safety Proofs for ADR-0169 (REQ-JPROTO-66..70):
-    - Fail-closed warm True-SMP WorkspaceDaemon fast-attach in root `build.ss` (<= 60 LOC)
+    - Fail-closed warm Actor-Fanout WorkspaceDaemon fast-attach in root `build.ss` (<= 60 LOC)
     - Manifest-freshness gating (`daemon-manifest-fresh?`), stale `--no-daemon` fallback,
       per-profile isolated state directories, boundary-check preservation, and `daemon start`
       `(json-proto ...)` extra-input attachment

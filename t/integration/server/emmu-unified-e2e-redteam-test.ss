@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Live Hardware Red-Team & 8x True-SMP Parallel Stress Test for ADR-0113:
+;;; Live Hardware Red-Team & 8x Actor-Fanout Parallel Stress Test for ADR-0113:
 ;;;   Unified End-to-End Whole-Layer Pipeline Fusion:
 ;;;   ADR-0112 11-Lever Metal 3 MoE Ring x Causal Leaf-Tail Extraction x
 ;;;   ARM64 I8MM Active-Subspace Q6_K Sparse LM-Head x Surgical CEGAR Clean-Slot Freeze.
@@ -129,7 +129,7 @@
             (close-e2e-lmhead-ctx! hctx)
             (close-convergence-zerospill-wave-engine! eng)))))
 
-    (test-case "8x True-SMP Parallel Stress on Subspace Union Coalescing & CEGAR Merge"
+    (test-case "8x Actor-Fanout Parallel Stress on Subspace Union Coalescing & CEGAR Merge"
       (let* ((ths (let loop ((w 0) (acc '()))
                     (if (= w 8) acc
                         (loop (+ w 1)

@@ -12,7 +12,7 @@
     (test-case "explicit Server.idwr-mesh Yuanxu module exposes sparse-MoE +feature contract"
       (def im (.get Server idwr-mesh))
       (check (.@ im name) => 'idwr-mesh)
-      (check (.@ im runtime-plane) => 'true-smp)
+      (check (.@ im runtime-plane) => 'actor-plane)
       (check (.@ (.@ im sparse-pager) requirement-id) => "REQ-IDWR-19")
       (check (.@ (.@ im metal-amx) requirement-id) => "REQ-IDWR-23")
       (check (.@ (.@ im darwin-governor) requirement-id) => "REQ-IDWR-26")

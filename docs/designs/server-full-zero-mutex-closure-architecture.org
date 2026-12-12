@@ -22,10 +22,10 @@ allocations and ~:std/sync/mutex-guard~ imports:
 5. ~server/http-plane/~ (15 mutexes)
 6. ~server/delta-strata/~ (16 mutexes)
 
-This specification converges all six remaining planes onto Gerbil-SMP native
+This specification converges all six remaining planes onto Gerbil-Actor native
 ~:std/sync/atomic~, ~:std/sync/concurrent~, ~:std/sync/completion~, and
 ~:std/actor~ primitives—achieving **11 of 11 ~server/*~ planes at ~0~
-~make-mutex~ and ~0~ ~:std/sync/mutex-guard~** with zero custom SMP wrapper
+~make-mutex~ and ~0~ ~:std/sync/mutex-guard~** with zero custom fan-out wrapper
 layers.
 
 * Canonical Convergence Mechanisms

@@ -22,7 +22,7 @@
 
 ** 1. Context & Non-MoE Memory Walls (`Qwen4-35B-A3B` & `Gemma-4-26B/31B`)
 
-After [[id:kont-adr-0090][ADR-0090]], [[id:kont-adr-0091][ADR-0091]], and [[id:kont-adr-0092][ADR-0092]] closed all four production GGUF formats (=Q4_0=, =Q8_0=, =Q4_K_M=, =Q6_K=) at =206-515 GOP/s= under True-SMP 8W execution, two non-MoE DRAM walls remained for =Qwen4-35B-A3B= (=V=151,665=, =H=2048=) and =Gemma-4-26B/31B= (=V=262,144=, =H=3840/5376=, =final_logit_softcap=30.0=):
+After [[id:kont-adr-0090][ADR-0090]], [[id:kont-adr-0091][ADR-0091]], and [[id:kont-adr-0092][ADR-0092]] closed all four production GGUF formats (=Q4_0=, =Q8_0=, =Q4_K_M=, =Q6_K=) at =206-515 GOP/s= under Actor-Fanout 8W execution, two non-MoE DRAM walls remained for =Qwen4-35B-A3B= (=V=151,665=, =H=2048=) and =Gemma-4-26B/31B= (=V=262,144=, =H=3840/5376=, =final_logit_softcap=30.0=):
 
 1. *Intermediate FP32 Norm Round-Trip*: Every RMSNorm boundary wrote =[B, H]= FP32 to DRAM and immediately read it back to quantize =Q8_0= activations (=80x/step= on =Qwen4-35B-A3B=, =60-120x/step= on =Gemma-4=).
 2. *Full =[B, V]= Logits DRAM & Softcap Wall*: Computing full =[B=64, V=262,144]= logits writes =67.1 MB=, re-reads/rewrites =134.2 MB= for =tanhf= softcap, and re-reads =67.1 MB= for Top-K/argmax (=268.4 MB= wasted DRAM traffic per step), even when grammar-constrained or speculative verification waves only require =|C| = 64..4,096= active candidate rows or top-=K_top <= 64= tokens.
@@ -41,7 +41,7 @@ After [[id:kont-adr-0090][ADR-0090]], [[id:kont-adr-0091][ADR-0091]], and [[id:k
 - =runtime/framework/substrate-bridge.ss=: Export =+cap-rmsnorm-q8-fused+=, =+cap-stream-sparse-lmhead+=, and capability predicates.
 - =runtime/framework/vocab-wave-compiler.ss=:
   - =compile-vocab-wave-plan=: Dynamically selects ='sparse-candidate= when active candidate set =C > 0= satisfies =4 * C <= V=, otherwise ='streaming-full-topk=.
-  - =execute-rmsnorm-to-q8-smp!=, =execute-vocab-stream-topk-smp!=, =execute-vocab-sparse-rows-smp!=: True-SMP Chase-Lev parallel execution via =dynamic-wave-execute-smp!=.
+  - =execute-rmsnorm-to-q8-fanout!=, =execute-vocab-stream-topk-fanout!=, =execute-vocab-sparse-rows-fanout!=: Actor-Fanout Chase-Lev parallel execution via =dynamic-wave-execute-fanout!=.
   - =merge-vocab-topk-shards!=: Associative, commutative canonical tie-breaking Top-K merge (=s1 > s2 || (s1 == s2 && id1 < id2)=) guaranteeing exact =1W == 8W= =0-ULP= bit-identity.
 - =server/spec-batch.ss=: Export =spec-batch-compile-vocab-wave-plan=.
 

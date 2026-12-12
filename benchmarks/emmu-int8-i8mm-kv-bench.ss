@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Full-Stack True-SMP 8W AOT Benchmark for ADR-0102:
+;;; Full-Stack Actor-Fanout 8W AOT Benchmark for ADR-0102:
 ;;;   EMMU Plane-B Q8_0 INT8 KV + ARM64 I8MM (SMMLA) 2D (`512x` compound DRAM cut)
 ;;;   vs ADR-0101 FP16 2D (`256x`) vs ADR-0100 FP32 1D (`128x`) on:
 ;;;     - `Qwen4-35B-A3B` (`16Q/2KV, HD=128, 10L GQA`, 8K ctx, `B=16` & `B=32`)
@@ -87,29 +87,29 @@
            (pi8  (compile-emmu-int8-i8mm-kv-2d-plan B nq nkv nb bt hd 42 rdoms 2 2 0.25 8))
            (pib1 (compile-emmu-int8-i8mm-kv-2d-plan 1 nq nkv nb bt hd 42 rdom1 2 2 0.25 8)))
       ;; Warmup + invariance checks
-      (execute-emmu-fused-pipeline-smp! pf32 q kmin kmax bdom bseq ks32 vs32 rdoms o32 k32 pool)
-      (execute-emmu-fp16-kv-2d-smp! pf16 q kmin kmax bdom bseq ks16 vs16 rdoms o16 k16 pool)
-      (execute-emmu-int8-i8mm-kv-2d-smp! pi1 q kmin kmax bdom bseq ki8 ksc vi8 vsc rdoms o1 k1 pool)
-      (execute-emmu-int8-i8mm-kv-2d-smp! pi8 q kmin kmax bdom bseq ki8 ksc vi8 vsc rdoms o8 k8 pool)
-      (execute-emmu-int8-i8mm-kv-2d-smp! pib1 q kmin kmax bdom bseq ki8 ksc vi8 vsc rdom1 ob1 kb1 pool)
+      (execute-emmu-fused-pipeline-fanout! pf32 q kmin kmax bdom bseq ks32 vs32 rdoms o32 k32 pool)
+      (execute-emmu-fp16-kv-2d-fanout! pf16 q kmin kmax bdom bseq ks16 vs16 rdoms o16 k16 pool)
+      (execute-emmu-int8-i8mm-kv-2d-fanout! pi1 q kmin kmax bdom bseq ki8 ksc vi8 vsc rdoms o1 k1 pool)
+      (execute-emmu-int8-i8mm-kv-2d-fanout! pi8 q kmin kmax bdom bseq ki8 ksc vi8 vsc rdoms o8 k8 pool)
+      (execute-emmu-int8-i8mm-kv-2d-fanout! pib1 q kmin kmax bdom bseq ki8 ksc vi8 vsc rdom1 ob1 kb1 pool)
       (let* ((inv-8w (%f32-eq? o1 o8 q-sz))
              (inv-b1 (%f32-eq? ob1 o8 (fx* nq hd)))
              (t0 (%now-us))
              (_ (let lp ((i 0 :- :fixnum))
                   (when (fx< i iters)
-                    (execute-emmu-fused-pipeline-smp! pf32 q kmin kmax bdom bseq ks32 vs32 rdoms o32 k32 pool)
+                    (execute-emmu-fused-pipeline-fanout! pf32 q kmin kmax bdom bseq ks32 vs32 rdoms o32 k32 pool)
                     (lp (fx+ i 1)))))
              (us-f32 (fl/ (fl- (%now-us) t0) (exact->inexact iters)))
              (t1 (%now-us))
              (_ (let lp ((i 0 :- :fixnum))
                   (when (fx< i iters)
-                    (execute-emmu-fp16-kv-2d-smp! pf16 q kmin kmax bdom bseq ks16 vs16 rdoms o16 k16 pool)
+                    (execute-emmu-fp16-kv-2d-fanout! pf16 q kmin kmax bdom bseq ks16 vs16 rdoms o16 k16 pool)
                     (lp (fx+ i 1)))))
              (us-f16 (fl/ (fl- (%now-us) t1) (exact->inexact iters)))
              (t2 (%now-us))
              (_ (let lp ((i 0 :- :fixnum))
                   (when (fx< i iters)
-                    (execute-emmu-int8-i8mm-kv-2d-smp! pi8 q kmin kmax bdom bseq ki8 ksc vi8 vsc rdoms o8 k8 pool)
+                    (execute-emmu-int8-i8mm-kv-2d-fanout! pi8 q kmin kmax bdom bseq ki8 ksc vi8 vsc rdoms o8 k8 pool)
                     (lp (fx+ i 1)))))
              (us-i8 (fl/ (fl- (%now-us) t2) (exact->inexact iters)))
              (spd-f32 (fl/ us-f32 us-i8))
@@ -126,7 +126,7 @@
                    " 1w==8w=" inv-8w " b1==bN=" inv-b1)))))
 
 (def (main . _args)
-  (displayln "=== ADR-0102 EMMU INT8 I8MM (SMMLA) 2D 512x Full-Stack True-SMP 8W Benchmark ===")
+  (displayln "=== ADR-0102 EMMU INT8 I8MM (SMMLA) 2D 512x Full-Stack Actor-Fanout 8W Benchmark ===")
   (displayln "cap_emmu_int8_i8mm_kv=" (substrate-has-emmu-int8-i8mm-kv?)
              " policy_bits=" (substrate-caps-policy-bits (active-substrate-caps)))
   (%bench-int8-i8mm "Qwen4-8K-B16"  16 16 2 256 32 128 10 15)

@@ -5,7 +5,7 @@
 ;;; POO-lowered AOT Model Weight Binding Table Compiler & Wire Packer
 ;;; (`models/profile/binding-core.ss`):
 ;;;   Strictly concrete v0.19 types (ZERO `Any` / `:t`) so this
-;;;   module compiles cleanly into both AOT True-SMP `kontinuum-serve` and
+;;;   module compiles cleanly into both AOT Actor-Fanout `kontinuum-serve` and
 ;;;   host Yuanxu Gerbil.
 ;;;
 ;;;   Exact Scheme mirror of `csrc/include/kont_weight_binding.h` and

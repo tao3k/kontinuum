@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; True-SMP Integration & Bit-Exact Parity Suite (ADR-0087):
+;;; Actor-Fanout Integration & Bit-Exact Parity Suite (ADR-0087):
 ;;;   1. 4-Query-Head Register-Shared EMMU Q8_0 KV Attention (kv_mul=4 & kv_mul=8)
 ;;;      multi-step (pos 0..23 crossing multi-block boundary) B=1 == B=4 0-ULP
 ;;;   2. 16-Wide Hardware NEON F16 KV Packer + 4-Head F16 KV Attention 0-ULP

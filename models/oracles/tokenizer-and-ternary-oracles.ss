@@ -4,10 +4,10 @@
 ;;;
 ;;; Pure-Scheme Reference Oracles for Lock-Free BPE Tokenization, NVIDIA CUDA
 ;;; Split-SoA 2-Bit Ternary (`Q2T`), Hybrid Gated DeltaNet 64B Slab Layout,
-;;; and Fail-Closed Compute DAG Custody (`Kontinuum.Runtime.SmpTokenizerAndCudaQ2tGdn`).
+;;; and Fail-Closed Compute DAG Custody (`Kontinuum.Runtime.FanoutTokenizerAndCudaQ2tGdn`).
 ;;;
 ;;;   Typed AOT compiled module so it runs uniformly under
-;;; Yuanxu typed-module mounts / PBT suites and directly into AOT True-SMP
+;;; Yuanxu typed-module mounts / PBT suites and directly into AOT Actor-Fanout
 ;;; `kontinuum-serve`.
 
 (export oracle-bpe-byte-to-cp

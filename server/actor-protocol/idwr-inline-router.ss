@@ -74,7 +74,7 @@
         idwr-memtree-leaf-admitted?
         idwr-backtrack-budget-admitted?
         idwr-symbolic-prune-admitted?
-        idwr-smp-amb-admitted?
+        idwr-fanout-amb-admitted?
         idwr-actor-coalesce-admitted?
         idwr-multi-oracle-consolidate-admitted?
         idwr-triplane-tx-admitted?
@@ -433,10 +433,10 @@
                                     (forced-ok : :fixnum) (gpu-skip : :fixnum)) => :boolean
   (fx= (c-kont-idwr-symbolic-prune-admitted k-raw k-surv n-elim n-tainted forced-ok gpu-skip) 1))
 
-(def (idwr-smp-amb-admitted? (n-workers : :fixnum) (ordered-merge : :fixnum)
+(def (idwr-fanout-amb-admitted? (n-workers : :fixnum) (ordered-merge : :fixnum)
                              (amb-depth : :fixnum) (live-ssm : :fixnum)
                              (max-ssm : :fixnum) (spine-ok : :fixnum)) => :boolean
-  (fx= (c-kont-idwr-smp-amb-admitted n-workers ordered-merge amb-depth live-ssm max-ssm spine-ok) 1))
+  (fx= (c-kont-idwr-fanout-amb-admitted n-workers ordered-merge amb-depth live-ssm max-ssm spine-ok) 1))
 
 (def (idwr-actor-coalesce-admitted? (batch-m : :fixnum) (same-scope : :fixnum)
                                     (same-dom : :fixnum) (max-m : :fixnum)

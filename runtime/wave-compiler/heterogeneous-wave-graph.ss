@@ -11,7 +11,7 @@
 ;;; Strictly honors the Gerbil-Scheme and C Frameworks separation:
 ;;;   - Gerbil-Scheme owns 100% of dynamic policy, FFN fusion graph compilation,
 ;;;     closed-loop heterogeneous CPU-GPU throughput splitting, and Chase-Lev
-;;;     True-SMP wave execution (`dynamic-wave-execute-smp!`).
+;;;     Actor-Fanout wave execution (`dynamic-wave-execute-fanout!`).
 ;;;   - C Mechanism Framework executes strictly stateless, bounded, zero-policy
 ;;;     ARM64 I8MM (`SMMLA`) / `SDOT` `Q4_K_M` super-block & fused GLU microkernels.
 ;;; Strictly ZERO `Any`/`:t` types, ZERO `(thread-sleep!)`, ZERO `getenv()`.
@@ -38,8 +38,8 @@
         fused-ffn-wave-plan-saved-dram-bytes
         compile-fused-ffn-wave-plan
         compile-fused-ffn-wave-plan/caps
-        execute-q4k-gemm-plan-smp!
-        execute-fused-ffn-wave-plan-smp!
+        execute-q4k-gemm-plan-fanout!
+        execute-fused-ffn-wave-plan-fanout!
         heterogeneous-split-plan
         make-heterogeneous-split-plan
         heterogeneous-split-plan?
@@ -135,8 +135,8 @@
                                   (desired-workers : :fixnum := 0)) => fused-ffn-wave-plan
   (compile-fused-ffn-wave-plan/caps (active-substrate-caps) act-sym batch rows cols desired-workers))
 
-;; Execute Q4_K_M GEMM across True-SMP Chase-Lev workers (quantizes & packs x ONCE).
-(def (execute-q4k-gemm-plan-smp! (plan : fused-ffn-wave-plan)
+;; Execute Q4_K_M GEMM across Actor-Fanout Chase-Lev workers (quantizes & packs x ONCE).
+(def (execute-q4k-gemm-plan-fanout! (plan : fused-ffn-wave-plan)
                                  (x-f32 : :f32vector)
                                  (w-q4k-u8 : :u8vector)
                                  (out-f32 : :f32vector)
@@ -153,9 +153,9 @@
            (pre-u8  (make-u8vector need-b 0))
            (pack-ok (simd-q8k-prepack-acts! x-f32 B K pre-u8)))
       (unless (fx= pack-ok 1)
-        (error "execute-q4k-gemm-plan-smp!: Q8_K activation prepack failed" B K need-b))
+        (error "execute-q4k-gemm-plan-fanout!: Q8_K activation prepack failed" B K need-b))
       (let ((n-tiles (fxquotient (fx+ M (fx- trows 1)) trows)))
-        (dynamic-wave-execute-smp!
+        (dynamic-wave-execute-fanout!
           n-tiles slab-pool
           (lambda (_wid _slab tidx)
             (let* ((rlo (fx* tidx trows))
@@ -163,13 +163,13 @@
                    (ok  (simd-gemm-q4k-prepacked-range!
                           pre-u8 B w-q4k-u8 M K rlo rhi mode out-f32)))
               (unless (fx= ok 1)
-                (error "execute-q4k-gemm-plan-smp!: C Q4_K_M range microkernel rejected arguments"
+                (error "execute-q4k-gemm-plan-fanout!: C Q4_K_M range microkernel rejected arguments"
                        rlo rhi mode))))
           workers 1)
         n-tiles))))
 
-;; Execute zero-intermediate Fused Gate+Up+SwiGLU/GeGLU across True-SMP Chase-Lev workers.
-(def (execute-fused-ffn-wave-plan-smp! (plan : fused-ffn-wave-plan)
+;; Execute zero-intermediate Fused Gate+Up+SwiGLU/GeGLU across Actor-Fanout Chase-Lev workers.
+(def (execute-fused-ffn-wave-plan-fanout! (plan : fused-ffn-wave-plan)
                                        (x-f32 : :f32vector)
                                        (w-gate-u8 : :u8vector)
                                        (w-up-u8 : :u8vector)
@@ -188,9 +188,9 @@
            (pre-u8  (make-u8vector need-b 0))
            (pack-ok (simd-q8k-prepack-acts! x-f32 B K pre-u8)))
       (unless (fx= pack-ok 1)
-        (error "execute-fused-ffn-wave-plan-smp!: Q8_K activation prepack failed" B K need-b))
+        (error "execute-fused-ffn-wave-plan-fanout!: Q8_K activation prepack failed" B K need-b))
       (let ((n-tiles (fxquotient (fx+ M (fx- trows 1)) trows)))
-        (dynamic-wave-execute-smp!
+        (dynamic-wave-execute-fanout!
           n-tiles slab-pool
           (lambda (_wid _slab tidx)
             (let* ((rlo (fx* tidx trows))
@@ -198,7 +198,7 @@
                    (ok  (simd-fused-glu-q4k-prepacked-range!
                           pre-u8 B w-gate-u8 w-up-u8 M K rlo rhi ak mode out-f32)))
               (unless (fx= ok 1)
-                (error "execute-fused-ffn-wave-plan-smp!: C fused GLU microkernel rejected arguments"
+                (error "execute-fused-ffn-wave-plan-fanout!: C fused GLU microkernel rejected arguments"
                        rlo rhi ak mode))))
           workers 1)
         n-tiles))))
@@ -404,8 +404,8 @@
         (unpack-het-spillover-vpt-bps w)
         align warn-derate-bps crit-derate-bps max-derate-bps))))
 
-;; Overlap heterogeneous GPU closure [gpu-lo, gpu-hi) and True-SMP CPU closure [cpu-lo, cpu-hi)
-;; concurrently via Gambit SMP threads, joining both before returning total processed rows.
+;; Overlap heterogeneous GPU closure [gpu-lo, gpu-hi) and Actor-Fanout CPU closure [cpu-lo, cpu-hi)
+;; concurrently via Gambit multicore threads, joining both before returning total processed rows.
 (def (execute-heterogeneous-split-wave! (plan : heterogeneous-split-plan)
                                         (gpu-fn : :procedure)
                                         (cpu-fn : :procedure)) => :fixnum

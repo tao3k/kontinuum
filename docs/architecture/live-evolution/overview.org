@@ -23,7 +23,7 @@ for Kontinuum's four-plane Live Evolution architecture, keeping each Org
 document concise (strictly under 1,000 lines) and decoupled by concern:
 
 - [[file:overview.org][overview.org]] — Core principles, Trust Domains, =marlin-agent-core= RSI delivery envelope, and adversarial boundaries.
-- [[file:components.org][components.org]] — Engineering amplification of Graph-KV, POO, ASCENT, ASCENT Dusa, Gambit-SMP (SRFI-230/226) → Gerbil Actor, and Scheme metaprogramming/types.
+- [[file:components.org][components.org]] — Engineering amplification of Graph-KV, POO, ASCENT, ASCENT Dusa, Gambit-Multicore (SRFI-230/226) → Gerbil Actor, and Scheme metaprogramming/types.
 - [[file:marlin-kernel-moat.org][marlin-kernel-moat.org]] — Marlin-class specialization (QueryLang linear lineage, bi-temporal causality, Zero-Thinking bypass) and Kernel Moat Tracks A/B/C co-design.
 - [[file:self-evolution-eval.org][self-evolution-eval.org]] — Context-Graph-grounded ground-truth evaluation and anti-hallucination calibration for Self-Evolution.
 - [[file:verification.org][verification.org]] — Machine-checked Lean 4, Quint 0.33.0, and SysML v2 verification matrix and reproducible commands.
@@ -52,7 +52,7 @@ contract-gated, four-plane Live Evolution*.
    - *Semantic & Grammar plane*: =gerbil-parser= LR tables + POO contracts + world facts (=Q → Q'=);
    - *Policy & Scheduling plane*: =gerbil-ascent= Datalog & Dusa choice rules (lineage packing, C3/C4 context order, KV tiering, admission budgets);
    - *Graph & Kernel plane*: =Compiler.graph-ir= dirty-cut nodes + =ServicePlanKey= + C-ABI / Metal PSO / CUDA region handles;
-   - *Concurrency & State plane*: Graph-KV independent leases + Gambit-SMP (SRFI-230/226) → Gerbil Actor safe-point handoff.
+   - *Concurrency & State plane*: Graph-KV independent leases + Gambit-Multicore (SRFI-230/226) → Gerbil Actor safe-point handoff.
    Steady-state per-token execution reads a single frozen =EpochHandle= via
    SRFI-230 atomic pair semantics with zero per-token Datalog/POO overhead (ADR-0005).
 

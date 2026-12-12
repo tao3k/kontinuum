@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; True-SMP Benchmark for Round 12:
+;;; Actor-Fanout Benchmark for Round 12:
 ;;;   - Lever H19: Algebraic Speculative Memo-Tree local C11 O(1) graft latency
 ;;;     (`50,000` lookups with reusable 63-u32 buffer, 0 hot-path alloc),
 ;;;     8-thread read-parallel throughput (`pthread_rwlock_rdlock`), and live

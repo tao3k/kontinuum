@@ -12,7 +12,7 @@
 ;;;     2. `kont_msl_ssm_deltanet_chunk16_d128_amx` (Chunkwise-16 WY AMX DeltaNet)
 ;;;
 ;;; Split into composable phase-level `gpu-dsl-stmts` builders so macro expansion
-;;; stays O(N) linear time (< 1s) and compiles cleanly into AOT True-SMP.
+;;; stays O(N) linear time (< 1s) and compiles cleanly into AOT Actor-Fanout.
 
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c-ast

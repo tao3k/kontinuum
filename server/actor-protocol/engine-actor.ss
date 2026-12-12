@@ -224,7 +224,7 @@
            (th (spawn-actor
                  (lambda ()
                    ;; Eager ActorState unlocks O(1) actor-thread-state-acquire
-                   ;; and Gerbil-SMP's 96-iteration SMP spin-before-park.
+                   ;; and Gerbil-Actor's 96-iteration fan-out spin-before-park.
                    (actor-local-state)
                    (let ((run-loop
                           (lambda ()

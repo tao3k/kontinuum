@@ -64,7 +64,7 @@ Key algebraic properties (all formally verified over arbitrary =Fin m -> Fin n -
 ** 2.2 Zero-C ARM64 NEON Extraction
 
 Given the existing stateless NEON kernel =Phi_D(S_0; K, V, alpha, beta)=
-(=execute-gdn-wy-fused-smp!=), any document of arbitrary length =L >= 1= (split into chunks of
+(=execute-gdn-wy-fused-fanout!=), any document of arbitrary length =L >= 1= (split into chunks of
 =<= 32= tokens) compiles with *zero new C lines*:
 1. *Pass 1 (Injection =B_D=)*: initialize =S = 0_{d_k x d_v}=, run =Phi_D(0; K, V, alpha, beta)= ->
    =B_D=.

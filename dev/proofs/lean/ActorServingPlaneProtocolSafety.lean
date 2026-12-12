@@ -5,7 +5,7 @@
   Namespace: Proofs.Lean.Server.ServingPlane
   Feature:   ActorServingPlaneProtocol
 
-  Unbounded Universal Safety Proofs for Native Gerbil-SMP Zero-Condvar Serving
+  Unbounded Universal Safety Proofs for Native Gerbil-Actor Zero-Condvar Serving
   Planes (`server/scheduler-plane/serve-egress-mailbox.ss`,
   `server/scheduler-plane/serve-ingress-lifecycle.ss`,
   `server/scheduler-plane/scheduler-ingress-admit.ss`,

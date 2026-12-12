@@ -6,10 +6,7 @@
 (.def Build
   defbuild-script:
   (.o spec:
-      '("worker-pool"
-        "worker-continuation-lane"
-        "worker-executor"
-        "batch-prep-core"
+      '("batch-prep-core"
         "batch-prep-lanes"
         "batch-prep"
         "quant-dispatch"

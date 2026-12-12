@@ -118,7 +118,7 @@ six positions.
    different accepted layout requires its own gather path. Preserve
    command pins until retirement and host retains until their last reader.
    Unused reservations become available after release, including a cancelled
-   unsubmitted grant. Gerbil/SMP can run other ready actors during GPU
+   unsubmitted grant. Gerbil/fan-out can run other ready actors during GPU
    work. Use the existing thread/actor and one-shot protocols. The Scheme
    prototype's per-token hashing and native fork's per-block retains are
    distinct costs. The new grant avoids putting Scheme hash operations or

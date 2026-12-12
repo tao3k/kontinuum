@@ -33,7 +33,7 @@ whole-layer serving gaps remained:
 2. When live macOS Mach VM UMA pressure triggered =suspend-host= (=os_pressure >= 2= or
    =avail_mib < floor=), waves failed terminally instead of releasing all pinned silicon
    leases, proactively evicting idle resident handles, auto-parking a zero-pin =WATCH-ONLY=
-   resumable checkpoint, and resuming cross-thread on True-SMP once pressure subsided (with
+   resumable checkpoint, and resuming cross-thread on Actor-Fanout once pressure subsided (with
    live Causal Firewall quarantine re-verification).
 
 ** Decision
@@ -52,7 +52,7 @@ whole-layer serving gaps remained:
      =kont_substrate_rsb_plan_resume=) with zero new =.m= or Metal shader edits.
 2. *Pure Hexagonal Yuanxu DI (=Runtime.emmu +resumable-silicon-bank=) with Explicit Sealed POO Types*:
    - Dedicated Lever-E FFI [[file:../../csrc/ffi-resumable-silicon-bank.ss][ffi-resumable-silicon-bank.ss]]
-     registered in =dev/build-smp-serve.ss=; hexagonal module
+     registered in =dev/build-fanout-serve.ss=; hexagonal module
      [[file:../../runtime/emmu/resumable-silicon-bank.ss][resumable-silicon-bank.ss]]
      mounted under =runtime/emmu/features/resumable-silicon-bank/{types,objects,interface}.ss=
      using strictly explicit sealed POO types (zero =Any=, explicit enum types
@@ -94,7 +94,7 @@ whenever a tenant's Causal Firewall tripped while parked.
 - WHEN =execute-resident-resumable-wave!=, =resume-parked-silicon-wave!=, and
   =POST /v1/emmu/sessions/{resumable-wave,resumable-wave/resume,silicon-bank/reap}= execute
   on live Apple Silicon Metal 3 + ARM64 =I8MM= across cold miss vs warm resident cache hit,
-  UMA pressure auto-park with idle eviction, cross-thread True-SMP resume, firewall trip
+  UMA pressure auto-park with idle eviction, cross-thread Actor-Fanout resume, firewall trip
   while parked, Red-Team cross-tenant/double-resume/expired drills, and 8-worker stress.
 - THEN warm resident dual-substrate hits eliminate per-wave Metal 3 + =I8MM= open/close
   overhead with =nan_count = 0= and =prot_bypass = 0=; pressure auto-park releases all

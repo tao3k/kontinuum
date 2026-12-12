@@ -209,7 +209,7 @@ module zero_legacy_shm_slab_and_aead_tcp_excision {
     }
   }
 
-  action dispatchSmpWave(maxWorkers: int, activeWorkers: int): bool = all {
+  action dispatchFanoutWave(maxWorkers: int, activeWorkers: int): bool = all {
     maxWorkers == 8,
     activeWorkers >= 1,
     activeWorkers <= maxWorkers,
@@ -241,7 +241,7 @@ module zero_legacy_shm_slab_and_aead_tcp_excision {
       unpinRecycleLast(sl),
       recycleUnpinned(sl),
       tcpReceiveFrame(aeadOk, digOk, sl),
-      dispatchSmpWave(8, aw),
+      dispatchFanoutWave(8, aw),
     }
   }
 

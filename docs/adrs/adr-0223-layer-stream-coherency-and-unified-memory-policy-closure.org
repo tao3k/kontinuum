@@ -50,4 +50,4 @@ Kontinuum's constant-memory state folding, asymmetric-silicon energy-optimal low
 
 - Zero torn unified-memory policy reads, zero lost monotonic-max cold credits, zero unlocked global boxes or backend hash races, zero odd-seqlock fault wedges, zero active-slot/pinned-core clobbers, and zero Matrix Cube wakeups under `hard`/`critical` memory distress.
 - Full twelve-engine atomic shutdown closure across `Server.epistemic-plane`, `Server.emmu-kv-tiering-plane`, and `Server.continuation-plane` with zero C/FFI additions, zero `Any` types, and every module strictly `<= 800` LOC.
-- Verified end-to-end by Lean 4 (`21` standalone theorems), Quint (`3/3` unit tests + `100,000 x 60` Rust simulation), strict SysML v2 (`REQ-LSC-1..6`), True-SMP `-:p4` PBT + `O(1)` complexity/benchmark proofs, and real Apple Silicon Metal E2E.
+- Verified end-to-end by Lean 4 (`21` standalone theorems), Quint (`3/3` unit tests + `100,000 x 60` Rust simulation), strict SysML v2 (`REQ-LSC-1..6`), Actor-Fanout `-:p4` PBT + `O(1)` complexity/benchmark proofs, and real Apple Silicon Metal E2E.

@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; ADR-0103 Red-Team / Blue-Team & True-SMP Invariance Qualification Suite:
+;;; ADR-0103 Red-Team / Blue-Team & Actor-Fanout Invariance Qualification Suite:
 ;;;   EMMU Plane-B Dual-Tier Mixed-Precision KV (`Q8_0` Hot Sink/Local +
 ;;;   Split-8 Nibble `Q4_0` Warm Interior, `1,024x` DRAM cut) &
 ;;;   explicit `Runtime.emmu +mixed-kv-tier` DI module.
@@ -176,9 +176,9 @@
         (let* ((p1w (compile-emmu-mixed-kv-2d-plan B nq nkv nb bt hd 11 rdoms btier 2 2 0.25 1))
                (p8w (compile-emmu-mixed-kv-2d-plan B nq nkv nb bt hd 11 rdoms btier 2 2 0.25 8))
                (pb1 (compile-emmu-mixed-kv-2d-plan 1 nq nkv nb bt hd 11 rdom1 btier 2 2 0.25 8)))
-          (check (execute-emmu-mixed-kv-2d-smp! p1w q kmin kmax bdom bseq btier k8 k8s v8 v8s k4 k4s v4 v4s rdoms o-1w k-1w pool) => 1)
-          (check (execute-emmu-mixed-kv-2d-smp! p8w q kmin kmax bdom bseq btier k8 k8s v8 v8s k4 k4s v4 v4s rdoms o-8w k-8w pool) => 8)
-          (check (execute-emmu-mixed-kv-2d-smp! pb1 q kmin kmax bdom bseq btier k8 k8s v8 v8s k4 k4s v4 v4s rdom1 o-b1 k-b1 pool) => 8)
+          (check (execute-emmu-mixed-kv-2d-fanout! p1w q kmin kmax bdom bseq btier k8 k8s v8 v8s k4 k4s v4 v4s rdoms o-1w k-1w pool) => 1)
+          (check (execute-emmu-mixed-kv-2d-fanout! p8w q kmin kmax bdom bseq btier k8 k8s v8 v8s k4 k4s v4 v4s rdoms o-8w k-8w pool) => 8)
+          (check (execute-emmu-mixed-kv-2d-fanout! pb1 q kmin kmax bdom bseq btier k8 k8s v8 v8s k4 k4s v4 v4s rdom1 o-b1 k-b1 pool) => 8)
           ;; Zero NaN leaks across BOTH slabs!
           (check (%f32-all-finite? o-8w) => #t)
           (check (u32vector-ref k-8w 0) => 6)

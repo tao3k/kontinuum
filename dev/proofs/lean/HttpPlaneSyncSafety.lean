@@ -562,22 +562,22 @@ structure HttpPlaneModuleAudit where
   rawMutexLockOps   : Nat
   rawMutexUnlockOps : Nat
   unprotectedLocks  : Nat
-  customSmpWrappers : Nat
+  customFanoutWrappers : Nat
   deriving DecidableEq, Repr
 
 def convergedHttpPlaneModules : List HttpPlaneModuleAudit :=
-  [ { moduleName := "causal-abduction-bridge.ss",              rawMutexLockOps := 0, rawMutexUnlockOps := 0, unprotectedLocks := 0, customSmpWrappers := 0 }
-  , { moduleName := "decision-collapse-coordinator.ss",        rawMutexLockOps := 0, rawMutexUnlockOps := 0, unprotectedLocks := 0, customSmpWrappers := 0 }
-  , { moduleName := "emmu-audit-policy-serving.ss",            rawMutexLockOps := 0, rawMutexUnlockOps := 0, unprotectedLocks := 0, customSmpWrappers := 0 }
-  , { moduleName := "emmu-distributed-handoff-serving.ss",     rawMutexLockOps := 0, rawMutexUnlockOps := 0, unprotectedLocks := 0, customSmpWrappers := 0 }
-  , { moduleName := "emmu-distributed-protocol-serving.ss",    rawMutexLockOps := 0, rawMutexUnlockOps := 0, unprotectedLocks := 0, customSmpWrappers := 0 }
-  , { moduleName := "emmu-durable-checkpoint-serving.ss",      rawMutexLockOps := 0, rawMutexUnlockOps := 0, unprotectedLocks := 0, customSmpWrappers := 0 }
-  , { moduleName := "emmu-federated-bloom-serving.ss",         rawMutexLockOps := 0, rawMutexUnlockOps := 0, unprotectedLocks := 0, customSmpWrappers := 0 }
-  , { moduleName := "emmu-federated-reconciler-serving.ss",    rawMutexLockOps := 0, rawMutexUnlockOps := 0, unprotectedLocks := 0, customSmpWrappers := 0 }
-  , { moduleName := "emmu-observability-quota-serving.ss",     rawMutexLockOps := 0, rawMutexUnlockOps := 0, unprotectedLocks := 0, customSmpWrappers := 0 }
-  , { moduleName := "emmu-resumable-silicon-serving.ss",       rawMutexLockOps := 0, rawMutexUnlockOps := 0, unprotectedLocks := 0, customSmpWrappers := 0 }
-  , { moduleName := "emmu-streaming-silicon-serving.ss",       rawMutexLockOps := 0, rawMutexUnlockOps := 0, unprotectedLocks := 0, customSmpWrappers := 0 }
-  , { moduleName := "emmu-topology-governor-serving.ss",       rawMutexLockOps := 0, rawMutexUnlockOps := 0, unprotectedLocks := 0, customSmpWrappers := 0 } ]
+  [ { moduleName := "causal-abduction-bridge.ss",              rawMutexLockOps := 0, rawMutexUnlockOps := 0, unprotectedLocks := 0, customFanoutWrappers := 0 }
+  , { moduleName := "decision-collapse-coordinator.ss",        rawMutexLockOps := 0, rawMutexUnlockOps := 0, unprotectedLocks := 0, customFanoutWrappers := 0 }
+  , { moduleName := "emmu-audit-policy-serving.ss",            rawMutexLockOps := 0, rawMutexUnlockOps := 0, unprotectedLocks := 0, customFanoutWrappers := 0 }
+  , { moduleName := "emmu-distributed-handoff-serving.ss",     rawMutexLockOps := 0, rawMutexUnlockOps := 0, unprotectedLocks := 0, customFanoutWrappers := 0 }
+  , { moduleName := "emmu-distributed-protocol-serving.ss",    rawMutexLockOps := 0, rawMutexUnlockOps := 0, unprotectedLocks := 0, customFanoutWrappers := 0 }
+  , { moduleName := "emmu-durable-checkpoint-serving.ss",      rawMutexLockOps := 0, rawMutexUnlockOps := 0, unprotectedLocks := 0, customFanoutWrappers := 0 }
+  , { moduleName := "emmu-federated-bloom-serving.ss",         rawMutexLockOps := 0, rawMutexUnlockOps := 0, unprotectedLocks := 0, customFanoutWrappers := 0 }
+  , { moduleName := "emmu-federated-reconciler-serving.ss",    rawMutexLockOps := 0, rawMutexUnlockOps := 0, unprotectedLocks := 0, customFanoutWrappers := 0 }
+  , { moduleName := "emmu-observability-quota-serving.ss",     rawMutexLockOps := 0, rawMutexUnlockOps := 0, unprotectedLocks := 0, customFanoutWrappers := 0 }
+  , { moduleName := "emmu-resumable-silicon-serving.ss",       rawMutexLockOps := 0, rawMutexUnlockOps := 0, unprotectedLocks := 0, customFanoutWrappers := 0 }
+  , { moduleName := "emmu-streaming-silicon-serving.ss",       rawMutexLockOps := 0, rawMutexUnlockOps := 0, unprotectedLocks := 0, customFanoutWrappers := 0 }
+  , { moduleName := "emmu-topology-governor-serving.ss",       rawMutexLockOps := 0, rawMutexUnlockOps := 0, unprotectedLocks := 0, customFanoutWrappers := 0 } ]
 
 def totalRawMutexOps (ms : List HttpPlaneModuleAudit) : Nat :=
   ms.foldl (fun acc m => acc + m.rawMutexLockOps + m.rawMutexUnlockOps) 0
@@ -585,8 +585,8 @@ def totalRawMutexOps (ms : List HttpPlaneModuleAudit) : Nat :=
 def totalUnprotectedLocks (ms : List HttpPlaneModuleAudit) : Nat :=
   ms.foldl (fun acc m => acc + m.unprotectedLocks) 0
 
-def totalCustomSmpWrappers (ms : List HttpPlaneModuleAudit) : Nat :=
-  ms.foldl (fun acc m => acc + m.customSmpWrappers) 0
+def totalCustomFanoutWrappers (ms : List HttpPlaneModuleAudit) : Nat :=
+  ms.foldl (fun acc m => acc + m.customFanoutWrappers) 0
 
 theorem httpPlaneConvergedModuleCount :
     convergedHttpPlaneModules.length = 12 := rfl
@@ -597,7 +597,7 @@ theorem httpPlaneZeroRawMutexClosure :
 theorem httpPlaneZeroUnprotectedLockClosure :
     totalUnprotectedLocks convergedHttpPlaneModules = 0 := rfl
 
-theorem httpPlaneZeroCustomSmpWrappersClosure :
-    totalCustomSmpWrappers convergedHttpPlaneModules = 0 := rfl
+theorem httpPlaneZeroCustomFanoutWrappersClosure :
+    totalCustomFanoutWrappers convergedHttpPlaneModules = 0 := rfl
 
 end Kontinuum.HttpPlaneSyncConvergence

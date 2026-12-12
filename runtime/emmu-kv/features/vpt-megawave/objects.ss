@@ -19,7 +19,7 @@
       (submit-vpt-megawave-async! := submit-vpt-megawave-async!)
       (await-vpt-megawave! := await-vpt-megawave!)
       (refresh-vpt-online-exfold-slc! := refresh-vpt-online-exfold-slc!)
-      (execute-vpt-megawave-2bank-overlapped-smp! := execute-vpt-megawave-2bank-overlapped-smp!)))
+      (execute-vpt-megawave-2bank-overlapped-fanout! := execute-vpt-megawave-2bank-overlapped-fanout!)))
 
 (def (EnableEmmuVptMegawaveLive (inherited :~ object?))
   (.o (:: self inherited)

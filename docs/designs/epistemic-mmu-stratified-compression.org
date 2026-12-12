@@ -125,6 +125,6 @@ Hamming distance =<= max_hamming <= 32= out of 128 bits.
 - *Live C11 + ARM64 NEON Measurements (Apple M2 Pro)*:
   - 2,304-head empirical GDN checkpoint: =72.00 MiB -> 26.22 MiB= (=2.75x=, 0 CoW) -> =13.91 MiB= (=5.18x=, 50% slow-head CoW); =rel_frob_err[FP16=0.000186, Q8=0.002480, Q4=0.041366]=; Q8 pack+unpack =41.91 us/head=.
   - 4,096-slot Plane-A Ghost Scan: NEON =3.08 us= (=0.75 ns/slot=) vs Scalar =6.65 us= (=1.62 ns/slot=) = =2.16x= speedup, 0 Plane-B touches.
-- *Gerbil True-SMP Integration*:
+- *Gerbil Actor-Fanout Integration*:
   - [[file:../../server/actor-protocol/epistemic-mmu-policy.ss::EmmuBasePolicy.][epistemic-mmu-policy.ss]] projects all 6 real profiles (=Qwen4MoeModelProfile.=, =Gemma4Moe26BModelProfile.=, =Gemma4Dense31BModelProfile.=, =DeepSeekV3ModelProfile.=, =Llama4MoeModelProfile.=, =OpenJev4bDecisionProfile.=) with 0 lines of C.
   - [[file:../../t/yanxu/Server/epistemic-mmu-test.ss::epistemic-mmu-test][epistemic-mmu-test.ss]] verifies all 6 POO projections, live stratified-compression & NEON ghost-scan FFI kernels, and the Split-Merkle zero-retokenization BPE cache (=97.09%= BPE work skipped on leaf edit).

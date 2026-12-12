@@ -11,7 +11,7 @@
 ;;;
 ;;; Converges directly onto Gerbil Scheme's native `:std/sync/*` primitives
 ;;; (`:std/sync/mutex-guard`, `:std/sync/completion`, `:std/sync/atomic`) with
-;;; zero custom SMP lock abstraction layer, zero `Any`/`:t`, and zero FFI.
+;;; zero custom fan-out lock abstraction layer, zero `Any`/`:t`, and zero FFI.
 
 (import :std/sync/atomic
         :std/sync/completion
@@ -32,7 +32,7 @@
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/speculative-plane/spec-pipeline
         :tao3k/kontinuum/server/continuation-plane/rollback-engine
-        :tao3k/kontinuum/server/compute-plane/worker-executor
+        :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor)
 
 (export scheduler-complete-release-waiters!
@@ -125,7 +125,7 @@
     (atomic-fxbox-fetch-add! %ing-exclusive-outside-lock 1 (memory-order relaxed))
     (drain-scheduler-exclusive! s))
   (when (has-scheduler-wave-quantum? s)
-    (let ((qmax (smp-exec-cont-vm-quanta)))
+    (let ((qmax (actor-exec-cont-vm-quanta)))
       (let qlp ((qi 0 :- :fixnum))
         (when (and (fx< qi qmax) (has-scheduler-wave-quantum? s))
           (drain-scheduler-wave-quantum-one! s)

@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Top-Level Domain `Reasoning` / Subdomain `ascent-think` (ADR-0073 Plane B):
-;;; Supervised True-SMP `:std/actor` Lane-B Co-Processor, Incremental `<think>`
+;;; Supervised Actor-Fanout `:std/actor` Lane-B Co-Processor, Incremental `<think>`
 ;;; Clause Extractor, and Lock-Free SRFI-230 Verdict Handoff
 ;;; (`reasoning/temporal-causality/think-stream.ss`).
 ;;;
@@ -91,7 +91,7 @@
   (void))
 
 ;;; =========================================================================
-;;; 1. Supervised True-SMP `:std/actor` Lane-B Co-Processor
+;;; 1. Supervised Actor-Fanout `:std/actor` Lane-B Co-Processor
 ;;; =========================================================================
 
 (def proto:/kontinuum-ascent-think "/tao3k/kontinuum/reasoning/temporal-causality/v1")

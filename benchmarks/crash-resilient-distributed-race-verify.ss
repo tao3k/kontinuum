@@ -106,7 +106,7 @@
                (car wake-pair) (cdr wake-pair) #f
                (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
-    (start-smp-post-worker! st)
+    (start-fanout-post-worker! st)
     st))
 
 ;; Event-driven transparent forwarder used ONLY in the doomed crash-test worker

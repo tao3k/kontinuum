@@ -20,9 +20,9 @@ module dfa_lockfree_cas_lineage_mla_and_format_bounds_adversarial {
     mlaPureLineageCta' = mlaPureLineageCta, mlaSmemBytes' = mlaSmemBytes,
     mlaCudaGraphCapture' = mlaCudaGraphCapture, mlaCtaCnt' = mlaCtaCnt,
     mlaCtaSharedBlks' = mlaCtaSharedBlks, mlaSavedSlabs' = mlaSavedSlabs,
-    stMlaSsmSpanSafe' = stMlaSsmSpanSafe, smpPhase' = smpPhase, smpEpoch' = smpEpoch,
-    smpWorkers' = smpWorkers, smpDispatched' = smpDispatched, smpCompleted' = smpCompleted,
-    smpDfaBitExact' = smpDfaBitExact,
+    stMlaSsmSpanSafe' = stMlaSsmSpanSafe, fanoutPhase' = fanoutPhase, fanoutEpoch' = fanoutEpoch,
+    hostWorkers' = hostWorkers, fanoutDispatched' = fanoutDispatched, fanoutCompleted' = fanoutCompleted,
+    fanoutDfaBitExact' = fanoutDfaBitExact,
   }
 
   // Mutant 2: Fast-path cache hit returns cached bitset to mismatched `vocab_size` caller.
@@ -37,9 +37,9 @@ module dfa_lockfree_cas_lineage_mla_and_format_bounds_adversarial {
     mlaPureLineageCta' = mlaPureLineageCta, mlaSmemBytes' = mlaSmemBytes,
     mlaCudaGraphCapture' = mlaCudaGraphCapture, mlaCtaCnt' = mlaCtaCnt,
     mlaCtaSharedBlks' = mlaCtaSharedBlks, mlaSavedSlabs' = mlaSavedSlabs,
-    stMlaSsmSpanSafe' = stMlaSsmSpanSafe, smpPhase' = smpPhase, smpEpoch' = smpEpoch,
-    smpWorkers' = smpWorkers, smpDispatched' = smpDispatched, smpCompleted' = smpCompleted,
-    smpDfaBitExact' = smpDfaBitExact,
+    stMlaSsmSpanSafe' = stMlaSsmSpanSafe, fanoutPhase' = fanoutPhase, fanoutEpoch' = fanoutEpoch,
+    hostWorkers' = hostWorkers, fanoutDispatched' = fanoutDispatched, fanoutCompleted' = fanoutCompleted,
+    fanoutDfaBitExact' = fanoutDfaBitExact,
   }
 
   // Mutant 3: Specials OOM continues with NULL bitmap, silently permitting non-EOS specials.
@@ -54,9 +54,9 @@ module dfa_lockfree_cas_lineage_mla_and_format_bounds_adversarial {
     mlaPureLineageCta' = mlaPureLineageCta, mlaSmemBytes' = mlaSmemBytes,
     mlaCudaGraphCapture' = mlaCudaGraphCapture, mlaCtaCnt' = mlaCtaCnt,
     mlaCtaSharedBlks' = mlaCtaSharedBlks, mlaSavedSlabs' = mlaSavedSlabs,
-    stMlaSsmSpanSafe' = stMlaSsmSpanSafe, smpPhase' = smpPhase, smpEpoch' = smpEpoch,
-    smpWorkers' = smpWorkers, smpDispatched' = smpDispatched, smpCompleted' = smpCompleted,
-    smpDfaBitExact' = smpDfaBitExact,
+    stMlaSsmSpanSafe' = stMlaSsmSpanSafe, fanoutPhase' = fanoutPhase, fanoutEpoch' = fanoutEpoch,
+    hostWorkers' = hostWorkers, fanoutDispatched' = fanoutDispatched, fanoutCompleted' = fanoutCompleted,
+    fanoutDfaBitExact' = fanoutDfaBitExact,
   }
 
   // Mutant 4: CUDA Lineage-MLA SMEM exceeds 48 KiB CTA limit.
@@ -72,9 +72,9 @@ module dfa_lockfree_cas_lineage_mla_and_format_bounds_adversarial {
     mlaPureLineageCta' = mlaPureLineageCta,
     mlaCudaGraphCapture' = mlaCudaGraphCapture, mlaCtaCnt' = mlaCtaCnt,
     mlaCtaSharedBlks' = mlaCtaSharedBlks, mlaSavedSlabs' = mlaSavedSlabs,
-    stMlaSsmSpanSafe' = stMlaSsmSpanSafe, smpPhase' = smpPhase, smpEpoch' = smpEpoch,
-    smpWorkers' = smpWorkers, smpDispatched' = smpDispatched, smpCompleted' = smpCompleted,
-    smpDfaBitExact' = smpDfaBitExact,
+    stMlaSsmSpanSafe' = stMlaSsmSpanSafe, fanoutPhase' = fanoutPhase, fanoutEpoch' = fanoutEpoch,
+    hostWorkers' = hostWorkers, fanoutDispatched' = fanoutDispatched, fanoutCompleted' = fanoutCompleted,
+    fanoutDfaBitExact' = fanoutDfaBitExact,
   }
 
   // Mutant 5: Dense CUDA Lineage-MLA launched while DSA sparse top-k (`>= 2`) is active.
@@ -90,9 +90,9 @@ module dfa_lockfree_cas_lineage_mla_and_format_bounds_adversarial {
     mlaBatchSize' = mlaBatchSize, mlaPureLineageCta' = mlaPureLineageCta,
     mlaSmemBytes' = mlaSmemBytes, mlaCudaGraphCapture' = mlaCudaGraphCapture,
     mlaCtaCnt' = mlaCtaCnt, mlaCtaSharedBlks' = mlaCtaSharedBlks, mlaSavedSlabs' = mlaSavedSlabs,
-    stMlaSsmSpanSafe' = stMlaSsmSpanSafe, smpPhase' = smpPhase, smpEpoch' = smpEpoch,
-    smpWorkers' = smpWorkers, smpDispatched' = smpDispatched, smpCompleted' = smpCompleted,
-    smpDfaBitExact' = smpDfaBitExact,
+    stMlaSsmSpanSafe' = stMlaSsmSpanSafe, fanoutPhase' = fanoutPhase, fanoutEpoch' = fanoutEpoch,
+    hostWorkers' = hostWorkers, fanoutDispatched' = fanoutDispatched, fanoutCompleted' = fanoutCompleted,
+    fanoutDfaBitExact' = fanoutDfaBitExact,
   }
 
   // Mutant 6: CUDA Graph capture remains enabled during dynamic Lineage-MLA wave.
@@ -108,9 +108,9 @@ module dfa_lockfree_cas_lineage_mla_and_format_bounds_adversarial {
     mlaBatchSize' = mlaBatchSize, mlaPureLineageCta' = mlaPureLineageCta,
     mlaSmemBytes' = mlaSmemBytes, mlaCtaCnt' = mlaCtaCnt,
     mlaCtaSharedBlks' = mlaCtaSharedBlks, mlaSavedSlabs' = mlaSavedSlabs,
-    stMlaSsmSpanSafe' = stMlaSsmSpanSafe, smpPhase' = smpPhase, smpEpoch' = smpEpoch,
-    smpWorkers' = smpWorkers, smpDispatched' = smpDispatched, smpCompleted' = smpCompleted,
-    smpDfaBitExact' = smpDfaBitExact,
+    stMlaSsmSpanSafe' = stMlaSsmSpanSafe, fanoutPhase' = fanoutPhase, fanoutEpoch' = fanoutEpoch,
+    hostWorkers' = hostWorkers, fanoutDispatched' = fanoutDispatched, fanoutCompleted' = fanoutCompleted,
+    fanoutDfaBitExact' = fanoutDfaBitExact,
   }
 
   // Mutant 7: Frontier Safetensors MLA/SSM unchecked mmap span overflow bypasses guard.
@@ -126,9 +126,9 @@ module dfa_lockfree_cas_lineage_mla_and_format_bounds_adversarial {
     mlaPureLineageCta' = mlaPureLineageCta, mlaSmemBytes' = mlaSmemBytes,
     mlaCudaGraphCapture' = mlaCudaGraphCapture, mlaCtaCnt' = mlaCtaCnt,
     mlaCtaSharedBlks' = mlaCtaSharedBlks, mlaSavedSlabs' = mlaSavedSlabs,
-    smpPhase' = smpPhase, smpEpoch' = smpEpoch,
-    smpWorkers' = smpWorkers, smpDispatched' = smpDispatched, smpCompleted' = smpCompleted,
-    smpDfaBitExact' = smpDfaBitExact,
+    fanoutPhase' = fanoutPhase, fanoutEpoch' = fanoutEpoch,
+    hostWorkers' = hostWorkers, fanoutDispatched' = fanoutDispatched, fanoutCompleted' = fanoutCompleted,
+    fanoutDfaBitExact' = fanoutDfaBitExact,
   }
 
   run testMutant1DfaCasLeakLoserCaught =

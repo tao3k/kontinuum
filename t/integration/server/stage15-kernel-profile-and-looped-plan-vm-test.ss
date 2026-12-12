@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Stage XV (ADR-0065 Track 2 + Track 3 + Objectified KernelProfile + ADR-0066):
-;;; Comprehensive True-SMP Integration Suite verifying:
+;;; Comprehensive Actor-Fanout Integration Suite verifying:
 ;;;   1. Objectified `KernelProfile` (`kernel-profile-desc`, `overlay-kernel-profile`,
 ;;;      `+kernel-profile-apple8-ptq1-raw+`, `+kernel-profile-cuda-sm89+`,
 ;;;      `+kernel-profile-cuda-sm90+`) + live isolated Apple Metal 0-ULP qualification
@@ -38,7 +38,7 @@
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/runtime/emmu-kv/features/graph-kv-session/session
         :tao3k/kontinuum/runtime/residency/features/serving-session-records/prefix-spines
-        :tao3k/kontinuum/server/compute-plane/worker-executor
+        :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/server/emmu-kv-tiering-plane/memory-governor
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
         :tao3k/kontinuum/server/compute-plane/kernel-staging
@@ -263,11 +263,11 @@
       (check (compute-looped-3stage-cuts 64 40 24 1) => '(40 48 56))
       (check (compute-looped-3stage-cuts 6 3 3 1) => '(3))
       (when (= (c-kont-backend-available "metal") 1)
-        (smp-exec-reset!)
+        (actor-exec-reset!)
         (reset-memory-governor!)
         (reset-layer-slice-continuation-metrics!)
         (let* ((pol (make-concurrency-profile-desc 's15-loop-slice 4 64 4 4 4 64 2 2 192 2 1))
-               (_   (smp-exec-install-policy! pol +ref-mem-envelope-27b-4g+))
+               (_   (actor-exec-install-policy! pol +ref-mem-envelope-27b-4g+))
                (m   (c-kont-model-create-hybrid-ssm 6 128 4 2 1 4 32 32 4 "SSASSS" 0 0 0 256 64 16 15301))
                ;; Attach Looped T=3 adapter: Prelude [0..1), Hot Core [1..3) x 3, Coda [3..6)
                (_   (check (c-kont-model-attach-synthetic-looped-adapter
@@ -317,7 +317,7 @@
               (check (emmu-arena-live-blocks arena) => 0)
               (emmu-arena-destroy! arena)
               (c-kont-model-destroy m)
-              (smp-exec-shutdown!)
+              (actor-exec-shutdown!)
               (reset-memory-governor!))))))
 
     (test-case "4. Tree-Repair Actor: algebraic-effect 'tree-branch-repair aborts & zero-slab-leak COW rewind"

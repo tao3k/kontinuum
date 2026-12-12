@@ -9,9 +9,9 @@
 ;;;      fast path across short English (`n <= 24`), medium/long code & hex
 ;;;      (`24 < n <= 256`), and multi-kilobyte contiguous CJK / Base64 chunks
 ;;;      (`n > 256`, heap-backed path) + special tokens.
-;;;   2. `M16b`: Native True-SMP parallel batch BPE tokenization
-;;;      (`smp-parallel-tokenize-packed-u8!`) bit-exact parity against
-;;;      `smp-parallel-tokenize-u8-batch!` across `active-w = 1, 4, 8, 0 (auto)`,
+;;;   2. `M16b`: Native Actor-Fanout parallel batch BPE tokenization
+;;;      (`fanout-tokenize-packed-u8!`) bit-exact parity against
+;;;      `fanout-tokenize-u8-batch!` across `active-w = 1, 4, 8, 0 (auto)`,
 ;;;      plus fail-closed rejection of OOB / empty UTF-8 spans.
 
 (import :std/test
@@ -114,7 +114,7 @@
         (check (fx> nr 20) => #t)
         (c-kont-tok-destroy tok)))
 
-    (test-case "M16b smp-parallel-tokenize-packed-u8! matches smp-parallel-tokenize-u8-batch! across w=1,4,8,auto"
+    (test-case "M16b fanout-tokenize-packed-u8! matches fanout-tokenize-u8-batch! across w=1,4,8,auto"
       (let* ((tok (c-kont-tok-create-synthetic-bpe))
              (prompts (%make-r20-prompts))
              (n (vector-length prompts))
@@ -130,13 +130,13 @@
                 (s8-lens (make-s32vector n 0))
                 (sa-ids (make-s32vector (fx* n stride) 0))
                 (sa-lens (make-s32vector n 0))
-                (w0 (smp-parallel-tokenize-waves-count)))
-            (check (smp-parallel-tokenize-u8-batch! tok buf spans ref-ids ref-lens stride 4) => n)
-            (check (smp-parallel-tokenize-packed-u8! tok buf offs lens n stride s1-ids s1-lens active-w: 1) => n)
-            (check (smp-parallel-tokenize-packed-u8! tok buf offs lens n stride s4-ids s4-lens active-w: 4) => n)
-            (check (smp-parallel-tokenize-packed-u8! tok buf offs lens n stride s8-ids s8-lens active-w: 8) => n)
-            (check (smp-parallel-tokenize-packed-u8! tok buf offs lens n stride sa-ids sa-lens active-w: 0) => n)
-            (check (fx> (smp-parallel-tokenize-waves-count) w0) => #t)
+                (w0 (fanout-parallel-tokenize-waves-count)))
+            (check (fanout-tokenize-u8-batch! tok buf spans ref-ids ref-lens stride 4) => n)
+            (check (fanout-tokenize-packed-u8! tok buf offs lens n stride s1-ids s1-lens active-w: 1) => n)
+            (check (fanout-tokenize-packed-u8! tok buf offs lens n stride s4-ids s4-lens active-w: 4) => n)
+            (check (fanout-tokenize-packed-u8! tok buf offs lens n stride s8-ids s8-lens active-w: 8) => n)
+            (check (fanout-tokenize-packed-u8! tok buf offs lens n stride sa-ids sa-lens active-w: 0) => n)
+            (check (fx> (fanout-parallel-tokenize-waves-count) w0) => #t)
             (check (equal? ref-lens s1-lens) => #t)
             (check (equal? ref-lens s4-lens) => #t)
             (check (equal? ref-lens s8-lens) => #t)
@@ -158,7 +158,7 @@
              (lens (u32vector 5 4 100 32))
              (out-ids (make-s32vector (* 4 64) 0))
              (out-lens (make-s32vector 4 -1)))
-        (check (smp-parallel-tokenize-packed-u8! tok buf offs lens 4 64 out-ids out-lens active-w: 4) => 4)
+        (check (fanout-tokenize-packed-u8! tok buf offs lens 4 64 out-ids out-lens active-w: 4) => 4)
         (check (fx> (s32vector-ref out-lens 0) 0) => #t)
         (check (s32vector-ref out-lens 1) => 0)
         (check (s32vector-ref out-lens 2) => 0)

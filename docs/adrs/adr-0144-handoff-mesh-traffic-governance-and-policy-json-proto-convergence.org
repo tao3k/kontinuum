@@ -10,7 +10,7 @@ Following ~ADR-0142~ (~fbd704a3~, 32nd rebase onto ~ccac217b~, 42 canonical zero
 2. *Unsynchronized ~REQ-IDWR-98~ (~6f8b01c6~) & ~REQ-IDWR-99~ (~ccac217b~) HTTP surfaces*:
    - 6 new ~admin-bearer~ ~POST~ routes in ~server/idwr-mesh/{cluster-health-rebalance,cluster-traffic-governance}.ss~ (~/admin/cluster/health/sweep~, ~/admin/cluster/rebalance~, ~/admin/cluster/health-rebalance/load~, ~/admin/cluster/traffic/canary~, ~/admin/cluster/traffic/fairness~, ~/admin/cluster/traffic/load~);
    - 1 new ~admin-bearer~ ~POST~ route in ~server/idwr-mesh/state-handoff-protocol.ss~ (~/v1/cluster/state/evict~, guarded in ~packstore-tenant-auth-policy.ss:228~).
-3. *Remaining Plane-1 hardcoded policy preset tables*: ~profiles/inference/headroom-overclock.ss~ hardcoded the 13-entry quantization byte-rate table and 3 overclock allocation ratio policies, while ~profiles/inference/concurrency-core.ss~ hardcoded the baseline SMP concurrency descriptor and 3 memory-envelope watermark presets.
+3. *Remaining Plane-1 hardcoded policy preset tables*: ~profiles/inference/headroom-overclock.ss~ hardcoded the 13-entry quantization byte-rate table and 3 overclock allocation ratio policies, while ~profiles/inference/concurrency-core.ss~ hardcoded the baseline fan-out concurrency descriptor and 3 memory-envelope watermark presets.
 
 * Decision
 1. *~REQ-JPROTO-21~ (Table-Driven ~ADR-0139~ + ~ADR-0141~ Distributed Bridge & Handoff Mesh)*:
@@ -42,7 +42,7 @@ Following ~ADR-0142~ (~fbd704a3~, 32nd rebase onto ~ccac217b~, 42 canonical zero
    - Lower via inheritable POO methods (~.to-desc~, ~.to-json~, ~.extend~) invoking ~validate-*-desc~ at module load, preserving bit-identical field values and FNV-64 digests.
 5. *~REQ-JPROTO-25~ (Zero-Digit Formal Trinity & Standing Modularity Gates)*:
    - Reach *50 canonical zero-digit L1 JSON prototypes* (~12~ manifests + ~6~ platform + ~32~ inference = ~50~, ~0~ orphans, ~0~ digits, ~0~ ~poo~ filename substrings).
-   - Deliver zero-digit SysML v2 (~private import ScalarValues::*;~), pure-integer Quint (~50,000 x 60 --backend=rust~), pure-core Lean 4 (~30~ public theorems / ~0~ private / ~0~ sorry-axiom-admit / ~0~ theorem-name digits -> *783* cumulative authored public Lean 4 theorems), and live True-SMP integration/parity suite.
+   - Deliver zero-digit SysML v2 (~private import ScalarValues::*;~), pure-integer Quint (~50,000 x 60 --backend=rust~), pure-core Lean 4 (~30~ public theorems / ~0~ private / ~0~ sorry-axiom-admit / ~0~ theorem-name digits -> *783* cumulative authored public Lean 4 theorems), and live Actor-Fanout integration/parity suite.
 
 * Dependency Note
 Upstream ~tao3k/agentic-ai-lab~ PR ~#34~ added ~0d7ee190~ (Stage 23 ~hypothesis-decision-tree~ / ~sqlite-turso~), which does not touch any module in Kontinuum's 21-module RFC 169 inference-boundary DAG; ~gerbil.pkg~ therefore stays minimally pinned at ~0ce15a637036fad844870e6857384387c7a6e7b3~.

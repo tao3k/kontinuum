@@ -8,13 +8,13 @@
 ;;; (`server/speculative-plane/self-spec-coalesced.ss`).
 ;;;
 ;;; Eliminates the Stage XVI-3 per-request `R x 5.58 GB` weight-read bottleneck:
-;;;   1. Phase 1: Parallel True-SMP `:std/actor` async Lineage proposals across
+;;;   1. Phase 1: Parallel Actor-Fanout `:std/actor` async Lineage proposals across
 ;;;      the supervised worker pool (`actor-call-async` + `Completion`).
 ;;;   2. Phase 1.5: For any cold requests (`plen == 0`), coalesced O(1) COW
 ;;;      `T=1` batched drafting (`B = M` via `perform-wave-exec!`), fail-closed
 ;;;      restoring `target_passes` and releasing all forks in `finally`.
 ;;;   3. Phase 2: ONE single coalesced `T=3` GPU verification pass via
-;;;      `smp-exec-coalesced-spec-wave!` (`B = sum(1 + dlen_i)` through all 96
+;;;      `actor-exec-coalesced-spec-wave!` (`B = sum(1 + dlen_i)` through all 96
 ;;;      effective layers ONCE -> SRFI-226 Layer-Slice Continuation +
 ;;;      `KONT_SLICE_KEEP_GPU_X` + `8x32` AMX + exact Hybrid-SSM `spec_ssm_ring`
 ;;;      rewind + persistent-pool Pass-3 verification + O(1) COW commit).
@@ -207,7 +207,7 @@
               (set! r.last-tok nt)
               (set! r.decode-step (fx+ r.decode-step 1))
               (when r.stream?
-                (smp-post-emit-token! s r nt))
+                (fanout-post-emit-token! s r nt))
               (if (fx>= r.decode-step r.max-tokens)
                 'length
                 (lp (fx+ i 1))))))))))
@@ -235,7 +235,7 @@
            (draft-vecs (make-vector k #f))
            (draft-lens (make-s32vector k 0))
            (n-props    0))
-      ;; Phase 1: Parallel True-SMP `:std/actor` async Lineage proposals (AMX tile-filling!).
+      ;; Phase 1: Parallel Actor-Fanout `:std/actor` async Lineage proposals (AMX tile-filling!).
       (let fan ((i 0))
         (when (fx< i k)
           (let* ((r (:- (vector-ref reqs i) gen-req))
@@ -345,11 +345,11 @@
                                (dv   (:- (vector-ref draft-vecs i) :s32vector))
                                (dl   (s32vector-ref draft-lens i)))
                           (set! total-rows (fx+ total-rows (fx+ 1 dl)))
-                          ;; `smp-exec-coalesced-spec-wave!` item layout: `#(req cur-pos draft-len draft-s32 draft-off)`
+                          ;; `actor-exec-coalesced-spec-wave!` item layout: `#(req cur-pos draft-len draft-s32 draft-off)`
                           (vector-set! reqs-vec i (vector r cpos dl dv 0)))
                         (bp (fx+ i 1))))
                     (set! t0 (now-s))
-                    (smp-exec-coalesced-spec-wave!
+                    (actor-exec-coalesced-spec-wave!
                       st reqs-vec eos s.deterministic-gemm #f out-stride
                       out-toks out-cnts out-eff-w out-hashes
                       out-chosen-lps out-top-cnts out-top-ids out-top-lps 4)))))
@@ -473,7 +473,7 @@
                         (set! rq.gen-ids (cons nt rq.gen-ids))
                         (set! rq.last-tok nt)
                         (set! rq.decode-step (fx+ rq.decode-step 1))
-                        (when rq.stream? (smp-post-emit-token! s r nt))
+                        (when rq.stream? (fanout-post-emit-token! s r nt))
                         (if (fx>= rq.decode-step rq.max-tokens)
                           (begin
                             (finish-fn st r 'length)

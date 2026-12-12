@@ -3,7 +3,7 @@
 //
 // ADR-0048: Bounded Quint state-machine model for Zero-Copy `mmap` GGUF v2/v3
 // & HuggingFace Safetensors Container Parser Fail-Closed Safety and
-// Disjoint-Slot True-SMP Tensor-Span Integrity Hashing.
+// Disjoint-Slot Actor-Fanout Tensor-Span Integrity Hashing.
 
 module format_mmap_parser_safety {
   pure val FILE_SIZE: int = 64
@@ -17,7 +17,7 @@ module format_mmap_parser_safety {
   var ggufDepthOverflow: bool
   var ggufNonPow2Accepted: bool
   var shardTraversalAccepted: bool
-  var smpSpanOverlap: bool
+  var fanoutSpanOverlap: bool
   var stepCount: int
 
   pure def isPow2Align(a: int): bool =
@@ -30,7 +30,7 @@ module format_mmap_parser_safety {
     ggufDepthOverflow' = false,
     ggufNonPow2Accepted' = false,
     shardTraversalAccepted' = false,
-    smpSpanOverlap' = false,
+    fanoutSpanOverlap' = false,
     stepCount' = 0,
   }
 
@@ -45,7 +45,7 @@ module format_mmap_parser_safety {
       ggufDepthOverflow' = ggufDepthOverflow,
       ggufNonPow2Accepted' = ggufNonPow2Accepted,
       shardTraversalAccepted' = shardTraversalAccepted,
-      smpSpanOverlap' = smpSpanOverlap,
+      fanoutSpanOverlap' = fanoutSpanOverlap,
       stepCount' = stepCount + 1,
     }
   }
@@ -62,7 +62,7 @@ module format_mmap_parser_safety {
       ggufDepthOverflow' = ggufDepthOverflow,
       ggufNonPow2Accepted' = ggufNonPow2Accepted,
       shardTraversalAccepted' = shardTraversalAccepted,
-      smpSpanOverlap' = smpSpanOverlap,
+      fanoutSpanOverlap' = fanoutSpanOverlap,
       stepCount' = stepCount + 1,
     }
   }
@@ -78,7 +78,7 @@ module format_mmap_parser_safety {
       ggufDepthOverflow' = (ggufDepthOverflow or (accepted and depth >= MAX_DEPTH)),
       ggufNonPow2Accepted' = ggufNonPow2Accepted,
       shardTraversalAccepted' = shardTraversalAccepted,
-      smpSpanOverlap' = smpSpanOverlap,
+      fanoutSpanOverlap' = fanoutSpanOverlap,
       stepCount' = stepCount + 1,
     }
   }
@@ -94,7 +94,7 @@ module format_mmap_parser_safety {
       ggufDepthOverflow' = ggufDepthOverflow,
       ggufNonPow2Accepted' = (ggufNonPow2Accepted or (valid and not(isPow2Align(align)))),
       shardTraversalAccepted' = shardTraversalAccepted,
-      smpSpanOverlap' = smpSpanOverlap,
+      fanoutSpanOverlap' = fanoutSpanOverlap,
       stepCount' = stepCount + 1,
     }
   }
@@ -111,12 +111,12 @@ module format_mmap_parser_safety {
       ggufDepthOverflow' = ggufDepthOverflow,
       ggufNonPow2Accepted' = ggufNonPow2Accepted,
       shardTraversalAccepted' = (shardTraversalAccepted or (accepted and kind != 0)),
-      smpSpanOverlap' = smpSpanOverlap,
+      fanoutSpanOverlap' = fanoutSpanOverlap,
       stepCount' = stepCount + 1,
     }
   }
 
-  action stepSmpSpanPair(i: int, j: int): bool = all {
+  action stepFanoutSpanPair(i: int, j: int): bool = all {
     i >= 0, i < N_SPANS,
     j >= 0, j < N_SPANS,
     i != j,
@@ -127,7 +127,7 @@ module format_mmap_parser_safety {
       ggufDepthOverflow' = ggufDepthOverflow,
       ggufNonPow2Accepted' = ggufNonPow2Accepted,
       shardTraversalAccepted' = shardTraversalAccepted,
-      smpSpanOverlap' = (smpSpanOverlap or (i == j)),
+      fanoutSpanOverlap' = (fanoutSpanOverlap or (i == j)),
       stepCount' = stepCount + 1,
     }
   }
@@ -150,7 +150,7 @@ module format_mmap_parser_safety {
 
     nondet i = 0.to(N_SPANS - 1).oneOf()
     nondet j = 0.to(N_SPANS - 1).oneOf()
-    stepSmpSpanPair(i, j),
+    stepFanoutSpanPair(i, j),
   }
 
   val invStHdrSafe: bool = not(stHdrWrapAccepted)
@@ -161,13 +161,13 @@ module format_mmap_parser_safety {
     not(ggufDepthOverflow)
   val invGgufAlignPow2: bool = not(ggufNonPow2Accepted)
   val invShardPathSafe: bool = not(shardTraversalAccepted)
-  val invSmpSpansDisjoint: bool = not(smpSpanOverlap)
+  val invFanoutSpansDisjoint: bool = not(fanoutSpanOverlap)
 
   val invAll: bool = all {
     invStHdrSafe,
     invGgufCursorSafe,
     invGgufAlignPow2,
     invShardPathSafe,
-    invSmpSpansDisjoint,
+    invFanoutSpansDisjoint,
   }
 }

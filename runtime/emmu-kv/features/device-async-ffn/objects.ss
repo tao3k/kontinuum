@@ -19,7 +19,7 @@
       (init-emmu-metal-async-ffn-pool! := init-emmu-metal-async-ffn-pool!)
       (submit-emmu-metal-async-ffn! := submit-emmu-metal-async-ffn!)
       (await-emmu-metal-async-ffn! := await-emmu-metal-async-ffn!)
-      (execute-emmu-hybrid-metal-uma-pingpong-smp! := execute-emmu-hybrid-metal-uma-pingpong-smp!)))
+      (execute-emmu-hybrid-metal-uma-pingpong-fanout! := execute-emmu-hybrid-metal-uma-pingpong-fanout!)))
 
 (def (EnableEmmuMetalAsyncFfn (inherited :~ object?))
   (.o (:: self inherited)

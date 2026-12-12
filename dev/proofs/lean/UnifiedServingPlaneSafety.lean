@@ -94,7 +94,7 @@ def evalCacheGate (g : CacheGateInput) : Nat :=
           g.darwinHeadroomMb < minDarwinHeadroomMb then 429
   else 200
 
-/-- `REQ-SERV-4`: Concurrent True-SMP single-winner wave claim & conservation. -/
+/-- `REQ-SERV-4`: Concurrent Actor-Fanout single-winner wave claim & conservation. -/
 inductive WaveState | suspended | resuming | committed | aborted | expired deriving DecidableEq
 
 structure WaveLedger where
@@ -358,7 +358,7 @@ theorem race_burst_exact_single_winner (n : Nat) (hn : n ≥ 1) :
     have hrest := race_burst_non_suspended WaveState.resuming (by decide) k
     simp [hrest]
 
-/-- T28: Concrete 8-thread True-SMP spin-barrier race yields `(resuming, 1, 7)`. -/
+/-- T28: Concrete 8-thread Actor-Fanout spin-barrier race yields `(resuming, 1, 7)`. -/
 theorem race_burst_8_threads_1_win_7_reject :
     raceBurst WaveState.suspended 8 = (WaveState.resuming, 1, 7) := by
   decide

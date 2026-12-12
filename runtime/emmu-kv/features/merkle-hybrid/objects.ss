@@ -18,7 +18,7 @@
       (make-periodic-hybrid-layer-schedule := make-periodic-hybrid-layer-schedule)
       (seal-and-dedup-emmu-merkle-prefix! := seal-and-dedup-emmu-merkle-prefix!)
       (compile-emmu-hybrid-layer-graph-plan := compile-emmu-hybrid-layer-graph-plan)
-      (execute-emmu-hybrid-graph-pingpong-smp! := execute-emmu-hybrid-graph-pingpong-smp!)))
+      (execute-emmu-hybrid-graph-pingpong-fanout! := execute-emmu-hybrid-graph-pingpong-fanout!)))
 
 (def (EnableEmmuMerkleHybrid (inherited :~ object?))
   (.o (:: self inherited)

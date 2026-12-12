@@ -18,7 +18,7 @@
 ;;;   - RT-37: `scheduler-credit.ss` deduplicated concurrent 4D Stock admission &
 ;;;            parked registration, serialized `server-vsync-*`, atomic fastpath sink.
 ;;;   - RT-38: `dual-slot-pipeline.ss` linearizable single-GPU ownership CAS
-;;;            preventing concurrent double-GPU-exec under SMP + monotonic reset.
+;;;            preventing concurrent double-GPU-exec under fan-out + monotonic reset.
 ;;;   - RT-39: `epistemic-frame-scheduler.ss` `:std/sync/mutex-guard` unwind safety,
 ;;;            non-finite (`+nan.0`/`+inf.0`) `delta-entropy-bits` guard, serialized
 ;;;            TLB quota, atomic UI headroom mirror, and exact-once close freeze.
@@ -172,14 +172,14 @@
           (check st => 'boot-barrier-not-ready))
         (delete-file-or-directory dir #t)))
 
-    (test-case "RT-37: Scheduler Credit deduplicated SMP admission & serialized VSync frame bank"
+    (test-case "RT-37: Scheduler Credit deduplicated fan-out admission & serialized VSync frame bank"
       (let ((st  (make-object server-state::t (class-type-field-count server-state::t)))
             (req (make-object gen-req::t (class-type-field-count gen-req::t))))
         (server-state-max-batch-set! st 4)
         (server-state-arena-blocks-set! st 32)
         (server-state-bytes-per-block-set! st 65536)
         (server-state-tokens-per-block-set! st 16)
-        (gen-req-id-set! req "dup-req-smp-1")
+        (gen-req-id-set! req "dup-req-fanout-1")
         (gen-req-plen-set! req 16)
         (gen-req-priority-boost-set! req 0)
         (check (server-credit-configure! st (make-stock-4d 16 16 4 16)) => #t)
@@ -199,8 +199,8 @@
           (check (hash-ref m1 "admitted" 0) => 1)
           (check (hash-ref (hash-ref m1 "leased") "batch_slots" -1) => 1))
         ;; Single release frees 100% of leased 4D stock (0 leaked duplicate leases!)
-        (check (server-credit-release-req! st "dup-req-smp-1") => #t)
-        (check (server-credit-release-req! st "dup-req-smp-1") => #f)
+        (check (server-credit-release-req! st "dup-req-fanout-1") => #t)
+        (check (server-credit-release-req! st "dup-req-fanout-1") => #f)
         (let ((m2 (server-credit-metrics st)))
           (check (hash-ref m2 "conserved" #f) => #t)
           (check (hash-ref (hash-ref m2 "leased") "batch_slots" -1) => 0))
@@ -240,7 +240,7 @@
         (scheduler-fastpath-record-plain-fast!)
         (check (hash-ref (scheduler-fastpath-metrics) "plain_decode_fast_waves" 0) => 1)))
 
-    (test-case "RT-38: Dual-Slot Pipeline atomic single-GPU ownership mutual exclusion under SMP"
+    (test-case "RT-38: Dual-Slot Pipeline atomic single-GPU ownership mutual exclusion under fan-out"
       (let* ((p (create-dual-slot-pipeline))
              (both-entered (make-atomic-fxbox 0))
              (s0-wins      (make-atomic-fxbox 0))

@@ -388,7 +388,7 @@ def ReceiptLat.join : ReceiptLat → ReceiptLat → ReceiptLat
 
 /-- Theorem 5 (Join-Semilattice Laws + Unstratified Negation Non-Termination Refutation):
       1. Both `DemandLat.join` and `ReceiptLat.join` are commutative, associative, and
-         idempotent (guaranteeing order-independent parallel True-SMP ASCENT merging!).
+         idempotent (guaranteeing order-independent parallel Actor-Fanout ASCENT merging!).
       2. Refutation: unstratified negation `negOp r x := !(r x)` has NO fixed point on any
          non-empty universe (`U >= 1`) and oscillates forever! -/
 theorem lattices_aci_and_unstratified_negation_refutation :

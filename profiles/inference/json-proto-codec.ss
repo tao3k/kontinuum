@@ -522,7 +522,7 @@
                 (with-catch void (lambda () (delete-file ssi)))))))))
     spec))
 
-;; Attach `(extra-inputs: (json-paths ...))` to `(gxc: ...)` rows for True-SMP CAS
+;; Attach `(extra-inputs: (json-paths ...))` to `(gxc: ...)` rows for Actor-Fanout CAS
 ;; (`:std/make/compiler-graph` `inv_NoStaleIncludeCasHit`), hashing every compile-time
 ;; `(json-proto ...)` JSON file directly into each module's Merkle Action Key.
 (def (attach-json-proto-extra-inputs (spec : :list) (srcdir : :string))

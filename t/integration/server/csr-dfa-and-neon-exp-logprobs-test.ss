@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Round 19 True-SMP Conformance Test (`M15a` + `M15b` + `M15c`):
+;;; Round 19 Actor-Fanout Conformance Test (`M15a` + `M15b` + `M15c`):
 ;;;   - M15a: First-Byte CSR + 16B Inline-Suffix Byte-DFA Mask Compilation
 ;;;     (100% bit-exact parity vs per-token `c-kont-dfa-step-token` oracle!)
 ;;;   - M15b: Exact `< 0.5 ULP` 8-Wide ARM64 NEON FP64 Cody-Waite `vexpq_f64` &
@@ -90,7 +90,7 @@
             (emmu-dfa-destroy! dfa)
             (c-kont-tok-destroy tok)))))
 
-    (test-case "M15c: True-SMP multi-state cold DFA compilation parity across w=1/4/8/auto"
+    (test-case "M15c: Actor-Fanout multi-state cold DFA compilation parity across w=1/4/8/auto"
       (let* ((tok (c-kont-tok-create-synthetic-bpe))
              (V   (c-kont-tok-vocab-size tok))
              (N   64)
@@ -108,17 +108,17 @@
              (p8 (make-u32vector N 0))
              (pa (make-u32vector N 0)))
         (try
-          (check (smp-parallel-compile-dfa-states! d1 tok V states N p1 active-w: 1) => N)
-          (check (smp-parallel-compile-dfa-states! d4 tok V states N p4 active-w: 4) => N)
-          (check (smp-parallel-compile-dfa-states! d8 tok V states N p8 active-w: 8) => N)
-          (check (smp-parallel-compile-dfa-states! da tok V states N pa active-w: 0) => N)
+          (check (fanout-compile-dfa-states! d1 tok V states N p1 active-w: 1) => N)
+          (check (fanout-compile-dfa-states! d4 tok V states N p4 active-w: 4) => N)
+          (check (fanout-compile-dfa-states! d8 tok V states N p8 active-w: 8) => N)
+          (check (fanout-compile-dfa-states! da tok V states N pa active-w: 0) => N)
           (check p4 => p1)
           (check p8 => p1)
           (check pa => p1)
           ;; Out-of-bounds state returns popcount 0 fail-closed
           (let ((oob-st (s32vector -1 N 0))
                 (oob-pop (make-u32vector 3 99)))
-            (check (smp-parallel-compile-dfa-states! d1 tok V oob-st 3 oob-pop active-w: 1) => 3)
+            (check (fanout-compile-dfa-states! d1 tok V oob-st 3 oob-pop active-w: 1) => 3)
             (check (u32vector-ref oob-pop 0) => 0)
             (check (u32vector-ref oob-pop 1) => 0)
             (check (u32vector-ref oob-pop 2) => (u32vector-ref p1 0)))

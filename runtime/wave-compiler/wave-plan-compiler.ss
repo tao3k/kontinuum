@@ -18,9 +18,9 @@
 ;;;          (`compile-moe-wave-plan`) for `Qwen4-35B-A3B` (`E=256, topK=8`) and
 ;;;          `Gemma-4-26B-A4B-it` (`E=128, topK=8`) with deterministic LPT
 ;;;          (Longest-Processing-Time descending bucket size, ascending expert_id)
-;;;          ordering so True-SMP Chase-Lev workers steal heavy experts first.
-;;;       3. True-SMP Chase-Lev execution (`execute-gemm-plan-smp!`,
-;;;          `execute-moe-wave-plan-smp!`) reusing `dynamic-wave-execute-smp!`
+;;;          ordering so Actor-Fanout Chase-Lev workers steal heavy experts first.
+;;;       3. Actor-Fanout Chase-Lev execution (`execute-gemm-plan-fanout!`,
+;;;          `execute-moe-wave-plan-fanout!`) reusing `dynamic-wave-execute-fanout!`
 ;;;          over stateless C microkernels with bit-exact `1W == NW` determinism.
 ;;; Strictly ZERO `Any`/`:t` types, ZERO `(thread-sleep!)`, ZERO `getenv()`.
 
@@ -46,7 +46,7 @@
         gemm-dispatch-plan-workers
         compile-gemm-dispatch-plan
         compile-gemm-dispatch-plan/caps
-        execute-gemm-plan-smp!
+        execute-gemm-plan-fanout!
         moe-wave-plan
         make-moe-wave-plan
         moe-wave-plan?
@@ -64,7 +64,7 @@
         moe-wave-plan-slot-weights
         compile-moe-wave-plan
         compile-moe-wave-plan/caps
-        execute-moe-wave-plan-smp!)
+        execute-moe-wave-plan-fanout!)
 
 (def +i8mm-mode-f32-exact+ 0)
 (def +i8mm-mode-scalar+    1)
@@ -133,9 +133,9 @@
   (compile-gemm-dispatch-plan/caps (active-substrate-caps) dtype batch rows cols
                                    require-f32-0ulp? desired-workers))
 
-;; Execute a Scheme-compiled quantized GEMM plan across True-SMP Chase-Lev workers.
+;; Execute a Scheme-compiled quantized GEMM plan across Actor-Fanout Chase-Lev workers.
 ;; Quantizes and packs activations ONCE before dispatching disjoint `[rlo, rhi)` tiles.
-(def (execute-gemm-plan-smp! (plan : gemm-dispatch-plan)
+(def (execute-gemm-plan-fanout! (plan : gemm-dispatch-plan)
                              (x-f32 : :f32vector)
                              (w-u8 : :u8vector)
                              (qs-off : :integer)
@@ -152,15 +152,15 @@
            (workers   p.workers)
            (is-q4?    (eq? dtype 'q4_0)))
       (when (fx= mode +i8mm-mode-f32-exact+)
-        (error "execute-gemm-plan-smp!: plan requires exact F32 K-tiled path, not Q8 activation kernel"
+        (error "execute-gemm-plan-fanout!: plan requires exact F32 K-tiled path, not Q8 activation kernel"
                dtype B))
       (let* ((need-bytes (:- (simd-q8-prepack-bytes B K) :fixnum))
              (prepack-u8 (make-u8vector need-bytes 0))
              (pack-ok    (simd-q8-prepack-acts! x-f32 B K (if is-q4? 1 0) prepack-u8)))
         (unless (fx= pack-ok 1)
-          (error "execute-gemm-plan-smp!: Q8 activation prepack failed" B K need-bytes))
+          (error "execute-gemm-plan-fanout!: Q8 activation prepack failed" B K need-bytes))
         (let ((n-tiles (fxquotient (fx+ M (fx- trows 1)) trows)))
-          (dynamic-wave-execute-smp!
+          (dynamic-wave-execute-fanout!
             n-tiles slab-pool
             (lambda (_wid _slab tidx)
               (let* ((rlo (fx* tidx trows))
@@ -171,7 +171,7 @@
                             (simd-gemm-q8-prepacked-range!
                               prepack-u8 B w-u8 M K rlo rhi mode out-f32))))
                 (unless (fx= ok 1)
-                  (error "execute-gemm-plan-smp!: C substrate range microkernel rejected arguments"
+                  (error "execute-gemm-plan-fanout!: C substrate range microkernel rejected arguments"
                          dtype rlo rhi mode))))
             workers 1)
           n-tiles)))))
@@ -304,9 +304,9 @@
   (compile-moe-wave-plan/caps (active-substrate-caps) batch top-k n-experts
                               router-eids router-weights desired-workers))
 
-;; Execute all active LPT-sorted MoE expert buckets via True-SMP Chase-Lev work-stealing,
+;; Execute all active LPT-sorted MoE expert buckets via Actor-Fanout Chase-Lev work-stealing,
 ;; then perform deterministic canonical top-K slot reduction (`1W == NW` bit-exact 0-ULP).
-(def (execute-moe-wave-plan-smp! (plan : moe-wave-plan)
+(def (execute-moe-wave-plan-fanout! (plan : moe-wave-plan)
                                  (x-f32 : :f32vector)
                                  (experts-w-u8 : :u8vector)
                                  (expert-byte-stride : :integer)
@@ -337,7 +337,7 @@
           (s32vector-set! slot->pos (s32vector-ref sidx pos) pos)
           (lp (fx+ pos 1))))
       ;; Phase 1: Parallel Chase-Lev LPT bucket execution across stateless C microkernel
-      (dynamic-wave-execute-smp!
+      (dynamic-wave-execute-fanout!
         n-act slab-pool
         (lambda (_wid _slab bi)
           (let* ((eid   (s32vector-ref eids bi))
@@ -348,7 +348,7 @@
                  (ok    (simd-moe-bucket-q4!
                           x-f32 B tidx tlo thi experts-w-u8 w-off qs-off M K mode b-out o-off)))
             (unless (fx= ok 1)
-              (error "execute-moe-wave-plan-smp!: C MoE bucket microkernel failed"
+              (error "execute-moe-wave-plan-fanout!: C MoE bucket microkernel failed"
                      eid tlo thi mode))))
         workers 1)
       ;; Phase 2: Canonical per-token reduction in deterministic slot order 0 .. topK-1

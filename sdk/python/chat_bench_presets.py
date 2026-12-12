@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
-"""Local model preset registry and True-SMP server launch environment helpers for `chat_bench.py`."""
+"""Local model preset registry and Actor-Fanout server launch environment helpers for `chat_bench.py`."""
 
 from __future__ import annotations
 
@@ -263,8 +263,8 @@ def print_presets() -> None:
             print(f"            missing: {', '.join(missing)}")
 
 
-def discover_smp_gerbil_home() -> Optional[Path]:
-    env_bin = os.environ.get("KONTINUUM_SMP_GERBIL_BIN")
+def discover_toolchain_gerbil_home() -> Optional[Path]:
+    env_bin = os.environ.get("KONTINUUM_TOOLCHAIN_GERBIL_BIN")
     candidates: List[Path] = []
     if env_bin:
         candidates.append(Path(env_bin).parent)
@@ -280,17 +280,17 @@ def discover_smp_gerbil_home() -> Optional[Path]:
     return None
 
 
-def apply_smp_toolchain_env(env: Dict[str, str], smp_home: Optional[Path]) -> None:
-    smp_gerbil_path = REPO_ROOT / ".gerbil" / "smp-home"
-    smp_lib_dir = REPO_ROOT / ".gerbil" / "smp-lib"
+def apply_toolchain_env(env: Dict[str, str], toolchain_home: Optional[Path]) -> None:
+    build_gerbil_path = REPO_ROOT / ".gerbil" / "smp-home"
+    build_lib_dir = REPO_ROOT / ".gerbil" / "smp-lib"
     native_dir = REPO_ROOT / ".gerbil" / "runtime"
-    env["GERBIL_PATH"] = str(smp_gerbil_path)
-    loadpath = [str(smp_lib_dir), str(smp_gerbil_path / "lib"), str(REPO_ROOT)]
+    env["GERBIL_PATH"] = str(build_gerbil_path)
+    loadpath = [str(build_lib_dir), str(build_gerbil_path / "lib"), str(REPO_ROOT)]
     lib_dirs = [str(native_dir)]
-    if smp_home is not None:
-        env["GERBIL_HOME"] = str(smp_home)
-        env["GERBIL_GSC"] = str(smp_home / "bin" / "gsc")
-        lib_dirs.insert(0, str(smp_home / "lib"))
+    if toolchain_home is not None:
+        env["GERBIL_HOME"] = str(toolchain_home)
+        env["GERBIL_GSC"] = str(toolchain_home / "bin" / "gsc")
+        lib_dirs.insert(0, str(toolchain_home / "lib"))
     prev_dyld = env.get("DYLD_FALLBACK_LIBRARY_PATH", "")
     if prev_dyld:
         lib_dirs.append(prev_dyld)
@@ -302,7 +302,7 @@ def build_server_env(
     args: argparse.Namespace,
     spec: PresetSpec,
     port: int,
-    smp_home: Optional[Path],
+    toolchain_home: Optional[Path],
 ) -> Dict[str, str]:
     env = os.environ.copy()
     env.update(spec.env)
@@ -342,7 +342,7 @@ def build_server_env(
         env["KONTINUUM_MAX_MEM_MB"] = str(args.max_mem_mb)
     env["KONTINUUM_HOST"] = args.host
     env["KONTINUUM_PORT"] = str(port)
-    apply_smp_toolchain_env(env, smp_home)
+    apply_toolchain_env(env, toolchain_home)
     return env
 
 
@@ -351,9 +351,9 @@ def should_use_serve_dev(serve_bin: Path, explicit_bin: bool, force_serve_dev: b
         return True
     if explicit_bin:
         return False
-    smp_engine_ssi = REPO_ROOT / ".gerbil" / "smp-lib" / "tao3k" / "kontinuum" / "csrc" / "ffi-engine.ssi"
+    build_engine_ssi = REPO_ROOT / ".gerbil" / "smp-lib" / "tao3k" / "kontinuum" / "csrc" / "ffi-engine.ssi"
     if not serve_bin.is_file():
-        return smp_engine_ssi.is_file()
-    if smp_engine_ssi.is_file() and smp_engine_ssi.stat().st_mtime > serve_bin.stat().st_mtime:
+        return build_engine_ssi.is_file()
+    if build_engine_ssi.is_file() and build_engine_ssi.stat().st_mtime > serve_bin.stat().st_mtime:
         return True
     return False

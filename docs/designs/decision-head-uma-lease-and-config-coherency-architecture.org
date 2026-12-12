@@ -36,12 +36,12 @@ sync), ADR-0197 (=8c6534cd=), and Wave-13/14 (=TurnQuiescentConfigFence= M22 +
      triggering =post-bandwidth-sync-dynamic-config!= on the live bridge.
    - =observe-epistemic-l2-completion!= omitted active =enable-thinking= parity
      when checking =epistemic-request-spec-complete?=.
-2. *Defect M29b (=Ceiling XXX/XXXI x True-SMP= Unleased Metal UMA Mount Race)*:
+2. *Defect M29b (=Ceiling XXX/XXXI x Actor-Fanout= Unleased Metal UMA Mount Race)*:
    - A mounted =decision-head-metal-mount= owns a single mutable GPU =act-buf=,
      =tape-u8=, and =logits-f32=. =decision-head-score-session!= executes =K + 1=
      separate =model-session-copy-hidden-to-buf!= blits followed by
      =decision-head-eval-metal-resident!= with no exclusive mount lease or
-     generation fence, allowing concurrent True-SMP callers to clobber UMA state.
+     generation fence, allowing concurrent Actor-Fanout callers to clobber UMA state.
 3. *Defect M29c (=Ceiling XXX M23 x M22a x M9= Draining-Watermark Pinning, ABA Slot Reuse & Epoch Drift)*:
    - =decision-head-prefix-cache= checked only =(%toks-prefix? ctoks q-toks)=
      without validating =gdn-pool-soft-slot-limit= (=M22a= shrinking watermark),

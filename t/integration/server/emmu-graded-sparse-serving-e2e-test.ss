@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Live Hardware E2E, Red-Team & 8x True-SMP Stress Test for ADR-0115:
+;;; Live Hardware E2E, Red-Team & 8x Actor-Fanout Stress Test for ADR-0115:
 ;;;   13-Lever Graded-K & Block-Sparse-DN Mega-Wave Engine x Online Fixed-Point
 ;;;   Integer EMA Self-Calibrating Multi-Session Serving Plane
 ;;;   (`t/integration/server/emmu-graded-sparse-serving-e2e-test.ss`).
@@ -224,7 +224,7 @@
                       "{\"tenant_domain\":7,\"os_pressure_level\":3,\"req_cand_lists\":[[1]]}")))
         (check s429 => 429)))
 
-    (test-case "8x True-SMP Concurrent Multi-Tenant Session EMA Calibration (1W == 8W Exact)"
+    (test-case "8x Actor-Fanout Concurrent Multi-Tenant Session EMA Calibration (1W == 8W Exact)"
       (reset-emmu-session-telemetry!)
       (let* ((threads
               (let loop ((i 1) (acc '()))

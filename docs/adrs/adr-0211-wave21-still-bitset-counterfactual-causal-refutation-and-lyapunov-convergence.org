@@ -48,4 +48,4 @@ Land =Std.Algorithms= Engine #37 (=+counterfactual-causal-refutation=, =Counterf
 ** Verification
 - *Lean 4*: =dev/proofs/lean/CounterfactualCausalRefutationStillBitsetSafety.lean= (32/32 theorems, =-DwarningAsError=true=, `0` sorry, `0` axioms, `DIGIT_IDENTS=[]`).
 - *SysML v2*: =dev/sysml/compiler/structural-context/counterfactual-causal-refutation-still-bitset.sysml= (=sysml -validate -strict=, `0` errors, 5 witnesses =reqCccrSlab1..5=).
-- *True-SMP Silicon Tests & Benchmarks*: =t/yanxu/Std/std-wave-twentyone-counterfactual-causal-refutation-test.ss= (`GAMBOPT=p8`, =--no-cache=) + compiled GCC-16 =-O= Apple M2 Pro scaling benchmarks (`w=1,4,8`).
+- *Actor-Fanout Silicon Tests & Benchmarks*: =t/yanxu/Std/std-wave-twentyone-counterfactual-causal-refutation-test.ss= (`GAMBOPT=p8`, =--no-cache=) + compiled GCC-16 =-O= Apple M2 Pro scaling benchmarks (`w=1,4,8`).

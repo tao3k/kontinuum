@@ -163,7 +163,7 @@ theorem suspend_or_unwind_with_kernel_in_flight (s : Custody) (active : s.scope.
   ⟨(nursery_suspend_preserves_liveness _).1, rfl,
     (nursery_unwind_cancels_joins_and_closes _ active).2.2, rfl⟩
 
-open GambitSMP.TwoPhaseWindingGuard
+open GambitMulticore.TwoPhaseWindingGuard
 
 /-- When a producer uses the generator adapter, pair its Phase-1 outcome
     with the matching nursery hook. Only the device fence settles row pins. -/
@@ -205,25 +205,25 @@ theorem closed_nursery_refill_spawns_zero_orphans
     region may spend the current branch's reserved submit opportunity.
     Declining a hold confers no right to submit a cancelled branch. -/
 def mayHoldOnOwner (p : Parked) (receipt : Binding) (actor tc : Nat)
-    (region : GambitSMP.C62.CapRegion) (timeQualified : Bool) : Bool :=
-  GambitSMP.C62.canPerformCap region tc && timeQualified &&
+    (region : GambitMulticore.C62.CapRegion) (timeQualified : Bool) : Bool :=
+  GambitMulticore.C62.canPerformCap region tc && timeQualified &&
     decide (actor = p.current.key.actor ∧ receipt = p.current ∧
       p.revoked = false ∧ p.cell.st = .live)
 
 theorem planner_cannot_spend_owner_turn (p : Parked) (r : Binding)
     (actor ownerTc workerTc : Nat) (different : ownerTc ≠ workerTc) :
-    mayHoldOnOwner p r actor workerTc (GambitSMP.C62.enterCap ownerTc) true = false := by
-  simp [mayHoldOnOwner, GambitSMP.C62.cross_thread_tail_cap_perform_strictly_rejected _ _ different]
+    mayHoldOnOwner p r actor workerTc (GambitMulticore.C62.enterCap ownerTc) true = false := by
+  simp [mayHoldOnOwner, GambitMulticore.C62.cross_thread_tail_cap_perform_strictly_rejected _ _ different]
 
 theorem restored_owner_still_needs_current_receipt (p : Parked) (r : Binding)
     (oldTc newTc : Nat) (different : oldTc ≠ newTc) (live : p.cell.st = .live)
     (active : p.revoked = false) :
-    let suspended := GambitSMP.C62.suspendCap (GambitSMP.C62.enterCap oldTc)
-    let restored := GambitSMP.C62.restoreCap suspended newTc
+    let suspended := GambitMulticore.C62.suspendCap (GambitMulticore.C62.enterCap oldTc)
+    let restored := GambitMulticore.C62.restoreCap suspended newTc
     mayHoldOnOwner p r p.current.key.actor oldTc suspended true = false ∧
     mayHoldOnOwner p r p.current.key.actor oldTc restored true = false ∧
     mayHoldOnOwner p r p.current.key.actor newTc restored true = decide (r = p.current) := by
-  obtain ⟨asleep,awake,old⟩ := GambitSMP.C62.affine_suspend_restore_transfers_exclusive_owner_tc
+  obtain ⟨asleep,awake,old⟩ := GambitMulticore.C62.affine_suspend_restore_transfers_exclusive_owner_tc
     oldTc newTc different
   simp [mayHoldOnOwner,asleep,awake,old,active,live]
 
@@ -231,15 +231,15 @@ theorem restored_owner_still_needs_current_receipt (p : Parked) (r : Binding)
 
 /-- A clean replay worker can inherit dynamic context. It may notify a
     parked subscriber, whose branch adoption is rechecked on its home turn. -/
-theorem family_worker_notice (parent : GambitSMP.C63.ThreadCtx) (worker : Nat)
+theorem family_worker_notice (parent : GambitMulticore.C63.ThreadCtx) (worker : Nat)
     (p landing : Parked) (r : Binding) (order : FiberChannelDekkerCrossSchedNursery.ScOrder) (ctx d w ex)
     (different : parent.tcId ≠ worker) (lost : landing.current ≠ p.current ∨ landing.revoked = true) :
-    let child := GambitSMP.C63.installOnWorker ⟨worker,[],[],[]⟩ (GambitSMP.C63.captureParallelCtx parent)
-    GambitSMP.C63.canSuspendToPrompt child p.current.key.prompt = false ∧
-    mayHoldOnOwner p r p.current.key.actor worker (GambitSMP.C62.enterCap parent.tcId) true = false ∧
+    let child := GambitMulticore.C63.installOnWorker ⟨worker,[],[],[]⟩ (GambitMulticore.C63.captureParallelCtx parent)
+    GambitMulticore.C63.canSuspendToPrompt child p.current.key.prompt = false ∧
+    mayHoldOnOwner p r p.current.key.actor worker (GambitMulticore.C62.enterCap parent.tcId) true = false ∧
     (notice order (some worker) p).map noticeTarget = some p.home ∧
     (deliverFiberRow order (some worker) p landing p.current.key.actor r ctx d w ex).2 = none :=
-  ⟨GambitSMP.C63.worker_suspend_to_parent_prompt_strictly_rejected ..,
+  ⟨GambitMulticore.C63.worker_suspend_to_parent_prompt_strictly_rejected ..,
    planner_cannot_spend_owner_turn _ _ _ _ _ different,
    notice_reaches_home .., landing_revocation_or_reuse_blocks_cut _ _ _ _ _ _ _ _ _ _ lost⟩
 

@@ -12,7 +12,7 @@
 ;;;   `tile-prototypes.ss`): callers plug in `mt-tiles`, `dual-weight?`, `emit-helpers`,
 ;;;   `emit-init-lut`, `emit-unpack-row`, and `emit-epilogue` CST closures directly
 ;;;   from POO slots — zero `case` dispatch on tile or epilogue symbols!
-;;; Compiled AOT True-SMP shader CST module (composable with POO prototypes).
+;;; Compiled AOT Actor-Fanout shader CST module (composable with POO prototypes).
 
 (import :tao3k/kontinuum/compiler/abi/c/tree
         :tao3k/kontinuum/compiler/abi/c-ast
@@ -327,7 +327,7 @@
                ,@(epilogue-fn mt)))))
     (finalize-staged-gpu-kernel 'apple8-m2pro op-str fn-name k-dim cst #t max-sram-bytes)))
 
-;;; Convenience AOT wrappers for True-SMP `server/kernel-staging.ss` (delegate to slot core).
+;;; Convenience AOT wrappers for Actor-Fanout `server/kernel-staging.ss` (delegate to slot core).
 (def (stage-msl-ptq1-amx-mx32-gemm (mt : :fixnum := 1) (k-dim : :fixnum := 5120))
   => staged-msl-kernel
   (let ((bm (fx* mt 8)))

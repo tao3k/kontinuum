@@ -47,7 +47,7 @@
         compile-emmu-mixed-kv-2d-plan/caps
         compile-emmu-mixed-kv-2d-plan
         quantize-emmu-q4-kv-slab!
-        execute-emmu-mixed-kv-2d-smp!)
+        execute-emmu-mixed-kv-2d-fanout!)
 
 (def +emmu-kv-tier-q8-hot+  0)
 (def +emmu-kv-tier-q4-warm+ 1)
@@ -189,7 +189,7 @@
       (error "quantize-emmu-q4-kv-slab!: C Split-8 Q4_0 quantization rejected" n-vecs head-dim))
     #t))
 
-(def (execute-emmu-mixed-kv-2d-smp! (plan : emmu-mixed-kv-2d-plan)
+(def (execute-emmu-mixed-kv-2d-fanout! (plan : emmu-mixed-kv-2d-plan)
                                     (q-batch-f32 : :f32vector)
                                     (k-min-u16 : :u16vector)
                                     (k-max-u16 : :u16vector)
@@ -231,10 +231,10 @@
                     B nq nkv 0 npairs nb bt hd wdom
                     req-domains nsink nloc thresh inv-sd out-batch-f32 kept-out-u32)))
           (unless (fx= ok 1)
-            (error "execute-emmu-mixed-kv-2d-smp!: C dual-tier mixed KV failed" B nq nb wdom))
+            (error "execute-emmu-mixed-kv-2d-fanout!: C dual-tier mixed KV failed" B nq nb wdom))
           1)
         (begin
-          (dynamic-wave-execute-smp!
+          (dynamic-wave-execute-fanout!
             slices slab-pool
             (lambda (_wid _slab sidx)
               (let* ((lo (fx* sidx per))
@@ -245,6 +245,6 @@
                            B nq nkv lo hi nb bt hd wdom
                            req-domains nsink nloc thresh inv-sd out-batch-f32 kept-out-u32)))
                 (unless (fx= ok 1)
-                  (error "execute-emmu-mixed-kv-2d-smp!: C dual-tier mixed KV slice failed" lo hi B wdom))))
+                  (error "execute-emmu-mixed-kv-2d-fanout!: C dual-tier mixed KV slice failed" lo hi B wdom))))
             slices 1)
           slices)))))

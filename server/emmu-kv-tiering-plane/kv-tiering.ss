@@ -125,7 +125,7 @@
         #f)
        (else #f)))))
 
-;; Stage 1 (Scheduler-Thread < 15 us): reserve disjoint HBM slabs & dispatch SMP slice worker!
+;; Stage 1 (Scheduler-Thread < 15 us): reserve disjoint HBM slabs & dispatch fan-out slice worker!
 (def (schedule-async-prefetch-for-entry! (st : server-state) (entry : pinned-session)
                                          (max-blks : :fixnum) (extra-reserve : :fixnum)
                                          (has-victim? : :boolean := #f) (slice-sz : :fixnum := 0))

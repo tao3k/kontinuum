@@ -8,7 +8,7 @@
 ;;; Composes the 3 orthogonal POO pillars (`lowmem-keyless-folding`,
 ;;; `lowmem-asymmetric-silicon`, `lowmem-pingpong-stream`) into one lock-free
 ;;; wait-free-probed, seqlock-audited, zero-closure SpinLock store (`0.00 B/op`,
-;;; `dGC=0` on hot probes and routing across 8 SMP workers).
+;;; `dGC=0` on hot probes and routing across 8 fan-out workers).
 
 (declare (not safe) (block))
 

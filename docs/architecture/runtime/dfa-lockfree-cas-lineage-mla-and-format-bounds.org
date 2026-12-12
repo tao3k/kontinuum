@@ -2,11 +2,11 @@
 #
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-#+TITLE: Lock-Free CAS Byte-DFA, Persistent-Pool True-SMP Shared-DFA Pre-Compilation, CUDA Lineage-Batched Flash-MLA & Frontier Safetensors Bounds
+#+TITLE: Lock-Free CAS Byte-DFA, Persistent-Pool Actor-Fanout Shared-DFA Pre-Compilation, CUDA Lineage-Batched Flash-MLA & Frontier Safetensors Bounds
 #+OPTIONS: toc:2
 #+PROPERTY: ARTIFACT_CLASS architecture
 
-* Lock-Free CAS Byte-DFA, Persistent-Pool True-SMP Shared-DFA Pre-Compilation, CUDA Lineage-Batched Flash-MLA & Frontier Safetensors Bounds :architecture:sdd:
+* Lock-Free CAS Byte-DFA, Persistent-Pool Actor-Fanout Shared-DFA Pre-Compilation, CUDA Lineage-Batched Flash-MLA & Frontier Safetensors Bounds :architecture:sdd:
 :PROPERTIES:
 :ID: kont-arch-runtime-dfa-lockfree-cas-lineage-mla-and-format-bounds
 :ARTIFACT_KIND: architecture
@@ -32,7 +32,7 @@ Accepted, implemented, and verified under feature namespace
    - *Coarse-Mutex Serialization & Silent Non-EOS Special-Token OOM Bypass*:
      =kont_dfa_get_state_mask= previously held a single coarse =dfa->mu= mutex
      across the entire 151,665- to 248,320-token vocabulary scan, blocking
-     concurrent SMP workers compiling distinct states on one shared Byte-DFA,
+     concurrent fan-out workers compiling distinct states on one shared Byte-DFA,
      and continued with a =NULL= specials bitmap on OOM (silently permitting
      non-EOS special tokens). Fixed by one-time immutable pinning of
      =is_special= + =vocab_size= under =dfa->mu= with fail-closed =return NULL=
@@ -126,28 +126,28 @@ Accepted, implemented, and verified under feature namespace
   avoided latent slab counts (=B=6 cow4 saved=18=, =B=10 cow8 saved=37=), and
   DAG Bit 27 sparse-DSA/toggle gating (=kernels=93=, =cuda_lineage_mla=ok=).
 
-*** 3. Persistent-Pool True-SMP Shared-DFA Pre-Compilation, Oracles & Official PBT
+*** 3. Persistent-Pool Actor-Fanout Shared-DFA Pre-Compilation, Oracles & Official PBT
 - [[file:../../../csrc/ffi-arena.ss][ffi-arena.ss]] &
   [[file:../../../server/dfa-tools.ss][dfa-tools.ss]]:
   export =c-kont-dfa-vocab-size= and =c-kont-dfa-cas-race-losses=, add
-  persistent-pool True-SMP =smp-parallel-precompile-dfa-states!=,
-  =smp-parallel-precompile-dfa-all-states!=, and
-  =smp-dfa-precompile-waves-count= over
-  [[file:../../../server/smp-pool.ss][smp-pool.ss]], and expose
-  ="smp_dfa_precompile_waves"= in =dfa-cache-metrics=.
+  persistent-pool Actor-Fanout =fanout-precompile-dfa-states!=,
+  =fanout-precompile-dfa-all-states!=, and
+  =fanout-dfa-precompile-waves-count= over
+  [[file:../../../server/fanout-pool.ss][fanout-pool.ss]], and expose
+  ="fanout_dfa_precompile_waves"= in =dfa-cache-metrics=.
 - [[file:../../../models/oracles/dfa-and-lineage-mla-oracles.ss][dfa-and-lineage-mla-oracles.ss]]:
   provides zero-=:clan/poo= pure-Scheme reference oracles (strictly zero
   =Any=/=:t=) covering Byte-DFA state cap, special-token bijection, CAS winner
   conservation, CUDA Lineage-MLA SMEM/Bit 27/saved-slab conservation, and
   checked Safetensors MLA/SSM spans.
 - [[file:../../../t/yanxu/Compiler/graph-ir/dfa-and-lineage-mla-oracle-test.ss][dfa-and-lineage-mla-oracle-test.ss]]
-  & [[file:../../../t/integration/server/smp-dfa-cas-and-lineage-mla-test.ss][smp-dfa-cas-and-lineage-mla-test.ss]]:
-  add *200 official =:clan/poo/testing/property= PBT cases* and the True-SMP
+  & [[file:../../../t/integration/server/fanout-dfa-cas-and-lineage-mla-test.ss][fanout-dfa-cas-and-lineage-mla-test.ss]]:
+  add *200 official =:clan/poo/testing/property= PBT cases* and the Actor-Fanout
   server unit test suite (=18/18= server unit suites passing).
 
 ** Measured Apple M2 Pro Results (=gerbil-smp-kontinuum= =v0.19-dev-229=)
 Same-VM P-core-warmed 7-trial interleaved ABBA measurements compiled with
-=gxc -O= inside =-:p4= alternating =W=1= serial vs =W=4= persistent SMP pool
+=gxc -O= inside =-:p4= alternating =W=1= serial vs =W=4= persistent fan-out pool
 compiling =S in {16, 32, 64}= cold states of ONE shared Byte-DFA over full
 151,665-token (=Qwen-152k=) and 248,320-token (=Frontier-248k=) BPE
 vocabularies (100% bit-exact popcount checksum parity, =cas_losses=0= across

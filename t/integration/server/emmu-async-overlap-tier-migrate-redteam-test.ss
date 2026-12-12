@@ -2,8 +2,8 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; ADR-0104 Red-Team / Blue-Team & True-SMP Ping-Pong Overlap Qualification Suite:
-;;;   True-SMP Zero-Bubble Ping-Pong Dual-Engine Overlap (`EMMU` || `FFN/VPT`) &
+;;; ADR-0104 Red-Team / Blue-Team & Actor-Fanout Ping-Pong Overlap Qualification Suite:
+;;;   Actor-Fanout Zero-Bubble Ping-Pong Dual-Engine Overlap (`EMMU` || `FFN/VPT`) &
 ;;;   Seqlock-Protected Hysteresis-Guarded KV Tier Migration (`Q4_WARM <-> Q8_HOT`).
 
 (import :std/test
@@ -40,7 +40,7 @@
           (lp (fx+ i 1) (if (fl> d md) d md)))))))
 
 (def emmu-async-overlap-tier-migrate-redteam-test
-  (test-suite "ADR-0104 True-SMP Ping-Pong Overlap & Seqlock Hysteresis Tier Migration"
+  (test-suite "ADR-0104 Actor-Fanout Ping-Pong Overlap & Seqlock Hysteresis Tier Migration"
 
     (test-case "C substrate advertises CAP_EMMU_TIER_MIGRATE_OVERLAP with policy_bits == 0"
       (let ((caps (active-substrate-caps)))
@@ -115,7 +115,7 @@
         (u32vector-set! bseq 6 4)
         ;; Baseline mixed attention before promoting blk=5
         (let ((p1 (compile-emmu-mixed-kv-2d-plan B nq nkv nb bt hd 11 rdoms btier 2 2 0.25 8)))
-          (execute-emmu-mixed-kv-2d-smp! p1 q kmin kmax bdom bseq btier k8 k8s v8 v8s k4 k4s v4 v4s rdoms o-pre ko pool))
+          (execute-emmu-mixed-kv-2d-fanout! p1 q kmin kmax bdom bseq btier k8 k8s v8 v8s k4 k4s v4 v4s rdoms o-pre ko pool))
         ;; Promote interior blk=5 (kv_head=0 & 1) from Q4_WARM -> Q8_HOT via exact *18 scaling!
         (check (migrate-emmu-block-tier! bdom bseq btier k8 k8s v8 v8s k4 k4s v4 v4s 0 5 nkv nb bt hd 11 2 2 +emmu-kv-tier-q8-hot+) => #t)
         (check (migrate-emmu-block-tier! bdom bseq btier k8 k8s v8 v8s k4 k4s v4 v4s 1 5 nkv nb bt hd 11 2 2 +emmu-kv-tier-q8-hot+) => #t)
@@ -123,14 +123,14 @@
         (check (u32vector-ref bseq 5) => 8) ;; clean monotonic +4 Seqlock commit!
         ;; Re-run mixed attention AFTER lossless Q4->Q8 promotion: output must match (< 1e-6)!
         (let ((p2 (compile-emmu-mixed-kv-2d-plan B nq nkv nb bt hd 11 rdoms btier 2 2 0.25 8)))
-          (execute-emmu-mixed-kv-2d-smp! p2 q kmin kmax bdom bseq btier k8 k8s v8 v8s k4 k4s v4 v4s rdoms o-post ko pool))
+          (execute-emmu-mixed-kv-2d-fanout! p2 q kmin kmax bdom bseq btier k8 k8s v8 v8s k4 k4s v4 v4s rdoms o-post ko pool))
         (check (fl< (%f32-max-diff o-pre o-post) 1.0e-5) => #t)
         ;; Offload interior blk=5 back to Q4_WARM (`seq: 8 -> 12`)
         (check (migrate-emmu-block-tier! bdom bseq btier k8 k8s v8 v8s k4 k4s v4 v4s 0 5 nkv nb bt hd 11 2 2 +emmu-kv-tier-q4-warm+) => #t)
         (check (u8vector-ref btier 5) => +emmu-kv-tier-q4-warm+)
         (check (u32vector-ref bseq 5) => 12)))
 
-    (test-case "True-SMP Zero-Bubble Ping-Pong Overlap (Unified Steal & Async Engine): 0-ULP == Serial"
+    (test-case "Actor-Fanout Zero-Bubble Ping-Pong Overlap (Unified Steal & Async Engine): 0-ULP == Serial"
       (let ((bad-doms (make-u32vector 8 7))
             (ok-doms  (make-u32vector 8 7)))
         (u32vector-set! bad-doms 5 99)
@@ -180,13 +180,13 @@
                         '(0 1))
               (lp (fx+ L 1))))
           ;; Unified Chase-Lev Steal Ping-Pong Overlap (`2*4 - 1 = 7` overlapped stages!)
-          (check (execute-emmu-pingpong-unified-steal-smp!
+          (check (execute-emmu-pingpong-unified-steal-fanout!
                    plan pool
                    (lambda (L mb sidx) (do-emmu st-uni L mb sidx))
                    (lambda (L mb sidx) (do-ffn  st-uni L mb sidx)))
                  => 7)
           ;; Async Dual-Engine Ping-Pong Overlap (`dynamic-wave-execute-async!` || Engine 1)
-          (check (execute-emmu-pingpong-async-engine-smp!
+          (check (execute-emmu-pingpong-async-engine-fanout!
                    plan pool
                    (lambda (L mb sidx) (do-emmu st-asy L mb sidx))
                    (lambda (L mb)

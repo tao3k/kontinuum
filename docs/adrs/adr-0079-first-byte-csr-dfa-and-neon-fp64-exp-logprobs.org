@@ -79,8 +79,8 @@ to *144*.
 
 - Added =KONT_SPSC_OP_DFA_COMPILE_STATES = 8u= and
   =kont_spsc_dispatch_dfa_compile_states= (=csrc/include/kont_spsc_worker_ring.h=,
-  =csrc/core/spsc_worker_ring.c=) wired to =smp-spsc-compile-dfa-states!= in
-  =server/smp-prep.ss= with =M10= vocab-scaled active-worker selection
+  =csrc/core/spsc_worker_ring.c=) wired to =fanout-spsc-compile-dfa-states!= in
+  =server/fanout-prep.ss= with =M10= vocab-scaled active-worker selection
   (`est_ns = vocab_size / 16`) and fail-closed state bounds
   (=kont_m15_dfa_state_valid=).
 

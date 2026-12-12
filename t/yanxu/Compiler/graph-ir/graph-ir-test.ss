@@ -11,7 +11,8 @@
         :tao3k/kontinuum/std/algorithms/quant-codecs
         :tao3k/kontinuum/std/algorithms/lineage-pool
         :tao3k/kontinuum/models/oracles/core-oracles
-        :tao3k/kontinuum/server/compute-plane/worker-pool
+        :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/pool
+        :tao3k/kontinuum/runtime/concurrency/features/actor-worker-pool/draft-staging
         :tao3k/kontinuum/server/compute-plane/batch-prep
         :tao3k/kontinuum/init)
 (export graph-ir-test)
@@ -355,17 +356,17 @@
                 cases: 100 seed: 20260441)))
         (require-passed rep)))
 
-    (test-case "ADR-0040 PBT: Gambit-SMP concurrent host prep is bit-exact across workers=1 vs workers=4 (40 cases)"
-      (let* ((gen-smp
+    (test-case "ADR-0040 PBT: Gambit-Multicore concurrent host prep is bit-exact across workers=1 vs workers=4 (40 cases)"
+      (let* ((gen-fanout
               (gen.generator-sequence
                 (list (gen.generator-integer-range 1 16)    ;; batch-n
                       (gen.generator-integer-range 1 99999))))
-             (spec-smp
+             (spec-fanout
               (pbt.make-specification
                 (lambda (v) (and (list? v) (= (length v) 2)))
                 (lambda (v) (car v))))
              (rep
-              (pbt.check-property gen-smp
+              (pbt.check-property gen-fanout
                 (lambda (tup)
                   (let* ((bn (list-ref tup 0))
                          (sd (list-ref tup 1))
@@ -402,28 +403,28 @@
                                                (= (modulo i 3) 0) (+ 8 (modulo i 16))
                                                (modulo i 3) (+ 1 i))))
                         (lp (+ i 1))))
-                    (let ((p1 (smp-parallel-propose-drafts hists 4 2 1))
-                          (p4 (smp-parallel-propose-drafts hists 4 2 4))
-                          (c1 (smp-parallel-propose-drafts-c11 s32s 4 2 1))
-                          (c4 (smp-parallel-propose-drafts-c11 s32s 4 2 4))
-                          (b1 (smp-parallel-compile-bitsets 1024 bs-specs 1))
-                          (b4 (smp-parallel-compile-bitsets 1024 bs-specs 4))
-                          (o1 (smp-parallel-eval-oracles ojobs 1))
-                          (o4 (smp-parallel-eval-oracles ojobs 4))
-                          (d1 (smp-parallel-propose-and-plan pjobs 4 2 1))
-                          (d4 (smp-parallel-propose-and-plan pjobs 4 2 4)))
+                    (let ((p1 (fanout-propose-drafts hists 4 2 1))
+                          (p4 (fanout-propose-drafts hists 4 2 4))
+                          (c1 (fanout-propose-drafts-c11 s32s 4 2 1))
+                          (c4 (fanout-propose-drafts-c11 s32s 4 2 4))
+                          (b1 (fanout-compile-bitsets 1024 bs-specs 1))
+                          (b4 (fanout-compile-bitsets 1024 bs-specs 4))
+                          (o1 (fanout-eval-oracles ojobs 1))
+                          (o4 (fanout-eval-oracles ojobs 4))
+                          (d1 (fanout-propose-and-plan pjobs 4 2 1))
+                          (d4 (fanout-propose-and-plan pjobs 4 2 4)))
                       (and (equal? p1 p4)
                            (equal? p1 c1)
                            (equal? c1 c4)
                            (equal? b1 b4)
                            (equal? o1 o4)
                            (equal? d1 d4)))))
-                spec-smp
+                spec-fanout
                 name: 'gambit-smp-host-prep-determinism
                 cases: 40 seed: 20260442)))
         (require-passed rep)))
 
-    (test-case "ADR-0041 PBT: live spec-batch smp-parallel-stage-spec-drafts! matches serial 100% bit-exact (80 cases)"
+    (test-case "ADR-0041 PBT: live spec-batch fanout-stage-spec-drafts! matches serial 100% bit-exact (80 cases)"
       (let* ((gen-stage
               (gen.generator-sequence
                 (list (gen.generator-integer-range 1 16)     ;; wave-reqs R
@@ -454,8 +455,8 @@
                                 (jlp (+ j 1))))
                             (vector-set! jobs i (vector hs 24 mw 0 #f))))
                         (lp (+ i 1))))
-                    (let* ((w1 (smp-parallel-stage-spec-drafts! jobs d1 l1 16 4 1))
-                           (w4 (smp-parallel-stage-spec-drafts! jobs d4 l4 16 4 4))
+                    (let* ((w1 (fanout-stage-spec-drafts! jobs d1 l1 16 4 1))
+                           (w4 (fanout-stage-spec-drafts! jobs d4 l4 16 4 4))
                            (want-w4 (if (< r-cnt 4) 1 (min r-cnt 4)))
                            (w-ok? (and (= w1 1) (= w4 want-w4)))
                            (exact?
@@ -475,7 +476,7 @@
                                        (cmp (+ i 1))))))))
                       (and w-ok? exact?))))
                 spec-stage
-                name: 'live-spec-batch-smp-stage-parity
+                name: 'live-spec-batch-fanout-stage-parity
                 cases: 80 seed: 20260443)))
         (require-passed rep)))
 
@@ -583,7 +584,7 @@
                 cases: 120 seed: 20260445)))
         (require-passed rep)))
 
-    (test-case "ADR-0043 PBT: persistent zero-alloc smp-worker-pool multi-wave lifecycle, bit-exactness & fail-closed close (80 cases)"
+    (test-case "ADR-0043 PBT: persistent zero-alloc fanout-worker-pool multi-wave lifecycle, bit-exactness & fail-closed close (80 cases)"
       (let* ((gen-pool
               (gen.generator-sequence
                 (list (gen.generator-integer-range 1 4)        ;; workers W
@@ -601,7 +602,7 @@
                          (r-cnt (list-ref tup 1))
                          (k-waves (list-ref tup 2))
                          (sd (list-ref tup 3))
-                         (pool (create-smp-worker-pool w 16))
+                         (pool (create-actor-worker-pool w 16))
                          (jobs (make-vector r-cnt #f))
                          (dp (make-s32vector (* r-cnt 16) 0))
                          (lp-v (make-s32vector r-cnt 0))
@@ -616,14 +617,14 @@
                               (jlp (+ j 1))))
                           (vector-set! jobs i (vector hs 24 6 0 #f)))
                         (ilp (+ i 1))))
-                    (smp-parallel-stage-spec-drafts! jobs ds ls-v 16 4 1)
+                    (fanout-stage-spec-drafts! jobs ds ls-v 16 4 1)
                     (let* ((waves-ok?
                             (let wlp ((k 1))
                               (if (> k k-waves)
                                 #t
                                 (begin
-                                  (smp-pool-stage-spec-drafts! pool jobs dp lp-v 16)
-                                  (and (= (smp-worker-pool-epoch pool) k)
+                                  (actor-pool-stage-spec-drafts! pool jobs dp lp-v 16)
+                                  (and (= (actor-worker-pool-epoch pool) k)
                                        (equal? lp-v ls-v)
                                        (let cmp ((i 0))
                                          (if (= i r-cnt)
@@ -637,23 +638,23 @@
                                                      (else (kcmp (+ j 1)))))
                                                   (cmp (+ i 1))))))
                                        (wlp (+ k 1)))))))
-                           (_ (smp-worker-pool-close! pool))
+                           (_ (actor-worker-pool-close! pool))
                            ;; Idempotent double close
-                           (_ (smp-worker-pool-close! pool))
-                           (closed-ok? (smp-worker-pool-closed? pool))
+                           (_ (actor-worker-pool-close! pool))
+                           (closed-ok? (actor-worker-pool-closed? pool))
                            ;; Fail-closed dispatch after shutdown MUST raise
                            (reject-ok?
                             (with-catch (lambda (_e) #t)
                               (lambda ()
-                                (smp-pool-stage-spec-drafts! pool jobs dp lp-v 16)
+                                (actor-pool-stage-spec-drafts! pool jobs dp lp-v 16)
                                 #f))))
                       (and waves-ok? closed-ok? reject-ok?))))
                 spec-pool
-                name: 'persistent-smp-pool-lifecycle-and-parity
+                name: 'persistent-fanout-pool-lifecycle-and-parity
                 cases: 80 seed: 20260446)))
         (require-passed rep)))
 
-    (test-case "ADR-0044 PBT: multi-caller concurrent smp-worker-pool serialization & worker exception safety (40 cases)"
+    (test-case "ADR-0044 PBT: multi-caller concurrent fanout-worker-pool serialization & worker exception safety (40 cases)"
       (let* ((gen-mc
               (gen.generator-sequence
                 (list (gen.generator-integer-range 2 4)        ;; workers W
@@ -671,7 +672,7 @@
                          (c-cnt (list-ref tup 1))
                          (m-waves (list-ref tup 2))
                          (sd (list-ref tup 3))
-                         (pool (create-smp-worker-pool w 16))
+                         (pool (create-actor-worker-pool w 16))
                          (results (make-vector c-cnt #f))
                          (threads (make-vector c-cnt #f)))
                     ;; Launch `c-cnt` concurrent caller threads sharing ONE persistent pool.
@@ -689,7 +690,7 @@
                                                (when (< i n)
                                                  (vector-set! in i (+ (* c 100) (* k 17) i))
                                                  (ilp (+ i 1))))
-                                             (smp-pool-map-vector! pool (lambda (i x) (+ (* x 3) i)) in out)
+                                             (actor-pool-map-vector! pool (lambda (i x) (+ (* x 3) i)) in out)
                                              (let cmp ((i 0))
                                                (when (< i n)
                                                  (unless (= (vector-ref out i) (+ (* (vector-ref in i) 3) i))
@@ -709,25 +710,25 @@
                               (cond ((= c c-cnt) #t)
                                     ((not (vector-ref results c)) #f)
                                     (else (clp (+ c 1))))))
-                           (epoch-after-mc (smp-worker-pool-epoch pool))
+                           (epoch-after-mc (actor-worker-pool-epoch pool))
                            (epoch-ok? (= epoch-after-mc (* c-cnt m-waves)))
                            ;; Verify worker exception drains `done-ch` cleanly & releases `dispatch-mu`.
                            (exn-caught?
                             (with-catch (lambda (_e) #t)
                               (lambda ()
-                                (smp-pool-for-each-range! pool 8
+                                (actor-pool-for-each-range! pool 8
                                   (lambda (tid _sbuf _lo _hi)
                                     (when (= tid 1) (error "injected-worker-fault"))))
                                 #f)))
                            ;; Pool MUST remain healthy and executable after a caught worker fault.
                            (post-fault-out (make-vector 6 0))
-                           (_ (smp-pool-map-vector! pool (lambda (_i x) (+ x 1)) '#(1 2 3 4 5 6) post-fault-out))
+                           (_ (actor-pool-map-vector! pool (lambda (_i x) (+ x 1)) '#(1 2 3 4 5 6) post-fault-out))
                            (recover-ok? (equal? post-fault-out '#(2 3 4 5 6 7)))
-                           (_ (smp-worker-pool-close! pool)))
+                           (_ (actor-worker-pool-close! pool)))
                       (and all-callers-ok? epoch-ok? exn-caught? recover-ok?
-                           (smp-worker-pool-closed? pool)))))
+                           (actor-worker-pool-closed? pool)))))
                 spec-mc
-                name: 'multi-caller-smp-pool-serialization-and-fault-drain
+                name: 'multi-caller-fanout-pool-serialization-and-fault-drain
                 cases: 40 seed: 20260447)))
         (require-passed rep)))
 

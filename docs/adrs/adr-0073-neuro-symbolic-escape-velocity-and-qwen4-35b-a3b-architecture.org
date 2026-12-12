@@ -2,14 +2,14 @@
 #
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-#+TITLE: ADR-0073: Neuro-Symbolic Escape-Velocity Architecture (Scheme True-SMP x Ascent x Byte-DFA Jump-Forward x SRFI-226) & Qwen4-35B-A3B on Apple M2 Pro
+#+TITLE: ADR-0073: Neuro-Symbolic Escape-Velocity Architecture (Scheme Actor-Fanout x Ascent x Byte-DFA Jump-Forward x SRFI-226) & Qwen4-35B-A3B on Apple M2 Pro
 #+DATE: 2026-12-04
 #+STATUS: AUTHORITATIVE BINDING ROOT ARCHITECTURE — Formally Verified (Lean 4 8/8 + Quint 7/7 Mutants + Apalache NoError + Continuation/Graph-KV Corpus)
 #+OPTIONS: toc:3
 
 #+PROPERTY: ARTIFACT_CLASS adr
 
-* ADR-0073: Neuro-Symbolic Escape-Velocity Architecture (Scheme True-SMP x Ascent x Byte-DFA Jump-Forward x SRFI-226) & Qwen4-35B-A3B on Apple M2 Pro :adr:sdd:binding:
+* ADR-0073: Neuro-Symbolic Escape-Velocity Architecture (Scheme Actor-Fanout x Ascent x Byte-DFA Jump-Forward x SRFI-226) & Qwen4-35B-A3B on Apple M2 Pro :adr:sdd:binding:
 :PROPERTIES:
 :ID: kont-adr-0073
 :ARTIFACT_KIND: adr
@@ -39,10 +39,10 @@ Direct hardware measurements on our reference workstation (*Apple M2 Pro,
 Breaking through *=100--200+ tok/s=* on single-workstation Apple Silicon
 requires two multiplicative architectural levers working together:
 
-1. *Cognitive & Symbolic Compute Bypass (Scheme True-SMP x SRFI-226/230 x
+1. *Cognitive & Symbolic Compute Bypass (Scheme Actor-Fanout x SRFI-226/230 x
    Ascent Datalog x Byte-DFA)*: Move deterministic syntax, relational
    deduction, receipt-based choice elimination, and redundant =<think>= search
-   off the GPU and onto the 8-core True-SMP Gambit/Gerbil CPU runtime (=0 ms=
+   off the GPU and onto the 8-core Actor-Fanout Gambit/Gerbil CPU runtime (=0 ms=
    GPU cost).
 2. *Sole Canonical Real-Model Target — =Qwen/Qwen4-35B-A3B= (=qwen4_moe=)*:
    Standardize all real-model benchmarks and live E2E verification exclusively
@@ -84,7 +84,7 @@ Effective Task Speed =
 
 #+begin_example
   +------------------------------------------------------------------------+
-  |  Gerbil Scheme True-SMP Control Plane (8 P-Cores, SRFI-226 / SRFI-230) |
+  |  Gerbil Scheme Actor-Fanout Control Plane (8 P-Cores, SRFI-226 / SRFI-230) |
   |  [Ascent Live Datalog]   [Byte-DFA / AST Engine]   [Entropy Governor]  |
   +----------+-------------------------+------------------------+----------+
              | (SRFI-230 lock-free atomic handoff / SRFI-226 effects)
@@ -103,7 +103,7 @@ Effective Task Speed =
    not merely byte-level =out_degree == 1=) across a deterministic chain
    =t_1, ..., t_L= (=L <= 63=, aligned with
    [[file:../proofs/lean/ForcedDecodeSpan.lean][ForcedDecodeSpan.lean]] and
-   =C2= =ByteDfaBpeJumpRefinement.lean=), the SMP CPU advances and emits
+   =C2= =ByteDfaBpeJumpRefinement.lean=), the fan-out CPU advances and emits
    =t_1 .. t_L= immediately over SSE at *>100,000 tok/s* with *zero GPU forward
    passes*. Naive byte-level =out_degree == 1= is formally *refuted* on standard
    BPE sub-token splits (={0:"a", 2:"ab"}=), multi-byte CJK UTF-8 pieces
@@ -121,12 +121,12 @@ Effective Task Speed =
 
 *** Plane B — In-Flight Ascent Datalog Co-Processor & SRFI-226 =<think>= Compression
 
-1. *Pre-Think Minimal Causal Cone*: Before token 0, SMP CPU runs Ascent
+1. *Pre-Think Minimal Causal Cone*: Before token 0, fan-out CPU runs Ascent
    fixed-point closure (=< 1 ms=) over the request's bi-temporal fact store
    (=runtime/temporal-causality/store.ss=) and compiles *only the minimal
    causal cone* into the C4 COW KV spine.
 2. *In-Flight Lane-B Clause Deduction*: Concurrently with Lane-A GPU wave
-   execution (=server/dual-slot-pipeline.ss=), a supervised SMP Ascent Actor
+   execution (=server/dual-slot-pipeline.ss=), a supervised fan-out Ascent Actor
    evaluates emitted assertions and retained choice receipts
    ([[file:continuation-choice-elimination.org][ContinuationChoiceElimination.lean]]:
    =forced_yes= / =forced_no=):
@@ -139,7 +139,7 @@ Effective Task Speed =
      (=server/continuation-vm.ss=) at the first contradictory clause with zero
      leaked COW/SSM slots (Lean Thm 8).
 3. *Deterministic Span Materialization*: Verified symbolic transforms, query
-   results, and unmodified C4 Graph-KV spans materialize directly on SMP CPU
+   results, and unmodified C4 Graph-KV spans materialize directly on fan-out CPU
    without token-by-token neural copy-pasting.
 
 *** Plane C — Symbolic + Native-MTP Hybrid =SpecFrontier= Forest (=W=16..63=)
@@ -148,7 +148,7 @@ Every prompt (cold or warm) feeds a high-acceptance =SpecFrontier= forest into
 AMX verification through =server/draft-provider.ss=:
 - *Tier 1 (=LineageSuffix= / =W<=63 CopySpec=)*: 0-ms host n-gram suffix tree
   for edits, RAG, and multi-turn repeats (=0.0000%= Output Decay).
-- *Tier 1.5 (=SymbolicAscentDfaDraft=)*: SMP 8-core parallel synthesis of
+- *Tier 1.5 (=SymbolicAscentDfaDraft=)*: fan-out 8-core parallel synthesis of
   =W=16..63= multi-branch candidate trees directly from codebase ASTs, Ascent
   symbol/type tables, and DFA legal continuations (=0 ms= GPU cost).
 - *Tier 2 (=NativeMTPHead= / =ExternalTinyDraft=)*: =Qwen4-35B-A3B='s native
@@ -162,7 +162,7 @@ AMX verification through =server/draft-provider.ss=:
   verification of Symbolic/MTP/CopySpec drafts).
 - *=CognitiveFast= custody (explicit opt-in)*: Adds Planes B + D. Low-entropy
   spans where native MTP exhibits high top1-top2 margin (=p_1 - p_2 > tau=)
-  *and* SMP Byte-DFA + Ascent prove full syntactic/factual validity advance on
+  *and* fan-out Byte-DFA + Ascent prove full syntactic/factual validity advance on
   the fast lane; the target model wakes at high-entropy forks, Ascent
   contradictions, or periodic AMX semantic checkpoints (=vm-rewind-with-constraint!=
   on divergence).
@@ -210,7 +210,7 @@ Kontinuum eliminates *both* walls via three formally proved layers
    Because =layers.1='s PLE hash (=SplitMix64 seed=1234=, multipliers
    =[23703573157769, 20109073645365, 8052911324071]= mod 16 consecutive primes
    => 10^7=) depends *exclusively on input token IDs =(x_t, x_{t-1}, x_{t-2})=*,
-   before Layer 0 starts SMP Lane-B hashes and deduplicates all n-gram IDs for
+   before Layer 0 starts fan-out Lane-B hashes and deduplicates all n-gram IDs for
    the current token *and speculative draft tokens* (from the 1-layer MTP head
    or symbolic draft), issuing one vectorized =F_RDADVISE= / =preadv= batch for
    the deduplicated cold rows.
@@ -338,7 +338,7 @@ axes =>= 2= (e.g. =8 x 3 x 2 x 2 = 96= kernels from =15= prototypes, *6.4x*;
    =hc_lowrank=256=, =indexer_*=, =ple.*=, and =mtp.*= metadata/tensors.
 2. *Hyper-Connections Kernel* (single-source =c/tree= CST): fused 4-stream
    low-rank-256 residual mixing.
-3. *Bucket-Major PLE Cold-Strata Engine*: SMP CPU n-gram hash + Zipf =<= 256 MiB=
+3. *Bucket-Major PLE Cold-Strata Engine*: fan-out CPU n-gram hash + Zipf =<= 256 MiB=
    Hot-Set + Lane-B =F_RDADVISE= lookahead gather.
 4. *QSA Indexer + Native MTP Provider*: 4-token compressed-key Sink+Window+Top-K
    indexer driving =flash_gqa_d256=, plus =NativeMTPDraft= in
@@ -382,7 +382,7 @@ contracts lock down compiler extensions before any =gsc= modification:
      with parked continuations in =continuation-epoch-reclamation=).
    - *Strict Dual-Quiescent Reclamation (=cpuSafeEpoch > retireEp AND gpuFenceEpoch > retireEp=)*:
      Reclaiming a retired KV/SSM/PLE slot requires *strict inequality* (=>=)
-     against *both* the Gambit-SMP CPU safepoint *and* the GPU command-buffer
+     against *both* the Gambit-Multicore CPU safepoint *and* the GPU command-buffer
      fence (=MTLSharedEvent= / CUDA stream op). Off-by-one (=>==) reclaims active
      readers entering during the retirement epoch (caught by Quint =M3=);
      omitting release fences on slot publish or GPU completion causes torn reads
@@ -413,7 +413,7 @@ verified laws (=C7= + =C8=):
    re-derivation, proved pointwise identical (=dredMaintain == batch lfp=) over
    all finite cyclic graphs of arbitrary universe size =U=.
 3. *Stratified Lattice & CALM Early-Wake Law (=C7= Thms 5--6)*: Join-semilattice
-   rules (=DemandLat=, =ReceiptLat=) satisfy ACI (order-independent True-SMP
+   rules (=DemandLat=, =ReceiptLat=) satisfy ACI (order-independent Actor-Fanout
    merging); unstratified negation oscillates forever. Early continuation wakeup
    before slow tools arrive is sound *iff* the query is monotone with distinct
    issuer deduplication (e.g. =2-of-3= quorum; duplicate replay =[0,0]= is
@@ -502,7 +502,7 @@ the physical ceiling that no actor protocol reduces single-token DRAM reads
 1. *=REQ-ANIP-1= (Law 1 — Batched Async Micro-Streaming, attacks =T_sync= + =T_amx=)*:
    Control-plane token steps MUST use fire-and-forget batched lock-free queues
    (=LFQueue= / =TwoQueueReceiptMerge=) and work-stealing CPU pools (=WSDeque=)
-   with zero-sleep wakeups (=ActorSmpZeroSleepWakeup=); synchronous per-token
+   with zero-sleep wakeups (=ActorFanoutZeroSleepWakeup=); synchronous per-token
    =actor-call= round trips are forbidden. Target host scheduling overhead:
    =<= 100 us/step=.
 2. *=REQ-ANIP-2= (Law 2 — Decentralized Binary Actor Mesh, attacks =T_ipc=)*:
@@ -653,18 +653,18 @@ and [[file:../sysml/compiler/structural-context/single-host-silicon-concurrency-
 - *`16 KiB` Wait-Free SPSC Worker Ring (=M7=), `16 KiB` Unified Allocator (=M5b=) & Live 3-Engine Triple-Overlap (=M8=)*:
   =spsc_worker_ring.c= packs `12x128B` cmd + `12x128B` ack slots inside ONE `16 KiB`
   VM page (`3,072 B <= 16,384 B`, zero false sharing, ARM64 =isb= Dekker wakes),
-  cutting `w=4` dispatch+join from `20.19 us` (=smp-pool= mutex) to *=0.50 us med /
+  cutting `w=4` dispatch+join from `20.19 us` (=fanout-pool= mutex) to *=0.50 us med /
   0.14 us peak (=50.93x--129.13x=, 99.94%--100% zero-syscall, 25/25 gc=0)=*, scaling
   1-FFI SplitMix64 hashing (`3.25x--3.84x` @ `w=4`, `4.70x` peak @ `w=8`) and 256-anchor
   =M9a= batch grafting (`3.17 us med / 2.77 us peak = 5.54B draft-tok/s` @ `w=4`);
   =triple-overlap-scheduler.ss= concurrently overlaps GPU/Lane-0 + 4-P-core SPSC +
   E-core =QOS_BACKGROUND= for *=2.16x= med (`2.15x--2.29x`)* live wall-time speedup.
-- *Silicon Dynamic Sub-Wake (=M10=), Live =smp-prep= SPSC (=M7b=) & =16 KiB= Double-Buffer (=M11=)*:
+- *Silicon Dynamic Sub-Wake (=M10=), Live =fanout-prep= SPSC (=M7b=) & =16 KiB= Double-Buffer (=M11=)*:
   per-worker =worker_seq[12]= + 3-regime =kont_m10_select_active_workers= (`1/4/8`)
   keeps 256-anchor grafting inside ONE 4-P-core L2 cluster (*2.92 us med / 2.80 us peak =
   5.26B--5.48B draft-tok/s*, *=6.07x--20.68x=* faster than forced `w=8`, `gc=0`); fused
   1-FFI =H19 x H21= 256-req compaction hits *3.69 us med / 3.55 us peak (=4.35B/s=, gc=0)*;
-  live =smp-spsc-hash-prefix-packed!= beats mutex =smp-pool= *=2.00x / 1.81x=* med
+  live =fanout-spsc-hash-prefix-packed!= beats mutex =fanout-pool= *=2.00x / 1.81x=* med
   (*203.2M peak blocks/s*, `exact=#t`); persistent P/E + `16 KiB` double-buffered
   =M11= staging sustains *2.15x med / 2.31x peak* with `0` per-wave spawns.
 

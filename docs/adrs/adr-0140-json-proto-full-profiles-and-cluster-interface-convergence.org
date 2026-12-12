@@ -46,7 +46,7 @@ and zero ~poo~ substring in newly coined filenames:
 ** REQ-JPROTO-11: Apple Silicon L1 json-proto Migration (2/2 Platforms Complete)
 - Migrate ~profiles/platforms/macos-apple-silicon.ss~ (407 -> 229 LOC) onto four
   zero-digit L1 JSON prototypes under ~profiles/platforms/specs/~:
-  - ~apple-silicon-pro.json~: M2 Pro hardware (9 slots) + M2 Pro 27B SMP concurrency (12 slots).
+  - ~apple-silicon-pro.json~: M2 Pro hardware (9 slots) + M2 Pro 27B fan-out concurrency (12 slots).
   - ~apple-silicon-max.json~: M4 Max POO-inheriting ~AppleSiliconProProfile.~,
     overriding 7 nested ~hardware~ slots while inheriting ~hardware.backend~,
     ~hardware.max-sram-bytes~, and the entire ~concurrency~ record.
@@ -98,7 +98,7 @@ and zero ~poo~ substring in newly coined filenames:
   (10 manifests + 6 platform specs + 24 inference specs), with 0 orphan ~.json~
   files and verified physical ~touch~ mtime dirty-closure rebuild on
   ~profiles/platforms/specs/apple-silicon-max.json~.
-- *Real dirty-closure eviction fix (~dev/build-smp-serve.ss~)*:
+- *Real dirty-closure eviction fix (~dev/build-fanout-serve.ss~)*:
   The physical ~touch~ probe caught that when a ~json-proto~ file changed without
   touching its owner ~.ss~ and the transitive dirty set exceeded 16 modules,
   ~%compute-dirty-modules~ correctly queued ~eff-spec~ (e.g. 60/376) but
@@ -115,7 +115,7 @@ and zero ~poo~ substring in newly coined filenames:
 - *Codec unification observation (~0a72f6f5~ / ~tao3k/gerbil-poo#25~)*:
   Upstream ~server/idwr-mesh/protocol-json-proto.ss~ now imports ~Record~,
   ~validate~, ~<-json~, and ~json<-~ directly from ~:clan/poo/type~ (without
-  ~:clan/poo/mop~). After refreshing True-SMP ~gerbil-poo~ in ~.gerbil/smp-home~,
+  ~:clan/poo/mop~). After refreshing Actor-Fanout ~gerbil-poo~ in ~.gerbil/smp-home~,
   a future phase (ADR-0140) can optionally unify Plane-1 ~json-proto-codec.ss~
   and Plane-3 ~protocol-json-proto.ss~ onto ~:clan/poo/type~ once authorized.
 - *Audit Findings F24 & F25 (unchanged, read-only)*:
@@ -129,4 +129,4 @@ and zero ~poo~ substring in newly coined filenames:
   ~dev/proofs/quint/json-proto-full-profiles-convergence/json_proto_full_profiles_convergence.qnt~
 - Lean 4 (pure core, ~-DwarningAsError=true~, 30 public theorems, 0 private, 0 digits):
   ~dev/proofs/lean/JsonProtoFullProfilesConvergenceSafety.lean~
-- True-SMP E2E test: ~t/integration/server/json-proto-full-profiles-convergence-test.ss~
+- Actor-Fanout E2E test: ~t/integration/server/json-proto-full-profiles-convergence-test.ss~

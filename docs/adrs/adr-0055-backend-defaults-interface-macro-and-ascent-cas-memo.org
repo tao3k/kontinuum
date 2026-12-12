@@ -19,7 +19,7 @@
 
 ** Status
 Accepted, implemented, and verified live on Apple M2 Pro (Portable POSIX C11 +
-ROCm/Vulkan CI, True-SMP =gerbil test=, live Ascent CAS memoization benchmark,
+ROCm/Vulkan CI, Actor-Fanout =gerbil test=, live Ascent CAS memoization benchmark,
 full Yuanxu =t/yanxu/...= suite, and 18-node Charter FunFlow on branch
 =feat/inward-convergence-v2=).
 
@@ -107,7 +107,7 @@ topology + mutation + peer-spine signature; novel topologies still pay the
 - Portable C11 & Accelerator Backends CI:
   - =just -q verify-portable-c11= (=PORTABLE_C11_AND_ACCEL_BACKENDS_OK=, strict
     =-O3 -std=c11 -Wall -Wextra -Werror=, CPU SIMD + scalar + ROCm + Vulkan).
-- True-SMP Server Integration:
+- Actor-Fanout Server Integration:
   - [[file:../../t/integration/server/c11-program-custody-ffi-test.ss][c11-program-custody-ffi-test.ss]]
     (verified exact `memo_misses=1/memo_hits=1` on repeat + `memo_misses=2` on
     mutated-ID change + all 12 CBMC #41 C11 custody checks).

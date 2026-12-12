@@ -12,7 +12,7 @@
 ;;;   4. Exact `ContinuationChoiceElimination.lean` 4-cell receipt decision rule
 ;;;      across ALL 16 subsets (`8 forced-yes`, `4 forced-no`, `4 ambiguous`) +
 ;;;      contradictory receipt detection.
-;;;   5. Supervised True-SMP `:std/actor` Lane-B async probe & clean zero-leak teardown.
+;;;   5. Supervised Actor-Fanout `:std/actor` Lane-B async probe & clean zero-leak teardown.
 
 (import :std/test
         :std/sync/completion

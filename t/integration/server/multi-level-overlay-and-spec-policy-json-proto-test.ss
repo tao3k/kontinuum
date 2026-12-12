@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; ADR-0146 (`REQ-JPROTO-26..30`) True-SMP Integration & Parity Test:
+;;; ADR-0146 (`REQ-JPROTO-26..30`) Actor-Fanout Integration & Parity Test:
 ;;;   - REQ-JPROTO-26: Lossless multi-level POO overlay accumulation
 ;;;                    (`compose-island-overlay`) across 3+ hops without
 ;;;                    parent mutation, explicit base-slot override reset,

@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Integration & True-SMP Stress Tests for the Unified Continuation & Atomic Epoch
+;;; Integration & Actor-Fanout Stress Tests for the Unified Continuation & Atomic Epoch
 ;;; Runtime Core (Scopes A + B + C + D + C5xC6 Tri-Domain QSBR).
 
 (import :std/test
@@ -17,7 +17,7 @@
         :tao3k/kontinuum/runtime/continuation/features/demand-ascent/engine
         :tao3k/kontinuum/reasoning/temporal-causality/store
         :tao3k/kontinuum/runtime/residency/features/moe-strata-cache/cache
-        :tao3k/kontinuum/server/compute-plane/worker-executor
+        :tao3k/kontinuum/runtime/concurrency/features/actor-executor/executor
         :tao3k/kontinuum/server/continuation-plane/layer-slice-continuation
         :tao3k/kontinuum/runtime/residency/features/checkpoint-protocol/protocol
         :tao3k/kontinuum/server/continuation-plane/continuation-vm-branches)
@@ -304,68 +304,68 @@
           (check (resume-effect-k! k-after 'fresh) => 'fresh))))
 
     ;; ------------------------------------------------------------------------
-    ;; Case 5 (Scope B): `smp-executor.ss` unified 60-bit fiber & affine KV slab
+    ;; Case 5 (Scope B): `actor-executor.ss` unified 60-bit fiber & affine KV slab
     ;; ------------------------------------------------------------------------
-    (test-case "Scope B: smp-executor native one-shot fiber, barrier, affine KV slab & clone"
+    (test-case "Scope B: actor-executor native one-shot fiber, barrier, affine KV slab & clone"
       (let* ((sched (create-kont-fiber-scheduler 'test-unified-fiber))
              (drop-log '()))
-        ;; Commit barrier blocks `smp-exec-fiber-yield!`
+        ;; Commit barrier blocks `actor-exec-fiber-yield!`
         (check
           (with-catch
             (lambda (e) (and (commit-barrier-error? e) (commit-barrier-error-reason e)))
             (lambda ()
-              (smp-exec-run-fiber! sched 0
+              (actor-exec-run-fiber! sched 0
                 (lambda ()
                   (with-commit-barrier 'sse-flushed
-                    (lambda () (smp-exec-fiber-yield! sched 'layer-slice #f)))))))
+                    (lambda () (actor-exec-fiber-yield! sched 'layer-slice #f)))))))
           => 'sse-flushed)
 
         ;; Affine `with-affine-kv-slab` (clone-fn=#f) drops LIFO on abort & rejects clone!
         (with-continuation-epoch 77
           (lambda ()
             (let-values (((st fb)
-                          (smp-exec-run-fiber! sched 0
+                          (actor-exec-run-fiber! sched 0
                             (lambda ()
                               (with-affine-kv-slab 'slab-outer 's0
                                 (lambda (_) (set! drop-log (cons 'outer drop-log)))
                                 (lambda ()
                                   (with-affine-kv-slab 'slab-inner 's1
                                     (lambda (_) (set! drop-log (cons 'inner drop-log)))
-                                    (lambda () (smp-exec-fiber-yield! sched 'layer-slice 'mid)))))))))
+                                    (lambda () (actor-exec-fiber-yield! sched 'layer-slice 'mid)))))))))
               (check st => 'suspended)
               (check (suspended-fiber-mode fb) => 'one-shot)
               (check (suspended-fiber-epoch fb) => 77)
-              (check (smp-exec-fiber-min-parked-epoch sched) => 77)
+              (check (actor-exec-fiber-min-parked-epoch sched) => 77)
               (check (with-catch
                        (lambda (e) (and (continuation-clone-error? e) (continuation-clone-error-resource-id e)))
-                       (lambda () (smp-exec-clone-fiber! sched fb)))
+                       (lambda () (actor-exec-clone-fiber! sched fb)))
                      => 'slab-inner)
               (check (suspended-fiber-mode fb) => 'one-shot)
               ;; Atomic invalidate blocks resume, abort still cleans LIFO & clears GC slot!
-              (check (smp-exec-invalidate-fiber! fb) => #t)
-              (let-values (((rst _rv) (smp-exec-resume-fiber! sched fb 'x)))
+              (check (actor-exec-invalidate-fiber! fb) => #t)
+              (let-values (((rst _rv) (actor-exec-resume-fiber! sched fb 'x)))
                 (check rst => 'invalidated))
-              (check (smp-exec-abort-fiber! sched fb) => #t)
+              (check (actor-exec-abort-fiber! sched fb) => #t)
               (check (suspended-fiber-live-cont fb) => #f)
               (check (reverse drop-log) => '(inner outer))
-              (check (smp-exec-fiber-min-parked-epoch sched) => #f))))
+              (check (actor-exec-fiber-min-parked-epoch sched) => #f))))
 
         ;; COW cloneable fiber succeeds with exact refcount conservation!
         (let ((rc (make-fx-counter 1)))
           (let-values (((st fb0)
-                        (smp-exec-run-fiber! sched 1
+                        (actor-exec-run-fiber! sched 1
                           (lambda ()
                             (with-affine-kv-slab 'cow-slab rc
                               (lambda (b) (fx-counter-add! b -1))
-                              (lambda () (fx+ 100 (:- (smp-exec-fiber-yield! sched 'fork #f) :fixnum)))
+                              (lambda () (fx+ 100 (:- (actor-exec-fiber-yield! sched 'fork #f) :fixnum)))
                               (lambda (b) (fx-counter-add! b 1)))))))
             (check st => 'suspended)
-            (let ((fb1 (smp-exec-clone-fiber! sched fb0)))
+            (let ((fb1 (actor-exec-clone-fiber! sched fb0)))
               (check (suspended-fiber-mode fb0) => 'multi-shot)
               (check (suspended-fiber-mode fb1) => 'multi-shot)
               (check (fx-counter-ref rc) => 2)
-              (let-values (((s0 v0) (smp-exec-resume-fiber! sched fb0 1))
-                           ((s1 v1) (smp-exec-resume-fiber! sched fb1 2)))
+              (let-values (((s0 v0) (actor-exec-resume-fiber! sched fb0 1))
+                           ((s1 v1) (actor-exec-resume-fiber! sched fb1 2)))
                 (check s0 => 'done) (check v0 => 101)
                 (check s1 => 'done) (check v1 => 102)
                 (check (suspended-fiber-live-cont fb0) => #f)
@@ -500,9 +500,9 @@
           (check (vm-branch-status b3) => 'exhausted))))
 
     ;; ------------------------------------------------------------------------
-    ;; Case 8: True-SMP 8-thread x 30-round clone/resume/invalidate/abort + QSBR race
+    ;; Case 8: Actor-Fanout 8-thread x 30-round clone/resume/invalidate/abort + QSBR race
     ;; ------------------------------------------------------------------------
-    (test-case "True-SMP 8-thread x 30-round clone/resume/invalidate/abort + tri-domain QSBR"
+    (test-case "Actor-Fanout 8-thread x 30-round clone/resume/invalidate/abort + tri-domain QSBR"
       (let ((reg (make-parked-continuation-registry))
             (total-rc-leaks 0)
             (total-qsbr-leaks 0)
@@ -525,7 +525,7 @@
                                     (make-effect-handler-table
                                       (cons 'go (lambda (_p ek) (set-box! cap-box ek) 'parked)))
                                     (lambda ()
-                                      (with-continuation-resource 'smp-slab rc
+                                      (with-continuation-resource 'fanout-slab rc
                                         (lambda (b) (fx-counter-add! b 1))
                                         (lambda (b) (fx-counter-add! b -1))
                                         (lambda () (fx+ 1 (:- (perform! 'go #f) :fixnum)))))))))
@@ -701,15 +701,15 @@
             (lambda ()
               (moe-strata-attach-continuation-registry! reg)
               (moe-strata-attach-fiber-min-epoch-probe!
-                (lambda () (smp-exec-fiber-min-parked-epoch sched))))
+                (lambda () (actor-exec-fiber-min-parked-epoch sched))))
             (lambda ()
               ;; Park a Lane-C fiber at `ep1` (=2) and an effect continuation at `ep1+1` (=3).
               (let-values (((fst fb)
                             (with-continuation-epoch ep1
                               (lambda ()
-                                (smp-exec-run-fiber! sched 0
+                                (actor-exec-run-fiber! sched 0
                                   (lambda ()
-                                    (smp-exec-fiber-yield! sched 'mem-pressure 2)))))))
+                                    (actor-exec-fiber-yield! sched 'mem-pressure 2)))))))
                 (check fst => 'suspended)
                 (let ((parked-ek #f))
                   (with-continuation-registry reg
@@ -727,18 +727,18 @@
                   (check (moe-strata-reclaim-unpinned! tbl) => 1)
                   (check (fx>= (hash-ref (moe-strata-stats tbl) "reclaim_skipped_parked_pin") 1) => #t)
                   ;; Abort fiber -> min rises to effect(3) -> expert 1 (ep=2 < 3) now reclaims!
-                  (smp-exec-abort-fiber! sched fb)
+                  (actor-exec-abort-fiber! sched fb)
                   (check (hash-ref (moe-strata-stats tbl) "min_parked_continuation_epoch") => (fx+ ep1 1))
                   (check (moe-strata-reclaim-unpinned! tbl) => 1)
                   (abort-effect-k! parked-ek))))
             (lambda ()
               (moe-strata-attach-fiber-min-epoch-probe! #f)
               (moe-strata-attach-continuation-registry! saved-reg)))))
-      ;; Confirm `smp-exec-with-tail-effect-handlers` & static `with-certified-effects` count `static_prompts`.
+      ;; Confirm `actor-exec-with-tail-effect-handlers` & static `with-certified-effects` count `static_prompts`.
       (let* ((before (hash-ref (effect-handler-metrics) "static_prompts"))
              (ht (make-effect-handler-table
-                   (cons 'ping (smp-exec-tail-handler (lambda (x) (fx+ (:- x :fixnum) 1))))))
-             (v1 (smp-exec-with-tail-effect-handlers ht (lambda () (perform! 'ping 41)) 'kont-test-tail))
+                   (cons 'ping (actor-exec-tail-handler (lambda (x) (fx+ (:- x :fixnum) 1))))))
+             (v1 (actor-exec-with-tail-effect-handlers ht (lambda () (perform! 'ping 41)) 'kont-test-tail))
              (v2 (with-certified-effects
                    ((bail (x _k) (fx* (:- x :fixnum) 2)))
                    (perform! 'bail 21)))

@@ -348,7 +348,7 @@
                                    (tlp (fx+ t 1)))))
                              (ilp (fx+ i 1))))))))
               (if (and slab-pool (fx>= nh 2))
-                (dynamic-wave-execute-smp! nh slab-pool (lambda (_w _s h) (run-h h)) nh 1)
+                (dynamic-wave-execute-fanout! nh slab-pool (lambda (_w _s h) (run-h h)) nh 1)
                 (let hlp ((h 0)) (when (fx< h nh) (run-h h) (hlp (fx+ h 1)))))
               (values #t 200 (hash ("status" 'mounted) ("repr" 'lowrank-wy)
                                    ("rank" r) ("state_mutated" #t)

@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Integration & True-SMP Parity Tests for ADR-0092:
+;;; Integration & Actor-Fanout Parity Tests for ADR-0092:
 ;;;   ARM64 I8MM (`SMMLA`) / `SDOT` `Q6_K` Super-Block GEMM, Fused `Q6_K`
 ;;;   Down + Residual Add, and Gerbil-Scheme Unified Mixed-Quant FFN Layer Graph.
 
@@ -98,13 +98,13 @@
              (o-sd (make-f32vector (fx* B M) 0.0))
              (o-m1 (make-f32vector (fx* B M) 0.0))
              (o-m8 (make-f32vector (fx* B M) 0.0)))
-        (execute-q6k-gemm-plan-smp! p1 x w o-sc sp +i8mm-mode-scalar+)
+        (execute-q6k-gemm-plan-fanout! p1 x w o-sc sp +i8mm-mode-scalar+)
         (when (substrate-has-sdot?)
-          (execute-q6k-gemm-plan-smp! p1 x w o-sd sp +i8mm-mode-sdot+)
+          (execute-q6k-gemm-plan-fanout! p1 x w o-sd sp +i8mm-mode-sdot+)
           (check (%f32-bit-equal? o-sc o-sd) => #t))
         (when (substrate-has-i8mm?)
-          (execute-q6k-gemm-plan-smp! p1 x w o-m1 sp +i8mm-mode-smmla+)
-          (execute-q6k-gemm-plan-smp! p8 x w o-m8 sp +i8mm-mode-smmla+)
+          (execute-q6k-gemm-plan-fanout! p1 x w o-m1 sp +i8mm-mode-smmla+)
+          (execute-q6k-gemm-plan-fanout! p8 x w o-m8 sp +i8mm-mode-smmla+)
           (check (%f32-bit-equal? o-sc o-m1) => #t)
           (check (%f32-bit-equal? o-m1 o-m8) => #t))))
 
@@ -121,14 +121,14 @@
              (f-sc  (make-f32vector (fx* B M) 0.0))
              (f-1w  (make-f32vector (fx* B M) 0.0))
              (f-8w  (make-f32vector (fx* B M) 0.0)))
-        (execute-q6k-gemm-plan-smp! p-no x w unfus sp)
+        (execute-q6k-gemm-plan-fanout! p-no x w unfus sp)
         (let lp ((i 0 :- :fixnum))
           (when (fx< i (fx* B M))
             (f32vector-set! unfus i (fl+ (f32vector-ref res i) (f32vector-ref unfus i)))
             (lp (fx+ i 1))))
-        (execute-q6k-gemm-plan-with-residual-smp! p-r1 x w res f-sc sp +i8mm-mode-scalar+)
-        (execute-q6k-gemm-plan-with-residual-smp! p-r1 x w res f-1w sp)
-        (execute-q6k-gemm-plan-with-residual-smp! p-r8 x w res f-8w sp)
+        (execute-q6k-gemm-plan-with-residual-fanout! p-r1 x w res f-sc sp +i8mm-mode-scalar+)
+        (execute-q6k-gemm-plan-with-residual-fanout! p-r1 x w res f-1w sp)
+        (execute-q6k-gemm-plan-with-residual-fanout! p-r8 x w res f-8w sp)
         (check (%f32-bit-equal? unfus f-sc) => #t)
         (check (%f32-bit-equal? f-sc f-1w) => #t)
         (check (%f32-bit-equal? f-1w f-8w) => #t)))
@@ -150,9 +150,9 @@
                    (y-sc (make-f32vector (fx* B H) 0.0))
                    (y-1w (make-f32vector (fx* B H) 0.0))
                    (y-8w (make-f32vector (fx* B H) 0.0)))
-              (execute-mixed-quant-ffn-block-smp! p1 x res wg wu wd mid1 y-sc sp +i8mm-mode-scalar+)
-              (execute-mixed-quant-ffn-block-smp! p1 x res wg wu wd mid1 y-1w sp)
-              (execute-mixed-quant-ffn-block-smp! p8 x res wg wu wd mid8 y-8w sp)
+              (execute-mixed-quant-ffn-block-fanout! p1 x res wg wu wd mid1 y-sc sp +i8mm-mode-scalar+)
+              (execute-mixed-quant-ffn-block-fanout! p1 x res wg wu wd mid1 y-1w sp)
+              (execute-mixed-quant-ffn-block-fanout! p8 x res wg wu wd mid8 y-8w sp)
               (check (%f32-bit-equal? y-sc y-1w) => #t)
               (check (%f32-bit-equal? y-1w y-8w) => #t)))
           '(swiglu geglu))))

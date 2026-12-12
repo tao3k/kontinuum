@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
-// Quint Formal Model: Closed-Loop Scheme Compute DAG Hysteresis, Gambit-SMP
+// Quint Formal Model: Closed-Loop Scheme Compute DAG Hysteresis, Gambit-Multicore
 // Live DFA/Bitset Staging, CUDA Split-8 Flash-Decoding GQA & Tier-3 Disk Custody.
 
 module closed_loop_dag_and_splitk {
@@ -19,7 +19,7 @@ module closed_loop_dag_and_splitk {
   var fastB1Enabled: bool
   var splitKEnabled: bool
   var splitKCoverageExact: bool
-  var smpBitsetDisjoint: bool
+  var fanoutBitsetDisjoint: bool
   var unsatDispatched: bool
   var diskAuditHitFast: bool
   var diskUsedSlabs: int
@@ -28,7 +28,7 @@ module closed_loop_dag_and_splitk {
   val invNoSingleWaveFlap = not(flapTriggered)
   val invAuditForbidsFastB1 = not(engineAudit0Ulp and fastB1Enabled)
   val invSplitKExactCover = splitKCoverageExact
-  val invSmpBitsetDisjoint = smpBitsetDisjoint
+  val invFanoutBitsetDisjoint = fanoutBitsetDisjoint
   val invUnsatFailClosed = not(unsatDispatched)
   val invTier3CustodyDisjoint = not(diskAuditHitFast)
   val invTier3BoundedAndZeroLeak =
@@ -38,7 +38,7 @@ module closed_loop_dag_and_splitk {
     invNoSingleWaveFlap and
     invAuditForbidsFastB1 and
     invSplitKExactCover and
-    invSmpBitsetDisjoint and
+    invFanoutBitsetDisjoint and
     invUnsatFailClosed and
     invTier3CustodyDisjoint and
     invTier3BoundedAndZeroLeak
@@ -53,7 +53,7 @@ module closed_loop_dag_and_splitk {
     fastB1Enabled' = false,
     splitKEnabled' = true,
     splitKCoverageExact' = true,
-    smpBitsetDisjoint' = true,
+    fanoutBitsetDisjoint' = true,
     unsatDispatched' = false,
     diskAuditHitFast' = false,
     diskUsedSlabs' = 0,
@@ -90,7 +90,7 @@ module closed_loop_dag_and_splitk {
       engineAudit0Ulp' = engineAudit0Ulp,
       flapTriggered' = flapTriggered,
       splitKCoverageExact' = splitKCoverageExact,
-      smpBitsetDisjoint' = smpBitsetDisjoint,
+      fanoutBitsetDisjoint' = fanoutBitsetDisjoint,
       unsatDispatched' = unsatDispatched,
       diskAuditHitFast' = diskAuditHitFast,
       diskUsedSlabs' = diskUsedSlabs,
@@ -113,7 +113,7 @@ module closed_loop_dag_and_splitk {
       flapTriggered' = flapTriggered,
       fastB1Enabled' = fastB1Enabled,
       splitKEnabled' = splitKEnabled,
-      smpBitsetDisjoint' = smpBitsetDisjoint,
+      fanoutBitsetDisjoint' = fanoutBitsetDisjoint,
       unsatDispatched' = unsatDispatched,
       diskAuditHitFast' = diskAuditHitFast,
       diskUsedSlabs' = diskUsedSlabs,
@@ -121,10 +121,10 @@ module closed_loop_dag_and_splitk {
     }
   }
 
-  // Stage R requests' 152k-vocab DFA/ban bitsets across Gambit-SMP P-cores.
-  action stageSmpBitsets(popcount: int): bool = all {
+  // Stage R requests' 152k-vocab DFA/ban bitsets across Gambit-Multicore P-cores.
+  action stageFanoutBitsets(popcount: int): bool = all {
     popcount >= 0,
-    smpBitsetDisjoint' = smpBitsetDisjoint,
+    fanoutBitsetDisjoint' = fanoutBitsetDisjoint,
     // Fail-closed: popcount == 0 MUST terminate with constraint_unsat, never dispatch GPU!
     unsatDispatched' = unsatDispatched,
     engineAudit0Ulp' = engineAudit0Ulp,
@@ -159,7 +159,7 @@ module closed_loop_dag_and_splitk {
       fastB1Enabled' = fastB1Enabled,
       splitKEnabled' = splitKEnabled,
       splitKCoverageExact' = splitKCoverageExact,
-      smpBitsetDisjoint' = smpBitsetDisjoint,
+      fanoutBitsetDisjoint' = fanoutBitsetDisjoint,
       unsatDispatched' = unsatDispatched,
     }
   }
@@ -170,7 +170,7 @@ module closed_loop_dag_and_splitk {
     nondet kvLen = oneOf(Set(64, 79, 80, 128, 320))
     runSplitKGqa(kvLen),
     nondet pop = oneOf(Set(0, 1, 42, 152064))
-    stageSmpBitsets(pop),
+    stageFanoutBitsets(pop),
     nondet corrupt = oneOf(Set(false, true))
     tier3PutAndLoad(corrupt),
   }

@@ -6,7 +6,7 @@
 ;;; Persistent Warm Org-SDD / Org-Contract Worker (`dev/docs-contract-worker.ss`):
 ;;;   Imports `orgize` & `verify-docs-contracts` ONCE at worker startup and serves
 ;;;   arbitrary S-expression verification requests over stdin/stdout so FunFlow's
-;;;   True-SMP frontier amortizes cold import overhead across all 18+ DAG nodes.
+;;;   Actor-Fanout frontier amortizes cold import overhead across all 18+ DAG nodes.
 
 (import :tao3k/kontinuum/dev/verify-docs-contracts
         :tao3k/kontinuum/t/yanxu/Docs/org-contract-adversarial-test)

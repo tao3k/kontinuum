@@ -8,7 +8,7 @@
 ;;; Public facade for the modular Bi-Temporal Causal IR
 ;;; Live Serving Bridge (`causal-ir-serving-{codec,state,executor,bridge}.ss`).
 ;;; Converges all concurrency directly onto native Gerbil `:std/sync/atomic`
-;;; & `:std/sync/mutex-guard`, eagerly materializes POO slots for True-SMP
+;;; & `:std/sync/mutex-guard`, eagerly materializes POO slots for Actor-Fanout
 ;;; safety, and provides tracked CLOS-MOP `CausalIrServingBridgeEngine.`,
 ;;; `CausalIrServingTelemetryCollector.`, and `CausalIrServingPipeline.`.
 ;;; Pure-Scheme, ZERO C/FFI, ZERO `Any`, ZERO direct MOP import.

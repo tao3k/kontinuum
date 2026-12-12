@@ -8,7 +8,7 @@
 ;;; Implements ADR-0073 §3.9 Law 4 (`REQ-ANIP-4`) & Anti-Starvation Invariant (`REQ-ANIP-7`):
 ;;;   - Inverted `fact-key -> watch-bucket` backed directly by `:std/sync/concurrent`
 ;;;     `ConcurrentTable` (wait-free single-acquire read, 128B-padded striped counters;
-;;;     verified upstream by CBMC `concurrent-lfq-wsdeque-table-smp`).
+;;;     verified upstream by CBMC `concurrent-lfq-wsdeque-table-fanout`).
 ;;;   - Logical deletion (`closed?` flag under bucket mutex) before physical unlink
 ;;;     eliminates concurrent unregister-vs-register ABA / lost-watcher races.
 ;;;   - Dedicated `opaque-set` for `opaque-top? = #t` entries gives exact

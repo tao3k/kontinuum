@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 // SysML v2 Structural & Security Verification Contract for ADR-0164 (REQ-JPROTO-56..60):
-//   - True-SMP native `compile --cas` enabled by default across Justfile recipes
-//     (`build-smp-ffi`, `build-serve-libs`, `build-serve`, `build-serve-debug`)
+//   - Actor-Fanout native `compile --cas` enabled by default across Justfile recipes
+//     (`build-fanout-ffi`, `build-serve-libs`, `build-serve`, `build-serve-debug`)
 //     with content-addressed `(json-proto ...)` `extra-inputs:` hashing
 //   - 0 remaining unanchored `http-str-find-sub` route matchers across all `server/idwr-mesh/*.ss`
 //   - 0 remaining implicit `1001` `http-json-extract-int` tenant fallbacks (authenticated tenant isolation)

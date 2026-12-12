@@ -8,7 +8,7 @@
 ;;; zero separate `kontinuum-serve` binary).
 ;;;
 ;;; Subcommands:
-;;;   kontinuum serve [flags]         True-SMP OpenAI HTTP/1.1 + SSE inference server
+;;;   kontinuum serve [flags]         Actor-Fanout OpenAI HTTP/1.1 + SSE inference server
 ;;;   kontinuum gateway [http-port]   0-MB-GPU Delimited-Continuation SSE gateway
 ;;;   kontinuum mesh [flags]          Co-resident IDWR Mesh EMMU serving daemon
 ;;;   kontinuum router [flags]        Multi-node EMMU cluster router / K8s GIE EPP coordinator
@@ -40,7 +40,7 @@
          (display (kontinuum-usage-string))
          (force-output))
         ((version)
-         (displayln "kontinuum (unified True-SMP binary)")
+         (displayln "kontinuum (unified Actor-Fanout binary)")
          (force-output))
         ((serve)
          (let-values (((ok? err) (apply-serve-cli-flags! rest)))

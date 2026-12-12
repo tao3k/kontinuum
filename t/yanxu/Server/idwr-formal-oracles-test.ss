@@ -4,7 +4,7 @@
 ;;;
 ;;; Phase 19 Live Apple M2 Pro Verification Suite (`t/yanxu/Server/idwr-formal-oracles-test.ss`):
 ;;;   1. `REQ-IDWR-16` C11 contract predicates (`idwr-multi-oracle-consolidate-admitted?`).
-;;;   2. Live True-SMP (`-:p4`) Parallel Multi-Oracle Formal Verification Mesh:
+;;;   2. Live Actor-Fanout (`-:p4`) Parallel Multi-Oracle Formal Verification Mesh:
 ;;;      REAL `/usr/bin/clang -Wall -Werror` + REAL `/opt/homebrew/bin/cbmc --z3` running
 ;;;      CONCURRENTLY on separate OS cores!
 ;;;      - Cand 0 compiles cleanly with `clang`, BUT `cbmc --z3` catches a subtle 32-bit
@@ -85,7 +85,7 @@
                                                       (string->bytes "p19-formal-scope") ptoks ghost)))
                      => #t)
 
-              ;; 3. Live True-SMP (-:p4) Parallel Multi-Oracle Mesh: REAL clang + REAL cbmc --z3!
+              ;; 3. Live Actor-Fanout (-:p4) Parallel Multi-Oracle Mesh: REAL clang + REAL cbmc --z3!
               ;;    - Cand 0: Compiles cleanly with `clang -Wall -Werror`, BUT has unsigned underflow
               ;;      `cap - live` when `live > cap` -> `cbmc --z3` catches `'cbmc-overflow`!
               ;;    - Cand 1: Sibling tagged `'unchecked-sub` (implies `'cbmc-overflow`) ->
@@ -114,7 +114,7 @@
                              "static uint32_t ssm_free(uint32_t cap, uint32_t live) { return (cap > live) ? (cap - live) : 0u; }\n"
                              "int main(void) { uint32_t c = nondet_u32(), l = nondet_u32(); uint32_t f = ssm_free(c, l); assert(f <= c); return 0; }\n")))))
                      (mesh-formal
-                      (make-smp-engine-mesh
+                      (make-fanout-engine-mesh
                         (list
                           (make-proposer-engine 'prop-qwen4 Qwen4MoeModelProfile.
                             (lambda (_s _sc _qt _c)
@@ -127,7 +127,7 @@
                               (if (fx< ci 2) '(unchecked-sub) '(guarded-sub)))
                             implications: '((unchecked-sub . cbmc-overflow))
                             clause-store: cstore)
-                          ;; BOTH real `clang` AND real `cbmc --z3` run IN PARALLEL on True-SMP cores!
+                          ;; BOTH real `clang` AND real `cbmc --z3` run IN PARALLEL on Actor-Fanout cores!
                           (make-clang-syntax-verifier-engine 'clang-oracle c-harness-src
                                                              tmp-prefix: "/tmp/kont_p19_clang")
                           (make-cbmc-verifier-engine 'cbmc-z3-oracle c-harness-src

@@ -1,5 +1,5 @@
 #+TITLE: ADR-0138: Plane-1 Canonical json-proto Codec Promotion, Cross-Island Reserved-Namespace Isolation, REQ-IDWR-95 Cluster Router CLI Convergence & Platform/Inference Profile L1 JSON Migration
-#+AUTHOR: Kontinuum True-SMP Systems Team
+#+AUTHOR: Kontinuum Actor-Fanout Systems Team
 #+DATE: 2026-12-07
 #+STATUS: Accepted
 #+SCHEMA: kontinuum.sdd.adr.v1
@@ -100,9 +100,9 @@ files), namespaces, and Lean 4 theorem names:
   Verify all 17 canonical L1 JSON prototypes (=10= under
   =runtime/residency/manifests/=, =2= under =profiles/platforms/specs/=, =5=
   under =profiles/inference/specs/=) are auto-tracked by
-  =dev/build-smp-serve.ss= =scan-json-proto!=, plus SysML v2, pure-integer
+  =dev/build-fanout-serve.ss= =scan-json-proto!=, plus SysML v2, pure-integer
   Quint (=50k x 60=, Rust backend), Lean 4 (=30= public / =0= private / =0=
-  digits in theorem names -> =693= cumulative), and live True-SMP E2E test.
+  digits in theorem names -> =693= cumulative), and live Actor-Fanout E2E test.
 
 * Exact Cardinalities
 

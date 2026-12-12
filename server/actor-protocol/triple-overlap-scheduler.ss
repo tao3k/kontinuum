@@ -13,7 +13,7 @@
 ;;;   - Lane 2 (E-Core `BG_E_CORE` persistent `QOS_CLASS_BACKGROUND` Gerbil thread):
 ;;;     Wave `t` async Ascent Datalog / TMS retraction / cold `F_RDADVISE` prefetch
 ;;;
-;;; ZERO C pthread worker pools and ZERO redundant SMP pool wrappers.
+;;; ZERO C pthread worker pools and ZERO redundant fan-out pool wrappers.
 
 (import :gerbil/runtime/thread
         :std/actor/state

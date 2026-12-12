@@ -2,21 +2,21 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Gerbil-SMP Dynamic Concurrency & Strategy Composition Framework
+;;; Gerbil-Actor Dynamic Concurrency & Strategy Composition Framework
 ;;; (`runtime/framework/dynamic-pipeline.ss`, ADR-0089).
 ;;;
 ;;; Layer Rank 2 (strictly above `substrate-bridge.ss` [1] and C Substrate [0];
 ;;; zero reverse imports from `server/`).
 ;;;
-;;; Maximizes Gerbil-SMP Scheme's native superpowers without growing C policy:
+;;; Maximizes Gerbil-Actor Scheme's native superpowers without growing C policy:
 ;;;   1. Per-worker zero-allocation thread-isolated scratch slabs (`cascade-worker-slab`
 ;;;      & `worker-slab-pool`) — eliminates single-threaded global scratch bottlenecks
-;;;      and GC churn across concurrent Gambit-SMP OS threads (`gc = 0`).
+;;;      and GC churn across concurrent Gambit-Multicore OS threads (`gc = 0`).
 ;;;   2. Higher-order dynamic strategy stage composition (`dynamic-stage`,
 ;;;      `compose-dynamic-stages`, `run-dynamic-stage-chain`) — dynamically
 ;;;      composes, filters, reorders, and specializes decode/speculation pipelines
 ;;;      purely in Scheme at runtime.
-;;;   3. True-SMP Chase-Lev work-stealing wave execution (`dynamic-wave-execute-smp!`,
+;;;   3. Actor-Fanout Chase-Lev work-stealing wave execution (`dynamic-wave-execute-fanout!`,
 ;;;      `dynamic-wave-execute-async!`, `dynamic-wave-await!`) reusing
 ;;;      `runtime/concurrency/micro-stream.ss`'s native `ws-steal-pool` — zero
 ;;;      reinventing the wheel, automatic load-balancing over skewed waves, and
@@ -57,9 +57,9 @@
         make-dynamic-pipeline-stage
         compose-dynamic-stages
         run-dynamic-stage-chain
-        dynamic-select-smp-workers
-        dynamic-wave-execute-smp!
-        dynamic-wave-execute-tdp-paced-smp!
+        dynamic-select-host-workers
+        dynamic-wave-execute-fanout!
+        dynamic-wave-execute-tdp-paced-fanout!
         dynamic-wave-execute-async!
         dynamic-wave-await!
         dynamic-framework-waves-executed
@@ -190,10 +190,10 @@
             (lp (fx+ i 1))))))))
 
 ;; ============================================================================
-;; 3. Adaptive Hardware-Aware Chase-Lev True-SMP Wave Executor
+;; 3. Adaptive Hardware-Aware Chase-Lev Actor-Fanout Wave Executor
 ;; ============================================================================
 
-(def (dynamic-select-smp-workers (n-reqs : :fixnum) (desired : :fixnum := 0)
+(def (dynamic-select-host-workers (n-reqs : :fixnum) (desired : :fixnum := 0)
                                  (max-workers : :fixnum := 0)) => :fixnum
   (if (fx<= n-reqs 0)
     0
@@ -202,7 +202,7 @@
            (want   (if (fx> desired 0) desired cap)))
       (fxmin (fxmin (fxmax 1 want) n-reqs) cap))))
 
-(def (dynamic-wave-execute-smp! (n-reqs : :fixnum)
+(def (dynamic-wave-execute-fanout! (n-reqs : :fixnum)
                                 (slab-pool : worker-slab-pool)
                                 (item-fn : :procedure)
                                 (desired-workers : :fixnum := 0)
@@ -210,7 +210,7 @@
   (if (fx<= n-reqs 0)
     0
     (let* ((max-slabs (fxmax 1 (fx- (worker-slab-pool-cap slab-pool) 1)))
-           (workers   (dynamic-select-smp-workers n-reqs desired-workers max-slabs))
+           (workers   (dynamic-select-host-workers n-reqs desired-workers max-slabs))
            (csize     (fxmax 1 chunk-size)))
       (atomic-fxbox-fetch-add! *df-waves-executed* 1 (memory-order relaxed))
       (atomic-fxbox-fetch-add! *df-items-processed* n-reqs (memory-order relaxed))
@@ -236,7 +236,7 @@
             csize)
           n-reqs)))))
 
-(def (dynamic-wave-execute-tdp-paced-smp! (n-reqs : :fixnum)
+(def (dynamic-wave-execute-tdp-paced-fanout! (n-reqs : :fixnum)
                                           (slab-pool : worker-slab-pool)
                                           (item-fn : :procedure)
                                           (tdp-qos-tier : :symbol := 'efficiency-background)
@@ -246,13 +246,13 @@
                     ((eq? tdp-qos-tier 'efficiency-background) 0)
                     ((eq? tdp-qos-tier 'utility-paced)         1)
                     ((eq? tdp-qos-tier 'interactive-performance) 2)
-                    (else (error "dynamic-wave-execute-tdp-paced-smp!: invalid TDP QoS tier"
+                    (else (error "dynamic-wave-execute-tdp-paced-fanout!: invalid TDP QoS tier"
                                  tdp-qos-tier))))
          (desired  (cond
                     ((fx= qos-code 0) (fxmax 1 e-core-cap))
                     ((fx= qos-code 1) (fxmax 1 e-core-cap))
                     (else 0))))
-    (dynamic-wave-execute-smp!
+    (dynamic-wave-execute-fanout!
       n-reqs slab-pool
       (lambda (wid slab idx)
         (host-apply-tdp-qos-self! qos-code)
@@ -268,7 +268,7 @@
                                   (desired-workers : :fixnum := 0)
                                   (chunk-size : :fixnum := 1)) => ws-async-handle
   (let* ((max-slabs (fxmax 1 (fx- (worker-slab-pool-cap slab-pool) 1)))
-         (workers   (fxmax 1 (dynamic-select-smp-workers n-reqs desired-workers max-slabs)))
+         (workers   (fxmax 1 (dynamic-select-host-workers n-reqs desired-workers max-slabs)))
          (csize     (fxmax 1 chunk-size)))
     (atomic-fxbox-fetch-add! *df-waves-executed* 1 (memory-order relaxed))
     (atomic-fxbox-fetch-add! *df-items-processed* n-reqs (memory-order relaxed))
